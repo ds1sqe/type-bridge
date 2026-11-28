@@ -61,3 +61,66 @@ fn error_codes_json_is_rendered_from_the_table() {
         "tests/contracts/error-codes.json is stale; rerun with TYPE_BRIDGE_UPDATE_ERROR_CODES=1"
     );
 }
+
+/// Codes whose category a review corrected keep it.
+#[test]
+fn reviewed_categories_are_pinned() {
+    for (code, category) in [
+        (
+            ErrorCode::REACHABLE_DEPTH_LIMIT,
+            ErrorCategory::ResourceLimit,
+        ),
+        (
+            ErrorCode::REACHABLE_EXPANSION_LIMIT,
+            ErrorCategory::ResourceLimit,
+        ),
+        (ErrorCode::MANAGER_BATCH_LIMIT, ErrorCategory::ResourceLimit),
+        (
+            ErrorCode::QUERY_STAGE_HYDRATION_ANSWER,
+            ErrorCategory::ResultDecode,
+        ),
+        (
+            ErrorCode::QUERY_STAGE_HYDRATION_SOURCE,
+            ErrorCategory::InvalidPlan,
+        ),
+        (ErrorCode::UNKNOWN_CONCRETE_TYPE, ErrorCategory::Integrity),
+        (
+            ErrorCode::WRONG_CONCRETE_STRUCT_TYPE,
+            ErrorCategory::Integrity,
+        ),
+        (
+            ErrorCode::WRONG_STRUCT_MEMBER_COUNT,
+            ErrorCategory::Integrity,
+        ),
+        (
+            ErrorCode::COMPLETE_ROLE_PLAYER_EVIDENCE_MISSING,
+            ErrorCategory::Integrity,
+        ),
+        (
+            ErrorCode::MISSING_COLLECTION_MEMBER,
+            ErrorCategory::Integrity,
+        ),
+        (
+            ErrorCode::WRONG_GROUP_SCALAR_DOMAIN,
+            ErrorCategory::Integrity,
+        ),
+        (
+            ErrorCode::SCHEMA_LOWERING_REQUIRES_ASSERTION,
+            ErrorCategory::InvalidContract,
+        ),
+        (
+            ErrorCode::SCHEMA_LOWERING_REQUIRES_BACKFILL,
+            ErrorCategory::InvalidContract,
+        ),
+        (
+            ErrorCode::SCHEMA_LOWERING_DESTRUCTIVE,
+            ErrorCategory::InvalidContract,
+        ),
+        (
+            ErrorCode::SCHEMA_LOWERING_OPAQUE,
+            ErrorCategory::UnsupportedCapability,
+        ),
+    ] {
+        assert_eq!(code.category(), category, "{code}");
+    }
+}

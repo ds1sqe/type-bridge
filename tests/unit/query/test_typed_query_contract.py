@@ -148,7 +148,7 @@ def test_error_cases_pin_real_boundary_and_canonical_codes() -> None:
         "aggregate.seventeen-terms": ("invalid_plan", "reducer_cap_exceeded"),
         "aggregate.seventeen-group-keys": ("invalid_plan", "field_group_tuple_cap_exceeded"),
         "reachability.reversed-bounds": ("invalid_plan", "reachable_bounds"),
-        "reachability.depth-ceiling": ("invalid_plan", "reachable_depth_limit"),
+        "reachability.depth-ceiling": ("resource_limit", "reachable_depth_limit"),
         "order.non-scalar-field": ("invalid_plan", "non_scalar_order_field"),
         "cardinality.one-zero": ("cardinality", "no_result"),
         "cardinality.one-many": ("cardinality", "not_unique"),

@@ -1426,7 +1426,7 @@
       "message": "A complete nonrecursive role player must be an entity"
     },
     {
-      "category": "invalid_input",
+      "category": "integrity",
       "code": "complete_role_player_evidence_missing",
       "message": "A role player has no complete hydrated row"
     },
@@ -3171,7 +3171,7 @@
       "message": "invalid YAML in"
     },
     {
-      "category": "invalid_contract",
+      "category": "resource_limit",
       "code": "manager_batch_limit",
       "message": "Batch ordinal exceeds its scalar domain"
     },
@@ -5686,7 +5686,7 @@
       "message": "C projection configuration omits its symbol prefix"
     },
     {
-      "category": "invalid_input",
+      "category": "integrity",
       "code": "missing_collection_member",
       "message": "A collection member has no evidence"
     },
@@ -8706,7 +8706,7 @@
       "message": "Query resource closed"
     },
     {
-      "category": "invalid_contract",
+      "category": "result_decode",
       "code": "query_stage_hydration_answer",
       "message": "Query stage hydration answer"
     },
@@ -8906,12 +8906,12 @@
       "message": "reachability minimum depth must not exceed its maximum depth"
     },
     {
-      "category": "invalid_plan",
+      "category": "resource_limit",
       "code": "reachable_depth_limit",
       "message": "reachability maximum depth exceeds the canonical predicate-depth ceiling"
     },
     {
-      "category": "invalid_plan",
+      "category": "resource_limit",
       "code": "reachable_expansion_limit",
       "message": "reachability expansion exceeds the canonical predicate-node ceiling"
     },
@@ -9716,7 +9716,7 @@
       "message": "Schema lowering capability mismatch"
     },
     {
-      "category": "unsupported_capability",
+      "category": "invalid_contract",
       "code": "schema_lowering_destructive",
       "message": "The schema transition destroys data the TypeDB lowering profile cannot preserve"
     },
@@ -9751,12 +9751,12 @@
       "message": "Schema lowering render context missing"
     },
     {
-      "category": "unsupported_capability",
+      "category": "invalid_contract",
       "code": "schema_lowering_requires_assertion",
       "message": "The schema transition requires a migration assertion"
     },
     {
-      "category": "unsupported_capability",
+      "category": "invalid_contract",
       "code": "schema_lowering_requires_backfill",
       "message": "The schema transition requires a data backfill"
     },
@@ -10371,7 +10371,7 @@
       "message": "Unknown binding"
     },
     {
-      "category": "invalid_input",
+      "category": "integrity",
       "code": "unknown_concrete_type",
       "message": "The concrete type is not one of the model's subtypes"
     },
@@ -11096,7 +11096,7 @@
       "message": "Wrong concrete model type"
     },
     {
-      "category": "invalid_input",
+      "category": "integrity",
       "code": "wrong_concrete_struct_type",
       "message": "The struct value has another concrete struct type"
     },
@@ -11106,7 +11106,7 @@
       "message": "A provider row has the wrong exact concrete type"
     },
     {
-      "category": "invalid_input",
+      "category": "integrity",
       "code": "wrong_group_scalar_domain",
       "message": "A group key does not have the field's scalar domain"
     },
@@ -11136,7 +11136,7 @@
       "message": "A value does not have the field's scalar domain"
     },
     {
-      "category": "invalid_input",
+      "category": "integrity",
       "code": "wrong_struct_member_count",
       "message": "The struct value has the wrong number of members"
     },

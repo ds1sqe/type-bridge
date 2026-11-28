@@ -1276,14 +1276,17 @@ async def core_rule_exchange(request: bytes) -> bytes:
 
 
 def expect_core_refusal(
-    action: Callable[[], object], code: str, maximum: int | None = None
+    action: Callable[[], object],
+    code: str,
+    maximum: int | None = None,
+    category: str = "invalid_plan",
 ) -> None:
     try:
         outcome = action()
         if asyncio.iscoroutine(outcome):
             asyncio.run(outcome)
     except TypeBridgeError as error:
-        assert (error.category, error.code) == ("invalid_plan", code), (error.category, error.code)
+        assert (error.category, error.code) == (category, code), (error.category, error.code)
         # 2.2 raised ValueError for these refusals; 3.0 raises TypeBridgeError.
         assert not isinstance(error, ValueError), type(error)
         assert type(error).__name__ == "TypeBridgeError", type(error)
@@ -1472,9 +1475,9 @@ for session_slots in (None, 4):
     expect_core_refusal(lambda: core_query.page_by(core_person, limit=0), "zero_window_limit")
     expect_core_refusal(lambda: core_query.rows(offset=2**64 - 2, limit=2), "window_overflow")
     core_other = core_rule_session.exact(Person)
-    for min_depth, max_depth, code in (
-        (3, 2, "reachable_bounds"),
-        (0, 65, "reachable_depth_limit"),
+    for min_depth, max_depth, code, category in (
+        (3, 2, "reachable_bounds", "invalid_plan"),
+        (0, 65, "reachable_depth_limit", "resource_limit"),
     ):
         expect_core_refusal(
             lambda: core_rule_session.reachable(
@@ -1487,6 +1490,7 @@ for session_slots in (None, 4):
                 max_depth=max_depth,
             ),
             code,
+            category=category,
         )
     # Marshalling stays a host error with the 2.2 classes: a bool is not an
     # int (TypeError), and a depth outside 0..255 is a ValueError.

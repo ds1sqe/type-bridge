@@ -1277,8 +1277,8 @@ limitedRemoteSession.close();
 // depth are core rules: the generated host only marshals, and every refusal
 // is the core's structured diagnostic, at the same call as before.
 let coreRuleExchanges = 0;
-function expectCoreRefusal(error, code, maximum) {
-  assert.equal(error.category, "invalid_plan", `${error.category}/${error.code}`);
+function expectCoreRefusal(error, code, maximum, category = "invalid_plan") {
+  assert.equal(error.category, category, `${error.category}/${error.code}`);
   assert.equal(error.code, code);
   if (maximum !== undefined) {
     assert.equal(String(error.details.maximum.value), String(maximum));
@@ -1401,9 +1401,9 @@ for (const sessionSlots of [undefined, 4n]) {
     (error) => expectCoreRefusal(error, "window_overflow"),
   );
   const coreOther = coreRuleSession.exact(Person);
-  for (const [minDepth, maxDepth, code] of [
-    [3, 2, "reachable_bounds"],
-    [0, 65, "reachable_depth_limit"],
+  for (const [minDepth, maxDepth, code, category] of [
+    [3, 2, "reachable_bounds", "invalid_plan"],
+    [0, 65, "reachable_depth_limit", "resource_limit"],
   ]) {
     assert.throws(
       () =>
@@ -1415,7 +1415,7 @@ for (const sessionSlots of [undefined, 4n]) {
           Event.subject,
           { minDepth, maxDepth },
         ),
-      (error) => expectCoreRefusal(error, code),
+      (error) => expectCoreRefusal(error, code, undefined, category),
     );
   }
   // Marshalling stays a host error: a depth that is not a u8 never reaches

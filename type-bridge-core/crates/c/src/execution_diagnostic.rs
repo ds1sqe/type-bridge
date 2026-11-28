@@ -1790,6 +1790,39 @@ mod typed_failure_status_tests {
     }
 
     #[test]
+    fn reviewed_codes_return_their_category_status() {
+        use type_bridge_contract::error_code::ErrorCode;
+        for (code, status) in [
+            (
+                ErrorCode::REACHABLE_DEPTH_LIMIT,
+                TypeBridgeStatus::ResourceLimit,
+            ),
+            (
+                ErrorCode::MANAGER_BATCH_LIMIT,
+                TypeBridgeStatus::ResourceLimit,
+            ),
+            (
+                ErrorCode::QUERY_STAGE_HYDRATION_ANSWER,
+                TypeBridgeStatus::ExecutionFailed,
+            ),
+            (
+                ErrorCode::UNKNOWN_CONCRETE_TYPE,
+                TypeBridgeStatus::ExecutionFailed,
+            ),
+            (
+                ErrorCode::SCHEMA_LOWERING_REQUIRES_ASSERTION,
+                TypeBridgeStatus::InvalidArgument,
+            ),
+        ] {
+            assert_eq!(
+                status_for(&SdkExecutionDiagnostic::from_code(code)),
+                status,
+                "{code}"
+            );
+        }
+    }
+
+    #[test]
     fn categories_come_from_the_code_table_without_a_query_category_detail() {
         use type_bridge_contract::error_code::ErrorCode;
         // The code's table category reaches C as the view category, never

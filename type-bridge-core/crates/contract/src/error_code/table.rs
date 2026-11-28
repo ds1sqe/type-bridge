@@ -300,7 +300,7 @@ codes! {
     COMMIT_DEFINITELY_ABORTED = "commit_definitely_aborted", Transaction, "The provider proves that the transaction did not commit";
     COMMIT_OUTCOME_UNKNOWN = "commit_outcome_unknown", Transaction, "The transaction commit outcome is unknown and state must be reconciled before retry";
     COMPLETE_RELATION_ROLE_PLAYER_UNSUPPORTED = "complete_relation_role_player_unsupported", Integrity, "A complete nonrecursive role player must be an entity";
-    COMPLETE_ROLE_PLAYER_EVIDENCE_MISSING = "complete_role_player_evidence_missing", InvalidInput, "A role player has no complete hydrated row";
+    COMPLETE_ROLE_PLAYER_EVIDENCE_MISSING = "complete_role_player_evidence_missing", Integrity, "A role player has no complete hydrated row";
     CONFLICTING_TYPEQL_KIND = "conflicting_typeql_kind", InvalidContract, "Conflicting typeql kind";
     CONNECTION_CREDENTIALS_INVALID = "connection_credentials_invalid", InvalidInput, "The username and password must both be nonempty when supplied";
     COUNT_ROOT_MISMATCH = "count_root_mismatch", ResultDecode, "provider aggregate root does not match the validated operation";
@@ -708,7 +708,7 @@ codes! {
     MALFORMED_SOLUTION_ROW = "malformed_solution_row", ResultDecode, "Malformed solution row";
     MALFORMED_TUPLE_ROW = "malformed_tuple_row", ResultDecode, "provider tuple proof row does not match the typed evidence shape";
     MALFORMED_YAML = "malformed_yaml", InvalidContract, "invalid YAML in";
-    MANAGER_BATCH_LIMIT = "manager_batch_limit", InvalidContract, "Batch ordinal exceeds its scalar domain";
+    MANAGER_BATCH_LIMIT = "manager_batch_limit", ResourceLimit, "Batch ordinal exceeds its scalar domain";
     MANAGER_EMPTY_DELETE = "manager_empty_delete", InvalidPlan, "A deletion plan requires at least one IID";
     MANAGER_EMPTY_WRITE = "manager_empty_write", InvalidContract, "A write plan requires at least one row";
     // Several sites use this code with different texts.
@@ -1293,7 +1293,7 @@ codes! {
     MIGRATION_USER_STEP_UNREGISTERED = "migration_user_step_unregistered", InvalidContract, "user data step requires a registered callback in an SDK migration catalog; CLI apply cannot execute user code";
     MISSING_C_PROJECTION_IDENTIFIER = "missing_c_projection_identifier", InvalidContract, "C projection omits a required create, reference, query-token, player-union, or plays identifier";
     MISSING_C_SYMBOL_PREFIX = "missing_c_symbol_prefix", InvalidContract, "C projection configuration omits its symbol prefix";
-    MISSING_COLLECTION_MEMBER = "missing_collection_member", InvalidInput, "A collection member has no evidence";
+    MISSING_COLLECTION_MEMBER = "missing_collection_member", Integrity, "A collection member has no evidence";
     MISSING_CONCRETE_TYPE = "missing_concrete_type", Integrity, "A provider row omitted its concrete type";
     MISSING_FIELD_EVIDENCE = "missing_field_evidence", InvalidInput, "Required field evidence is absent";
     MISSING_HYDRATED_CONCEPT = "missing_hydrated_concept", ResultDecode, "batched hydration omitted a requested binding/IID pair";
@@ -1994,7 +1994,7 @@ codes! {
     // Several sites use this code with different texts.
     QUERY_RESOURCE_CLOSED = "query_resource_closed", InvalidInput, "Query resource closed";
     // Several sites use this code with different texts.
-    QUERY_STAGE_HYDRATION_ANSWER = "query_stage_hydration_answer", InvalidContract, "Query stage hydration answer";
+    QUERY_STAGE_HYDRATION_ANSWER = "query_stage_hydration_answer", ResultDecode, "Query stage hydration answer";
     QUERY_STAGE_HYDRATION_BUDGET = "query_stage_hydration_budget", InvalidPlan, "Partitions of one selection must share one provider byte budget";
     QUERY_STAGE_HYDRATION_COLUMN = "query_stage_hydration_column", Integrity, "expected a selected thing column";
     QUERY_STAGE_HYDRATION_EMPTY = "query_stage_hydration_empty", InvalidContract, "an empty selection has no hydration statement";
@@ -2038,8 +2038,8 @@ codes! {
     RAW_TRANSACTION_SINGLE_QUERY = "raw_transaction_single_query", Transaction, "A proxy raw transaction accepts only one query";
     RAW_UNSUPPORTED = "raw_unsupported", UnsupportedCapability, "This backend does not support unchecked raw queries";
     REACHABLE_BOUNDS = "reachable_bounds", InvalidPlan, "reachability minimum depth must not exceed its maximum depth";
-    REACHABLE_DEPTH_LIMIT = "reachable_depth_limit", InvalidPlan, "reachability maximum depth exceeds the canonical predicate-depth ceiling";
-    REACHABLE_EXPANSION_LIMIT = "reachable_expansion_limit", InvalidPlan, "reachability expansion exceeds the canonical predicate-node ceiling";
+    REACHABLE_DEPTH_LIMIT = "reachable_depth_limit", ResourceLimit, "reachability maximum depth exceeds the canonical predicate-depth ceiling";
+    REACHABLE_EXPANSION_LIMIT = "reachable_expansion_limit", ResourceLimit, "reachability expansion exceeds the canonical predicate-node ceiling";
     REACHABLE_NOT_ROOT = "reachable_not_root", InvalidPlan, "bounded reachability is admitted only in the root conjunction";
     // Several sites use this code with different texts.
     REACHABLE_RELATION_NOT_RELATION = "reachable_relation_not_relation", InvalidPlan, "Reachable relation not relation";
@@ -2224,15 +2224,15 @@ codes! {
     SCHEMA_FUNCTION_GIVEN_ROWS_UNSUPPORTED = "schema_function_given_rows_unsupported", UnsupportedCapability, "schema-function execution requires native canonical given-row transport";
     SCHEMA_INHERITANCE_CYCLE = "schema_inheritance_cycle", InvalidContract, "relation inheritance contains a cycle";
     SCHEMA_LOWERING_CAPABILITY_MISMATCH = "schema_lowering_capability_mismatch", Integrity, "Schema lowering capability mismatch";
-    SCHEMA_LOWERING_DESTRUCTIVE = "schema_lowering_destructive", UnsupportedCapability, "The schema transition destroys data the TypeDB lowering profile cannot preserve";
+    SCHEMA_LOWERING_DESTRUCTIVE = "schema_lowering_destructive", InvalidContract, "The schema transition destroys data the TypeDB lowering profile cannot preserve";
     SCHEMA_LOWERING_FACT_CONTEXT_MISMATCH = "schema_lowering_fact_context_mismatch", Integrity, "Schema lowering fact context mismatch";
     SCHEMA_LOWERING_INVALID_TRANSITION = "schema_lowering_invalid_transition", InvalidContract, "The schema transition is not valid for the lowering profile";
     SCHEMA_LOWERING_OPAQUE = "schema_lowering_opaque", UnsupportedCapability, "The schema transition touches opaque TypeQL the lowering profile cannot render";
     SCHEMA_LOWERING_PROFILE_ID_MISMATCH = "schema_lowering_profile_id_mismatch", InvalidContract, "canonical schema-lowering profile bytes do not carry a frozen profile id";
     SCHEMA_LOWERING_PROFILE_MISMATCH = "schema_lowering_profile_mismatch", Integrity, "Schema lowering profile mismatch";
     SCHEMA_LOWERING_RENDER_CONTEXT_MISSING = "schema_lowering_render_context_missing", InvalidContract, "Schema lowering render context missing";
-    SCHEMA_LOWERING_REQUIRES_ASSERTION = "schema_lowering_requires_assertion", UnsupportedCapability, "The schema transition requires a migration assertion";
-    SCHEMA_LOWERING_REQUIRES_BACKFILL = "schema_lowering_requires_backfill", UnsupportedCapability, "The schema transition requires a data backfill";
+    SCHEMA_LOWERING_REQUIRES_ASSERTION = "schema_lowering_requires_assertion", InvalidContract, "The schema transition requires a migration assertion";
+    SCHEMA_LOWERING_REQUIRES_BACKFILL = "schema_lowering_requires_backfill", InvalidContract, "The schema transition requires a data backfill";
     SCHEMA_LOWERING_SEMANTIC_PROFILE_UNSUPPORTED = "schema_lowering_semantic_profile_unsupported", UnsupportedCapability, "no schema-transition registry exists for the semantic profile";
     SCHEMA_LOWERING_UNSUPPORTED = "schema_lowering_unsupported", UnsupportedCapability, "Schema lowering unsupported";
     SCHEMA_MANIFEST_HAS_NO_ROOT = "schema_manifest_has_no_root", InvalidContract, "schema-set manifest must have a containing directory";
@@ -2361,7 +2361,7 @@ codes! {
     UNKNOWN_ANNOTATION_VALUE_DOMAIN = "unknown_annotation_value_domain", InvalidContract, "annotation subject has no resolvable attribute value domain";
     // Several sites use this code with different texts.
     UNKNOWN_BINDING = "unknown_binding", InvalidPlan, "Unknown binding";
-    UNKNOWN_CONCRETE_TYPE = "unknown_concrete_type", InvalidInput, "The concrete type is not one of the model's subtypes";
+    UNKNOWN_CONCRETE_TYPE = "unknown_concrete_type", Integrity, "The concrete type is not one of the model's subtypes";
     UNKNOWN_DECLARED_DESCRIPTOR = "unknown_declared_descriptor", InvalidPlan, "named row annotation references unregistered descriptor";
     // Several sites use this code with different texts.
     UNKNOWN_DESCRIPTOR = "unknown_descriptor", InvalidPlan, "Unknown descriptor";
@@ -2525,15 +2525,15 @@ codes! {
     WRONG_ATTRIBUTE_KIND = "wrong_attribute_kind", InvalidInput, "Canonical scalar validation requires an attribute type";
     WRONG_CONCRETE_MODEL_TYPE = "wrong_concrete_model_type", InvalidInput, "Wrong concrete model type";
     // Several sites use this code with different texts.
-    WRONG_CONCRETE_STRUCT_TYPE = "wrong_concrete_struct_type", InvalidInput, "The struct value has another concrete struct type";
+    WRONG_CONCRETE_STRUCT_TYPE = "wrong_concrete_struct_type", Integrity, "The struct value has another concrete struct type";
     WRONG_CONCRETE_TYPE = "wrong_concrete_type", Integrity, "A provider row has the wrong exact concrete type";
-    WRONG_GROUP_SCALAR_DOMAIN = "wrong_group_scalar_domain", InvalidInput, "A group key does not have the field's scalar domain";
+    WRONG_GROUP_SCALAR_DOMAIN = "wrong_group_scalar_domain", Integrity, "A group key does not have the field's scalar domain";
     WRONG_MODEL_IDENTITY = "wrong_model_identity", InvalidInput, "The generated and requested model identities differ";
     WRONG_MODEL_KIND = "wrong_model_kind", InvalidInput, "Wrong model kind";
     WRONG_PLAYER_KIND = "wrong_player_kind", InvalidInput, "The selected player is not an entity or relation";
     WRONG_RESULT_SHAPE = "wrong_result_shape", ResultDecode, "provider reduction value does not fit its requested reducer";
     WRONG_SCALAR_DOMAIN = "wrong_scalar_domain", InvalidInput, "A value does not have the field's scalar domain";
-    WRONG_STRUCT_MEMBER_COUNT = "wrong_struct_member_count", InvalidInput, "The struct value has the wrong number of members";
+    WRONG_STRUCT_MEMBER_COUNT = "wrong_struct_member_count", Integrity, "The struct value has the wrong number of members";
     WRONG_THING_KIND = "wrong_thing_kind", InvalidInput, "Projected model values require an entity or relation type";
     YAML_ALIAS_NOT_SUPPORTED = "yaml_alias_not_supported", InvalidContract, "YAML aliases are not supported by schema documents";
     YAML_ANCHOR_NOT_SUPPORTED = "yaml_anchor_not_supported", InvalidContract, "YAML anchors are not supported by schema documents";

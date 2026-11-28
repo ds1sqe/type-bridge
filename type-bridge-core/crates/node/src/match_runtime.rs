@@ -4001,6 +4001,28 @@ plays:
     }
 
     #[test]
+    fn reviewed_codes_raise_their_category_status() {
+        for (code, status) in [
+            (ErrorCode::REACHABLE_DEPTH_LIMIT, Status::InvalidArg),
+            (
+                ErrorCode::QUERY_STAGE_HYDRATION_ANSWER,
+                Status::GenericFailure,
+            ),
+            (ErrorCode::UNKNOWN_CONCRETE_TYPE, Status::GenericFailure),
+            (
+                ErrorCode::SCHEMA_LOWERING_REQUIRES_ASSERTION,
+                Status::InvalidArg,
+            ),
+        ] {
+            assert_eq!(
+                napi_sdk_diagnostic(SdkExecutionDiagnostic::from_code(code)).status,
+                status,
+                "{code}"
+            );
+        }
+    }
+
+    #[test]
     fn match_errors_are_structured_without_display_parsing() {
         let registry = NodeDescriptorRegistry::new();
         let session = NodeMatchSessionHandle::new(&registry);

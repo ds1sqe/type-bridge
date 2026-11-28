@@ -375,7 +375,7 @@
       "operation": "construction",
       "transaction_mode": "none",
       "input": {"min_depth": 0, "max_depth": 65, "marshalling_errors": [-1, 256]},
-      "expected": {"outcome": "error", "identity_basis": "none", "multiplicity": "not_applicable", "error_category": "invalid_plan", "error_code": "reachable_depth_limit", "zero_executor_invocations": true, "zero_data_statements": true},
+      "expected": {"outcome": "error", "identity_basis": "none", "multiplicity": "not_applicable", "error_category": "resource_limit", "error_code": "reachable_depth_limit", "zero_executor_invocations": true, "zero_data_statements": true},
       "examples": {"python": ["python-topology-and-strings"], "typescript": ["typescript-topology-and-strings"]}
     },
     {
