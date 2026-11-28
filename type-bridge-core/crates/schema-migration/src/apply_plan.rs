@@ -141,7 +141,7 @@ pub fn partition_transaction_groups(
             VerifiedMigrationApplyStep::Backfill { .. } | VerifiedMigrationApplyStep::Data { .. }
         ) {
             if first_step_index != step_index {
-                return Err(contract_failure(
+                return Err(Diagnostic::new(
                     ErrorCode::MIGRATION_APPLY_ASSERTION_BEFORE_BACKFILL,
                     "assertion evidence cannot precede a backfill group",
                 ));
@@ -150,21 +150,21 @@ pub fn partition_transaction_groups(
             continue;
         }
         let schema_step = step.step().as_schema_delta().ok_or_else(|| {
-            contract_failure(
+            Diagnostic::new(
                 ErrorCode::MIGRATION_APPLY_GROUP_STEP_KIND_MISMATCH,
                 "schema-delta apply evidence does not contain a schema-delta step",
             )
         })?;
         for assertion in &steps[first_step_index..step_index] {
             let Some(validated) = assertion.validated_assertion() else {
-                return Err(contract_failure(
+                return Err(Diagnostic::new(
                     ErrorCode::MIGRATION_APPLY_GROUP_STEP_KIND_MISMATCH,
                     "a pre-delta transaction step is not validated assertion evidence",
                 ));
             };
             let (contract, persisted, expectation) =
                 assertion.step().as_assertion().ok_or_else(|| {
-                    contract_failure(
+                    Diagnostic::new(
                         ErrorCode::MIGRATION_APPLY_GROUP_STEP_KIND_MISMATCH,
                         "assertion apply evidence does not contain an assertion step",
                     )
@@ -173,13 +173,13 @@ pub fn partition_transaction_groups(
                 || validated.plan().canonical_bytes()? != persisted.canonical_bytes()?
                 || validated.plan().fingerprint()? != *contract.plan_fingerprint()
             {
-                return Err(contract_failure(
+                return Err(Diagnostic::new(
                     ErrorCode::MIGRATION_APPLY_GROUP_ASSERTION_MISMATCH,
                     "validated assertion evidence differs from its persisted step",
                 ));
             }
             if validated.source_state() != schema_step.delta().source() {
-                return Err(contract_failure(
+                return Err(Diagnostic::new(
                     ErrorCode::MIGRATION_APPLY_GROUP_SOURCE_STATE_MISMATCH,
                     "validated assertion source differs from the following delta source",
                 ));
@@ -193,7 +193,7 @@ pub fn partition_transaction_groups(
         first_step_index = step_index + 1;
     }
     if first_step_index != steps.len() {
-        return Err(contract_failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_APPLY_GROUP_ORPHAN_ASSERTION,
             "transaction grouping ended with assertions that have no schema delta",
         ));
@@ -420,7 +420,7 @@ fn build_verified_migration_apply_plan_inner(
     execution_authorized: bool,
 ) -> Result<VerifiedMigrationApplyPlan, MigrationApplyPlanError> {
     if lowering_binding.available_capabilities() != delta_context.available_capabilities() {
-        return Err(contract_failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_APPLY_CAPABILITY_CONTEXT_MISMATCH,
             "schema and lowering contexts must expose the same capability set",
         )
@@ -441,7 +441,7 @@ fn build_verified_migration_apply_plan_inner(
 
     for id in ordered_ids {
         let manifest = graph.manifest(&id).ok_or_else(|| {
-            contract_failure(
+            Diagnostic::new(
                 ErrorCode::MIGRATION_APPLY_MISSING_VERIFIED_MANIFEST,
                 "history planning returned an identity without a verified manifest",
             )
@@ -458,7 +458,7 @@ fn build_verified_migration_apply_plan_inner(
             match policy.decision(manifest.safety()) {
                 SafetyPolicyDecision::Allow => false,
                 SafetyPolicyDecision::Reject => {
-                    return Err(contract_failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::MIGRATION_APPLY_SAFETY_POLICY_REJECTED,
                         "explicit apply policy rejects a manifest safety classification",
                     )
@@ -473,7 +473,7 @@ fn build_verified_migration_apply_plan_inner(
                         }
                     }
                     if !bound {
-                        return Err(contract_failure(
+                        return Err(Diagnostic::new(
                             ErrorCode::MIGRATION_APPLY_APPROVAL_REQUIRED,
                             "manifest safety requires an approval bound to this exact transition",
                         )
@@ -499,7 +499,7 @@ fn build_verified_migration_apply_plan_inner(
                 if schema.declared_identity_fingerprint()
                     != manifest.source_schema().declared_identity_fingerprint() =>
             {
-                return Err(contract_failure(
+                return Err(Diagnostic::new(
                     ErrorCode::MIGRATION_APPLY_SCHEMA_CHAIN_MISMATCH,
                     "planned manifest source schema does not continue the applied chain",
                 )
@@ -512,7 +512,7 @@ fn build_verified_migration_apply_plan_inner(
             Some(_) => {}
         }
         if current_state.as_ref() != Some(manifest.source_state()) {
-            return Err(contract_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_APPLY_STATE_CHAIN_MISMATCH,
                 "planned manifest source state does not continue the applied chain",
             )
@@ -531,7 +531,7 @@ fn build_verified_migration_apply_plan_inner(
                 .ensure_supported_by(lowering_binding.available_capabilities())?;
             if step.as_data().is_some() {
                 if !pending_assertions.is_empty() {
-                    return Err(contract_failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::MIGRATION_APPLY_ASSERTION_BEFORE_DATA,
                         "assertion evidence cannot precede a data step",
                     )
@@ -542,7 +542,7 @@ fn build_verified_migration_apply_plan_inner(
             }
             if step.as_backfill().is_some() {
                 if !pending_assertions.is_empty() {
-                    return Err(contract_failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::MIGRATION_APPLY_ASSERTION_BEFORE_BACKFILL,
                         "assertion evidence cannot precede a backfill group",
                     )
@@ -588,7 +588,7 @@ fn build_verified_migration_apply_plan_inner(
             schema_authorities.push(replayed.clone());
         }
         if !pending_assertions.is_empty() {
-            return Err(contract_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_APPLY_ORPHAN_ASSERTION,
                 "assertion steps must be immediately followed by a schema delta",
             )
@@ -597,7 +597,7 @@ fn build_verified_migration_apply_plan_inner(
         if replayed.declared_identity_fingerprint()
             != manifest.target_schema().declared_identity_fingerprint()
         {
-            return Err(contract_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_APPLY_MANIFEST_REPLAY_MISMATCH,
                 "independent apply-plan replay differs from the verified manifest target",
             )
@@ -691,7 +691,7 @@ fn bridge_ancestor_execution(
         return Ok(None);
     }
     let mismatch = || {
-        MigrationApplyPlanError::from(contract_failure(
+        MigrationApplyPlanError::from(Diagnostic::new(
             ErrorCode::MIGRATION_APPLY_LOWERING_PROFILE_MISMATCH,
             "manifest lowering profile differs from the explicit execution binding",
         ))
@@ -736,7 +736,7 @@ pub(crate) fn coherent_frontier_state(
     let mut state: Option<ManagedSchemaState> = None;
     for id in frontier {
         let manifest = graph.manifest(id).ok_or_else(|| {
-            contract_failure(
+            Diagnostic::new(
                 ErrorCode::MIGRATION_APPLY_MISSING_FRONTIER_MANIFEST,
                 "applied frontier identity has no verified manifest",
             )
@@ -748,7 +748,7 @@ pub(crate) fn coherent_frontier_state(
             .as_ref()
             .is_some_and(|current| current != manifest.target_state())
         {
-            return Err(contract_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_APPLY_DIVERGENT_FRONTIER,
                 "applied frontier does not identify one exact managed schema state",
             )
@@ -758,8 +758,4 @@ pub(crate) fn coherent_frontier_state(
         state = Some(manifest.target_state().clone());
     }
     Ok((schema, state))
-}
-
-pub(crate) fn contract_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }

@@ -36,7 +36,7 @@ fn validate_legacy_component(value: String, kind: &'static str) -> Result<String
     if !value.is_empty() && value.len() <= MAX_CANONICAL_STRING_BYTES {
         Ok(value)
     } else {
-        Err(failure(
+        Err(Diagnostic::new(
             ErrorCode::MIGRATION_LEGACY_IDENTITY_COMPONENT_INVALID,
             "legacy migration identity components must be nonempty bounded UTF-8",
         )
@@ -132,7 +132,7 @@ impl LegacyMigrationChecksum {
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_LEGACY_CHECKSUM_INVALID,
                 "legacy checksum must be exactly 16 lowercase hexadecimal characters",
             ));
@@ -199,7 +199,7 @@ impl LegacyAppliedSetDigest {
             .ok_or_else(applied_set_too_large)?;
         for reference in references {
             if collected.len() == MAX_CANONICAL_COLLECTION_LEN {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::MIGRATION_LEGACY_APPLIED_SET_TOO_MANY_ROWS,
                     "legacy applied-set digest exceeds the canonical collection ceiling",
                 ));
@@ -222,7 +222,7 @@ impl LegacyAppliedSetDigest {
         let mut references = collected;
         references.sort();
         if references.is_empty() {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_LEGACY_APPLIED_SET_EMPTY,
                 "legacy applied-set digest requires at least one migration",
             ));
@@ -231,7 +231,7 @@ impl LegacyAppliedSetDigest {
             .windows(2)
             .any(|pair| pair[0].id() == pair[1].id())
         {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_LEGACY_APPLIED_SET_DUPLICATE,
                 "legacy applied-set digest contains a duplicate migration identity",
             ));
@@ -257,7 +257,7 @@ impl LegacyAppliedSetDigest {
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_LEGACY_APPLIED_SET_DIGEST_INVALID,
                 "legacy applied-set digest must be 64 lowercase hexadecimal characters",
             ));
@@ -306,7 +306,7 @@ fn hash_field(hasher: &mut Sha256, value: &[u8]) {
 }
 
 fn applied_set_too_large() -> Diagnostic {
-    failure(
+    Diagnostic::new(
         ErrorCode::MIGRATION_LEGACY_APPLIED_SET_TOO_LARGE,
         "legacy applied-set digest exceeds the canonical byte ceiling",
     )
@@ -318,8 +318,4 @@ fn hex_digest(bytes: impl AsRef<[u8]>) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
-}
-
-fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }

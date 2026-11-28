@@ -82,7 +82,7 @@ impl VerifiedMigrationHistoryBundle {
             .iter()
             .map(|id| {
                 let manifest = graph.manifest(id).ok_or_else(|| {
-                    failure(
+                    Diagnostic::new(
                         ErrorCode::MIGRATION_HISTORY_BUNDLE_MISSING_MANIFEST,
                         "verified graph order names a missing manifest",
                     )
@@ -167,7 +167,7 @@ pub fn encode_verified_migration_history_bundle(
     let content = content_wire(&bundle.entries, &bundle.heads)?;
     let derived = fingerprint_content(&content)?;
     if derived != bundle.fingerprint {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_HISTORY_BUNDLE_STALE_FINGERPRINT,
             "history bundle fingerprint differs from its exact content",
         ));
@@ -189,13 +189,13 @@ pub fn decode_verified_migration_history_bundle(
 ) -> Result<VerifiedMigrationHistoryBundle, Diagnostic> {
     let wire: BundleWire = from_canonical_json_with_limits(bytes, BUNDLE_LIMITS)?;
     if wire.format != MIGRATION_HISTORY_BUNDLE_V1 {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::UNSUPPORTED_MIGRATION_HISTORY_BUNDLE_FORMAT,
             "migration history bundle format is not supported",
         ));
     }
     if fingerprint_content(&wire.content)? != wire.fingerprint {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_HISTORY_BUNDLE_FINGERPRINT_MISMATCH,
             "migration history bundle content does not match its fingerprint",
         ));
@@ -211,7 +211,7 @@ pub fn decode_verified_migration_history_bundle(
         let observed_digest = MigrationManifestDigest::compute(&manifest_bytes);
         let expected_digest = MigrationManifestDigest::from_hex(&candidate.manifest_digest)?;
         if observed_digest != expected_digest {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_HISTORY_BUNDLE_MANIFEST_DIGEST_MISMATCH,
                 "bundled manifest bytes do not match their detached digest",
             ));
@@ -221,7 +221,7 @@ pub fn decode_verified_migration_history_bundle(
         if encode_declared_schema(manifest.target_schema())?
             != encode_declared_schema(&target_schema)?
         {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_HISTORY_BUNDLE_TARGET_SCHEMA_MISMATCH,
                 "bundled target schema differs from replay-derived manifest output",
             ));
@@ -239,13 +239,13 @@ pub fn decode_verified_migration_history_bundle(
         .map(|id| MigrationId::new(id.app_label, id.name))
         .collect::<Result<Vec<_>, _>>()?;
     if bundle.heads != expected_heads || bundle.fingerprint != wire.fingerprint {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_HISTORY_BUNDLE_GRAPH_MISMATCH,
             "bundled ordering, heads, or identity differ from the reconstructed graph",
         ));
     }
     if encode_verified_migration_history_bundle(&bundle)? != bytes {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_HISTORY_BUNDLE_NONCANONICAL,
             "migration history bundle bytes are not the unique canonical encoding",
         ));
@@ -291,12 +291,8 @@ fn fingerprint_content(content: &BundleContentWire) -> Result<Fingerprint, Diagn
 }
 
 fn codec_failure(_: serde_json::Error) -> Diagnostic {
-    failure(
+    Diagnostic::new(
         ErrorCode::MIGRATION_HISTORY_BUNDLE_INTERNAL_CODEC_FAILURE,
         "verified canonical migration material could not be reconstructed",
     )
-}
-
-fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }

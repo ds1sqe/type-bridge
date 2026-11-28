@@ -30,16 +30,14 @@ pub(crate) fn references<'a>(
             && let Some(previous) = functions.insert(function.id().clone(), function)
             && previous != function
         {
-            return Err(failure(ErrorCode::UNSUPPORTED_FUNCTION_MIGRATION,
-                "function body replacement is unsupported; remove the function in one migration and add it in the next").into());
+            return Err(Diagnostic::new(ErrorCode::UNSUPPORTED_FUNCTION_MIGRATION, "function body replacement is unsupported; remove the function in one migration and add it in the next").into());
         }
     }
     let mut dependencies = BTreeMap::new();
     for (id, function) in functions {
         let body = type_bridge_schema_compat::__internal::inspect_function_body(function)?;
         if body.has_dynamic_type_reference() {
-            return Err(failure(ErrorCode::MIGRATION_DYNAMIC_FUNCTION_REFERENCE,
-                "function body uses a dynamic type position; static schema dependencies are required").into());
+            return Err(Diagnostic::new(ErrorCode::MIGRATION_DYNAMIC_FUNCTION_REFERENCE, "function body uses a dynamic type position; static schema dependencies are required").into());
         }
         let mut required = BTreeSet::new();
         for reference in body.references() {
@@ -64,7 +62,7 @@ pub(crate) fn references<'a>(
                     continue;
                 }
                 _ => {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::RESERVED_SCHEMA_CROSS_REFERENCE,
                         "function body references the reserved TypeBridge control namespace",
                     )
@@ -72,13 +70,13 @@ pub(crate) fn references<'a>(
                 }
             }
             .ok_or_else(|| {
-                failure(
+                Diagnostic::new(
                     ErrorCode::SCHEMA_DELTA_MISSING_FUNCTION_REFERENCE,
                     "function body references an absent schema label",
                 )
             })?;
             if !inventory.contains(&dependency) {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::SCHEMA_DELTA_MISSING_FUNCTION_REFERENCE,
                     "function body references an absent schema fact",
                 )
@@ -127,7 +125,7 @@ fn scoped_role_dependencies(
             }
         }
     }
-    Err(failure(
+    Err(Diagnostic::new(
         ErrorCode::SCHEMA_DELTA_MISSING_FUNCTION_REFERENCE,
         "function body references an absent scoped role",
     )
@@ -143,8 +141,7 @@ pub(crate) fn diff_managed(
         if matches!(fact, SchemaFact::Struct(_))
             && source.fact(&fact.id()) != target.fact(&fact.id())
         {
-            return Err(failure(ErrorCode::UNSUPPORTED_STRUCT_MIGRATION,
-                "canonical migrations do not support struct definitions or changes in TypeBridge 3.0").into());
+            return Err(Diagnostic::new(ErrorCode::UNSUPPORTED_STRUCT_MIGRATION, "canonical migrations do not support struct definitions or changes in TypeBridge 3.0").into());
         }
     }
     for fact in source.facts().chain(target.facts()) {
@@ -155,8 +152,7 @@ pub(crate) fn diff_managed(
             && target.fact(&SchemaFactId::Function(id.clone())).is_some()
             && source.fact(&fact.id()) != target.fact(&fact.id())
         {
-            return Err(failure(ErrorCode::UNSUPPORTED_FUNCTION_METADATA_MIGRATION,
-                "standalone function metadata changes are unsupported; remove the function in one migration and add it in the next").into());
+            return Err(Diagnostic::new(ErrorCode::UNSUPPORTED_FUNCTION_METADATA_MIGRATION, "standalone function metadata changes are unsupported; remove the function in one migration and add it in the next").into());
         }
     }
     let dependencies = references(source.facts().chain(target.facts()))?;
@@ -189,10 +185,6 @@ pub(crate) fn apply_delta(
         context,
         &dependencies,
     )
-}
-
-fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }
 
 pub(crate) fn plan_schema_operations(

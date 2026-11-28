@@ -76,10 +76,7 @@ impl CanonicalMigrationHistoryEvidence {
     /// Require canonical membership and every discovered byte to remain exact.
     pub fn require_unchanged(&self, directory: &MigrationDirectory) -> Result<(), Diagnostic> {
         let candidates = collect_canonical_candidates(directory).map_err(|cause| {
-            failure(
-                ErrorCode::MIGRATION_HISTORY_AUTHORITY_REVALIDATION_FAILED,
-                "canonical migration authority cannot be revalidated through its retained directory",
-            )
+            Diagnostic::new(ErrorCode::MIGRATION_HISTORY_AUTHORITY_REVALIDATION_FAILED, "canonical migration authority cannot be revalidated through its retained directory")
             .with_detail("cause_code", cause.code().as_str().to_owned())
             .with_detail("cause", cause.to_string())
         })?;
@@ -98,7 +95,7 @@ impl CanonicalMigrationHistoryEvidence {
                 .difference(&observed_names)
                 .map(|path| path.display().to_string())
                 .collect::<Vec<_>>();
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_HISTORY_AUTHORITY_MEMBERSHIP_CHANGED,
                 "canonical migration file membership changed after discovery",
             )
@@ -111,7 +108,7 @@ impl CanonicalMigrationHistoryEvidence {
             let expected = &self.files[&path];
             let observed_digest = MigrationManifestDigest::compute(&candidate.bytes);
             if observed_digest != expected.digest {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::MIGRATION_HISTORY_AUTHORITY_DIGEST_CHANGED,
                     "canonical migration file digest changed after discovery",
                 )
@@ -122,7 +119,7 @@ impl CanonicalMigrationHistoryEvidence {
             // The byte comparison remains authoritative even in the presence
             // of a hypothetical digest collision.
             if candidate.bytes != expected.bytes {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::MIGRATION_HISTORY_AUTHORITY_BYTES_CHANGED,
                     "canonical migration file bytes changed after discovery",
                 )
@@ -693,7 +690,7 @@ pub fn require_adoption_authority_pair_state(
     {
         return Ok(());
     }
-    Err(failure(
+    Err(Diagnostic::new(
         ErrorCode::MIGRATION_ADOPTION_AUTHORITY_INCOMPLETE,
         "adopted genesis and one sole-root legacy bridge must be present together",
     )
@@ -825,7 +822,7 @@ pub fn discover_history_for_profile_upgrade_in(
 ) -> Result<MigrationProfileUpgrade, Diagnostic> {
     let target =
         MigrationProfile::for_semantic_profile(workspace.semantic_profile()).ok_or_else(|| {
-            upgrade_failure(
+            Diagnostic::new(
                 ErrorCode::MIGRATION_UPGRADE_PROFILE_UNSUPPORTED_TARGET,
                 "the workspace semantic profile is not a migration profile",
             )
@@ -845,7 +842,7 @@ pub fn discover_history_for_profile_upgrade_in(
     }
     let parent = match graph.heads() {
         [] => {
-            return Err(upgrade_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_UPGRADE_PROFILE_EMPTY_HISTORY,
                 "an empty migration history has no TypeDB line to upgrade from",
             ));
@@ -853,7 +850,7 @@ pub fn discover_history_for_profile_upgrade_in(
         [head] => head.clone(),
         heads => {
             return Err(divergent_heads(
-                upgrade_failure(
+                Diagnostic::new(
                     ErrorCode::MIGRATION_UPGRADE_PROFILE_DIVERGENT_HEADS,
                     "a profile upgrade needs one history head; merge the heads first",
                 ),
@@ -864,7 +861,7 @@ pub fn discover_history_for_profile_upgrade_in(
     // Without a bridge the lineage rules keep every manifest on one profile.
     let history_profile = graph.manifests[&parent].semantic_profile().id();
     let from = MigrationProfile::for_semantic_profile(history_profile).ok_or_else(|| {
-        upgrade_failure(
+        Diagnostic::new(
             ErrorCode::MIGRATION_UPGRADE_PROFILE_UNSUPPORTED_HISTORY,
             "the migration history is on a profile with no migration registry",
         )
@@ -878,11 +875,11 @@ pub fn discover_history_for_profile_upgrade_in(
                 parent,
             });
         }
-        std::cmp::Ordering::Equal => upgrade_failure(
+        std::cmp::Ordering::Equal => Diagnostic::new(
             ErrorCode::MIGRATION_UPGRADE_PROFILE_SAME_PROFILE,
             "the migration history is already on the workspace profile",
         ),
-        std::cmp::Ordering::Greater => upgrade_failure(
+        std::cmp::Ordering::Greater => Diagnostic::new(
             ErrorCode::MIGRATION_UPGRADE_PROFILE_DOWNGRADE,
             "the migration history is on a newer profile than the workspace",
         ),
@@ -893,10 +890,6 @@ pub fn discover_history_for_profile_upgrade_in(
             "workspace_profile",
             workspace.semantic_profile().as_str().to_owned(),
         ))
-}
-
-fn upgrade_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }
 
 /// Discover and replay-verify a history without requiring its heads to be on
@@ -1207,7 +1200,7 @@ fn read_bounded(
             )
         })?;
     if bytes.len() > limit {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_DISCOVERY_FILE_OVERSIZED,
             "canonical migration file exceeds the document byte ceiling",
         ));
@@ -1222,7 +1215,7 @@ fn collect_canonical_candidates(
         .entries(MAX_HISTORY_DIRECTORY_ENTRIES)
         .map_err(|error| {
             if error.kind() == std::io::ErrorKind::InvalidData {
-                failure(
+                Diagnostic::new(
                     ErrorCode::MIGRATION_DISCOVERY_ENTRY_LIMIT,
                     "canonical migration directory exceeds the entry ceiling",
                 )
@@ -1275,7 +1268,7 @@ fn collect_canonical_candidates(
         // the aggregate is capped before the next allocation, not after.
         aggregate_bytes = aggregate_bytes.saturating_add(bytes.len());
         if aggregate_bytes > MAX_HISTORY_AGGREGATE_BYTES {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_DISCOVERY_HISTORY_LIMIT,
                 "canonical migration history exceeds the aggregate byte ceiling",
             ));
@@ -1434,13 +1427,9 @@ pub(crate) fn display_id(id: &MigrationId) -> String {
 }
 
 fn graph_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    failure(code, message)
+    Diagnostic::new(code, message)
 }
 
 fn discovery_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    failure(code, message)
-}
-
-fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
     Diagnostic::new(code, message)
 }

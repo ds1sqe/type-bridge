@@ -75,19 +75,19 @@ impl MigrationSafetyPolicy {
     ) -> Result<Self, Diagnostic> {
         match (class, decision) {
             (SafetyClass::Destructive | SafetyClass::Opaque, SafetyPolicyDecision::Allow) => {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::MIGRATION_POLICY_FORBIDDEN_ALLOW,
                     "destructive and opaque work cannot carry a standing allowance",
                 ));
             }
             (SafetyClass::BackfillRequired, SafetyPolicyDecision::Allow) => {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::MIGRATION_POLICY_FORBIDDEN_ALLOW,
                     "backfill work cannot carry a standing allowance",
                 ));
             }
             (SafetyClass::Unsupported, decision) if decision != SafetyPolicyDecision::Reject => {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::MIGRATION_POLICY_UNRESOLVABLE_CLASS,
                     "unsupported work cannot be admitted by policy",
                 ));
@@ -211,8 +211,4 @@ impl MigrationApplyApproval {
             && self.lowering_profile == *manifest.lowering_profile()
             && self.manifest_digest == verified_manifest_digest(manifest)?)
     }
-}
-
-fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }

@@ -18,7 +18,7 @@ use type_bridge_schema::{ManagedDeltaContext, managed_schema_state};
 
 use crate::function_dependencies::apply_delta;
 use crate::generate::{
-    GeneratedMigration, allocate_migration_name, author_delta_segment, failure, next_ordinal,
+    GeneratedMigration, allocate_migration_name, author_delta_segment, next_ordinal,
     require_app_label, unnumbered_name, verify_steps,
 };
 use crate::history::{MigrationHistoryGraph, MigrationMergeBase, display_id};
@@ -113,7 +113,7 @@ pub fn select_merge_heads(
 ) -> Result<[MigrationId; 2], Diagnostic> {
     let heads = graph.heads();
     let heads_required = || {
-        failure(
+        Diagnostic::new(
             ErrorCode::MIGRATION_MERGE_HEADS_REQUIRED,
             "a merge joins exactly two distinct history heads",
         )
@@ -123,7 +123,7 @@ pub fn select_merge_heads(
         (Some(pair), _) => {
             for id in pair {
                 if graph.manifest(id).is_none() {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::MIGRATION_MERGE_UNKNOWN_HEAD,
                         "merge head is outside verified history",
                     )
@@ -140,7 +140,7 @@ pub fn select_merge_heads(
         }
         (None, [first, second]) => [first.clone(), second.clone()],
         (None, [] | [_]) => {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_MERGE_NOT_DIVERGENT,
                 "the history has at most one head; there is nothing to merge",
             ));
@@ -190,7 +190,7 @@ pub fn generate_merge_migration(
     for head in &heads {
         let profile = manifest(head).semantic_profile().id();
         if profile != request.context.semantic_profile() {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_MERGE_PROFILE_DIVERGENCE,
                 "a merged head is on another semantic profile than the workspace",
             )
@@ -222,7 +222,7 @@ pub fn generate_merge_migration(
         .chain(&arm_ids)
         .any(|id| graph.manifest(id).is_some())
     {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_GENERATION_DUPLICATE_NAME,
             "allocated migration identity already exists in verified history",
         )
@@ -420,7 +420,7 @@ pub fn select_rebase_branch(
 ) -> Result<MigrationId, Diagnostic> {
     let heads = graph.heads();
     let heads_required = || {
-        failure(
+        Diagnostic::new(
             ErrorCode::MIGRATION_REBASE_HEADS_REQUIRED,
             "a rebase moves one history head onto another",
         )
@@ -428,7 +428,7 @@ pub fn select_rebase_branch(
     };
     for id in std::iter::once(onto).chain(branch) {
         if graph.manifest(id).is_none() {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_REBASE_UNKNOWN_MIGRATION,
                 "rebase names a migration outside verified history",
             )
@@ -504,7 +504,7 @@ pub fn generate_rebase(
             || candidate.is_profile_bridge()
             || candidate.is_legacy_bridge()
         {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_REBASE_NONLINEAR_BRANCH,
                 "a rebased branch is a chain of single-parent ordinary migrations",
             )
@@ -519,10 +519,7 @@ pub fn generate_rebase(
             .map(display_id)
             .collect::<Vec<_>>();
         if !applied.is_empty() {
-            return Err(failure(
-                ErrorCode::MIGRATION_REBASE_BRANCH_APPLIED,
-                "an environment holds a migration of the rebased branch, applied or in an open plan",
-            )
+            return Err(Diagnostic::new(ErrorCode::MIGRATION_REBASE_BRANCH_APPLIED, "an environment holds a migration of the rebased branch, applied or in an open plan")
             .with_detail("environment", (*environment).to_owned())
             .with_detail("migrations", applied)
             .with_detail(
@@ -536,7 +533,7 @@ pub fn generate_rebase(
     for head in [onto, &branch] {
         let profile = manifest(head).semantic_profile().id();
         if profile != request.context.semantic_profile() {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_MERGE_PROFILE_DIVERGENCE,
                 "a rebased head is on another semantic profile than the workspace",
             )
@@ -640,7 +637,7 @@ pub fn render_join_preview(
         .manifest(join)
         .filter(|manifest| manifest.is_join())
         .ok_or_else(|| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::MIGRATION_PREVIEW_NOT_A_JOIN,
                 "join preview requested for a migration that is not a join in history",
             )
@@ -728,7 +725,7 @@ impl Transplant<'_> {
             "resolve-schema-delta",
         )
         .map_err(|cause| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::MIGRATION_MERGE_ARM_UNREPRESENTABLE,
                 "no schema delta can bring the arm to the workspace schema",
             )
@@ -874,7 +871,7 @@ fn step_failure(
     step: &str,
     cause: &Diagnostic,
 ) -> Diagnostic {
-    failure(code, message)
+    Diagnostic::new(code, message)
         .with_detail("migration_id", display_id(migration))
         .with_detail("step", step.to_owned())
         .with_detail("cause", cause.code().as_str().to_owned())
