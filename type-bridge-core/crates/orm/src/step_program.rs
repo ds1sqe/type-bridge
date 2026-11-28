@@ -117,7 +117,7 @@ impl StepProgram {
                         ResultColumn::Model { type_id, .. } | ResultColumn::Collect { type_id } => {
                             Some((*binding, descriptor(type_id)))
                         }
-                        ResultColumn::Value => None,
+                        ResultColumn::Value { .. } => None,
                     })
                     .collect();
                 // Collected columns are named, not inferred from the plan.
@@ -145,25 +145,6 @@ impl StepProgram {
                     })
                     .map(|(binding, _)| *binding)
                     .collect();
-                // ponytail: rows of optional models alone have no required
-                // model to anchor the proof; supported once a proof can be
-                // empty of required columns.
-                if !stack.optional.is_empty()
-                    && !shapes.iter().any(|shape| {
-                        matches!(
-                            shape,
-                            ResultColumn::Model {
-                                optional: false,
-                                ..
-                            }
-                        )
-                    })
-                {
-                    return Err(Diagnostic::new(
-                        ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
-                        "a step's optional model columns need a required model column beside them",
-                    ));
-                }
                 // The selection's match runs once; staging bounds the
                 // hydrations' provider bytes by the statement's limits.
                 stack.prepare_select_once(&registry, u64::MAX)?;

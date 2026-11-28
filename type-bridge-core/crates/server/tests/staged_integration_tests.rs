@@ -3534,6 +3534,128 @@ async fn step_write_row_ranges_hold_over_the_proxy_before_commit() {
     drop_database(direct).await;
 }
 
+/// A value reading an optional column's thing is absent with it, rows of
+/// optional models alone answer, and a sort over the absent value keeps
+/// TypeDB's order (absent first ascending, last descending), alike
+/// directly, borrowed and over the proxy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn step_optional_values_are_absent_with_their_thing_on_every_target() {
+    use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
+    use type_bridge_contract::query_plan::OrderDirection;
+    use type_bridge_contract::query_steps::{Column, Thing, select};
+    use type_bridge_orm::QueryExecutionResourceLimits;
+    use type_bridge_orm::step_program::StepProgram;
+    if !staged_live::given_rows_supported(
+        "step_optional_values_are_absent_with_their_thing_on_every_target",
+    )
+    .await
+    {
+        return;
+    }
+    let (installed, declared) = step_projection();
+    let registry = installed.manager_registry().unwrap();
+    let account = Thing::exact(TypeId::new(TypeKind::Entity, "account").unwrap());
+    let bought = Thing::exact(TypeId::new(TypeKind::Relation, "purchase").unwrap());
+    let bought = bought.and(bought.links(RoleId::new("purchase", "buyer").unwrap(), &account));
+    let order = bought.field(AttributeId::new("order-id").unwrap());
+    let program = |direction| {
+        let read = select(vec![
+            Column::Value(account.field(AttributeId::new("account-id").unwrap())),
+            Column::Optional(bought.clone()),
+            Column::Value(order.clone()),
+        ])
+        .sort(vec![(order.clone(), direction)]);
+        StepProgram::new(Arc::clone(&registry), read.record().unwrap()).unwrap()
+    };
+    let ascending = program(OrderDirection::Ascending);
+    let descending = program(OrderDirection::Descending);
+    // Per row: the account, whether its purchase is there, the order.
+    let rows = |db: &type_bridge_orm::Database,
+                program: &StepProgram,
+                outcome: &type_bridge_orm::step_program::StepOutcome| {
+        let rows = type_bridge_orm::step_rows::step_rows(
+            program,
+            outcome,
+            Some(type_bridge_orm::step_rows::RowModels {
+                installed: &installed,
+                registry: &registry,
+                origin: type_bridge_orm::ProjectedQueryOrigin::for_database(db),
+            }),
+        )
+        .unwrap()["rows"]
+            .clone();
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row[0].as_str().unwrap().to_owned(),
+                    !row[1].is_null(),
+                    row[2].as_str().map(str::to_owned),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let absent = ("A2".to_owned(), false, None);
+    let bought_once = ("A1".to_owned(), true, Some("O1".to_owned()));
+    let first = vec![absent.clone(), bought_once.clone()];
+    let last = vec![bought_once, absent];
+    let (_, direct) = seeded("step-optional-value-direct").await;
+    let (_, borrowed) = seeded("step-optional-value-borrowed").await;
+    let (name, proxied) = seeded("step-optional-value-proxy").await;
+    for db in [&direct, &borrowed, &proxied] {
+        db.execute_raw(
+            r#"insert $a2 isa account, has account-id "A2", has balance 10;"#,
+            TxType::Write,
+        )
+        .await
+        .expect("account");
+        db.execute_raw(
+            r#"match $a1 isa account, has account-id "A1"; $i isa item, has item-id "I1";
+               insert (buyer: $a1, item: $i) isa purchase, has order-id "O1";"#,
+            TxType::Write,
+        )
+        .await
+        .expect("purchase");
+    }
+    let limits = QueryExecutionResourceLimits::default;
+    let proxy = staged_live::proxy_with(
+        &name,
+        LivePolicy {
+            vouch: true,
+            ..LivePolicy::default()
+        },
+        false,
+        declared.clone(),
+        STEP_SCOPE,
+    )
+    .await;
+    for (program, expected) in [(&ascending, &first), (&descending, &last)] {
+        let outcome = direct.read_step(program, limits()).await.expect("direct");
+        assert_eq!(&rows(&direct, program, &outcome), expected);
+        let mut tx = borrowed.transaction(TransactionOptions::default());
+        let staged = program.stage(&mut tx, limits()).expect("staged");
+        tx.commit().await.expect("borrowed commit");
+        assert_eq!(
+            &rows(&borrowed, program, &staged.outcome().expect("answer")),
+            expected
+        );
+        let (mut remote, _) = sdk_transaction(&proxy, false);
+        let staged = program
+            .stage(&mut remote, limits())
+            .expect("staged over the proxy");
+        remote.commit().await.expect("proxy commit");
+        assert_eq!(
+            &rows(&proxied, program, &staged.outcome().expect("answer")),
+            expected
+        );
+    }
+    for db in [direct, borrowed, proxied] {
+        drop_database(db).await;
+    }
+}
+
 /// A purchase that selects its item and buyer answers both as written: the
 /// write runs once, then each model is read back by literal IID in the
 /// same transaction, alike directly, borrowed and over the proxy.

@@ -413,10 +413,25 @@ fn shape_things(shape: &Shape) -> Vec<Thing> {
     let mut things = Vec::new();
     match shape {
         Shape::Rows(columns) | Shape::Count(columns) | Shape::Exists(columns) => {
+            // A value reading an optional column's thing keeps it optional.
+            let optional: Vec<usize> = columns
+                .iter()
+                .filter_map(|column| match column {
+                    Column::Optional(thing) => Some(identity(thing)),
+                    _ => None,
+                })
+                .collect();
             for column in columns {
                 match column {
                     Column::Model(thing) => things.push(thing.clone()),
-                    Column::Value(value) => owners(value, &mut things),
+                    Column::Value(value) => {
+                        let mut read = Vec::new();
+                        owners(value, &mut read);
+                        things.extend(
+                            read.into_iter()
+                                .filter(|thing| !optional.contains(&identity(thing))),
+                        );
+                    }
                     Column::Optional(_) | Column::Collect(_) => {}
                 }
             }
@@ -740,7 +755,10 @@ pub enum ResultColumn {
         optional: bool,
     },
     /// A value.
-    Value,
+    Value {
+        /// Absent in rows without the optional column's thing it reads.
+        optional: bool,
+    },
     /// The models of this declared type that match with the row, in IID
     /// order.
     Collect {
@@ -811,6 +829,10 @@ struct Flatten {
     matched: bool,
     /// Optional columns' things matched inside their `try`.
     in_try: BTreeSet<usize>,
+    /// The things of the statement's optional columns.
+    optional: BTreeSet<usize>,
+    /// Values read inside an optional column's `try`, by value identity.
+    optional_values: BTreeSet<usize>,
     /// Things read inside a `not` or `any`, for refinements of matched
     /// things to join the scope that matches them.
     nested: Vec<Thing>,
@@ -855,6 +877,11 @@ fn owners(value: &Value, out: &mut Vec<Thing>) {
     }
 }
 
+/// A value's identity, as the operand cache keys it.
+fn value_key(value: &Value) -> usize {
+    Arc::as_ptr(&value.0) as *const () as usize
+}
+
 fn unbound(message: &'static str) -> Diagnostic {
     Diagnostic::new(ErrorCode::QUERY_PLAN_STEP_VALUE_UNBOUND, message)
 }
@@ -877,6 +904,8 @@ impl Flatten {
             fresh: false,
             matched: false,
             in_try: BTreeSet::new(),
+            optional: BTreeSet::new(),
+            optional_values: BTreeSet::new(),
             nested: Vec::new(),
             planned: BTreeSet::new(),
             refined: BTreeSet::new(),
@@ -959,6 +988,18 @@ impl Flatten {
         owners(value, &mut things);
         for thing in &things {
             self.mention(thing, pending);
+        }
+    }
+
+    /// Mention what a selected or sorted value reads, but an optional
+    /// column's thing: the value is read inside that thing's `try`.
+    fn mention_beside_optional(&mut self, value: &Value, pending: &mut Vec<Thing>) {
+        let mut things = Vec::new();
+        owners(value, &mut things);
+        for thing in &things {
+            if !self.optional.contains(&identity(thing)) {
+                self.mention(thing, pending);
+            }
         }
     }
 
@@ -1085,7 +1126,7 @@ impl Flatten {
         for column in columns {
             match column {
                 Column::Model(thing) => self.mention(thing, pending),
-                Column::Value(value) => self.mention_value(value, pending),
+                Column::Value(value) => self.mention_beside_optional(value, pending),
                 // Matched in its `try`, after the window for a collect.
                 Column::Optional(_) | Column::Collect(_) => {}
             }
@@ -1479,7 +1520,9 @@ impl Flatten {
                 Column::Value(value) => {
                     let operand = self.operand(value)?;
                     bindings.push(binding_of(operand, "a selected value must read a thing")?);
-                    shapes.push(ResultColumn::Value);
+                    shapes.push(ResultColumn::Value {
+                        optional: self.optional_values.contains(&value_key(value)),
+                    });
                 }
                 // Bound after the window, by `collect`.
                 Column::Collect(thing) => {
@@ -1582,6 +1625,15 @@ impl Step {
             ));
         }
         let mut flatten = Flatten::new();
+        if let Shape::Rows(columns) = &node.shape {
+            flatten.optional = columns
+                .iter()
+                .filter_map(|column| match column {
+                    Column::Optional(thing) => Some(identity(thing)),
+                    _ => None,
+                })
+                .collect();
+        }
         // Things, in first-mention order: earlier and parent steps' results,
         // stages in order, then the result.
         let mut pending = Vec::new();
@@ -1593,7 +1645,7 @@ impl Step {
             match stage {
                 Stage::Sort(terms) => {
                     for (value, _) in terms {
-                        flatten.mention_value(value, &mut pending);
+                        flatten.mention_beside_optional(value, &mut pending);
                     }
                 }
                 Stage::Offset(_) | Stage::Limit(_) => {}
@@ -1637,28 +1689,22 @@ impl Step {
                 "a collected column is read only by a plan that does not write",
             ));
         }
-        // A value column reading an optional column's thing would make it
-        // required and drop the rows without it.
+        // Selected and sorted values: one reading an optional column's
+        // thing is read inside its `try`, absent with it.
+        let mut values: Vec<&Value> = node
+            .stages
+            .iter()
+            .filter_map(|stage| match stage {
+                Stage::Sort(terms) => Some(terms.iter().map(|(value, _)| value)),
+                _ => None,
+            })
+            .flatten()
+            .collect();
         if let Shape::Rows(columns) = &node.shape {
-            let optional: BTreeSet<usize> = columns
-                .iter()
-                .filter_map(|column| match column {
-                    Column::Optional(thing) => Some(identity(thing)),
-                    _ => None,
-                })
-                .collect();
-            for column in columns {
-                if let Column::Value(value) = column {
-                    let mut read = Vec::new();
-                    owners(value, &mut read);
-                    if read.iter().any(|thing| optional.contains(&identity(thing))) {
-                        return Err(Diagnostic::new(
-                            ErrorCode::QUERY_PLAN_STEP_OPTIONAL_VALUE,
-                            "a value column reads a thing an optional column may leave absent",
-                        ));
-                    }
-                }
-            }
+            values.extend(columns.iter().filter_map(|column| match column {
+                Column::Value(value) => Some(value),
+                _ => None,
+            }));
         }
         let mut optional: Vec<Thing> = Vec::new();
         match &node.shape {
@@ -1735,6 +1781,25 @@ impl Step {
                 if matches!(other.root.as_ref(), Root::Matched { .. }) {
                     flatten.emit_conditions(other)?;
                 }
+            }
+            for value in &values {
+                let mut read = Vec::new();
+                owners(value, &mut read);
+                if !read.iter().any(|other| other.same(thing)) {
+                    continue;
+                }
+                // Each `try` binds only its own thing.
+                if read.iter().any(|other| {
+                    !other.same(thing) && optional.iter().any(|tried| tried.same(other))
+                }) {
+                    return Err(Diagnostic::new(
+                        ErrorCode::QUERY_PLAN_STEP_OPTIONAL_VALUE,
+                        "a value reads the things of two optional columns",
+                    ));
+                }
+                let operand = flatten.operand(value)?;
+                flatten.operands.insert(value_key(value), operand);
+                flatten.optional_values.insert(value_key(value));
             }
             flatten.end();
             flatten.in_try.insert(identity(thing));

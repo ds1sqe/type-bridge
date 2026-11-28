@@ -452,6 +452,8 @@ fn validate_read_stages(
 ) -> Result<(BTreeSet<BindingId>, BTreeSet<BindingId>, bool), Diagnostic> {
     let mut previous_ordinal = 0u8;
     let mut has_sort = false;
+    // A global reduce's possibly absent values, which order nothing.
+    let mut reduced_absent = BTreeSet::new();
     for stage in rest {
         let ordinal = stage.ordinal();
         if ordinal <= previous_ordinal {
@@ -568,6 +570,7 @@ fn validate_read_stages(
                 } else {
                     BTreeSet::new()
                 };
+                reduced_absent.clone_from(&optional);
                 mandatory = next_visible
                     .into_iter()
                     .filter(|binding| !optional.contains(binding))
@@ -582,12 +585,15 @@ fn validate_read_stages(
                 }
                 let mut sorted = BTreeSet::new();
                 for term in terms {
-                    // Absence has no defined position in a total order;
-                    // sort keys stay mandatory.
-                    if !mandatory.contains(&term.binding()) {
+                    // A `try` binding sorts as TypeDB orders absence: first
+                    // ascending, last descending.
+                    if !mandatory.contains(&term.binding())
+                        && (!optional.contains(&term.binding())
+                            || reduced_absent.contains(&term.binding()))
+                    {
                         return Err(Diagnostic::new(
                             crate::error_code::ErrorCode::QUERY_PLAN_STAGE_UNKNOWN_BINDING,
-                            "sort references a binding outside the mandatory row environment",
+                            "sort references a binding outside the row environment",
                         ));
                     }
                     if !sorted.insert(term.binding()) {

@@ -1868,14 +1868,28 @@ impl PlanFetchStack {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let tuples = selected_tuples.iter().cloned().collect::<BTreeSet<_>>();
-        let (request, result) = tuple_proof(
-            registry,
-            &required,
-            graph,
-            &tuples,
-            self.selection_plan().limits(),
-            limits,
-        )?;
+        // Rows of optional models alone share no model: their proof is an
+        // empty one over the first, as a proof needs a slot, and each row's
+        // cells come from the selection and the optional columns' proofs.
+        let (request, result) = if required.is_empty() {
+            tuple_proof(
+                registry,
+                &self.model_slots[..1],
+                GraphBuilder::new(reply_limits),
+                &BTreeSet::new(),
+                self.selection_plan().limits(),
+                limits,
+            )?
+        } else {
+            tuple_proof(
+                registry,
+                &required,
+                graph,
+                &tuples,
+                self.selection_plan().limits(),
+                limits,
+            )?
+        };
         // Each optional column: its model per row, or none, proved alone.
         let mut optionals = Vec::with_capacity(optional.len());
         for (binding, descriptor) in self

@@ -8228,7 +8228,7 @@
     {
       "category": "invalid_plan",
       "code": "query_plan_step_optional_value",
-      "message": "a value column reads a thing an optional column may leave absent"
+      "message": "a value reads the things of two optional columns"
     },
     {
       "category": "invalid_plan",

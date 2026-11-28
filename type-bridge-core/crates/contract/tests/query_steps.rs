@@ -418,7 +418,7 @@ fn the_last_step_decides_the_result() {
             Column::Model(item.clone()),
             Column::Value(item.field(attribute("price"))),
         ])),
-        StepResult::Rows(vec![model(false), ResultColumn::Value])
+        StepResult::Rows(vec![model(false), ResultColumn::Value { optional: false }])
     );
 
     // A write answers the models it wrote; `.count()` only their number.
@@ -1247,16 +1247,72 @@ fn two_collected_columns_join_the_rows_own_thing() {
 }
 
 #[test]
-fn a_value_column_cannot_read_an_optional_columns_thing() {
-    // The value would make the purchase required and drop the rows
-    // without one.
+fn a_value_reading_an_optional_columns_thing_is_read_inside_its_try() {
+    // Selected or sorted, the purchase's field is read where the purchase
+    // is matched, so the purchase stays optional and the value is absent
+    // with it.
     let (account, purchase) = account_purchases();
+    let id = purchase.field(attribute("purchase-id"));
     let read = select(vec![
+        Column::Model(account.clone()),
+        Column::Optional(purchase.clone()),
+        Column::Value(id.clone()),
+    ])
+    .sort(vec![(
+        id,
+        type_bridge_contract::query_plan::OrderDirection::Ascending,
+    )]);
+    let recorded = read.record().unwrap();
+    assert_eq!(
+        recorded.result,
+        StepResult::Rows(vec![
+            ResultColumn::Model {
+                type_id: entity("account"),
+                optional: false
+            },
+            ResultColumn::Model {
+                type_id: purchase_type(),
+                optional: true
+            },
+            ResultColumn::Value { optional: true },
+        ])
+    );
+    let built = recorded.builder.build(&schema(), semantics()).unwrap();
+    let Some(Stage::Match { patterns }) = built.pipeline().first() else {
+        panic!("a leading match");
+    };
+    let tried: Vec<_> = patterns
+        .iter()
+        .filter_map(|pattern| match pattern {
+            type_bridge_contract::query_plan::Pattern::Read(QueryPattern::Try { patterns }) => {
+                Some(patterns)
+            }
+            _ => None,
+        })
+        .collect();
+    let [tried] = tried.as_slice() else {
+        panic!("one try: {patterns:#?}");
+    };
+    assert!(
+        tried
+            .iter()
+            .any(|pattern| matches!(pattern, QueryPattern::Has { .. })),
+        "{tried:#?}"
+    );
+    // A value reading two optional columns' things has no one `try`.
+    let other = Thing::exact(purchase_type());
+    let other = other.and(other.links(buyer_role(), &account));
+    let both = select(vec![
         Column::Model(account),
         Column::Optional(purchase.clone()),
-        Column::Value(purchase.field(attribute("purchase-id"))),
+        Column::Optional(other.clone()),
+        Column::Value(Value::arith(
+            ArithOp::Add,
+            purchase.field(attribute("price")),
+            other.field(attribute("price")),
+        )),
     ]);
-    assert_eq!(refusal(&read), "query_plan_step_optional_value");
+    assert_eq!(refusal(&both), "query_plan_step_optional_value");
 }
 
 #[test]

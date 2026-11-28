@@ -187,6 +187,7 @@ pub fn step_rows(
                                 None if matches!(
                                     shape,
                                     ResultColumn::Model { optional: true, .. }
+                                        | ResultColumn::Value { optional: true }
                                 ) =>
                                 {
                                     Ok(Json::Null)

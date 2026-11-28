@@ -631,7 +631,9 @@ fn result_json(result: &StepResult) -> serde_json::Value {
                 ResultColumn::Model { type_id, optional } => {
                     serde_json::json!({"kind": "model", "type": type_id, "optional": optional})
                 }
-                ResultColumn::Value => serde_json::json!({"kind": "value"}),
+                ResultColumn::Value { optional } => {
+                    serde_json::json!({"kind": "value", "optional": optional})
+                }
                 ResultColumn::Collect { type_id } => {
                     serde_json::json!({"kind": "collect", "type": type_id})
                 }
