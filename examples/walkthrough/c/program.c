@@ -1,4 +1,6 @@
 /* The runner owns schema setup and deletes its database on every exit. */
+/* The legacy authoring layers until this producer moves to steps (12.7). */
+#define TYPE_BRIDGE_C_LEGACY_V2 1
 #include "json.h"
 #include <assert.h>
 #include <inttypes.h>

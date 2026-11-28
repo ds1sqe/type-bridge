@@ -134,6 +134,7 @@ fn assert_wrong_owner_compile_negative(compiler: &str, stage: &Path, local: &Pat
     fs::write(&source, WRONG_OWNER_COMPILE_FAIL)
         .expect("C Manager wrong-owner compile-negative stages");
     let rejected = Command::new(compiler)
+        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .args([
             "-std=c17",
             "-Wall",
@@ -173,6 +174,7 @@ fn assert_manager_value_compile_negative(
     let source = stage.join(format!("manager-{label}-compile-fail-{compiler}.c"));
     fs::write(&source, fixture).expect("C Manager value compile-negative stages");
     let rejected = Command::new(compiler)
+        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .args([
             "-std=c17",
             "-Wall",

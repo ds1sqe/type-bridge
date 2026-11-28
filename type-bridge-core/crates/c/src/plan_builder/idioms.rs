@@ -3,14 +3,14 @@
 //! A carrier is a recorded value (a field, binding or expression of the
 //! recording) or a step value of the plan object (from a `*_step_field`
 //! call). Literals join either; arithmetic and comparisons over a step value
-//! give step values and step conditions, and the `*_step_value` and
-//! `type_bridge_plan_step_condition` calls name them as step ids. The two
-//! kinds never mix.
+//! give step values and step conditions. `*_step_value` names a step value
+//! as a step id; a step condition stays a `tb_cond_t`, which the step calls
+//! take as it is. The two kinds never mix.
 use super::*;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::query_plan::Site;
-use type_bridge_contract::query_steps::Value;
+use type_bridge_contract::query_steps::{Condition, Value};
 
 const NULL: u32 = 0;
 const LITERAL: u32 = 1;
@@ -381,6 +381,25 @@ impl TypeBridgePlanBuilder {
         }
     }
 
+    /// The step condition a typed condition of this builder names. A
+    /// poisoned one reports its constructor; a recorded or foreign one is
+    /// unknown here.
+    pub(super) fn lower_condition(
+        &mut self,
+        pointer: *mut TypeBridgePlanBuilder,
+        condition: TypeBridgePlanCondition,
+    ) -> Option<Condition> {
+        if condition.kind == POISON {
+            self.fail(constructor_error(condition.id));
+            None
+        } else if condition.kind != STEP || condition.builder != pointer.cast() {
+            self.fail(id_unknown());
+            None
+        } else {
+            self.step_condition(condition.id)
+        }
+    }
+
     /// Name a carrier of this builder as a step value id.
     fn lower_step_value(
         &mut self,
@@ -645,6 +664,18 @@ pub struct TypeBridgePlanCondition {
     id: u32,
 }
 impl TypeBridgePlanCondition {
+    /// A step condition of `builder`.
+    pub(super) fn step(builder: *mut TypeBridgePlanBuilder, id: u32) -> Self {
+        Self {
+            builder: builder.cast(),
+            kind: STEP,
+            id,
+        }
+    }
+    /// A condition that failed before any builder held it.
+    pub(super) fn poisoned() -> Self {
+        Self::poison(0)
+    }
     fn poison(id: u32) -> Self {
         Self {
             builder: ptr::null_mut(),
@@ -772,34 +803,6 @@ pub unsafe extern "C" fn type_bridge_plan_require(
         }
         statement_status(recorder)
     })
-}
-
-/// Name a typed condition over step values as a step condition id. A
-/// poisoned or recorded condition is kept on the plan and named by an id
-/// that fails when the statement is built.
-///
-/// # Safety
-/// `builder` is null or live and exclusively borrowed; `out_condition` is
-/// one writable, possibly unaligned, slot.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_plan_step_condition(
-    builder: *mut TypeBridgePlanBuilder,
-    condition: TypeBridgePlanCondition,
-    out_condition: *mut u32,
-) -> TypeBridgeStatus {
-    // SAFETY: forwarded pointer contract.
-    unsafe {
-        super::run(builder, Some(out_condition), &[], |b| {
-            if condition.kind == POISON {
-                b.fail(constructor_error(condition.id));
-            } else if condition.kind != STEP || condition.builder != builder.cast() {
-                b.fail(id_unknown());
-            } else if b.step_condition(condition.id).is_some() {
-                return condition.id;
-            }
-            b.push_condition(None)
-        })
-    }
 }
 
 /// The value of a step thing's registered field as a step carrier.

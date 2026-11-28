@@ -714,6 +714,12 @@ pub fn c_model_suffixes(kind: TypeKind) -> impl Iterator<Item = String> {
                 "plan_player_exact_view_t",
                 "result_at",
                 "rows_model_at",
+                // The step layer.
+                "get",
+                "all",
+                "rows",
+                "at",
+                "insert_with",
             ],
         ],
         _ => &[],

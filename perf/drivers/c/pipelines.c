@@ -32,6 +32,8 @@
  * TYPEDB_ADDRESS, TYPEDB_HTTP_PORT, TYPEDB_USERNAME and TYPEDB_PASSWORD.
  */
 #define _POSIX_C_SOURCE 200809L
+/* The legacy authoring layers until this producer moves to steps (12.7). */
+#define TYPE_BRIDGE_C_LEGACY_V2 1
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>

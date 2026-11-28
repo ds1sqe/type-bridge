@@ -1,11 +1,11 @@
-/* The design's purchase through the generic C step ABI, live.
+/* The design's purchase through the generated step layer, live.
  *   step_purchase direct|proxy ADDRESS HTTP_PORT DATABASE ENDPOINT
  * The database holds item I1 (stock 2, price 40) and account A1 (balance
  * 100). The program explains the purchase offline, writes it once (FIRST,
  * one row: order O1 with buyer balance 60 and item stock 1), stages two
  * counted purchases in one transaction (1, then 0 for lack of stock),
- * counts the purchases with a read (2), and checks that a read refuses a
- * write. Directly, every statement sent appears in the explanation. Every
+ * counts the purchases with a read (2), unlinks the item from both lines
+ * and links it back, and checks that a read refuses a write. Directly, every statement sent appears in the explanation. Every
  * owner is released on every path, so the sanitizers see no leak. */
 #include <shop/models.h>
 #include <stdio.h>
@@ -72,48 +72,25 @@ static void TYPE_BRIDGE_CALL listen(type_bridge_byte_view_t json, void *context)
 }
 
 /* The purchase's three steps on plan `p`, for order `order`. */
-typedef struct ids {
-  uint32_t item, account, purchase, item_id, stock, price, account_id, balance,
-      order_id, buyer_role, item_role;
-} ids_t;
-
-static type_bridge_status_t purchase(type_bridge_plan_builder_t *p, const ids_t *t,
-                                     const char *order, uint32_t steps[3]) {
+static type_bridge_status_t purchase(type_bridge_plan_builder_t *p, const char *order,
+                                     uint32_t steps[3]) {
   type_bridge_status_t status;
-  uint32_t key, item, buyer, condition, value, values[1], fields[1], created;
-  uint32_t roles[2], players[2];
+  shop_item_handle_t item;
+  shop_account_handle_t buyer;
 #define TRY(call) if ((status = (call)) != TYPE_BRIDGE_STATUS_OK) return status
-  TRY(type_bridge_plan_string_step_value(p, tb_string(view("I1")), &key));
-  TRY(type_bridge_plan_step_thing_key(p, t->item, t->item_id, key, &item));
-  TRY(type_bridge_plan_step_condition(
-      p, tb_integer_64_gt(type_bridge_plan_integer_64_step_field(p, item, t->stock), tb_integer_64(0)),
-      &condition));
-  TRY(type_bridge_plan_step_thing_and(p, item, condition, &item));
-  TRY(type_bridge_plan_string_step_value(p, tb_string(view("A1")), &key));
-  TRY(type_bridge_plan_step_thing_key(p, t->account, t->account_id, key, &buyer));
-  TRY(type_bridge_plan_step_condition(
-      p, tb_integer_64_le(type_bridge_plan_integer_64_step_field(p, item, t->price),
-                          type_bridge_plan_integer_64_step_field(p, buyer, t->balance)),
-      &condition));
-  TRY(type_bridge_plan_step_thing_and(p, buyer, condition, &buyer));
-  fields[0] = t->stock;
-  TRY(type_bridge_plan_integer_64_step_value(
-      p, tb_integer_64_sub(type_bridge_plan_integer_64_step_field(p, item, t->stock), tb_integer_64(1)),
-      &values[0]));
-  TRY(type_bridge_plan_step_set(p, item, fields, values, 1, &steps[0]));
-  fields[0] = t->balance;
-  TRY(type_bridge_plan_integer_64_step_value(
-      p, tb_integer_64_sub(type_bridge_plan_integer_64_step_field(p, buyer, t->balance),
-                           type_bridge_plan_integer_64_step_field(p, item, t->price)),
-      &values[0]));
-  TRY(type_bridge_plan_step_set(p, buyer, fields, values, 1, &steps[1]));
-  fields[0] = t->order_id;
-  TRY(type_bridge_plan_string_step_value(p, tb_string(view(order)), &value));
-  values[0] = value;
-  roles[0] = t->buyer_role, roles[1] = t->item_role;
-  players[0] = buyer, players[1] = item;
-  TRY(type_bridge_plan_step_insert(p, t->purchase, 0, fields, values, 1, roles, players, 2,
-                                   &steps[2], &created));
+  TRY(shop_item_get(p, "I1", &item));
+  TRY(shop_item_where(p, &item, tb_integer_64_gt(shop_item_plan_stock(p, item), tb_integer_64(0))));
+  TRY(shop_account_get(p, "A1", &buyer));
+  TRY(shop_account_where(p, &buyer, tb_integer_64_ge(shop_account_plan_balance(p, buyer),
+                                                     shop_item_plan_price(p, item))));
+  TRY(shop_item_set(p, item, &(shop_item_set_t){
+      .stock = tb_integer_64_sub(shop_item_plan_stock(p, item), tb_integer_64(1))}, &steps[0]));
+  TRY(shop_account_set(p, buyer, &(shop_account_set_t){
+      .balance = tb_integer_64_sub(shop_account_plan_balance(p, buyer),
+                                   shop_item_plan_price(p, item))}, &steps[1]));
+  TRY(shop_order_line_insert(p, &(shop_order_line_values_t){
+      .order_id = order, .has_order_id = true, .quantity = 1, .has_quantity = true,
+      .buyer = buyer, .item = item}, &steps[2], NULL));
 #undef TRY
   return TYPE_BRIDGE_STATUS_OK;
 }
@@ -122,9 +99,9 @@ int main(int argc, char **argv) {
   int failed = 1, direct;
   size_t count = 0, index;
   int64_t number = -1;
-  uint32_t first[3], second[3], third[3], rows_step = 0, thing = 0;
-  ids_t t;
-  const shop_purchase_plan_view_t *line = NULL;
+  uint32_t first[3], second[3], third[3], rows_step = 0;
+  shop_order_line_handle_t lines;
+  const shop_order_line_plan_view_t *line = NULL;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
   type_bridge_runtime_t *runtime = NULL;
   type_bridge_schema_package_t *package = NULL;
@@ -172,18 +149,7 @@ int main(int argc, char **argv) {
   }
 
   CHECK(shop_plan_open(NULL, &p, &diagnostics));
-  CHECK(type_bridge_plan_builder_type(p, TYPE_BRIDGE_PLAN_THING_ENTITY, view("item"), &t.item));
-  CHECK(type_bridge_plan_builder_type(p, TYPE_BRIDGE_PLAN_THING_ENTITY, view("account"), &t.account));
-  CHECK(type_bridge_plan_builder_type(p, TYPE_BRIDGE_PLAN_THING_RELATION, view("purchase"), &t.purchase));
-  CHECK(type_bridge_plan_builder_owns(p, t.item, view("item-id"), &t.item_id));
-  CHECK(type_bridge_plan_builder_owns(p, t.item, view("stock"), &t.stock));
-  CHECK(type_bridge_plan_builder_owns(p, t.item, view("price"), &t.price));
-  CHECK(type_bridge_plan_builder_owns(p, t.account, view("account-id"), &t.account_id));
-  CHECK(type_bridge_plan_builder_owns(p, t.account, view("balance"), &t.balance));
-  CHECK(type_bridge_plan_builder_owns(p, t.purchase, view("order-id"), &t.order_id));
-  CHECK(type_bridge_plan_builder_role(p, t.purchase, view("buyer"), &t.buyer_role));
-  CHECK(type_bridge_plan_builder_role(p, t.purchase, view("item"), &t.item_role));
-  CHECK(purchase(p, &t, "O1", first));
+  CHECK(purchase(p, "O1", first));
 
   /* Explain needs no connection; then write the purchase once. */
   CHECK(type_bridge_plan_step_explain(p, first, 3, TYPE_BRIDGE_PLAN_STEP_FIRST, &explanation,
@@ -197,7 +163,7 @@ int main(int argc, char **argv) {
                                              &rows, &diagnostics));
   CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
   EXPECT(count == 1);
-  CHECK(shop_purchase_rows_model_at(rows, 0, 0, &line, &diagnostics));
+  CHECK(shop_order_line_at(rows, 0, 0, &line, &diagnostics));
   EXPECT(line->has_order_id && strcmp(line->order_id, "O1") == 0);
   EXPECT(line->buyer_count == 1 && line->buyer[0].has_balance && line->buyer[0].balance == 60);
   EXPECT(line->item_count == 1 && line->item[0].has_stock && line->item[0].stock == 1);
@@ -216,8 +182,8 @@ int main(int argc, char **argv) {
   line = NULL;
 
   /* Two counted purchases staged in one transaction. */
-  CHECK(purchase(p, &t, "O2", second));
-  CHECK(purchase(p, &t, "O3", third));
+  CHECK(purchase(p, "O2", second));
+  CHECK(purchase(p, "O3", third));
   if (direct)
     CHECK(type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE, &tx,
                                            &diagnostics));
@@ -236,8 +202,8 @@ int main(int argc, char **argv) {
   }
 
   /* A read counts both purchases and refuses a write. */
-  CHECK(type_bridge_plan_step_thing(p, TYPE_BRIDGE_PLAN_STEP_EXACT, t.purchase, &thing));
-  CHECK(type_bridge_plan_step_of(p, thing, &rows_step));
+  CHECK(shop_order_line_all(p, &lines));
+  CHECK(shop_order_line_rows(p, lines, &rows_step));
   if (direct)
     CHECK(type_bridge_database_read(database, p, &rows_step, 1, TYPE_BRIDGE_PLAN_STEP_COUNT,
                                     &rows, &diagnostics));
@@ -247,6 +213,24 @@ int main(int argc, char **argv) {
   CHECK(type_bridge_rows_result_integer_64(rows, 0, 0, &number, &diagnostics));
   EXPECT(number == 2);
   type_bridge_rows_result_free(&rows);
+
+  /* Unlink the item from both lines, then link it back: two rows each. */
+  for (index = 0; index < 2; ++index) {
+    shop_item_handle_t item;
+    CHECK(shop_order_line_all(p, &lines));
+    CHECK(shop_item_get(p, "I1", &item));
+    CHECK((index == 0 ? shop_order_line_unlink_item : shop_order_line_link_item)(
+        p, lines, item, &rows_step));
+    if (direct)
+      CHECK(type_bridge_database_write(database, p, &rows_step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                       &rows, &diagnostics));
+    else
+      CHECK(type_bridge_proxy_connection_write(proxy, p, &rows_step, 1,
+                                               TYPE_BRIDGE_PLAN_STEP_ROWS, &rows, &diagnostics));
+    CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+    EXPECT(count == 2);
+    type_bridge_rows_result_free(&rows);
+  }
   EXPECT((direct ? type_bridge_database_read(database, p, first, 3, TYPE_BRIDGE_PLAN_STEP_ROWS,
                                               &rows, &diagnostics)
                  : type_bridge_proxy_connection_read(proxy, p, first, 3,

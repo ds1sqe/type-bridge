@@ -734,7 +734,7 @@ fn c_generation_reports_projection_and_token_collisions() {
         ] {
             assert!(
                 header.contains(&format!(
-                    "extern const type_bridge_projected_token_v1_t {name};"
+                    "static const type_bridge_projected_token_v1_t {name} = TB_SHOP_PROJECTED_TOKEN("
                 )),
                 "{name}"
             );

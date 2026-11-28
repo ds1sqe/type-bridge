@@ -203,6 +203,7 @@ fn compiled_c17_program_round_trips_every_contract_plan_fixture() {
     let executable = stage.path().join("round-trip");
     let native = library.parent().expect("the library has a directory");
     let compile = Command::new("cc")
+        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .args([
             "-std=c17",
             "-Wall",

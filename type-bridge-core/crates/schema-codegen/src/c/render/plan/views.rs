@@ -42,7 +42,7 @@ fn view_name(
         }
     }
 }
-pub(super) fn symbols(
+pub(super) fn type_symbols(
     projection: &RuntimeProjection,
     prefix: &str,
 ) -> Result<Vec<String>, Diagnostic> {
@@ -51,17 +51,15 @@ pub(super) fn symbols(
         .iter()
         .map(|(key, _)| view_name(projection, prefix, key))
         .collect::<Result<Vec<_>, _>>()?;
-    symbols.extend(
-        models(projection)
-            .map(|model| name(model, "result_at"))
-            .collect::<Result<Vec<_>, _>>()?,
-    );
-    symbols.extend(
-        models(projection)
-            .map(|model| name(model, "rows_model_at"))
-            .collect::<Result<Vec<_>, _>>()?,
-    );
     symbols.push(generated_symbol(prefix, "plan_view_layout_digest")?);
+    Ok(symbols)
+}
+pub(super) fn legacy_symbols(projection: &RuntimeProjection) -> Result<Vec<String>, Diagnostic> {
+    let mut symbols = Vec::new();
+    for model in models(projection) {
+        symbols.push(name(model, "result_at")?);
+        symbols.push(name(model, "rows_model_at")?);
+    }
     Ok(symbols)
 }
 fn dependencies(layout: &CViewLayout) -> Vec<CViewKey> {
@@ -303,7 +301,7 @@ pub(super) fn render_types(
     }
     Ok(())
 }
-pub(super) fn render_functions(
+pub(super) fn render_legacy_functions(
     output: &mut String,
     projection: &CProjection<'_>,
 ) -> Result<(), Diagnostic> {

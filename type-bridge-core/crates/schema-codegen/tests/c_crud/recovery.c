@@ -3,24 +3,6 @@
 #include <stddef.h>
 #include <string.h>
 
-const type_bridge_projected_token_v1_t acme_nominal_keyed_model = {
-    sizeof(type_bridge_projected_token_v1_t),
-    TYPE_BRIDGE_PROJECTED_TOKEN_VERSION,
-    TYPE_BRIDGE_PROJECTED_TOKEN_MODEL,
-    0u,
-    {0u},
-    {0u, 0u, 0u, 0u},
-};
-
-const type_bridge_projected_token_v1_t acme_nominal_keyed_identifier_field = {
-    sizeof(type_bridge_projected_token_v1_t),
-    TYPE_BRIDGE_PROJECTED_TOKEN_VERSION,
-    TYPE_BRIDGE_PROJECTED_TOKEN_FIELD,
-    0u,
-    {0u},
-    {0u, 0u, 0u, 0u},
-};
-
 #define HANDLE(type, storage) ((type *)(void *)&(storage))
 #define CONST_HANDLE(type, storage) ((const type *)(const void *)&(storage))
 #define CHECK(condition)                                                        \

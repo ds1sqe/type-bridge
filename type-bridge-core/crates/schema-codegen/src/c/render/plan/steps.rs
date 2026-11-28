@@ -1,0 +1,400 @@
+//! Nominal C wrappers over the generic step ABI; the runtime owns every rule.
+//!
+//! Each model gets a handle constructor (`get` by its one key, `all`), a
+//! refinement (`where`), its field values (`plan_<field>`), the writes
+//! (`set`, `delete`, `insert`, `put`, and per role `link_<role>` and
+//! `unlink_<role>`) and the rows of a binding (`rows`), plus a typed reader
+//! of result rows (`at`). Wrappers register through tokens and
+//! call generic exports only.
+use super::*;
+use crate::c::render::CProjection;
+
+/// A relation's create roles are named one player each. Until the values
+/// struct takes player arrays, a multi-player create role uses the generic
+/// `type_bridge_plan_step_insert`.
+fn scalar_roles(model: &ModelProjection) -> bool {
+    roles::roles(model)
+        .filter(|(_, role)| model.create().roles().contains_key(role.role()))
+        .all(|(_, role)| role.multiplicity().container() == ProjectedContainer::Scalar)
+}
+fn has_step_insert(model: &ModelProjection) -> bool {
+    has_insert(model) && scalar_roles(model)
+}
+/// The one key field and its token index, when the model has exactly one.
+fn key(model: &ModelProjection) -> Option<(usize, &FieldTokenProjection)> {
+    match model
+        .query_tokens()
+        .fields()
+        .values()
+        .enumerate()
+        .filter(|(_, field)| field.is_key())
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [(index, field)] => Some((*index, field)),
+        _ => None,
+    }
+}
+fn textual(
+    projection: &RuntimeProjection,
+    field: &FieldTokenProjection,
+) -> Result<bool, Diagnostic> {
+    Ok(!matches!(
+        query::field_domain(projection, field)?,
+        ValueTypeTag::Long | ValueTypeTag::Double | ValueTypeTag::Boolean
+    ))
+}
+/// Name a host value as a step value id in `target`: `tb_string(view)` for
+/// text, through a local view (C++ has no compound literals).
+fn lower(
+    projection: &RuntimeProjection,
+    field: &FieldTokenProjection,
+    host: &str,
+    target: &str,
+) -> Result<String, Diagnostic> {
+    let domain = domain(projection, field)?;
+    let call = |value: &str| {
+        format!("status = type_bridge_plan_{domain}_step_value(p, {value}, {target});")
+    };
+    Ok(match query::field_domain(projection, field)? {
+        ValueTypeTag::Boolean => call(&format!("tb_bool({host} ? 1u : 0u)")),
+        ValueTypeTag::Long | ValueTypeTag::Double => call(&format!("tb_{domain}({host})")),
+        _ => format!(
+            "{{ type_bridge_byte_view_t text; text.data = (const uint8_t *)({host}); text.length = ({host}) == NULL ? 0u : strlen({host}); {} }}",
+            call(&format!("tb_{domain}(text)"))
+        ),
+    })
+}
+
+pub(super) fn symbols(
+    projection: &RuntimeProjection,
+    prefix: &str,
+) -> Result<Vec<String>, Diagnostic> {
+    let mut symbols = Vec::new();
+    for model in models(projection) {
+        for suffix in ["all", "where", "set", "delete", "rows", "at"] {
+            symbols.push(name(model, suffix)?);
+        }
+        if key(model).is_some() {
+            symbols.push(name(model, "get")?);
+        }
+        if has_step_insert(model) {
+            symbols.push(name(model, "insert")?);
+            symbols.push(name(model, "put")?);
+            symbols.push(name(model, "insert_with")?);
+            if !has_values(model) {
+                symbols.push(name(model, "values_t")?);
+            }
+        }
+        for field in model.query_tokens().fields().values() {
+            symbols.push(name(
+                model,
+                &format!("plan_{}", raw_member(prefix, field)?),
+            )?);
+        }
+        for (_, role) in roles::roles(model) {
+            let member = roles::escaped_member(prefix, role.target_name())?;
+            symbols.push(name(model, &format!("link_{member}"))?);
+            symbols.push(name(model, &format!("unlink_{member}"))?);
+        }
+    }
+    Ok(symbols)
+}
+
+pub(super) fn render(
+    output: &mut String,
+    projection: &CProjection<'_>,
+    prefix: &str,
+) -> Result<(), Diagnostic> {
+    let [add, preflight] = generated_alias_helper_symbols(prefix)?;
+    let opener = generated_symbol(prefix, "plan_open")?;
+    output.push_str(
+        "\n/* Statements of steps on a plan object. A handle names a binding of its
+ * plan; where refines it in place. set, delete, insert and put give a step
+ * id; a statement is the step ids passed to type_bridge_database_read/write,
+ * stage_step or plan_step_explain. A zero set_t member leaves its field
+ * unchanged. Strings are borrowed for the call. */\n",
+    );
+    for model in models(projection).filter(|model| has_step_insert(model) && !has_values(model)) {
+        let values = name(model, "values_t")?;
+        let _ = writeln!(output, "typedef struct {values} {{");
+        let mut members = BTreeSet::new();
+        render_owned_members(output, projection, model, prefix, &mut members)?;
+        roles::render_create_members(output, projection, model, prefix, &mut members)?;
+        if members.is_empty() {
+            output.push_str("unsigned char reserved;\n");
+        }
+        let _ = writeln!(output, "}} {values};");
+    }
+    for model in models(projection) {
+        let handle = name(model, "handle_t")?;
+        let token = model_token_symbol(projection, model.id())?;
+        let opened = format!(
+            "{{ type_bridge_byte_view_t opener = {{(const uint8_t *){opener:?}, {}}}; status = type_bridge_plan_builder_type_token(p, &{token}, opener, &type); }}",
+            opener.len()
+        );
+        let all = name(model, "all")?;
+        let _ = writeln!(output, "/* Every {model} thing, subtypes included. */
+static inline type_bridge_status_t {all}(type_bridge_plan_builder_t *p, {handle} *out) {{
+type_bridge_generated_opaque_input_v1_t inputs[1]; size_t count = 0u; type_bridge_status_t status; uint32_t type = 0u; {handle} h;
+{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, p, 1u);
+status = {preflight}(inputs, count, out, sizeof(*out), NULL, 0u); if (status != TYPE_BRIDGE_STATUS_OK) return status;
+memset(out, 0, sizeof(*out)); if (p == NULL) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+memset(&h, 0, sizeof(h)); h.recording = p; h.model_ordinal = {token}.ordinal;
+{opened}
+if (status != TYPE_BRIDGE_STATUS_OK) return status;
+status = type_bridge_plan_step_thing(p, TYPE_BRIDGE_PLAN_STEP_SUBTYPES, type, &h.binding);
+memcpy(out, &h, sizeof(h));
+return status;
+}}", model = model.id().label().as_str());
+        if let Some((index, field)) = key(model) {
+            let get = name(model, "get")?;
+            let host = host_type(projection, field)?;
+            let fence = if textual(projection, field)? {
+                format!(
+                    "{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, key, key == NULL ? 0u : strlen(key) + 1u);"
+                )
+            } else {
+                String::new()
+            };
+            let null_key = if textual(projection, field)? {
+                " || key == NULL"
+            } else {
+                ""
+            };
+            let _ = writeln!(output, "/* The {model} thing whose key is `key`: at most one. */
+static inline type_bridge_status_t {get}(type_bridge_plan_builder_t *p, {host} key, {handle} *out) {{
+type_bridge_generated_opaque_input_v1_t inputs[2]; size_t count = 0u; type_bridge_status_t status; uint32_t type = 0u, value = 0u; {handle} h;
+{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, p, 1u);
+{fence}
+status = {preflight}(inputs, count, out, sizeof(*out), NULL, 0u); if (status != TYPE_BRIDGE_STATUS_OK) return status;
+memset(out, 0, sizeof(*out)); if (p == NULL{null_key}) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+memset(&h, 0, sizeof(h)); h.recording = p; h.model_ordinal = {token}.ordinal;
+{opened}
+if (status != TYPE_BRIDGE_STATUS_OK) return status;
+{lowered} if (status != TYPE_BRIDGE_STATUS_OK) return status;
+status = type_bridge_plan_step_thing_key(p, type, type_bridge_plan_builder_model_field(p, h.model_ordinal, {index}u), value, &h.binding);
+memcpy(out, &h, sizeof(h));
+return status;
+}}", model = model.id().label().as_str(), lowered = lower(projection, field, "key", "&value")?);
+        }
+        let where_ = name(model, "where")?;
+        let _ = writeln!(output, "/* Refine `h` in place: the same thing, also satisfying `condition`. */
+static inline type_bridge_status_t {where_}(type_bridge_plan_builder_t *p, {handle} *h, tb_cond_t condition) {{
+if (p == NULL || h == NULL || h->recording != p) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+return type_bridge_plan_step_thing_and(p, h->binding, condition, &h->binding);
+}}");
+        let fields = model.query_tokens().fields();
+        for (index, field) in fields.values().enumerate() {
+            let getter = name(model, &format!("plan_{}", raw_member(prefix, field)?))?;
+            let domain = domain(projection, field)?;
+            let _ = writeln!(output, "static inline tb_{domain}_t {getter}(type_bridge_plan_builder_t *p, {handle} h) {{
+return type_bridge_plan_{domain}_step_field(p, h.recording == p ? h.binding : UINT32_MAX, type_bridge_plan_builder_model_field(p, h.model_ordinal, {index}u));
+}}");
+        }
+        let set = name(model, "set")?;
+        let set_t = name(model, "set_t")?;
+        let writable_fields: Vec<_> = fields
+            .values()
+            .enumerate()
+            .filter(|(_, field)| writable(field))
+            .collect();
+        let capacity = writable_fields.len().max(1);
+        let _ = writeln!(output, "/* Write the non-zero members of `values` on `h`, once per matched row. */
+static inline type_bridge_status_t {set}(type_bridge_plan_builder_t *p, {handle} h, const {set_t} *values, uint32_t *out_step) {{
+uint32_t fields[{capacity}], ids[{capacity}]; size_t n = 0u; type_bridge_status_t status = TYPE_BRIDGE_STATUS_OK;
+if (p == NULL || h.recording != p || values == NULL) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;");
+        for (index, field) in &writable_fields {
+            let member = member(prefix, field)?;
+            let domain = domain(projection, field)?;
+            let _ = writeln!(
+                output,
+                "if (values->{member}._value._kind != 0u) {{ fields[n] = type_bridge_plan_builder_model_field(p, h.model_ordinal, {index}u); status = type_bridge_plan_{domain}_step_value(p, values->{member}, &ids[n]); if (status != TYPE_BRIDGE_STATUS_OK) return status; ++n; }}"
+            );
+        }
+        let _ = writeln!(
+            output,
+            "(void)status;
+return type_bridge_plan_step_set(p, h.binding, fields, ids, n, out_step);
+}}"
+        );
+        let delete = name(model, "delete")?;
+        let rows = name(model, "rows")?;
+        let at = name(model, "at")?;
+        let view = name(model, "plan_view_t")?;
+        let _ = writeln!(output, "static inline type_bridge_status_t {delete}(type_bridge_plan_builder_t *p, {handle} h, uint32_t *out_step) {{
+if (p == NULL || h.recording != p) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+return type_bridge_plan_step_delete(p, h.binding, out_step);
+}}
+/* `h` as a statement: rows of its model. */
+static inline type_bridge_status_t {rows}(type_bridge_plan_builder_t *p, {handle} h, uint32_t *out_step) {{
+if (p == NULL || h.recording != p) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+return type_bridge_plan_step_of(p, h.binding, out_step);
+}}
+/* The model in `column` of `row`; the view and its spans borrow `rows`. */
+static inline type_bridge_status_t {at}(const type_bridge_rows_result_t *rows, size_t row, size_t column, const {view} **out, type_bridge_execution_diagnostics_t **diagnostics) {{ return type_bridge_rows_result_model_view(rows, row, column, &{token}, (const void **)out, diagnostics); }}");
+        if has_step_insert(model) {
+            render_create(output, projection, model, prefix, &opened)?;
+        }
+        render_links(output, projection, model, prefix)?;
+    }
+    Ok(())
+}
+
+/// `<rel>_link_<role>` and `<rel>_unlink_<role>`: one player in one role of
+/// `h`, once per matched row.
+fn render_links(
+    output: &mut String,
+    projection: &RuntimeProjection,
+    model: &ModelProjection,
+    prefix: &str,
+) -> Result<(), Diagnostic> {
+    let handle = name(model, "handle_t")?;
+    for (index, role) in roles::roles(model) {
+        let member = roles::escaped_member(prefix, role.target_name())?;
+        let carrier = roles::carrier(projection, model, role, prefix)?;
+        // The player's binding, from its handle or the union's live member.
+        let player = if role.accepted_players().len() == 1 {
+            "if (player.recording != p) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\nbinding = player.binding;".to_owned()
+        } else {
+            let base = roles::base(model, role, prefix)?;
+            let mut cases = String::from("switch (player.kind) {");
+            for accepted in role.accepted_players() {
+                let variant =
+                    roles::escaped_member(prefix, projection.models()[accepted].target_name())?;
+                let tag = generated_symbol(&base, &variant)?;
+                let _ = write!(
+                    cases,
+                    "\ncase {tag}: if (player.value.{variant}.recording != p) {{ return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT; }} binding = player.value.{variant}.binding; break;"
+                );
+            }
+            cases.push_str("\ndefault: return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT; }");
+            cases
+        };
+        for (verb, unlink) in [("link", 0), ("unlink", 1)] {
+            let function = name(model, &format!("{verb}_{member}"))?;
+            let _ = writeln!(output, "static inline type_bridge_status_t {function}(type_bridge_plan_builder_t *p, {handle} h, {carrier} player, uint32_t *out_step) {{
+uint32_t binding;
+if (p == NULL || h.recording != p) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+{player}
+return type_bridge_plan_step_link(p, h.binding, type_bridge_plan_builder_model_role(p, h.model_ordinal, {index}u), binding, {unlink}u, out_step);
+}}");
+        }
+    }
+    Ok(())
+}
+
+fn render_create(
+    output: &mut String,
+    projection: &CProjection<'_>,
+    model: &ModelProjection,
+    prefix: &str,
+    opened: &str,
+) -> Result<(), Diagnostic> {
+    let [add, preflight] = generated_alias_helper_symbols(prefix)?;
+    let handle = name(model, "handle_t")?;
+    let values = name(model, "values_t")?;
+    let token = model_token_symbol(projection, model.id())?;
+    let create = name(model, "insert")?;
+    let put = name(model, "put")?;
+    let fields = model.query_tokens().fields();
+    let create_fields = model.create().fields();
+    let create_roles: Vec<_> = roles::roles(model)
+        .filter(|(_, role)| model.create().roles().contains_key(role.role()))
+        .collect();
+    let field_capacity = create_fields.len().max(1);
+    let role_capacity = create_roles.len().max(1);
+    let capacity = 2 + create_fields.len();
+    let helper = generated_symbol(&create, "with")?;
+    let _ = writeln!(output, "static inline type_bridge_status_t {helper}(type_bridge_plan_builder_t *p, uint8_t put, const {values} *values, uint32_t *out_step, {handle} *out_created) {{
+type_bridge_generated_opaque_input_v1_t inputs[{capacity}]; size_t count = 0u; type_bridge_status_t status; uint32_t type = 0u;
+uint32_t fields[{field_capacity}], ids[{field_capacity}], roles[{role_capacity}], players[{role_capacity}]; size_t n = 0u, r = 0u; {handle} h;
+{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, p, 1u);
+{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, values, sizeof(*values));
+if (values != NULL) {{");
+    for create_field in create_fields {
+        let field = &fields[create_field.token()];
+        if !textual(projection, field)? {
+            continue;
+        }
+        let member = member(prefix, field)?;
+        let present = if create_field.multiplicity().required() {
+            "true".to_owned()
+        } else {
+            format!("values->has_{member}")
+        };
+        let _ = writeln!(
+            output,
+            "if ({present} && values->{member} != NULL) {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, values->{member}, strlen(values->{member}) + 1u);"
+        );
+    }
+    let _ = writeln!(output, "}}
+status = {preflight}(inputs, count, out_step, out_step == NULL ? 0u : sizeof(*out_step), out_created, out_created == NULL ? 0u : sizeof(*out_created)); if (status != TYPE_BRIDGE_STATUS_OK) return status;
+if (out_created != NULL) memset(out_created, 0, sizeof(*out_created));
+if (p == NULL || values == NULL) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+memset(&h, 0, sizeof(h)); h.recording = p; h.model_ordinal = {token}.ordinal;
+{opened}
+if (status != TYPE_BRIDGE_STATUS_OK) return status;");
+    for create_field in create_fields {
+        let field = &fields[create_field.token()];
+        let member = member(prefix, field)?;
+        let index = fields
+            .keys()
+            .position(|id| id == create_field.token())
+            .expect("create field is a query token");
+        let present = if create_field.multiplicity().required() {
+            "true".to_owned()
+        } else {
+            format!("values->has_{member}")
+        };
+        let lowered = lower(projection, field, &format!("values->{member}"), "&ids[n]")?;
+        let _ = writeln!(
+            output,
+            "if ({present}) {{ fields[n] = type_bridge_plan_builder_model_field(p, h.model_ordinal, {index}u); {lowered} if (status != TYPE_BRIDGE_STATUS_OK) return status; ++n; }}"
+        );
+    }
+    for (index, role) in &create_roles {
+        let member = roles::escaped_member(prefix, role.target_name())?;
+        let bind = |player: &str| {
+            format!(
+                "if ({player}.recording != p) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT; roles[r] = type_bridge_plan_builder_model_role(p, h.model_ordinal, {index}u); players[r] = {player}.binding; ++r;"
+            )
+        };
+        if role.accepted_players().len() == 1 {
+            let player = format!("values->{member}");
+            let _ = writeln!(
+                output,
+                "if ({player}.recording != NULL || {player}.binding != 0u || {player}.model_ordinal != 0u) {{ {} }}",
+                bind(&player)
+            );
+        } else {
+            let base = roles::base(model, role, prefix)?;
+            let none = generated_symbol(&base, "none")?;
+            let _ = writeln!(
+                output,
+                "switch (values->{member}.kind) {{ case {none}: break;"
+            );
+            for player in role.accepted_players() {
+                let player_member =
+                    roles::escaped_member(prefix, projection.models()[player].target_name())?;
+                let tag = generated_symbol(&base, &player_member)?;
+                let _ = writeln!(
+                    output,
+                    "case {tag}: {{ {} break; }}",
+                    bind(&format!("values->{member}.value.{player_member}"))
+                );
+            }
+            output.push_str("default: return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT; }\n");
+        }
+    }
+    let _ = writeln!(output, "(void)r;
+status = type_bridge_plan_step_insert(p, type, put, fields, ids, n, roles, players, r, out_step, &h.binding);
+if (status == TYPE_BRIDGE_STATUS_OK && out_created != NULL) memcpy(out_created, &h, sizeof(h));
+return status;
+}}
+/* Insert one thing from `values`; `out_created`, when given, names it for later steps. */
+static inline type_bridge_status_t {create}(type_bridge_plan_builder_t *p, const {values} *values, uint32_t *out_step, {handle} *out_created) {{ return {helper}(p, 0u, values, out_step, out_created); }}
+/* Put: insert unless an equal thing exists. */
+static inline type_bridge_status_t {put}(type_bridge_plan_builder_t *p, const {values} *values, uint32_t *out_step, {handle} *out_created) {{ return {helper}(p, 1u, values, out_step, out_created); }}");
+    Ok(())
+}

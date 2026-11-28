@@ -1,3 +1,5 @@
+/* The legacy authoring layers until this producer moves to steps (12.7). */
+#define TYPE_BRIDGE_C_LEGACY_V2 1
 #include <manager/models.h>
 
 type_bridge_status_t manager_wrong_scalar_compile_negative(

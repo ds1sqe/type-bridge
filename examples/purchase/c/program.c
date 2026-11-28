@@ -10,6 +10,8 @@
  * It prints one JSON report. <tb_writes/models.h> is the package generated
  * from tests/contracts/sdk_conformance/writes/purchase.
  */
+/* The legacy authoring layers until this producer moves to steps (12.7). */
+#define TYPE_BRIDGE_C_LEGACY_V2 1
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>

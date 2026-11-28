@@ -2341,6 +2341,7 @@ int main(void) {
         }
         invocations += 1;
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .arg(format!("-std={standard}"))
             .args(["-Wall", "-Wextra", "-Werror", "-pedantic-errors"])
             .args(["-x", language])
@@ -2380,6 +2381,7 @@ int main(void) {
         }
         invocations += 1;
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args(["/nologo", standard, "/W4", "/WX", language])
             .arg(format!("/I{}", runtime_include.display()))
             .arg(&source)
@@ -3456,6 +3458,8 @@ int main(void) {
     .expect("pkg-config consumer source is written");
     let executable = stage.path().join("pkg-config-consumer");
     let mut compile = Command::new(compiler);
+    // The legacy authoring layers, until the producers move to steps.
+    compile.arg("-DTYPE_BRIDGE_C_LEGACY_V2");
     compile
         .args([
             "-std=c17",
@@ -3684,6 +3688,7 @@ int main(void) {
         invocations += 1;
         let executable = stage.path().join(format!("old-consumer-{compiler}"));
         let compile = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c17",
                 "-Wall",
@@ -3828,6 +3833,7 @@ int main(void) {
         invocations += 1;
         let executable = stage.path().join(format!("abi-2-0-consumer-{compiler}"));
         let compile = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c17",
                 "-Wall",
@@ -3935,7 +3941,10 @@ static int execution_code_is(
 extern const type_bridge_projected_token_v1_t *const person_token;
 
 int main(void) {
-  CHECK(person_token == &fixture_person_model);
+  /* Tokens are header-local: each translation unit holds its own const
+   * copy, which an out-of-line accessor never reads, so an output into the
+   * caller's copy is the caller's const violation, not an aliased input. */
+  CHECK(person_token != &fixture_person_model);
   type_bridge_byte_view_t actual = {0};
   type_bridge_schema_package_t *package =
       (type_bridge_schema_package_t *)(uintptr_t)1u;
@@ -4081,17 +4090,6 @@ int main(void) {
 
     execution_diagnostics =
         (type_bridge_execution_diagnostics_t *)(uintptr_t)1u;
-    CHECK(fixture_identifier_value(
-              identifier,
-              (type_bridge_byte_view_t *)(
-                  (uint8_t *)&fixture_identifier_model + 1u),
-              &execution_diagnostics) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
-    CHECK(execution_diagnostics ==
-          (type_bridge_execution_diagnostics_t *)(uintptr_t)1u);
-    execution_diagnostics = NULL;
-
-    execution_diagnostics =
-        (type_bridge_execution_diagnostics_t *)(uintptr_t)1u;
     CHECK(fixture_identifier_value(identifier, NULL,
                                    &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
@@ -4162,9 +4160,10 @@ int main(void) {
           sizeof(type_bridge_projected_field_input_v1_t), 1u,
           &fixture_person_identifier_field, identifier_values, 1u,
           {0u, 0u, 0u, 0u}};
+      /* The other translation unit's copy of the person token. */
       const type_bridge_projected_reference_descriptor_v1_t reference_descriptor = {
           sizeof(type_bridge_projected_reference_descriptor_v1_t), 1u,
-          &fixture_person_model, VIEW("0xabc"), &key, 1u,
+          person_token, VIEW("0xabc"), &key, 1u,
           {0u, 0u, 0u, 0u}};
       const type_bridge_projected_field_input_v1_t invalid_key = {
           sizeof(type_bridge_projected_field_input_v1_t), 1u,
@@ -4184,6 +4183,25 @@ int main(void) {
       CHECK(type_bridge_projected_reference_open_v1(
                 package, &reference_descriptor, &person_reference,
                 &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
+      {
+        /* Copies of one token compare equal through the ABI, wherever they
+         * live; another model's token does not. */
+        type_bridge_projected_token_v1_t *copy = malloc(sizeof(*copy));
+        CHECK(copy != NULL);
+        memcpy(copy, &fixture_person_model, sizeof(*copy));
+        CHECK(type_bridge_projected_reference_validate_model(
+                  person_reference, &fixture_person_model,
+                  &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
+        CHECK(type_bridge_projected_reference_validate_model(
+                  person_reference, copy, &execution_diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK);
+        free(copy);
+        CHECK(type_bridge_projected_reference_validate_model(
+                  person_reference, &fixture_membership_model,
+                  &execution_diagnostics) != TYPE_BRIDGE_STATUS_OK);
+        CHECK(type_bridge_execution_diagnostics_close(&execution_diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK);
+      }
       CHECK(type_bridge_projected_reference_open_v1(
                 package, &invalid_reference, &extracted_reference,
                 &execution_diagnostics) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
@@ -4379,18 +4397,6 @@ int main(void) {
 
       execution_diagnostics =
           (type_bridge_execution_diagnostics_t *)(uintptr_t)1u;
-      CHECK(fixture_person_iid(
-                (const fixture_person *)person_thing,
-                (type_bridge_byte_view_t *)(
-                    (uint8_t *)&fixture_person_model + 1u),
-                &execution_diagnostics) ==
-            TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
-      CHECK(execution_diagnostics ==
-            (type_bridge_execution_diagnostics_t *)(uintptr_t)1u);
-      execution_diagnostics = NULL;
-
-      execution_diagnostics =
-          (type_bridge_execution_diagnostics_t *)(uintptr_t)1u;
       CHECK(fixture_person_iid((const fixture_person *)person_thing,
                                NULL, &execution_diagnostics) ==
             TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
@@ -4485,6 +4491,7 @@ int main(void) {
         invocations += 1;
         let executable = stage.path().join(format!("consumer-{compiler}"));
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c17",
                 "-Wall",
@@ -4890,6 +4897,7 @@ int main(void) {
         invocations += 1;
         let executable = stage.path().join(format!("relation-consumer-{compiler}"));
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c17",
                 "-Wall",
@@ -5472,6 +5480,7 @@ int main(void) {
         invocations += 1;
         let executable = stage.path().join(format!("ordered-consumer-{compiler}"));
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c17",
                 "-Wall",
@@ -5603,6 +5612,7 @@ int main(void) {
         .expect("native library has a parent directory");
     let executable = stage.path().join("sanitized-consumer");
     let output = Command::new(compiler)
+        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .args([
             "-std=c17",
             "-Wall",
@@ -6986,6 +6996,7 @@ int main(void) {
         .expect("native library has a parent directory");
     let executable = stage.path().join("runtime-live");
     let compile = Command::new(compiler)
+        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .args([
             "-std=c17",
             "-Wall",
@@ -7422,6 +7433,7 @@ int main(void) {
         .expect("native library has a parent directory");
     let executable = stage.path().join("staged-live");
     let compile = Command::new(compiler)
+        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .args([
             "-std=c17",
             "-Wall",
@@ -7852,6 +7864,7 @@ int main(void) {{
         .expect("native library has a parent directory");
     let executable = stage.path().join("builder-live");
     let compile = Command::new(compiler)
+        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .args([
             "-std=c17",
             "-Wall",

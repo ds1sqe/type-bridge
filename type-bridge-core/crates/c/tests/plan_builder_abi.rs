@@ -828,6 +828,7 @@ fn c_purchase_builder_compiles_under_strict_c17_and_cpp17() {
         }
         let object = stage.path().join(format!("purchase-{compiler}.o"));
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .arg(format!("-std={standard}"))
             .args(["-Wall", "-Wextra", "-Werror", "-pedantic-errors", "-c"])
             .args(["-x", language])
@@ -923,6 +924,7 @@ int main(void) {{
     let directory = library.parent().unwrap();
     let executable = stage.path().join("purchase");
     let compile = Command::new("cc")
+        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .args([
             "-std=c17",
             "-Wall",
@@ -1840,6 +1842,7 @@ emit_plan:
     let include = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("include");
     let object = stage.path().join("models.o");
     let output = Command::new("cc")
+        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .args(["-std=c17", "-I"])
         .arg(&include)
         .arg("-I")
@@ -1857,6 +1860,7 @@ emit_plan:
     );
     let foreign_object = stage.path().join("foreign.o");
     let compiled = Command::new("cc")
+        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .args(["-std=c17", "-I"])
         .arg(&include)
         .arg("-I")
@@ -1880,6 +1884,7 @@ emit_plan:
     ] {
         let executable = stage.path().join(compiler);
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-x",
                 language,
@@ -2377,6 +2382,7 @@ int main(int argc, char **argv) {
     let include = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("include");
     let object = stage.path().join("models.o");
     let output = Command::new("cc")
+        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .args(["-std=c17", "-I"])
         .arg(&include)
         .arg("-I")
@@ -2400,6 +2406,7 @@ int main(int argc, char **argv) {
     ] {
         let executable = stage.path().join(compiler);
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-x",
                 language,
@@ -2616,6 +2623,7 @@ int main(void) {{
             "gcc"
         };
         let output = Command::new(c_compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c17",
                 "-Wall",
@@ -2639,6 +2647,7 @@ int main(void) {{
             String::from_utf8_lossy(&output.stderr)
         );
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .arg(format!("-std={standard}"))
             .args([
                 "-Wall",
@@ -2687,6 +2696,7 @@ type RowsResult = c_void;
 
 const STEP_ROWS: u32 = 0;
 const STEP_COUNT: u32 = 3;
+const STEP_EXACT: u32 = 1;
 
 unsafe extern "C" {
     fn type_bridge_plan_step_thing_key(
@@ -2699,7 +2709,7 @@ unsafe extern "C" {
     fn type_bridge_plan_step_thing_and(
         b: *mut Builder,
         thing: u32,
-        condition: u32,
+        condition: TypeBridgePlanCondition,
         out: *mut u32,
     ) -> TypeBridgeStatus;
     fn type_bridge_plan_integer_64_step_field(
@@ -2721,11 +2731,6 @@ unsafe extern "C" {
         left: TypeBridgePlanInteger64,
         right: TypeBridgePlanInteger64,
     ) -> TypeBridgePlanCondition;
-    fn type_bridge_plan_step_condition(
-        b: *mut Builder,
-        condition: TypeBridgePlanCondition,
-        out: *mut u32,
-    ) -> TypeBridgeStatus;
     fn type_bridge_plan_step_set(
         b: *mut Builder,
         thing: u32,
@@ -2756,6 +2761,45 @@ unsafe extern "C" {
         out: *mut *mut CanonicalBytes,
         out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_thing(
+        b: *mut Builder,
+        mode: u32,
+        ty: u32,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_of(b: *mut Builder, thing: u32, out: *mut u32) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_links(
+        b: *mut Builder,
+        relation: u32,
+        role: u32,
+        player: u32,
+    ) -> TypeBridgePlanCondition;
+    fn type_bridge_plan_step_has(
+        b: *mut Builder,
+        thing: u32,
+        field: u32,
+        present: u8,
+    ) -> TypeBridgePlanCondition;
+    fn type_bridge_plan_step_is(
+        b: *mut Builder,
+        thing: u32,
+        ty: u32,
+        subtypes: u8,
+    ) -> TypeBridgePlanCondition;
+    fn type_bridge_plan_step_not(
+        b: *mut Builder,
+        condition: TypeBridgePlanCondition,
+    ) -> TypeBridgePlanCondition;
+    fn type_bridge_plan_step_any(
+        b: *mut Builder,
+        conditions: *const TypeBridgePlanCondition,
+        count: usize,
+    ) -> TypeBridgePlanCondition;
+    fn type_bridge_plan_step_all(
+        b: *mut Builder,
+        conditions: *const TypeBridgePlanCondition,
+        count: usize,
+    ) -> TypeBridgePlanCondition;
     #[allow(clippy::too_many_arguments)]
     fn type_bridge_staged_transaction_stage_step(
         transaction: *mut StagedTransaction,
@@ -2891,7 +2935,6 @@ fn step_purchase(p: &B, order: &str) -> [u32; 3] {
         let field = |thing, field| type_bridge_plan_integer_64_step_field(p.0, thing, field);
         let value = |value| p.id(|b, out| type_bridge_plan_integer_64_step_value(b, value, out));
         let and = |thing, condition| {
-            let condition = p.id(|b, out| type_bridge_plan_step_condition(b, condition, out));
             p.id(|b, out| type_bridge_plan_step_thing_and(b, thing, condition, out))
         };
         let key = |ty, field, value| {
@@ -2966,9 +3009,90 @@ fn explain_steps(p: &B, steps: &[u32], result: u32) -> String {
             &mut diagnostics,
         )
     };
-    assert_eq!(status, TypeBridgeStatus::Ok, "the statement explains");
+    if status != TypeBridgeStatus::Ok {
+        panic!("the statement does not explain: {}", take_code(diagnostics));
+    }
     assert!(diagnostics.is_null());
     take_bytes(bytes)
+}
+
+/// Typed conditions from the condition calls refine a step thing and lower
+/// into its statement; a poisoned or foreign condition is refused there.
+#[test]
+fn typed_step_conditions_refine_things_and_refuse_poison_and_other_plans() {
+    let fixture = purchase_package();
+    let package = OpenPackage::new(&fixture);
+    let p = step_plan(&package);
+    // SAFETY (every call below): a live builder, readable condition arrays
+    // and one writable output slot per id.
+    unsafe {
+        let ty = |kind, label: &str| {
+            p.id(|b, out| type_bridge_plan_builder_type(b, kind, p.text(label), out))
+        };
+        let (item_type, purchase_type) = (ty(ENTITY, "item"), ty(RELATION, "purchase"));
+        let stock =
+            p.id(|b, out| type_bridge_plan_builder_owns(b, item_type, p.text("stock"), out));
+        let price =
+            p.id(|b, out| type_bridge_plan_builder_owns(b, item_type, p.text("price"), out));
+        let item_role =
+            p.id(|b, out| type_bridge_plan_builder_role(b, purchase_type, p.text("item"), out));
+        let thing = |ty| p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, ty, out));
+        let (item, purchase) = (thing(item_type), thing(purchase_type));
+        let either = [
+            type_bridge_plan_step_has(p.0, item, stock, 1),
+            type_bridge_plan_step_not(p.0, type_bridge_plan_step_has(p.0, item, price, 1)),
+        ];
+        let every = [
+            type_bridge_plan_step_any(p.0, either.as_ptr(), either.len()),
+            type_bridge_plan_step_is(p.0, item, item_type, 0),
+            type_bridge_plan_step_links(p.0, purchase, item_role, item),
+        ];
+        let refined = p.id(|b, out| {
+            type_bridge_plan_step_thing_and(
+                b,
+                item,
+                type_bridge_plan_step_all(b, every.as_ptr(), every.len()),
+                out,
+            )
+        });
+        let rows = p.id(|b, out| type_bridge_plan_step_of(b, refined, out));
+        let explained: serde_json::Value =
+            serde_json::from_str(&explain_steps(&p, &[rows], STEP_ROWS)).unwrap();
+        let statement = explained["steps"][0]["plan"]["statements"][0]
+            .as_str()
+            .unwrap();
+        for part in ["has stock", "not {", "or {", "isa! ", "links (item:"] {
+            assert!(statement.contains(part), "{part} in {statement}");
+        }
+
+        // A condition made without a plan, or on another plan, fails the
+        // plan where it is used, and the statement is refused when fired.
+        let poisoned = type_bridge_plan_step_not(ptr::null_mut(), every[0]);
+        for (condition, expected) in [
+            (poisoned, "c_plan_constructor_missing_builder"),
+            (every[0], "c_plan_builder_id_unknown"),
+        ] {
+            let p = step_plan(&package);
+            let ty = p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("item"), out));
+            let item = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, ty, out));
+            let item = p.id(|b, out| type_bridge_plan_step_thing_and(b, item, condition, out));
+            let rows = p.id(|b, out| type_bridge_plan_step_of(b, item, out));
+            let (mut bytes, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+            assert_ne!(
+                type_bridge_plan_step_explain(
+                    p.0,
+                    &rows,
+                    1,
+                    STEP_ROWS,
+                    &mut bytes,
+                    &mut diagnostics
+                ),
+                TypeBridgeStatus::Ok
+            );
+            assert!(bytes.is_null());
+            assert_eq!(take_code(diagnostics), expected);
+        }
+    }
 }
 
 #[test]
@@ -3138,15 +3262,10 @@ async fn live_purchase_database(
     name: &str,
     stock: i64,
 ) -> type_bridge_orm::Database {
-    let mut options = type_bridge_orm::ConnectOptions::default();
-    options.http_port = u16::try_from(http_port).unwrap();
-    let db = type_bridge_orm::Database::connect_with_options(
-        address, name, "admin", "password", options,
-    )
-    .await
-    .unwrap();
-    db.create_database().await.unwrap();
-    db.execute_raw(
+    live_database(
+        address,
+        http_port,
+        name,
         "define
 attribute item-id, value string; attribute stock, value integer; attribute price, value integer;
 attribute account-id, value string; attribute balance, value integer;
@@ -3155,27 +3274,77 @@ entity item, owns item-id @key, owns stock, owns price, plays purchase:item;
 entity account, owns account-id @key, owns balance, plays purchase:buyer;
 entity doctor, owns name, owns on-call;
 relation purchase, relates buyer, relates item, owns order-id;",
-        type_bridge_orm::TxType::Schema,
-    )
-    .await
-    .unwrap();
-    db.execute_raw(
         &format!(
             r#"insert $i isa item, has item-id "I1", has stock {stock}, has price 40;
                $a isa account, has account-id "A1", has balance 100;"#
         ),
-        type_bridge_orm::TxType::Write,
+    )
+    .await
+}
+
+/// The `shop` writes suite's schema, with keys, for the generated step layer.
+const SHOP_SOURCE: &str = include_str!(
+    "../../../../tests/contracts/sdk_conformance/writes/shop/schema/fragments/shop.yaml"
+);
+
+/// A fresh `shop` database holding item I1 (stock 2, price 40) and account
+/// A1 (balance 100).
+async fn live_shop_database(
+    address: &str,
+    http_port: u32,
+    name: &str,
+) -> type_bridge_orm::Database {
+    live_database(
+        address,
+        http_port,
+        name,
+        "define
+attribute account-id, value string; attribute balance, value integer;
+attribute sku, value string; attribute price, value integer; attribute stock, value integer;
+attribute order-id, value string; attribute quantity, value integer;
+entity account, owns account-id @key, owns balance @card(0..1), plays order-line:buyer;
+entity item, owns sku @key, owns price @card(0..1), owns stock @card(0..1), plays order-line:item;
+relation order-line, relates buyer, relates item, owns order-id @card(0..1), owns quantity @card(0..1);",
+        r#"insert $i isa item, has sku "I1", has stock 2, has price 40;
+           $a isa account, has account-id "A1", has balance 100;"#,
+    )
+    .await
+}
+
+async fn live_database(
+    address: &str,
+    http_port: u32,
+    name: &str,
+    schema: &str,
+    data: &str,
+) -> type_bridge_orm::Database {
+    let mut options = type_bridge_orm::ConnectOptions::default();
+    options.http_port = u16::try_from(http_port).unwrap();
+    let db = type_bridge_orm::Database::connect_with_options(
+        address, name, "admin", "password", options,
     )
     .await
     .unwrap();
+    db.create_database().await.unwrap();
+    db.execute_raw(schema, type_bridge_orm::TxType::Schema)
+        .await
+        .unwrap();
+    db.execute_raw(data, type_bridge_orm::TxType::Write)
+        .await
+        .unwrap();
     db
 }
 
 /// Count the database's purchases, then delete it.
 async fn finish_purchase_database(admin: type_bridge_orm::Database) -> usize {
+    finish_database(admin, "purchase").await
+}
+
+/// Count the matches of `$p isa {pattern}`, then delete the database.
+async fn finish_database(admin: type_bridge_orm::Database, pattern: &str) -> usize {
     let rows = match admin
         .execute_raw(
-            "match $p isa purchase; select $p;",
+            &format!("match $p isa {pattern}; select $p;"),
             type_bridge_orm::TxType::Read,
         )
         .await
@@ -3188,8 +3357,8 @@ async fn finish_purchase_database(admin: type_bridge_orm::Database) -> usize {
     rows
 }
 
-/// The purchase through the generic C step ABI, compiled as a C17 program
-/// against the shared library and the generated purchase package: explain
+/// The purchase through the generated step layer, compiled as a C17 program
+/// against the shared library and the generated `shop` package: explain
 /// offline, write it, stage two counted purchases, count with a read, and
 /// refuse a write in a read, directly (every sent statement is explained)
 /// and, with `TYPE_BRIDGE_SMOKE_SERVER`, over a proxy. With
@@ -3212,7 +3381,7 @@ fn compiled_c_step_purchase_fires_direct_and_over_a_proxy() {
         Ok(other) => panic!("TYPE_BRIDGE_C_SANITIZE must be unset or exactly `1`, got {other:?}"),
         Err(_) => false,
     };
-    let fixture = purchase_package();
+    let fixture = purchase_package::package_from_source(SHOP_SOURCE, "shop");
     let stage = TempDirectory::new("step_purchase");
     for (path, bytes) in fixture.package.files() {
         let target = stage.path().join(path);
@@ -3273,7 +3442,7 @@ fn compiled_c_step_purchase_fires_direct_and_over_a_proxy() {
     };
     for target in targets {
         let name = format!("{prefix}c_step_{target}_{}", std::process::id());
-        let admin = setup.block_on(live_purchase_database(&address, http_port, &name, 2));
+        let admin = setup.block_on(live_shop_database(&address, http_port, &name));
         let mut proxy = None;
         let mut endpoint = "-".to_owned();
         if *target == "proxy" {
@@ -3330,7 +3499,8 @@ fn compiled_c_step_purchase_fires_direct_and_over_a_proxy() {
             let _ = child.kill();
             let _ = child.wait();
         }
-        let purchases = setup.block_on(finish_purchase_database(admin));
+        // Both lines hold the item again after the unlink and link.
+        let purchases = setup.block_on(finish_database(admin, "order-line, links (item: $i)"));
         assert!(
             run.status.success(),
             "the C step purchase failed {target} with {}:\n{}",
@@ -3341,26 +3511,12 @@ fn compiled_c_step_purchase_fires_direct_and_over_a_proxy() {
     }
 }
 
-const STEP_EXACT: u32 = 1;
 const STEP_COLUMN_MODEL: u32 = 1;
 const STEP_COLUMN_OPTIONAL: u32 = 2;
 const STEP_COLUMN_COLLECT: u32 = 4;
 const STEP_ASCENDING: u32 = 1;
 
 unsafe extern "C" {
-    fn type_bridge_plan_step_thing(
-        b: *mut Builder,
-        mode: u32,
-        ty: u32,
-        out: *mut u32,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_plan_step_links(
-        b: *mut Builder,
-        relation: u32,
-        role: u32,
-        player: u32,
-        out: *mut u32,
-    ) -> TypeBridgeStatus;
     fn type_bridge_plan_step_select(
         b: *mut Builder,
         kinds: *const u32,
@@ -3427,8 +3583,14 @@ fn step_account_purchases(p: &B, kind: u32, limit: u64) -> u32 {
         let account = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, account_type, out));
         let purchase =
             p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, purchase_type, out));
-        let joined = p.id(|b, out| type_bridge_plan_step_links(b, purchase, buyer, account, out));
-        let purchase = p.id(|b, out| type_bridge_plan_step_thing_and(b, purchase, joined, out));
+        let purchase = p.id(|b, out| {
+            type_bridge_plan_step_thing_and(
+                b,
+                purchase,
+                type_bridge_plan_step_links(b, purchase, buyer, account),
+                out,
+            )
+        });
         let kinds = [STEP_COLUMN_MODEL, kind];
         let columns = [account, purchase];
         let rows = p

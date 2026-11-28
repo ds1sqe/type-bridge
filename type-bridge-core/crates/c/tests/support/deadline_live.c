@@ -1,4 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
+/* The legacy authoring layers until this producer moves to steps (12.7). */
+#define TYPE_BRIDGE_C_LEGACY_V2 1
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

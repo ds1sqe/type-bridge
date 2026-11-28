@@ -6,8 +6,8 @@
 //! builder's identities, which they reuse: a step thing has a registered
 //! type, a field a registered ownership. Values and conditions are written
 //! with the typed carriers (`tb_integer_64_t`, `tb_cond_t`, ..., see
-//! `idioms`) and named here by `*_step_value` and
-//! `type_bridge_plan_step_condition`.
+//! `idioms`); `*_step_value` names a value as a step id, and conditions
+//! pass as `tb_cond_t` in and out of the condition calls.
 //!
 //! A statement is the list of step ids handed to `read`, `write`, `stage`
 //! or `explain`, with how its last step answers (rows, first, one, count,
@@ -18,6 +18,7 @@
 //! As with the builder, calls never fail on content: the first invalid id
 //! or constant is kept and reported when a statement is fired or explained.
 
+use super::idioms::TypeBridgePlanCondition;
 use super::*;
 use crate::plan_results::ModelSource;
 use crate::plan_results::rows::{RowsResultState, TypeBridgeRowsResult};
@@ -302,6 +303,61 @@ unsafe fn run_two(
     })
 }
 
+/// Run a call that gives a step condition as a typed condition. A null
+/// plan, a frozen recording or an invalid array poisons; content failures
+/// are kept on the plan and poison too.
+///
+/// # Safety
+/// `builder` is null or live and exclusively borrowed; each input range is
+/// readable for the call.
+unsafe fn condition(
+    builder: *mut TypeBridgePlanBuilder,
+    inputs: &[(*const c_void, usize)],
+    call: impl FnOnce(&mut TypeBridgePlanBuilder) -> Option<Condition>,
+) -> TypeBridgePlanCondition {
+    // SAFETY: forwarded caller contract; no output slot.
+    if unsafe { enter(builder, None, inputs) }.is_err() {
+        return TypeBridgePlanCondition::poisoned();
+    }
+    let mut result = TypeBridgePlanCondition::poisoned();
+    let _ = guarded(|| {
+        // SAFETY: a live handle, exclusively borrowed by contract.
+        let recorder = unsafe { &mut *builder };
+        if recorder.require_open().is_ok()
+            && let Some(condition) = call(recorder)
+        {
+            result =
+                TypeBridgePlanCondition::step(builder, recorder.push_condition(Some(condition)));
+        }
+        TypeBridgeStatus::Ok
+    });
+    result
+}
+
+/// `combine` over `count` typed conditions.
+///
+/// # Safety
+/// As [`condition`]; `conditions` names `count` readable conditions.
+unsafe fn combine(
+    builder: *mut TypeBridgePlanBuilder,
+    conditions: *const TypeBridgePlanCondition,
+    count: usize,
+    combine: fn(Vec<Condition>) -> Condition,
+) -> TypeBridgePlanCondition {
+    let Some(length) = count.checked_mul(size_of::<TypeBridgePlanCondition>()) else {
+        return TypeBridgePlanCondition::poisoned();
+    };
+    // SAFETY: the array is read only after the pointer contract holds.
+    unsafe {
+        condition(builder, &[(conditions.cast(), length)], |b| {
+            (0..count)
+                .map(|index| b.lower_condition(builder, conditions.add(index).read_unaligned()))
+                .collect::<Option<Vec<_>>>()
+                .map(combine)
+        })
+    }
+}
+
 /// Name things of the registered type: `mode` is EXACT or SUBTYPES.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_plan_step_thing(
@@ -358,13 +414,13 @@ pub unsafe extern "C" fn type_bridge_plan_step_thing_key(
 pub unsafe extern "C" fn type_bridge_plan_step_thing_and(
     builder: *mut TypeBridgePlanBuilder,
     thing: u32,
-    condition: u32,
+    condition: TypeBridgePlanCondition,
     out_thing: *mut u32,
 ) -> TypeBridgeStatus {
     // SAFETY: forwarded pointer contract.
     unsafe {
         run(builder, Some(out_thing), &[], |b| {
-            let refined = match (b.step_thing(thing), b.step_condition(condition)) {
+            let refined = match (b.step_thing(thing), b.lower_condition(builder, condition)) {
                 (Some(thing), Some(condition)) => Some(thing.and(condition)),
                 _ => None,
             };
@@ -396,20 +452,18 @@ pub unsafe extern "C" fn type_bridge_plan_step_links(
     relation: u32,
     role: u32,
     player: u32,
-    out_condition: *mut u32,
-) -> TypeBridgeStatus {
+) -> TypeBridgePlanCondition {
     // SAFETY: forwarded pointer contract.
     unsafe {
-        run(builder, Some(out_condition), &[], |b| {
-            let condition = match (
+        condition(builder, &[], |b| {
+            match (
                 b.step_thing(relation),
                 b.role_id(role),
                 b.step_thing(player),
             ) {
                 (Some(relation), Some(role), Some(player)) => Some(relation.links(role, &player)),
                 _ => None,
-            };
-            b.push_condition(condition)
+            }
         })
     }
 }
@@ -422,17 +476,16 @@ pub unsafe extern "C" fn type_bridge_plan_step_has(
     thing: u32,
     field: u32,
     present: u8,
-    out_condition: *mut u32,
-) -> TypeBridgeStatus {
+) -> TypeBridgePlanCondition {
     // SAFETY: forwarded pointer contract.
     unsafe {
-        run(builder, Some(out_condition), &[], |b| {
+        condition(builder, &[], |b| {
             let present = b.constant(match present {
                 0 => Some(false),
                 1 => Some(true),
                 _ => None,
             });
-            let condition = match (b.step_thing(thing), b.field_id(field), present) {
+            match (b.step_thing(thing), b.field_id(field), present) {
                 (Some(thing), Some(field), Some(true)) => {
                     Some(thing.has(field.attribute().clone()))
                 }
@@ -440,8 +493,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_has(
                     Some(thing.lacks(field.attribute().clone()))
                 }
                 _ => None,
-            };
-            b.push_condition(condition)
+            }
         })
     }
 }
@@ -450,14 +502,13 @@ pub unsafe extern "C" fn type_bridge_plan_step_has(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_plan_step_not(
     builder: *mut TypeBridgePlanBuilder,
-    condition: u32,
-    out_condition: *mut u32,
-) -> TypeBridgeStatus {
+    negated: TypeBridgePlanCondition,
+) -> TypeBridgePlanCondition {
     // SAFETY: forwarded pointer contract.
     unsafe {
-        run(builder, Some(out_condition), &[], |b| {
-            let negated = b.step_condition(condition).map(|condition| condition.not());
-            b.push_condition(negated)
+        condition(builder, &[], |b| {
+            b.lower_condition(builder, negated)
+                .map(|negated| negated.not())
         })
     }
 }
@@ -466,25 +517,11 @@ pub unsafe extern "C" fn type_bridge_plan_step_not(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_plan_step_any(
     builder: *mut TypeBridgePlanBuilder,
-    conditions: *const u32,
+    conditions: *const TypeBridgePlanCondition,
     count: usize,
-    out_condition: *mut u32,
-) -> TypeBridgeStatus {
-    let range = match id_range(conditions, count) {
-        Ok(range) => range,
-        Err(status) => return status,
-    };
-    // SAFETY: the array is read only after the pointer contract holds.
-    unsafe {
-        run(builder, Some(out_condition), &[range], |b| {
-            let any = ids(conditions, count)
-                .into_iter()
-                .map(|id| b.step_condition(id))
-                .collect::<Option<Vec<_>>>()
-                .map(Condition::any);
-            b.push_condition(any)
-        })
-    }
+) -> TypeBridgePlanCondition {
+    // SAFETY: forwarded pointer contract.
+    unsafe { combine(builder, conditions, count, Condition::any) }
 }
 
 /// The thing as a statement: rows of its model.
@@ -824,21 +861,19 @@ pub unsafe extern "C" fn type_bridge_plan_step_is(
     thing: u32,
     type_id: u32,
     subtypes: u8,
-    out_condition: *mut u32,
-) -> TypeBridgeStatus {
+) -> TypeBridgePlanCondition {
     // SAFETY: forwarded pointer contract.
     unsafe {
-        run(builder, Some(out_condition), &[], |b| {
+        condition(builder, &[], |b| {
             let subtypes = b.constant(match subtypes {
                 0 => Some(false),
                 1 => Some(true),
                 _ => None,
             });
-            let condition = match (b.step_thing(thing), b.type_id(type_id), subtypes) {
+            match (b.step_thing(thing), b.type_id(type_id), subtypes) {
                 (Some(thing), Some(type_id), Some(subtypes)) => Some(thing.is(type_id, subtypes)),
                 _ => None,
-            };
-            b.push_condition(condition)
+            }
         })
     }
 }
@@ -847,25 +882,11 @@ pub unsafe extern "C" fn type_bridge_plan_step_is(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_plan_step_all(
     builder: *mut TypeBridgePlanBuilder,
-    conditions: *const u32,
+    conditions: *const TypeBridgePlanCondition,
     count: usize,
-    out_condition: *mut u32,
-) -> TypeBridgeStatus {
-    let range = match id_range(conditions, count) {
-        Ok(range) => range,
-        Err(status) => return status,
-    };
-    // SAFETY: the array is read only after the pointer contract holds.
-    unsafe {
-        run(builder, Some(out_condition), &[range], |b| {
-            let all = ids(conditions, count)
-                .into_iter()
-                .map(|id| b.step_condition(id))
-                .collect::<Option<Vec<_>>>()
-                .map(Condition::all);
-            b.push_condition(all)
-        })
-    }
+) -> TypeBridgePlanCondition {
+    // SAFETY: forwarded pointer contract.
+    unsafe { combine(builder, conditions, count, Condition::all) }
 }
 
 /// `target` is reachable from `source` in `min_depth..=max_depth` hops of
@@ -882,14 +903,13 @@ pub unsafe extern "C" fn type_bridge_plan_step_reachable(
     to: u32,
     min_depth: u8,
     max_depth: u8,
-    out_condition: *mut u32,
-) -> TypeBridgeStatus {
+) -> TypeBridgePlanCondition {
     // SAFETY: forwarded pointer contract.
     unsafe {
-        run(builder, Some(out_condition), &[], |b| {
+        condition(builder, &[], |b| {
             let depth: Option<RangeInclusive<u8>> =
                 b.constant((min_depth <= max_depth).then_some(min_depth..=max_depth));
-            let condition = match (
+            match (
                 b.step_thing(source),
                 b.step_thing(target),
                 b.type_id(relation),
@@ -903,8 +923,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_reachable(
                     ))
                 }
                 _ => None,
-            };
-            b.push_condition(condition)
+            }
         })
     }
 }

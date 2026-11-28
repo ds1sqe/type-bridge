@@ -2,7 +2,9 @@
 use super::*;
 use type_bridge_contract::error_code::ErrorCode;
 
-fn roles(model: &ModelProjection) -> impl Iterator<Item = (usize, &RoleTokenProjection)> {
+pub(super) fn roles(
+    model: &ModelProjection,
+) -> impl Iterator<Item = (usize, &RoleTokenProjection)> {
     model
         .query_tokens()
         .roles()
@@ -24,7 +26,7 @@ pub(super) fn escaped_member(
         raw.to_owned()
     })
 }
-fn base(
+pub(super) fn base(
     model: &ModelProjection,
     role: &RoleTokenProjection,
     prefix: &str,
@@ -37,7 +39,7 @@ fn base(
         ),
     )
 }
-fn carrier(
+pub(super) fn carrier(
     projection: &RuntimeProjection,
     model: &ModelProjection,
     role: &RoleTokenProjection,
@@ -52,15 +54,13 @@ fn carrier(
         generated_symbol(&base(model, role, prefix)?, "t")
     }
 }
-pub(super) fn symbols(
+/// Union carriers for roles with several player models, shared by both layers.
+pub(super) fn carrier_symbols(
     projection: &RuntimeProjection,
     prefix: &str,
 ) -> Result<Vec<String>, Diagnostic> {
     let mut symbols = Vec::new();
     for model in models(projection).filter(|model| roles(model).next().is_some()) {
-        for &suffix in type_bridge_contract::projection::C_PLAN_ROLE_SUFFIXES {
-            symbols.push(name(model, suffix)?);
-        }
         for (_, role) in roles(model).filter(|(_, role)| role.accepted_players().len() > 1) {
             let base = base(model, role, prefix)?;
             for suffix in ["t", "kind_t", "none"] {
@@ -76,7 +76,17 @@ pub(super) fn symbols(
     }
     Ok(symbols)
 }
-pub(super) fn render_types(
+/// The recording's link and unlink names.
+pub(super) fn legacy_symbols(projection: &RuntimeProjection) -> Result<Vec<String>, Diagnostic> {
+    let mut symbols = Vec::new();
+    for model in models(projection).filter(|model| roles(model).next().is_some()) {
+        for &suffix in type_bridge_contract::projection::C_PLAN_ROLE_SUFFIXES {
+            symbols.push(name(model, suffix)?);
+        }
+    }
+    Ok(symbols)
+}
+pub(super) fn render_carrier_types(
     output: &mut String,
     projection: &RuntimeProjection,
     prefix: &str,
@@ -110,6 +120,15 @@ pub(super) fn render_types(
             }
             let _ = writeln!(output, "}} value; }} {ty};");
         }
+    }
+    Ok(())
+}
+pub(super) fn render_link_types(
+    output: &mut String,
+    projection: &RuntimeProjection,
+    prefix: &str,
+) -> Result<(), Diagnostic> {
+    for model in models(projection).filter(|model| roles(model).next().is_some()) {
         let link = name(model, "link_t")?;
         let unlink = name(model, "unlink_t")?;
         let _ = writeln!(

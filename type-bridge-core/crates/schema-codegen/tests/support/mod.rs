@@ -908,6 +908,8 @@ pub fn compile_c_consumer(
     fs::write(&source, contents).expect("C live consumer stages");
     let output = stage.join(format!("{name}-live-{compiler}"));
     let mut command = Command::new(compiler);
+    // The legacy authoring layers, until the producers move to steps.
+    command.arg("-DTYPE_BRIDGE_C_LEGACY_V2");
     command
         .args([
             "-std=c17",

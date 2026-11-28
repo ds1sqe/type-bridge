@@ -406,7 +406,6 @@
       "type_bridge_plan_returning",
       "type_bridge_plan_step_all",
       "type_bridge_plan_step_any",
-      "type_bridge_plan_step_condition",
       "type_bridge_plan_step_cross",
       "type_bridge_plan_step_delete",
       "type_bridge_plan_step_explain",
@@ -734,7 +733,7 @@
       "type_bridge_write_transaction_rollback_keep"
     ],
     "header": "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-    "header_sha256": "454c4f5b98091fbb37f1d1fc72fefb8bb9ac0081294bc1820d97c1cfc17c3555"
+    "header_sha256": "17c45289134b1dacd3779c335e48b103ff142305db865de1d0f88058258f8d88"
   },
   "artifact_disposition": "unchanged; promotion is a separate signed record",
   "certificate_identity": "https://github.com/ds1sqe/type-bridge/.github/workflows/c-release.yml@refs/tags/v3.0.0",

@@ -423,13 +423,13 @@ fn ordered_package_emits_admission_crud_batch_and_runtime_metadata() {
             "CMakeLists.txt",
             "acme_nominal.pc.in",
             "acme_nominalConfig.cmake.in",
+            "include/acme_nominal/legacy.h",
             "include/acme_nominal/models.h",
             "src/models.c",
         ]),
     );
 
-    let header =
-        std::str::from_utf8(package.get("include/acme_nominal/models.h").unwrap()).unwrap();
+    let header = &header_text(&package, "acme_nominal");
     let source = std::str::from_utf8(package.get("src/models.c").unwrap()).unwrap();
     let cmake = std::str::from_utf8(package.get("CMakeLists.txt").unwrap()).unwrap();
     let package_config =
@@ -493,10 +493,10 @@ fn ordered_package_emits_admission_crud_batch_and_runtime_metadata() {
         ),
     ] {
         for (ordinal, symbol) in symbols.iter().enumerate() {
-            assert!(header.contains(symbol));
-            let definition = source.split_once(&format!(" {symbol} = {{")).unwrap().1;
-            let initializer = definition.split_once("};").unwrap().0;
-            assert!(initializer.contains(&format!("\n  {}u,\n  {ordinal}u,", kind.as_u32())));
+            assert!(header.contains(&format!(
+                "static const type_bridge_projected_token_v1_t {symbol} = ACME_NOMINAL_PROJECTED_TOKEN({}u, {ordinal}u);",
+                kind.as_u32()
+            )));
         }
     }
 
@@ -774,6 +774,7 @@ fn ordered_c_nominal_successors_compile_strictly_and_reject_cross_model_or_omitt
         }
         c_compilers += 1;
         let source_output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args(["-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic"])
             .arg("-I")
             .arg(stage.path().join("include"))
@@ -792,6 +793,7 @@ fn ordered_c_nominal_successors_compile_strictly_and_reject_cross_model_or_omitt
             String::from_utf8_lossy(&source_output.stderr),
         );
         let positive_output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args(["-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic"])
             .arg("-I")
             .arg(stage.path().join("include"))
@@ -811,6 +813,7 @@ fn ordered_c_nominal_successors_compile_strictly_and_reject_cross_model_or_omitt
         );
         for negative in ["wrong-model.c", "keyless-put.c", "delete-thing.c"] {
             let output = Command::new(compiler)
+                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .args(["-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic"])
                 .arg("-I")
                 .arg(stage.path().join("include"))
@@ -837,6 +840,7 @@ fn ordered_c_nominal_successors_compile_strictly_and_reject_cross_model_or_omitt
         }
         cpp_compilers += 1;
         let positive_output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic"])
             .arg("-I")
             .arg(stage.path().join("include"))
@@ -856,6 +860,7 @@ fn ordered_c_nominal_successors_compile_strictly_and_reject_cross_model_or_omitt
         );
         for negative in ["wrong-model.cpp", "keyless-put.cpp", "delete-thing.cpp"] {
             let output = Command::new(compiler)
+                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .args(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic"])
                 .arg("-I")
                 .arg(stage.path().join("include"))
@@ -901,6 +906,8 @@ fn ordered_c_nominal_alias_and_recovery_wrappers_execute_provider_free() {
         invocations += 1;
         let executable = stage.path().join(format!("recovery-{compiler}"));
         let mut command = Command::new(compiler);
+        // The legacy authoring layers, until the producers move to steps.
+        command.arg("-DTYPE_BRIDGE_C_LEGACY_V2");
         command
             .args(["-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic"])
             .args(DEAD_STRIP_COMPILE_FLAGS)
@@ -958,6 +965,7 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
             "CMakeLists.txt",
             "acme.pc.in",
             "acmeConfig.cmake.in",
+            "include/acme/legacy.h",
             "include/acme/models.h",
             "src/models.c",
         ]),
@@ -1020,12 +1028,7 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
         authority.semantic_profile().id().as_str().as_bytes(),
     );
 
-    let header = std::str::from_utf8(
-        first
-            .get("include/acme/models.h")
-            .expect("C models header is emitted"),
-    )
-    .expect("generated C header is UTF-8");
+    let header = &header_text(&first, "acme");
     assert!(
         !source
             .lines()
@@ -1039,9 +1042,9 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
     assert!(!inline_query_signatures.is_empty());
     assert!(header.contains("have no cross-TU identity contract"));
     for declaration in [
-        "extern const type_bridge_projected_token_v1_t acme_find_events_function;",
-        "extern const type_bridge_projected_token_v1_t acme_qualifying_score_function;",
-        "extern const type_bridge_projected_token_v1_t acme_string_identity_function;",
+        "static const type_bridge_projected_token_v1_t acme_find_events_function = ACME_PROJECTED_TOKEN(",
+        "static const type_bridge_projected_token_v1_t acme_qualifying_score_function = ACME_PROJECTED_TOKEN(",
+        "static const type_bridge_projected_token_v1_t acme_string_identity_function = ACME_PROJECTED_TOKEN(",
         "typedef struct acme_qualifying_score_query_call acme_qualifying_score_query_call;",
         "typedef struct acme_query_function_integer_input acme_query_function_integer_input;",
         "typedef struct acme_person_query_function_argument_v1_t {",
@@ -1403,28 +1406,29 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
         ),
     ] {
         for (ordinal, symbol) in symbols.iter().enumerate() {
-            assert!(header.contains(&format!(
-                "extern const type_bridge_projected_token_v1_t {symbol};"
-            )));
+            // Header-local: every translation unit holds its own copy.
             let initializer = format!(
-                "const type_bridge_projected_token_v1_t {symbol} = {{\n  \
-                 sizeof(type_bridge_projected_token_v1_t),\n  1u,\n  {}u,\n  \
-                 {ordinal}u,\n  {{ {token_digest}}},\n  {{ 0u, 0u, 0u, 0u }}\n}};",
+                "static const type_bridge_projected_token_v1_t {symbol} = ACME_PROJECTED_TOKEN({}u, {ordinal}u);",
                 kind.as_u32(),
             );
             assert!(
-                source.contains(&initializer),
-                "generated source omitted exact token initializer {symbol}",
+                header.contains(&initializer),
+                "generated header omitted exact token initializer {symbol}",
             );
             token_count += 1;
         }
     }
+    assert!(header.contains(&format!(
+        "#define ACME_PROJECTED_TOKEN(kind, ordinal) {{ sizeof(type_bridge_projected_token_v1_t), 1u, kind, ordinal, {{ {} }}, {{ 0u, 0u, 0u, 0u }} }}",
+        token_digest.trim_end_matches(", ")
+    )));
     assert_eq!(
-        source
-            .matches("const type_bridge_projected_token_v1_t acme_")
+        header
+            .matches("static const type_bridge_projected_token_v1_t acme_")
             .count(),
         token_count,
     );
+    assert!(!source.contains("const type_bridge_projected_token_v1_t acme_"));
 }
 
 #[cfg(target_os = "linux")]
@@ -1586,6 +1590,7 @@ int main(void) {
         invocations += 1;
         let executable = stage.path().join(format!("coalesced-create-{compiler}"));
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c11",
                 "-Wall",
@@ -1841,6 +1846,7 @@ fn large_embedded_resources_are_byte_exact_portable_chunks() {
         }
         invocations += 1;
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c17",
                 "-Wall",
@@ -1871,6 +1877,7 @@ fn large_embedded_resources_are_byte_exact_portable_chunks() {
             stage.path(),
             &[
                 "/nologo".to_owned(),
+                "/DTYPE_BRIDGE_C_LEGACY_V2".to_owned(),
                 "/TC".to_owned(),
                 "/std:c17".to_owned(),
                 "/W4".to_owned(),
@@ -1897,6 +1904,7 @@ fn large_embedded_resources_are_byte_exact_portable_chunks() {
 /// True only for GNU GCC; `gcc` may be a clang alias (macOS).
 fn is_real_gcc(compiler: &str) -> bool {
     Command::new(compiler)
+        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .arg("--version")
         .output()
         .is_ok_and(|output| {
@@ -1970,6 +1978,8 @@ fn high_variant_role_union_keeps_constant_alias_stack() {
         }
         invocations += 1;
         let mut command = Command::new(compiler);
+        // The legacy authoring layers, until the producers move to steps.
+        command.arg("-DTYPE_BRIDGE_C_LEGACY_V2");
         command.args([
             "-std=c17",
             "-Wall",
@@ -2011,6 +2021,7 @@ fn high_variant_role_union_keeps_constant_alias_stack() {
             stage.path(),
             &[
                 "/nologo".to_owned(),
+                "/DTYPE_BRIDGE_C_LEGACY_V2".to_owned(),
                 "/TC".to_owned(),
                 "/std:c17".to_owned(),
                 "/analyze".to_owned(),
@@ -2076,8 +2087,7 @@ fn dense_relation_reachability_surface_is_linear_in_role_count() {
     let package = emitter
         .emit(&projection, &support::authority(&source))
         .expect("dense query-role package emits");
-    let header = std::str::from_utf8(package.get("include/dense/models.h").unwrap())
-        .expect("generated dense query-role header is UTF-8");
+    let header = &header_text(&package, "dense");
     let generated = std::str::from_utf8(package.get("src/models.c").unwrap())
         .expect("generated dense query-role source is UTF-8");
 
@@ -2124,6 +2134,7 @@ fn dense_relation_reachability_surface_is_linear_in_role_count() {
         }
         invocations += 1;
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c17",
                 "-Wall",
@@ -2194,7 +2205,7 @@ entities:
     )
     .unwrap();
     let package = emitter.emit(&projection, &authority).unwrap();
-    let header = std::str::from_utf8(package.get("include/test/models.h").unwrap()).unwrap();
+    let header = &header_text(&package, "test");
     for symbol in [
         "test_account_manager_2_model",
         "test_account_manager_open",
@@ -2464,7 +2475,7 @@ fn generated_exported_names_are_unique_and_bounded_after_derived_suffixes() {
         .expect("long-name C package re-emits");
     assert_eq!(first, second);
 
-    let header = std::str::from_utf8(first.get("include/acme/models.h").unwrap()).unwrap();
+    let header = &header_text(&first, "acme");
     let functions = emitted_function_names(header);
     assert!(
         functions.iter().any(|name| name.len() == 255),
@@ -2516,7 +2527,7 @@ relations:
     let package = emitter
         .emit(&projection, &support::authority(EMPTY_ROLE_SOURCE))
         .expect("empty-role C package emits");
-    let header = std::str::from_utf8(package.get("include/acme/models.h").unwrap()).unwrap();
+    let header = &header_text(&package, "acme");
 
     for declaration in [
         "typedef struct acme_observer_ghost_player acme_observer_ghost_player;",
@@ -2605,6 +2616,7 @@ int main(void) {
         for standard in ["c11", "c17"] {
             invocations += 1;
             let output = Command::new(compiler)
+                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .arg(format!("-std={standard}"))
                 .args([
                     "-Wall",
@@ -3217,6 +3229,8 @@ int main(void) {
             for short_enums in [false, true] {
                 invocations += 1;
                 let mut command = Command::new(compiler);
+                // The legacy authoring layers, until the producers move to steps.
+                command.arg("-DTYPE_BRIDGE_C_LEGACY_V2");
                 command.arg(format!("-std={standard}")).args([
                     "-Wall",
                     "-Wextra",
@@ -3253,6 +3267,7 @@ int main(void) {
             stage.path(),
             &[
                 "/nologo".to_owned(),
+                "/DTYPE_BRIDGE_C_LEGACY_V2".to_owned(),
                 "/TC".to_owned(),
                 "/std:c17".to_owned(),
                 "/W4".to_owned(),
@@ -3302,6 +3317,7 @@ fn generated_header_source_and_frame_are_strict_msvc_c17() {
         stage.path(),
         &[
             "/nologo".to_owned(),
+            "/DTYPE_BRIDGE_C_LEGACY_V2".to_owned(),
             "/TC".to_owned(),
             "/std:c17".to_owned(),
             "/W4".to_owned(),
@@ -3324,6 +3340,7 @@ fn generated_header_source_and_frame_are_strict_msvc_c17() {
         stage.path(),
         &[
             "/nologo".to_owned(),
+            "/DTYPE_BRIDGE_C_LEGACY_V2".to_owned(),
             "/TC".to_owned(),
             "/std:c17".to_owned(),
             "/analyze".to_owned(),
@@ -3880,6 +3897,8 @@ int main(void) {
         }
         invocations += 1;
         let mut command = Command::new(compiler);
+        // The legacy authoring layers, until the producers move to steps.
+        command.arg("-DTYPE_BRIDGE_C_LEGACY_V2");
         command.arg(format!("-std={standard}")).args([
             "-Wall",
             "-Wextra",
@@ -3912,6 +3931,7 @@ int main(void) {
                 stage.path(),
                 &[
                     "/nologo".to_owned(),
+                    "/DTYPE_BRIDGE_C_LEGACY_V2".to_owned(),
                     language.to_owned(),
                     standard.to_owned(),
                     "/W4".to_owned(),
@@ -4426,6 +4446,7 @@ int main(void) {
             .path()
             .join(format!("query-provider-free-{compiler}-{standard}"));
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .arg(format!("-std={standard}"))
             .args(["-Wall", "-Wextra", "-Werror", "-pedantic-errors"])
             .args(DEAD_STRIP_COMPILE_FLAGS)
@@ -4471,6 +4492,7 @@ int main(void) {
             .path()
             .join(format!("query-provider-free-{cpp_compiler}"));
         let output = Command::new(c_compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c11",
                 "-Wall",
@@ -4496,6 +4518,7 @@ int main(void) {
             String::from_utf8_lossy(&output.stderr),
         );
         let output = Command::new(cpp_compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c++17",
                 "-Wall",
@@ -4521,6 +4544,7 @@ int main(void) {
             String::from_utf8_lossy(&output.stderr),
         );
         let output = Command::new(cpp_compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .arg(&generated_object)
             .arg(&consumer_object)
             .arg(DEAD_STRIP_LINK_FLAG)
@@ -5030,6 +5054,7 @@ int main(void) {
         ));
         let output = if language == "c" {
             Command::new(compiler)
+                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .arg(format!("-std={standard}"))
                 .args(["-Wall", "-Wextra", "-Werror", "-pedantic-errors"])
                 .args(DEAD_STRIP_COMPILE_FLAGS)
@@ -5052,6 +5077,7 @@ int main(void) {
                 "query-function-provider-free-{compiler}-consumer.o"
             ));
             let source_output = Command::new(c_compiler)
+                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .args([
                     "-std=c11",
                     "-Wall",
@@ -5077,6 +5103,7 @@ int main(void) {
                 String::from_utf8_lossy(&source_output.stderr),
             );
             let consumer_output = Command::new(compiler)
+                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .args([
                     "-std=c++17",
                     "-Wall",
@@ -5102,6 +5129,7 @@ int main(void) {
                 String::from_utf8_lossy(&consumer_output.stderr),
             );
             Command::new(compiler)
+                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .arg(&generated_object)
                 .arg(&consumer_object)
                 .args([DEAD_STRIP_LINK_FLAG, "-o"])
@@ -5221,8 +5249,7 @@ plays:
     let package = emitter
         .emit(&projection, &support::authority(SOURCE))
         .expect("query subtype package emits");
-    let header = std::str::from_utf8(package.get("include/hierarchy/models.h").unwrap())
-        .expect("generated query subtype header is UTF-8");
+    let header = &header_text(&package, "hierarchy");
     let child_suffix = child
         .target_name()
         .as_str()
@@ -5265,6 +5292,7 @@ plays:
         }
         invocations += 1;
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .arg(format!("-std={standard}"))
             .args([
                 "-Wall",
@@ -5515,6 +5543,8 @@ int main() {
         for short_enums in [false, true] {
             invocations += 1;
             let mut command = Command::new(compiler);
+            // The legacy authoring layers, until the producers move to steps.
+            command.arg("-DTYPE_BRIDGE_C_LEGACY_V2");
             command.args([
                 "-std=c++17",
                 "-Wall",
@@ -5550,6 +5580,7 @@ int main() {
             stage.path(),
             &[
                 "/nologo".to_owned(),
+                "/DTYPE_BRIDGE_C_LEGACY_V2".to_owned(),
                 "/TP".to_owned(),
                 "/std:c++17".to_owned(),
                 "/W4".to_owned(),
@@ -6106,6 +6137,7 @@ int main(void) {
                 let consumer = stage.path().join(name);
                 fs::write(&consumer, source).expect("negative C consumer is written");
                 let output = Command::new(compiler)
+                    .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                     .args([
                         &format!("-std={standard}"),
                         "-Wall",
@@ -6142,6 +6174,7 @@ int main(void) {
             let consumer = stage.path().join(name);
             fs::write(&consumer, source).expect("negative C++ consumer is written");
             let output = Command::new(compiler)
+                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .args([
                     "-std=c++17",
                     "-Wall",
@@ -6184,6 +6217,7 @@ int main(void) {
             stage.path(),
             &[
                 "/nologo".to_owned(),
+                "/DTYPE_BRIDGE_C_LEGACY_V2".to_owned(),
                 "/TC".to_owned(),
                 "/std:c17".to_owned(),
                 "/W4".to_owned(),
@@ -6347,6 +6381,7 @@ void abstract_players(const acme_kind_query_exact_binding *exact,
     .unwrap();
     for (compiler, standard, language) in [("cc", "c17", "c"), ("c++", "c++17", "c++")] {
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-x",
                 language,
@@ -6370,4 +6405,156 @@ void abstract_players(const acme_kind_query_exact_binding *exact,
             String::from_utf8_lossy(&output.stderr)
         );
     }
+}
+
+/// The generated header text: `models.h` and the legacy layers it includes
+/// under `TYPE_BRIDGE_C_LEGACY_V2`.
+fn header_text(package: &GeneratedPackage, prefix: &str) -> String {
+    [
+        format!("include/{prefix}/models.h"),
+        format!("include/{prefix}/legacy.h"),
+    ]
+    .iter()
+    .map(|path| {
+        std::str::from_utf8(package.get(path).expect("generated header exists"))
+            .expect("generated header is UTF-8")
+            .to_owned()
+    })
+    .collect()
+}
+
+const STEP_SHOP_SOURCE: &str = include_str!(
+    "../../../../tests/contracts/sdk_conformance/writes/shop/schema/fragments/shop.yaml"
+);
+
+/// The design's purchase on the generated step layer, strict in C11 and C17;
+/// the header alone is strict C++17. Wrong models, players and value types
+/// do not compile.
+#[cfg(unix)]
+#[test]
+fn generated_step_layer_is_strict_and_refuses_wrong_models_players_and_values() {
+    let emitter = CEmitter::new();
+    let resources = emitter.code_resources().expect("C resources hash");
+    let (projection, authority) = projected_source(STEP_SHOP_SOURCE, &resources);
+    let package = emitter
+        .emit(&projection, &authority)
+        .expect("C package emits");
+    let stage = TempDirectory::new();
+    write_package(&package, stage.path());
+    let models = std::str::from_utf8(package.get("include/acme/models.h").unwrap()).unwrap();
+    // The recording is reached only through legacy.h.
+    assert!(!models.contains("acme_item_match("));
+    assert!(models.contains("#include <acme/legacy.h>"));
+    let purchase = r#"#include <acme/models.h>
+#define OK(call) do { if ((call) != TYPE_BRIDGE_STATUS_OK) goto done; } while (0)
+int purchase(type_bridge_database_t *db, type_bridge_execution_diagnostics_t **diag);
+int purchase(type_bridge_database_t *db, type_bridge_execution_diagnostics_t **diag) {
+  const acme_order_line_plan_view_t *view = NULL;
+  type_bridge_plan_builder_t *p = NULL; type_bridge_rows_result_t *line = NULL;
+  acme_item_handle_t item; acme_account_handle_t buyer; uint32_t take, charge, record;
+  OK(acme_plan_open(NULL, &p, diag));
+  OK(acme_item_get(p, "I1", &item));
+  OK(acme_item_where(p, &item, tb_integer_64_gt(acme_item_plan_stock(p, item), tb_integer_64(0))));
+  OK(acme_account_get(p, "A1", &buyer));
+  OK(acme_account_where(p, &buyer, tb_integer_64_ge(acme_account_plan_balance(p, buyer), acme_item_plan_price(p, item))));
+  OK(acme_item_set(p, item, &(acme_item_set_t){
+      .stock = tb_integer_64_sub(acme_item_plan_stock(p, item), tb_integer_64(1)) }, &take));
+  OK(acme_account_set(p, buyer, &(acme_account_set_t){
+      .balance = tb_integer_64_sub(acme_account_plan_balance(p, buyer), acme_item_plan_price(p, item)) }, &charge));
+  OK(acme_order_line_insert(p, &(acme_order_line_values_t){
+      .order_id = "O1", .has_order_id = true, .quantity = 1, .has_quantity = true, .buyer = buyer, .item = item }, &record, NULL));
+  OK(type_bridge_database_write(db, p, (uint32_t[]){take, charge, record}, 3, TYPE_BRIDGE_PLAN_STEP_FIRST, &line, diag));
+  OK(acme_order_line_at(line, 0, 0, &view, diag));
+  {
+    acme_order_line_handle_t lines; uint32_t moved;
+    OK(acme_order_line_all(p, &lines));
+    OK(acme_order_line_unlink_item(p, lines, item, &moved));
+#if defined(WRONG_LINK)
+    OK(acme_order_line_link_buyer(p, lines, item, &moved));
+#endif
+  }
+#if defined(WRONG_MODEL)
+  OK(acme_account_where(p, &item, tb_integer_64_gt(acme_item_plan_stock(p, item), tb_integer_64(0))));
+#elif defined(WRONG_PLAYER)
+  OK(acme_order_line_insert(p, &(acme_order_line_values_t){ .buyer = item, .item = item }, &record, NULL));
+#elif defined(WRONG_VALUE)
+  OK(acme_item_set(p, item, &(acme_item_set_t){ .stock = acme_item_plan_sku(p, item) }, &take));
+#endif
+done:
+  type_bridge_rows_result_free(&line);
+  type_bridge_plan_builder_free(&p);
+  return view == NULL;
+}
+"#;
+    let source = stage.path().join("purchase.c");
+    fs::write(&source, purchase).expect("purchase consumer writes");
+    let runtime_include = runtime_include();
+    let generated_include = stage.path().join("include");
+    let header_only = stage.path().join("header.cpp");
+    fs::write(&header_only, "#include <acme/models.h>\n").expect("C++ probe writes");
+    let mut invocations = 0;
+    for compiler in ["gcc", "clang"] {
+        if !command_exists(compiler) {
+            continue;
+        }
+        for (standard, negative) in [
+            ("c11", None),
+            ("c17", None),
+            ("c17", Some("WRONG_MODEL")),
+            ("c17", Some("WRONG_PLAYER")),
+            ("c17", Some("WRONG_VALUE")),
+            ("c17", Some("WRONG_LINK")),
+        ] {
+            invocations += 1;
+            let mut command = Command::new(compiler);
+            command.arg(format!("-std={standard}")).args([
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-pedantic-errors",
+                "-fsyntax-only",
+            ]);
+            if let Some(negative) = negative {
+                command.arg(format!("-D{negative}"));
+            }
+            let output = command
+                .arg("-I")
+                .arg(&runtime_include)
+                .arg("-I")
+                .arg(&generated_include)
+                .arg(&source)
+                .output()
+                .unwrap_or_else(|error| panic!("failed to launch {compiler}: {error}"));
+            assert_eq!(
+                output.status.success(),
+                negative.is_none(),
+                "{compiler} {standard} {negative:?}:\n{}",
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
+        let cxx = if compiler == "gcc" { "g++" } else { "clang++" };
+        if command_exists(cxx) {
+            let output = Command::new(cxx)
+                .args([
+                    "-std=c++17",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-pedantic-errors",
+                ])
+                .args(["-fsyntax-only", "-I"])
+                .arg(&runtime_include)
+                .arg("-I")
+                .arg(&generated_include)
+                .arg(&header_only)
+                .output()
+                .unwrap_or_else(|error| panic!("failed to launch {cxx}: {error}"));
+            assert!(
+                output.status.success(),
+                "{cxx} rejected the step-layer header:\n{}",
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
+    }
+    assert!(invocations > 0, "one strict C compiler is required");
 }

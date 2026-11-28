@@ -512,6 +512,7 @@ fn exact_live_consumer_is_strict_c17_against_the_shared_generated_schema() {
     fs::write(&consumer, CONSUMER).expect("generated C live consumer is staged");
     for compiler in compilers {
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c17",
                 "-O2",
@@ -553,6 +554,7 @@ fn query_successor_consumers_compile_as_strict_c17_and_cpp17() {
     fs::write(&full_consumer, CONSUMER).expect("full ordered C consumer is staged");
     for compiler in &c_compilers {
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c17",
                 "-O2",
@@ -597,6 +599,7 @@ fn query_successor_consumers_compile_as_strict_c17_and_cpp17() {
             ),
         ] {
             let compiled = Command::new(compiler)
+                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .args([
                     "-std=c17",
                     "-O2",
@@ -627,6 +630,7 @@ fn query_successor_consumers_compile_as_strict_c17_and_cpp17() {
     }
     for compiler in cpp_compilers {
         let compiled = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c++17",
                 "-O2",
@@ -1626,6 +1630,8 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         .parent()
         .expect("native C library has a parent directory");
     let mut compile_command = Command::new(compiler);
+    // The legacy authoring layers, until the producers move to steps.
+    compile_command.arg("-DTYPE_BRIDGE_C_LEGACY_V2");
     compile_command.args([
         "-std=c17",
         "-O2",
@@ -1953,6 +1959,7 @@ fn sdk_models_data_model_runtime_live() {
         .expect("native C library has a parent directory");
 
     let package_compile = Command::new(c_compiler)
+        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .args([
             "-std=c17",
             "-O2",
@@ -1991,6 +1998,7 @@ fn sdk_models_data_model_runtime_live() {
         ),
     ] {
         let compiled = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 standard,
                 "-O2",

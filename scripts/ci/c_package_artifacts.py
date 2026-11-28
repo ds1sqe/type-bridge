@@ -61,7 +61,11 @@ PACKAGE_MEMBERS = (
     PurePosixPath(f"lib/pkgconfig/{PACKAGE_NAME}.pc"),
     PurePosixPath(f"share/{PACKAGE_NAME}/package-manifest.json"),
     PurePosixPath("LICENSE.template"),
+    # The legacy authoring layers, included only under TYPE_BRIDGE_C_LEGACY_V2.
+    PurePosixPath(f"include/{PACKAGE_NAME}/legacy.h"),
 )
+# Members the manifest records, in order: every member but the manifest.
+PAYLOAD_MEMBERS = (*PACKAGE_MEMBERS[:5], *PACKAGE_MEMBERS[6:])
 
 
 class ArtifactError(RuntimeError):
@@ -578,10 +582,9 @@ def build_generated(output: Path, build_root: Path, *, commit: str, tree: str) -
         PACKAGE_MEMBERS[3]: generated_config_version(),
         PACKAGE_MEMBERS[4]: generated_pc(),
         PACKAGE_MEMBERS[6]: read_regular(LICENSE_PATH),
+        PACKAGE_MEMBERS[7]: read_regular(generated / f"include/{PACKAGE_NAME}/legacy.h"),
     }
-    payload_members = [
-        member_record(path, files[path]) for path in (*PACKAGE_MEMBERS[:5], PACKAGE_MEMBERS[6])
-    ]
+    payload_members = [member_record(path, files[path]) for path in PAYLOAD_MEMBERS]
     payload_digest = sha256(canonical_json(payload_members))
     identity = sha256(
         canonical_json(
@@ -683,8 +686,7 @@ def validate_generated(archive: Path) -> dict[str, Any]:
         raise ArtifactError("generated package identity drifted")
     if manifest.get("filename") != archive.name:
         raise ArtifactError("generated package filename drifted")
-    expected_paths = (*PACKAGE_MEMBERS[:5], PACKAGE_MEMBERS[6])
-    expected = [member_record(path, files[path]) for path in expected_paths]
+    expected = [member_record(path, files[path]) for path in PAYLOAD_MEMBERS]
     if manifest.get("members") != expected:
         raise ArtifactError("generated package member manifest drifted")
     if manifest.get("payload-sha256") != sha256(canonical_json(expected)):

@@ -38,7 +38,7 @@ fn nominal_match_field_and_set_wrappers_compile_in_both_languages() {
         ProjectionConfig::c(CSymbolPrefix::new("acme").unwrap()),
     )
     .unwrap();
-    let header = std::str::from_utf8(generated.get("include/acme/models.h").unwrap()).unwrap();
+    let header = &header_text(&generated, "acme");
     assert!(header.contains("acme_item_insert_t;"));
     assert!(header.contains("acme_purchase_insert_t;"));
     assert!(!header.contains("acme_many_insert_t;"));
@@ -104,6 +104,7 @@ void author(type_bridge_plan_builder_t *p) {
     .unwrap();
     for (compiler, language, standard) in [("cc", "c", "c17"), ("c++", "c++", "c++17")] {
         let result = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-x",
                 language,
@@ -141,6 +142,7 @@ fn single_player_role_inputs_reject_a_different_nominal_model() {
     fs::write(&consumer, "#include <acme/models.h>\nvoid wrong(acme_item_handle_t item) { acme_purchase_link_t links; memset(&links, 0, sizeof(links)); links.buyer = item; (void)links; }\n").unwrap();
     for (compiler, language, standard) in [("cc", "c", "c17"), ("c++", "c++", "c++17")] {
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-x",
                 language,
@@ -172,7 +174,7 @@ fn readable_fields_and_helper_members_remain_distinct() {
         ProjectionConfig::c(CSymbolPrefix::new("acme").unwrap()),
     )
     .unwrap();
-    let header = std::str::from_utf8(generated.get("include/acme/models.h").unwrap()).unwrap();
+    let header = &header_text(&generated, "acme");
     for symbol in [
         "acme_item_plan_stock",
         "acme_item_plan_stock_2",
@@ -188,6 +190,7 @@ fn readable_fields_and_helper_members_remain_distinct() {
     fs::write(&source, "#include <acme/models.h>\nvoid named(void) { acme_item_values_t row; memset(&row, 0, sizeof(row)); row.stock = 0; row.has_stock = true; row.has_stock_2 = 1; row.plan_stock_2 = 2; row.plan_stock_3 = 3; (void)row; }\n").unwrap();
     for (compiler, language, standard) in [("cc", "c", "c17"), ("c++", "c++", "c++17")] {
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-x",
                 language,
@@ -223,7 +226,7 @@ fn plan_helpers_yield_to_explicit_model_names() {
         )
         .unwrap();
     let generated = package(source, config).unwrap();
-    let header = std::str::from_utf8(generated.get("include/acme/models.h").unwrap()).unwrap();
+    let header = &header_text(&generated, "acme");
     assert!(header.contains("acme_other_plan_stock_model"));
     assert!(header.contains("acme_other_plan_stock_2("));
 }
@@ -236,7 +239,7 @@ fn row_header_collisions_escape_only_the_view_payload_members() {
         ProjectionConfig::c(CSymbolPrefix::new("acme").unwrap()),
     )
     .unwrap();
-    let header = std::str::from_utf8(generated.get("include/acme/models.h").unwrap()).unwrap();
+    let header = &header_text(&generated, "acme");
     assert!(header.contains("int64_t kindzk;") && header.contains("int64_t deletedzk;"));
     let stage = Stage::new();
     write_package(&generated, stage.path());
@@ -244,6 +247,7 @@ fn row_header_collisions_escape_only_the_view_payload_members() {
     fs::write(&consumer, "#include <acme/models.h>\nvoid probe(void) { acme_item_values_t value; memset(&value, 0, sizeof(value)); value.kind = 1; value.deleted = 2; (void)&acme_item_kind; (void)&acme_item_deleted; (void)value; }\n").unwrap();
     for (compiler, language, standard) in [("cc", "c", "c17"), ("c++", "c++", "c++17")] {
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-x",
                 language,
@@ -282,6 +286,7 @@ fn authoring_keyword_members_are_lossless_in_c_and_cpp() {
     fs::write(&consumer, "#include <acme/models.h>\nvoid keywords(type_bridge_plan_builder_t *p, acme_item_handle_t h) { acme_item_values_t v; acme_item_set_t s; memset(&v, 0, sizeof(v)); memset(&s, 0, sizeof(s)); v.classzk = 1; v.intzk = 2; v.operatorzk = 3; v.classz = 4; v.newzk = 5; v.SIZE_MAXzk = 1; v.INT64_MAXzk = 1; v.NULLzk = 1; v.boolzk = 1; v.offsetofzk = 1; v.typeofzk = 1; v.char8_tzk = 1;  s.classzk = tb_integer_64(1); (void)acme_item_set(p, h, &s); (void)acme_item_plan_class(p, h); (void)v; }\n").unwrap();
     for (compiler, language, standard) in [("cc", "c", "c17"), ("c++", "c++", "c++17")] {
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-x",
                 language,
@@ -354,10 +359,11 @@ fn wide_model_handles_have_the_same_pinned_layout() {
     write_package(&generated, stage.path());
     let consumer = stage.path().join("layout.c");
     fs::write(&consumer, "#include <wide/models.h>\n").unwrap();
-    let header = std::str::from_utf8(generated.get("include/wide/models.h").unwrap()).unwrap();
+    let header = &header_text(&generated, "wide");
     assert!(header.contains("uint32_t model_ordinal; } wide_item_handle_t;"));
     for (compiler, language, standard) in [("cc", "c", "c17"), ("c++", "c++", "c++17")] {
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 &format!("-std={standard}"),
                 "-Wall",
@@ -408,7 +414,7 @@ fn ordered_ownerships_and_roles_omit_unsupported_authoring_constructors() {
             ProjectionConfig::c(CSymbolPrefix::new("acme").unwrap()),
         )
         .unwrap();
-        let header = std::str::from_utf8(generated.get("include/acme/models.h").unwrap()).unwrap();
+        let header = &header_text(&generated, "acme");
         for symbol in forbidden {
             assert!(
                 !header.contains(symbol),
@@ -435,7 +441,7 @@ fn root_and_player_view_names_participate_in_the_clash_check() {
             )
             .unwrap();
         let generated = package(source, config).unwrap();
-        let header = std::str::from_utf8(generated.get("include/acme/models.h").unwrap()).unwrap();
+        let header = &header_text(&generated, "acme");
         assert!(header.contains(&format!("acme_item_{suffix}_model")));
         assert!(header.contains(&format!("acme_item_2_{suffix}")));
     }
@@ -449,7 +455,7 @@ fn cyclic_relation_player_views_are_nonrecursive_and_compile_in_c_and_cpp() {
         ProjectionConfig::c(CSymbolPrefix::new("acme").unwrap()),
     )
     .unwrap();
-    let header = std::str::from_utf8(generated.get("include/acme/models.h").unwrap()).unwrap();
+    let header = &header_text(&generated, "acme");
     assert!(header.contains("acme_node_plan_player_view_t"));
     assert!(header.contains("const acme_node_plan_next_player_view_t * next;"));
     let stage = Stage::new();
@@ -458,6 +464,7 @@ fn cyclic_relation_player_views_are_nonrecursive_and_compile_in_c_and_cpp() {
     fs::write(&consumer, "#include <acme/models.h>\nvoid inspect(const acme_node_plan_view_t *node) { size_t i; for (i = 0u; i < node->next_count; ++i) { const acme_node_plan_player_view_t *player = &node->next[i]; const char *id = player->id; bool present = player->has_id; (void)id; (void)present; (void)player->iid; (void)player->deleted; } }\n").unwrap();
     for (compiler, language, standard) in [("cc", "c", "c17"), ("c++", "c++", "c++17")] {
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-x",
                 language,
@@ -499,6 +506,7 @@ fn cross_binding_comparisons_check_the_scalar_type() {
     for (compiler, language, standard) in [("cc", "c", "c17"), ("c++", "c++", "c++17")] {
         let check = |source: &Path| {
             Command::new(compiler)
+                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .args([
                     "-x",
                     language,
@@ -533,4 +541,20 @@ fn cross_binding_comparisons_check_the_scalar_type() {
             String::from_utf8_lossy(&refused.stderr)
         );
     }
+}
+
+/// The generated header text: `models.h` and the legacy layers it includes
+/// under `TYPE_BRIDGE_C_LEGACY_V2`.
+fn header_text(package: &GeneratedPackage, prefix: &str) -> String {
+    [
+        format!("include/{prefix}/models.h"),
+        format!("include/{prefix}/legacy.h"),
+    ]
+    .iter()
+    .map(|path| {
+        std::str::from_utf8(package.get(path).expect("generated header exists"))
+            .expect("generated header is UTF-8")
+            .to_owned()
+    })
+    .collect()
 }

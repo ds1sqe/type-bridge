@@ -4,6 +4,7 @@ use crate::c::render::CProjection;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::projection::RuntimeProjection;
 mod roles;
+mod steps;
 mod terminals;
 mod views;
 use type_bridge_contract::projection::FieldTokenProjection;
@@ -129,10 +130,31 @@ pub(super) fn runtime_symbols() -> BTreeSet<String> {
     names
 }
 
-pub(super) fn symbols(
+/// Names both authoring layers see: plan handles, role carriers, the set and
+/// entity values structs and the result views.
+pub(super) fn shared_symbols(
     projection: &RuntimeProjection,
     prefix: &str,
 ) -> Result<Vec<String>, Diagnostic> {
+    let mut symbols = Vec::new();
+    for model in models(projection) {
+        symbols.push(name(model, "handle_t")?);
+        symbols.push(name(model, "set_t")?);
+        if has_values(model) {
+            symbols.push(name(model, "values_t")?);
+        }
+    }
+    symbols.extend(roles::carrier_symbols(projection, prefix)?);
+    symbols.extend(views::type_symbols(projection, prefix)?);
+    Ok(symbols)
+}
+
+/// Names of the recording layer, emitted only for the legacy entry.
+pub(super) fn legacy_symbols(
+    projection: &RuntimeProjection,
+    prefix: &str,
+) -> Result<Vec<String>, Diagnostic> {
+    let shared = shared_symbols(projection, prefix)?;
     let mut symbols = Vec::new();
     for model in models(projection) {
         for &suffix in type_bridge_contract::projection::C_PLAN_HANDLE_SUFFIXES {
@@ -155,19 +177,37 @@ pub(super) fn symbols(
             )?);
         }
     }
-    symbols.extend(roles::symbols(projection, prefix)?);
+    symbols.extend(roles::legacy_symbols(projection)?);
     symbols.extend(terminals::symbols(projection)?);
-    symbols.extend(views::symbols(projection, prefix)?);
+    symbols.extend(views::legacy_symbols(projection)?);
+    symbols.retain(|symbol| !shared.contains(symbol));
     Ok(symbols)
 }
 
-pub(super) fn render(
+/// Names of the step layer, emitted unless the legacy entry is chosen.
+pub(super) fn step_symbols(
+    projection: &RuntimeProjection,
+    prefix: &str,
+) -> Result<Vec<String>, Diagnostic> {
+    steps::symbols(projection, prefix)
+}
+
+/// The step layer: per-model wrappers over the generic step ABI.
+pub(super) fn render_steps(
     output: &mut String,
     projection: &CProjection<'_>,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
-    let [add_input, preflight] = generated_alias_helper_symbols(prefix)?;
-    output.push_str("\n/* Plan-value getters use <model>_plan_<field>; hydrated getters retain <model>_<field>. */\n");
+    steps::render(output, projection, prefix)
+}
+
+/// Types both authoring layers use; emitted before the layer is chosen.
+pub(super) fn render_shared(
+    output: &mut String,
+    projection: &CProjection<'_>,
+    prefix: &str,
+) -> Result<(), Diagnostic> {
+    output.push_str("\n/* Plan handles are 16-byte values that borrow their plan. */\n");
     for model in models(projection) {
         let handle = name(model, "handle_t")?;
         let _ = writeln!(output, "typedef struct {handle} {{ type_bridge_plan_builder_t *recording; uint32_t binding; uint32_t model_ordinal; }} {handle};
@@ -179,13 +219,10 @@ _Static_assert(sizeof({handle}) == 16u, \"plan handle size\");
 _Static_assert(_Alignof({handle}) == 8u, \"plan handle alignment\");
 #endif");
     }
-    roles::render_types(output, projection, prefix)?;
-    terminals::render_types(output, projection)?;
+    roles::render_carrier_types(output, projection, prefix)?;
     views::render_types(output, projection, prefix)?;
     for model in models(projection) {
-        let matched = name(model, "match_t")?;
         let set = name(model, "set_t")?;
-        let unset = name(model, "unset_t")?;
         let fields = model.query_tokens().fields();
         if has_values(model) {
             let values = name(model, "values_t")?;
@@ -196,6 +233,42 @@ _Static_assert(_Alignof({handle}) == 8u, \"plan handle alignment\");
             }
             let _ = writeln!(output, "}} {values};");
         }
+        let _ = writeln!(
+            output,
+            "/* A zero member leaves its field unchanged. */\ntypedef struct {set} {{"
+        );
+        let mut count = 0;
+        for field in fields.values().filter(|field| writable(field)) {
+            let _ = writeln!(
+                output,
+                "tb_{}_t {};",
+                domain(projection, field)?,
+                member(prefix, field)?
+            );
+            count += 1;
+        }
+        if count == 0 {
+            output.push_str("unsigned char reserved;\n");
+        }
+        let _ = writeln!(output, "}} {set};");
+    }
+    Ok(())
+}
+
+/// The recording layer, for the legacy entry only (`TYPE_BRIDGE_C_LEGACY_V2`).
+pub(super) fn render_legacy(
+    output: &mut String,
+    projection: &CProjection<'_>,
+    prefix: &str,
+) -> Result<(), Diagnostic> {
+    let [add_input, preflight] = generated_alias_helper_symbols(prefix)?;
+    output.push_str("\n/* Plan-value getters use <model>_plan_<field>; hydrated getters retain <model>_<field>. */\n");
+    roles::render_link_types(output, projection, prefix)?;
+    terminals::render_types(output, projection)?;
+    for model in models(projection) {
+        let matched = name(model, "match_t")?;
+        let unset = name(model, "unset_t")?;
+        let fields = model.query_tokens().fields();
         if has_insert(model) {
             let insert = name(model, "insert_t")?;
             if has_values(model) {
@@ -232,13 +305,11 @@ _Static_assert(_Alignof({handle}) == 8u, \"plan handle alignment\");
             output.push_str("unsigned char reserved;\n");
         }
         let _ = writeln!(output, "}} {unset};");
-        for (ty, only_writable) in [(&matched, false), (&set, true)] {
+        {
+            let ty = &matched;
             let _ = writeln!(output, "typedef struct {ty} {{");
             let mut count = 0;
-            for field in fields
-                .values()
-                .filter(|field| !only_writable || writable(field))
-            {
+            for field in fields.values() {
                 let _ = writeln!(
                     output,
                     "tb_{}_t {};",
@@ -474,7 +545,7 @@ _Static_assert(_Alignof({handle}) == 8u, \"plan handle alignment\");
     }
     roles::render_functions(output, projection, prefix)?;
     terminals::render_functions(output, projection, prefix)?;
-    views::render_functions(output, projection)?;
+    views::render_legacy_functions(output, projection)?;
     Ok(())
 }
 

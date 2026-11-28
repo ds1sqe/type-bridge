@@ -1,3 +1,5 @@
+/* The legacy authoring layers until this producer moves to steps (12.7). */
+#define TYPE_BRIDGE_C_LEGACY_V2 1
 #include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>

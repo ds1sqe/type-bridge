@@ -4872,9 +4872,9 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_iid_close(
  * conditions and steps. Values and conditions are written with the typed
  * carriers (tb_integer_64_t, tb_cond_t, ...): a field of a step thing
  * comes from a *_step_field call, arithmetic and comparisons over it stay
- * step values and conditions, and *_step_value and
- * type_bridge_plan_step_condition name a carrier as a step id (a literal is
- * validated there). Carriers of the recording and of steps never mix.
+ * step values and conditions, and *_step_value names a value as a step id
+ * (a literal is validated there). Conditions are always tb_cond_t.
+ * Carriers of the recording and of steps never mix.
  * A thing's identity is its root call (thing, thing_key, or the thing an
  * insert creates); thing_and refines it without changing that identity.
  * Calls never fail on content: the first unknown id or constant surfaces
@@ -4922,7 +4922,7 @@ type_bridge_plan_step_thing_key(type_bridge_plan_builder_t *builder, uint32_t ty
                                 uint32_t field, uint32_t value, uint32_t *out_thing);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_thing_and(type_bridge_plan_builder_t *builder, uint32_t thing,
-                                uint32_t condition, uint32_t *out_thing);
+                                tb_cond_t condition, uint32_t *out_thing);
 
 /* Values. iid is a step thing's IID as a step value id. A *_step_field
  * call gives a field of a step thing as a typed carrier; an unknown thing
@@ -4959,9 +4959,6 @@ TYPE_BRIDGE_API tb_duration_t TYPE_BRIDGE_CALL
 type_bridge_plan_duration_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
                                      uint32_t field);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_step_condition(type_bridge_plan_builder_t *builder, tb_cond_t condition,
-                                uint32_t *out_condition);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_integer_64_step_value(type_bridge_plan_builder_t *builder,
                                        tb_integer_64_t value, uint32_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
@@ -4989,33 +4986,33 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_duration_step_value(type_bridge_plan_builder_t *builder,
                                      tb_duration_t value, uint32_t *out_value);
 
-/* Conditions. has takes present 1 (owns a value) or 0 (owns none); is
- * takes subtypes 1 (or a subtype) or 0 (exactly); reachable spans
- * min_depth..=max_depth hops of the registered relation type, each from
- * its `from` player to its `to` player. */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+/* Conditions, as typed conditions over step values (a null plan or an
+ * invalid argument poisons; content failures stay on the plan). has takes
+ * present 1 (owns a value) or 0 (owns none); is takes subtypes 1 (or a
+ * subtype) or 0 (exactly); reachable spans min_depth..=max_depth hops of
+ * the registered relation type, each from its `from` player to its `to`
+ * player. */
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_links(type_bridge_plan_builder_t *builder, uint32_t relation,
-                            uint32_t role, uint32_t player, uint32_t *out_condition);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+                            uint32_t role, uint32_t player);
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_has(type_bridge_plan_builder_t *builder, uint32_t thing,
-                          uint32_t field, uint8_t present, uint32_t *out_condition);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+                          uint32_t field, uint8_t present);
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_is(type_bridge_plan_builder_t *builder, uint32_t thing,
-                         uint32_t type, uint8_t subtypes, uint32_t *out_condition);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_step_not(type_bridge_plan_builder_t *builder, uint32_t condition,
-                          uint32_t *out_condition);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_step_any(type_bridge_plan_builder_t *builder, const uint32_t *conditions,
-                          size_t count, uint32_t *out_condition);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_step_all(type_bridge_plan_builder_t *builder, const uint32_t *conditions,
-                          size_t count, uint32_t *out_condition);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+                         uint32_t type, uint8_t subtypes);
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_not(type_bridge_plan_builder_t *builder, tb_cond_t condition);
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_any(type_bridge_plan_builder_t *builder, const tb_cond_t *conditions,
+                          size_t count);
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_all(type_bridge_plan_builder_t *builder, const tb_cond_t *conditions,
+                          size_t count);
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_reachable(type_bridge_plan_builder_t *builder, uint32_t source,
                                 uint32_t target, uint32_t relation, uint32_t from,
-                                uint32_t to, uint8_t min_depth, uint8_t max_depth,
-                                uint32_t *out_condition);
+                                uint32_t to, uint8_t min_depth, uint8_t max_depth);
 
 /* Steps. of is a thing as a statement (rows of its model); set, delete and
  * link (unlink 0) or unlink (unlink 1) write once per matched row and

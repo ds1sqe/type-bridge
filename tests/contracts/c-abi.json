@@ -2,7 +2,7 @@
   "format": "typebridge.c-abi/v1",
   "version": "3.0.0",
   "header": "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-  "header_sha256": "454c4f5b98091fbb37f1d1fc72fefb8bb9ac0081294bc1820d97c1cfc17c3555",
+  "header_sha256": "17c45289134b1dacd3779c335e48b103ff142305db865de1d0f88058258f8d88",
   "handles": [
     "type_bridge_canonical_bytes_t",
     "type_bridge_canonical_archive_builder_t",
@@ -436,7 +436,6 @@
     "type_bridge_plan_returning",
     "type_bridge_plan_step_all",
     "type_bridge_plan_step_any",
-    "type_bridge_plan_step_condition",
     "type_bridge_plan_step_cross",
     "type_bridge_plan_step_delete",
     "type_bridge_plan_step_explain",

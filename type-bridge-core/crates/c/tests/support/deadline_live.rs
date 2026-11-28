@@ -62,6 +62,7 @@ fn c_staged_deadline_none_and_typed_timeout_direct_and_proxy() {
         .unwrap();
         let binary = stage.path().join("consumer");
         let compile = Command::new("gcc")
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c17",
                 "-Wall",

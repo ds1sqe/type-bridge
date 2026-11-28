@@ -635,6 +635,7 @@ fn assert_generated_packages_compile_for_all_targets(source: &str) {
         .join("c/include");
     checked_command(
         Command::new("cc")
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args(["-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic"])
             .arg("-I")
             .arg(c_root.join("include"))
