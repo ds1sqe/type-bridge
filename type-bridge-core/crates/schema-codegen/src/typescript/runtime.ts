@@ -5487,29 +5487,19 @@ export function __installOrderedRuntimeProjectionPackage(
   projectionJson: string,
   semanticFingerprintJson: string,
   projectionFingerprintJson: string,
-  tokens: readonly object[],
   schemaAuthorityJson: string,
 ): void {
   if (installedProjection !== null) {
     throw new TypeError("generated runtime projection is already installed");
   }
-  const entries = tokens.map((token) => {
-    const entry = [...runtimeModels.values()].find(
-      (candidate) => candidate.token === token,
-    );
-    if (entry === undefined) {
-      throw new TypeError(
-        "runtime projection registration contains an unknown model token",
-      );
-    }
-    return entry;
-  });
+  // Every generated model registered itself; the native install refuses
+  // incomplete or foreign coverage.
   const projection = installRuntimeProjection({
     schemaAuthorityJson,
     projectionJson,
     semanticFingerprintJson,
     projectionFingerprintJson,
-    bindings: entries.map(({ token }) => ({
+    bindings: [...runtimeModels.values()].map(({ token }) => ({
       typeKey: token.typeKey,
       targetName: token.name,
       create: typeof token.create === "function",
