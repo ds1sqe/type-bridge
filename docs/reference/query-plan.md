@@ -643,12 +643,25 @@ plan like any other:
 - A `Value` is a field (`thing.field(attribute)`), an IID, a literal,
   arithmetic, a builtin or a schema function result; `value.compare(..)`,
   `relation.links(role, player)`, `has`, `lacks`, `is`, `Condition::all`,
-  `any`, `not` and `reachable` are conditions.
+  `any`, `not` and `reachable` are conditions. `Value::thing(thing)` is
+  the thing itself, valid only as a schema function's argument, where it
+  reads the thing's binding (`let $v = f($x);`); elsewhere it is
+  `query_plan_step_thing_value`. A thing's IID equal to a string literal
+  is recorded as the thing's IID pattern (`$x iid 0x...`), a lookup; text
+  that is not an IID is `query_plan_invalid_iid`.
 - A `Step` is a stage or the result a statement ends with: `sort`,
-  `offset`, `limit`, `set`, `delete`, `link` (or unlink), `insert`, `put`,
-  `select`, `cross`, `first`, `one`, `count`, `exists` and `reduce`.
-  `plan(steps)` joins steps: their stages run in order and the last step
-  is the result.
+  `offset`, `limit`, `set`, `unset` (field deletes that keep the thing;
+  the SDKs spell it `set(field=None)`), `delete`, `link` (or unlink),
+  `insert`, `put`, `select`, `cross`, `first`, `one`, `count`, `exists` and
+  `reduce`. `plan(steps)` joins steps: their stages run in order and the
+  last step is the result.
+- `insert_many(type, rows)` and `put_many(type, rows)` insert or put one
+  thing per row of literal fields and answer their models in row order:
+  one statement per field shape and chunk of at most 4096 rows, listed by
+  `explain()`. They are a statement of their own: joined with another
+  step, narrowed or counted they are `query_plan_step_rows_alone`, and a
+  field that is not a literal is `query_plan_step_rows_literal`. No rows
+  answer no models without provider work.
 
 `Step::record` declares every matched thing the statement mentions once,
 in the leading match, just before its own conditions, in the order the
@@ -797,7 +810,14 @@ the native layers answer) gives each row's cells in column order: a model
 `[label, iid, deleted, field.., role..]`, a value, or a collected column's
 list of model cells in IID order.
 `Database::read_step` and `write_step` run one statement in its own
-transaction.
+transaction. `execute(context, ..)` runs it in a `TransactionContext` its
+caller owns and commits, such as a migration callback's; a read context
+refuses a writing statement (`query_plan_read_only`), and
+`insert_many`/`put_many` rows need a staged transaction
+(`plan_batch_requires_staging`). `ExecutionProgramExplanation::text()`
+prints the program's provider statements in dispatch order, separated by
+a blank line, with a hydration as its `{hydration_iids}` template; the
+native layers return the same text.
 
 ## IID scalar expressions
 
