@@ -793,15 +793,17 @@ It lowers through the shared AST's `iid($thing)` builtin.
 ## Selected-window re-matching
 
 A read plan may append one `match` after `select; distinct` and its optional
-`sort; offset; limit` window. Only bindings retained by the selection remain
-visible; the second match may reintroduce discarded bindings under those roots.
+`sort; offset; limit` window, or after a read-only reduce. Only bindings
+retained by the selection remain visible; the second match may reintroduce
+discarded bindings under those roots.
 The remaining read tail and fetch use the ordinary stage order. A write
 plan may match again immediately after `select; distinct`, with no window
 between, as often as it needs: its later stages see the selected bindings
 and the earlier writes, and a write there binds only fresh things
 (`query_plan_write_binding_not_fresh`). A read's second re-match, a
-re-match without that selection, and re-matching after a reduction remain
-refused with `query_plan_stage_order`. This order requires
+re-match after neither that selection nor (for a read) a reduce, and a
+write's re-match after a reduce remain refused with
+`query_plan_stage_order`. This order requires
 `query.pipeline.rematch`.
 
 The window and re-match run in one TypeQL pipeline and consume one provider
