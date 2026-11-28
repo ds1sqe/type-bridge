@@ -821,9 +821,12 @@ impl ReadPlan {
                     })
             })
         };
-        let things: Vec<BindingId> = self
-            .root_things()
-            .into_iter()
+        // A key-pinned thing need not be connected (it is at most one row),
+        // but it still connects the things that join it.
+        let roots = self.root_things();
+        let things: Vec<BindingId> = roots
+            .iter()
+            .copied()
             .filter(|thing| !keyed(thing))
             .collect();
         if things.len() < 2 {
@@ -881,7 +884,7 @@ impl ReadPlan {
             found
         };
         let mut parent: BTreeMap<BindingId, BindingId> =
-            things.iter().map(|thing| (*thing, *thing)).collect();
+            roots.iter().map(|thing| (*thing, *thing)).collect();
         fn root(parent: &mut BTreeMap<BindingId, BindingId>, binding: BindingId) -> BindingId {
             let next = parent.get(&binding).copied().unwrap_or(binding);
             if next == binding {

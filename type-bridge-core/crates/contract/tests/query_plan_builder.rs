@@ -2414,3 +2414,23 @@ fn write_plans_take_the_canonical_form() {
         built.pipeline()
     );
 }
+
+#[test]
+fn a_key_pinned_thing_still_connects_what_it_joins() {
+    // A purchase and a membership of one account looked up by its key:
+    // both join that account, so they are connected through it.
+    let mut plan = PlanBuilder::new();
+    let account = plan.exact(entity("account"));
+    let key = plan.field(account, attribute("id"));
+    plan.compare(
+        binding_operand(key.get()),
+        ValueComparator::Equal,
+        string("a"),
+    );
+    let purchase = plan.exact(purchase_type());
+    plan.links(purchase, RoleId::new("purchase", "buyer").unwrap(), account);
+    let membership = plan.exact(relation());
+    plan.links(membership, role(), account);
+    plan.returning(vec![purchase, membership]);
+    plan.build(&schema(), semantics()).unwrap();
+}
