@@ -68,13 +68,18 @@ def prepare_node(cache: Path, version: str, package: Path | None, profile=releas
                 'e.field(Employment.note).startsWith(Note.create(""))',
             )
         )
-    staged = models / "src/queries.ts"
-    if (
-        not staged.exists()
-        or staged.read_text() != source
-        or not (models / "dist/queries.js").exists()
+    staged = {models / "src/queries.ts": source}
+    if version != "2.3.3":
+        # The same read as step values (TYPE_BRIDGE_PERF_SURFACE=steps).
+        staged[models / "src/step_queries.ts"] = (FIXTURE / "step_queries.ts").read_text()
+    if any(
+        not path.exists()
+        or path.read_text() != text
+        or not (models / "dist" / path.with_suffix(".js").name).exists()
+        for path, text in staged.items()
     ):
-        staged.write_text(source)
+        for path, text in staged.items():
+            path.write_text(text)
         subprocess.run([str(prefix / "node_modules/.bin/tsc"), "-p", str(models)], check=True)
     return models
 

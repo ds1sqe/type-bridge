@@ -2263,12 +2263,50 @@ async function stepProjection(generated: any, authorityJson: string): Promise<un
   }).nativeHandle();
 }
 
+/** A staged smoke server over the integration database; `stop` kills it. */
+async function smokeServer(authority: string): Promise<{ port: number; stop(): Promise<void>; stderr(): string }> {
+  const port = await freePort();
+  const suppliedServer = process.env.TYPE_BRIDGE_SMOKE_SERVER;
+  let stderr = "";
+  const server = spawn(suppliedServer ?? "cargo", suppliedServer === undefined
+    ? ["run", "--quiet", "-p", "type-bridge-server", "--example", "staged_smoke_server"] : [], {
+    cwd: CORE,
+    env: {
+      ...process.env,
+      SMOKE_TYPEDB_ADDRESS: TYPEDB_ADDRESS, SMOKE_TYPEDB_HTTP_PORT: String(TYPEDB_HTTP_PORT),
+      SMOKE_TYPEDB_USERNAME: TYPEDB_USERNAME, SMOKE_TYPEDB_PASSWORD: TYPEDB_PASSWORD,
+      SMOKE_DATABASE: INTG_DATABASE, SMOKE_AUTHORITY_B64: Buffer.from(authority).toString("base64"),
+      SMOKE_PORT: String(port), SMOKE_ALLOW_STAGED_WRITES: "true",
+      ...(process.env.TYPEDB_TLS_ROOT_CA === undefined ? {} : {
+        SMOKE_TYPEDB_TLS: "true", SMOKE_TYPEDB_TLS_ROOT_CA: process.env.TYPEDB_TLS_ROOT_CA,
+      }),
+      SMOKE_TLS_CERT: undefined, SMOKE_TLS_KEY: undefined, SMOKE_TRACE_FILE: undefined,
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  server.stderr?.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+  const stop = async () => {
+    if (server.exitCode === null) {
+      const exited = new Promise((resolveExit) => server.once("exit", resolveExit));
+      server.kill("SIGKILL");
+      await exited;
+    }
+  };
+  try {
+    await waitForPort(port, server, 300_000);
+  } catch (error) {
+    await stop();
+    process.stderr.write(stderr);
+    throw error;
+  }
+  return { port, stop, stderr: () => stderr };
+}
+
 test("native steps under a generated projection answer models directly and over the proxy", { timeout: 360_000 }, async () => {
   const stage = await mkdtemp(join(tmpdir(), "type-bridge-node-steps-"));
   const generatedDirectory = resolve(stage, "generated_package");
   let database;
-  let server: ChildProcess | undefined;
-  let serverStderr = "";
+  let server: Awaited<ReturnType<typeof smokeServer>> | undefined;
   try {
     run(resolve(ROOT, "scripts/ci/prepare_generated_live_fixture.sh"), ["node", stage], ROOT);
     const packageScope = resolve(stage, "node_modules/@type-bridge");
@@ -2330,27 +2368,8 @@ test("native steps under a generated projection answer models directly and over 
     const directWrite = purchase("X1").stage(direct.nativeHandle());
     await direct.commit();
 
-    const port = await freePort();
-    const suppliedServer = process.env.TYPE_BRIDGE_SMOKE_SERVER;
-    server = spawn(suppliedServer ?? "cargo", suppliedServer === undefined
-      ? ["run", "--quiet", "-p", "type-bridge-server", "--example", "staged_smoke_server"] : [], {
-      cwd: CORE,
-      env: {
-        ...process.env,
-        SMOKE_TYPEDB_ADDRESS: TYPEDB_ADDRESS, SMOKE_TYPEDB_HTTP_PORT: String(TYPEDB_HTTP_PORT),
-        SMOKE_TYPEDB_USERNAME: TYPEDB_USERNAME, SMOKE_TYPEDB_PASSWORD: TYPEDB_PASSWORD,
-        SMOKE_DATABASE: INTG_DATABASE, SMOKE_AUTHORITY_B64: Buffer.from(authority).toString("base64"),
-        SMOKE_PORT: String(port), SMOKE_ALLOW_STAGED_WRITES: "true",
-        ...(process.env.TYPEDB_TLS_ROOT_CA === undefined ? {} : {
-          SMOKE_TYPEDB_TLS: "true", SMOKE_TYPEDB_TLS_ROOT_CA: process.env.TYPEDB_TLS_ROOT_CA,
-        }),
-        SMOKE_TLS_CERT: undefined, SMOKE_TLS_KEY: undefined, SMOKE_TRACE_FILE: undefined,
-      },
-      stdio: ["ignore", "ignore", "pipe"],
-    });
-    server.stderr?.on("data", (chunk: Buffer) => { serverStderr += chunk.toString(); });
-    await waitForPort(port, server, 300_000);
-    const proxy = await generated.connectProxy(`http://127.0.0.1:${port}`);
+    server = await smokeServer(authority);
+    const proxy = await generated.connectProxy(`http://127.0.0.1:${server.port}`);
     const remote = await proxy.transaction();
     const remoteWrite = purchase("X2").stage(remote.nativeHandle());
     await remote.commit();
@@ -2393,14 +2412,118 @@ test("native steps under a generated projection answer models directly and over 
     }).sort(), written.map((iid) => [iid, "7"]).sort());
     for (const transaction of [direct, remote, read, remoteRead]) transaction.close();
   } catch (error) {
-    process.stderr.write(serverStderr);
+    process.stderr.write(server?.stderr() ?? "");
     throw error;
   } finally {
-    if (server !== undefined && server.exitCode === null) {
-      const exited = new Promise((resolveExit) => server!.once("exit", resolveExit));
-      server.kill("SIGKILL");
-      await exited;
+    await server?.stop();
+    try {
+      database?.deleteDatabase();
+    } finally {
+      await rm(stage, { recursive: true, force: true });
     }
+  }
+});
+
+test("generated step values read, write and stage directly and over the proxy", { timeout: 360_000 }, async () => {
+  // The fired program is a TRACE record, and subscriber filters are fixed at
+  // native initialization: run in a child with TRACE enabled.
+  if (process.env.TYPE_BRIDGE_STEP_VALUES_TEST_CHILD !== "1") {
+    const environment: NodeJS.ProcessEnv = { ...process.env, RUST_LOG: "type_bridge=trace", TYPE_BRIDGE_STEP_VALUES_TEST_CHILD: "1" };
+    delete environment.NODE_TEST_CONTEXT;
+    const child = spawnSync(process.execPath, ["--test", "--test-name-pattern=^generated step values", fileURLToPath(import.meta.url)], {
+      cwd: NODE_SOURCE_PACKAGE, encoding: "utf8", timeout: 330_000, env: environment,
+    });
+    assert.equal(child.status, 0, child.stdout + child.stderr);
+    assert.match(child.stdout, /generated step values read, write and stage/);
+    return;
+  }
+  const stage = await mkdtemp(join(tmpdir(), "type-bridge-node-step-values-"));
+  const generatedDirectory = resolve(stage, "generated_package");
+  let database;
+  let server: Awaited<ReturnType<typeof smokeServer>> | undefined;
+  const { debug, setDebugListener } = await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/public.js")).href);
+  const programs: unknown[] = [];
+  try {
+    run(resolve(ROOT, "scripts/ci/prepare_generated_live_fixture.sh"), ["node", stage], ROOT);
+    const packageScope = resolve(stage, "node_modules/@type-bridge");
+    await mkdir(packageScope, { recursive: true });
+    await symlink(NODE_RUNTIME_PACKAGE, resolve(packageScope, "node"), process.platform === "win32" ? "junction" : "dir");
+    run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["--project", resolve(generatedDirectory, "tsconfig.json")], generatedDirectory);
+    const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
+    const { Person, Interaction, plan, cross } = await import(pathToFileURL(resolve(generatedDirectory, "dist/steps.js")).href);
+    requireProfileServerVersion(REMOTE_PROFILE, await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT));
+    database = connectIntegration();
+    database.resetDatabase();
+    await defineSchema(database, await readFile(PROVIDER_SCHEMA, "utf8"));
+    server = await smokeServer(await readFile(resolve(stage, "schema-authority.json"), "utf8"));
+    const proxy = await generated.connectProxy(`http://127.0.0.1:${server.port}`);
+    setDebugListener((event: { name: string; fields: Record<string, unknown> }) => {
+      if (event.name === "type_bridge.plan.program" && typeof event.fields.program === "string") {
+        programs.push(JSON.parse(event.fields.program));
+      }
+    });
+
+    const person = (identifier: string) => Person.insert({
+      identifier, nickname: `n-${identifier}`, score: 7n, aliases: [`${identifier}-b`, `${identifier}-a`], valBool: true, valConstrained: 20n,
+      valDate: new Date("2026-07-29T00:00:00Z"), valDatetime: new Date("2026-07-29T12:34:56Z"),
+      valDatetimeTz: new Date("2026-07-29T12:34:56Z"), valDecimal: "3.5", valDouble: 3.5, valDuration: "PT3S",
+    });
+    for (const [target, suffix] of [[database, "d"], [proxy, "p"]] as const) {
+      const [first, second] = [`P1${suffix}`, `P2${suffix}`];
+      // One write block: both inserts in one transaction, each answering its model.
+      const [p1, p2] = await target.write((tx: any) => [tx.stage(person(first)), tx.stage(person(second))]);
+      for (const [model, identifier] of [[p1, first], [p2, second]]) {
+        assert.equal(model.__typebridgeModel, generated.Person.typeKey);
+        assert.equal(model.identifier.value, identifier);
+        assert.equal(model.score.value, 7n);
+        assert.deepEqual(model.aliases.map((alias: any) => alias.value).sort(), [`${identifier}-a`, `${identifier}-b`]);
+        assert.equal(model.valDouble.value, 3.5);
+        assert.equal(model.valDatetimeTz.canonical, "2026-07-29T12:34:56Z");
+        assert.ok(model.valDate.value instanceof Date);
+        assert.ok(model.iid instanceof Iid);
+        assert.equal(model.deleted, false);
+      }
+
+      // The purchase: take a point from the first person and record that it acted on the second.
+      const actor = Person.get(first).where(Person.score.gt(0n));
+      const purchase = plan(
+        actor.set({ score: actor.score.sub(1n) }),
+        Interaction.insert({ identifier: `X${suffix}`, actor, target: Person.get(second) }),
+      ).first();
+      programs.length = 0;
+      const line = await target.write(purchase);
+      await debug.flush();
+      assert.deepEqual(programs, [purchase.explain()], "the fired program is the explained one");
+      assert.equal(line.identifier.value, `X${suffix}`);
+      assert.equal(line.actor.identifier.value, first);
+      assert.equal(line.actor.score.value, 6n, "the written models are read back after the write");
+      assert.equal(line.target.identifier.value, second);
+      assert.ok(String(purchase.explain()).includes("insert"));
+
+      // A page and its total in one read transaction.
+      const ours = Person.where(Person.identifier.endsWith(suffix));
+      const [page, total] = await target.read((tx: any) => [
+        tx.stage(ours.sort(Person.identifier.desc()).offset(1).limit(1)),
+        tx.stage(ours.count()),
+      ]);
+      assert.deepEqual(page.map((model: any) => model.identifier.value), [first]);
+      assert.equal(total, 2n);
+
+      // Two things nothing connects.
+      const pairs = await target.read(cross(Person.get(second), Interaction.where(Interaction.identifier.eq(`X${suffix}`))).limit(5));
+      assert.deepEqual(pairs.map(([who, what]: any[]) => [who.identifier.value, what.identifier.value]), [[second, `X${suffix}`]]);
+
+      // A write's count reads nothing back.
+      assert.equal(await target.write(ours.set({ nickname: "seen" }).count()), 2n);
+      const renamed = await target.read(ours.sort(Person.identifier));
+      assert.deepEqual(renamed.map((model: any) => model.nickname.value), ["seen", "seen"]);
+    }
+  } catch (error) {
+    process.stderr.write(server?.stderr() ?? "");
+    throw error;
+  } finally {
+    setDebugListener(null);
+    await server?.stop();
     try {
       database?.deleteDatabase();
     } finally {

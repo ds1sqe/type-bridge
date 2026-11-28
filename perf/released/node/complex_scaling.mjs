@@ -9,6 +9,12 @@ const require = createRequire(path.join(config.nodeModels, "package.json"));
 const mod = require("@type-bridge/node");
 const m = await import(pathToFileURL(path.join(config.nodeModels, "dist/index.js")).href);
 const { queries } = await import(pathToFileURL(path.join(config.nodeModels, "dist/queries.js")).href);
+// The root-rows read as step values instead of the query session (head only).
+const steps = process.env.TYPE_BRIDGE_PERF_SURFACE === "steps" && config.version !== "2.3.3"
+  ? await import(pathToFileURL(path.join(config.nodeModels, "dist/step_queries.js")).href) : null;
+if (steps !== null && (config.selection !== "root" || config.terminal !== "rows")) {
+  throw new Error("the step surface runs the root-rows read only");
+}
 const Database = mod.Database ?? mod.RustDatabase;
 const db = Database.connect(config.address, config.database, { httpPort: config.http_port });
 const connection = config.mode === "proxy" ? await m.connectProxy(`http://127.0.0.1:${config.proxy_port}`) : db;
@@ -34,6 +40,7 @@ try {
           : await rootQuery.groupBy(p.field(m.Person.identifier)).reduce(m.count(p));
       }
       else if (config.terminal === "count") result = await rootQuery.countBy(p);
+      else if (steps !== null) result = await connection.read(steps.stepRead(config.size, config.result_limit));
       else result = config.version === "2.3.3"
         ? await selected.rows({ limit: BigInt(config.result_limit), orderBy: sort })
         : await selected.sort(...sort).rows({ limit: BigInt(config.result_limit) });

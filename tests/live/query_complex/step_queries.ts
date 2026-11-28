@@ -1,0 +1,42 @@
+import {
+  Assignment, Company, CompanyOffice, Department, Employment, Located, Membership,
+  Office, Person, Project, plan,
+} from "./steps.js";
+
+// The scaling read of `queries.ts` (root rows) written as step values: the
+// same persons, joined through the same relations at each width.
+export function stepRead(width: number, limit: number) {
+  let person = Person.where(
+    Person.tag.eq("a"), Person.tag.eq("z"), Person.score.ge(20n),
+    Person.identifier.startsWith("P").or(Person.identifier.startsWith("W")),
+  );
+  let employment = Employment.where(
+    Employment.worker.eq(person), Employment.note.isPresent(), Employment.note.startsWith("cross-").not(),
+  );
+  const joined = [];
+  if (width >= 4) {
+    const company = Company.where(Company.identifier.startsWith("C"));
+    employment = employment.where(Employment.employer.eq(company));
+    let membership = Membership.where(Membership.member.eq(person));
+    if (width >= 6) {
+      const department = Department.where(Department.blocked.eq(true).not());
+      membership = membership.where(Membership.department.eq(department));
+      const located = Located.where(Located.department.eq(department));
+      joined.push(located);
+      if (width >= 8) {
+        const office = Office.where(Office.site.contains("north"));
+        joined.push(
+          located.where(Located.office.eq(office)),
+          CompanyOffice.where(CompanyOffice.company.eq(company), CompanyOffice.office.eq(office)),
+        );
+      }
+    }
+    joined.push(membership);
+  }
+  if (width >= 10) {
+    const project = Project.where(Project.priority.ge(1n));
+    joined.push(Assignment.where(Assignment.worker.eq(person), Assignment.project.eq(project)));
+    person = person.where(Person.score.ge(project.priority));
+  }
+  return plan(employment, ...joined, person.sort(Person.identifier).limit(limit));
+}
