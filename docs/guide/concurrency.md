@@ -433,11 +433,11 @@ many transactions run at once, is the application's policy.
 
 | | Python | TypeScript | Rust | C (ABI 3.0) |
 | --- | --- | --- | --- | --- |
-| Plan builder | `plan(step, ...)` from the generated package | `Plan.builder()` | `type_bridge::plan::Plan::builder()` | `type_bridge_plan_builder_new`, `type_bridge_plan_builder_*` |
+| Plan builder | `plan(step, ...)` from the generated package | `Plan.builder()` | `type_bridge::plan::Plan::builder()` | `<pkg>_plan_open` and the generated step wrappers |
 | Direct transaction | `with db.write() as tx` | `db.stagedTransaction("write")` | `db.transaction(TransactionOptions::default().with_kind(TransactionKind::Write))` | `type_bridge_database_transaction(db, TYPE_BRIDGE_TRANSACTION_WRITE, ...)` |
 | Proxy transaction | `with proxy.write() as tx` after `connect_proxy(url)` | `await proxy.transaction("write")`, `proxy` from the generated package's `await connectProxy(url)` | `proxy.transaction(options).await`, `proxy` from `ProxyDatabase::connect` | `type_bridge_proxy_connection_transaction` |
-| Stage, commit | `tx.stage(plan)`, then exit the block | `tx.stage(plan)`, `await tx.commit()` | `tx.stage(&plan)`, `tx.commit().await` | `type_bridge_staged_transaction_stage`, `type_bridge_staged_transaction_commit` |
-| Answer | `pending.result()` | `pending.result()` | `pending.get()` | `type_bridge_pending_answer` |
+| Stage, commit | `tx.stage(plan)`, then exit the block | `tx.stage(plan)`, `await tx.commit()` | `tx.stage(&plan)`, `tx.commit().await` | `type_bridge_staged_transaction_stage_step`, `type_bridge_staged_transaction_commit` |
+| Answer | `pending.result()` | `pending.result()` | `pending.get()` | `type_bridge_staged_step_rows` |
 | Typed failure | `error.failure` | `error.failure` (`Failure`) | `error.failure()` (`type_bridge::failure::Failure`) | `type_bridge_execution_diagnostics_failure_get_v1` |
 | Conflict | `CommitConflict` | `CommitConflict` | `error.commit_failure() == Some(CommitFailure::Conflict)` | `TYPE_BRIDGE_STATUS_COMMIT_CONFLICT` |
 | Retry safe | `error.retry_safe` | `error.retrySafe` | `error.retry_safe()` | `failure.retry_safe` |

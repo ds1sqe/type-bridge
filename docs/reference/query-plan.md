@@ -1410,8 +1410,9 @@ application's policy.
 Python model steps return an `ExecutionProgramExplanation` from
 `plan.explain()`. Its text includes provider statements and hydration
 templates in dispatch order. The lower-level recorder, TypeScript and
-Rust describe an individual plan with a typed `PlanExplanation`. The C ABI exposes `type_bridge_plan_explain` as owned
-canonical JSON. All four use the execution lowerer and renderer, without
+Rust describe an individual plan with a typed `PlanExplanation`. The C ABI
+explains a statement of steps with `type_bridge_plan_step_explain`, as
+owned canonical JSON. All four use the execution lowerer and renderer, without
 provider IO. A plan with declared inputs needs bound rows. Explanation can
 fail with the same lowering or resource-limit diagnostic as staging.
 

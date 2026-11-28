@@ -213,9 +213,9 @@ remains local; one terminal performs one exchange and materializes through
 the same package projection as direct execution.
 
 Rust opens either connection from one policy with `SCHEMA.connect(policy)`
-([Direct or proxy](rust.md#direct-or-proxy)); C runs each terminal on a proxy
-connection with the same arguments as on a database
-([Run a query on a database or a TypeBridge server](c.md#run-a-query-on-a-database-or-a-typebridge-server)).
+([Direct or proxy](rust.md#direct-or-proxy)); C fires each statement of
+steps on a proxy connection with the same arguments as on a database
+([Fire a statement](c.md#fire-a-statement)).
 
 ### Deletion snapshots
 
@@ -641,8 +641,8 @@ For Python, read the bound model with `db.read(Item.get(sku))`.
 
 Stage the built plan on a read transaction and commit it. TypeScript's `result()`
 returns `{ kind: "documents", documents }`; Rust's `get()` returns
-`PlanAnswer::Documents`. C reads the same answer through the
-[borrowed document cursors](c.md#reading-answers).
+`PlanAnswer::Documents`. C reads a statement's models through its
+[rows](c.md#read-rows).
 
 #### 2. Plan
 
@@ -848,13 +848,12 @@ authenticated TLS.
 | --- | --- | --- | --- | --- |
 | TypeScript | `await proxy.authorityFingerprint()` | `await proxy.schemaAuthority()` | `PlanAuthority.fromSchemaAuthority(bytes, fingerprint)` | `authority.authorityFingerprint` |
 | Rust | `proxy.authority_fingerprint().await?` | `proxy.schema_authority().await?` | `SchemaAuthority::from_bytes(&bytes, &fingerprint)?`, then `Plan::decode(&plan, &authority)?` | `package.authority_fingerprint()?` |
-| C | `type_bridge_proxy_connection_authority_fingerprint` | `type_bridge_proxy_connection_schema_authority` | `type_bridge_schema_authority_open`, then `type_bridge_schema_authority_decode_plan` | `type_bridge_schema_package_authority_fingerprint` |
+| C | `type_bridge_proxy_connection_authority_fingerprint` | `type_bridge_proxy_connection_schema_authority` | `type_bridge_schema_authority_open` (C decodes no plan bytes) | `type_bridge_schema_package_authority_fingerprint` |
 
 TypeScript stages plans built under such an authority on a
 staged transaction. Rust decodes canonical plan bytes into an unbound plan;
 opening a Rust proxy transaction still binds a generated package. Rust's
-`Plan::decode` and C's `type_bridge_schema_authority_decode_plan` refuse a
-plan built under another authority with
+`Plan::decode` refuses a plan built under another authority with
 `query_plan_managed_semantic_mismatch`. These are opt-in client checks: a
 proxy does not compare fingerprints.
 

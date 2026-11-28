@@ -288,6 +288,11 @@ helpers gain `_64`. Schema value types and diagnostics keep TypeDB's names,
 | Node `long()`, `longFromNumberUnsafe()` | Node `integer64()`, `integer64FromNumberUnsafe()` |
 | Node `double()` | Node `double64()` |
 
+Of these, the `type_bridge_plan_builder_value_*`, `type_bridge_document_attribute_*`,
+`type_bridge_row_value_*` and `type_bridge_query_result_*` readers and the
+generated `<prefix>_query_*` and `_reduce_*` names leave the 3.0 ABI with the
+recording and the query session; see [C statements of steps](#c-statements-of-steps).
+
 Value-kind constants name the TypeDB value type, as
 `TYPE_BRIDGE_PROJECTED_VALUE_INTEGER` already does: they are
 `TYPE_BRIDGE_VALUE_INTEGER`, `TYPE_BRIDGE_QUERY_REDUCED_INTEGER` and the
@@ -753,81 +758,66 @@ original diagnostic objects, including code, message, path and details. Read
 it with `type_bridge_execution_diagnostics_detail_get_v1` while the execution
 diagnostics owner is live. The enclosing typed admission code is retained.
 
-C transaction open and commit names now use the policy-aware signature:
-
-| Previous call | Current call |
-| --- | --- |
-| `type_bridge_read_transaction_open(db, cancel, out, diagnostics)` | `type_bridge_read_transaction_open(db, NULL, cancel, out, diagnostics)` |
-| `type_bridge_write_transaction_open(db, cancel, out, diagnostics)` | `type_bridge_write_transaction_open(db, NULL, cancel, out, diagnostics)` |
-| `type_bridge_write_transaction_commit(tx, cancel, diagnostics)` | `type_bridge_write_transaction_commit(tx, NULL, cancel, diagnostics)` |
-
-For these three functions, the `_v2` name becomes the unsuffixed name without
-changing arguments. `NULL` selects the shared direct default policy; supply a
-`type_bridge_query_execution_limits_v1_t` pointer to set call limits. Open and
-commit retain the owning database or transaction ceilings. Cancellation uses
-the current policy-aware diagnostics, including `provider_cancelled` when a
-cancellation is already requested before transaction dispatch.
+ABI 3.0 removes the eager C transactions (`type_bridge_read_transaction_open`,
+`type_bridge_write_transaction_open` and `_commit`, with their `_v2` forms):
+stage statements on `type_bridge_database_transaction` instead; see
+[C statements of steps](#c-statements-of-steps).
 
 ## C CRUD policy arguments
 
-The C entity and relation CRUD functions now have one policy-aware signature.
-Remove `_v2` from existing policy-aware calls. For old unsuffixed calls, insert
-`limits` at the position below (`NULL` preserves the default policy). Runtime
-names are `type_bridge_{target}_{kind}_{operation}`, where `kind` is `entity`
-or `relation`; `target` is `database` or `write_transaction` for every row, and
-`read_transaction` for `get_by_iid` and `count`.
+ABI 3.0 removes the C entity and relation CRUD calls, their `_v2` forms and
+the generated `{model}_{target}_{operation}` wrappers. Write them as
+statements of steps; see [C statements of steps](#c-statements-of-steps).
 
-| Operation | Current runtime arguments |
+## C statements of steps
+
+In ABI 3.0 a C program writes statements of steps on a plan object, through
+the generated package's `static inline` wrappers, and fires each statement
+on a database, a proxy connection or a staged transaction; see the
+[C guide](c.md#write-statements-as-steps). The 2.x surfaces leave the ABI:
+managers and manager filters, exact CRUD, projected batches, eager read and
+write transactions, the query session (including the caller-owned remote
+exchange), the plan recording, built plans and their answer cursors, and
+per-transaction options. `type_bridge.h` declares 378 functions and the
+runtime exports exactly those.
+
+| Before | After |
 | --- | --- |
-| `insert`, `put` | `target, model, create, limits, cancellation, out_result, diagnostics` |
-| `get_by_iid` | `target, model, iid, limits, cancellation, out_thing, diagnostics` |
-| `update` | `target, model, iid, create, limits, cancellation, out_result, diagnostics` |
-| `delete_by_iid` | `target, model, iid, limits, cancellation, diagnostics` |
-| `count` | `target, model, limits, cancellation, out_count, diagnostics` |
+| `<m>_database_insert(db, ..)`, `type_bridge_database_entity_insert`, `*_manager_insert` / `_put` | `<m>_insert(p, &(<m>_values_t){..}, &step, NULL)` (or `<m>_put`), then `type_bridge_database_write(db, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &rows, &diagnostics)` |
+| `manager_filter_*` with `*_manager_all` / `_first` / `_count` / `_exists` | `<m>_all` or `<m>_get`, `<m>_where`, `<m>_rows`, then `type_bridge_database_read(.., ROWS / FIRST / COUNT / EXISTS, ..)` |
+| `*_manager_update`, `_delete`, `_delete_returning`, `_delete_many_returning` | `<m>_set`, `<m>_delete`; they answer the models they wrote, `COUNT` the number only |
+| `<m>_match(p, key, &h)`, `_match_by`, `_subtypes(_by)` | `<m>_get(p, key, &h)`, `<m>_where(p, &h, ..)`, `<m>_all` |
+| `<m>_link`, `<m>_unlink` with `<m>_link_t` | `<rel>_link_<role>`, `<rel>_unlink_<role>`: one player in one role per step |
+| `type_bridge_query_session_open`, `query_*`, generated `<pkg>_query_*` | steps on a plan: `type_bridge_plan_step_select`, `_sort` / `_offset` / `_limit`, `_reduce`, `<rel>_links_<role>` |
+| `type_bridge_query_allow_cross_join` | `type_bridge_plan_step_cross` |
+| page and total | the same steps with `_sort`, `_offset`, `_limit`, and with `COUNT`, staged in one read transaction |
+| `staged_transaction_stage_selection` with `pending_plan_result` and `<m>_result_at` | `type_bridge_staged_transaction_stage_step(tx, p, steps, n, result, &staged, &d)`, commit, `type_bridge_staged_step_rows` and `<m>_at` |
+| `type_bridge_plan_explain(_program)`, `*_manager_explain_*`, `*_query_explain` | `type_bridge_plan_step_explain(p, steps, n, result, &bytes, &d)` |
+| `read_transaction_open`, `write_transaction_open` / `_commit` | `type_bridge_database_transaction`, `stage_step`, commit |
+| `*_transaction_with_options` | the connection's `answer_limits` (`timeout_milliseconds`, `collect_phase_timestamps`), or a handle from `type_bridge_database_with_limits` / `type_bridge_proxy_connection_with_limits` |
+| `type_bridge_plan_builder_*`, `type_bridge_plan_<domain>_field`, `type_bridge_plan_t` | the generated wrappers |
 
-Generated `{model}_{target}_{operation}` wrappers have the same argument
-order with the implicit `model` argument omitted and nominal input/result
-owners. Regenerate packages; every supported profile now emits these wrappers
-as static inline functions. Unkeyed single `put` wrappers remain available
-and follow [keyless put](#keyless-put); keyless `put_many` uses the generic
-projected batch with `TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_PUT`. By-IID reads and mutations
-continue to build a typed IID filter and use the shared terminal.
+Also changed:
 
-NULL-policy CRUD calls now use the same in-flight cancellation handling as
-explicit policies: cancellation returns `provider_cancelled`, and owned writes
-roll back. Invalid overlapping output slots are rejected without modifying
-those slots, like other policy-aware preflight failures.
+- Conditions are `tb_cond_t` throughout: `type_bridge_plan_step_has`, `_is`,
+  `_links`, `_not`, `_any`, `_all` and `_reachable` return one, and
+  `_thing_and` takes one.
+- A handle derived with `*_with_limits` runs its statements and
+  transactions under limits clamped, dimension by dimension, to its
+  parent's; it never widens them.
+- Schema tokens are header-local `static const` values: each translation
+  unit holds its own copy, and the runtime compares them by content. Take a
+  token's address only to pass it to the runtime.
+- Collected columns read with `type_bridge_rows_result_collect_count` and
+  `<m>_collect_at`; an optional model absent from a row reads as a NULL view.
+- The ABI 1.6 retention rule, under which every ABI 1.6 export stayed in 3.0
+  under its 3.0 name, no longer holds: each 1.6 export is now either kept or
+  among the removed surfaces.
 
-| Removed C symbol | Replacement |
-| --- | --- |
-| `type_bridge_database_entity_count_v2` | `type_bridge_database_entity_count` |
-| `type_bridge_database_entity_delete_by_iid_v2` | `type_bridge_database_entity_delete_by_iid` |
-| `type_bridge_database_entity_get_by_iid_v2` | `type_bridge_database_entity_get_by_iid` |
-| `type_bridge_database_entity_insert_v2` | `type_bridge_database_entity_insert` |
-| `type_bridge_database_entity_put_v2` | `type_bridge_database_entity_put` |
-| `type_bridge_database_entity_update_v2` | `type_bridge_database_entity_update` |
-| `type_bridge_database_relation_count_v2` | `type_bridge_database_relation_count` |
-| `type_bridge_database_relation_delete_by_iid_v2` | `type_bridge_database_relation_delete_by_iid` |
-| `type_bridge_database_relation_get_by_iid_v2` | `type_bridge_database_relation_get_by_iid` |
-| `type_bridge_database_relation_insert_v2` | `type_bridge_database_relation_insert` |
-| `type_bridge_database_relation_put_v2` | `type_bridge_database_relation_put` |
-| `type_bridge_database_relation_update_v2` | `type_bridge_database_relation_update` |
-| `type_bridge_read_transaction_entity_count_v2` | `type_bridge_read_transaction_entity_count` |
-| `type_bridge_read_transaction_entity_get_by_iid_v2` | `type_bridge_read_transaction_entity_get_by_iid` |
-| `type_bridge_read_transaction_relation_count_v2` | `type_bridge_read_transaction_relation_count` |
-| `type_bridge_read_transaction_relation_get_by_iid_v2` | `type_bridge_read_transaction_relation_get_by_iid` |
-| `type_bridge_write_transaction_entity_count_v2` | `type_bridge_write_transaction_entity_count` |
-| `type_bridge_write_transaction_entity_delete_by_iid_v2` | `type_bridge_write_transaction_entity_delete_by_iid` |
-| `type_bridge_write_transaction_entity_get_by_iid_v2` | `type_bridge_write_transaction_entity_get_by_iid` |
-| `type_bridge_write_transaction_entity_insert_v2` | `type_bridge_write_transaction_entity_insert` |
-| `type_bridge_write_transaction_entity_put_v2` | `type_bridge_write_transaction_entity_put` |
-| `type_bridge_write_transaction_entity_update_v2` | `type_bridge_write_transaction_entity_update` |
-| `type_bridge_write_transaction_relation_count_v2` | `type_bridge_write_transaction_relation_count` |
-| `type_bridge_write_transaction_relation_delete_by_iid_v2` | `type_bridge_write_transaction_relation_delete_by_iid` |
-| `type_bridge_write_transaction_relation_get_by_iid_v2` | `type_bridge_write_transaction_relation_get_by_iid` |
-| `type_bridge_write_transaction_relation_insert_v2` | `type_bridge_write_transaction_relation_insert` |
-| `type_bridge_write_transaction_relation_put_v2` | `type_bridge_write_transaction_relation_put` |
-| `type_bridge_write_transaction_relation_update_v2` | `type_bridge_write_transaction_relation_update` |
+`TYPE_BRIDGE_C_LEGACY_V2` and `type_bridge_legacy.h` exist only for the
+in-tree producers that still use the removed surfaces until they move to
+steps. The shipped runtime archive carries neither the header nor the
+exports.
 
 ## Removed Rust compatibility helpers
 

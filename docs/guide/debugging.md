@@ -49,7 +49,9 @@ Inspect a generated step before firing it. For example, a person lookup needs no
     type_bridge_canonical_bytes_t *json = NULL;
     type_bridge_execution_diagnostics_t *diagnostics = NULL;
     type_bridge_byte_view_t view = {NULL, 0};
-    if (type_bridge_plan_explain(plan, &json, &diagnostics) == TYPE_BRIDGE_STATUS_OK) {
+    /* The statement `steps` on plan `p`, explained as fired for its rows. */
+    if (type_bridge_plan_step_explain(p, steps, count, TYPE_BRIDGE_PLAN_STEP_ROWS, &json,
+                                      &diagnostics) == TYPE_BRIDGE_STATUS_OK) {
       if (type_bridge_canonical_bytes_view(json, &view) == TYPE_BRIDGE_STATUS_OK)
         fwrite(view.data, 1, view.length, stdout);
       type_bridge_canonical_bytes_close(&json);
@@ -104,17 +106,16 @@ contains the provider plans in execution order.
 === "C"
 
     ```c
-    /* Same arguments as the execute call; the result is canonical JSON. */
-    status = tb_sdk_database_query_explain_rows(database, terminal, NULL, NULL,
-                                                &json, &diagnostics);
-    status = tb_sdk_person_manager_database_explain_insert(
-        database, manager, create, NULL, NULL, &json, &diagnostics);
+    /* A statement of steps explains the same way, with no connection. */
+    status = type_bridge_plan_step_explain(p, steps, count, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                           &json, &diagnostics);
     ```
 
 `Plan.explain()` keeps its single-plan shape and still refuses split bulks and
 model-row plans with `plan_batch_split`. `Plan.explain_program()`
-(`explainProgram()` in TypeScript, `type_bridge_plan_explain_program` in C)
-returns the program explanation for every plan, including those.
+(`explainProgram()` in TypeScript, `type_bridge_plan_step_explain` for a C
+statement of steps) returns the program explanation for every plan,
+including those.
 
 The program explanation (`typebridge.execution-program-explanation/v1`) lists
 steps in execution order. A `bound` step carries a plan explanation as above,
@@ -128,9 +129,10 @@ captured provider capabilities; provider capability checks themselves need an
 open transaction and run only on execution.
 
 ## Inspect committed documents
+
 For TypeScript and Rust plan pendings, `pending.documents()` exposes the
-retained raw documents after a successful commit. C exposes the same documents
-through `type_bridge_pending_document_count` and `type_bridge_pending_document`.
+retained raw documents after a successful commit. C reads a statement's models
+through its rows instead (`type_bridge_staged_step_rows`).
 Python step pendings return their typed answer from `result()`.
 
 ## Send traces to the host logger
