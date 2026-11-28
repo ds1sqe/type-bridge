@@ -19,7 +19,7 @@ use router_exchange::RouterExchange;
 use staged_live::{LivePolicy, connect_options, drop_database, proxy_with, seeded, state};
 use step_models::*;
 use type_bridge::step::{
-    IntoPlan, RowStage, Rows, Write, count, cross, max, mean, optional, plan, select, sum,
+    IntoPlan, RowStage, Rows, Write, collect, count, cross, max, mean, optional, plan, select, sum,
 };
 
 /// The design's purchase: take the item, charge the buyer, record it.
@@ -145,8 +145,7 @@ async fn sdk_typed_reads_and_writes_answer_their_types() {
     let bought: Vec<Purchase> = db.write(purchase("O1")).await.expect("purchase");
     assert_eq!(bought.len(), 1);
 
-    // An optional column that matches. An empty one is refused by the
-    // core's fetch today (`tmp/deferral-draft-step-optional-absent.md`).
+    // An optional column that matches, and one that does not.
     let buyer = Account::get("A1");
     let lines = Purchase::where_(Purchase::BUYER.eq(&buyer));
     let rows: Vec<(Account, Option<Purchase>)> = db
@@ -159,6 +158,34 @@ async fn sdk_typed_reads_and_writes_answer_their_types() {
         rows[0].1.as_ref().and_then(|line| line.order_id.as_deref()),
         Some("O1")
     );
+    let idle = Account::get("A2");
+    let idle_lines = Purchase::where_(Purchase::BUYER.eq(&idle));
+    let rows: Vec<(Account, Option<Purchase>)> = db
+        .read(select((&idle, optional(&idle_lines))))
+        .await
+        .expect("absent optional column");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0.account_id.as_deref(), Some("A2"));
+    assert!(rows[0].1.is_none(), "A2 bought nothing");
+
+    // A collected column: each row's matching models, empty where none.
+    let collected: Vec<(Account, Vec<Purchase>)> = db
+        .read(select((&buyer, collect(&lines))))
+        .await
+        .expect("collected column");
+    assert_eq!(collected.len(), 1);
+    let orders: Vec<_> = collected[0]
+        .1
+        .iter()
+        .map(|line| line.order_id.as_deref())
+        .collect();
+    assert_eq!(orders, [Some("O1")]);
+    let none: Vec<(Account, Vec<Purchase>)> = db
+        .read(select((&idle, collect(&idle_lines))))
+        .await
+        .expect("empty collected column");
+    assert_eq!(none.len(), 1);
+    assert!(none[0].1.is_empty(), "A2 bought nothing");
     let pairs: Vec<(Account, Item)> = db
         .read(cross((&Account::all(), &Item::all())).limit(10))
         .await

@@ -9,12 +9,14 @@ use type_bridge_orm::{
     QueryExecutionResourceLimits,
 };
 
-use super::decode::{Decoding, result_shape};
+use super::decode::{Companions, Decoding, layout, result_shape};
 use super::{AllowedIn, Decode, IntoPlan, OfSchema, Read, ReadOnly, Write};
 use crate::schema::PlanSchema;
 use crate::staged::{TransactionKind, TransactionOptions};
 use crate::{Connection, Database, Error, ProxyDatabase, Result};
 use type_bridge_orm::_registry::DescriptorRegistry;
+use type_bridge_orm::match_request::ColumnModels;
+use type_bridge_orm::{ValidatedMatchRequest, ValidatedMatchResult};
 
 /// Build `plan` under its package.
 pub(super) fn program<P: IntoPlan + ?Sized>(plan: &P) -> Result<StepProgram> {
@@ -151,31 +153,43 @@ impl<T: Decode> Staged<T> {
     pub fn result(&self) -> Result<T> {
         let outcome = self.staged.outcome().map_err(step_error)?;
         let plan = self.program.plans().first().ok_or_else(result_shape)?;
-        let companion = match &outcome {
-            StepOutcome::Models(proof) => Some(
-                self.origin
-                    .clone()
-                    .materialize_borrowed_with_budget(
-                        &self.installed,
-                        &self.registry,
-                        proof.request(),
-                        proof.result(),
-                        self.limits.projected(),
-                        &AnswerCancellation::default(),
-                        None,
-                    )
-                    .map(|(value, _)| value)
-                    .map_err(Error::from_sdk)?,
-            ),
+        let materialize = |request: &ValidatedMatchRequest, result: &ValidatedMatchResult| {
+            self.origin
+                .clone()
+                .materialize_borrowed_with_budget(
+                    &self.installed,
+                    &self.registry,
+                    request,
+                    result,
+                    self.limits.projected(),
+                    &AnswerCancellation::default(),
+                    None,
+                )
+                .map(|(value, _)| value)
+                .map_err(Error::from_sdk)
+        };
+        // Collected and optional columns are proved apart from the row.
+        let columns = |columns: &[ColumnModels]| {
+            columns
+                .iter()
+                .map(|column| materialize(column.request(), column.result()))
+                .collect::<Result<Vec<_>>>()
+        };
+        let models = match &outcome {
+            StepOutcome::Models(proof) => Some(Companions {
+                own: materialize(proof.request(), proof.result())?,
+                collected: columns(proof.collections())?,
+                optional: columns(proof.optionals())?,
+            }),
             _ => None,
         };
         T::__decode(
             &outcome,
             &Decoding {
                 plan,
-                models: companion
-                    .as_ref()
-                    .map(|value| (value, self.installed.as_ref())),
+                installed: &self.installed,
+                layout: layout(self.program.result()),
+                models,
             },
         )
     }

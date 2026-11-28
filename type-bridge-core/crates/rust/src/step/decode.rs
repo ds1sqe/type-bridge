@@ -5,7 +5,7 @@
 //! type and the core's result is `plan_result_shape`.
 
 use type_bridge_contract::query_plan::QueryPlan;
-use type_bridge_contract::query_steps::StepResult;
+use type_bridge_contract::query_steps::{ResultColumn, StepResult};
 use type_bridge_contract::value::CanonicalValue;
 use type_bridge_orm::match_request::{OwnedPlanFetchResult, PlanFetchCell};
 use type_bridge_orm::step_program::StepOutcome;
@@ -32,73 +32,179 @@ pub(super) fn result_shape() -> Error {
     )
 }
 
+/// Where an authored column's cells are: a column of the proof, or the
+/// proof of a collected column (collected columns are not the proof's).
+#[derive(Clone, Copy)]
+pub(super) enum Slot {
+    Own(usize),
+    Collected(usize),
+}
+
+/// The authored columns of a result, in order.
+pub(super) fn layout(result: &StepResult) -> Vec<Slot> {
+    let (StepResult::Rows(columns) | StepResult::Optional(columns) | StepResult::One(columns)) =
+        result
+    else {
+        return Vec::new();
+    };
+    let (mut own, mut collected) = (0, 0);
+    columns
+        .iter()
+        .map(|column| {
+            let (counter, slot): (&mut usize, fn(usize) -> Slot) =
+                if matches!(column, ResultColumn::Collect { .. }) {
+                    (&mut collected, Slot::Collected)
+                } else {
+                    (&mut own, Slot::Own)
+                };
+            *counter += 1;
+            slot(*counter - 1)
+        })
+        .collect()
+}
+
+/// The materialized models of a model answer: the proof's, and each
+/// collected and optional column's own, in the proof's order.
+pub(super) struct Companions {
+    pub(super) own: ProjectedQueryValue,
+    pub(super) collected: Vec<ProjectedQueryValue>,
+    pub(super) optional: Vec<ProjectedQueryValue>,
+}
+
 /// What a decode reads besides the outcome: the statement's plan for value
-/// rows, and the model companion for model rows.
+/// rows, and for model rows the column layout and the models.
 #[doc(hidden)]
 pub struct Decoding<'a> {
     pub(super) plan: &'a QueryPlan,
-    pub(super) models: Option<(&'a ProjectedQueryValue, &'a InstalledRuntimeProjection)>,
+    pub(super) installed: &'a InstalledRuntimeProjection,
+    pub(super) layout: Vec<Slot>,
+    pub(super) models: Option<Companions>,
+}
+
+impl Decoding<'_> {
+    /// Model `slot` of proof row `row` in `models`.
+    fn model<M: MaterializeModel>(
+        &self,
+        models: &ProjectedQueryValue,
+        row: usize,
+        slot: usize,
+    ) -> Result<M> {
+        let ProjectedQueryValue::Rows { rows } = models else {
+            return Err(result_shape());
+        };
+        let slot = rows
+            .get(row)
+            .and_then(|row| row.slots().get(slot))
+            .ok_or_else(result_shape)?;
+        let ProjectedQuerySlotValue::One(thing) = slot.value() else {
+            return Err(result_shape());
+        };
+        let row = crate::projected_codec::projected_to_hydrated_row(thing, self.installed)?;
+        M::materialize(&row, &HydrationCapability::new()).map_err(hydration)
+    }
 }
 
 /// The cells of one result row.
 #[doc(hidden)]
 pub enum RowCells<'a> {
-    /// A row of a model fetch: its columns are bindings of the proof.
+    /// A row of a model fetch.
     Models {
         /// The proof.
         proof: &'a OwnedPlanFetchResult,
         /// The row.
         row: usize,
-        /// The model companion.
-        models: Option<(&'a ProjectedQueryValue, &'a InstalledRuntimeProjection)>,
+        /// The layout and the models.
+        decoding: &'a Decoding<'a>,
     },
     /// A row of values; `None` is an empty column.
     Values(&'a [Option<CanonicalValue>]),
 }
 
 impl RowCells<'_> {
+    /// The binding of authored column `at`, which is the proof's own.
+    fn own(&self, at: usize) -> Result<type_bridge_contract::migration_assertion::BindingId> {
+        let Self::Models {
+            proof, decoding, ..
+        } = self
+        else {
+            return Err(result_shape());
+        };
+        let Some(Slot::Own(own)) = decoding.layout.get(at) else {
+            return Err(result_shape());
+        };
+        proof.columns().get(*own).copied().ok_or_else(result_shape)
+    }
+
     fn scalar(&self, at: usize) -> Result<Option<&CanonicalValue>> {
         match self {
             Self::Values(values) => values.get(at).map(Option::as_ref).ok_or_else(result_shape),
-            Self::Models { proof, row, .. } => {
-                let binding = proof.columns().get(at).ok_or_else(result_shape)?;
-                match proof.cell(*row, *binding) {
-                    Some(PlanFetchCell::Scalar(value)) => Ok(Some(value)),
-                    None => Ok(None),
-                    Some(PlanFetchCell::Model { .. }) => Err(result_shape()),
-                }
-            }
+            Self::Models { proof, row, .. } => match proof.cell(*row, self.own(at)?) {
+                Some(PlanFetchCell::Scalar(value)) => Ok(Some(value)),
+                None => Ok(None),
+                Some(PlanFetchCell::Model { .. }) => Err(result_shape()),
+            },
         }
     }
 
     /// The model at column `at`, or `None` where its optional pattern did
     /// not match.
     fn model<M: MaterializeModel>(&self, at: usize) -> Result<Option<M>> {
-        let Self::Models { proof, row, models } = self else {
+        let Self::Models {
+            proof,
+            row,
+            decoding,
+        } = self
+        else {
             return Err(result_shape());
         };
-        let binding = proof.columns().get(at).ok_or_else(result_shape)?;
-        let Some(cell) = proof.cell(*row, *binding) else {
-            return Ok(None);
-        };
-        let PlanFetchCell::Model { row, slot } = cell else {
+        let binding = self.own(at)?;
+        let models = decoding.models.as_ref().ok_or_else(result_shape)?;
+        if let Some(column) = proof
+            .optionals()
+            .iter()
+            .position(|column| column.binding() == binding)
+        {
+            return match proof.optionals()[column].members(*row) {
+                [] => Ok(None),
+                [model] => decoding
+                    .model(&models.optional[column], *model, 0)
+                    .map(Some),
+                _ => Err(result_shape()),
+            };
+        }
+        match proof.cell(*row, binding) {
+            Some(PlanFetchCell::Model { row, slot }) => {
+                decoding.model(&models.own, row, slot).map(Some)
+            }
+            None => Ok(None),
+            Some(PlanFetchCell::Scalar(_)) => Err(result_shape()),
+        }
+    }
+
+    /// The members of collected column `at`, in IID order.
+    fn collected<M: MaterializeModel>(&self, at: usize) -> Result<Vec<M>> {
+        let Self::Models {
+            proof,
+            row,
+            decoding,
+        } = self
+        else {
             return Err(result_shape());
         };
-        let Some((ProjectedQueryValue::Rows { rows }, installed)) = models else {
+        let Some(Slot::Collected(column)) = decoding.layout.get(at) else {
             return Err(result_shape());
         };
-        let Some(slot) = rows.get(row).and_then(|row| row.slots().get(slot)) else {
-            return Ok(None);
-        };
-        let ProjectedQuerySlotValue::One(thing) = slot.value() else {
-            return Err(result_shape());
-        };
-        let row = crate::projected_codec::projected_to_hydrated_row(thing, installed)?;
-        M::materialize(&row, &HydrationCapability::new())
-            .map(Some)
-            .map_err(|error| {
-                crate::entity_codec::map_validation_error(error, ModelValidationPhase::Hydration)
-            })
+        let models = decoding.models.as_ref().ok_or_else(result_shape)?;
+        let (members, models) = proof
+            .collections()
+            .get(*column)
+            .zip(models.collected.get(*column))
+            .ok_or_else(result_shape)?;
+        members
+            .members(*row)
+            .iter()
+            .map(|member| decoding.model(models, *member, 0))
+            .collect()
     }
 }
 
@@ -122,6 +228,13 @@ impl<M: MaterializeModel> sealed::Celled for Option<M> {}
 impl<M: MaterializeModel> Cell for Option<M> {
     fn __cell(row: &RowCells<'_>, at: usize) -> Result<Self> {
         row.model(at)
+    }
+}
+
+impl<M: MaterializeModel> sealed::Celled for Vec<M> {}
+impl<M: MaterializeModel> Cell for Vec<M> {
+    fn __cell(row: &RowCells<'_>, at: usize) -> Result<Self> {
+        row.collected(at)
     }
 }
 
@@ -249,7 +362,7 @@ fn rows<R: Cell>(outcome: &StepOutcome, decoding: &Decoding<'_>) -> Result<Vec<R
                     &RowCells::Models {
                         proof,
                         row,
-                        models: decoding.models,
+                        decoding,
                     },
                     0,
                 )

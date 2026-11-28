@@ -1260,6 +1260,34 @@ impl<M: Model> Col for OptionalColumn<M> {
     }
 }
 
+/// The models of a binding that match with each row; see [`collect`].
+pub struct CollectColumn<M> {
+    thing: Thing,
+    fault: Fault,
+    marker: PhantomData<fn() -> M>,
+}
+
+/// Select, in each row, the distinct models of `binding` that match with
+/// it, in IID order: the column is `Vec<M>`, empty where none matches. It
+/// neither filters nor multiplies rows; a window counts the rows.
+#[must_use]
+pub fn collect<M: Model, C>(binding: &Binding<M, C>) -> CollectColumn<M> {
+    CollectColumn {
+        thing: binding.thing.clone(),
+        fault: binding.fault.clone(),
+        marker: PhantomData,
+    }
+}
+
+impl<M: Model> Col for CollectColumn<M> {
+    type Out = Vec<M>;
+    type Kind = Read;
+    type Schema = M::Schema;
+    fn __column(&self) -> (Column, Fault) {
+        (Column::Collect(self.thing.clone()), self.fault.clone())
+    }
+}
+
 /// A tuple of 2 to 16 columns of one generated package.
 #[diagnostic::on_unimplemented(
     message = "`select(..)` takes a tuple of 2 to 16 columns of one generated package",

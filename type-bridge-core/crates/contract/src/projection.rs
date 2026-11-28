@@ -1151,6 +1151,7 @@ pub const RUST_TYPE_RESERVED_NAMES: &[&str] = &[
     "Subtypes",
     "IntoPlan",
     "RowStage",
+    "collect",
     "count",
     "cross",
     "max",

@@ -73,6 +73,9 @@ fn main() {
     let rows = select((&person, optional(&lines))).limit(10);
     let _: PhantomData<Vec<(Person, Option<Interaction>)>> = out(&rows);
     explained(&rows);
+    let collected = select((&person, collect(&lines))).limit(10);
+    let _: PhantomData<Vec<(Person, Vec<Interaction>)>> = out(&collected);
+    explained(&collected);
     let pairs = cross((&Counter::all(), &Person::all())).limit(10);
     let _: PhantomData<Vec<(Counter, Person)>> = out(&pairs);
     explained(&pairs);

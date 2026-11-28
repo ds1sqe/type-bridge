@@ -17,8 +17,8 @@ use type_bridge_contract::schema::OwnsFactId;
 
 /// The library names a consumer of the package uses with `use <package>::*`.
 pub(super) const REEXPORTS: &[&str] = &[
-    "IntoPlan", "RowStage", "count", "cross", "max", "mean", "median", "min", "optional", "plan",
-    "select", "std", "sum",
+    "IntoPlan", "RowStage", "collect", "count", "cross", "max", "mean", "median", "min",
+    "optional", "plan", "select", "std", "sum",
 ];
 
 /// The canonical value domain of a field, as `type_bridge::step` names it.

@@ -14,7 +14,8 @@ use std::marker::PhantomData;
 use step_models::*;
 
 use type_bridge::step::{
-    Decode, IntoPlan, RowStage, Rows, Write, count, cross, max, mean, optional, plan, select, sum,
+    Decode, IntoPlan, RowStage, Rows, Write, collect, count, cross, max, mean, optional, plan,
+    select, sum,
 };
 
 /// The core's recorded result for `plan`, checked against its type.
@@ -90,6 +91,7 @@ fn every_result_type_fits_what_the_core_records() {
     let lines = Purchase::where_(Purchase::BUYER.eq(&buyer));
     check!(select((&buyer, &lines)).limit(10) => Vec<(Account, Purchase)>, "Rows");
     check!(select((&buyer, optional(&lines))) => Vec<(Account, Option<Purchase>)>, "Rows");
+    check!(select((&buyer, collect(&lines))) => Vec<(Account, Vec<Purchase>)>, "Rows");
     check!(cross((&Account::all(), &Item::all())).limit(10) => Vec<(Account, Item)>, "Rows");
 
     // An insert of literals is one model; one that reads a binding is rows.
