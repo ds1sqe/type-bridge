@@ -1,0 +1,106 @@
+// The step surface over the acceptance package: each result type as an exact
+// equality, and every wrong call rejected (`@ts-expect-error`). Type-checked
+// only; the live suite runs the same shapes.
+import type { Database } from "@type-bridge/node";
+import { Employee, Interaction, Membership, Person, count, cross, max, optional, plan, select, sum } from "./generated_package/src/steps.js";
+import type * as Models from "./generated_package/src/models.js";
+
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+declare function is<A, B>(ok: Equal<A, B>): void;
+declare const db: Database;
+
+// The design's purchase, in this schema: take a point from one person and
+// record that it acted on another.
+const actor = Person.get("P1").where(Person.score.gt(0n));
+const target = Person.get("P2").where(Person.score.ge(actor.score));
+const purchase = plan(
+  actor.set({ score: actor.score.sub(1n) }),
+  target.set({ nickname: "seen" }),
+  Interaction.insert({ identifier: "X1", nickname: "first", actor, target }),
+).first();
+
+export async function steps(): Promise<void> {
+  const a = await db.write(purchase);
+  is<typeof a, Models.Interaction | null>(true);
+  const [b, c] = await db.write((tx) => [tx.stage(purchase), tx.stage(Interaction.insert({ identifier: "X2", target }))]);
+  is<typeof b, Models.Interaction | null>(true);
+  is<typeof c, Models.Interaction[]>(true);
+  const d = await db.read(Person.where(Person.score.gt(0n), Person.aliases.eq("x")).sort(Person.identifier).limit(10));
+  is<typeof d, Models.Person[]>(true);
+  const e = await db.read(Person.all().count());
+  is<typeof e, bigint>(true);
+  const f = await db.read(Person.get("P3").first());
+  is<typeof f, Models.Person | null>(true);
+  // A literal insert answers its model alone, at most one after a match.
+  const g = await db.write(Employee.insert({ identifier: "E1", partyName: "Eve", rank: 1n }));
+  is<typeof g, Models.Employee>(true);
+  const g2 = await db.write(plan(actor.set({ score: 0n }), Employee.insert({ identifier: "E2", partyName: "Ed", rank: 2n })));
+  is<typeof g2, Models.Employee | null>(true);
+  const lines = Interaction.where(Interaction.target.eq(target), Interaction.nickname.startsWith("f"));
+  const h = await db.write(plan(actor.set({ score: 1n }), select(lines, actor)));
+  is<typeof h, [Models.Interaction, Models.Person][]>(true);
+  const i = await db.read(select(target, optional(lines), target.score).limit(10));
+  is<typeof i, [Models.Person, Models.Interaction | null, bigint][]>(true);
+  const j = await db.read(cross(Person.all(), Interaction.all()).limit(10));
+  is<typeof j, [Models.Person, Models.Interaction][]>(true);
+  const k = await db.write(plan(cross(actor, target), Interaction.insert({ identifier: "X4", actor, target })));
+  is<typeof k, Models.Interaction[]>(true);
+  const l = await db.read(Person.all().reduce(count(), sum(Person.score), max(Person.score)));
+  is<typeof l, [bigint, bigint, bigint | null]>(true);
+  const m = await db.read(Person.all().groupBy(Person.score).reduce(count()));
+  is<typeof m, [Models.Score, [bigint]][]>(true);
+  const n = await db.write(lines.delete().count());
+  is<typeof n, bigint>(true);
+  const o = await db.write(Interaction.all().sort(Interaction.identifier.desc()).limit(1).set({ nickname: "last" }));
+  is<typeof o, Models.Interaction[]>(true);
+  const p = await db.read((tx) => [tx.stage(Person.all().sort(Person.identifier).offset(20).limit(10)), tx.stage(Person.all().count())]);
+  is<typeof p, [Models.Person[], bigint]>(true);
+  const q = d[0]?.score.value;
+  is<typeof q, bigint | undefined>(true);
+  const named = Person.nickname.isPresent().and(Person.identifier.startsWith("P").or(Person.score.lt(3n)));
+  const r = await db.read(Person.where(named, Person.score.le(actor.score)).limit(5));
+  is<typeof r, Models.Person[]>(true);
+  const s = await db.write(lines.link({ actor }));
+  is<typeof s, Models.Interaction[]>(true);
+  const t: string = String(purchase.explain());
+  void t;
+
+  // @ts-expect-error a write plan on a read
+  await db.read(purchase);
+  // @ts-expect-error a write staged in a read transaction
+  await db.read((tx) => [tx.stage(purchase)]);
+  // @ts-expect-error a selection that includes a write is a write plan
+  await db.read(select(Interaction.insert({ identifier: "X5", target }), target));
+  // @ts-expect-error 3 is not a stage
+  plan(actor.set({ score: 0n }), 3, lines);
+  // @ts-expect-error the last stage has no rows
+  plan(lines, actor.score);
+  // @ts-expect-error first() narrows only the last step
+  plan(actor.first(), lines);
+  // @ts-expect-error a count is only a result
+  plan(Person.all().count(), lines);
+  // @ts-expect-error wrong value type
+  actor.set({ score: "x" });
+  // @ts-expect-error the key cannot be set
+  actor.set({ identifier: "x" });
+  // @ts-expect-error a many-valued field is not set
+  actor.set({ aliases: "x" });
+  // @ts-expect-error a role player of the wrong model
+  Interaction.insert({ identifier: "X6", target: lines });
+  // @ts-expect-error a required player is missing
+  Interaction.insert({ identifier: "X7" });
+  // @ts-expect-error another model's class field inside where
+  Interaction.where(Person.score.gt(0n));
+  // @ts-expect-error a stored condition on Person's fields inside Interaction.where
+  Interaction.where(named);
+  // @ts-expect-error a class field in a selection has no receiving binding
+  select(target, Person.score);
+  // @ts-expect-error a class field in a reducer needs a binding's rows
+  select(target, lines).reduce(sum(Person.score));
+  // @ts-expect-error a model without a key has no get
+  Membership.get("x");
+  // @ts-expect-error exists() reads; a write has none
+  actor.set({ score: 0n }).exists();
+  // @ts-expect-error startsWith compares strings
+  Person.score.startsWith("1");
+}

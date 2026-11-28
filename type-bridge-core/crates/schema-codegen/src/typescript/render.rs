@@ -80,6 +80,10 @@ pub(super) fn render(
             render_schema(projection)?.into_bytes(),
         ),
         (
+            "src/steps.ts".to_owned(),
+            render_steps(projection)?.into_bytes(),
+        ),
+        (
             "src/structs.ts".to_owned(),
             render_structs(projection)?.into_bytes(),
         ),
@@ -594,6 +598,73 @@ fn render_model_link(
     let _ = writeln!(output, "  metadata: {},", canonical_text!(model));
     plan::link_tail(output, projection, model)?;
     Ok(())
+}
+
+/// The step values of every entity and relation model: a descriptor of its
+/// fields and roles, and the model value built from its token.
+fn render_steps(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
+    let mut output = String::from(header());
+    output.push_str(
+        "import * as _Models from \"./models.js\";\nimport { __stepModel } from \"./runtime.js\";\nimport type * as _Steps from \"@type-bridge/node/steps\";\n\nexport { count, cross, max, mean, median, min, optional, plan, select, std, sum } from \"@type-bridge/node/steps\";\n\n",
+    );
+    for id in projection.emission().model_shells() {
+        let model = projection
+            .models()
+            .get(id)
+            .ok_or_else(|| facet_error("emission plan references an absent model"))?;
+        if !matches!(model.id().kind(), TypeKind::Entity | TypeKind::Relation) {
+            continue;
+        }
+        let name = model.target_name().as_str();
+        let _ = writeln!(output, "export interface {name}Fields {{");
+        for (owns, token) in model.query_tokens().fields() {
+            let ProjectedTypeRef::Model(attribute) = field_value(model, owns)? else {
+                continue;
+            };
+            let attribute = &projection.models()[attribute.id()];
+            if attribute.declaration().value_type().is_none() {
+                continue;
+            }
+            let attribute = attribute.target_name().as_str();
+            let multiplicity = token.multiplicity();
+            let descriptor = if token.is_key() {
+                "Key"
+            } else if multiplicity.container() == ProjectedContainer::Sequence {
+                "Many"
+            } else if multiplicity.required() {
+                "One"
+            } else {
+                "Opt"
+            };
+            let _ = writeln!(
+                output,
+                "  readonly {}: _Steps.{descriptor}<_Models.{attribute}, _Models.{attribute}Create>;",
+                token.target_name().as_str()
+            );
+        }
+        for token in model.query_tokens().roles().values() {
+            let players = logical_player_union(
+                projection,
+                &compatible_exact_players(projection, token.accepted_players())?,
+                "_Models.",
+            )?;
+            let required = model
+                .create()
+                .roles()
+                .get(token.role())
+                .is_some_and(|create| create.multiplicity().required());
+            let _ = writeln!(
+                output,
+                "  readonly {}: _Steps.Role<{players}, {required}>;",
+                token.target_name().as_str()
+            );
+        }
+        let _ = writeln!(
+            output,
+            "}}\nexport type {name} = _Models.{name};\nexport const {name}: _Steps.Model<{name}, {name}Fields> = __stepModel(_Models.{name});\n"
+        );
+    }
+    Ok(output)
 }
 
 fn render_structs(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
@@ -1160,6 +1231,7 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
         if matches!(model.id().kind(), TypeKind::Entity | TypeKind::Relation) {
             register_name(&mut public, &format!("{name}Handle"), "plan handle")?;
             register_name(&mut public, &format!("{name}PlanMethods"), "plan methods")?;
+            register_name(&mut public, &format!("{name}Fields"), "step fields")?;
         }
         register_name(&mut public, &format!("{name}Create"), "create facet")?;
         register_name(

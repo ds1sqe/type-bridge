@@ -66,6 +66,7 @@ fn emits_exact_deterministic_es_module_package() {
             "src/node-fs.d.ts",
             "src/runtime.ts",
             "src/schema.ts",
+            "src/steps.ts",
             "src/structs.ts",
             "tsconfig.json",
             "typebridge/migration-history.json",
@@ -106,6 +107,13 @@ fn emits_exact_deterministic_es_module_package() {
     assert!(!authority_resource.contains("DECLARED_SCHEMA_JSON"));
     assert!(!authority_resource.contains("MANAGED_SCOPE_ID"));
     assert!(!authority_resource.contains("SEMANTIC_PROFILE_ID"));
+    let steps = String::from_utf8(first.get("src/steps.ts").unwrap().to_vec()).unwrap();
+    assert!(steps.contains(
+        "export const Person: _Steps.Model<Person, PersonFields> = __stepModel(_Models.Person);"
+    ));
+    assert!(steps.contains(
+        "readonly identifier: _Steps.Key<_Models.Identifier, _Models.IdentifierCreate>;"
+    ));
     let schema = String::from_utf8(first.get("src/schema.ts").unwrap().to_vec()).unwrap();
     assert!(schema.contains("export const playsPersonMembershipMember"));
     assert!(schema.contains("export const playsRobotMembershipMember"));

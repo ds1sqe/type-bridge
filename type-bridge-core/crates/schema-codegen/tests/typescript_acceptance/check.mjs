@@ -47,6 +47,7 @@ for (const fixture of [
   "negative.ts",
   "ordered_batch_positive.ts",
   "ordered_batch_negative.ts",
+  "steps_check.ts",
   "blockers_check.mjs",
   "runtime_check.mjs",
   "reserved_runtime_check.mjs",
@@ -83,7 +84,7 @@ for (const forbidden of ["PlanAuthority", "declared-schema.json", "readFileSync"
     throw new Error(`documented_examples.ts bypasses generated embedded authority with ${forbidden}`);
   }
 }
-for (const fixture of ["negative.ts", "ordered_batch_negative.ts"]) {
+for (const fixture of ["negative.ts", "ordered_batch_negative.ts", "steps_check.ts"]) {
   if (!readFileSync(resolve(HERE, fixture), "utf8").includes("@ts-expect-error")) {
     throw new Error(`${fixture} has no @ts-expect-error assertions`);
   }
@@ -241,6 +242,7 @@ for (const fixture of [
   "negative.ts",
   "ordered_batch_positive.ts",
   "ordered_batch_negative.ts",
+  "steps_check.ts",
   "blockers_check.mjs",
   "runtime_check.mjs",
   "reserved_runtime_check.mjs",
@@ -287,6 +289,7 @@ writeFileSync(
       "negative.ts",
       "ordered_batch_positive.ts",
       "ordered_batch_negative.ts",
+      "steps_check.ts",
       "documented_examples.ts",
       "plan_idioms_positive.ts",
       "plan_idioms_negative.ts",

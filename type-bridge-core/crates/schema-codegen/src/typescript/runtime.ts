@@ -45,6 +45,7 @@ export {
   type ProxyTlsMode,
 } from "@type-bridge/node/runtime-projection";
 import type { ExecutionProgramExplanation, PlanAuthority } from "@type-bridge/node";
+import { defineModel as defineStepModel, type Model as StepModel, type StepFieldSpec, type StepPackage, type StepRoleSpec } from "@type-bridge/node/steps";
 import type { Database } from "@type-bridge/node";
 import { Iid, Pending, StagedTransaction } from "@type-bridge/node";
 import { Plan, Handle as PlanHandle, Value as PlanValue, Expr as PlanExpr, PlanInput, planFieldToken, planMatch, planInsert, planInsertMany, type FieldToken as AuthoringFieldToken, type PlanModelAuthoring } from "@type-bridge/node";
@@ -2340,6 +2341,176 @@ export function planModelInsert<Model>(definition: PlanModelAuthoring<Model>, in
     else throw new TypeError(`unknown plan member ${name}`);
   }
   return planInsert(definition, fields, players, put);
+}
+
+// ---- Step values: the generated models of `steps.ts`.
+
+type StepCell = readonly unknown[];
+type StepConstructor = new (cell: StepCell) => object;
+
+/** Plan value type of an attribute model. */
+function stepKind(typeKey: string): string {
+  const valueType = runtimeModels.get(typeKey)?.definition.valueType;
+  if (valueType === undefined || valueType === null) throw new TypeError("step field has no scalar domain");
+  return valueType === "long" ? "integer" : valueType;
+}
+
+function stepScalar(valueType: ScalarValueType, raw: unknown): unknown {
+  return scalarFromWire({ valueType, value: raw as string | number | boolean });
+}
+
+const stepAttributeClasses = new Map<string, new (raw: unknown) => object>();
+
+/** The attribute class of `typeKey`: as hydrated today, with temporal text kept as `canonical`. */
+function stepAttributeClass(typeKey: string): new (raw: unknown) => object {
+  let Attribute = stepAttributeClasses.get(typeKey);
+  if (Attribute !== undefined) return Attribute;
+  const domain = runtimeModels.get(typeKey)?.definition.valueType;
+  if (domain === undefined || domain === null) throw new TypeError("step attribute has no scalar domain");
+  const valueType: ScalarValueType = domain;
+  const label = (JSON.parse(typeKey) as { label: string }).label;
+  if (isTemporal(valueType)) {
+    Attribute = class {
+      readonly __typebridgeModel = typeKey;
+      readonly __typebridgeForm = "complete";
+      readonly iid = null;
+      readonly deleted = false;
+      constructor(readonly canonical: unknown) {}
+      get value(): unknown { return scalarFromWire({ valueType, value: this.canonical as string }, label); }
+      toJSON(): unknown { return this.canonical; }
+    };
+  } else {
+    Attribute = class {
+      readonly __typebridgeModel = typeKey;
+      readonly __typebridgeForm = "complete";
+      readonly iid = null;
+      readonly deleted = false;
+      readonly value: unknown;
+      constructor(raw: unknown) { this.value = stepScalar(valueType, raw); }
+    };
+  }
+  Object.defineProperty(Attribute.prototype, COMPLETE_BRAND, { value: typeKey });
+  stepAttributeClasses.set(typeKey, Attribute);
+  return Attribute;
+}
+
+const stepModelClasses = new Map<string, StepConstructor>();
+const stepTypeKeys = new Map<string, string>();
+
+function stepTypeKey(label: unknown): string {
+  if (stepTypeKeys.size === 0) {
+    for (const typeKey of runtimeModels.keys()) {
+      const id = JSON.parse(typeKey) as { kind: string; label: string };
+      if (id.kind !== "attribute") stepTypeKeys.set(id.label, typeKey);
+    }
+  }
+  const typeKey = stepTypeKeys.get(label as string);
+  if (typeKey === undefined) throw new TypeError("a step answered a model this package does not define");
+  return typeKey;
+}
+
+/**
+ * The class a positional cell of `typeKey` fills, built once from the
+ * definition: `[label, iid, deleted, field.., role..]` for a root,
+ * `[label, iid, field..]` for a complete player, `[label, iid, key..]` for
+ * a reference. The core proved the values; nothing is validated here.
+ */
+function stepModelClass(typeKey: string, form: "root" | "complete" | "reference"): StepConstructor {
+  const cacheKey = `${form}:${typeKey}`;
+  const cached = stepModelClasses.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const entry = runtimeModels.get(typeKey);
+  if (entry === undefined) throw new TypeError("a step answered an unregistered model");
+  const { definition } = entry;
+  const decoders: ((value: unknown) => unknown)[] = [];
+  const lines: string[] = [];
+  let column = form === "root" ? 3 : 2;
+  const members = form === "reference"
+    ? definition.referenceKeys.map((name) => ({ name, multiplicity: { container: "scalar" } as const, accepted: undefined }))
+    : definition.completeMembers.filter((member) => form === "root" || Object.hasOwn(definition.fields, member.name));
+  for (const member of members) {
+    let decode: (value: unknown) => unknown;
+    if (Object.hasOwn(definition.fields, member.name)) {
+      const Attribute = stepAttributeClass(fieldAttributeTypeKey(definition.fields, member.name));
+      decode = (raw) => new Attribute(raw);
+    } else {
+      const players = new Map((member.accepted ?? []).map((use) => [use.typeKey, use.form] as const));
+      decode = (cell) => {
+        const player = cell as StepCell;
+        const playerKey = stepTypeKey(player[0]);
+        const playerForm = players.get(playerKey);
+        if (playerForm === undefined) throw new TypeError("a step answered a player its role does not accept");
+        return new (stepModelClass(playerKey, playerForm))(player);
+      };
+    }
+    decoders.push(decode);
+    const index = decoders.length - 1;
+    const value = `cell[${column}]`;
+    lines.push(member.multiplicity.container === "sequence"
+      ? `this[${JSON.stringify(member.name)}] = Object.freeze(${value}.map(decoders[${index}]));`
+      : `this[${JSON.stringify(member.name)}] = ${value} === null ? null : decoders[${index}](${value});`);
+    column += 1;
+  }
+  const deleted = form === "root" ? "cell[2]" : "false";
+  const modelForm = form === "reference" ? "reference" : "complete";
+  // One constructor per model gives V8 one hidden class per model.
+  const Model = new Function("decoders", "Iid", `return function StepModel(cell) {
+    this.__typebridgeModel = ${JSON.stringify(typeKey)};
+    this.__typebridgeForm = ${JSON.stringify(modelForm)};
+    this.iid = new Iid(cell[1]);
+    this.deleted = ${deleted};
+    ${lines.join("\n    ")}
+    Object.freeze(this);
+  };`)(decoders, Iid) as StepConstructor;
+  Object.defineProperty(Model.prototype, form === "reference" ? REFERENCE_BRAND : COMPLETE_BRAND, { value: typeKey });
+  stepModelClasses.set(cacheKey, Model);
+  return Model;
+}
+
+const stepPackage: StepPackage = {
+  projection: () => requireProjection().nativeHandle(),
+  literal: (kind, value) => encodePlanScalar(kind as Exclude<ScalarValueType, "long"> | "integer", value),
+  value: (kind, raw) => stepScalar(kind === "integer" ? "long" : kind as ScalarValueType, raw),
+  attribute: (typeKey, raw) => new (stepAttributeClass(typeKey))(raw),
+  model: (cell) => new (stepModelClass(stepTypeKey(cell[0]), "root"))(cell),
+};
+
+/** @internal The step value of a generated model token (see `steps.ts`). */
+export function __stepModel<Model, Fields>(token: object): StepModel<Model, Fields> {
+  const entry = [...runtimeModels.values()].find((candidate) => candidate.token === token);
+  if (entry === undefined) throw new TypeError("step model is not registered by this package");
+  const fields: Record<string, StepFieldSpec> = {};
+  let key: string | null = null;
+  let keys = 0;
+  for (const [name, issued] of Object.entries(entry.definition.fields) as [string, object][]) {
+    const field = fieldTokenStates.get(issued);
+    const attributeType = field === undefined ? undefined : attributeTypeKeys.get(field.attribute);
+    if (field === undefined || attributeType === undefined) continue;
+    const attribute = JSON.parse(field.attribute) as string;
+    // Writes name the declaring ownership; an inherited field's owner is a supertype.
+    const declaring = (field.metadata as { readonly declaring_id?: unknown } | null)?.declaring_id;
+    fields[name] = {
+      attribute,
+      owns: JSON.stringify(declaring ?? { owner: JSON.parse(field.owner) as unknown, attribute }),
+      kind: stepKind(attributeType),
+      attributeType,
+    };
+    if (field.key) {
+      key = name;
+      keys += 1;
+    }
+  }
+  const roles: Record<string, StepRoleSpec> = {};
+  for (const [name, issued] of Object.entries(entry.definition.roles) as [string, object][]) {
+    const role = roleTokenStates.get(issued);
+    if (role !== undefined) roles[name] = { role: role.role };
+  }
+  return defineStepModel<Model, Fields>(stepPackage, {
+    type: entry.token.typeKey,
+    key: keys === 1 ? key : null,
+    fields,
+    roles,
+  });
 }
 
 /** Compose exact-package canonical records into one deterministic archive. */
