@@ -89,6 +89,17 @@ fn main() {
     let rows = select((&person, optional(&lines))).limit(10);
     let _: PhantomData<Vec<(Person, Option<Interaction>)>> = out(&rows);
     explained(&rows);
+    // A selection ends a plan: it narrows and windows, nothing follows it.
+    let first = select((&person, optional(&lines))).offset(1).first();
+    let _: PhantomData<Option<(Person, Option<Interaction>)>> = out(&first);
+    explained(&first);
+    let people = Person::all();
+    let groups = plan((
+        people.set(Person::SCORE, 3),
+        people.clone().group_by(Person::SCORE).reduce((count(),)),
+    ));
+    let _: PhantomData<Vec<(i64, (u64,))>> = out(&groups);
+    explained(&groups);
     let collected = select((&person, collect(&lines))).limit(10);
     let _: PhantomData<Vec<(Person, Vec<Interaction>)>> = out(&collected);
     explained(&collected);

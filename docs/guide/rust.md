@@ -170,6 +170,12 @@ over no rows. A binding in a selection must share a condition with another
 selected binding, or the core refuses the plan; `cross` says that the rows
 multiply on purpose.
 
+`select(..)` and `group_by(..).reduce(..)` end a plan: no step follows
+them. A selection narrows with `first`, `one`, `limit` and `offset`, and
+needs a column of a binding or an insert for its `optional(..)` and
+`collect(..)` columns to hang from; grouped rows are answered as they
+are.
+
 ## Joined plans
 
 `plan((..))` joins up to eight steps into one statement that runs in one

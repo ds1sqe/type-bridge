@@ -783,11 +783,12 @@ pub struct Grouped<M, D> {
 }
 
 impl<M: Model, D> Grouped<M, D> {
-    /// One row per group: its key and its reduced values.
+    /// One row per group: its key and its reduced values. The plan's
+    /// result: it neither narrows nor precedes another step.
     #[must_use]
-    pub fn reduce<R: Reduce<M>>(self, reducers: R) -> Rows<(D, R::Out), Read, M::Schema> {
+    pub fn reduce<R: Reduce<M>>(self, reducers: R) -> Groups<(D, R::Out), Read, M::Schema> {
         let (reducers, fault) = reducers.__reducers(&self.thing);
-        Rows::new(
+        Groups::new(
             self.thing.step().reduce(vec![self.key], reducers),
             self.fault.and(&fault),
         )
@@ -809,7 +810,7 @@ pub trait Stage: sealed::Sealed {
     fn __step(&self) -> (Step, Fault);
 }
 
-/// A step that can end a plan: its rows are the plan's result.
+/// A step with rows that another step may follow, or that narrows.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot end a plan",
     label = "the last step decides the result and must yield rows",
@@ -934,6 +935,80 @@ impl<T, K, S> Plan<T, K, S> {
 }
 
 impl<T, K, S> Clone for Plan<T, K, S> {
+    fn clone(&self) -> Self {
+        Self::new(self.step.clone(), self.fault.clone())
+    }
+}
+
+/// The rows of a selection: the plan's result. It narrows and windows,
+/// but no step follows it.
+pub struct Selected<R, K, S> {
+    step: Step,
+    fault: Fault,
+    #[allow(clippy::type_complexity)]
+    marker: PhantomData<fn() -> (R, K, S)>,
+}
+
+impl<R, K, S> Selected<R, K, S> {
+    fn new(step: Step, fault: Fault) -> Self {
+        Self {
+            step,
+            fault,
+            marker: PhantomData,
+        }
+    }
+
+    /// Keep at most `rows` rows.
+    #[must_use]
+    pub fn limit(self, rows: u64) -> Self {
+        Self::new(self.step.limit(rows), self.fault)
+    }
+
+    /// Skip `rows` rows.
+    #[must_use]
+    pub fn offset(self, rows: u64) -> Self {
+        Self::new(self.step.offset(rows), self.fault)
+    }
+
+    /// At most one row.
+    #[must_use]
+    pub fn first(self) -> Plan<Option<R>, K, S> {
+        Plan::new(self.step.first(), self.fault)
+    }
+
+    /// Exactly one row; anything else is refused when the plan runs.
+    #[must_use]
+    pub fn one(self) -> Plan<R, K, S> {
+        Plan::new(self.step.one(), self.fault)
+    }
+}
+
+impl<R, K, S> Clone for Selected<R, K, S> {
+    fn clone(&self) -> Self {
+        Self::new(self.step.clone(), self.fault.clone())
+    }
+}
+
+/// The rows of a grouped reduction: the plan's result as it is, one row
+/// per group.
+pub struct Groups<R, K, S> {
+    step: Step,
+    fault: Fault,
+    #[allow(clippy::type_complexity)]
+    marker: PhantomData<fn() -> (R, K, S)>,
+}
+
+impl<R, K, S> Groups<R, K, S> {
+    fn new(step: Step, fault: Fault) -> Self {
+        Self {
+            step,
+            fault,
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<R, K, S> Clone for Groups<R, K, S> {
     fn clone(&self) -> Self {
         Self::new(self.step.clone(), self.fault.clone())
     }
@@ -1202,6 +1277,60 @@ impl<T: Stage> Stage for &T {
 
 // ---- plan(..), select(..), cross(..) --------------------------------------
 
+/// A step that can end a plan: its rows are the plan's result.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot end a plan",
+    label = "the last step decides the result and must yield rows",
+    note = "end with a binding, a write step, an insert or `select(..)`; narrow with `.first()` after `plan(..)`"
+)]
+pub trait Last: sealed::Sealed {
+    /// One row of the result.
+    type Row;
+    /// The generated package of the step.
+    type Schema: crate::schema::Schema;
+    /// A plan that ends in this step: it ends the same way.
+    type Joined;
+    #[doc(hidden)]
+    fn __last(&self) -> (Step, Fault);
+    #[doc(hidden)]
+    fn __joined(step: Step, fault: Fault) -> Self::Joined;
+}
+impl<T: RowStage> Last for T {
+    type Row = T::Row;
+    type Schema = T::Schema;
+    type Joined = Rows<T::Row, Write, T::Schema>;
+    fn __last(&self) -> (Step, Fault) {
+        self.__step()
+    }
+    fn __joined(step: Step, fault: Fault) -> Self::Joined {
+        Rows::new(step, fault)
+    }
+}
+impl<R, K, S: crate::schema::Schema> Last for Selected<R, K, S> {
+    type Row = R;
+    type Schema = S;
+    type Joined = Selected<R, Write, S>;
+    fn __last(&self) -> (Step, Fault) {
+        (self.step.clone(), self.fault.clone())
+    }
+    fn __joined(step: Step, fault: Fault) -> Self::Joined {
+        Selected::new(step, fault)
+    }
+}
+impl<R, K, S: crate::schema::Schema> Last for Groups<R, K, S> {
+    type Row = R;
+    type Schema = S;
+    type Joined = Groups<R, Write, S>;
+    fn __last(&self) -> (Step, Fault) {
+        (self.step.clone(), self.fault.clone())
+    }
+    fn __joined(step: Step, fault: Fault) -> Self::Joined {
+        Groups::new(step, fault)
+    }
+}
+impl<R, K, S> sealed::Sealed for Selected<R, K, S> {}
+impl<R, K, S> sealed::Sealed for Groups<R, K, S> {}
+
 /// A tuple of up to 8 steps of one generated package; the last decides the
 /// result.
 #[diagnostic::on_unimplemented(
@@ -1209,22 +1338,24 @@ impl<T: Stage> Stage for &T {
     label = "not a tuple of steps"
 )]
 pub trait Stages: sealed::Sealed {
-    /// One row of the result.
-    type Row;
-    /// The package of the steps.
-    type Schema;
+    /// The joined plan: rows, a selection or groups, as its last step.
+    type Joined;
     #[doc(hidden)]
     fn __steps(&self) -> (Vec<Step>, Fault);
+    #[doc(hidden)]
+    fn __joined(step: Step, fault: Fault) -> Self::Joined;
 }
 
 macro_rules! stages {
     ($($s:ident $i:tt),*; $last:ident $l:tt) => {
-        impl<$($s: Stage,)* $last: RowStage> Stages for ($($s,)* $last,)
+        impl<$($s: Stage,)* $last: Last> Stages for ($($s,)* $last,)
         where
             $($s::Schema: OnePackage<$last::Schema>,)*
         {
-            type Row = $last::Row;
-            type Schema = $last::Schema;
+            type Joined = $last::Joined;
+            fn __joined(step: Step, fault: Fault) -> Self::Joined {
+                $last::__joined(step, fault)
+            }
             #[allow(unused_mut)]
             fn __steps(&self) -> (Vec<Step>, Fault) {
                 let mut fault = Fault::default();
@@ -1234,7 +1365,7 @@ macro_rules! stages {
                     fault = fault.and(&step_fault);
                     steps.push(step);
                 )*
-                let (step, step_fault) = self.$l.__step();
+                let (step, step_fault) = self.$l.__last();
                 steps.push(step);
                 (steps, fault.and(&step_fault))
             }
@@ -1254,9 +1385,9 @@ stages!(A 0, B 1, C 2, D 3, E 4, F 5, G 6; L 7);
 /// step's rows are the result. A joined plan always writes; nest `plan(..)`
 /// for more than 8 steps.
 #[must_use]
-pub fn plan<S: Stages>(steps: S) -> Rows<S::Row, Write, S::Schema> {
+pub fn plan<S: Stages>(steps: S) -> S::Joined {
     let (steps, fault) = steps.__steps();
-    Rows::new(core_steps::plan(&steps), fault)
+    S::__joined(core_steps::plan(&steps), fault)
 }
 
 /// One column of [`select`].
@@ -1267,6 +1398,9 @@ pub fn plan<S: Stages>(steps: S) -> Rows<S::Row, Write, S::Schema> {
 pub trait Col: sealed::Sealed {
     /// The column's value in a row.
     type Out;
+    /// [`Anchored`] for a binding or an insert, [`Floating`] for
+    /// `optional(..)` and `collect(..)`.
+    type Anchor: AnchorKind;
     /// [`Read`], or [`Write`] for a thing the plan creates.
     type Kind;
     /// The column's package.
@@ -1277,6 +1411,7 @@ pub trait Col: sealed::Sealed {
 
 impl<M: Model, C> Col for &Binding<M, C> {
     type Out = M;
+    type Anchor = Anchored;
     type Kind = Read;
     type Schema = M::Schema;
     fn __column(&self) -> (Column, Fault) {
@@ -1286,6 +1421,7 @@ impl<M: Model, C> Col for &Binding<M, C> {
 
 impl<M: ThingModel, C, V> Col for &Insert<M, C, V> {
     type Out = M;
+    type Anchor = Anchored;
     type Kind = Write;
     type Schema = M::Schema;
     fn __column(&self) -> (Column, Fault) {
@@ -1314,6 +1450,7 @@ pub fn optional<M: Model, C>(binding: &Binding<M, C>) -> OptionalColumn<M> {
 impl<M> sealed::Sealed for OptionalColumn<M> {}
 impl<M: Model> Col for OptionalColumn<M> {
     type Out = Option<M>;
+    type Anchor = Floating;
     type Kind = Read;
     type Schema = M::Schema;
     fn __column(&self) -> (Column, Fault) {
@@ -1343,12 +1480,43 @@ pub fn collect<M: Model, C>(binding: &Binding<M, C>) -> CollectColumn<M> {
 impl<M> sealed::Sealed for CollectColumn<M> {}
 impl<M: Model> Col for CollectColumn<M> {
     type Out = Vec<M>;
+    type Anchor = Floating;
     type Kind = Read;
     type Schema = M::Schema;
     fn __column(&self) -> (Column, Fault) {
         (Column::Collect(self.thing.clone()), self.fault.clone())
     }
 }
+
+/// A column a row stands on: a binding or an insert.
+#[derive(Debug)]
+pub struct Anchored;
+/// A column that hangs from the row: `optional(..)` or `collect(..)`.
+#[derive(Debug)]
+pub struct Floating;
+impl sealed::Sealed for Anchored {}
+impl sealed::Sealed for Floating {}
+
+/// Whether a column anchors the row.
+pub trait AnchorKind: sealed::Sealed {
+    /// [`Anchored`] when either is.
+    type Or<O>;
+}
+impl AnchorKind for Anchored {
+    type Or<O> = Anchored;
+}
+impl AnchorKind for Floating {
+    type Or<O> = O;
+}
+
+/// A selection with a column of a binding or an insert.
+#[diagnostic::on_unimplemented(
+    message = "a selection needs a column of a binding or an insert",
+    label = "every column is `optional(..)` or `collect(..)`",
+    note = "select the binding the optional and collected columns hang from"
+)]
+pub trait IsAnchored {}
+impl IsAnchored for Anchored {}
 
 /// A tuple of 2 to 16 columns of one generated package.
 #[diagnostic::on_unimplemented(
@@ -1360,10 +1528,17 @@ pub trait Selection: sealed::Sealed {
     type Row;
     /// [`Read`] when every column reads.
     type Kind;
+    /// [`Anchored`] when a column is.
+    type Anchor;
     /// The columns' package.
     type Schema;
     #[doc(hidden)]
     fn __columns(&self) -> (Vec<Column>, Fault);
+}
+
+macro_rules! any_anchor {
+    ($last:ident) => { $last::Anchor };
+    ($first:ident, $($rest:ident),+) => { <$first::Anchor as AnchorKind>::Or<any_anchor!($($rest),+)> };
 }
 
 macro_rules! max_kind {
@@ -1380,6 +1555,7 @@ macro_rules! selection {
         {
             type Row = ($first::Out, $($c::Out,)+);
             type Kind = max_kind!($first $(, $c)+);
+            type Anchor = any_anchor!($first $(, $c)+);
             type Schema = $first::Schema;
             fn __columns(&self) -> (Vec<Column>, Fault) {
                 let (column, mut fault) = self.0.__column();
@@ -1412,9 +1588,12 @@ selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, N 12, O
 
 /// The last step: one tuple per row. A read plan when every column reads.
 #[must_use]
-pub fn select<S: Selection>(columns: S) -> Rows<S::Row, S::Kind, S::Schema> {
+pub fn select<S: Selection>(columns: S) -> Selected<S::Row, S::Kind, S::Schema>
+where
+    S::Anchor: IsAnchored,
+{
     let (columns, fault) = columns.__columns();
-    Rows::new(core_steps::select(columns), fault)
+    Selected::new(core_steps::select(columns), fault)
 }
 
 /// As [`select`], for two bindings nothing connects: every pair of their
@@ -1620,6 +1799,30 @@ impl<T: Decode, K: AllowedIn<Write>, S: PlanSchema> IntoPlan for Plan<T, K, S> {
 
 impl<R, K, S> sealed::Sealed for Rows<R, K, S> {}
 impl<R, K: AllowedIn<Write>, S: PlanSchema> IntoPlan for Rows<R, K, S>
+where
+    Vec<R>: Decode,
+{
+    type Out = Vec<R>;
+    type Kind = K;
+    type Schema = S;
+    fn __statement(&self) -> (Step, Fault) {
+        (self.step.clone(), self.fault.clone())
+    }
+}
+
+impl<R, K: AllowedIn<Write>, S: PlanSchema> IntoPlan for Selected<R, K, S>
+where
+    Vec<R>: Decode,
+{
+    type Out = Vec<R>;
+    type Kind = K;
+    type Schema = S;
+    fn __statement(&self) -> (Step, Fault) {
+        (self.step.clone(), self.fault.clone())
+    }
+}
+
+impl<R, K: AllowedIn<Write>, S: PlanSchema> IntoPlan for Groups<R, K, S>
 where
     Vec<R>: Decode,
 {

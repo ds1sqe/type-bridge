@@ -4795,6 +4795,41 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "no method named `counter_value`",
         ),
         (
+            "count-of-a-selection",
+            "let _ = select((&person, &counter)).count();",
+            "E0599",
+        ),
+        (
+            "selection-before-another-step",
+            "let _ = plan((select((&person, &counter)), counter.delete()));",
+            "is not a step",
+        ),
+        (
+            "count-of-a-plan-ending-in-a-selection",
+            "let _ = plan((counter.delete(), select((&person, &counter)))).count();",
+            "E0599",
+        ),
+        (
+            "first-of-groups",
+            "let _ = Person::all().group_by(Person::SCORE).reduce((count(),)).first();",
+            "no method named `first`",
+        ),
+        (
+            "limit-of-groups",
+            "let _ = Person::all().group_by(Person::SCORE).reduce((count(),)).limit(1);",
+            "no method named `limit`",
+        ),
+        (
+            "groups-before-another-step",
+            "let _ = plan((Person::all().group_by(Person::SCORE).reduce((count(),)), counter.delete()));",
+            "is not a step",
+        ),
+        (
+            "only-optional-and-collected-columns",
+            "let _ = select((optional(&person), collect(&counter)));",
+            "a selection needs a column of a binding or an insert",
+        ),
+        (
             "a-step-outside-the-sdk",
             "struct Mine; impl type_bridge::step::Stage for Mine { type Schema = AppSchema; fn __step(&self) -> (type_bridge::__steps::Step, type_bridge::step::Fault) { unimplemented!() } }",
             "Sealed` is not satisfied",
