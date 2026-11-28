@@ -45,8 +45,8 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   with TypeDB's code in `provider_code`; a rejected raw commit is
   `commit_definitely_aborted`; a raw query or rollback after an unknown
   commit is `raw_transaction_closed`. Python errors pickle and copy, and
-  Python `Failure` is a named tuple. See
-  [Upgrading to 3.0](docs/guide/upgrade-3.0.md#one-error-type).
+  Python `Failure` is a named tuple. The 3.0
+  upgrade guide's "One error type" section has the migration.
 - Every refusal is built from an `ErrorCode`, and its category is that
   code's table category. Removed from `type_bridge_contract`:
   `DiagnosticCategory`, `DiagnosticCode`, `SdkDiagnosticCategory`,
