@@ -1689,9 +1689,17 @@ pub trait RoleTokenCompatible<Owner: RelationModel, Players>: RelationModel {}
 
 /// Positive generated evidence that a role's exact player union admits one
 /// bound player model.
+#[diagnostic::on_unimplemented(
+    message = "`{Player}` cannot play this role",
+    label = "the role's players are listed in `{Self}`"
+)]
 pub trait RolePlayer<Player: ThingModel> {}
 
 /// Positive generated evidence that a role admits one binding mode and model.
+#[diagnostic::on_unimplemented(
+    message = "`{Player}` cannot play this role",
+    label = "the role's players are listed in `{Self}`"
+)]
 pub trait RolePlayerBinding<Player: ThingModel, Mode> {}
 
 impl<Players, Player> RolePlayerBinding<Player, crate::query::Exact> for Players
@@ -1792,6 +1800,11 @@ impl<Owner: Model, Players> RoleToken<Owner, Players> {
     /// Return the token's canonical role identity JSON.
     #[must_use]
     pub const fn role_id_json(self) -> &'static str {
+        self.role_id_json
+    }
+
+    /// Borrow the canonical role identity JSON without consuming the token.
+    pub(crate) const fn role_json(&self) -> &'static str {
         self.role_id_json
     }
 

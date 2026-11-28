@@ -39,8 +39,8 @@ pub use fire::{Staged, Transaction};
 
 use crate::__codegen::{
     CanonicalDouble, Date, DateTime, DateTimeTz, Decimal, Duration, EncodedScalar, FieldKind,
-    FieldToken, Model, NominalUpcast, OrderedValued, QueryValued, RolePlayerBinding, RoleToken,
-    TextValued, ThingModel, ValidationPath,
+    FieldToken, Model, ModelFamily, NominalUpcast, OrderedValued, QueryValued, RolePlayerBinding,
+    RoleToken, TextValued, ThingModel, ValidationPath,
 };
 use crate::ErrorCode;
 use crate::plan::PlanSchema;
@@ -250,10 +250,14 @@ pub struct Required;
 #[derive(Debug)]
 pub struct Optional;
 
+/// A field with several values: compared, never set.
+#[derive(Debug)]
+pub struct Multiple;
+
 /// A field kind `set` writes.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` field cannot be set",
-    label = "keys are matched, never written"
+    label = "keys are matched and multi-valued fields compared, never written by `set`"
 )]
 pub trait Settable {}
 impl Settable for Required {}
@@ -638,7 +642,18 @@ impl<M: ThingModel> Binding<M, Many> {
     }
 }
 
-impl<M: ThingModel, C> Binding<M, C> {
+impl<F: ModelFamily + Model> Binding<F, Many> {
+    /// Every thing of the family's root or its subtypes, read as the
+    /// family; generated `subtypes`.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __subtypes() -> Self {
+        let (type_id, fault) = type_of::<F>();
+        Self::from_thing(Thing::subtypes(type_id), fault)
+    }
+}
+
+impl<M: Model, C> Binding<M, C> {
     /// The same binding, also satisfying `condition`.
     #[must_use]
     pub fn where_<O: Model>(self, condition: Cond<O>) -> Self
@@ -742,7 +757,7 @@ pub struct Grouped<M, D> {
     marker: PhantomData<fn() -> (M, D)>,
 }
 
-impl<M: ThingModel, D> Grouped<M, D> {
+impl<M: Model, D> Grouped<M, D> {
     /// One row per group: its key and its reduced values.
     #[must_use]
     pub fn reduce<R: Reduce<M>>(self, reducers: R) -> Rows<(D, R::Out), Read, M::Schema> {
@@ -828,13 +843,13 @@ pub trait RowStage: Stage + Sized {
     }
 }
 
-impl<M: ThingModel, C> Stage for Binding<M, C> {
+impl<M: Model, C> Stage for Binding<M, C> {
     type Schema = M::Schema;
     fn __step(&self) -> (Step, Fault) {
         (self.thing.step(), self.fault.clone())
     }
 }
-impl<M: ThingModel, C> RowStage for Binding<M, C> {
+impl<M: Model, C> RowStage for Binding<M, C> {
     type Row = M;
     type Kind = Read;
 }
@@ -918,7 +933,7 @@ impl<M> Clone for Set<M> {
     }
 }
 
-impl<M: ThingModel> Set<M> {
+impl<M: Model> Set<M> {
     /// Also write `field` in the same update stage.
     #[must_use]
     pub fn set<O: Model, A: QueryValued + FieldKind<O>>(
@@ -940,13 +955,13 @@ impl<M: ThingModel> Set<M> {
     }
 }
 
-impl<M: ThingModel> Stage for Set<M> {
+impl<M: Model> Stage for Set<M> {
     type Schema = M::Schema;
     fn __step(&self) -> (Step, Fault) {
         (self.thing.set(self.fields.clone()), self.fault.clone())
     }
 }
-impl<M: ThingModel> RowStage for Set<M> {
+impl<M: Model> RowStage for Set<M> {
     type Row = M;
     type Kind = Write;
 }
@@ -980,6 +995,9 @@ pub struct Insert<M, C = One, V = New> {
     players: Vec<(RoleId, Thing)>,
     created: (Step, Thing),
     fault: Fault,
+    /// Required members a named insert has not set yet: identity JSON and
+    /// generated name.
+    missing: Vec<(&'static str, &'static str)>,
     #[allow(clippy::type_complexity)]
     marker: PhantomData<fn() -> (M, C, V)>,
 }
@@ -991,7 +1009,22 @@ impl<M, C, V> Clone for Insert<M, C, V> {
             players: self.players.clone(),
             created: self.created.clone(),
             fault: self.fault.clone(),
+            missing: self.missing.clone(),
             marker: PhantomData,
+        }
+    }
+}
+
+impl<M, C, V> Insert<M, C, V> {
+    /// The value's fault, or the first required member a named insert left
+    /// unset.
+    fn fault(&self) -> Fault {
+        match self.missing.first() {
+            Some((_, name)) => self.fault.clone().and(&Fault::of(Diagnostic::new(
+                ErrorCode::MISSING_REQUIRED_MEMBER,
+                format!("the insert does not set its required member `{name}`"),
+            ))),
+            None => self.fault.clone(),
         }
     }
 }
@@ -1002,7 +1035,17 @@ impl<M: ThingModel, V: Verb> Insert<M, One, V> {
     #[must_use]
     pub fn __new() -> Self {
         let (_, fault) = type_of::<M>();
-        Self::build(Vec::new(), Vec::new(), fault)
+        Self::build(Vec::new(), Vec::new(), fault, Vec::new())
+    }
+
+    /// The required members a named insert must set, by identity JSON and
+    /// generated name; a plan that leaves one unset is refused when it is
+    /// explained or staged.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __requires(mut self, members: &[(&'static str, &'static str)]) -> Self {
+        self.missing = members.to_vec();
+        self
     }
 }
 
@@ -1011,6 +1054,7 @@ impl<M: ThingModel, C, V: Verb> Insert<M, C, V> {
         fields: Vec<(OwnsFactId, Value)>,
         players: Vec<(RoleId, Thing)>,
         fault: Fault,
+        missing: Vec<(&'static str, &'static str)>,
     ) -> Self {
         // The created thing is fixed per value, so `select((&order, ..))`
         // names the thing this insert creates.
@@ -1026,11 +1070,13 @@ impl<M: ThingModel, C, V: Verb> Insert<M, C, V> {
             players,
             created,
             fault,
+            missing,
             marker: PhantomData,
         }
     }
 
-    /// Also write `field`; generated field setters.
+    /// Also write `field`; generated field setters. A multi-valued field
+    /// takes one value per call.
     #[doc(hidden)]
     pub fn __field<O: Model, A: QueryValued, X: Arg<A::Domain>>(
         mut self,
@@ -1041,16 +1087,19 @@ impl<M: ThingModel, C, V: Verb> Insert<M, C, V> {
         C: Card,
         M: NominalUpcast<O>,
     {
+        let identity = field.evidence_json().0;
         let (owns, token_fault) = owns_of(field);
         let (value, value_fault) = value.__value();
         let fault = self.fault.and(&token_fault).and(&value_fault);
         if let Some(owns) = owns {
             self.fields.push((owns, value));
         }
-        Insert::build(self.fields, self.players, fault)
+        self.missing.retain(|(member, _)| *member != identity);
+        Insert::build(self.fields, self.players, fault, self.missing)
     }
 
-    /// Also link `player` in `role`; generated role setters.
+    /// Also link `player` in `role`; generated role setters. A role with
+    /// several players takes one per call.
     #[doc(hidden)]
     pub fn __player<O: Model, Players, P: ThingModel, PC>(
         mut self,
@@ -1060,19 +1109,21 @@ impl<M: ThingModel, C, V: Verb> Insert<M, C, V> {
     where
         Players: RolePlayerBinding<P, Exact>,
     {
+        let identity = role.role_json();
         let (role, role_fault) = role_of(role);
         let fault = self.fault.and(&role_fault).and(&player.fault);
         if let Some(role) = role {
             self.players.push((role, player.thing.clone()));
         }
-        Insert::build(self.fields, self.players, fault)
+        self.missing.retain(|(member, _)| *member != identity);
+        Insert::build(self.fields, self.players, fault, self.missing)
     }
 }
 
 impl<M: ThingModel, C, V> Stage for Insert<M, C, V> {
     type Schema = M::Schema;
     fn __step(&self) -> (Step, Fault) {
-        (self.created.0.clone(), self.fault.clone())
+        (self.created.0.clone(), self.fault())
     }
 }
 impl<M: ThingModel, C, V> RowStage for Insert<M, C, V> {
@@ -1162,7 +1213,7 @@ pub trait Col {
     fn __column(&self) -> (Column, Fault);
 }
 
-impl<M: ThingModel, C> Col for &Binding<M, C> {
+impl<M: Model, C> Col for &Binding<M, C> {
     type Out = M;
     type Kind = Read;
     type Schema = M::Schema;
@@ -1176,7 +1227,7 @@ impl<M: ThingModel, C, V> Col for &Insert<M, C, V> {
     type Kind = Write;
     type Schema = M::Schema;
     fn __column(&self) -> (Column, Fault) {
-        (Column::Model(self.created.1.clone()), self.fault.clone())
+        (Column::Model(self.created.1.clone()), self.fault())
     }
 }
 
@@ -1190,7 +1241,7 @@ pub struct OptionalColumn<M> {
 /// Select `binding` where it matches, or nothing in rows where it does
 /// not: the column is `Option<M>`.
 #[must_use]
-pub fn optional<M: ThingModel, C>(binding: &Binding<M, C>) -> OptionalColumn<M> {
+pub fn optional<M: Model, C>(binding: &Binding<M, C>) -> OptionalColumn<M> {
     OptionalColumn {
         thing: binding.thing.clone(),
         fault: binding.fault.clone(),
@@ -1198,7 +1249,7 @@ pub fn optional<M: ThingModel, C>(binding: &Binding<M, C>) -> OptionalColumn<M> 
     }
 }
 
-impl<M: ThingModel> Col for OptionalColumn<M> {
+impl<M: Model> Col for OptionalColumn<M> {
     type Out = Option<M>;
     type Kind = Read;
     type Schema = M::Schema;
@@ -1277,7 +1328,7 @@ pub fn select<S: Selection>(columns: S) -> Rows<S::Row, S::Kind, S::Schema> {
 /// As [`select`], for two bindings nothing connects: every pair of their
 /// matches is a row.
 #[must_use]
-pub fn cross<A: ThingModel, CA, B: ThingModel, CB>(
+pub fn cross<A: Model, CA, B: Model, CB>(
     pair: (&Binding<A, CA>, &Binding<B, CB>),
 ) -> Rows<(A, B), Read, A::Schema>
 where
@@ -1318,6 +1369,10 @@ pub fn count<M>() -> Reduction<M, u64> {
 }
 
 /// A numeric domain's sum: the domain's own type, `0` over no rows.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` values cannot be summed",
+    label = "`sum` takes an integer, double or decimal field"
+)]
 pub trait Summed: Numeric {
     /// The sum's Rust type.
     type Out;
@@ -1485,7 +1540,7 @@ where
 }
 
 impl<M, C> sealed::Sealed for Binding<M, C> {}
-impl<M: ThingModel, C: Card> IntoPlan for Binding<M, C>
+impl<M: Model, C: Card> IntoPlan for Binding<M, C>
 where
     M::Schema: PlanSchema,
     C::Of<M>: Decode,
@@ -1499,7 +1554,7 @@ where
 }
 
 impl<M> sealed::Sealed for Set<M> {}
-impl<M: ThingModel> IntoPlan for Set<M>
+impl<M: Model> IntoPlan for Set<M>
 where
     M::Schema: PlanSchema,
     Vec<M>: Decode,
