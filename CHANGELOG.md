@@ -1601,6 +1601,21 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Added
 
+- A statement can be written as a list of immutable steps (`query_steps`
+  in the core): things, values, conditions and steps joined by `plan`,
+  recorded through the one plan builder. The last step decides the
+  result (rows, at most one, exactly one, count, exists, reduced values,
+  or the models a write wrote); a step that decides a result anywhere
+  else is refused. A write stage runs once per distinct combination of
+  the things and values it reads, and the rest of the match only
+  filters; an insert that reads no matched thing runs at most once. The
+  ORM builds a step list into a program that explains without a
+  connection, traces the same program when staged, and runs alike
+  directly and over a proxy. SDK surfaces follow.
+- Plan builders accept read stages (`select`, `require`, `distinct`,
+  `sort`, `offset`, `limit`) before a write, with the
+  `query.pipeline.write-projection` capability, and `count()` on a write
+  plan, which answers the rows it wrote.
 - `bindings.c.prefix` in the workspace config overrides the generated C
   package prefix. It must be a valid C symbol prefix of at most 63 bytes,
   and the bundle check honours it.
@@ -1870,6 +1885,16 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Changed
 
+- Write plans take the canonical form reads take: their leading match is
+  sorted and renamed from labels, every literal becomes a parameter
+  named after the attribute it compares or writes, a window gets the IID
+  tie-break, and things the match does not connect are refused unless a
+  cross join or a key lookup allows them (a write's players and link
+  endpoints connect what they join). Write plan bytes and fingerprints
+  change once; answers do not. Implicit values and explicit input
+  columns are separate forms and no longer give the same bytes.
+- A matched write counts its rows on the server
+  (`reduce $PlanCount = count;`) instead of streaming them back.
 - Typed reads over 100k rows run faster than 2.3.3 at every join width on
   TypeDB 3.14.0: 0.78x to 0.94x in Python and Node (width 10: 2.2 s vs
   2.9 s, was 5.9 s). Small-data typed reads are within 0.76x to 1.12x of
