@@ -662,10 +662,19 @@ reduces and writes, with the matched things those values read (`select
 ...; distinct` before its own stages), as typed reads do. A reduce counts
 the rows of the step it reduces: that step's things stay distinct, so
 purchases per account count purchases, and a count and a count reduce of
-one step agree. A write therefore runs once per distinct match of what
-its stages and result read, not once per combination of other values a
-condition read; the literal values it writes are kept by a `let` in the
-match, since the `select` drops the plan's parameters.
+one step agree.
+
+A write stage runs once per distinct combination of the things and values
+it reads; everything else in the match only filters. A step write plan
+selects those things and values, distinct, before its first stage (the
+literal values it writes are kept by a `let` in the match, since the
+`select` drops the plan's parameters), and a window after the write orders
+only those rows. `cross(a, b)` allows two things nothing connects; a write
+multiplies over their pairs only when it reads both. An insert that reads
+no matched thing runs at most once, when the match is non-empty: a
+`limit 1` comes before it, and it answers at most one model (`One` when
+the plan matches nothing). No later step may read the match then
+(`query_plan_stage_order`).
 
 Only the last step decides the result: a count, exists, reduce or select
 before another step is refused (`query_plan_step_result_early`). A
@@ -689,7 +698,8 @@ The last step decides what the statement answers (`StepResult`):
 | `.reduce(groups, reducers)` | `reduce`, returning groups then reducers | `Values` |
 | `set`, `delete`, `link` | the write, then a fetch of the written thing (a snapshot before a delete) | `Rows` of its model |
 | `insert`/`put` in a plan that matches nothing | the write and its fetch | `One` model |
-| `insert`/`put` in a plan that matches things | the write and its fetch, once per distinct match | `Rows` of its model |
+| `insert`/`put` reading no matched thing, in a plan that matches things | `limit 1`, the write and its fetch | `Optional` model |
+| `insert`/`put` reading matched things | the write and its fetch, once per distinct match of what it reads | `Rows` of its model |
 
 `first` and `one` narrow only the last step of a plan; before another
 step they are refused (`query_plan_step_narrowed_early`), and `limit`

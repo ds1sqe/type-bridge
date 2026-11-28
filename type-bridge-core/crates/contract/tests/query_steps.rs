@@ -644,7 +644,7 @@ fn each_comparison_reads_its_own_value() {
 }
 
 #[test]
-fn a_literal_insert_after_matched_steps_answers_a_row_per_match() {
+fn an_insert_that_reads_no_matched_thing_runs_at_most_once() {
     let item = Thing::exact(entity("item"));
     let (record, _) = insert(
         entity("item"),
@@ -654,14 +654,50 @@ fn a_literal_insert_after_matched_steps_answers_a_row_per_match() {
         )],
         vec![],
     );
-    let shape = plan(&[
+    let recorded = plan(&[
         item.set(vec![(owns(entity("item"), "stock"), long(0))]),
         record,
     ])
     .record()
-    .unwrap()
-    .result;
-    assert!(matches!(shape, StepResult::Rows(_)), "{shape:?}");
+    .unwrap();
+    // It reads no matched thing, so it runs at most once: `limit 1` first.
+    assert!(
+        matches!(recorded.result, StepResult::Optional(_)),
+        "{:?}",
+        recorded.result
+    );
+    let built = recorded.builder.build(&schema(), semantics()).unwrap();
+    let kinds: Vec<_> = built
+        .pipeline()
+        .iter()
+        .map(|stage| match stage {
+            Stage::Limit { rows } => format!("limit {rows}"),
+            Stage::Insert { .. } => "insert".to_owned(),
+            _ => "other".to_owned(),
+        })
+        .collect();
+    let insert = kinds.iter().position(|kind| kind == "insert").unwrap();
+    assert_eq!(kinds[insert - 1], "limit 1", "{kinds:?}");
+}
+
+#[test]
+fn an_insert_that_reads_no_matched_thing_comes_after_what_reads_them() {
+    let item = Thing::exact(entity("item"));
+    let (record, _) = insert(
+        entity("item"),
+        vec![(
+            owns(entity("item"), "item-id"),
+            Value::literal(text("item-9")),
+        )],
+        vec![],
+    );
+    // A later step that reads the matched item would see only one row.
+    let later = plan(&[
+        item.step(),
+        record,
+        item.set(vec![(owns(entity("item"), "stock"), long(0))]),
+    ]);
+    assert_eq!(refusal(&later), "query_plan_stage_order");
 }
 
 #[test]

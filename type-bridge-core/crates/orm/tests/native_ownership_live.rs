@@ -504,3 +504,110 @@ async fn step_reduces_count_rows_and_writes_run_once_per_match() {
     db.delete_database().await.unwrap();
     result.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires TYPE_BRIDGE_OWNERSHIP_LIVE_DATABASE and TYPEDB_ADDRESS"]
+async fn step_writes_run_once_per_match_of_what_they_read_through_windows() {
+    use type_bridge_contract::id::RoleId;
+    use type_bridge_contract::query_steps::{Step, Thing, Value, insert, plan};
+    use type_bridge_contract::value::CanonicalString;
+    use type_bridge_orm::step_program::StepProgram;
+    let db = database("_steps_windows").await;
+    let result = tokio::spawn({
+        let db = Arc::clone(&db);
+        async move {
+            let schema_text = "define attribute id, value string; attribute tag, value string; attribute hits, value integer; attribute note-id, value string; \
+                entity account, owns id @key, owns tag @card(0..), owns hits, plays membership:member, plays note:owner; \
+                relation membership, relates member; relation note, relates owner, owns note-id; entity log, owns note-id;";
+            db.execute_raw(schema_text, TxType::Schema).await.unwrap();
+            db.execute_raw(
+                "insert $a isa account, has id \"a1\", has tag \"r\", has tag \"s\", has tag \"t\"; $b isa account, has id \"a2\"; \
+                 (member: $a) isa membership; (member: $a) isa membership; (member: $a) isa membership; (member: $b) isa membership;",
+                TxType::Write,
+            )
+            .await
+            .unwrap();
+            let declared =
+                typeql_to_declared(DocumentId::new("steps-windows.typeql").unwrap(), schema_text)
+                    .unwrap();
+            let authority = type_bridge_orm::plan_authority::QueryAuthority::from_declared_bytes(
+                &type_bridge_contract::schema::encode_declared_schema(&declared).unwrap(),
+                "steps-windows",
+                "typedb-3.13.6/v1",
+            )
+            .unwrap();
+            let text = |value: &str| {
+                Value::literal(CanonicalValue::String(CanonicalString::new(value).unwrap()))
+            };
+            let account_t = TypeId::new(TypeKind::Entity, "account").unwrap();
+            let membership = Thing::exact(TypeId::new(TypeKind::Relation, "membership").unwrap());
+            let member = RoleId::new("membership", "member").unwrap();
+            let write = |step: Step| {
+                let db = Arc::clone(&db);
+                let program =
+                    StepProgram::without_models(&authority, step.record().unwrap()).unwrap();
+                async move {
+                    db.write_step(&program, Default::default())
+                        .await
+                        .unwrap()
+                        .to_json()
+                }
+            };
+            let count = |query: &'static str| {
+                let db = Arc::clone(&db);
+                async move {
+                    match db.execute_raw(query, TxType::Read).await.unwrap() {
+                        QueryResult::Rows(rows) => rows.len(),
+                        other => panic!("rows: {other:?}"),
+                    }
+                }
+            };
+            // a1's three memberships only filter: a window after the write
+            // still sees one account.
+            let a1 = Thing::get(account_t.clone(), AttributeId::new("id").unwrap(), text("a1"));
+            let a1 = a1.and(membership.links(member.clone(), &a1));
+            let hits = vec![(
+                OwnsFactId::new(account_t.clone(), AttributeId::new("hits").unwrap()).unwrap(),
+                Value::literal(CanonicalValue::Long(7)),
+            )];
+            assert_eq!(write(a1.set(hits).limit(5).count()).await["value"], 1);
+            // One note per member account, window or not: two.
+            let account = Thing::exact(account_t.clone());
+            let member_account = account.and(membership.links(member, &account));
+            let (noted, _) = insert(
+                TypeId::new(TypeKind::Relation, "note").unwrap(),
+                vec![],
+                vec![(RoleId::new("note", "owner").unwrap(), account.clone())],
+            );
+            assert_eq!(
+                write(plan(&[member_account.step(), noted]).limit(5).count()).await["value"],
+                2
+            );
+            assert_eq!(count("match $n isa note; select $n;").await, 2);
+            // An insert that reads no matched thing runs once.
+            let tagged = Thing::get(account_t, AttributeId::new("id").unwrap(), text("a1"));
+            let tagged = tagged.and(
+                tagged
+                    .field(AttributeId::new("tag").unwrap())
+                    .compare(ValueComparator::NotEqual, &text("x")),
+            );
+            let (logged, _) = insert(
+                TypeId::new(TypeKind::Entity, "log").unwrap(),
+                vec![(
+                    OwnsFactId::new(
+                        TypeId::new(TypeKind::Entity, "log").unwrap(),
+                        AttributeId::new("note-id").unwrap(),
+                    )
+                    .unwrap(),
+                    text("b"),
+                )],
+                vec![],
+            );
+            assert_eq!(write(plan(&[tagged.step(), logged]).count()).await["value"], 1);
+            assert_eq!(count("match $l isa log; select $l;").await, 1);
+        }
+    })
+    .await;
+    db.delete_database().await.unwrap();
+    result.unwrap();
+}

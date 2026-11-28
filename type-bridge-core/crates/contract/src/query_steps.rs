@@ -590,9 +590,11 @@ impl Step {
     }
 }
 
-/// Insert a thing of `type_id` once per row; returns the step and the thing
-/// it creates. A plan ending here answers one model when it matches
-/// nothing, else a row per match.
+/// Insert a thing of `type_id` once per distinct match of what it reads;
+/// returns the step and the thing it creates. An insert that reads no
+/// matched thing runs at most once. A plan ending here answers one model
+/// when it matches nothing, at most one when the insert reads no matched
+/// thing, else a row per match.
 #[must_use]
 pub fn insert(
     type_id: TypeId,
@@ -1632,7 +1634,53 @@ impl Step {
         // Stages, in plan order. Only a limit bounds the rows a read
         // answers; an offset alone leaves the default window.
         let mut windowed = false;
-        for stage in &node.stages {
+        // Whether a stage reads a matched thing: a stage that reads none
+        // runs at most once.
+        let matched = |thing: &Thing| matches!(thing.root.as_ref(), Root::Matched { .. });
+        let value_matched = |value: &Value| {
+            let mut read = Vec::new();
+            owners(value, &mut read);
+            read.iter().any(matched)
+        };
+        let reads_matched = |stage: &Stage| match stage {
+            Stage::Sort(terms) => terms.iter().any(|(value, _)| value_matched(value)),
+            Stage::Offset(_) | Stage::Limit(_) => false,
+            Stage::Set(thing, _) | Stage::Delete(thing) => matched(thing),
+            Stage::Create {
+                fields, players, ..
+            } => {
+                fields.iter().any(|(_, value)| value_matched(value))
+                    || players.iter().any(|(_, player)| matched(player))
+            }
+            Stage::Link {
+                relation, player, ..
+            } => matched(relation) || matched(player),
+        };
+        let result_reads_matched = match &node.shape {
+            Shape::Written(thing) => matched(thing),
+            Shape::Created(_) => false,
+            Shape::Rows(columns) | Shape::Count(columns) | Shape::Exists(columns) => {
+                columns.iter().any(|column| match column {
+                    Column::Model(thing) | Column::Optional(thing) => matched(thing),
+                    Column::Value(value) => value_matched(value),
+                })
+            }
+            Shape::Reduce { .. } => true,
+        };
+        let mut lone_insert = false;
+        for (index, stage) in node.stages.iter().enumerate() {
+            // An insert that reads no matched thing runs at most once, when
+            // the match is non-empty; nothing after it may read the match.
+            if matches!(stage, Stage::Create { .. }) && !reads_matched(stage) && flatten.matched {
+                if node.stages[index + 1..].iter().any(reads_matched) || result_reads_matched {
+                    return Err(Diagnostic::new(
+                        ErrorCode::QUERY_PLAN_STAGE_ORDER,
+                        "an insert that reads no matched thing must follow every step that reads the match",
+                    ));
+                }
+                flatten.builder.limit(1);
+                lone_insert = true;
+            }
             match stage {
                 Stage::Sort(terms) => {
                     let terms = terms
@@ -1710,7 +1758,7 @@ impl Step {
                 }
             }
         }
-        flatten.finish(node, writes, windowed)
+        flatten.finish(node, writes, windowed, lone_insert)
     }
 }
 
@@ -1720,6 +1768,7 @@ impl Flatten {
         node: &StepNode,
         writes: bool,
         windowed: bool,
+        lone_insert: bool,
     ) -> Result<Recorded, Diagnostic> {
         let narrow_rows = |narrow: Narrow| match narrow {
             Narrow::All => None,
@@ -1773,11 +1822,13 @@ impl Flatten {
                     type_id: thing.type_id().clone(),
                     optional: false,
                 }];
-                // An insert answers one model when nothing is matched:
-                // otherwise it runs once per matched row.
+                // An insert answers one model when nothing is matched, at
+                // most one when it reads no matched thing (it runs once),
+                // and otherwise one per distinct match.
                 let one = matches!(node.shape, Shape::Created(_)) && !self.matched;
                 let result = match node.narrow {
                     Narrow::All if one => StepResult::One(column),
+                    Narrow::All if lone_insert => StepResult::Optional(column),
                     Narrow::All => StepResult::Rows(column),
                     Narrow::First => StepResult::Optional(column),
                     Narrow::One => StepResult::One(column),
