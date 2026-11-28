@@ -1,7 +1,7 @@
 # Immutable generated queries
 
 Python applications compose model steps and fire them with `db.read` or `db.write`.
-The examples below also show the TypeScript and Rust session APIs.
+The examples below also show how to build and execute TypeScript and Rust step plans.
 
 See [Debugging plans](debugging.md) to inspect built plans and follow native
 execution and hydration through the host logger.
@@ -19,8 +19,9 @@ rows = db.read(select(people, jobs))
 ```
 
 Use `await db.read(...)` on the generated asynchronous handle.
-In TypeScript, `query(connection)` takes a `Database`,
-a transaction, or a proxy connection, and every terminal returns a `Promise`.
+In TypeScript, generated models are step values. A connection's `read`
+and `write` fire the plans built from them (see the
+[TypeScript guide](typescript.md#read)).
 
 Abstract models have no direct instances. Use the SDK read form below to read
 concrete descendants. Concrete model managers and `exact(ConcreteModel)` retain
@@ -29,7 +30,7 @@ exact matching.
 | SDK | Reading an abstract type |
 | --- | --- |
 | Python | `db.read(Party.all())` returns concrete descendants. |
-| Node | `Party.manager(db)` or `session.subtypes(Party)` returns concrete descendants. |
+| Node | `Party.all()` and `Party.where(...)` read concrete descendants. |
 | C | `<pkg>_party_all` selects concrete descendants. Read the variant through `<pkg>_party_at`. |
 | Rust | `Party::all()` reads the closed `PartyFamily`. Use `exact()` on a concrete parent to read its own model. |
 
@@ -49,12 +50,9 @@ accepted.
 
 
 ```ts
-const q = query(db);
-const person = q.exact(Person), employment = q.exact(Employment);
-const rows = await q.select(person, employment)
-  .where(person.age.ge(18n), employment.employee.links(person))
-  .sort(person.name.asc())
-  .rows({ limit: 100 });
+const person = Person.where(Person.age.ge(18n));
+const employment = Employment.where(Employment.employee.eq(person));
+const rows = await db.read(select(person, employment).sort(person.name_).limit(100)); // [Person, Employment][]
 ```
 
 ```rust
@@ -74,6 +72,7 @@ plan is infallible; an invalid literal is reported by `explain` or when the
 plan is fired, before any provider call.
 
 In Python use `absent()` to test for a missing field. See [queries and predicates](queries.md).
+TypeScript fields expose `eq`, `ne`, `lt`, `le`, `gt` and `ge`.
 
 A field or role whose name collides with a binding method (`select`, `where`,
 `links`, `eq`, ...) is escaped, and generation reports the escaped name. A
@@ -100,11 +99,7 @@ declared scalar domain.
 
 === "TypeScript"
 
-    ```ts
-    const person = Person.all();
-    const score = qualifyingScore(person, 1n);
-    const rows = await db.read(select(qualifyingScore(person, score)));
-    ```
+    Call schema functions in raw TypeQL.
 
 === "Rust"
 
@@ -117,8 +112,9 @@ declared scalar domain.
 
 ### Comparison domains
 
-The TypeScript and Rust query sessions and canonical manager filters require the
-same scalar domain on both sides of a comparison. Integer, double and decimal
+TypeScript field comparisons require the same scalar domain on both sides.
+The same rule applies to Rust query sessions and canonical manager filters.
+Integer, double and decimal
 are distinct domains there, as are date, naive datetime and zoned datetime.
 Use the generic Plan builder or raw TypeQL for cross-numeric-type comparisons;
 these pass the comparison to TypeDB unchanged and use TypeDB semantics, without
@@ -144,6 +140,11 @@ pages a root binding before collecting its children.
 
 Generated Rust step plans use the same core validation and execution.
 
+TypeScript joins step values into one statement with `plan(...)`. Use
+`cross(left, right)` for an intentional Cartesian product. See
+[TypeScript plans](typescript.md#one-statement-plan) and the
+[3.0 upgrade guide](upgrade-3.0.md#native-plan-execution-replaces-v1v2).
+
 ## Bounded reachability
 
 Python's `reachable(left, right, Relation, Relation.from_role, Relation.to_role,
@@ -159,15 +160,21 @@ their individual types. Use `collect(children)` for a list per parent or
 `optional(child)` for a child that may be absent. Page the parent binding
 before selecting its children.
 
+TypeScript `select(a, b, ...)` answers one tuple per row.
+
 ## Terminals
 
-In TypeScript and Rust, sort the selection before applying a bounded terminal:
+TypeScript windows a binding or a selection. To read a page and its total
+from the same transaction, stage both reads in the block below.
+
 ```ts
-const byId = person.personId.asc();
-await query.sort(byId).rows({ limit: 100, offset: 0 }); // number or bigint
-await query.sort(byId).pageBy(person, { limit: 25, includeTotal: true });
-await query.count();
+const people = Person.all().sort(Person.personId);
+await db.read(people.offset(0).limit(100)); // Person[]
+const [page, total] = await db.read((tx) => [tx.stage(people.limit(25)), tx.stage(people.count())]);
+await db.read(people.first()); // Person | null
 ```
+
+In Rust, sort the selection before applying a bounded terminal:
 
 ```rust
 let people = Person::all().sort(Person::PERSON_ID);
@@ -182,10 +189,12 @@ read.commit().await?;
 
 ### Explain a terminal
 
-The TypeScript and Rust session terminals expose an `explain` view:
+Rust session terminals expose an `explain` view. For TypeScript, call
+`explain()` on the plan you would pass to `read` or `write`. The Rust
+step example below explains a sorted, bounded plan.
 
 ```ts
-query.sort(byId).explain.rows({ limit: 100 }); // TypeScript
+people.limit(100).explain(); // TypeScript: every plan explains itself
 ```
 
 ```rust
@@ -200,12 +209,13 @@ Grouped queries, managers and filters have the same view. See
 In Python, group or reduce a binding directly, as in `db.read(people.reduce(count()))`.
 Rust plans take `count()`, `sum(Person::SCORE)`, `min`, `max`, `mean`, `median`
 and `std` from `type_bridge::step` and group by one field.
-The TypeScript session form takes its root from the selection:
+TypeScript exports `count`, `sum`, `min`, `max`, `mean`, `median` and `std`.
+Reduce a binding or a selection. Its `count()` takes no binding and
+`groupBy` takes one field.
 
 ```ts
-const [people, total] = await q.select(person).reduce(count(person), sum(person.score));
-const byTeam = await q.select(person).match(employment).where(employee)
-  .groupBy(employment).reduce(count(person));
+const [people, total] = await db.read(Person.all().reduce(count(), sum(Person.score))); // [bigint, bigint]
+const byScore = await db.read(Person.all().groupBy(Person.score).reduce(count())); // [Score, [bigint]][]
 ```
 
 ```rust
@@ -220,32 +230,23 @@ let by_score: Vec<(i64, (u64,))> = db
 ## Proxy connections
 
 Use the generated `connect_proxy(endpoint, headers=...)` in Python. The
-handle accepts the same read and write steps as a direct connection. For the
-TypeScript connection and exchange forms:
+handle accepts the same read and write steps as a direct connection.
+TypeScript fires the same plans on a proxy connection's `read` and `write`.
 
 ```ts
-import {
-  ExchangeConnection,
-  Person,
-  QueryExecutionResourceLimits,
-  QuerySession,
-  connectProxy,
-} from "app-models";
+import { Person, QueryExecutionResourceLimits, connectProxy } from "app-models";
 
-const session = new QuerySession(await connectProxy("https://typebridge.example"));
-
-const hosted = new QuerySession(new ExchangeConnection(advertisementBytes, exchange), {
-  resources: new QueryExecutionResourceLimits({ items: 100n, timeoutMilliseconds: 30_000n }),
+const proxy = await connectProxy("https://typebridge.example", {
+  headers: [["Authorization", `Bearer ${token}`]],
 });
-const person = hosted.exact(Person);
-const rows = await hosted.select(person).rows({ limit: 50n });
+const bounded = proxy.withLimits(new QueryExecutionResourceLimits({ items: 100n, timeoutMilliseconds: 30_000n }));
+const rows = await bounded.read(Person.all().limit(50)); // Person[]
 ```
 
 `connectProxy` takes `advertisement`, `headers`, `tls`, and `answerLimits`
-options; `ExchangeConnection(advertisement, exchange, { answerLimits })` takes
-a function that sends one request and resolves to its reply. Composition
-remains local; one terminal performs one exchange and materializes through
-the same package projection as direct execution.
+options. Building a plan stays local; one `read` or `write` performs one
+exchange and materializes through the same package projection as direct
+execution.
 
 Rust opens either connection from one policy with `SCHEMA.connect(policy)`
 ([Direct or proxy](rust.md#direct-or-proxy)); C fires each statement of
@@ -269,9 +270,7 @@ For Python use `db.write(Person.where(Person.iid == iid).delete())`. Each return
 snapshot carries the stored fields and IID.
 
 ```typescript
-const people = Person.manager(database);
-const deleted = people.deleteReturning(iid);         // WriteResult<Person>
-const snapshots = people.deleteManyReturning(iids); // BatchWriteResult<Person>
+const deleted = await db.write(Person.get("ada").delete()); // Person[], each marked deleted
 ```
 
 ```rust
@@ -284,8 +283,10 @@ Batch snapshots preserve input order and omit missing things; their parallel
 input indexes retain each snapshot's original row. A missing single target
 returns `count: 0`, empty `items`, and absent `item`. A returned deleted root
 cannot be submitted for another mutation: it is refused with `thing_deleted`.
-A surviving relation player remains usable. Python exposes `deleted`; generated
-Rust models and their subtype-family enums expose `deleted()`.
+A surviving relation player remains usable. Python and TypeScript expose
+`deleted`; generated Rust models and their subtype-family enums expose
+`deleted()`. A TypeScript `delete()` always answers the deleted models; its
+`count()` answers the number without reading them.
 
 A manager bound to an existing transaction returns its snapshot without
 committing that transaction. The caller must still commit; receiving the
@@ -375,8 +376,9 @@ Snapshot overhead is measured and documented; it is not subject to a +10% gate.
 
 ### Generated plan authoring
 
-TypeScript uses `Plan.build` to author plans. C uses a plan opened by
-the generated package. Handles belong to their plan. Rust composes generated
+TypeScript joins generated model steps with `plan(...)` and reads the result
+when the plan fires. C uses a plan opened by the generated package. C handles
+belong to their plan. Rust composes generated
 steps with `plan((..))`. Comparisons and assignments forward to the shared
 Rust builder. Caller literals become
 typed `given` columns; see the
@@ -395,16 +397,14 @@ For the equivalent Python steps see [an atomic purchase](models.md#an-atomic-pur
 === "TypeScript"
 
     ```typescript
-    const order = Plan.build(() => { // Plan<Purchase[]>
-      const item = Item.match({ itemId: "I1" }).where(Item.stock.gt(0n)); // ItemHandle
-      const buyer = Account.match({ accountId: "A1" }).where(item.price.le(Account.balance)); // AccountHandle
-      item.set({ stock: item.stock.sub(1n) });
-      buyer.set({ balance: buyer.balance.sub(item.price) });
-      return Purchase.insert({ orderId: "O1", buyer, item });
-    });
-    const pending = tx.stage(order); // Pending<Purchase[]>
-    await tx.commit();
-    const orders = pending.result(); // Purchase[]; orders[0].orderId.value === "O1"
+    const item = Item.get("I1").where(Item.stock.gt(0n)); // Binding of Item
+    const buyer = Account.get("A1").where(Account.balance.ge(item.price)); // Binding of Account
+    const order = plan( // Rows<Purchase, "write">
+      item.set({ stock: item.stock.sub(1n) }),
+      buyer.set({ balance: buyer.balance.sub(item.price) }),
+      Purchase.insert({ orderId: "O1", buyer, item }),
+    );
+    const orders = await db.write(order); // Purchase[]; orders[0].orderId.value === "O1"
     ```
 
 === "Rust"
@@ -497,10 +497,8 @@ not perform a second query while it is read.
 === "TypeScript"
 
     ```typescript
-    const removed = Plan.build(() => Item.match({ itemId: "I1" }).deleteReturning()); // Plan<Item[]>
-    const pending = tx.stage(removed); // Pending<Item[]>
-    await tx.commit();
-    const snapshots = pending.result(); // Item[], marked deleted
+    const removed = Item.get("I1").delete(); // Rows<Item, "write">
+    const snapshots = await db.write(removed); // Item[], marked deleted
     ```
 
 === "Rust"
@@ -565,10 +563,9 @@ arguments; optional fields may be omitted.
 === "TypeScript"
 
     ```typescript
-    const inserted = Plan.build(() => Item.insertMany([{ itemId: "I2", price: 3n }])); // Plan<Item[]>
-    const pending = tx.stage(inserted); // Pending<Item[]>
-    await tx.commit();
-    const items = pending.result(); // Item[]
+    // A list insert is not available yet: stage one insert per row in one transaction.
+    const rows = [{ itemId: "I2", price: 3n }, { itemId: "I3", price: 5n }];
+    const items = await db.write((tx) => rows.map((row) => tx.stage(Item.insert(row)))); // Item[]
     ```
 
 === "Rust"
@@ -619,6 +616,8 @@ views. An empty input is an empty model result and performs no provider I/O.
 A Rust plan takes values directly. A function that builds it from its
 arguments is the template (`fn purchase(order: &str) -> Rows<..>`).
 
+In TypeScript, use a function that returns a plan as the template.
+
 C can fire the same steps again or add steps to the plan after firing.
 Returned rows outlive the plan. See [C plan lifetimes](c.md#read-rows).
 
@@ -626,10 +625,10 @@ Returned rows outlive the plan. See [C plan lifetimes](c.md#read-rows).
 
 The conformance builders use `fetch(thing, roles)` to return documents with
 the thing's IID, exact type, all stored attributes and the players of its listed
-roles. Bare TypeScript roles are required; `[role, false]` permits an absent
-player. Reads with a fetch return `Documents`. A write with a fetch returns
+roles. Reads with a fetch return `Documents`. A write with a fetch returns
 the documents after its writes, and a write without a terminal returns
-`Matched`. Rust steps hydrate the generated models.
+`Matched`. Rust steps hydrate the generated models. TypeScript model reads
+and writes return generated models with their role players.
 
 #### 1. Code
 
@@ -640,10 +639,6 @@ The in-tree C conformance program uses the legacy header. For the public C
 API, see [Read rows](c.md#read-rows).
 
 For Python, read the bound model with `db.read(Item.get(sku))`.
-
-```typescript
---8<-- "examples/purchase/ts/program.ts:read_back"
-```
 
 ```rust
 let buyer = Account::all();
@@ -659,9 +654,8 @@ let rows: Vec<(Purchase, Account, Item)> =
 --8<-- "examples/purchase/c/program.c:read_back"
 ```
 
-The conformance programs stage the read and commit it. TypeScript's `result()`
-returns `{ kind: "documents", documents }`. The Rust conformance producer checks
-the core document answer. C reads a statement's models through its
+The conformance programs stage the read and commit it. The Rust conformance
+producer checks the core document answer. C reads a statement's models through its
 [rows](c.md#read-rows). In the Rust step example, `db.read` returns the typed
 rows directly.
 
@@ -722,7 +716,8 @@ documents; generated model hydration belongs to the typed facade.
 ### Staged transactions over the proxy
 
 In Python stage writes inside `with db.write() as tx`; exiting the block
-commits them together. TypeScript uses `ProxyConnection.transaction(kind)`.
+commits them together. TypeScript `proxy.read` and `proxy.write` each run one
+transaction, taking either a plan or a block.
 Rust opens a proxy transaction with `read_transaction().await?` or `write_transaction().await?`, stages plans with
 `stage`, then commits. The commit sends the whole stack as one
 `typebridge.query-remote-request/v3` envelope to `POST /v3/staged`; the server
@@ -760,9 +755,11 @@ defaults refuse, such as a predicate with a literal over 16 MiB:
 
 In Python derive a connection with `db.with_limits(QueryExecutionResourceLimits(items=100))`.
 ```ts
-import { QueryLimits, QuerySession } from "app-models";
+import { Database } from "@type-bridge/node";
+import { QueryLimits } from "app-models";
 
-const session = new QuerySession(database, {
+// TypeScript sets query limits on the connection.
+const db = Database.connect("localhost:1729", "app", {
   queryLimits: new QueryLimits({ canonical_bytes: 64n * 1024n * 1024n }),
 });
 ```
@@ -776,7 +773,8 @@ let policy = DirectConnectionPolicy::new("localhost:1729", "app", "admin", "pass
 ```
 
 Proxy sessions take the same option, since a proxy connection is passed to
-the same session. C callers pass named query-limit overrides when opening
+the same session. In TypeScript, pass `queryLimits` to `connectProxy` or the
+generated `DirectConnectionPolicy`. C callers pass named query-limit overrides when opening
 a database or proxy connection. See
 [Connections and limits](c.md#connections-and-limits).
 
@@ -873,9 +871,9 @@ authenticated TLS.
 | Rust | `proxy.authority_fingerprint().await?` | `proxy.schema_authority().await?` | `SchemaAuthority::from_bytes(&bytes, &fingerprint)?` | `package.authority_fingerprint()?` |
 | C | `type_bridge_proxy_connection_authority_fingerprint` | `type_bridge_proxy_connection_schema_authority` | `type_bridge_schema_authority_open` (C decodes no plan bytes) | `type_bridge_schema_package_authority_fingerprint` |
 
-TypeScript stages plans built under such an authority on a
-staged transaction. Rust step plans use the authority of their generated
-package. Fingerprint checks are opt-in for clients. The proxy does not
+TypeScript uses the downloaded authority to compare fingerprints. Rust step
+plans use the authority of their generated package. Fingerprint checks are
+opt-in for clients. The proxy does not
 compare fingerprints.
 
 A plan built under the downloaded authority has the same canonical bytes,
@@ -907,18 +905,13 @@ a successful commit, directly and over the proxy. See
 For Python use `with db.read() as tx` and `tx.stage(binding.count())`; read
 the pending result after exit.
 
-TypeScript's `new QuerySession(tx)` infers `Promise<Pending<T>>` terminal
-results for a staged transaction. Use `db.stagedTransaction()` directly or
-`await proxy.transaction()` over the proxy. The session may close before
-commit; committed answers retain their exact generated model and scalar types.
+TypeScript stages reads in a block: `db.read` (or `proxy.read`) runs every
+staged plan in one read transaction and resolves to their results, with
+their exact generated model and scalar types.
 
 ```typescript
-const tx = db.stagedTransaction();
-const session = new QuerySession(tx);
-const person = session.exact(Person);
-const pending = await session.select(person).count(); // Pending<bigint>
-session.close();
-await tx.commit();
-const count = pending.result();
-tx.close();
+const [people, count] = await db.read((tx) => [
+  tx.stage(Person.all().limit(10)),
+  tx.stage(Person.all().count()),
+]); // [Person[], bigint]
 ```

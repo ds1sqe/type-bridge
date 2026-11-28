@@ -64,11 +64,12 @@ schema engine.
 === "TypeScript"
 
     ```ts
-    import { Age, Balance, Email } from "./generated/models/index.js";
+    import { Person } from "./generated/models/index.js";
 
-    const age = Age.create(36n);
-    const email = Email.create("ada@example.com");
-    const balance = Balance.create("12.50");
+    // Writes take plain values typed by the field (a person owning these
+    // attributes); rows hold the attribute wrappers.
+    const ada = await db.write(Person.insert({ personId: "ada", age: 36n, email: "ada@example.com", balance: "12.50" }));
+    ada.age?.value; // 36n
     ```
 
 === "Rust"

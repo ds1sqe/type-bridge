@@ -569,16 +569,16 @@ migration must preserve unrelated pre-existing data. The callback handle expires
 on return. Use keyword writes in callbacks. List inserts and puts require a
 staged transaction.
 
-Node callbacks are async and migration execution is awaited:
+Node callbacks are async and migration execution is awaited. Plans do not run
+on the callback transaction yet; a Node callback uses raw TypeQL:
 
 ```typescript
 catalog.register("derive-gender", async tx => {
-  const people = Person.manager(tx);
-  for (const person of people.all()) {
-    people.update(person.iid, Person.create({
-      ssn: person.ssn,
-      gender: Gender.create(Number(person.ssn.value.slice(-1)) % 2 ? "male" : "female"),
-    }));
+  const answer = await tx.executeQuery("match $p isa person, has ssn $s; fetch { 'ssn': $s };");
+  for (const { ssn } of (answer as { answers: { ssn: string }[] }).answers) {
+    // Example legacy encoding: the final digit encodes this stored category.
+    const gender = Number(ssn.slice(-1)) % 2 ? "male" : "female";
+    await tx.executeQuery(`match $p isa person, has ssn "${ssn}"; insert $p has gender "${gender}";`);
   }
 }, async tx => {
   await tx.executeQuery("match $p isa person, has gender $g; delete has $g of $p;");

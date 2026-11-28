@@ -53,8 +53,9 @@ new migration to restore them rather than automatic rollback.
 Generated packages expose an exact `FunctionRef`/function token with the
 projected parameter and return types. For example, generated Python typing
 preserves `FunctionRef[[Event], Iterator[Event]]`. Application code imports the
-token from its generated package; it does not rebuild the signature in Python
-or Node.
+token from its generated package; it does not rebuild the signature in Python.
+Generated TypeScript packages do not export schema functions yet; call one in
+raw TypeQL through `db.executeQuery`.
 
 ## Execute a function
 

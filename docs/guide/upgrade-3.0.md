@@ -169,10 +169,12 @@ runtime, including a datetime in a date field and a boolean in a numeric
 field. A raw-value rejection identifies the model, field, received type
 and accepted types. For months, validate canonical duration text with `TypeAdapter(Span).validate_python("P1M")` and pass the resulting attribute.
 
-TypeScript callers can replace `Item.create({ sku: Sku.create("M1"), stock: Stock.create(5n) })`
-with `Item.create({ sku: "M1", stock: 5n })`. Reads expose the same generated
-attribute wrappers. The low-level Node interface also accepts tagged values;
-its `integer64(5n)` factory (formerly `long(5n)`; `longFromNumberUnsafe` is now `integer64FromNumberUnsafe`) constructs an integer `AttributeValue`. C recording
+TypeScript writes take plain values typed by the field: replace
+`Item.manager(db).insert(Item.create({ sku: Sku.create("M1"), stock: Stock.create(5n) }))`
+with `await db.write(Item.insert({ sku: "M1", stock: 5n }))` (see
+[TypeScript plans as step values](#typescript-plans-as-step-values)). Reads
+expose the same generated attribute wrappers. The tagged-value helpers
+(`integer64`, formerly `long`, and the others) are removed. C recording
 uses `tb_integer_64_t` and `tb_integer_64(5)` for integer operands (see [width-named integer and double helpers](#width-named-integer-and-double-helpers)). Typed-query predicates retain their existing operand types.
 
 | Schema type | TypeScript write input |
@@ -244,10 +246,11 @@ text as a view.
 
 ### Width-named integer and double helpers
 
-C and Node helpers for TypeDB `integer` and `double` values carry the type
+C helpers for TypeDB `integer` and `double` values carry the type
 and its 64-bit width. The integer helpers were spelled `long`; the double
-helpers gain `_64`. Schema value types and diagnostics keep TypeDB's names,
-`integer` and `double`.
+helpers gain `_64`. Node removes its helpers: a TypeScript write takes a
+`bigint` or a `number` typed by the field. Schema value types and
+diagnostics keep TypeDB's names, `integer` and `double`.
 
 | Previous name | 3.0 name |
 | --- | --- |
@@ -276,8 +279,7 @@ helpers gain `_64`. Schema value types and diagnostics keep TypeDB's names,
 | `type_bridge_query_result_reduction_value_double_bits` | `type_bridge_query_result_reduction_value_double_64_bits` |
 | Generated `<prefix>_query_reduced_double_{slot,slot_v1_t,metadata,bits}` | `<prefix>_query_reduced_double_64_{slot,slot_v1_t,metadata,bits}` |
 | Generated `<field>_reduce_{sum,min,max,mean,median,std}_double` | `<field>_reduce_{sum,min,max,mean,median,std}_double_64` |
-| Node `long()`, `longFromNumberUnsafe()` | Node `integer64()`, `integer64FromNumberUnsafe()` |
-| Node `double()` | Node `double64()` |
+| Node `long()`, `longFromNumberUnsafe()`, `double()` | A `bigint` or `number` field value |
 
 Of these, the `type_bridge_plan_builder_value_*`, `type_bridge_document_attribute_*`,
 `type_bridge_row_value_*` and `type_bridge_query_result_*` readers and the
@@ -288,11 +290,6 @@ Value-kind constants name the TypeDB value type, as
 `TYPE_BRIDGE_PROJECTED_VALUE_INTEGER` already does: they are
 `TYPE_BRIDGE_VALUE_INTEGER`, `TYPE_BRIDGE_QUERY_REDUCED_INTEGER` and the
 unchanged `*_DOUBLE` constants. Argument and result layouts are unchanged.
-
-The Node tagged-value wire tag is unchanged: `integer64(5n)` returns
-`{ value_type: "long", value: "5" }`, and the Node `ValueType` and
-`AttributeValue` types still spell the integer tag `"long"`. Narrow on
-`"long"`, not `"integer"`, when inspecting these values.
 
 ## Migrations in 3.0
 
@@ -351,7 +348,6 @@ const report = await plan.execute(database, "deployment");
 const controlled = await plan.executeControlled(database, "deployment", options);
 ```
 
-Ordinary manager and transaction methods retain their existing return types.
 Register callbacks before creating a preview. Regenerate Python packages so
 their manager and typed-query connection types accept `MigrationTransaction`.
 See [user data steps](migrations.md#registered-user-data-steps) for each SDK's
@@ -442,53 +438,20 @@ Use `str(iid)` for text. To delete one stored model, fire
 
 ## Node identifiers
 
-Import `Iid` from `@type-bridge/node` or the generated package. Model and
-reference `.iid` properties return a retained `Iid` object (or `null` when
-unattached). Repeated getters return the same object; use `iid.toString()` for
-text and `iid.equals(other)` for value equality.
-
-Pass `new Iid("0x1234")` to reference constructors, manager IID arguments,
-`filter({ iid })`, `filter({ iid__in: iids })`, query `iid`/`iidIn`, and generated
-or builder `byIid`. Plain strings are refused before execution.
-
-Declare staged identity columns with `builder.input("target", "iid")` or
-`optionalInput`, then bind `target.value(new Iid("0x1234"))`. `byIidInput` and
-staged result references require `PlanInput<Iid>`; ordinary string columns are
-refused. Query and staged plan bytes retain the existing string transport.
-
-Node filter `update(replacement)` replaces every match and returns `WriteResult`
-with all hydrated roots. Use `filter({ iid }).update(replacement)` or the
-canonical `where(...).update(replacement)` form. IID `update(iid, replacement)`
-permanently redirects to that filter terminal, preserving existing predicates.
-An unfiltered one-argument manager update refuses. `updateMany` keeps its
-heterogeneous ordinal batch inputs. Materialization stays inside the write lease;
-a failure after a possible mutation makes borrowed transactions rollback-only.
-
-Node filter `delete()` acts on every match. Use `filter({ iid }).delete()` or
-`where(field, comparison, value).delete()`; IID `delete(iid)` is a permanent
-redirect to that filter terminal and retains any existing predicates. A direct
-unfiltered `manager.delete()` refuses: select all explicitly with `filter({})`
-or `where()`. Wider keyword filters require an explicit read followed by instance
-or IID batch operations. Node has no public CRUD hook API.
-`deleteMany(iids)` redirects to `filter({ iid__in: iids }).delete()`. Pure IID-list
-deletes retain batch input limits and ordinal plans, including singleton lists;
-reads and updates keep the 256-term Boolean limit. Returning deletes retain their
-ordinal stored-snapshot batches.
-
-Node `getByIid(iid)` permanently redirects to `filter({ iid }).first()`,
-retaining existing canonical keyword selection.
-
-Node `filter(...).where(...)` preserves IID and closed scalar comparisons.
-Wider lookups remain available through keyword read terminals and refuse
-`.where()` with `unsupported_manager_filter`; read matching models first, then
-use their identifiers for explicit instance or batch operations. Empty IID lists
-match nothing, including when combined with wider keyword reads.
+Import `Iid` from the generated package or `@type-bridge/node`. A row's `.iid`
+property returns a retained `Iid` object; repeated getters return the same
+object. Use `iid.toString()` for text and `iid.equals(other)` for value
+equality. The manager, filter, query and builder IID arguments are removed
+with those surfaces (see
+[TypeScript plans as step values](#typescript-plans-as-step-values)); step
+plans do not match by IID yet, so match by key with `get` or by fields with
+`where`.
 
 ## Single-item manager write results
 
-In the manager APIs for Node and Rust, single-item `insert`, `put`, `update`, and `delete_returning` calls now return
-`WriteResult`, including calls made in an explicit transaction. Node names the
-last method `deleteReturning`. The result reports every root thing answered by
+In the Rust manager API, single-item `insert`, `put`, `update`, and
+`delete_returning` calls return `WriteResult`, including calls made in an
+explicit transaction. The result reports every root thing answered by
 TypeDB, in answer order:
 
 - `count`: the number of root things written;
@@ -506,7 +469,8 @@ return a `BatchWriteResult` whose `items` list every written model.
 
 Python applications receive models directly from [generated model steps](#python-generated-model-steps).
 
-For Node, use `people.insert(input).item`, or iterate the returned `items`.
+TypeScript has no managers: a step write answers its models directly (see
+[TypeScript plans as step values](#typescript-plans-as-step-values)).
 A Rust literal insert answers the model itself
 (`let item: Item = db.write(Item::insert(..)).await?`).
 
@@ -606,13 +570,13 @@ list contracts.
 | `ValidatedQuery`, `validate_query_plan`, `validate_query_local_function` | Native plan construction performs validation |
 | ORM `query_v2`, `query_v2_builder`, `query_v2_prepared`, `query_v2_remote` and the old integration adapter | Native builders, `plan_explain::explain`, and staged execution |
 | `ProxyHttpClient` / `ProxyHttpTransport` `capabilities` and `exchange` | `staged_capabilities` and `exchange_staged` |
-| Python `type_bridge.query_v2`, Node `@type-bridge/node/query-v2` | Python model bindings and `plan` from the generated package root; Node from `@type-bridge/node` |
+| Python `type_bridge.query_v2`, Node `@type-bridge/node/query-v2` | Python model bindings and `plan` from the generated package root. For Node, use step values from the generated package (see [TypeScript plans as step values](#typescript-plans-as-step-values)) |
 | `AuthoredQueryPlan`, `AuthoredQueryInvocation`, `PendingQueryV2Remote`, `QueryV2RemoteLimits` | Built native `Plan`, staged pending answers, and transaction resource limits |
 | Python `query_v2_execute_local`, `query_v2_remote_capabilities`, `query_v2_prepare_remote` | Native direct/proxy staged transactions |
-| Node `queryV2ExecuteLocal`, `queryV2RemoteCapabilities`, `queryV2PrepareRemote` | Native direct/proxy staged transactions |
+| Node `queryV2ExecuteLocal`, `queryV2RemoteCapabilities`, `queryV2PrepareRemote` | `read` and `write` of step values on a `Database` or `ProxyConnection` |
 | Rust `QueryAuthority::from_declared_bytes_query_only` | `QueryAuthority::from_declared_bytes` plus native staged execution |
 | Native Python `PlanAuthority.query_only`, `plan_query_only_authority` | `type_bridge_core.PlanAuthority(...)` for native consumers. Generated applications use model steps. |
-| Node `PlanAuthority.queryOnly`, `planQueryOnlyAuthority` | `new PlanAuthority(...)` plus native staged execution |
+| Node `PlanAuthority.queryOnly`, `planQueryOnlyAuthority` | The generated package's embedded authority, used by its step values |
 
 ### Python imports and raw query answers
 
@@ -642,11 +606,13 @@ transports implement `ProxyExchange` directly.
 ## Node query facade
 
 Replace package-root `TypedQuery`, `TypedGroupByQuery`, `QueryExpr`, and `agg`
-with your generated package's `QuerySession`. Use generated query predicates,
-ordering, grouping, and reduction methods instead of `ComparisonExpr`,
-`BooleanExpr`, `NotExpr`, `SortExpr`, `AggregateSpec`, and `QueryGroupField`.
-Read the generated query error’s structured diagnostics instead of catching
-the removed `TypedQueryError`.
+with your generated package's step values (see
+[TypeScript plans as step values](#typescript-plans-as-step-values)). Use
+field conditions, `sort`, `groupBy` and the aggregates `count`, `sum`, `min`,
+`max`, `mean`, `median` and `std` instead of `ComparisonExpr`, `BooleanExpr`,
+`NotExpr`, `SortExpr`, `AggregateSpec`, and `QueryGroupField`. Catch
+`TypeBridgeError` and read its `code` instead of the removed
+`TypedQueryError`.
 
 ## Node host-exchange connections
 
@@ -668,6 +634,74 @@ const proxy = await connectProxy("https://bridge.example", {
 });
 const people = await proxy.read(Person.all().limit(10));
 ```
+
+## TypeScript plans as step values
+
+TypeScript replaces its managers, query session, plan recording and staged
+transactions with step values. A generated model is a value that builds plans
+and a type, the row a read answers; a connection's `read` and `write` fire a
+plan, or a block of staged plans, and resolve to the results. Regenerate the
+package, then import models, step functions, `connectProxy`, `Iid` and the
+limit classes from it, and `Database` and the error classes from
+`@type-bridge/node`. See the [TypeScript guide](typescript.md) for the whole
+surface.
+
+```ts
+// before
+const people = Person.manager(db);
+const adults = people.filter({ age__gte: Age.create(18n) }).all();
+people.update(ada.iid, Person.create({ personId: PersonId.create("ada"), age: Age.create(37n) }));
+await using tx = db.stagedTransaction();
+const bought = tx.stage(purchase); // a Plan.build recording
+await tx.commit();
+const ok = bought.result().kind === "matched";
+
+// after
+const adults = await db.read(Person.where(Person.age.ge(18n)).limit(100)); // Person[]
+await db.write(Person.get("ada").set({ age: 37n })); // Person[]
+const line = await db.write(purchase); // a plan(...) value; null wrote nothing
+```
+
+| Removed TypeScript surface | Step values |
+| --- | --- |
+| `Item.manager(db).insert(item)` / `.put(item)` | `await db.write(Item.insert({ .. }))` / `Item.put({ .. })` with plain field values |
+| `insertMany` / `putMany`, `Item.insertMany(rows)` | Not available yet; stage one insert per row in a write block |
+| `manager.filter({ sku }).all()` / `.first()` / `.count()` / `.exists()`, `manager.where(field, "eq", value)` | `db.read(Item.where(Item.sku.eq(..)).limit(n))`, `.first()`, `.count()`, `.exists()`; `Item.get(key)` for a key |
+| `manager.getByIid(iid)`, `Item.byIid(iid)`, `filter({ iid })` | Not available yet; match by key or fields |
+| `filter(..).update(model)`, `update(iid, model)`, `updateMany` | `binding.set({ .. })`, answering the written models |
+| `delete`, `deleteMany`, `deleteReturning`, `deleteManyReturning` | `binding.delete()`, answering the deleted models; `.count()` for the number |
+| `handle.unset(field)` | Not available yet |
+| `query(db)`, `new QuerySession(db)`, `session.exact/subtypes/var/match`, `.where`, `.rows({ limit })`, `.first/one/count/exists` | `Item.where(..)` / `Item.all()`, `select(a, b)`, `.limit(n)`, `.first()`, `.one()`, `.count()`, `.exists()` |
+| `.allowCrossJoin(a, b)` | `cross(a, b)` |
+| `.pageBy(..)`, `countBy`, `existsBy` | `.sort(..).offset(n).limit(n)` and the same binding's `.count()`, in one `db.read((tx) => [..])` |
+| `.groupBy(..)`, `reduce` with `count(binding)`, `sum`, ... | `.groupBy(Item.price).reduce(count(), ..)`, `.reduce(count(), sum(Item.stock))` |
+| `queryNamed({ .. })`, `binding.collect()` | Tuples from `select(..)`; collected values are not available yet |
+| `Plan.build((p) => ..)`, `Plan.builder()`, `PlanBuilder`, `Item.match/subtypes`, handles, `handle.set/link/unlink/delete/deleteReturning`, `p.returning/count/exists/require` | `Item.get(key)` / `Item.where(..)`, `binding.set/link/unlink/delete`, `plan(..)`, `select(..)` |
+| `Plan.template()`, `plan.bind(rows)` | A function returning a plan |
+| Manager `explain.*`, query `explain`, `Plan.explainProgram()` | `plan.explain()`; `String(plan.explain())` for the statements |
+| `db.stagedTransaction()`, `proxy.transaction()`, `tx.stage(plan)`, `await tx.commit()`, `Pending`, `pending.result()`, `Matched`, `StagedTransaction` | `const [a, b] = await db.write((tx) => [tx.stage(p), tx.stage(q)])`; `.count()` for a number of written things |
+| `db.transaction(kind)`, `TransactionContext`, managers on a transaction | A `read` or `write` block; raw TypeQL keeps `db.rawTransaction(kind)` |
+| Session and transaction `timeoutMilliseconds`, `resources` and `cancellation` options | `db.withLimits(new QueryExecutionResourceLimits({ .. }))`, `proxy.withLimits(..)` |
+| `integer64`, `double64`, `decimal`, `date`, `datetime`, `datetimetz`, `duration`, `boolean`, `string`, `integer64FromNumberUnsafe`, `AttributeValue` | Plain values typed by the field: a `bigint` for an integer, a `number` for a double, a `string` for a decimal or duration, a `Date` or canonical text for a temporal |
+| `ExchangeConnection` | `connectProxy(endpoint, { headers, advertisement })`; see [Node host-exchange connections](#node-host-exchange-connections) |
+| Generated schema functions taking a session | Not available yet; call them in raw TypeQL |
+| Imports from `@type-bridge/node/runtime-projection` or `@type-bridge/node/steps` | The generated package (`ProxyConnection`, `QueryLimits`, `QueryExecutionResourceLimits`, `QueryCancellation`), or the `@type-bridge/node` root (`plan`, `select`, the aggregates) |
+
+Behavior that changes with the move:
+
+- `where` and `all` match the model and its subtypes (TypeQL `isa`); a 2.x
+  manager of a concrete model matched the exact type.
+- A write answers models, not a `WriteResult` or `Matched`: an insert of
+  literal values its model, `plan(..).first()` its model or `null` when the
+  plan matched nothing, and `set` or `delete` the models it wrote. Counts are
+  `bigint`.
+- `withLimits` returns a cheap handle over the same connection whose `read`
+  and `write` run under the given limits. Limits only tighten: a value looser
+  than the handle's own (the connection's policy or the defaults) is clamped
+  to it. A running `read` or `write` cannot be cancelled; bound it with
+  `timeoutMilliseconds`.
+- Plans do not run on a migration callback's transaction yet; a callback uses
+  `tx.executeQuery`.
 
 ## Python canonical filter mutations
 
@@ -710,8 +744,8 @@ with `execute_query`; the answer is the complete provider dictionary. For
 batches, use the generated list form for entities with scalar ownerships.
 
 Node `TransactionContext.query` (native `queryJson`) is removed. Use
-`Database.executeQuery` or `rawTransaction` and its `executeQuery`. Existing
-manager transaction contexts and typed staged queries keep their typed APIs.
+`Database.executeQuery` or `rawTransaction` and its `executeQuery`; typed
+reads and writes use step values.
 
 ## C ABI 3.0 package and database names
 
@@ -893,14 +927,14 @@ Use these replacements for the TypeScript query aliases:
 
 | Removed generated API | Replacement |
 | --- | --- |
-| `RemoteQuery` | `Query` |
-| `RemoteGroupedQuery` | `GroupedQuery` |
+| `RemoteQuery` | A model binding or `select(...)` passed to `proxy.read` |
+| `RemoteGroupedQuery` | `binding.groupBy(field).reduce(...)` passed to `proxy.read` |
 | `RemoteQueryLimits` | `QueryExecutionResourceLimits` |
-| `RemoteQuerySession` | `QuerySession` with an `ExchangeConnection` |
-| TypeScript `RemoteQueryExchange` | The exchange callback accepted by `ExchangeConnection` |
+| `RemoteQuerySession` | Step values on the connection returned by `connectProxy` |
+| TypeScript `RemoteQueryExchange` | `connectProxy(endpoint, { headers, advertisement })` |
 
-TypeScript passes limits through `resources` when constructing `QuerySession`;
-rename `deadlineMs` to `timeoutMilliseconds`. In Python pass
+In TypeScript pass limits to `withLimits` and rename `deadlineMs` to
+`timeoutMilliseconds`. In Python pass
 `QueryExecutionResourceLimits(timeout_milliseconds=...)` to `db.with_limits(...)`.
 
 
@@ -1334,8 +1368,8 @@ spelling; they are not active diagnostic producers.
 ## Comparison methods and lookup tokens
 
 Use Python operators `!=`, `<=`, `>=` and the string method `like`.
-TypeScript uses `ne`, `le`, `ge` and `like`, including the `Field`,
-`Value` and `Call` variants. C step conditions use typed comparisons such
+TypeScript step conditions use `ne`, `le`, `ge` and `like`. The same method
+takes a value or another field. C step conditions use typed comparisons such
 as `tb_integer_64_ge` and `tb_string_like`.
 
 Generated query and recording fields support the following predicates. Rust,
@@ -1357,11 +1391,9 @@ scalar domain when compared with another field.
 
 Pass literals, attribute expressions or bindings to generated Python schema
 functions according to their parameter types. Use Python comparisons such as
-`Employee.n >= 3` for predicates. TypeScript retains the distinction
-between text, decimal and duration even when their host values are strings.
+`Employee.n >= 3` for predicates. Rust field tokens compare with `ge` and `le`.
 
-Canonical manager comparisons in TypeScript use `"ge"` and `"le"` in place
-of `"gte"` and `"lte"`. Rust field tokens compare with `ge` and `le`.
+TypeScript managers are removed. Use comparisons on model fields.
 
 For Rust ORM expressions, replace `type_bridge_orm::expr::Expr::gte` and
 `Expr::lte` with `Expr::ge` and `Expr::le`. Match the variants `Ge` and
@@ -1377,12 +1409,12 @@ The corresponding plan constants are `TYPE_BRIDGE_PLAN_COMPARE_GE` and
 `LESS_OR_EQUAL` under the same prefix.
 
 Use TypeScript model fields directly, for example `Person.age` in place of
-`Person.fields.age`. Supply `"integer"` wherever Python or TypeScript plans
+`Person.fields.age`. Supply `"integer"` wherever Python plans
 previously accepted the `"long"` type selector. In C use
 `TYPE_BRIDGE_PROJECTED_VALUE_INTEGER` in place of
 `TYPE_BRIDGE_PROJECTED_VALUE_LONG`. Rust plan inputs infer the same domain
-from `i64`. Plan explanations and TypeScript `ModelToken.valueType` report
-the canonical encoding `long` for the `integer` selector.
+from `i64`. Plan explanations report the canonical encoding `long` for the
+`integer` selector.
 
 TypeScript converts member labels to camel case and appends one underscore
 when the result is reserved. For example, `kind` becomes `kind_` and
@@ -1403,8 +1435,10 @@ if two members resolve to the same name. The reserved names are
 ## Query entry, `select` and binding members
 
 `session.query(selections...)` is renamed `session.select(selections...)` in
-TypeScript and Rust. Bindings expose their model's fields and roles as
-members, and predicates accept raw values; `binding.field(Model.token)`,
+Rust. In TypeScript, use generated step values in place of the query session
+(see [TypeScript plans as step values](#typescript-plans-as-step-values)).
+Bindings expose their model's fields and roles as members, and predicates
+accept raw values. In the Rust session, `binding.field(Model.token)`,
 `binding.role(Model.token)` and attribute wrappers keep working.
 
 For Python, use `people = Person.where(Person.age >= 18).sort(Person.person_id).limit(10)` and
@@ -1419,15 +1453,13 @@ const person = session.exact(Person);
 await session.query(person).where(person.field(Person.age).ge(Age.create(18n))).rows({ limit: 10n });
 
 // after
-const session = query(db);
-const person = session.exact(Person);
-await session.select(person).where(person.age.ge(18n)).rows({ limit: 10n });
+await db.read(Person.where(Person.age.ge(18n)).limit(10));
 ```
 
 Rust plans are step values; see [Rust plans as step values](#rust-plans-as-step-values).
 
 Replace Python's `QuerySession.query(...)` with the generated `select(...)`.
-TypeScript query sessions use their `select` method. C selects
+Use the generated `select(...)` for TypeScript step bindings. C selects
 columns with `type_bridge_plan_step_select`.
 
 ## Generated query binding members
@@ -1439,7 +1471,7 @@ Python uses the [generated model member names](models.md#python-model-values). T
 
 Generation reports the escaped member name. The escape renames the member
 on the model as well as on its bindings: Python model attributes and
-constructor keyword arguments, TypeScript model tokens and create fields
+constructor keyword arguments, TypeScript model fields and write inputs
 (for example a field named `role` or `links` becomes `role_` or `links_`),
 and Rust struct fields and accessors. A relation that both owns an
 attribute named `x` and relates a role named `x` exposes the field as `x`
@@ -1448,8 +1480,8 @@ ordering with its configured symbol prefix.
 
 ## Exact reads of abstract types
 
-Python reads descendants with `Party.all()`. Replace TypeScript
-`session.exact(Party)` with `session.subtypes(Party)` when `Party` is abstract.
+Python reads descendants with `Party.all()`. In TypeScript, `Party.all()` and
+`Party.where(...)` match subtypes.
 C callers use `<pkg>_party_all` and read each concrete variant with
 `<pkg>_party_at`. There is no `<pkg>_party_exact`.
 Rust step plans use `Party::all()`. Abstract managers continue
@@ -1461,8 +1493,9 @@ to use the subtype read form of its SDK.
 
 ## Sorting
 
-Ordering is a query modifier. Move Python `order_by=`/`sort=` and TypeScript
-`orderBy:`/`sort:` onto `.sort(...)` before the terminal; `first()` takes no argument. Plans
+Ordering is a query modifier. Move Python `order_by=`/`sort=` onto `.sort(...)`
+before the terminal. In TypeScript, replace `orderBy:`/`sort:` with `.sort(...)`
+on the binding. `first()` takes no argument. Plans
 are unchanged.
 
 In Python use `db.read(people.sort(Person.name).limit(10))` or `db.read(people.sort(Person.name).first())`.
@@ -1471,24 +1504,23 @@ In Python use `db.read(people.sort(Person.name).limit(10))` or `db.read(people.s
 // before
 await people.rows({ limit: 10n, sort: [person.name.asc()] });
 // after
-await people.sort(person.name.asc()).rows({ limit: 10 });
+await db.read(Person.all().sort(Person.name_).limit(10));
 ```
 
 Rust sorts a binding: `Person::all().sort(Person::NAME).limit(10)`.
 
-A sort key must come from a selected binding. `tsc` and (except for nominal
-subclasses) Pyright now reject an order whose binding model is
+A sort key must come from a selected binding. Except for nominal
+subclasses, Pyright now rejects an order whose binding model is
 not selected; another binding of a selected model passes statically and the
 core refuses it with `order_scope_mismatch`. TypeScript limits and offsets
-accept `number` or `bigint`. `FirstOptions` is removed. In Python sort the
+take a `number`. `FirstOptions` is removed. In Python sort the
 source binding before selecting its fields or collecting children. C applies
 `type_bridge_plan_step_sort` to the selection step.
 
 ## Matching and role edges
 
-In Python, replace `role.connects(player)` with `role == player`. In the
-TypeScript session API, replace `.connects(player)` or `.is(player)` with
-`.links(player)`.
+In Python, replace `role.connects(player)` with `role == player`. A TypeScript role matches its
+player with `eq`, as in `OrderLine.buyer.eq(buyer)`.
 Rust queries add additional bindings through `.matching(binding)`, replacing
 `.match_(binding)`. In C, refine a relation handle with `<rel>_where` and
 the generated `<rel>_links_<role>` condition.
@@ -1499,8 +1531,9 @@ In Python, reduce or group the source binding, then read the resulting plan.
 In the session APIs, reductions take their root from a one-binding selection.
 Drop the root argument of `reduce` and `group_by`, attach a grouping binding
 with `match` or let `group_by` match it. Python’s reducer functions are
-`count()`, `sum_`, `min_`, `max_`, `mean`, `median`, `std`; TypeScript
-`count(binding)`, `sum`, `min`, `max`, `mean`, `median`, `std`; Rust
+`count()`, `sum_`, `min_`, `max_`, `mean`, `median`, and `std`.
+TypeScript reduces a binding with `count()`, `sum`, `min`, `max`, `mean`,
+`median`, and `std`. Rust uses
 `aggregate::count(binding)` (field methods such as `.sum()` are unchanged).
 Rust `group_by_field` and `group_by_fields` become `group_by(field)` and
 `group_by((field, ..))`. In Python, call `count()` or `exists()` on a read
@@ -1519,8 +1552,8 @@ For counts per score, use `db.read(people.group_by(people.score).reduce(count())
 await people.reduce(person, [aggregate.count(), aggregate.sum(score)]);
 await people.groupBy(person, person.valBool).reduce([aggregate.count()]);
 // after
-await people.reduce(count(person), sum(score));
-await people.groupBy(person.valBool).reduce(count(person));
+await db.read(Person.all().reduce(count(), sum(Person.score)));
+await db.read(Person.all().groupBy(Person.valBool).reduce(count()));
 ```
 
 Rust reduces a binding: `Person::all().reduce((count(), sum(Person::SCORE)))`.
@@ -1533,8 +1566,9 @@ when firing a read. Use `type_bridge_plan_step_reduce` for aggregates.
 In Python, build statements with model bindings and `plan(...)`.
 Rust plans are step values. See [Rust plans as step values](#rust-plans-as-step-values).
 
-In TypeScript, import `Pending` instead of `PendingPlanAnswer` and resolve it with
-`result()` instead of `get()`. This is the same staged answer and lifecycle.
+TypeScript `PendingPlanAnswer` is removed with staged transactions: a
+`read` or `write` resolves to the result (see
+[TypeScript plans as step values](#typescript-plans-as-step-values)).
 A Rust staged plan answers through `Staged::result()`.
 
 ### Staged answer conversions

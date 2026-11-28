@@ -150,7 +150,7 @@ Every target contains:
 
 - exact attribute, entity, relation, and reference types;
 - field and role tokens tied to their declaring model;
-- schema-typed reads and writes, with model steps in Python and managers in the other SDKs;
+- schema-typed reads and writes, with model steps in Python and TypeScript and managers in Rust and C;
 - direct and proxy connections;
 - embedded compiled schema authority plus canonical runtime-projection and
   schema fingerprints;
@@ -162,12 +162,11 @@ fingerprints. Rust generated crates bind the equivalent `SchemaPackage` through
 the public SDK.
 
 Generated proxy connections derive query authority from those private
-package bytes. Use `connect_proxy` in Python, `connectProxy` or
-`ExchangeConnection` in TypeScript, `SCHEMA.connect(ProxyConnectionPolicy)` in Rust, and
+package bytes. Use `connect_proxy` in Python, `connectProxy` in TypeScript,
+`SCHEMA.connect(ProxyConnectionPolicy)` in Rust, and
 `type_bridge_proxy_connection_open_v1` with the package in C. Applications
-supply a server endpoint (or advertisement bytes and a caller-owned exchange)
-and resource limits; they do not read an authority file or construct
-`PlanAuthority`.
+supply a server endpoint and resource limits. They do not read an authority
+file or construct `PlanAuthority`.
 
 ## Server authority artifact
 
@@ -214,13 +213,9 @@ schema/migration diff, regenerate, and run the target type checker.
 === "TypeScript"
 
     ```ts
-    import { Age, Person, PersonId } from "./generated/typescript/dist/index.js";
+    import { Person } from "./generated/typescript/dist/index.js";
 
-    const ada = Person.create({
-      personId: PersonId.create("ada"),
-      age: Age.create(36n),
-    });
-    Person.manager(db).put(ada);
+    const ada = await db.write(Person.put({ personId: "ada", age: 36n })); // Person
     ```
 
 === "Rust"

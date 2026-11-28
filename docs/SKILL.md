@@ -143,9 +143,16 @@ database to resolve a conflict without explicit authorization for data loss.
 Use raw TypeQL when generated steps cannot express the operation.
 
 With a generated Python proxy handle, the staged transaction sends its stack
-to `/v3/staged` at commit. In TypeScript, `connectProxy` or a caller-owned
-`ExchangeConnection` supplies the transport for a generated query session.
-Both packages use their embedded authority.
+to `/v3/staged` at commit.
+
+In TypeScript, use `where`, `select` and `cross` for connected matches and
+explicit cross joins. Compose steps with `plan(...)` from the generated
+package. Keep handles, tokens and models within the package that issued them.
+A `Database` or the `ProxyConnection` from `await connectProxy(url)` executes
+the plan with `read` or `write`. Use `proxy.write(plan)` for one plan or
+stage several in a write block for one `/v3/staged` exchange. The connection
+verifies the signed reply. If the commit outcome is unknown, read by key
+before retrying. Both packages use their embedded authority.
 
 ## TypeScript and Node workflow
 
@@ -154,25 +161,25 @@ npm install @type-bridge/node
 ```
 
 ```ts
-import { Age, Name, Person, QuerySession } from "./generated/app-models/index.js";
+import { Person } from "./generated/app-models/index.js";
 import { Database } from "@type-bridge/node";
 
 const db = Database.connect("localhost:1729", "example");
-const ada = Person.create({ name: Name.create("ada"), age: Age.create(36n) });
-Person.manager(db).put(ada);
-const adults = Person.manager(db).filter({ age__gte: Age.create(18n) }).all();
-const session = new QuerySession(db);
+await db.write(Person.put({ name_: "ada", age: 36n })); // Person
+const adults = await db.read(Person.where(Person.age.ge(18n)).limit(100)); // Person[]
 ```
 
-Import immutable model queries from the generated package and staged plan
-authoring (`Plan`) from `@type-bridge/node`. Consult `guide/typescript.md` for
-database lifecycle, integer `bigint` values, managers, and generation.
+Import models and the step functions (`plan`, `select`, `cross`, the
+aggregates) from the generated package, and `Database` and the errors from
+`@type-bridge/node`. Consult `guide/typescript.md` for database lifecycle,
+integer `bigint` values, plans, transactions, and generation.
 
 Use scheme-free `host:port` addresses by default. Keep URI scheme and
 `tlsEnabled` consistent. Require `tlsEnabled: true` when supplying
 `tlsRootCa`. Close `Database` handles when finished, but do not treat
 synchronous `close()` as an out-of-band cancellation mechanism for a native
-call occupying the event-loop thread. Use deadlines for cancellable work.
+call occupying the event-loop thread. Bound reads and writes with
+`db.withLimits(...)` and its `timeoutMilliseconds`.
 
 ## Canonical schema and generation workflow
 

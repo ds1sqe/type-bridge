@@ -5,7 +5,10 @@ and reductions. Pass a model binding to `db.read` or a write step to
 `db.write`. To group operations, stage them in one read or write block.
 Both direct and HTTP connections accept the generated package’s steps.
 
-TypeScript, Rust and C also expose [managers](crud.md) for single-model
+In TypeScript, a connection executes [step values](typescript.md) built from
+generated models. Stage related plans in one `read` or `write` block.
+
+Rust and C also expose [managers](crud.md) for single-model
 operations and [query sessions](typed-queries.md) for joins and aggregation.
 The Rust engine validates field ownership, role players and result shapes.
 

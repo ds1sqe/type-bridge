@@ -53,6 +53,8 @@ parties = db.read(Party.all())
 `Party.all()` includes concrete descendants and hydrates each as its generated
 class. Use `Person.exact()` for instances of just that concrete type.
 
+In TypeScript, `Party.all()` and `Party.where(...)` match concrete descendants.
+
 Inherited ownership and roles are resolved by the Rust schema engine before
 projection. Generated code does not recompute a hierarchy by inspecting target-
 language inheritance.

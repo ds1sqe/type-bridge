@@ -433,16 +433,16 @@ many transactions run at once, is the application's policy.
 
 | | Python | TypeScript | Rust | C (ABI 3.0) |
 | --- | --- | --- | --- | --- |
-| Plan builder | `plan(step, ...)` from the generated package | `Plan.builder()` | `plan((..))`, `type_bridge::step` | `<pkg>_plan_open` and the generated step wrappers |
-| Direct transaction | `with db.write() as tx` | `db.stagedTransaction("write")` | `db.write_transaction().await` | `type_bridge_database_transaction(db, TYPE_BRIDGE_TRANSACTION_WRITE, ...)` |
-| Proxy transaction | `with proxy.write() as tx` after `connect_proxy(url)` | `await proxy.transaction("write")`, `proxy` from the generated package's `await connectProxy(url)` | `proxy.write_transaction().await`, `proxy` from `SCHEMA.connect(ProxyConnectionPolicy)` or `ProxyDatabase::connect` | `type_bridge_proxy_connection_transaction` |
-| Stage, commit | `tx.stage(plan)`, then exit the block | `tx.stage(plan)`, `await tx.commit()` | `tx.stage(plan)`, `tx.commit().await` | `type_bridge_staged_transaction_stage_step`, `type_bridge_staged_transaction_commit` |
-| Answer | `pending.result()` | `pending.result()` | `staged.result()` | `type_bridge_staged_step_rows` |
+| Plan builder | `plan(step, ...)` from the generated package | `plan(...)` over the generated models | `plan((..))`, `type_bridge::step` | `<pkg>_plan_open` and the generated step wrappers |
+| Direct transaction | `with db.write() as tx` | `db.write(plan)`, or `db.write((tx) => [...])` for several plans | `db.write_transaction().await` | `type_bridge_database_transaction(db, TYPE_BRIDGE_TRANSACTION_WRITE, ...)` |
+| Proxy transaction | `with proxy.write() as tx` after `connect_proxy(url)` | `proxy.write(..)`, `proxy` from the generated package's `await connectProxy(url)` | `proxy.write_transaction().await`, `proxy` from `SCHEMA.connect(ProxyConnectionPolicy)` or `ProxyDatabase::connect` | `type_bridge_proxy_connection_transaction` |
+| Stage, commit | `tx.stage(plan)`, then exit the block | `tx.stage(plan)` in the block; it commits when the block returns | `tx.stage(plan)`, `tx.commit().await` | `type_bridge_staged_transaction_stage_step`, `type_bridge_staged_transaction_commit` |
+| Answer | `pending.result()` | the value `await db.write(..)` resolves to | `staged.result()` | `type_bridge_staged_step_rows` |
 | Typed failure | `error.failure` | `error.failure` (`Failure`) | `error.failure()` (`type_bridge::failure::Failure`) | `type_bridge_execution_diagnostics_failure_get_v1` |
 | Conflict | `CommitConflict` | `CommitConflict` | `error.commit_failure() == Some(CommitFailure::Conflict)` | `TYPE_BRIDGE_STATUS_COMMIT_CONFLICT` |
 | Retry safe | `error.retry_safe` | `error.retrySafe` | `error.retry_safe()` | `failure.retry_safe` |
 | Unknown outcome | `CommitOutcomeUnknown` | `CommitOutcomeUnknown` | `error.commit_failure() == Some(CommitFailure::OutcomeUnknown)` | `TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN` |
-| Discard, keep the transaction | `tx.rollback()` | `tx.rollback()` | `tx.rollback()` | `type_bridge_staged_transaction_rollback(tx)` |
-| Release | `tx.close()` | `tx.close()` | `tx.close()` | `type_bridge_staged_transaction_close(&tx)` |
+| Discard, keep the transaction | `tx.rollback()` | none: a block commits whole or fails | `tx.rollback()` | `type_bridge_staged_transaction_rollback(tx)` |
+| Release | `tx.close()` | automatic | `tx.close()` | `type_bridge_staged_transaction_close(&tx)` |
 
 [writes]: https://github.com/ds1sqe/type-bridge/tree/master/tests/contracts/sdk_conformance/writes

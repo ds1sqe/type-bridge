@@ -1104,29 +1104,13 @@ mismatches refuse with `query_stage_result_ref_rows`. Binding validates the
 resulting input rows under the plan's captured limits before that plan runs;
 a failure aborts the transaction. No cross product is implied.
 
-Rust exposes `build_staged` and TypeScript `buildStaged`.
-They return immutable invocation templates for
-`Transaction.stage_stack` / `StagedTransaction.stageStack`. Build each earlier
+The Rust builder exposes `build_staged`. It returns immutable invocation
+templates for `Transaction.stage_stack`. Build each earlier
 entry through that same method, with an empty reference list where appropriate.
 Source indexes are relative to the whole block, even when other work was queued
 on the transaction before it. All pending answers resolve after commit. A read
 whose literals became parameters carries them in its own given rows; passing
 no rows runs it on those.
-
-Given an `earlier` entry selecting one `Item` IID in column zero,
-TypeScript authors the later entry as follows:
-
-```typescript
-const builder = new PlanBuilder();
-const iid = builder.input("target_iid", "string");
-const item = builder.exact(Item);
-builder.byIidInput(item, iid).returning([item]);
-const later = builder.buildStaged(authority, [[iid.absent()]], [
-  { input: iid, sourcePlan: 0, sourceColumn: 0, expectedTypes: [Item] },
-]);
-const answers = tx.stageStack([earlier, later]);
-await tx.commit();
-```
 
 Rust uses `builder.input::<String>("target_iid")`,
 `builder.by_iid_input::<Item>(iid)`, and
@@ -1139,8 +1123,8 @@ Connection options accept the full existing `QueryLimits`, with independent
 binding, Boolean-term, input-row, codec, and other ceilings. Python uses
 `Database(query_limits=limits)`, generated `DirectConnectionPolicy(query_limits=limits)`,
 and `connect_proxy(..., query_limits=limits)`. TypeScript uses `queryLimits` in
-`Database.connect`, generated `DirectConnectionPolicy`, and
-`ProxyConnection.connect` options. Rust policies expose `.query_limits(limits)?`.
+`Database.connect`, generated `DirectConnectionPolicy`, and generated
+`connectProxy` options. Rust policies expose `.query_limits(limits)?`.
 Proxy connections intersect every dimension with the staged advertisement;
 TypeScript `connection.queryLimits` reports that effective policy after the
 advertisement is pinned or fetched. Before then it reports the requested policy.
@@ -1409,8 +1393,9 @@ application's policy.
 
 Python model steps return an `ExecutionProgramExplanation` from
 `plan.explain()`. Its text includes provider statements and hydration
-templates in dispatch order. The lower-level recorder, TypeScript and
-Rust describe an individual plan with a typed `PlanExplanation`. The C ABI
+templates in dispatch order. A TypeScript plan's `explain()` also returns an
+`ExecutionProgramExplanation`, with a `PlanExplanation` for each bound step.
+The lower-level recorder and Rust describe an individual plan with a typed `PlanExplanation`. The C ABI
 explains a statement of steps with `type_bridge_plan_step_explain`. It
 returns the core's text as owned UTF-8 bytes, with provider statements in
 dispatch order separated by blank lines. A hydration template stands in for

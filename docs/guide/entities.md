@@ -42,11 +42,8 @@ required, `0..1` is optional, and a maximum above one generates a collection.
 === "TypeScript"
 
     ```ts
-    const ada = Person.create({
-      personId: PersonId.create("ada"),
-      name: Name.create("Ada"),
-      age: Age.create(36n),
-    });
+    // A model is a value that builds plans; the insert answers the stored row.
+    const ada = await db.write(Person.insert({ personId: "ada", name_: "Ada", age: 36n })); // Person
     ```
 
 === "Rust"
@@ -80,6 +77,8 @@ entities:
 
 In Python, `Person.exact()` scans only the concrete type. `Party.all()`
 also matches descendants. Each result has its stored concrete type.
+
+In TypeScript, `Party.all()` and `Party.where(...)` read the hierarchy.
 
 ## CRUD
 

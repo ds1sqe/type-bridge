@@ -25,8 +25,9 @@ projected fields and role players declared by the workspace. Reference types
 carry an IID plus the key material needed by relation writes.
 
 The generated packages deliberately differ at language boundaries: Python uses
-keyword constructors, TypeScript uses `create(...)` and `bigint` for integer
-values, and Rust separates create values from hydrated models. They preserve the
+keyword constructors, TypeScript writes plain field values (`bigint` for
+integers) through model values that build plans, and Rust separates create
+values from hydrated models. They preserve the
 same labels, cardinalities, roles, keys, and query outcomes.
 
 ## Python model values

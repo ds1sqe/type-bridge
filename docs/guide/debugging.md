@@ -30,9 +30,9 @@ Inspect a generated step before firing it. For example, a person lookup needs no
 === "TypeScript"
 
     ```typescript
-    const explanation = plan.explain();
-    console.log(explanation);
-    console.log(explanation.statements[0]);
+    const explanation = purchase.explain(); // ExecutionProgramExplanation
+    console.log(JSON.stringify(explanation));
+    console.log(String(explanation)); // the statements, one per line
     ```
 
 === "Rust"
@@ -70,8 +70,8 @@ plan explanation for each bound step. Their conformance report is compared
 exactly against a fixture for the suite's semantic profile. The core fixture
 uses a separate purchase plan with its own binding and input names.
 
-The structured `PlanExplanation` returned by the TypeScript and Rust examples
-has the fields below.
+The fields below describe a single Rust plan explanation and the
+`PlanExplanation` carried by each bound step in a TypeScript program.
 
 `statements` contains complete pipelines, rather than individual match patterns
 or write stages. A normal read or write executes one statement. An opt-in
@@ -90,16 +90,17 @@ See the [complete explanation shape](../reference/query-plan.md#explaining-a-pla
 
 ## Typed queries and managers
 
-TypeScript and Rust expose a terminal-specific explain view. In Python,
-call `explain()` on the complete step as above. The structured result
-contains the provider plans in execution order.
+Rust exposes a terminal-specific explain view. In Python and TypeScript, call
+`explain()` on the complete step plan. The structured result contains the
+provider plans in execution order.
 
 === "TypeScript"
 
     ```typescript
-    const program = session.select(person).sort(person.name.asc()).explain.rows({ limit: 100 });
-    people.explain.insert(ada);
-    people.where().explain.delete();
+    // Step values have no view: every read or write plan explains itself.
+    const program = Person.all().sort(Person.name_).limit(100).explain();
+    Person.insert({ personId: "ada", name_: "Ada" }).explain();
+    Person.all().delete().explain();
     ```
 
 === "Rust"
@@ -120,9 +121,9 @@ contains the provider plans in execution order.
 
 For recording-based plans, `Plan.explain()` keeps its single-plan shape and
 still refuses split bulks and model-row plans with `plan_batch_split`.
-`Plan.explain_program()`
-(`explainProgram()` in TypeScript) returns the structured program
+`Plan.explain_program()` returns the structured program
 explanation for every plan, including those.
+A TypeScript plan's `explain()` always returns the program explanation.
 
 The program explanation (`typebridge.execution-program-explanation/v1`) lists
 steps in execution order. A `bound` step carries a plan explanation as above,
@@ -137,9 +138,8 @@ open transaction and run only on execution.
 
 ## Inspect committed documents
 
-For TypeScript plan pendings, `pending.documents()` exposes the
-retained raw documents after a successful commit. C reads a statement's models
-through its rows instead (`type_bridge_staged_step_rows`).
+TypeScript step plans answer with models. C reads a statement's models
+through its rows (`type_bridge_staged_step_rows`).
 Python step pendings return their typed answer from `result()`.
 A Rust staged plan answers its typed result only (`Staged::result`).
 
@@ -254,7 +254,7 @@ collect provider statement events on the server.
       if (event.name === "type_bridge.io.provider.statement") statements.push(String(event.fields.statement));
     });
 
-    const rows = await query.rows({ limit: 100n });
+    const rows = await db.read(Person.all().limit(100));
     await debug.flush(); // every statement of the read
     setDebugListener(null);
     ```

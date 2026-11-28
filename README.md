@@ -21,7 +21,7 @@ share one Rust-owned schema, query, migration, validation, and ORM engine.
 | Surface | Generated application API | Distribution |
 | --- | --- | --- |
 | Python | Pydantic models, typed steps, direct/HTTP transactions | [`type-bridge`](https://pypi.org/project/type-bridge/) |
-| TypeScript / Node | Branded values, model managers, native and remote queries | [`@type-bridge/node`](https://www.npmjs.com/package/@type-bridge/node) |
+| TypeScript / Node | Step model values, plans, direct and proxy reads and writes | [`@type-bridge/node`](https://www.npmjs.com/package/@type-bridge/node) |
 | Rust | Schema-bound create/model types, async CRUD and immutable queries | [`type-bridge`](https://crates.io/crates/type-bridge) |
 | C | Generated nominal models, transactions, direct/remote queries | [Ubuntu 24.04 x86_64 shared runtime](https://ds1sqe.github.io/type-bridge/guide/c/) |
 | CLI | Split-YAML checks, migrations, and all four projections | Python package or standalone Linux archive |
@@ -77,30 +77,27 @@ and [data guide](https://ds1sqe.github.io/type-bridge/guide/data/).
 npm install @type-bridge/node
 ```
 
-Import application values from the generated package and connection primitives
-from `@type-bridge/node`:
+Import application models from the generated package and connection primitives
+from `@type-bridge/node`. A generated model is a value that builds plans;
+nothing is sent until `read` or `write` fires one:
 
 ```ts
 import { Database } from "@type-bridge/node";
-import { Age, Person, PersonId } from "./generated/models/index.js";
+import { Person } from "./generated/models/index.js";
 
 const db = Database.connect("localhost:1729", "example", {
   username: "admin",
   password: "password",
 });
-const ada = Person.create({
-  personId: PersonId.create("ada"),
-  age: Age.create(36n),
-});
-Person.manager(db).put(ada);
-const people = Person.manager(db).filter({ age__gte: Age.create(18n) }).all();
+await db.write(Person.put({ personId: "ada", age: 36n })); // Person
+const people = await db.read(Person.where(Person.age.ge(18n)).limit(100)); // Person[]
 ```
 
 See the [TypeScript/Node guide](https://ds1sqe.github.io/type-bridge/guide/typescript/)
-for generated managers, transactions, and direct/remote queries.
+for plans, transactions, and direct/proxy connections.
 
-Staged-plan integer data is always `bigint`, including nested fetches and
-computed integers; doubles and count envelopes remain `number`. Raw queries
+Integer data in rows, counts and aggregates is always `bigint`, including
+computed integers; doubles remain `number`. Raw queries
 keep safe integers as `number` and use `bigint` outside the safe range.
 For JSON, use a bigint replacer such as
 `(_key, value) => typeof value === "bigint" ? value.toString() : value`.

@@ -7,7 +7,7 @@ application boundary, not on different database semantics.
 | Surface | Model style | Execution | Best fit |
 | --- | --- | --- | --- |
 | [Python](../getting-started/quickstart.md) | Generated Pydantic models and typed steps | Embedded native runtime | Python services, scripts, data applications |
-| [TypeScript / Node](typescript.md) | Generated branded model/value classes | Embedded N-API runtime | Node services with compile-time model safety |
+| [TypeScript / Node](typescript.md) | Generated step model values and branded row types | Embedded N-API runtime | Node services with compile-time model safety |
 | [Rust](rust.md) | Generated schema crate | Native async client | Rust services that bind models to a canonical schema |
 | [C](c.md) | Generated nominal models and typed handles | ABI 3.0 shared runtime | C17/C++17 applications on Ubuntu 24.04 x86_64 |
 | [Server](server-container.md) | Canonical request and schema contracts | Remote one-exchange execution | Centralized execution with caller-owned transport |
@@ -26,8 +26,8 @@ application boundary, not on different database semantics.
 ## Deliberate language differences
 
 The generated projections preserve native language conventions. Python uses
-Pydantic models and keyword-only constructors; TypeScript uses branded value
-classes and `bigint`;
+Pydantic models and keyword-only constructors. TypeScript uses step model
+values, branded row types and `bigint`.
 Rust uses generated create/model types and async operations; C uses nominal
 model types, typed handles, and explicit lifecycle operations. These are typed
 boundary differences, not alternate query or migration implementations.
@@ -38,5 +38,4 @@ the normative [unified typed-query contract](../development/typed-query-contract
 
 In Python, stage steps inside `with db.write() as tx` or `with db.read() as tx`.
 Clean exit commits the block; an exception discards it. Read the staged
-results after exit. In Node, a transaction context remains usable after a
-successful explicit rollback.
+results after exit.

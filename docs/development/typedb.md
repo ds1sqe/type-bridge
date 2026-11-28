@@ -148,7 +148,7 @@ const db = connect(
   new DirectConnectionPolicy("localhost:1729", "application"),
 );
 try {
-  const people = Person.manager(db).all();
+  const people = await db.read(Person.all()); // Person[]
 } finally {
   db.close();
 }
