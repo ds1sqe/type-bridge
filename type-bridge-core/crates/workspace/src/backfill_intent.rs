@@ -24,14 +24,14 @@ pub fn parse_backfill_intent(
     context: &ManagedDeltaContext,
 ) -> Result<AttributeBackfillPlan, crate::TypeBridgeWorkspaceError> {
     if bytes.len() > MAX_BACKFILL_INTENT_BYTES {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::WORKSPACE_BACKFILL_INTENT_BYTE_LIMIT,
             "backfill intent exceeds the common source-byte ceiling",
         )
         .into());
     }
     let source = std::str::from_utf8(bytes).map_err(|_| {
-        failure(
+        Diagnostic::new(
             ErrorCode::WORKSPACE_BACKFILL_INTENT_INVALID_UTF8,
             "backfill intent must be UTF-8 YAML",
         )
@@ -41,7 +41,7 @@ pub fn parse_backfill_intent(
     require_keys(root, &["format", "copy-attribute"])?;
     let format = scalar(required(root, "format")?, "format")?;
     if format == TYPEBRIDGE_BACKFILL_INTENT_V1 {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::WORKSPACE_BACKFILL_INTENT_HISTORICAL_FORMAT,
             "format 1 is historical only; author format 2 with explicit mode isa or isa!",
         )
@@ -65,7 +65,7 @@ pub fn parse_backfill_intent(
         ],
     )?;
     let mode_node = required(operation, "mode").map_err(|_| {
-        failure(
+        Diagnostic::new(
             ErrorCode::WORKSPACE_BACKFILL_INTENT_MODE_REQUIRED,
             "copy-attribute requires explicit mode isa or isa!",
         )
@@ -171,7 +171,7 @@ fn canonical_u32(value: &str) -> Result<u32, Diagnostic> {
 }
 
 fn invalid(field: &str, code: ErrorCode) -> Diagnostic {
-    failure(
+    Diagnostic::new(
         code,
         "backfill intent violates the closed V1 authoring grammar",
     )
@@ -179,8 +179,4 @@ fn invalid(field: &str, code: ErrorCode) -> Diagnostic {
         "field",
         type_bridge_contract::diagnostic::DiagnosticDetailValue::Text(field.to_owned()),
     )
-}
-
-fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }
