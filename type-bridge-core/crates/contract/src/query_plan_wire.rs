@@ -332,6 +332,8 @@ enum QueryPatternWire<S = CanonicalValue> {
         mode: Option<String>,
     },
     Links {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_subtypes: bool,
         players: Vec<AssertionRolePlayerWire>,
         relation: u16,
         relation_id: TypeIdWire,
@@ -398,10 +400,12 @@ impl<S: WireScalar> QueryPatternWire<S> {
                 owner: BindingId::new(owner)?,
             },
             Self::Links {
+                include_subtypes,
                 players,
                 relation,
                 relation_id,
             } => QueryPattern::Links {
+                include_subtypes,
                 players: players
                     .into_iter()
                     .map(AssertionRolePlayerWire::rebuild)
@@ -482,6 +486,8 @@ enum ReadPatternWire<S = CanonicalValue> {
         mode: Option<String>,
     },
     Links {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_subtypes: bool,
         players: Vec<AssertionRolePlayerWire>,
         relation: u16,
         relation_id: TypeIdWire,
@@ -556,10 +562,12 @@ impl<S: WireScalar> ReadPatternWire<S> {
                 owner: BindingId::new(owner)?,
             },
             Self::Links {
+                include_subtypes,
                 players,
                 relation,
                 relation_id,
             } => QueryPattern::Links {
+                include_subtypes,
                 players: players
                     .into_iter()
                     .map(AssertionRolePlayerWire::rebuild)

@@ -582,6 +582,7 @@ fn convert_assertion_pattern(pattern: &AssertionPattern) -> QueryPattern {
             relation,
             relation_id,
         } => QueryPattern::Links {
+            include_subtypes: false,
             players: players.clone(),
             relation: *relation,
             relation_id: relation_id.clone(),

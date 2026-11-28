@@ -100,6 +100,8 @@ pub struct PlanBuilder {
     bindings: Vec<AssertionBinding>,
     origins: Vec<Origin>,
     types: BTreeMap<BindingId, TypeId>,
+    /// Bindings created by [`Self::subtypes`].
+    subtyped: BTreeSet<BindingId>,
     field_values: BTreeMap<(BindingId, AttributeId), BindingId>,
     names: BTreeSet<String>,
     inputs: Vec<InputColumn>,
@@ -258,6 +260,9 @@ impl PlanBuilder {
         let stem = variable_stem(type_id.label().as_str());
         let binding = self.fresh(&stem, Origin::Thing(stem.clone()));
         self.types.insert(binding, type_id.clone());
+        if include_subtypes {
+            self.subtyped.insert(binding);
+        }
         self.isa(binding, type_id, include_subtypes);
         binding
     }
@@ -393,7 +398,8 @@ impl PlanBuilder {
     }
 
     /// Require `relation` to link `player` in `role`. The relation must be
-    /// a binding from [`Self::exact`] or [`Self::subtypes`].
+    /// a binding from [`Self::exact`] or [`Self::subtypes`]; a subtypes
+    /// binding also matches through its subtypes.
     pub fn links(&mut self, relation: BindingId, role: RoleId, player: BindingId) -> &mut Self {
         let Some(relation_id) = self.types.get(&relation).cloned() else {
             self.fail(builder_error(
@@ -402,11 +408,17 @@ impl PlanBuilder {
             ));
             return self;
         };
-        self.links_as(relation, relation_id, role, player)
+        self.push_read(QueryPattern::Links {
+            include_subtypes: self.subtyped.contains(&relation),
+            players: vec![AssertionRolePlayer::new(role, player)],
+            relation,
+            relation_id,
+        });
+        self
     }
 
-    /// Require `relation`, read as a `relation_id`, to link `player` in
-    /// `role`; one branch per concrete type matches a subtyped relation.
+    /// Require `relation`, read as exactly a `relation_id`, to link `player`
+    /// in `role`; one branch per concrete type matches a subtyped relation.
     pub fn links_as(
         &mut self,
         relation: BindingId,
@@ -415,6 +427,7 @@ impl PlanBuilder {
         player: BindingId,
     ) -> &mut Self {
         self.push_read(QueryPattern::Links {
+            include_subtypes: false,
             players: vec![AssertionRolePlayer::new(role, player)],
             relation,
             relation_id,

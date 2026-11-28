@@ -217,6 +217,7 @@ fn predicate_patterns(
         )?;
         patterns.push(
             QueryPattern::Links {
+                include_subtypes: false,
                 players: vec![AssertionRolePlayer::new(player.role.clone(), binding)],
                 relation: root,
                 relation_id: shape.type_id.clone(),
@@ -565,6 +566,7 @@ fn predicate_probe(
                 for candidate in reference.candidates {
                     let mut patterns = vec![
                         QueryPattern::Links {
+                            include_subtypes: false,
                             relation: root,
                             relation_id: shape.type_id.clone(),
                             players: vec![AssertionRolePlayer::new(role.clone(), player)],
@@ -683,6 +685,7 @@ fn predicate_probe(
             for candidate in reference.candidates {
                 let mut branch = vec![
                     QueryPattern::Links {
+                        include_subtypes: false,
                         relation: root,
                         relation_id: shape.type_id.clone(),
                         players: vec![AssertionRolePlayer::new(role.clone(), player)],

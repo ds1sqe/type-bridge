@@ -54,6 +54,7 @@ impl FixturePlan {
     }
     fn link(&mut self, relation: BindingId, relation_label: &str, role: &str, player: BindingId) {
         self.patterns.push(QueryPattern::Links {
+            include_subtypes: false,
             relation,
             relation_id: TypeId::new(TypeKind::Relation, relation_label).unwrap(),
             players: vec![AssertionRolePlayer::new(

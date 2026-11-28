@@ -290,7 +290,7 @@ fn lower_input_iids(
     Ok(tql::or(branches))
 }
 
-/// One `links` per relation variable and type in a conjunction: the first
+/// One `links` per relation variable, type and subtype mode in a conjunction: the first
 /// occurrence carries every player (`Some`), later ones are dropped (`None`).
 /// Roles of distinct families need distinct edges, so the merge cannot change
 /// which relations match. A repeated role, or two roles related by
@@ -310,13 +310,14 @@ fn merged_links(
     let mut groups = std::collections::BTreeMap::<_, Vec<usize>>::new();
     for (index, pattern) in patterns.iter().enumerate() {
         if let QueryPattern::Links {
+            include_subtypes,
             relation,
             relation_id,
             ..
         } = pattern
         {
             groups
-                .entry((*relation, relation_id))
+                .entry((*relation, relation_id, *include_subtypes))
                 .or_default()
                 .push(index);
         }
@@ -358,24 +359,29 @@ fn lower_scoped_patterns_inner(
 ) -> Result<Vec<tql::Pattern>, Diagnostic> {
     let mut output = Vec::new();
     let merged_links = merged_links(patterns, validated);
-    // `$r isa! T, links (...)` already constrains `$r` to exactly T, so a
-    // standalone `$r isa T;` or `$r isa! T;` in the same conjunction adds nothing.
+    // `$r isa! T, links (...)` already implies a standalone `$r isa T;` or
+    // `$r isa! T;` in the same conjunction, and `$r isa T, links (...)`
+    // implies `$r isa T;`, so that standalone type adds nothing.
     let linked = patterns
         .iter()
         .filter_map(|pattern| match pattern {
             QueryPattern::Links {
+                include_subtypes,
                 relation,
                 relation_id,
                 ..
-            } => Some((*relation, relation_id)),
+            } => Some((*relation, relation_id, *include_subtypes)),
             _ => None,
         })
         .collect::<std::collections::BTreeSet<_>>();
     for (pattern_index, pattern) in patterns.iter().enumerate() {
         if let QueryPattern::Isa {
-            binding, type_id, ..
+            binding,
+            type_id,
+            include_subtypes,
         } = pattern
-            && linked.contains(&(*binding, type_id))
+            && (linked.contains(&(*binding, type_id, false))
+                || (*include_subtypes && linked.contains(&(*binding, type_id, true))))
         {
             continue;
         }
@@ -512,6 +518,7 @@ fn lower_scoped_patterns_inner(
                 }
             }
             QueryPattern::Links {
+                include_subtypes,
                 players,
                 relation,
                 relation_id,
@@ -533,7 +540,7 @@ fn lower_scoped_patterns_inner(
                 output.push(ast(tql::thing(
                     local_variable(bindings, *relation)?,
                     vec![
-                        ast(tql::isa(relation_id.label().as_str(), true))?,
+                        ast(tql::isa(relation_id.label().as_str(), !*include_subtypes))?,
                         ast(tql::links(players))?,
                     ],
                 ))?);

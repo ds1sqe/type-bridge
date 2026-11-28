@@ -225,6 +225,172 @@ async fn optional_bindings_answer_absent_when_their_pattern_does_not_match() {
 
 #[tokio::test]
 #[ignore = "requires TYPE_BRIDGE_OWNERSHIP_LIVE_DATABASE and TYPEDB_ADDRESS"]
+async fn a_subtyped_relation_reached_through_links_matches_its_subtypes() {
+    use type_bridge_contract::id::RoleId;
+    use type_bridge_contract::query_plan::DocumentRole;
+    use type_bridge_contract::query_steps::{Thing, plan};
+    use type_bridge_orm::step_program::StepProgram;
+    let db = database("_subtyped_links").await;
+    let result = tokio::spawn({
+        let db = Arc::clone(&db);
+        async move {
+            let schema_text = "define attribute name, value string; entity account, owns name @key, plays purchase:buyer; \
+                relation purchase, relates buyer; relation rush sub purchase;";
+            db.execute_raw(schema_text, TxType::Schema).await.unwrap();
+            // a1 bought a purchase, a2 a rush, a3 nothing.
+            db.execute_raw(
+                "insert $a1 isa account, has name \"a1\"; $a2 isa account, has name \"a2\"; $a3 isa account, has name \"a3\"; \
+                 (buyer: $a1) isa purchase; (buyer: $a2) isa rush;",
+                TxType::Write,
+            )
+            .await
+            .unwrap();
+            let schema = typeql_to_declared(
+                DocumentId::new("subtyped-links-live.typeql").unwrap(),
+                schema_text,
+            )
+            .unwrap();
+            let account_t = TypeId::new(TypeKind::Entity, "account").unwrap();
+            let purchase_t = TypeId::new(TypeKind::Relation, "purchase").unwrap();
+            let name_a = AttributeId::new("name").unwrap();
+            let buyer = RoleId::new("purchase", "buyer").unwrap();
+            let semantics = ManagedSemanticSchemaFingerprint::compute(
+                SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+                b"subtyped-links-live",
+            )
+            .unwrap();
+            let run = |builder: PlanBuilder| {
+                let db = Arc::clone(&db);
+                let plan = builder.build(&schema, semantics.clone()).unwrap();
+                async move {
+                    let mut tx = db.transaction(TransactionOptions::default());
+                    let answer = tx.stage_plan(&plan).unwrap();
+                    tx.commit().await.unwrap();
+                    (*answer.get().unwrap()).clone()
+                }
+            };
+            let names = |rows: &[serde_json::Value], column: Option<&str>| {
+                let mut names: Vec<_> = rows
+                    .iter()
+                    .map(|row| {
+                        let name = row["account_name"]["value"].as_str().unwrap().to_owned();
+                        (name, column.map(|column| !row[column].is_null()))
+                    })
+                    .collect();
+                names.sort();
+                names
+            };
+
+            // Required: both buyers, the rush one included.
+            let mut builder = PlanBuilder::new();
+            let account = builder.exact(account_t.clone());
+            let name = builder.field(account, name_a.clone());
+            let purchase = builder.subtypes(purchase_t.clone());
+            builder
+                .links(purchase, buyer.clone(), account)
+                .returning(vec![name]);
+            let PlanAnswer::Rows(rows) = run(builder).await else {
+                panic!("rows");
+            };
+            assert_eq!(
+                names(&rows, None),
+                [("a1".to_owned(), None), ("a2".to_owned(), None)]
+            );
+
+            // Optional: a2's rush is present, only a3 has none.
+            let mut builder = PlanBuilder::new();
+            let account = builder.exact(account_t.clone());
+            let name = builder.field(account, name_a.clone());
+            builder.optional();
+            let purchase = builder.subtypes(purchase_t.clone());
+            builder
+                .links(purchase, buyer.clone(), account)
+                .end()
+                .returning(vec![name, purchase]);
+            let PlanAnswer::Rows(rows) = run(builder).await else {
+                panic!("rows");
+            };
+            assert_eq!(
+                names(&rows, Some("purchase")),
+                [
+                    ("a1".to_owned(), Some(true)),
+                    ("a2".to_owned(), Some(true)),
+                    ("a3".to_owned(), Some(false))
+                ]
+            );
+
+            // Negated, with the relation matched outside the negation: of the
+            // six purchase-account pairs, only the two linked ones drop.
+            let mut builder = PlanBuilder::new();
+            let account = builder.exact(account_t.clone());
+            let purchase = builder.subtypes(purchase_t.clone());
+            builder
+                .cross(account, purchase)
+                .not()
+                .links(purchase, buyer.clone(), account)
+                .end()
+                .count();
+            assert_eq!(run(builder).await, PlanAnswer::Count(4));
+
+            // A fetched subtyped relation collects its players and keeps its type.
+            let mut builder = PlanBuilder::new();
+            let account = builder.exact(account_t.clone());
+            let purchase = builder.subtypes(purchase_t.clone());
+            builder
+                .links(purchase, buyer.clone(), account)
+                .fetch(purchase, vec![DocumentRole::collected(buyer.clone())]);
+            let PlanAnswer::Documents(documents) = run(builder).await else {
+                panic!("documents");
+            };
+            let mut types: Vec<_> = documents
+                .iter()
+                .map(|document| {
+                    (
+                        document["_type"].as_str().unwrap().to_owned(),
+                        document["_role_0_players"].as_array().map_or(0, Vec::len),
+                    )
+                })
+                .collect();
+            types.sort();
+            assert_eq!(types, [("purchase".to_owned(), 1), ("rush".to_owned(), 1)], "{documents:?}");
+
+            // The step core records the same shape.
+            let authority = type_bridge_orm::plan_authority::QueryAuthority::from_declared_bytes(
+                &type_bridge_contract::schema::encode_declared_schema(&schema).unwrap(),
+                "subtyped-links-live",
+                "typedb-3.13.6/v1",
+            )
+            .unwrap();
+            let count = |steps| {
+                let db = Arc::clone(&db);
+                let program = StepProgram::without_models(&authority, steps).unwrap();
+                async move {
+                    db.read_step(&program, Default::default())
+                        .await
+                        .unwrap()
+                        .to_json()["value"]
+                        .clone()
+                }
+            };
+            let account = Thing::exact(account_t);
+            let purchase = Thing::subtypes(purchase_t);
+            let bought = purchase.and(purchase.links(buyer.clone(), &account));
+            assert_eq!(
+                count(plan(&[bought.step(), account.step()]).count().record().unwrap()).await,
+                2
+            );
+            // Only a3 bought nothing, not even a rush.
+            let unlinked = account.and(purchase.links(buyer, &account).not());
+            assert_eq!(count(unlinked.step().count().record().unwrap()).await, 1);
+        }
+    })
+    .await;
+    db.delete_database().await.unwrap();
+    result.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires TYPE_BRIDGE_OWNERSHIP_LIVE_DATABASE and TYPEDB_ADDRESS"]
 async fn a_count_over_several_input_rows_counts_each_row() {
     use type_bridge_contract::value::{CanonicalString, ValueTypeTag};
     let db = database("_rows").await;

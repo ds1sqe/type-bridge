@@ -140,7 +140,7 @@ Member names are literal wire names, and each listed member is required.
 | --- | --- |
 | isa | `binding:B`, `type_id:T`, `include_subtypes:boolean` |
 | has | `owner:B`, `attribute:B`, `attribute_id:string` |
-| links | `relation:B`, `relation_id:T`, `players:[{"player":B,"role":R},...]` |
+| links | `relation:B`, `relation_id:T`, `players:[{"player":B,"role":R},...]`; `include_subtypes:true` also matches a relation of a subtype of T and is omitted when false |
 | value | `left:O`, `comparator:string`, `right:O` |
 | or | `branches:[[P,...],...]` |
 | not, try | `patterns:[P,...]` |
@@ -505,6 +505,9 @@ the same program gives the same canonical bytes in every language:
   `reachable` and `function_call` add the remaining patterns. `let_` always
   joins the leading match. A `field_value` first read inside a nested
   conjunction (or one `or` branch) is reused only there.
+- `links` reads the relation as its binding was matched: through a
+  `subtypes` binding it also matches a relation of a subtype
+  (`include_subtypes`). `links_as` reads exactly the type it names.
 - Write and read-stage calls (`select`, `require`, `distinct`, `reduce`,
   `sort`, `offset`, `limit`) append to one stage list in call order.
   Consecutive write calls of the same kind share one stage:
@@ -828,7 +831,7 @@ values. The forms below describe the shared Rust lowering.
 | --- | --- |
 | isa / has / links | `$x isa account;` / `$x has score $s;` / `$r links (member: $x);` |
 | exact ownership | `$s isa! score;` follows `has` only when `score` has declared subtypes in the authority (an out-of-band subtype is then also matched) |
-| links of one relation | Edges of the same relation variable in one conjunction share one `$r isa! T, links (a: $x, b: $y);`, which also replaces a standalone `$r isa! T;` there; a repeated role, or two roles related by `relates b as a`, stays split |
+| links of one relation | Edges of the same relation variable in one conjunction share one `$r isa! T, links (a: $x, b: $y);` (`isa T` with `include_subtypes`), which also replaces a standalone `$r isa! T;` or `$r isa T;` it implies there; a repeated role, or two roles related by `relates b as a`, stays split |
 | value | `$s >= $minimum;` and corresponding comparator symbols |
 | string pattern from a given column | `$s like "^P.*";`; with several distinct values, `{ $input == "P"; $s like "^P.*"; } or { ... };` keeps each rendering on its row |
 | or / not / try | `{ ... } or { ... };` / `not { ... };` / `try { ... };` |

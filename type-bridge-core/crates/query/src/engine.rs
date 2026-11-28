@@ -624,17 +624,25 @@ fn refine_pattern(
             Ok(owner_changed || attribute_changed)
         }
         QueryPattern::Links {
+            include_subtypes,
             players,
             relation,
             relation_id,
         } => {
-            if relation_id.kind() != TypeKind::Relation || !schema.types().contains_key(relation_id)
-            {
+            let Some(resolved) = schema
+                .types()
+                .get(relation_id)
+                .filter(|_| relation_id.kind() == TypeKind::Relation)
+            else {
                 return Err(fail(codes.unknown_relation));
+            };
+            let mut allowed = BTreeSet::from([relation_id.clone()]);
+            if *include_subtypes {
+                allowed.extend(resolved.subtypes().iter().cloned());
             }
             let mut changed = intersect_mut(
                 domains.get_mut(relation).expect("declared relation"),
-                &BTreeSet::from([relation_id.clone()]),
+                &allowed,
             );
             for player in players {
                 let role = schema

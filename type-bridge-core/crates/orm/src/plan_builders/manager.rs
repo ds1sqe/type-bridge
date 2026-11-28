@@ -275,6 +275,7 @@ impl ManagerPlans {
             let before = branches.len();
             for role in roles {
                 branches.push(vec![QueryPattern::Links {
+                    include_subtypes: false,
                     relation,
                     relation_id: candidate.clone(),
                     players: vec![AssertionRolePlayer::new(role.clone(), player.player())],

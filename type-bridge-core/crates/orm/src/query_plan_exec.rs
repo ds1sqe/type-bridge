@@ -3162,9 +3162,14 @@ mod tests {
         use type_bridge_contract::id::{RoleId, TypeId, TypeKind};
         use type_bridge_contract::query_plan::PlanBuilder;
         let role = |name| RoleId::new("purchase", name).unwrap();
-        for repeated in [false, true] {
+        for (repeated, subtypes) in [(false, false), (true, false), (false, true), (true, true)] {
             let mut builder = PlanBuilder::new();
-            let purchase = builder.exact(TypeId::new(TypeKind::Relation, "purchase").unwrap());
+            let purchase_t = TypeId::new(TypeKind::Relation, "purchase").unwrap();
+            let purchase = if subtypes {
+                builder.subtypes(purchase_t)
+            } else {
+                builder.exact(purchase_t)
+            };
             let buyer = builder.exact(TypeId::new(TypeKind::Entity, "account").unwrap());
             let other = if repeated {
                 builder.exact(TypeId::new(TypeKind::Entity, "account").unwrap())
@@ -3185,14 +3190,17 @@ mod tests {
                 .unwrap();
             let name = |binding| local_variable(plan.bindings(), binding).unwrap();
             let (purchase, buyer, other) = (name(purchase), name(buyer), name(other));
+            // `links` reads the relation as its binding does: a subtypes
+            // binding still matches a relation of a subtype of purchase.
+            let isa = if subtypes { "isa" } else { "isa!" };
             let links = if repeated {
                 format!(
-                    "${purchase} isa! purchase, links (buyer: ${buyer}); ${purchase} isa! purchase, links (buyer: ${other});"
+                    "${purchase} {isa} purchase, links (buyer: ${buyer}); ${purchase} {isa} purchase, links (buyer: ${other});"
                 )
             } else {
-                format!("${purchase} isa! purchase, links (buyer: ${buyer}, item: ${other});")
+                format!("${purchase} {isa} purchase, links (buyer: ${buyer}, item: ${other});")
             };
-            // The exact type in `links` makes the standalone `isa! purchase` redundant.
+            // The type in `links` makes the standalone `isa` of purchase redundant.
             let other_type = if repeated { "account" } else { "item" };
             assert_same_ast(
                 &typeql(&plan).0,

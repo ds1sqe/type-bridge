@@ -911,6 +911,55 @@ fn authored_write_model_fetch_checks_ordinary_roles_after_an_ordered_role() {
 }
 
 #[test]
+fn links_of_a_subtypes_relation_match_its_subtypes() {
+    use type_bridge_contract::query_plan::decode_query_plan;
+    let schema = schema_with_subtype_role();
+    let child = TypeId::new(TypeKind::Relation, "child-membership").unwrap();
+    for subtypes in [false, true] {
+        let mut plan = PlanBuilder::new();
+        let account = plan.exact(entity("account"));
+        let membership = if subtypes {
+            plan.subtypes(relation())
+        } else {
+            plan.exact(relation())
+        };
+        plan.links(membership, role(), account)
+            .returning(vec![membership]);
+        let built = plan.build(&schema, semantics()).unwrap();
+        let links = built
+            .pipeline()
+            .iter()
+            .flat_map(|stage| match stage {
+                Stage::Match { patterns } => patterns.as_slice(),
+                _ => &[],
+            })
+            .find_map(|pattern| match pattern {
+                Pattern::Read(QueryPattern::Links {
+                    include_subtypes, ..
+                }) => Some(*include_subtypes),
+                _ => None,
+            });
+        assert_eq!(links, Some(subtypes));
+        assert_eq!(
+            built.binding_types(membership).unwrap().contains(&child),
+            subtypes
+        );
+        // An exact links keeps its bytes; the subtype mode round-trips.
+        let bytes = built.canonical_bytes().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&bytes).contains(r#""include_subtypes":true,"kind":"links""#),
+            subtypes
+        );
+        let decoded = decode_query_plan(&bytes, &schema).unwrap();
+        assert_eq!(decoded.canonical_bytes().unwrap(), bytes);
+        assert_eq!(
+            decoded.binding_types(membership),
+            built.binding_types(membership)
+        );
+    }
+}
+
+#[test]
 fn model_writes_refuse_missing_subtype_roles_before_staging() {
     use type_bridge_contract::query_plan::DocumentRole;
     let schema = schema_with_subtype_role();

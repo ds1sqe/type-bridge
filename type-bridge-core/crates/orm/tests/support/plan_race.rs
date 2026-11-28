@@ -1058,6 +1058,7 @@ pub fn scoped_given_iid_input(
             type_id: entity("account"),
         },
         QueryPattern::Links {
+            include_subtypes: false,
             relation: id(0),
             relation_id: purchase_type(),
             players: vec![AssertionRolePlayer::new(role("buyer"), id(1))],

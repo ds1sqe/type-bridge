@@ -1227,14 +1227,9 @@ impl Flatten {
                 role,
                 player,
             } => {
-                let relation_binding = self.thing(relation)?;
+                let relation = self.thing(relation)?;
                 let player = self.thing(player)?;
-                self.builder.links_as(
-                    relation_binding,
-                    relation.type_id().clone(),
-                    role.clone(),
-                    player,
-                );
+                self.builder.links(relation, role.clone(), player);
             }
             ConditionNode::Has {
                 thing,

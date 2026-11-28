@@ -644,6 +644,7 @@ fn canonical_pattern(
                     binding(*attribute, key)
                 ),
                 QueryPattern::Links {
+                    include_subtypes,
                     players,
                     relation,
                     relation_id,
@@ -655,7 +656,7 @@ fn canonical_pattern(
                         })
                         .collect();
                     format!(
-                        "{RANK_LINKS}links:{}:{}:{}",
+                        "{RANK_LINKS}links:{}:{}:{include_subtypes}:{}",
                         binding(*relation, key),
                         json(relation_id),
                         players.join(",")

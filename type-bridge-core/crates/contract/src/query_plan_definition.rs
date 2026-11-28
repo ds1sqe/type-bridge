@@ -2701,6 +2701,20 @@ impl<'a> SchemaIndex<'a> {
         }
         result
     }
+    /// `type_id`, and with `include_subtypes` every declared subtype.
+    fn candidates(&self, type_id: &TypeId, include_subtypes: bool) -> BTreeSet<TypeId> {
+        let mut candidates = BTreeSet::from([type_id.clone()]);
+        if include_subtypes {
+            for fact in self.schema.facts() {
+                if let SchemaFact::Type(fact) = fact
+                    && self.ancestors(fact.id()).contains(type_id)
+                {
+                    candidates.insert(fact.id().clone());
+                }
+            }
+        }
+        candidates
+    }
     fn exists(&self, type_id: &TypeId) -> Result<(), Diagnostic> {
         if self
             .schema
@@ -2824,17 +2838,7 @@ impl<'a> SchemaIndex<'a> {
                 include_subtypes,
             } => {
                 self.read_type(type_id, *include_subtypes)?;
-                let mut candidates = BTreeSet::from([type_id.clone()]);
-                if *include_subtypes {
-                    for fact in self.schema.facts() {
-                        if let SchemaFact::Type(fact) = fact
-                            && self.ancestors(fact.id()).contains(type_id)
-                        {
-                            candidates.insert(fact.id().clone());
-                        }
-                    }
-                }
-                constrain(types, *binding, candidates);
+                constrain(types, *binding, self.candidates(type_id, *include_subtypes));
             }
             QueryPattern::HasType {
                 attribute,
@@ -2906,12 +2910,17 @@ impl<'a> SchemaIndex<'a> {
                 constrain(types, *attribute, BTreeSet::from([id]));
             }
             QueryPattern::Links {
+                include_subtypes,
                 relation,
                 relation_id,
                 ..
             } => {
                 self.exists(relation_id)?;
-                constrain(types, *relation, BTreeSet::from([relation_id.clone()]));
+                constrain(
+                    types,
+                    *relation,
+                    self.candidates(relation_id, *include_subtypes),
+                );
             }
             QueryPattern::Or { branches } => {
                 let mut alternatives = BTreeMap::<BindingId, BTreeSet<TypeId>>::new();

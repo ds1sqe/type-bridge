@@ -717,6 +717,7 @@ fn build_many_shape(
                 if matches!(kind, WriteKind::Delete | WriteKind::DeleteReturning) {
                     patterns.push(
                         QueryPattern::Links {
+                            include_subtypes: false,
                             relation: root,
                             relation_id: shape.type_id.clone(),
                             players: vec![
@@ -755,6 +756,7 @@ fn build_many_shape(
                     )?;
                     if matches!(kind, WriteKind::Delete | WriteKind::DeleteReturning) {
                         guard.push(QueryPattern::Links {
+                            include_subtypes: false,
                             relation: root,
                             relation_id: shape.type_id.clone(),
                             players: vec![

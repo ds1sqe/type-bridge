@@ -181,11 +181,15 @@ pub enum QueryPattern {
     },
     /// Bind a relation and role-qualified players.
     Links {
+        /// Whether a relation of a subtype of `relation_id` also matches;
+        /// omitted from the wire when false.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        include_subtypes: bool,
         /// Role-qualified player bindings.
         players: Vec<AssertionRolePlayer>,
         /// The bound relation instance.
         relation: BindingId,
-        /// The exact relation type.
+        /// The relation type.
         relation_id: TypeId,
     },
     /// Compare two exact typed scalar operands.
