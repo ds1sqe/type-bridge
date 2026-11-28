@@ -38,7 +38,7 @@ fn reference_from_parts(
     checksum: Option<&str>,
 ) -> Result<LegacyMigrationReference, Diagnostic> {
     let checksum = checksum.ok_or_else(|| {
-        failure(
+        Diagnostic::new(
             ErrorCode::MIGRATION_LEGACY_IMPORT_MISSING_CHECKSUM,
             "legacy migration carries no recorded checksum",
         )
@@ -52,10 +52,6 @@ fn reference_from_parts(
 
 fn legacy_key(app_label: &str, name: &str) -> String {
     format!("{app_label}:{name}")
-}
-
-fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }
 
 #[cfg(test)]

@@ -166,7 +166,7 @@ pub async fn verify_catalog_state(
         .and_then(|id| catalog.graph().manifest(id))
         .map(|manifest| manifest.source_schema())
         .ok_or_else(|| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::MIGRATION_CATALOG_VERIFY_EMPTY_HISTORY,
                 "read-only catalog verification requires a replay-verified genesis manifest",
             )
@@ -182,7 +182,7 @@ pub async fn verify_catalog_state(
         .schema_text()
         .await
         .map_err(|_| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::MIGRATION_CATALOG_VERIFY_EXPORT_FAILED,
                 "managed database schema export failed during read-only catalog verification",
             )
@@ -195,7 +195,7 @@ pub async fn verify_catalog_state(
     )?;
     let after = applied_basis(store.load_applied_read_only(&scope).await?);
     if before != after {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_CATALOG_VERIFY_MIXED_AUTHORITY,
             "applied migration authority changed during read-only catalog verification",
         ));
@@ -279,10 +279,6 @@ fn execution_group_limit() -> Diagnostic {
         ErrorCode::MIGRATION_EXECUTION_GROUP_LIMIT,
         "migration plan exceeds the transaction-group execution ceiling",
     )
-}
-
-fn failure(code: ErrorCode, message: &str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }
 
 fn catalog_binding(

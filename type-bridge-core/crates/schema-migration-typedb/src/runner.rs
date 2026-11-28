@@ -180,7 +180,7 @@ impl LegacyExecutionBinding {
             return Ok(Self::Absent);
         }
         let authority = authority.ok_or_else(|| {
-            legacy_import_failure(
+            Diagnostic::new(
                 ErrorCode::MIGRATION_LEGACY_ADOPTED_GENESIS_MISSING,
                 "an active legacy bridge requires the retained adopted-genesis authority",
             )
@@ -205,7 +205,7 @@ impl LegacyExecutionBinding {
                     .await?
                     .is_some()
                 {
-                    return Err(legacy_import_failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_WITHOUT_BRIDGE,
                         "managed database carries a cutover anchor without an active bridge",
                     ));
@@ -225,7 +225,7 @@ impl LegacyExecutionBinding {
             Self::Absent => match observe_legacy_cutover_anchor(transaction, managed_scope).await {
                 Ok(anchor_fingerprint) => {
                     let drift = anchor_fingerprint.as_ref().map(|_| {
-                        legacy_import_failure(
+                        Diagnostic::new(
                             ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_WITHOUT_BRIDGE,
                             "managed database carries a cutover anchor without an active bridge",
                         )
@@ -273,13 +273,13 @@ impl LegacyBridgeBinding {
         managed_scope: &str,
     ) -> Result<Self, Diagnostic> {
         if !bridge.is_legacy_bridge() {
-            return Err(legacy_import_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_LEGACY_IMPORT_GUARD_PLAN_MISMATCH,
                 "legacy binding requires the verified bridge manifest",
             ));
         }
         let expected_applied_set = bridge.legacy_applied_set().cloned().ok_or_else(|| {
-            legacy_import_failure(
+            Diagnostic::new(
                 ErrorCode::MIGRATION_LEGACY_APPLIED_SET_MISSING,
                 "verified legacy bridge has no complete applied-set binding",
             )
@@ -307,11 +307,11 @@ impl LegacyBridgeBinding {
     ) -> Result<(), Diagnostic> {
         match load_legacy_cutover_anchor(transaction, &self.managed_scope).await? {
             Some(observed) if observed == self.anchor_fingerprint => Ok(()),
-            Some(_) => Err(legacy_import_failure(
+            Some(_) => Err(Diagnostic::new(
                 ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_MISMATCH,
                 "managed database carries a different legacy cutover anchor",
             )),
-            None => Err(legacy_import_failure(
+            None => Err(Diagnostic::new(
                 ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_MISSING,
                 "active legacy bridge has no managed-side cutover anchor",
             )),
@@ -344,11 +344,11 @@ impl LegacyBridgeBinding {
             };
         let drift = match anchor_fingerprint.as_deref() {
             Some(anchor) if anchor == self.anchor_fingerprint => None,
-            Some(_) => Some(legacy_import_failure(
+            Some(_) => Some(Diagnostic::new(
                 ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_MISMATCH,
                 "managed database carries a different legacy cutover anchor",
             )),
-            None => Some(legacy_import_failure(
+            None => Some(Diagnostic::new(
                 ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_MISSING,
                 "active legacy bridge has no managed-side cutover anchor",
             )),
@@ -466,7 +466,7 @@ impl<'a> LegacyBoundStore<'a> {
             .validate_contents(guard, self.managed_scope)
             .await?;
         let export = self.managed_database.schema_text().await.map_err(|error| {
-            legacy_import_failure(
+            Diagnostic::new(
                 ErrorCode::MIGRATION_LEGACY_CHECKPOINT_LIVE_EXPORT_FAILED,
                 "managed schema cannot be exported inside the terminal checkpoint guard",
             )
@@ -485,7 +485,7 @@ impl<'a> LegacyBoundStore<'a> {
             self.observation_authority,
         )?;
         if observed != *expected {
-            return Err(legacy_import_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_LEGACY_CHECKPOINT_LIVE_STATE_MISMATCH,
                 "terminal checkpoint guard did not observe the exact committed managed state",
             ));
@@ -502,7 +502,7 @@ impl<'a> LegacyBoundStore<'a> {
             .applied_checkpoints
             .get(record.migration_id())
             .ok_or_else(|| {
-                legacy_import_failure(
+                Diagnostic::new(
                     ErrorCode::MIGRATION_LEGACY_CHECKPOINT_RECORD_MISMATCH,
                     "applied checkpoint is absent from the bound verified apply plan",
                 )
@@ -512,7 +512,7 @@ impl<'a> LegacyBoundStore<'a> {
             .schema_transaction()
             .await
             .map_err(|error| {
-                legacy_import_failure(
+                Diagnostic::new(
                     ErrorCode::MIGRATION_LEGACY_BINDING_GUARD_UNAVAILABLE,
                     "managed schema transaction cannot guard applied checkpoint publication",
                 )
@@ -542,7 +542,7 @@ impl<'a> LegacyBoundStore<'a> {
             .rolled_back_checkpoints
             .get(record.migration_id())
             .ok_or_else(|| {
-                legacy_import_failure(
+                Diagnostic::new(
                     ErrorCode::MIGRATION_LEGACY_CHECKPOINT_RECORD_MISMATCH,
                     "rollback checkpoint is absent from the bound verified rollback plan",
                 )
@@ -552,7 +552,7 @@ impl<'a> LegacyBoundStore<'a> {
             .schema_transaction()
             .await
             .map_err(|error| {
-                legacy_import_failure(
+                Diagnostic::new(
                     ErrorCode::MIGRATION_LEGACY_BINDING_GUARD_UNAVAILABLE,
                     "managed schema transaction cannot guard rollback checkpoint publication",
                 )
@@ -822,7 +822,7 @@ impl TypeDbMigrationRunner {
                 .manifest(id)
                 .is_some_and(|manifest| manifest.is_legacy_bridge())
         }) {
-            return Err(legacy_import_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_LEGACY_IMPORT_REQUIRED,
                 "a legacy bridge can be established only by the guarded legacy import command",
             )
@@ -938,7 +938,7 @@ impl TypeDbMigrationRunner {
         }
 
         let export = self.managed_database.schema_text().await.map_err(|error| {
-            upgrade_profile_failure(
+            Diagnostic::new(
                 ErrorCode::MIGRATION_UPGRADE_PROFILE_LIVE_EXPORT_FAILED,
                 "managed database schema cannot be exported for the profile upgrade",
             )
@@ -1013,7 +1013,7 @@ impl TypeDbMigrationRunner {
             .await?;
 
         let export = self.managed_database.schema_text().await.map_err(|error| {
-            legacy_import_failure(
+            Diagnostic::new(
                 ErrorCode::MIGRATION_TYPEDB_EXPORT_UNREADABLE,
                 "managed database schema export failed during verification",
             )
@@ -1197,14 +1197,14 @@ impl TypeDbMigrationRunner {
                 .manifest(id)
                 .is_some_and(|manifest| manifest.is_legacy_bridge())
         }) {
-            return Err(legacy_import_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_ROLLBACK_LEGACY_BRIDGE_PERMANENT,
                 "the legacy cutover bridge is a permanent lineage root and cannot be rolled back",
             )
             .into());
         }
         if removals.iter().any(|id| graph.manifest(id).is_none()) {
-            return Err(legacy_import_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_HISTORY_UNKNOWN_ROLLBACK_TARGET,
                 "rollback target is outside verified history",
             )
@@ -1369,7 +1369,7 @@ impl TypeDbMigrationRunner {
         let expected = graph
             .manifest(first)
             .ok_or_else(|| {
-                legacy_import_failure(
+                Diagnostic::new(
                     ErrorCode::MIGRATION_LEGACY_BASIS_MANIFEST_MISSING,
                     "applied frontier references a missing verified manifest",
                 )
@@ -1380,14 +1380,14 @@ impl TypeDbMigrationRunner {
             let state = graph
                 .manifest(id)
                 .ok_or_else(|| {
-                    legacy_import_failure(
+                    Diagnostic::new(
                         ErrorCode::MIGRATION_LEGACY_BASIS_MANIFEST_MISSING,
                         "applied frontier references a missing verified manifest",
                     )
                 })?
                 .target_state();
             if state != &expected {
-                return Err(legacy_import_failure(
+                return Err(Diagnostic::new(
                     ErrorCode::MIGRATION_LEGACY_BASIS_STATE_DIVERGENT,
                     "applied frontier does not identify one exact managed state",
                 ));
@@ -1405,14 +1405,14 @@ impl TypeDbMigrationRunner {
         let mut observed = BTreeSet::new();
         for entry in entries {
             if !observed.insert(entry.record().migration_id().clone()) {
-                return Err(legacy_import_failure(
+                return Err(Diagnostic::new(
                     ErrorCode::MIGRATION_LEGACY_V2_BASIS_DUPLICATE,
                     "companion journal contains a duplicate active migration identity",
                 ));
             }
         }
         if &observed != expected {
-            return Err(legacy_import_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_LEGACY_V2_BASIS_CHANGED,
                 "companion-journal applied basis changed across the guarded boundary",
             ));
@@ -1443,10 +1443,7 @@ impl TypeDbMigrationRunner {
                     // the coordinator; the ledger alone may lag a committed schema group.
                     if let Some(expected_live) = expected_live {
                         let export = self.managed_database.schema_text().await.map_err(|error| {
-                            legacy_import_failure(
-                                ErrorCode::MIGRATION_LEGACY_BOUNDARY_LIVE_EXPORT_FAILED,
-                                "managed schema cannot be exported inside the guarded pair boundary",
-                            )
+                            Diagnostic::new(ErrorCode::MIGRATION_LEGACY_BOUNDARY_LIVE_EXPORT_FAILED, "managed schema cannot be exported inside the guarded pair boundary")
                             .with_detail("provider", error.to_string())
                         })?;
                         require_active_managed_fence(&mut guard, &lease).await?;
@@ -1463,10 +1460,7 @@ impl TypeDbMigrationRunner {
                             observation_authority,
                         )?;
                         if observed != *expected_live {
-                            return Err(legacy_import_failure(
-                                ErrorCode::MIGRATION_LEGACY_BOUNDARY_LIVE_STATE_MISMATCH,
-                                "guarded pair boundary did not observe the exact current managed state",
-                            ));
+                            return Err(Diagnostic::new(ErrorCode::MIGRATION_LEGACY_BOUNDARY_LIVE_STATE_MISMATCH, "guarded pair boundary did not observe the exact current managed state"));
                         }
                     }
                     require_active_managed_fence(&mut guard, &lease).await
@@ -1474,7 +1468,7 @@ impl TypeDbMigrationRunner {
                 .await;
                 finish_schema_guard(&mut guard, result, "legacy pair boundary inspection").await
             }
-            Err(error) => Err(legacy_import_failure(
+            Err(error) => Err(Diagnostic::new(
                 ErrorCode::MIGRATION_LEGACY_BINDING_GUARD_UNAVAILABLE,
                 "managed schema transaction cannot guard the legacy pair boundary",
             )
@@ -1506,7 +1500,7 @@ impl TypeDbMigrationRunner {
             .find(|(_, manifest)| manifest.is_legacy_bridge())
             .map(|(_, bridge)| {
                 let authority = adopted.ok_or_else(|| {
-                    legacy_import_failure(
+                    Diagnostic::new(
                         ErrorCode::MIGRATION_LEGACY_ADOPTED_GENESIS_MISSING,
                         "legacy import requires adopted genesis authority",
                     )
@@ -1530,7 +1524,7 @@ impl TypeDbMigrationRunner {
             return Ok(None);
         };
         let source = std::str::from_utf8(&bytes).map_err(|_| {
-            legacy_import_failure(
+            Diagnostic::new(
                 ErrorCode::MIGRATION_ADOPTED_GENESIS_NOT_UTF8,
                 "stored adopted genesis is not valid UTF-8",
             )
@@ -1542,14 +1536,14 @@ impl TypeDbMigrationRunner {
         if stored.declared().declared_identity_fingerprint()
             != self.genesis_source.declared_identity_fingerprint()
         {
-            return Err(legacy_import_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_ADOPTED_GENESIS_RUNNER_MISMATCH,
                 "runner genesis does not match the stored adopted-genesis authority",
             ));
         }
 
         let export = self.managed_database.schema_text().await.map_err(|error| {
-            legacy_import_failure(
+            Diagnostic::new(
                 ErrorCode::MIGRATION_ADOPTED_EXTENSION_EXPORT_FAILED,
                 "managed database schema cannot be exported for released-extension verification",
             )
@@ -1566,10 +1560,6 @@ impl TypeDbMigrationRunner {
     }
 }
 
-fn upgrade_profile_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
-}
-
 /// Return the history's profile-upgrade bridge into the runner's profile.
 ///
 /// The bridge must move to exactly the runner context's profile from a
@@ -1583,7 +1573,7 @@ fn require_profile_upgrade_bridge<'g>(
         .map(|(_, manifest)| manifest)
         .find(|manifest| manifest.is_profile_bridge())
         .ok_or_else(|| {
-            upgrade_profile_failure(
+            Diagnostic::new(
                 ErrorCode::MIGRATION_UPGRADE_PROFILE_BRIDGE_MISSING,
                 "the canonical history carries no profile-upgrade bridge to record",
             )
@@ -1595,7 +1585,7 @@ fn require_profile_upgrade_bridge<'g>(
     let newer = MigrationProfile::for_semantic_profile(context.semantic_profile())
         .is_some_and(|to| from < to);
     if bridge.semantic_profile().id() != context.semantic_profile() || !newer {
-        return Err(upgrade_profile_failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_UPGRADE_PROFILE_TARGET_MISMATCH,
             "the profile bridge does not move to a newer profile equal to the execution profile",
         )
@@ -1624,7 +1614,7 @@ fn profile_upgrade_bridge_recorded(
         return Ok(true);
     }
     if graph.applied_frontier(basis)? != bridge.parents() {
-        return Err(upgrade_profile_failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_UPGRADE_PROFILE_LEDGER_NOT_AT_BRIDGE_PARENT,
             "the applied ledger does not stand at the last migration before the profile bridge",
         ));
@@ -1639,16 +1629,12 @@ fn require_profile_upgrade_live_state(
     bridge: &VerifiedSchemaMigrationManifest,
 ) -> Result<(), Diagnostic> {
     if live != bridge.target_state() {
-        return Err(upgrade_profile_failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_UPGRADE_PROFILE_LIVE_DRIFT,
             "live managed schema differs from the history head it is upgraded from",
         ));
     }
     Ok(())
-}
-
-fn legacy_import_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }
 
 async fn finish_schema_guard<T>(
@@ -1673,7 +1659,7 @@ fn schema_guard_cleanup_failure(
     primary: Option<&Diagnostic>,
     operation: &'static str,
 ) -> Diagnostic {
-    let mut diagnostic = legacy_import_failure(
+    let mut diagnostic = Diagnostic::new(
         ErrorCode::MIGRATION_LEGACY_SCHEMA_GUARD_CLEANUP_UNCERTAIN,
         "managed schema guard termination was not acknowledged; a fresh runner must recover",
     )
@@ -1693,7 +1679,7 @@ fn combine_diagnostics(
     primary: Diagnostic,
     secondary: Diagnostic,
 ) -> Diagnostic {
-    legacy_import_failure(code, message)
+    Diagnostic::new(code, message)
         .with_detail("primary_code", primary.code().as_str().to_owned())
         .with_detail("primary", primary.to_string())
         .with_detail("secondary_code", secondary.code().as_str().to_owned())
@@ -1724,7 +1710,7 @@ fn managed_state_derivation_diagnostic(error: DeltaError) -> Diagnostic {
             .next()
             .map(|entry| entry.diagnostic().clone())
             .unwrap_or_else(|| {
-                legacy_import_failure(
+                Diagnostic::new(
                     ErrorCode::MIGRATION_LEGACY_BASIS_STATE_UNAVAILABLE,
                     "applied basis cannot be bound to an exact managed state",
                 )
@@ -1739,7 +1725,7 @@ fn reconcile_verify_snapshots(
     after: LegacyBindingReadInspection,
 ) -> Option<Diagnostic> {
     if basis_before != basis_after || before.snapshot != after.snapshot {
-        return Some(legacy_import_failure(
+        return Some(Diagnostic::new(
             ErrorCode::MIGRATION_LEGACY_VERIFY_MIXED_TIME,
             "migration authority changed while the live schema was exported",
         ));
@@ -1748,7 +1734,7 @@ fn reconcile_verify_snapshots(
 }
 
 fn read_guard_cleanup_failure(cleanup: OrmError, primary: Option<&Diagnostic>) -> Diagnostic {
-    let mut diagnostic = legacy_import_failure(
+    let mut diagnostic = Diagnostic::new(
         ErrorCode::MIGRATION_LEGACY_READ_GUARD_CLEANUP_UNCERTAIN,
         "read-only legacy binding snapshot termination was not acknowledged",
     )
@@ -1771,13 +1757,13 @@ async fn load_verified_legacy_partition(
         .await
         .map_err(|error: LegacyCutoverSentinelError| {
             if error.is_contract_violation() {
-                legacy_import_failure(
+                Diagnostic::new(
                     ErrorCode::MIGRATION_LEGACY_CUTOVER_SENTINEL_INVALID,
                     "managed legacy ledger violates the exact V2 cutover-sentinel contract",
                 )
                 .with_detail("sentinel", error.to_string())
             } else {
-                legacy_import_failure(
+                Diagnostic::new(
                     ErrorCode::MIGRATION_LEGACY_APPLIED_SET_UNREADABLE,
                     unreadable_message,
                 )
@@ -1792,7 +1778,7 @@ async fn load_legacy_applied_read_only(
     expectation: LegacyCutoverSentinelExpectation<'_>,
 ) -> Result<Vec<AppliedMigrationRecord>, Diagnostic> {
     let mut transaction = managed_database.read_transaction().await.map_err(|error| {
-        legacy_import_failure(
+        Diagnostic::new(
             ErrorCode::MIGRATION_LEGACY_IMPORT_LEDGER_UNREADABLE,
             "legacy applied ledger cannot be read from a managed read-only snapshot",
         )
@@ -1820,7 +1806,7 @@ async fn inspect_legacy_binding_read_only(
     managed_scope: &str,
 ) -> Result<LegacyBindingReadInspection, Diagnostic> {
     let mut transaction = managed_database.read_transaction().await.map_err(|error| {
-        legacy_import_failure(
+        Diagnostic::new(
             ErrorCode::MIGRATION_LEGACY_BINDING_READ_UNAVAILABLE,
             "read-only verification cannot open a managed snapshot",
         )
@@ -1932,7 +1918,7 @@ async fn observe_legacy_cutover_anchor(
             .get("label")
             .and_then(|value| value.get("value").unwrap_or(value).as_str())
             .ok_or_else(|| {
-                LegacyAnchorObservationError::Infrastructure(legacy_import_failure(
+                LegacyAnchorObservationError::Infrastructure(Diagnostic::new(
                     ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_PROVIDER_CONTRACT,
                     "legacy cutover anchor schema fetch returned a malformed label",
                 ))
@@ -1967,7 +1953,7 @@ fn parse_legacy_cutover_anchor(
     managed_scope: &str,
 ) -> Result<Option<String>, Diagnostic> {
     if existence.len() > 1 {
-        return Err(legacy_import_failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_DUPLICATE,
             "managed database carries multiple legacy cutover anchors",
         ));
@@ -1976,7 +1962,7 @@ fn parse_legacy_cutover_anchor(
         return Ok(None);
     }
     if existence.len() != 1 || values.len() != 1 {
-        return Err(legacy_import_failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_MALFORMED,
             "managed legacy cutover singleton is missing required exact fields",
         ));
@@ -1987,7 +1973,7 @@ fn parse_legacy_cutover_anchor(
             .get(field)
             .and_then(|value| value.get("value").unwrap_or(value).as_str())
             .ok_or_else(|| {
-                legacy_import_failure(
+                Diagnostic::new(
                     ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_MALFORMED,
                     "managed legacy cutover anchor has a malformed scalar field",
                 )
@@ -1995,13 +1981,13 @@ fn parse_legacy_cutover_anchor(
             })
     };
     if scalar("key")? != LEGACY_CUTOVER_SINGLETON_KEY {
-        return Err(legacy_import_failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_FOREIGN,
             "managed database carries a foreign legacy cutover singleton key",
         ));
     }
     if scalar("scope")? != managed_scope {
-        return Err(legacy_import_failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_FOREIGN,
             "managed database carries a legacy cutover anchor for another scope",
         ));
@@ -2012,7 +1998,7 @@ fn parse_legacy_cutover_anchor(
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     {
-        return Err(legacy_import_failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_MALFORMED,
             "managed legacy cutover anchor fingerprint is malformed",
         ));
@@ -2034,20 +2020,20 @@ pub(crate) async fn legacy_anchor_plan_values(
         )
         .await
         .map_err(|error| {
-            legacy_import_failure(
+            Diagnostic::new(
                 ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_UNREADABLE,
                 "managed legacy cutover anchor cannot be read",
             )
             .with_detail("provider", error.to_string())
         })?;
     let answer = answers.into_iter().next().ok_or_else(|| {
-        legacy_import_failure(
+        Diagnostic::new(
             ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_PROVIDER_CONTRACT,
             "legacy cutover anchor plan returned no result",
         )
     })?;
     query.documents(answer).map_err(|_| {
-        legacy_import_failure(
+        Diagnostic::new(
             ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_PROVIDER_CONTRACT,
             "legacy cutover anchor plan returned malformed scalar values",
         )
@@ -2059,14 +2045,14 @@ async fn legacy_anchor_query_values(
     query: &str,
 ) -> Result<Vec<serde_json::Value>, Diagnostic> {
     match transaction.query(query).await.map_err(|error| {
-        legacy_import_failure(
+        Diagnostic::new(
             ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_UNREADABLE,
             "managed legacy cutover anchor cannot be read",
         )
         .with_detail("provider", error.to_string())
     })? {
         QueryResult::Documents(values) | QueryResult::Rows(values) => Ok(values),
-        QueryResult::Ok => Err(legacy_import_failure(
+        QueryResult::Ok => Err(Diagnostic::new(
             ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_PROVIDER_CONTRACT,
             "legacy cutover anchor fetch returned no document result",
         )),
@@ -2077,7 +2063,7 @@ fn anchor_typeql_query(
     build: impl FnOnce() -> Result<tql::Query, tql::TqlError>,
 ) -> Result<String, Diagnostic> {
     build().and_then(|query| tql::render(&query)).map_err(|_| {
-        legacy_import_failure(
+        Diagnostic::new(
             ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_TYPEQL_SHAPE,
             "legacy anchor query cannot be lowered to TypeQL",
         )
@@ -2090,7 +2076,7 @@ fn expected_managed_internal_schema() -> Result<DeclaredSchema, Diagnostic> {
         MANAGED_FENCE_SCHEMA_TYPEQL,
     )
     .map_err(|_| {
-        legacy_import_failure(
+        Diagnostic::new(
             ErrorCode::MIGRATION_LEGACY_IMPORT_INTERNAL_CONTRACT_INVALID,
             "frozen canonical control schema cannot be normalized",
         )
@@ -2104,7 +2090,7 @@ fn read_optional_stored_genesis(
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => {
-            return Err(legacy_import_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_LEGACY_IMPORT_GENESIS_UNREADABLE,
                 "stored adopted genesis cannot be read as a regular file",
             ));
@@ -2118,13 +2104,13 @@ fn read_optional_stored_genesis(
     )
     .read_to_end(&mut bytes)
     .map_err(|_| {
-        legacy_import_failure(
+        Diagnostic::new(
             ErrorCode::MIGRATION_LEGACY_IMPORT_GENESIS_UNREADABLE,
             "stored adopted genesis cannot be read",
         )
     })?;
     if bytes.len() > MAX_TYPEQL_SCHEMA_BYTES {
-        return Err(legacy_import_failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_LEGACY_IMPORT_GENESIS_OVERSIZED,
             "stored adopted genesis exceeds the schema byte ceiling",
         ));
@@ -2134,7 +2120,7 @@ fn read_optional_stored_genesis(
 
 fn open_canonical_directory(path: &Path) -> Result<MigrationDirectory, Diagnostic> {
     MigrationDirectory::open_ambient(path).map_err(|_| {
-        legacy_import_failure(
+        Diagnostic::new(
             ErrorCode::MIGRATION_TYPEDB_DIRECTORY_UNREADABLE,
             "canonical migration directory cannot be opened",
         )

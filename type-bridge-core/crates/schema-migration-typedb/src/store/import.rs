@@ -61,13 +61,13 @@ struct ImportRow {
 }
 
 fn pending() -> Diagnostic {
-    failure(
+    Diagnostic::new(
         ErrorCode::MIGRATION_JOURNAL_IMPORT_PENDING,
         "run migration apply, rollback or upgrade-profile to import the legacy journal",
     )
 }
 fn invalid(message: &'static str) -> Diagnostic {
-    failure(ErrorCode::MIGRATION_JOURNAL_IMPORT_INVALID, message)
+    Diagnostic::new(ErrorCode::MIGRATION_JOURNAL_IMPORT_INVALID, message)
 }
 
 async fn legacy_read(
@@ -449,7 +449,7 @@ impl TypeDbMigrationStore<'_> {
         if source.control.next_sequence != complete.source_next_sequence
             || import_rows_digest(&source.rows) != complete.source_records_digest
         {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_OLD_WRITER_AFTER_IMPORT,
                 "the old journal changed after import; stop old migration runners and reconcile history",
             ));
@@ -486,7 +486,7 @@ impl TypeDbMigrationStore<'_> {
                     } else {
                         ErrorCode::MIGRATION_LEGACY_APPLIED_SET_UNREADABLE
                     };
-                    failure(
+                    Diagnostic::new(
                         code,
                         "legacy applied partition or cutover sentinel cannot be verified",
                     )
