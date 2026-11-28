@@ -41,13 +41,14 @@ SUITES = tuple(profile_matrix.SUITES)
 STAGED_SUITES = ("writes",)
 WRITES = ROOT / "tests/contracts/sdk_conformance/writes"
 # Each suite directory: its own schema and generated packages, one program per SDK.
-WRITES_SUITES = ("purchase", "constraints", "shop")
+WRITES_SUITES = ("purchase", "constraints", "shop", "subtypes")
 # The program directory each suite runs and the module name its programs
 # import the generated Python package under.
 WRITES_PROGRAMS = {
     "purchase": (ROOT / "examples/purchase", "purchase_models"),
     "constraints": (ROOT / "examples/purchase", "purchase_models"),
     "shop": (ROOT / "examples/shop", "shop_models"),
+    "subtypes": (ROOT / "examples/purchase", "purchase_models"),
 }
 WRITES_FIXTURE_TIMEOUT = 600.0
 PYTHON_PROVIDER = ROOT / "tests/integration/schema/test_sdk_serialization_codec.py"

@@ -277,6 +277,26 @@ def duplicate_doctor(authority: Any) -> Plan:
     return plan
 
 
+def bought(authority: Any, buyer_id: str | None = None) -> Plan:
+    """Purchases, rushes included, and their buyers (`buyer_id` alone if given)."""
+    plan = Plan.builder()
+    order = plan.subtypes(Purchase)
+    buyer = plan.exact(Account)
+    if buyer_id is not None:
+        plan.where(plan.field(buyer, Account.account_id).eq(buyer_id))
+    plan.links(order, Purchase.buyer, buyer)
+    return plan.count().build(authority)
+
+
+def bought_exactly(authority: Any) -> Plan:
+    """Exact purchases and their buyers: no rush."""
+    plan = Plan.builder()
+    order = plan.exact(Purchase)
+    buyer = plan.exact(Account)
+    plan.links(order, Purchase.buyer, buyer)
+    return plan.count().build(authority)
+
+
 # The suite a run reports: its steps, rolled-back plans, reads and builders.
 SUITES: dict[str, tuple[dict[str, tuple[str, ...]], dict[str, tuple[str, ...]], set[str], Any]] = {
     "purchase": (PURCHASE_STEPS, PURCHASE_ROLLED_BACK, PURCHASE_READS, PURCHASE_BUILDERS),
@@ -285,6 +305,18 @@ SUITES: dict[str, tuple[dict[str, tuple[str, ...]], dict[str, tuple[str, ...]], 
         {},
         set(),
         {"seed_doctor": seed_doctor, "duplicate_doctor": duplicate_doctor},
+    ),
+    # The provider seeds O1 bought by A1 and R1, a rush (a purchase subtype),
+    # bought by A2.
+    "subtypes": (
+        {"read": ("bought", "bought_by_a2", "bought_exactly")},
+        {},
+        {"read"},
+        {
+            "bought": bought,
+            "bought_by_a2": lambda authority: bought(authority, "A2"),
+            "bought_exactly": bought_exactly,
+        },
     ),
 }
 STEPS, ROLLED_BACK, READS, BUILDERS = SUITES[

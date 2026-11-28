@@ -19,7 +19,7 @@
 #include <typebridge/type_bridge.h>
 #include <tb_writes/models.h>
 
-#define PLAN_COUNT 20u
+#define PLAN_COUNT 23u
 #define BATCH_ORDERS 50u
 
 #define CHECK(call)                                                            \
@@ -441,16 +441,56 @@ static type_bridge_status_t duplicate_doctor(type_bridge_plan_builder_t *plan, c
   return tb_writes_doctor_insert(plan, &value, &held);
 }
 
+/* Purchases, rushes included, and their buyers (`buyer_id` alone if given). */
+static type_bridge_status_t bought_by(type_bridge_plan_builder_t *plan, const identities_t *id,
+                                      const char *buyer_id) {
+  type_bridge_status_t status;
+  uint32_t order, buyer, key, value;
+  CHECK(type_bridge_plan_builder_subtypes(plan, id->purchase, &order));
+  CHECK(type_bridge_plan_builder_exact(plan, id->account, &buyer));
+  if (buyer_id != NULL) {
+    CHECK(type_bridge_plan_builder_field(plan, buyer, id->account_id, &key));
+    CHECK(type_bridge_plan_builder_value_string(plan, view(buyer_id), &value));
+    CHECK(equals(plan, key, value));
+  }
+  CHECK(type_bridge_plan_builder_links(plan, order, id->buyer, buyer));
+  CHECK(type_bridge_plan_builder_count(plan));
+done:
+  return status;
+}
+
+static type_bridge_status_t bought(type_bridge_plan_builder_t *plan, const identities_t *id) {
+  return bought_by(plan, id, NULL);
+}
+
+static type_bridge_status_t bought_by_a2(type_bridge_plan_builder_t *plan, const identities_t *id) {
+  return bought_by(plan, id, "A2");
+}
+
+/* Exact purchases and their buyers: no rush. */
+static type_bridge_status_t bought_exactly(type_bridge_plan_builder_t *plan, const identities_t *id) {
+  type_bridge_status_t status;
+  uint32_t order, buyer;
+  CHECK(type_bridge_plan_builder_exact(plan, id->purchase, &order));
+  CHECK(type_bridge_plan_builder_exact(plan, id->account, &buyer));
+  CHECK(type_bridge_plan_builder_links(plan, order, id->buyer, buyer));
+  CHECK(type_bridge_plan_builder_count(plan));
+done:
+  return status;
+}
+
 typedef type_bridge_status_t (*plan_fn)(type_bridge_plan_builder_t *, const identities_t *);
 
 static const char *const NAMES[PLAN_COUNT] = {
     "seed",       "purchase", "touch", "batch",  "sold_out",        "charged",  "orders", "on_call",
     "put_doctor", "returns",  "refer", "remove", "doctors_on_call", "referred", "removed",
-    "ghost",      "kept",     "read_back", "seed_doctor", "duplicate_doctor"};
+    "ghost",      "kept",     "read_back", "seed_doctor", "duplicate_doctor",
+    "bought",     "bought_by_a2", "bought_exactly"};
 static const plan_fn BUILDERS[PLAN_COUNT] = {
     seed,       purchase, touch, batch,        sold_out,        charged,  orders, on_call,
     put_doctor, returns,  refer, remove_order, doctors_on_call, referred, removed,
-    ghost,      kept,     read_back, seed_doctor, duplicate_doctor};
+    ghost,      kept,     read_back, seed_doctor, duplicate_doctor,
+    bought,     bought_by_a2, bought_exactly};
 
 #include "program_explicit.h"
 
@@ -492,7 +532,10 @@ done:
  * and commits another.
  *
  * constraints: seed doctor D1, then insert D1 again; the key rejects that
- * commit. */
+ * commit.
+ *
+ * subtypes: over the provider's seed (O1 bought by A1, and R1, a rush, which
+ * is a purchase, bought by A2), one read transaction. */
 #define MAX_STEPS 7u
 typedef struct {
   const char *name;
@@ -503,7 +546,7 @@ typedef struct {
   size_t discard_first[MAX_STEPS], discard_count[MAX_STEPS];
 } suite_t;
 
-static const suite_t SUITES[2] = {
+static const suite_t SUITES[3] = {
     {"purchase",
      0u,
      18u,
@@ -524,6 +567,7 @@ static const suite_t SUITES[2] = {
      {0, 0},
      {0u, 0u},
      {0u, 0u}},
+    {"subtypes", 20u, 3u, 1u, {"read"}, {20u}, {3u}, {1}, {0u}, {0u}},
 };
 
 static type_bridge_status_t build_all(const suite_t *suite,

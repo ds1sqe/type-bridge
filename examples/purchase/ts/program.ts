@@ -234,6 +234,25 @@ function duplicateDoctor(_authority: PlanAuthority): Built {
   return Plan.build(() => { Doctor.insert({ name_: "D1", onCall: false }); });
 }
 
+/** Purchases, rushes included, and their buyers (`buyerId` alone if given). */
+function bought(authority: PlanAuthority, buyerId?: string): Built {
+  const plan = Plan.builder();
+  const order = plan.subtypes(Purchase);
+  const buyer = plan.exact(Account);
+  if (buyerId !== undefined) plan.where(plan.field(buyer, Account.accountId).eq(buyerId));
+  plan.links(order, Purchase.roles.buyer, buyer);
+  return plan.count().build(authority);
+}
+
+/** Exact purchases and their buyers: no rush. */
+function boughtExactly(authority: PlanAuthority): Built {
+  const plan = Plan.builder();
+  const order = plan.exact(Purchase);
+  const buyer = plan.exact(Account);
+  plan.links(order, Purchase.roles.buyer, buyer);
+  return plan.count().build(authority);
+}
+
 const PURCHASE_BUILDERS: Record<string, (authority: PlanAuthority) => Built> = {
   seed,
   purchase,
@@ -292,6 +311,18 @@ const SUITES: Record<string, Suite> = {
     ],
     rolledBack: new Map(),
     reads: new Set(),
+  },
+  // The provider seeds O1 bought by A1 and R1, a rush (a purchase subtype),
+  // bought by A2.
+  subtypes: {
+    builders: {
+      bought: (authority) => bought(authority),
+      bought_by_a2: (authority) => bought(authority, "A2"),
+      bought_exactly: boughtExactly,
+    },
+    steps: [["read", ["bought", "bought_by_a2", "bought_exactly"]]],
+    rolledBack: new Map(),
+    reads: new Set(["read"]),
   },
 };
 const SUITE = SUITES[process.env["TYPE_BRIDGE_SDK_WRITES_SUITE"] ?? "purchase"] as Suite;

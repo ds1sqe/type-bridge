@@ -759,11 +759,20 @@ struct WritesSuite {
     scope: &'static str,
     /// Live TypeQL, matching the declared schema exactly.
     typeql: fn() -> String,
+    /// Data the provider writes into every database before serving.
+    seed: Option<&'static str>,
     /// The program's state as the provider sees it, one count per check.
     state: &'static [(&'static str, &'static str)],
 }
 
-const WRITES_SUITES: [(&str, WritesSuite); 3] = [
+/// The purchase schema without keys or cardinalities.
+fn purchase_typeql() -> String {
+    race::SCHEMA_TYPEQL
+        .replace(" @key", "")
+        .replace(" @card(0..1)", "")
+}
+
+const WRITES_SUITES: [(&str, WritesSuite); 4] = [
     (
         "purchase",
         WritesSuite {
@@ -775,12 +784,8 @@ const WRITES_SUITES: [(&str, WritesSuite); 3] = [
                 "../../../../tests/contracts/sdk_conformance/writes/purchase/typebridge.yaml"
             ),
             scope: "sdk-writes-purchase",
-            // The suite schema has no keys or cardinalities.
-            typeql: || {
-                race::SCHEMA_TYPEQL
-                    .replace(" @key", "")
-                    .replace(" @card(0..1)", "")
-            },
+            typeql: purchase_typeql,
+            seed: None,
             state: &[
                 (
                     "sold_out",
@@ -810,6 +815,7 @@ const WRITES_SUITES: [(&str, WritesSuite); 3] = [
             ),
             scope: "sdk-writes-constraints",
             typeql: || race::SCHEMA_TYPEQL.to_owned(),
+            seed: None,
             state: &[
                 ("doctors", "match $d isa doctor; select $d;"),
                 (
@@ -831,6 +837,7 @@ const WRITES_SUITES: [(&str, WritesSuite); 3] = [
             ),
             scope: "sdk-writes-shop",
             typeql: || SHOP_SCHEMA_TYPEQL.to_owned(),
+            seed: None,
             state: &[
                 (
                     "a1_balance_54",
@@ -864,6 +871,41 @@ const WRITES_SUITES: [(&str, WritesSuite); 3] = [
             ],
         },
     ),
+    (
+        "subtypes",
+        WritesSuite {
+            document: "subtypes.yaml",
+            schema: include_str!(
+                "../../../../tests/contracts/sdk_conformance/writes/subtypes/schema/fragments/subtypes.yaml"
+            ),
+            workspace: include_str!(
+                "../../../../tests/contracts/sdk_conformance/writes/subtypes/typebridge.yaml"
+            ),
+            scope: "sdk-writes-subtypes",
+            typeql: || purchase_typeql() + "\nrelation rush sub purchase;",
+            // A1 bought purchase O1; A2 bought R1, a rush, which is a purchase.
+            seed: Some(
+                r#"insert $a1 isa account, has account-id "A1"; $a2 isa account, has account-id "A2";
+                (buyer: $a1) isa purchase, has order-id "O1"; (buyer: $a2) isa rush, has order-id "R1";"#,
+            ),
+            // The provider's own answers to what the program reads.
+            state: &[
+                (
+                    "bought",
+                    "match $o isa purchase, links (buyer: $b); $b isa account; select $o, $b;",
+                ),
+                (
+                    "bought_by_a2",
+                    r#"match $o isa purchase, links (buyer: $b); $b isa account, has account-id "A2"; select $o, $b;"#,
+                ),
+                (
+                    "bought_exactly",
+                    "match $o isa! purchase, links (buyer: $b); $b isa account; select $o, $b;",
+                ),
+                ("rushes", "match $r isa rush; select $r;"),
+            ],
+        },
+    ),
 ];
 
 /// The live schema of the `shop` writes suite, exactly its `shop.yaml`.
@@ -888,9 +930,9 @@ async fn writes_state(
 
 /// Not a test: the live fixture of the `writes` SDK conformance suite. With
 /// `TB_SDK_WRITES_FIXTURE_DIR` set, for the suite `TB_SDK_WRITES_SUITE`
-/// names (default `purchase`), it creates, per binding, an empty direct
-/// database and an empty database behind a vouching proxy, both holding
-/// the suite schema; the proxy serves the suite's declared schema under its
+/// names (default `purchase`), it creates, per binding, a direct database
+/// and a database behind a vouching proxy, both holding the suite schema
+/// and seed and nothing else; the proxy serves the suite's declared schema under its
 /// managed scope, so plans built from the generated packages verify there.
 /// It writes `fixture.json`, serves until a `stop` file appears, then
 /// writes `observed.json` (proxy commits and the state of every database)
@@ -939,6 +981,9 @@ async fn sdk_writes_fixture_serves_until_stopped() {
             db.execute_raw(&typeql, TxType::Schema)
                 .await
                 .expect("schema");
+            if let Some(seed) = suite.seed {
+                db.execute_raw(seed, TxType::Write).await.expect("seed");
+            }
             profile.get_or_insert_with(|| {
                 semantic_profile_id(&db.server_version().expect("server version"))
                     .expect("supported profile")

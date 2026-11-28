@@ -26,6 +26,12 @@ proxy.
 `constraints/` inserts a doctor twice; the key rejects the second commit with
 a typed failure.
 
+`subtypes/` is the purchase schema plus `rush sub purchase`. The fixture
+seeds purchase O1 bought by A1 and rush R1 bought by A2, and its state checks
+answer each read in raw TypeQL. One read transaction counts the buyers of
+`subtypes(purchase)` through `links` (O1 and the rush: 2), the same for A2
+alone (the rush: 1), and of `exact(purchase)` (O1: 1).
+
 `shop/` is the checkout example of `docs/guide/checkout.md`: a whole cart (its
 stock checks, total, balance check, stock and balance updates and order lines)
 is one plan. `program.json` checks out a cart, then a cart with a sold-out line
@@ -36,8 +42,9 @@ retry-safe conflict, and the step answers the sum of their matched counts (1).
 The live fixture leaves out of its proxy commit log the attempts that lost the
 race (STC2), since their number depends on timing.
 
-The purchase and constraints programs are `examples/purchase/{python,ts,rust,c}/`;
-the shop programs are `examples/shop/{python,ts,rust,c}/`. Each builds its
+The purchase, constraints and subtypes programs are
+`examples/purchase/{python,ts,rust,c}/`; the shop programs are
+`examples/shop/{python,ts,rust,c}/`. Each builds its
 plans from the generated package's tokens and authority and prints one JSON
 report; with `TYPE_BRIDGE_SDK_WRITES_DIRECT_DATABASE` and
 `TYPE_BRIDGE_SDK_WRITES_PROXY_ENDPOINT` set it also runs the program on both

@@ -286,6 +286,30 @@ fn duplicate_doctor() -> Result<Built> {
     p.build(&models::SCHEMA)
 }
 
+/// Purchases, rushes included, and their buyers (`buyer_id` alone if given).
+fn bought(buyer_id: Option<&str>) -> Result<Built> {
+    let mut plan = Plan::builder();
+    let order = plan.subtypes::<Purchase>();
+    let buyer = plan.exact::<Account>();
+    if let Some(buyer_id) = buyer_id {
+        let key = plan.field(buyer, Account::ACCOUNT_ID);
+        plan.where_(key.eq(buyer_id.to_owned()));
+    }
+    plan.links(order, Purchase::BUYER, buyer);
+    plan.count();
+    plan.build(&models::SCHEMA)
+}
+
+/// Exact purchases and their buyers: no rush.
+fn bought_exactly() -> Result<Built> {
+    let mut plan = Plan::builder();
+    let order = plan.exact::<Purchase>();
+    let buyer = plan.exact::<Account>();
+    plan.links(order, Purchase::BUYER, buyer);
+    plan.count();
+    plan.build(&models::SCHEMA)
+}
+
 type Steps = &'static [(&'static str, &'static [&'static str])];
 
 const PURCHASE_STEPS: Steps = &[
@@ -301,6 +325,9 @@ const CONSTRAINTS_STEPS: Steps = &[
     ("seed", &["seed_doctor"]),
     ("reject", &["duplicate_doctor"]),
 ];
+/// The provider seeds O1 bought by A1 and R1, a rush (a purchase subtype),
+/// bought by A2.
+const SUBTYPES_STEPS: Steps = &[("read", &["bought", "bought_by_a2", "bought_exactly"])];
 
 /// Plans a step stages and rolls back before staging its own.
 fn rolled_back(step: &str) -> &'static [&'static str] {
@@ -437,6 +464,14 @@ async fn main() -> Result<()> {
             vec![
                 ("seed_doctor", seed_doctor()?),
                 ("duplicate_doctor", duplicate_doctor()?),
+            ],
+        ),
+        "subtypes" => (
+            SUBTYPES_STEPS,
+            vec![
+                ("bought", bought(None)?),
+                ("bought_by_a2", bought(Some("A2"))?),
+                ("bought_exactly", bought_exactly()?),
             ],
         ),
         other => panic!("unknown writes suite {other}"),
