@@ -1471,6 +1471,11 @@
       "message": "handles from different construction sessions cannot be combined"
     },
     {
+      "category": "invalid_input",
+      "code": "database_deletion_plan_closed",
+      "message": "The database deletion plan was already executed or closed"
+    },
+    {
       "category": "integrity",
       "code": "declared_schema_fingerprint_mismatch",
       "message": "declared schema fingerprint does not match its reconstructed identity"
@@ -7056,6 +7061,11 @@
       "message": "The provider version is outside the supported execution window"
     },
     {
+      "category": "invalid_input",
+      "code": "proxy_admission_window_invalid",
+      "message": "The proxy admission window is a positive number of milliseconds"
+    },
+    {
       "category": "integrity",
       "code": "proxy_authority_response_invalid",
       "message": "The proxy did not answer with its schema authority"
@@ -10211,6 +10221,11 @@
       "message": "request structure exceeds a canonical protocol ceiling"
     },
     {
+      "category": "result_decode",
+      "code": "temporal_native_view_unrepresentable",
+      "message": "A temporal value has no exact JavaScript Date view; read its canonical text"
+    },
+    {
       "category": "transaction",
       "code": "test_failure",
       "message": "Test failure"
@@ -10224,6 +10239,11 @@
       "category": "invalid_input",
       "code": "thing_not_found",
       "message": "No exact projected thing exists for the supplied identity"
+    },
+    {
+      "category": "invalid_input",
+      "code": "timeout_out_of_range",
+      "message": "A timeout is a whole number of milliseconds from 0 (no deadline) to the u64 maximum"
     },
     {
       "category": "invalid_input",
@@ -10649,6 +10669,11 @@
       "category": "invalid_plan",
       "code": "unsafe_literal",
       "message": "literal contains a non-finite number or malformed canonical temporal/decimal value"
+    },
+    {
+      "category": "invalid_input",
+      "code": "unsigned_integer_out_of_range",
+      "message": "An integer argument is negative or beyond the u64 range"
     },
     {
       "category": "result_decode",

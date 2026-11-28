@@ -798,7 +798,9 @@ impl NodeStepProgram {
                 .explain()
                 .and_then(|program| program.canonical_bytes()),
         )?;
-        String::from_utf8(bytes).map_err(|error| napi::Error::from_reason(error.to_string()))
+        String::from_utf8(bytes).map_err(|error| {
+            crate::plan_runtime::coded_error(ErrorCode::INTERNAL_FAILURE, error.to_string())
+        })
     }
 
     /// The program's provider statements as text, the same in every SDK.

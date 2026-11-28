@@ -79,12 +79,15 @@ fn answer_json(answer: &PlanAnswer) -> napi::Result<String> {
         PlanAnswer::Exists(exists) => serde_json::json!({ "kind": "exists", "value": exists }),
         PlanAnswer::Matched(matched) => serde_json::json!({ "kind": "matched", "value": matched }),
         _ => {
-            return Err(napi::Error::from_reason(
-                "plan_answer_unsupported: this binding cannot represent the plan answer",
+            return Err(crate::plan_runtime::coded_error(
+                ErrorCode::INTERNAL_FAILURE,
+                "this binding cannot represent the plan answer",
             ));
         }
     };
-    serde_json::to_string(&value).map_err(|error| napi::Error::from_reason(error.to_string()))
+    serde_json::to_string(&value).map_err(|error| {
+        crate::plan_runtime::coded_error(ErrorCode::INTERNAL_FAILURE, error.to_string())
+    })
 }
 
 /// Decode the native answer envelope without a JavaScript numeric round trip.
@@ -99,12 +102,14 @@ pub(crate) fn parse_plan_answer_json(json: &str) -> napi::Result<PlanAnswer> {
         Matched { value: u64 },
     }
     if json.len() > type_bridge_contract::limits::MAX_CANONICAL_BYTES {
-        return Err(napi::Error::from_reason(
-            "plan_answer_limit: answer exceeds the canonical byte ceiling",
+        return Err(crate::plan_runtime::coded_error(
+            ErrorCode::CANONICAL_JSON_TOO_LARGE,
+            "the plan answer exceeds the canonical byte ceiling",
         ));
     }
-    let answer: Answer =
-        serde_json::from_str(json).map_err(|error| napi::Error::from_reason(error.to_string()))?;
+    let answer: Answer = serde_json::from_str(json).map_err(|error| {
+        crate::plan_runtime::coded_error(ErrorCode::INTERNAL_FAILURE, error.to_string())
+    })?;
     Ok(match answer {
         Answer::Rows { rows } => PlanAnswer::Rows(rows),
         Answer::Documents { documents } => PlanAnswer::Documents(documents),
@@ -120,7 +125,9 @@ pub fn plan_answer_value(json: String) -> napi::Result<crate::raw_runtime::Stage
     // The retained answer has already passed the core's answer limits.
     serde_json::from_str(&json)
         .map(crate::raw_runtime::StagedJson)
-        .map_err(|error| napi::Error::from_reason(error.to_string()))
+        .map_err(|error| {
+            crate::plan_runtime::coded_error(ErrorCode::INTERNAL_FAILURE, error.to_string())
+        })
 }
 
 /// One staged plan's answer, visible only after its commit succeeds.
@@ -199,8 +206,9 @@ impl NodePendingPlanAnswer {
             ..
         } = &self.source
         else {
-            return Err(napi::Error::from_reason(
-                "pending_answer_kind: a typed query requires getQueryResult",
+            return Err(crate::plan_runtime::coded_error(
+                ErrorCode::INTERNAL_FAILURE,
+                "a typed query requires getQueryResult",
             ));
         };
         let answers = inner
@@ -242,8 +250,9 @@ impl NodePendingPlanAnswer {
             projected,
         } = &self.source
         else {
-            return Err(napi::Error::from_reason(
-                "pending_answer_kind: this pending contains a plan answer",
+            return Err(crate::plan_runtime::coded_error(
+                ErrorCode::INTERNAL_FAILURE,
+                "this pending contains a plan answer",
             ));
         };
         let result = pending.get().map_err(|error| pending_error(&error))?;

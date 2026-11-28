@@ -158,14 +158,14 @@ mod tests {
                 .unwrap();
             return;
         }
-        assert_eq!(RUNTIME_SOURCE.len(), 196_025);
+        assert_eq!(RUNTIME_SOURCE.len(), 196_454);
         assert_eq!(
             format!("{:x}", Sha256::digest(RUNTIME_SOURCE)),
-            "15d1238b03a841523ef4ea7b2cfc8dadf4ef75c3a31076252b4702ec9587fd10"
+            "7bb048d4835b856a270f04d6f406490794bb0320125181aa8c7eaa2235174d64"
         );
         assert_eq!(
             resource.content_fingerprint().digest().to_hex(),
-            "10193f3ee1b7e075682649a25685cdc27b8de93e4a69bbc4a4fa3ec6add06349"
+            "5161badb542c4be6f0131316e34036eb7c38912b192bd0a8d8bbca6ffbb32d13"
         );
     }
 
@@ -226,6 +226,29 @@ mod tests {
             unwrapped.is_empty(),
             "native calls outside a lowering wrapper: {unwrapped:?}"
         );
+    }
+
+    /// A refusal is a `TypeBridgeError` with a table code (`tableError`) or,
+    /// for an ill-typed argument, a `TypeError`; no other builtin error is
+    /// thrown.
+    #[test]
+    fn runtime_throws_type_errors_or_table_codes() {
+        let source = std::str::from_utf8(RUNTIME_SOURCE).unwrap();
+        let builtin = [
+            "new Error(",
+            "new RangeError(",
+            "new SyntaxError(",
+            "new ReferenceError(",
+            "new EvalError(",
+            "new URIError(",
+        ];
+        let found: Vec<String> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| builtin.iter().any(|name| line.contains(name)))
+            .map(|(number, line)| format!("{}: {}", number + 1, line.trim()))
+            .collect();
+        assert!(found.is_empty(), "builtin errors thrown: {found:?}");
     }
 
     #[test]
@@ -394,8 +417,8 @@ mod tests {
             identifier_calls(&graph),
             BTreeSet::from([
                 "Number".to_owned(),
-                "RangeError".to_owned(),
                 "String".to_owned(),
+                "tableError".to_owned(),
                 "abs".to_owned(),
                 "defineProperties".to_owned(),
                 "exec".to_owned(),

@@ -230,15 +230,22 @@ impl NodeManagedDatabaseDeletionPlan {
         self.inner
             .as_ref()
             .map(|plan| node_pair_state(plan.inspected_state()).to_owned())
-            .ok_or_else(|| Error::new(Status::InvalidArg, "database deletion plan is closed"))
+            .ok_or_else(|| {
+                plan_runtime::coded_error(
+                    type_bridge_contract::error_code::ErrorCode::DATABASE_DELETION_PLAN_CLOSED,
+                    "database deletion plan is closed",
+                )
+            })
     }
 
     #[napi(js_name = "execute")]
     pub fn execute(&mut self) -> Result<String> {
-        let plan = self
-            .inner
-            .take()
-            .ok_or_else(|| Error::new(Status::InvalidArg, "database deletion plan is closed"))?;
+        let plan = self.inner.take().ok_or_else(|| {
+            plan_runtime::coded_error(
+                type_bridge_contract::error_code::ErrorCode::DATABASE_DELETION_PLAN_CLOSED,
+                "database deletion plan is closed",
+            )
+        })?;
         self.runtime
             .block_on(plan.execute())
             .map(node_delete_outcome)
@@ -253,10 +260,12 @@ impl NodeManagedDatabaseDeletionPlan {
         cancellation: Option<&NodeMigrationCancellation>,
     ) -> Result<String> {
         let control = node_administration_control(timeout_milliseconds, cancellation)?;
-        let plan = self
-            .inner
-            .take()
-            .ok_or_else(|| Error::new(Status::InvalidArg, "database deletion plan is closed"))?;
+        let plan = self.inner.take().ok_or_else(|| {
+            plan_runtime::coded_error(
+                type_bridge_contract::error_code::ErrorCode::DATABASE_DELETION_PLAN_CLOSED,
+                "database deletion plan is closed",
+            )
+        })?;
         self.runtime
             .block_on(plan.execute_controlled(&control))
             .map(node_delete_outcome)
@@ -702,8 +711,8 @@ pub fn ensure_rust_database(
         .prepare_transport()
         .map_err(napi_secure_connect_error)?;
     let runtime = ProviderRuntimeOwner::new().map(Arc::new).map_err(|error| {
-        Error::new(
-            Status::GenericFailure,
+        plan_runtime::coded_error(
+            type_bridge_contract::error_code::ErrorCode::INTERNAL_FAILURE,
             format!("Failed to create Tokio runtime: {error}"),
         )
     })?;
@@ -735,14 +744,19 @@ pub fn connect_rust_database(
     let query_limits = query_limits
         .map(|limits| limits.inner().validate_plan())
         .transpose()
-        .map_err(|error| Error::new(Status::InvalidArg, error.to_string()))?;
+        .map_err(|error| {
+            plan_runtime::coded_error(
+                type_bridge_contract::error_code::ErrorCode::QUERY_LIMITS_INVALID,
+                error.to_string(),
+            )
+        })?;
     let options = napi_secure_connect_options(http_port, server_version, tls_enabled, tls_root_ca)?;
     let prepared = options
         .prepare_transport()
         .map_err(napi_secure_connect_error)?;
     let runtime = ProviderRuntimeOwner::new().map(Arc::new).map_err(|error| {
-        Error::new(
-            Status::GenericFailure,
+        plan_runtime::coded_error(
+            type_bridge_contract::error_code::ErrorCode::INTERNAL_FAILURE,
             format!("Failed to create Tokio runtime: {error}"),
         )
     })?;
@@ -755,9 +769,12 @@ pub fn connect_rust_database(
         .map_err(napi_secure_connect_error)?;
 
     let db = match query_limits {
-        Some(limits) => db
-            .with_query_limits(limits)
-            .map_err(|error| Error::new(Status::InvalidArg, error.to_string()))?,
+        Some(limits) => db.with_query_limits(limits).map_err(|error| {
+            plan_runtime::coded_error(
+                type_bridge_contract::error_code::ErrorCode::QUERY_LIMITS_INVALID,
+                error.to_string(),
+            )
+        })?,
         None => db,
     };
 

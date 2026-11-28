@@ -311,6 +311,7 @@ codes! {
     // Several sites use this code with different texts.
     CROSS_OWNER_ROLE = "cross_owner_role", InvalidPlan, "Cross owner role";
     CROSS_SESSION_HANDLE = "cross_session_handle", InvalidPlan, "handles from different construction sessions cannot be combined";
+    DATABASE_DELETION_PLAN_CLOSED = "database_deletion_plan_closed", InvalidInput, "The database deletion plan was already executed or closed";
     DECLARED_SCHEMA_FINGERPRINT_MISMATCH = "declared_schema_fingerprint_mismatch", Integrity, "declared schema fingerprint does not match its reconstructed identity";
     DECLARED_SCHEMA_PROVENANCE_OVERFLOW = "declared_schema_provenance_overflow", ResourceLimit, "declared schema contains too many facts for compiled provenance";
     DELETE_RETURNING_OPERATION = "delete_returning_operation", InvalidInput, "Deletion snapshots require a delete batch";
@@ -1596,6 +1597,7 @@ codes! {
     PROVIDER_TRANSACTION_CLOSE_FAILED = "provider_transaction_close_failed", Provider, "provider transaction could not be closed after typed match execution";
     PROVIDER_TRANSACTION_OPEN_FAILED = "provider_transaction_open_failed", Provider, "provider transaction could not be opened for typed match execution";
     PROVIDER_VERSION_UNSUPPORTED = "provider_version_unsupported", UnsupportedCapability, "The provider version is outside the supported execution window";
+    PROXY_ADMISSION_WINDOW_INVALID = "proxy_admission_window_invalid", InvalidInput, "The proxy admission window is a positive number of milliseconds";
     PROXY_AUTHORITY_RESPONSE_INVALID = "proxy_authority_response_invalid", Integrity, "The proxy did not answer with its schema authority";
     PROXY_AUTHORITY_ROUTE_UNSUPPORTED = "proxy_authority_route_unsupported", UnsupportedCapability, "The proxy route does not reach the schema authority endpoints";
     PROXY_ENDPOINT_INVALID = "proxy_endpoint_invalid", InvalidInput, "Proxy endpoint invalid";
@@ -2325,9 +2327,11 @@ codes! {
     STORED_VALUE_CONSTRAINT_VIOLATION = "stored_value_constraint_violation", Integrity, "A value read from the database violates its projected rule";
     STRING_LIMIT_EXCEEDED = "string_limit_exceeded", InvalidInput, "String limit exceeded";
     STRUCTURAL_LIMIT_EXCEEDED = "structural_limit_exceeded", ResourceLimit, "request structure exceeds a canonical protocol ceiling";
+    TEMPORAL_NATIVE_VIEW_UNREPRESENTABLE = "temporal_native_view_unrepresentable", ResultDecode, "A temporal value has no exact JavaScript Date view; read its canonical text";
     TEST_FAILURE = "test_failure", Transaction, "Test failure";
     THING_DELETED = "thing_deleted", InvalidInput, "A deleted snapshot cannot be mutated";
     THING_NOT_FOUND = "thing_not_found", InvalidInput, "No exact projected thing exists for the supplied identity";
+    TIMEOUT_OUT_OF_RANGE = "timeout_out_of_range", InvalidInput, "A timeout is a whole number of milliseconds from 0 (no deadline) to the u64 maximum";
     TLS_CLIENT_CONFIGURATION_INVALID = "tls_client_configuration_invalid", InvalidInput, "The TLS client configuration is invalid";
     TLS_CUSTOM_ROOT_CA_INVALID_PEM = "tls_custom_root_ca_invalid_pem", InvalidInput, "The captured custom-root PEM bundle is not valid UTF-8 PEM";
     TLS_CUSTOM_ROOT_CA_NOT_FILE = "tls_custom_root_ca_not_file", InvalidInput, "The custom root CA path is not a regular file";
@@ -2424,6 +2428,7 @@ codes! {
     UNMAPPED_MODEL_EXECUTION_DIAGNOSTIC = "unmapped_model_execution_diagnostic", ResultDecode, "model execution emitted a diagnostic without a released compatibility mapping";
     UNORDERED_TYPE_NAME_OVERRIDES = "unordered_type_name_overrides", InvalidContract, "type-name overrides must be sorted by canonical type identity";
     UNSAFE_LITERAL = "unsafe_literal", InvalidPlan, "literal contains a non-finite number or malformed canonical temporal/decimal value";
+    UNSIGNED_INTEGER_OUT_OF_RANGE = "unsigned_integer_out_of_range", InvalidInput, "An integer argument is negative or beyond the u64 range";
     UNSTABLE_PROVIDER_ORDER = "unstable_provider_order", ResultDecode, "provider solutions violate the validator-derived stable order";
     // Several sites use this code with different texts.
     UNSUPPORTED_BINDING_PROJECTION_TARGET = "unsupported_binding_projection_target", InvalidContract, "Unsupported binding projection target";

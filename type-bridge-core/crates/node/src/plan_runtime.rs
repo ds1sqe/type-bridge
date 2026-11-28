@@ -34,10 +34,21 @@ pub(crate) fn napi_error(diagnostic: &Diagnostic) -> napi::Error {
 /// `message` replaces the table text when the site has a more specific one.
 #[napi]
 pub fn error_json(code: String, message: Option<String>) -> napi::Result<String> {
-    let known = ErrorCode::find(&code).ok_or_else(|| {
-        napi::Error::from_reason(format!("{code} is not a TypeBridge error code"))
-    })?;
-    Ok(table_json(known, message.as_deref()))
+    Ok(match ErrorCode::find(&code) {
+        Some(known) => table_json(known, message.as_deref()),
+        None => table_json(
+            ErrorCode::INTERNAL_FAILURE,
+            Some(&format!("{code} is not a TypeBridge error code")),
+        ),
+    })
+}
+
+/// The native error for a table code with this site's own message.
+pub(crate) fn coded_error(
+    code: type_bridge_contract::error_code::ErrorCode,
+    message: impl AsRef<str>,
+) -> napi::Error {
+    napi::Error::from_reason(table_json(code, Some(message.as_ref())))
 }
 
 /// The native error for a table code, with its table text.

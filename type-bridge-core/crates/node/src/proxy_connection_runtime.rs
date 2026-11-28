@@ -24,8 +24,9 @@ use crate::plan_model_remote_runtime::{
     count_request, exists_request, owned_advertisement, page_request, reduce_by_field_request,
     reduce_by_fields_request, reduce_request, rows_request,
 };
-use crate::plan_runtime::NodePlanAuthority;
+use crate::plan_runtime::{NodePlanAuthority, coded_error};
 use crate::runtime_projection::direct_tls_from_node;
+use type_bridge_contract::error_code::ErrorCode;
 
 /// A verified connection to a TypeBridge server reached over HTTP.
 #[napi]
@@ -80,10 +81,10 @@ impl NodeProxyConnection {
         let query_limits = query_limits
             .map(|limits| limits.inner().validate_plan())
             .transpose()
-            .map_err(|error| napi::Error::new(napi::Status::InvalidArg, error.to_string()))?;
+            .map_err(|error| coded_error(ErrorCode::QUERY_LIMITS_INVALID, error.to_string()))?;
         if header_names.len() != header_values.len() {
-            return Err(napi::Error::new(
-                napi::Status::InvalidArg,
+            return Err(coded_error(
+                ErrorCode::INTERNAL_FAILURE,
                 "proxy header names and values must have the same length",
             ));
         }
@@ -93,7 +94,10 @@ impl NodeProxyConnection {
             .unwrap_or(type_bridge_contract::query_remote::DEFAULT_ADMISSION_WINDOW_MILLISECONDS);
         let admission_window_milliseconds =
             std::num::NonZeroU64::new(admission_window_milliseconds).ok_or_else(|| {
-                napi::Error::from_reason("admissionWindowMilliseconds must be positive")
+                coded_error(
+                    ErrorCode::PROXY_ADMISSION_WINDOW_INVALID,
+                    "admissionWindowMilliseconds must be positive",
+                )
             })?;
         let endpoint = header_names.into_iter().zip(header_values).fold(
             ProxyEndpoint::new(endpoint).tls(direct_tls_from_node(&tls_mode, tls_root_ca)?),
@@ -118,7 +122,10 @@ impl NodeProxyConnection {
             .map(NodeQueryCancellation::inner)
             .unwrap_or_default();
         let runtime = ProviderRuntimeOwner::new().map(Arc::new).map_err(|error| {
-            napi::Error::from_reason(format!("Failed to create Tokio runtime: {error}"))
+            coded_error(
+                ErrorCode::INTERNAL_FAILURE,
+                format!("Failed to create Tokio runtime: {error}"),
+            )
         })?;
         let owner = Arc::clone(&runtime);
         settle(&env, &runtime, async move {
@@ -136,7 +143,7 @@ impl NodeProxyConnection {
             .with_caller_item_limit(caller_item_limit);
             let connection = match query_limits {
                 Some(limits) => connection.with_query_limits(limits).map_err(|error| {
-                    napi::Error::new(napi::Status::InvalidArg, error.to_string())
+                    coded_error(ErrorCode::QUERY_LIMITS_INVALID, error.to_string())
                 })?,
                 None => connection,
             };
@@ -427,8 +434,9 @@ where
         match execution.await {
             Ok(Ok(output)) => deferred.resolve(move |_env| Ok(output)),
             Ok(Err(error)) => deferred.reject(error),
-            Err(_) => deferred.reject(napi::Error::from_reason(
-                "query_worker_failed: query worker terminated unexpectedly",
+            Err(_) => deferred.reject(coded_error(
+                ErrorCode::INTERNAL_FAILURE,
+                "query worker terminated unexpectedly",
             )),
         }
         drop(owner);

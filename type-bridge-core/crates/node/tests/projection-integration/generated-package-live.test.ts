@@ -2453,7 +2453,7 @@ test("generated step values read, write and stage directly and over the proxy", 
     await symlink(NODE_RUNTIME_PACKAGE, resolve(packageScope, "node"), process.platform === "win32" ? "junction" : "dir");
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["--project", resolve(generatedDirectory, "tsconfig.json")], generatedDirectory);
     const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
-    const { Person, Interaction, plan, cross } = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
+    const { Person, Interaction, plan, cross, select } = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
     requireProfileServerVersion(REMOTE_PROFILE, await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT));
     database = connectIntegration();
     database.resetDatabase();
@@ -2520,6 +2520,9 @@ test("generated step values read, write and stage directly and over the proxy", 
       assert.equal(await target.write(ours.set({ nickname: "seen" }).count()), 2n);
       const renamed = await target.read(ours.sort(Person.identifier));
       assert.deepEqual(renamed.map((model: any) => model.nickname.value), ["seen", "seen"]);
+
+      // Refusals carry table codes: a selected class field needs a binding.
+      assert.throws(() => select(Person.get(first), Person.score), (error: any) => error?.code === "query_plan_step_value_unbound");
 
       // A derived handle runs under limits tighter than the parent's, plan
       // and block alike; a looser value is clamped, so it never widens.

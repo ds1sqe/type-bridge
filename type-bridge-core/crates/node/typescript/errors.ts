@@ -185,6 +185,6 @@ export function nativeError(error: unknown): unknown {
  */
 export function tableError(code: ErrorCode, message?: string): TypeBridgeError {
   const json = errorJson(loadNative().errorJson(code, message ?? null));
-  if (json === null) throw new TypeError(`${code} is not a TypeBridge error code`);
+  if (json === null) return tableError("internal_failure", `${code} is not a TypeBridge error code`);
   return typeBridgeError(json);
 }

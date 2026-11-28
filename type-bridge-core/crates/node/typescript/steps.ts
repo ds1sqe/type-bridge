@@ -410,7 +410,7 @@ class StepRole {
 
 function thingOf(value: unknown): NativeStepThing {
   if (value instanceof StepBinding || value instanceof StepInserted) return value.thing;
-  throw tableError("query_plan_step_value_unbound", "a player is a binding or an insert of a model");
+  throw new TypeError("a player is a binding or an insert of a model");
 }
 
 /** The program a plan builds, once. */
@@ -705,13 +705,13 @@ class StepModel {
 
   field(name: string): StepFieldSpec {
     const field = this.spec.fields[name];
-    if (field === undefined) throw tableError("query_plan_step_value_unbound", `the model has no field ${name}`);
+    if (field === undefined) throw new TypeError(`the model has no field ${name}`);
     return field;
   }
 
   role(name: string): StepRoleSpec {
     const role = this.spec.roles[name];
-    if (role === undefined) throw tableError("query_plan_step_value_unbound", `the model has no role ${name}`);
+    if (role === undefined) throw new TypeError(`the model has no role ${name}`);
     return role;
   }
 
@@ -725,7 +725,7 @@ class StepModel {
 
   get(key: unknown): StepBinding {
     const name = this.spec.key;
-    if (name === null) throw tableError("query_plan_step_value_unbound", "the model has no single key");
+    if (name === null) throw tableError("internal_failure", "get is only defined on a model with one key");
     const field = this.field(name);
     const literal = this.pkg.literal(field.kind, key);
     const value = call(() => native().NodeStepValue.literal(field.kind, literal));
@@ -779,7 +779,7 @@ export function defineModel<M, F>(pkg: StepPackage, spec: StepModelSpec): Model<
 
 function stageOf(value: unknown): StepPlan {
   if (value instanceof StepPlan) return value;
-  throw tableError("query_plan_step_value_unbound", "plan(...) joins steps");
+  throw new TypeError("plan(...) and tx.stage(...) take steps");
 }
 
 /** Join `steps` into one statement: they run in order, and the last one is the result. */
@@ -787,7 +787,7 @@ export function plan<const S extends readonly AnyStage[], L extends Inserted<unk
 export function plan(...steps: readonly unknown[]): unknown {
   const plans = steps.map(stageOf);
   const last = plans.at(-1);
-  if (last === undefined) throw tableError("query_plan_step_value_unbound", "plan(...) needs a step");
+  if (last === undefined) throw new TypeError("plan(...) needs a step");
   const build = () => {
     const built = plans.map((step) => step.build());
     return call(() => native().stepPlan(built));
@@ -800,7 +800,7 @@ export function plan(...steps: readonly unknown[]): unknown {
     return new StepPlan(last.pkg, build, narrowed(rows([modelCell], false), matched ? "first" : "one"), matched ? "optional" : "one");
   }
   if (last instanceof StepRows) return new StepRows(last.pkg, build, last.columns, last.tuple);
-  throw tableError("query_plan_step_result_early", "the last step of a plan answers rows or an insert");
+  throw new TypeError("plan(...) ends with rows or an insert; take .count() or .first() from the plan it returns");
 }
 
 class StepOptional {
@@ -809,7 +809,7 @@ class StepOptional {
 
 /** TypeQL `try`: the row is kept, with a `null` cell, where `binding` does not match. */
 export function optional<M>(binding: Thing<M> & ReadRows<M>): Optional<M> {
-  if (!(binding instanceof StepBinding)) throw tableError("query_plan_step_value_unbound", "optional(...) takes a binding");
+  if (!(binding instanceof StepBinding)) throw new TypeError("optional(...) takes a binding");
   return new StepOptional(binding) as unknown as Optional<M>;
 }
 
@@ -832,10 +832,10 @@ function columnsOf(columns: readonly unknown[]): { kinds: string[]; things: (Nat
       kinds.push("value"); things.push(null); values.push(column.lower(null));
       decoders.push(valueCell(column.kind)); pkg ??= column.pkg;
     } else {
-      throw tableError("query_plan_step_value_unbound", "a column is a binding, optional(binding) or a value");
+      throw new TypeError("a column is a binding, optional(binding) or a value");
     }
   }
-  if (pkg === undefined) throw tableError("query_plan_step_value_unbound", "select(...) needs a column");
+  if (pkg === undefined) throw new TypeError("select(...) needs a column");
   return { kinds, things, values, decoders, pkg };
 }
 
@@ -879,7 +879,7 @@ export async function fireSteps(
     const tx = { stage: (value: unknown) => { const plan = new StagedPlan(stageOf(value)); staged.push(plan); return plan; } };
     const value: unknown = (target as (tx: unknown) => unknown)(tx);
     if (!Array.isArray(value) || !value.every((entry) => staged.includes(entry as StagedPlan))) {
-      throw tableError("query_plan_step_value_unbound", "a transaction block returns plans it staged");
+      throw new TypeError("a transaction block returns an array of the plans it staged");
     }
     returned = value as StagedPlan[];
   } else {

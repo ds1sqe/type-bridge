@@ -1,4 +1,5 @@
 import { ownedByteSnapshot } from "./owned-bytes.js";
+import { tableError } from "./errors.js";
 export type { TimeoutMilliseconds } from "./timeouts.js";
 import { normalizeTimeoutMilliseconds, type TimeoutMilliseconds } from "./timeouts.js";
 import { RawTransaction, type NativeRawTransaction, type RawValue } from "./raw-query.js";
@@ -866,15 +867,13 @@ function validateConnectionTransport(
   }
   if (tlsRootCa !== undefined) {
     if (tlsEnabled === undefined) {
-      throw new TypeError("tlsRootCa requires explicit tlsEnabled=true");
+      throw tableError("tls_client_configuration_invalid", "tlsRootCa requires explicit tlsEnabled=true");
     }
     if (!tlsEnabled) {
-      throw new TypeError(
-        "tlsRootCa contradicts explicit tlsEnabled=false",
-      );
+      throw tableError("tls_client_configuration_invalid", "tlsRootCa contradicts explicit tlsEnabled=false");
     }
     if (tlsRootCa.length === 0) {
-      throw new TypeError("tlsRootCa must not be empty");
+      throw tableError("tls_client_configuration_invalid", "tlsRootCa must not be empty");
     }
   }
 }

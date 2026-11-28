@@ -145,9 +145,10 @@ pub(crate) fn borrow_reduce_terms(
 pub(crate) fn bigint_u64(value: &BigInt, name: &str) -> Result<u64> {
     let (negative, value, lossless) = value.get_u64();
     if negative || !lossless {
-        return Err(invalid_arg(format!(
-            "{name} must be a non-negative bigint within the u64 range"
-        )));
+        return Err(crate::plan_runtime::coded_error(
+            ErrorCode::UNSIGNED_INTEGER_OUT_OF_RANGE,
+            format!("{name} must be a non-negative bigint within the u64 range"),
+        ));
     }
     Ok(value)
 }
@@ -169,8 +170,12 @@ fn u64_bigint(value: u64) -> BigInt {
 fn diagnostic(request: MatchRequest) -> Result<String> {
     let diagnostic = UnvalidatedMatchRequest::from_request(request).map_err(napi_match_error)?;
     let bytes = diagnostic.to_canonical_bytes().map_err(napi_match_error)?;
-    String::from_utf8(bytes)
-        .map_err(|_| Error::new(Status::GenericFailure, "diagnostic JSON was not UTF-8"))
+    String::from_utf8(bytes).map_err(|_| {
+        crate::plan_runtime::coded_error(
+            ErrorCode::INTERNAL_FAILURE,
+            "diagnostic JSON was not UTF-8",
+        )
+    })
 }
 
 pub(crate) fn order_handles(orders: &[Reference<NodeMatchOrderHandle>]) -> Vec<OrderHandle> {
@@ -198,8 +203,12 @@ pub(crate) fn revalidate_diagnostic(
         .map_err(napi_match_error)?;
     let canonical = unvalidated.to_canonical_bytes().map_err(napi_match_error)?;
     unvalidated.validate(registry).map_err(napi_match_error)?;
-    String::from_utf8(canonical)
-        .map_err(|_| Error::new(Status::GenericFailure, "diagnostic JSON was not UTF-8"))
+    String::from_utf8(canonical).map_err(|_| {
+        crate::plan_runtime::coded_error(
+            ErrorCode::INTERNAL_FAILURE,
+            "diagnostic JSON was not UTF-8",
+        )
+    })
 }
 
 /// Query limits one generated session validates, encodes, and executes
@@ -239,7 +248,9 @@ impl NodeQueryLimits {
         }
         QueryLimits::from_overrides(named)
             .map(|inner| Self { inner })
-            .map_err(|error| Error::new(Status::InvalidArg, error.to_string()))
+            .map_err(|error| {
+                crate::plan_runtime::coded_error(ErrorCode::QUERY_LIMITS_INVALID, error.to_string())
+            })
     }
 
     /// Return the stable names of every query limit.

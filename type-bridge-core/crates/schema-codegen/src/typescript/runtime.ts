@@ -1211,15 +1211,15 @@ function validateOwnedMember(
 function fieldAttributeTypeKey(fields: object, name: string): string {
   const token = (fields as Readonly<Record<string, unknown>>)[name];
   if (token === null || typeof token !== "object") {
-    throw new TypeError(`native projected wire has no field definition for ${name}`);
+    throw tableError("internal_failure", `native projected wire has no field definition for ${name}`);
   }
   const field = fieldTokenStates.get(token);
   if (field === undefined) {
-    throw new TypeError(`native projected wire has an invalid field token for ${name}`);
+    throw tableError("internal_failure", `native projected wire has an invalid field token for ${name}`);
   }
   const attributeTypeKey = attributeTypeKeys.get(field.attribute);
   if (attributeTypeKey === undefined) {
-    throw new TypeError(`native projected wire has no attribute model for ${name}`);
+    throw tableError("internal_failure", `native projected wire has no attribute model for ${name}`);
   }
   return attributeTypeKey;
 }
@@ -1446,7 +1446,7 @@ function projectedManager<Complete>(
 ): ProjectedModelManager<Complete> {
   const projection = installedProjection;
   if (projection === null) {
-    throw new TypeError("generated runtime projection is not installed");
+    throw tableError("internal_failure", "generated runtime projection is not installed");
   }
   return orderedProjectedManagerForNative(
     typeKey,
@@ -1737,19 +1737,19 @@ function scalarFromWire(wire: ScalarWire, column?: number | string | { readonly 
   switch (wire.valueType) {
     case "long":
       if (typeof wire.value !== "string")
-        throw new TypeError("long wire requires a string");
+        throw tableError("internal_failure", "long wire requires a string");
       return BigInt(wire.value);
     case "date":
     case "datetime":
     case "datetime_tz": {
-      if (typeof wire.value !== "string") throw new TypeError(`${wire.valueType} wire requires a string`);
+      if (typeof wire.value !== "string") throw tableError("internal_failure", `${wire.valueType} wire requires a string`);
       let text = wire.value.replace(/\[[^\]]+\]$/, "");
       const year = /^([+-]?\d+)-/.exec(text)?.[1];
       if (year !== undefined && (year.startsWith("-") || year.startsWith("+") || year.length > 4)) {
         text = text.replace(year, `${Number(year) < 0 ? "-" : "+"}${Math.abs(Number(year)).toString().padStart(6, "0")}`);
       }
       if (/\.\d{3}\d*[1-9]\d*(?:Z|[+-]\d{2}:\d{2}(?::\d{2})?)?$/.test(text)) {
-        throw new RangeError(`${context} native view loses sub-millisecond precision${advice}`);
+        throw tableError("temporal_native_view_unrepresentable", `${context} native view loses sub-millisecond precision${advice}`);
       }
       if (wire.valueType === "date") text += "T00:00:00.000Z";
       if (wire.valueType === "datetime") text += "Z";
@@ -1762,13 +1762,13 @@ function scalarFromWire(wire: ScalarWire, column?: number | string | { readonly 
       } else {
         date = new Date(text);
       }
-      if (!Number.isFinite(date.getTime())) throw new RangeError(`${context} native view exceeds Date's range${advice}`);
+      if (!Number.isFinite(date.getTime())) throw tableError("temporal_native_view_unrepresentable", `${context} native view exceeds Date's range${advice}`);
       return date;
     }
     case "double":
       if (wire.value === "-0") return -0;
       if (typeof wire.value !== "number")
-        throw new TypeError("double wire requires a finite number or signed zero");
+        throw tableError("internal_failure", "double wire requires a finite number or signed zero");
       return wire.value;
     default:
       return wire.value;
@@ -2240,7 +2240,7 @@ export function std<Value>(
 
 function requireProjection(): InstalledRuntimeProjection {
   if (installedProjection === null) {
-    throw new TypeError("generated runtime projection is not installed");
+    throw tableError("internal_failure", "generated runtime projection is not installed");
   }
   return installedProjection;
 }
@@ -2351,7 +2351,7 @@ type StepConstructor = new (cell: StepCell) => object;
 /** Plan value type of an attribute model. */
 function stepKind(typeKey: string): string {
   const valueType = runtimeModels.get(typeKey)?.definition.valueType;
-  if (valueType === undefined || valueType === null) throw new TypeError("step field has no scalar domain");
+  if (valueType === undefined || valueType === null) throw tableError("internal_failure", "step field has no scalar domain");
   return valueType === "long" ? "integer" : valueType;
 }
 
@@ -2366,7 +2366,7 @@ function stepAttributeClass(typeKey: string): new (raw: unknown) => object {
   let Attribute = stepAttributeClasses.get(typeKey);
   if (Attribute !== undefined) return Attribute;
   const domain = runtimeModels.get(typeKey)?.definition.valueType;
-  if (domain === undefined || domain === null) throw new TypeError("step attribute has no scalar domain");
+  if (domain === undefined || domain === null) throw tableError("internal_failure", "step attribute has no scalar domain");
   const valueType: ScalarValueType = domain;
   const label = (JSON.parse(typeKey) as { label: string }).label;
   if (isTemporal(valueType)) {
@@ -2405,7 +2405,7 @@ function stepTypeKey(label: unknown): string {
     }
   }
   const typeKey = stepTypeKeys.get(label as string);
-  if (typeKey === undefined) throw new TypeError("a step answered a model this package does not define");
+  if (typeKey === undefined) throw tableError("hydrated_result_mismatch", "a step answered a model this package does not define");
   return typeKey;
 }
 
@@ -2420,7 +2420,7 @@ function stepModelClass(typeKey: string, form: "root" | "complete" | "reference"
   const cached = stepModelClasses.get(cacheKey);
   if (cached !== undefined) return cached;
   const entry = runtimeModels.get(typeKey);
-  if (entry === undefined) throw new TypeError("a step answered an unregistered model");
+  if (entry === undefined) throw tableError("internal_failure", "a step answered an unregistered model");
   const { definition } = entry;
   const decoders: ((value: unknown) => unknown)[] = [];
   const lines: string[] = [];
@@ -2439,7 +2439,7 @@ function stepModelClass(typeKey: string, form: "root" | "complete" | "reference"
         const player = cell as StepCell;
         const playerKey = stepTypeKey(player[0]);
         const playerForm = players.get(playerKey);
-        if (playerForm === undefined) throw new TypeError("a step answered a player its role does not accept");
+        if (playerForm === undefined) throw tableError("hydrated_result_mismatch", "a step answered a player its role does not accept");
         return new (stepModelClass(playerKey, playerForm))(player);
       };
     }
@@ -2478,7 +2478,7 @@ const stepPackage: StepPackage = {
 /** @internal The step value of a generated model token (see `steps.ts`). */
 export function __stepModel<Model, Fields>(token: object): StepModel<Model, Fields> {
   const entry = [...runtimeModels.values()].find((candidate) => candidate.token === token);
-  if (entry === undefined) throw new TypeError("step model is not registered by this package");
+  if (entry === undefined) throw tableError("internal_failure", "step model is not registered by this package");
   const fields: Record<string, StepFieldSpec> = {};
   let key: string | null = null;
   let keys = 0;
@@ -2578,7 +2578,7 @@ export class DirectConnectionPolicy {
         (options.username !== undefined &&
           (typeof options.username !== "string" || options.username.length === 0 ||
             typeof options.password !== "string" || options.password.length === 0))) {
-      throw new TypeError("username and password must both be nonempty when supplied");
+      throw tableError("connection_credentials_invalid", "username and password must both be nonempty when supplied");
     }
     this.#username = options.username ?? "admin";
     this.#password = options.password ?? "password";
@@ -2633,7 +2633,7 @@ export function connect(
 
 function requireQueryAuthority(): PlanAuthority {
   if (installedQueryAuthority === null) {
-    throw new TypeError("generated schema authority is not installed");
+    throw tableError("internal_failure", "generated schema authority is not installed");
   }
   return installedQueryAuthority;
 }
@@ -4146,7 +4146,7 @@ function decodeQueryResult<Connection, Output>(
 ): QueryResult<Connection, Output> {
   const value = "getQueryResult" in result
     ? new Pending<Output>(result, (_json, _projection, typed) => {
-        if (typed === undefined) throw new Error("typed query pending has no validated proof");
+        if (typed === undefined) throw tableError("internal_failure", "typed query pending has no validated proof");
         return decode(state, typed);
       }, true)
     : decode(state, result);
@@ -4772,7 +4772,7 @@ export function defineStruct<Id extends string, Value, Input>(definition: {
         ) as unknown;
         assertRecord(wire, "native struct wire");
         if (wire["typeKey"] !== definition.id) {
-          throw new TypeError("native struct wire has the wrong identity");
+          throw tableError("internal_failure", "native struct wire has the wrong identity");
         }
         const values = wire["values"];
         assertRecord(values, "native struct wire values");
@@ -5658,7 +5658,7 @@ export function __installOrderedRuntimeProjectionPackage(
   schemaAuthorityJson: string,
 ): void {
   if (installedProjection !== null) {
-    throw new TypeError("generated runtime projection is already installed");
+    throw tableError("internal_failure", "generated runtime projection is already installed");
   }
   // Every generated model registered itself; the native install refuses
   // incomplete or foreign coverage.

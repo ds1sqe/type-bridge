@@ -4,7 +4,8 @@ import { Aliases, Archive, Marker, Name, NameValue, TemporalStats } from "./gene
 
 const temporalStruct = TemporalStats({ occurred: "2024-01-01T00:00:00.123456789" });
 assert.throws(() => TemporalStats.decode(TemporalStats.encode(temporalStruct)), {
-  name: "RangeError",
+  name: "TypeBridgeError",
+  code: "temporal_native_view_unrepresentable",
   message: "struct temporal-stats.occurred datetime native view loses sub-millisecond precision; struct fields do not retain canonical text",
 });
 

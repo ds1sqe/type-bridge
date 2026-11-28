@@ -1,3 +1,5 @@
+import { tableError } from "./errors.js";
+
 /** Millisecond timeout input; zero disables the deadline. */
 export type TimeoutMilliseconds = number | bigint;
 
@@ -10,5 +12,11 @@ export function normalizeTimeoutMilliseconds(value: TimeoutMilliseconds | undefi
   if (typeof value === "bigint" && value >= 0n && value <= 0xffff_ffff_ffff_ffffn) {
     return value;
   }
-  throw new TypeError("timeoutMilliseconds must be a non-negative safe integer number or a bigint within the u64 range; use 0 to disable");
+  if (typeof value !== "number" && typeof value !== "bigint") {
+    throw new TypeError("timeoutMilliseconds must be a number or a bigint");
+  }
+  throw tableError(
+    "timeout_out_of_range",
+    "timeoutMilliseconds must be a non-negative safe integer number or a bigint within the u64 range; use 0 to disable",
+  );
 }
