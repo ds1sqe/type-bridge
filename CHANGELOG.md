@@ -1885,6 +1885,10 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Changed
 
+- TypeScript generated packages no longer pass a model-token list to the
+  runtime install; models register themselves when `models.js` loads.
+  `tsc --strict` on a package of 50 ten-field models drops from 43 s to
+  7 s.
 - Write plans take the canonical form reads take: their leading match is
   sorted and renamed from labels, every literal becomes a parameter
   named after the attribute it compares or writes, a window gets the IID
