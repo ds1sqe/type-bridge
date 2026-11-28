@@ -1682,8 +1682,8 @@ impl Transaction {
         // A selected-once stack hydrates its columns by literal IID; a proxy
         // without hydration runs a read's plans as they are, but nothing
         // else reads a write's things back.
-        let hydration = match (stack.hydration_entries(), &self.backend) {
-            (Some(_), Backend::Proxy(proxy)) if !proxy.supports_hydration() => {
+        let hydration = match stack.hydration_entries() {
+            Some(_) if !self.stages_hydration() => {
                 if stack.writes() {
                     return Err(PendingError::InvalidPlan(Box::new(proxy_refusal(
                         "a write's model columns hydrate by IID, which the proxy does not advertise",
@@ -1691,7 +1691,7 @@ impl Transaction {
                 }
                 None
             }
-            (entries, _) => entries,
+            entries => entries,
         };
         for index in 0..plans.len() {
             let staged = match &hydration {
@@ -1736,6 +1736,15 @@ impl Transaction {
             answer: None,
         });
         Ok(Pending { state })
+    }
+
+    /// Whether a fetch group's literal-IID hydrations stage as such: always
+    /// on a direct target, over a proxy when it advertises hydration.
+    pub(crate) fn stages_hydration(&self) -> bool {
+        match &self.backend {
+            Backend::Proxy(proxy) => proxy.supports_hydration(),
+            Backend::Local(_) => true,
+        }
     }
 
     fn stage_plan_source(
@@ -5993,8 +6002,33 @@ mod tests {
                 person.step().record().unwrap(),
             )
             .unwrap();
-            program.stage(&mut tx, Default::default()).unwrap();
+            let (events, dispatch) = crate::debug::capture_events();
+            tracing::dispatcher::with_default(&dispatch, || {
+                program.stage(&mut tx, Default::default())
+            })
+            .unwrap();
             tx.commit().await.unwrap_err();
+            // The TRACE is the program this proxy runs: the hydrated one, or
+            // without hydration the stack's own plans, as they are sent.
+            let traced: Vec<String> = events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| event.name == "type_bridge.plan.program")
+                .map(|event| event.fields["program"].as_str().unwrap().to_owned())
+                .collect();
+            let runs = if hydration {
+                program.explain().unwrap()
+            } else {
+                crate::execution_program::ExecutionProgram::Bound(program.plans())
+                    .explain()
+                    .unwrap()
+            };
+            assert_eq!(
+                traced,
+                [String::from_utf8(runs.canonical_bytes().unwrap()).unwrap()],
+                "hydration={hydration}"
+            );
             let captured = capture.0.lock().unwrap();
             let plans = captured.as_ref().expect("staged request")["plans"]
                 .as_array()

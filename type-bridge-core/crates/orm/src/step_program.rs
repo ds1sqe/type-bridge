@@ -350,8 +350,18 @@ impl StepProgram {
         transaction: &mut Transaction,
         limits: QueryExecutionResourceLimits,
     ) -> Result<StagedStep, PendingError> {
+        // The trace is the program this transaction runs: a proxy without
+        // hydration runs the stack's own plans.
+        let program = match &self.body {
+            Body::Models(models, _) if !transaction.stages_hydration() => {
+                ExecutionProgram::Bound(models.0.plans())
+            }
+            Body::Models(models, _) => models.0.execution_program(),
+            Body::Plan(plan) => ExecutionProgram::Bound(std::slice::from_ref(plan.as_ref())),
+        };
         crate::execution_program::trace_program(|| {
-            self.explain()
+            program
+                .explain()
                 .map_err(|error| error.code().as_str().to_owned())
         });
         let pending = match &self.body {
