@@ -621,53 +621,52 @@ fn message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static C query diagnostic message is valid")
 }
 
-fn invalid(code_value: ErrorCode, message_value: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::new(code_value, message(message_value))
-}
-
-fn integrity(code_value: ErrorCode, message_value: &'static str) -> SdkExecutionDiagnostic {
+fn stored_value_diagnostic(
+    code_value: ErrorCode,
+    message_value: &'static str,
+) -> SdkExecutionDiagnostic {
     SdkExecutionDiagnostic::new(code_value, message(message_value)).stored_value()
 }
 
 fn layout_invalid() -> SdkExecutionDiagnostic {
-    invalid(
+    SdkExecutionDiagnostic::new(
         ErrorCode::C_QUERY_DESCRIPTOR_LAYOUT_INVALID,
-        "The typed-query descriptor layout or inactive lane is not canonical",
+        message("The typed-query descriptor layout or inactive lane is not canonical"),
     )
 }
 
 fn nominal_mismatch() -> SdkExecutionDiagnostic {
-    invalid(
+    SdkExecutionDiagnostic::new(
         ErrorCode::C_QUERY_NOMINAL_CONTRACT_MISMATCH,
-        "A typed-query handle does not match its generated nominal contract",
+        message("A typed-query handle does not match its generated nominal contract"),
     )
 }
 
 fn package_mismatch() -> SdkExecutionDiagnostic {
-    integrity(
+    stored_value_diagnostic(
         ErrorCode::C_QUERY_PACKAGE_LINEAGE_MISMATCH,
         "Typed-query execution requires the exact retained schema-package lineage",
     )
 }
 
 fn result_mismatch() -> SdkExecutionDiagnostic {
-    integrity(
+    stored_value_diagnostic(
         ErrorCode::C_QUERY_RESULT_CONTRACT_MISMATCH,
         "The typed-query result does not match the requested generated result contract",
     )
 }
 
 fn result_index_invalid() -> SdkExecutionDiagnostic {
-    invalid(
+    SdkExecutionDiagnostic::new(
         ErrorCode::C_QUERY_RESULT_INDEX_INVALID,
-        "The typed-query result index is outside its validated result shape",
+        message("The typed-query result index is outside its validated result shape"),
     )
 }
 
 fn inactive_transaction() -> SdkExecutionDiagnostic {
-    invalid(
+    SdkExecutionDiagnostic::new(
         ErrorCode::C_QUERY_READ_TRANSACTION_INACTIVE,
-        "Typed-query execution requires one active read transaction",
+        message("Typed-query execution requires one active read transaction"),
     )
 }
 
@@ -4522,30 +4521,30 @@ fn return_query_failure(
 }
 
 fn remote_context_authority_mismatch() -> SdkExecutionDiagnostic {
-    integrity(
+    stored_value_diagnostic(
         ErrorCode::C_QUERY_REMOTE_AUTHORITY_PROJECTION_MISMATCH,
         "Remote typed-query authority does not match the retained generated projection",
     )
 }
 
 fn remote_claim_consumed() -> SdkExecutionDiagnostic {
-    integrity(
+    stored_value_diagnostic(
         ErrorCode::C_QUERY_REMOTE_CLAIM_CONSUMED,
         "The one-shot remote typed-query reply claim was already consumed",
     )
 }
 
 fn remote_claim_state_unavailable() -> SdkExecutionDiagnostic {
-    integrity(
+    stored_value_diagnostic(
         ErrorCode::C_QUERY_REMOTE_CLAIM_STATE_UNAVAILABLE,
         "The one-shot remote typed-query reply claim state is unavailable",
     )
 }
 
 fn remote_advertisement_invalid() -> SdkExecutionDiagnostic {
-    invalid(
+    SdkExecutionDiagnostic::new(
         ErrorCode::C_QUERY_REMOTE_ADVERTISEMENT_VIEW_INVALID,
-        "Remote typed-query capability advertisement bytes must be nonempty and canonical",
+        message("Remote typed-query capability advertisement bytes must be nonempty and canonical"),
     )
 }
 
@@ -4569,9 +4568,11 @@ fn remote_response_limit(actual: usize, maximum: usize) -> SdkExecutionDiagnosti
 }
 
 fn manager_remote_unsupported() -> SdkExecutionDiagnostic {
-    invalid(
+    SdkExecutionDiagnostic::new(
         ErrorCode::C_QUERY_MANAGER_TERMINAL_REMOTE_UNSUPPORTED,
-        "Generated manager terminals require database, borrowed read or proxy connection execution",
+        message(
+            "Generated manager terminals require database, borrowed read or proxy connection execution",
+        ),
     )
 }
 

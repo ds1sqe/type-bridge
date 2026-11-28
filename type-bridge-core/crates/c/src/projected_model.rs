@@ -7,6 +7,7 @@ use type_bridge_contract::codec::to_canonical_json;
 use type_bridge_contract::limits::{MAX_CANONICAL_COLLECTION_LEN, MAX_CANONICAL_STRING_BYTES};
 use type_bridge_contract::projection::{ProjectedContainer, ProjectedTokenIdentity};
 use type_bridge_contract::schema::OwnsFactId;
+use type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic;
 use type_bridge_contract::value::CanonicalValue;
 use type_bridge_orm::{
     MAX_PROJECTED_MODEL_BYTES, MAX_PROJECTED_MODEL_MEMBERS, ProjectedAttributeValue,
@@ -30,8 +31,8 @@ use crate::projected_token::{
     TypeBridgeProjectedTokenV1, resolve_field_token, resolve_model_token, resolve_role_token,
 };
 use crate::projected_value::{
-    TypeBridgeProjectedValue, invalid_brand_diagnostic, invalid_shape_diagnostic,
-    same_package_brand, snapshot_handle_array,
+    TypeBridgeProjectedValue, invalid_brand_diagnostic, message, same_package_brand,
+    snapshot_handle_array,
 };
 
 const PROJECTED_MODEL_INPUT_VERSION: u32 = 1;
@@ -395,9 +396,9 @@ unsafe fn check_handle_borrowed_ranges<T: ProjectedHandleBorrowedRanges>(
 }
 
 fn descriptor_invalid() -> type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic {
-    invalid_shape_diagnostic(
+    SdkExecutionDiagnostic::new(
         ErrorCode::C_PROJECTED_MODEL_DESCRIPTOR_INVALID,
-        "The projected model descriptor layout is invalid",
+        message("The projected model descriptor layout is invalid"),
     )
 }
 
@@ -413,7 +414,7 @@ fn collection_limit() -> type_bridge_contract::sdk_diagnostic::SdkExecutionDiagn
     )
 }
 
-fn scalar_hydration_integrity(
+fn stored_value_diagnostic(
     code_value: ErrorCode,
     message_value: &'static str,
 ) -> type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic {
@@ -426,38 +427,38 @@ fn scalar_hydration_integrity(
 }
 
 fn index_out_of_bounds() -> type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic {
-    invalid_shape_diagnostic(
+    SdkExecutionDiagnostic::new(
         ErrorCode::C_PROJECTED_INDEX_OUT_OF_BOUNDS,
-        "The projected collection index is outside the available sequence",
+        message("The projected collection index is outside the available sequence"),
     )
 }
 
 fn reference_key_missing() -> type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic {
-    invalid_shape_diagnostic(
+    SdkExecutionDiagnostic::new(
         ErrorCode::C_PROJECTED_REFERENCE_KEY_MISSING,
-        "The projected reference does not carry the selected key value",
+        message("The projected reference does not carry the selected key value"),
     )
 }
 
 fn thing_model_mismatch() -> type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic {
-    invalid_shape_diagnostic(
+    SdkExecutionDiagnostic::new(
         ErrorCode::C_PROJECTED_THING_MODEL_MISMATCH,
-        "The projected thing does not match the generated model token",
+        message("The projected thing does not match the generated model token"),
     )
 }
 
 fn reference_model_mismatch() -> type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic {
-    invalid_shape_diagnostic(
+    SdkExecutionDiagnostic::new(
         ErrorCode::C_PROJECTED_REFERENCE_MODEL_MISMATCH,
-        "The projected reference does not match the generated model token",
+        message("The projected reference does not match the generated model token"),
     )
 }
 
 fn reference_role_player_mismatch() -> type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic
 {
-    invalid_shape_diagnostic(
+    SdkExecutionDiagnostic::new(
         ErrorCode::C_PROJECTED_REFERENCE_ROLE_PLAYER_MISMATCH,
-        "The projected reference model is not admitted by the generated role token",
+        message("The projected reference model is not admitted by the generated role token"),
     )
 }
 
@@ -489,9 +490,9 @@ unsafe fn copied_optional_iid(
     // SAFETY: caller promises the bounded view is readable for this call.
     let bytes = unsafe { std::slice::from_raw_parts(input.data, input.length) }.to_vec();
     String::from_utf8(bytes).map(Some).map_err(|_| {
-        invalid_shape_diagnostic(
+        SdkExecutionDiagnostic::new(
             ErrorCode::C_PROJECTED_MODEL_IID_UTF8_INVALID,
-            "The projected model IID is not valid UTF-8",
+            message("The projected model IID is not valid UTF-8"),
         )
     })
 }
@@ -520,9 +521,9 @@ fn projected_value_bytes(
 ) -> Result<usize, type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic> {
     let canonical_bytes = to_canonical_json(value.value())
         .map_err(|_| {
-            invalid_shape_diagnostic(
+            SdkExecutionDiagnostic::new(
                 ErrorCode::C_PROJECTED_VALUE_MEASUREMENT_FAILED,
-                "The projected scalar could not be measured",
+                message("The projected scalar could not be measured"),
             )
         })?
         .len();
@@ -585,9 +586,9 @@ unsafe fn collect_fields(
         // SAFETY: generated token storage is readable for this call.
         let (field_owner, field) = unsafe { resolve_field_token(package, input.field) }?;
         if &field_owner != owner {
-            return Err(invalid_shape_diagnostic(
+            return Err(SdkExecutionDiagnostic::new(
                 ErrorCode::C_PROJECTED_FIELD_OWNER_MISMATCH,
-                "The projected field token belongs to a different model",
+                message("The projected field token belongs to a different model"),
             ));
         }
         // SAFETY: pointer-array validation and snapshotting are centralized.
@@ -599,9 +600,9 @@ unsafe fn collect_fields(
             return Err(collection_limit());
         }
         if keys_only && handles.len() != 1 {
-            return Err(invalid_shape_diagnostic(
+            return Err(SdkExecutionDiagnostic::new(
                 ErrorCode::C_PROJECTED_REFERENCE_KEY_CARDINALITY_INVALID,
-                "Each projected reference key requires exactly one scalar",
+                message("Each projected reference key requires exactly one scalar"),
             ));
         }
         let mut values = Vec::with_capacity(handles.len());
@@ -654,9 +655,9 @@ unsafe fn collect_roles(
         // SAFETY: generated token storage is readable for this call.
         let (role_owner, role) = unsafe { resolve_role_token(package, input.role) }?;
         if &role_owner != owner {
-            return Err(invalid_shape_diagnostic(
+            return Err(SdkExecutionDiagnostic::new(
                 ErrorCode::C_PROJECTED_ROLE_OWNER_MISMATCH,
-                "The projected role token belongs to a different model",
+                message("The projected role token belongs to a different model"),
             ));
         }
         // SAFETY: pointer-array validation and snapshotting are centralized.
@@ -1356,9 +1357,9 @@ unsafe fn resolve_field_for_handle(
     // SAFETY: generated token storage is readable for this call.
     let (owner, field) = unsafe { resolve_field_token(package, field) }?;
     if &owner != expected_owner {
-        return Err(invalid_shape_diagnostic(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::C_PROJECTED_FIELD_OWNER_MISMATCH,
-            "The projected field token belongs to a different model",
+            message("The projected field token belongs to a different model"),
         ));
     }
     Ok(field)
@@ -1375,9 +1376,9 @@ unsafe fn resolve_role_for_handle(
     // SAFETY: generated token storage is readable for this call.
     let (owner, role) = unsafe { resolve_role_token(package, role) }?;
     if &owner != expected_owner {
-        return Err(invalid_shape_diagnostic(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::C_PROJECTED_ROLE_OWNER_MISMATCH,
-            "The projected role token belongs to a different model",
+            message("The projected role token belongs to a different model"),
         ));
     }
     Ok(role)
@@ -1658,7 +1659,7 @@ pub unsafe extern "C" fn type_bridge_projected_thing_scalar_field_value(
             .get(thing.value.type_id())
         else {
             return return_execution_error(
-                scalar_hydration_integrity(
+                stored_value_diagnostic(
                     ErrorCode::C_PROJECTED_THING_MODEL_MISSING,
                     "The hydrated thing model is absent from its retained projection",
                 ),
@@ -1672,7 +1673,7 @@ pub unsafe extern "C" fn type_bridge_projected_thing_scalar_field_value(
             .find(|candidate| candidate.token() == &field)
         else {
             return return_execution_error(
-                scalar_hydration_integrity(
+                stored_value_diagnostic(
                     ErrorCode::C_PROJECTED_THING_FIELD_MISSING,
                     "The hydrated scalar field is absent from the complete model projection",
                 ),
@@ -1681,9 +1682,9 @@ pub unsafe extern "C" fn type_bridge_projected_thing_scalar_field_value(
         };
         if read_field.multiplicity().container() != ProjectedContainer::Scalar {
             return return_execution_error(
-                invalid_shape_diagnostic(
+                SdkExecutionDiagnostic::new(
                     ErrorCode::C_PROJECTED_THING_FIELD_NOT_SCALAR,
-                    "The projected thing field is a sequence rather than a scalar",
+                    message("The projected thing field is a sequence rather than a scalar"),
                 ),
                 out_diagnostics,
             );
@@ -1698,7 +1699,7 @@ pub unsafe extern "C" fn type_bridge_projected_thing_scalar_field_value(
             [value] => value.clone(),
             [] => {
                 return return_execution_error(
-                    scalar_hydration_integrity(
+                    stored_value_diagnostic(
                         ErrorCode::C_PROJECTED_THING_REQUIRED_SCALAR_MISSING,
                         "The hydrated thing is missing a required projected scalar",
                     ),
@@ -1707,7 +1708,7 @@ pub unsafe extern "C" fn type_bridge_projected_thing_scalar_field_value(
             }
             _ => {
                 return return_execution_error(
-                    scalar_hydration_integrity(
+                    stored_value_diagnostic(
                         ErrorCode::C_PROJECTED_THING_SCALAR_CARDINALITY_INVALID,
                         "The hydrated thing contains more than one value for a projected scalar",
                     ),
@@ -1779,7 +1780,7 @@ pub unsafe extern "C" fn type_bridge_projected_thing_scalar_role_reference(
             .get(thing.value.type_id())
         else {
             return return_execution_error(
-                scalar_hydration_integrity(
+                stored_value_diagnostic(
                     ErrorCode::C_PROJECTED_THING_MODEL_MISSING,
                     "The hydrated thing model is absent from its retained projection",
                 ),
@@ -1788,7 +1789,7 @@ pub unsafe extern "C" fn type_bridge_projected_thing_scalar_role_reference(
         };
         let Some(read_role) = model.complete_read().roles().get(&role) else {
             return return_execution_error(
-                scalar_hydration_integrity(
+                stored_value_diagnostic(
                     ErrorCode::C_PROJECTED_THING_ROLE_MISSING,
                     "The hydrated scalar role is absent from the complete model projection",
                 ),
@@ -1797,9 +1798,9 @@ pub unsafe extern "C" fn type_bridge_projected_thing_scalar_role_reference(
         };
         if read_role.multiplicity().container() != ProjectedContainer::Scalar {
             return return_execution_error(
-                invalid_shape_diagnostic(
+                SdkExecutionDiagnostic::new(
                     ErrorCode::C_PROJECTED_THING_ROLE_NOT_SCALAR,
-                    "The projected thing role is a sequence rather than a scalar",
+                    message("The projected thing role is a sequence rather than a scalar"),
                 ),
                 out_diagnostics,
             );
@@ -1814,7 +1815,7 @@ pub unsafe extern "C" fn type_bridge_projected_thing_scalar_role_reference(
             [player] => player.reference().clone(),
             [] => {
                 return return_execution_error(
-                    scalar_hydration_integrity(
+                    stored_value_diagnostic(
                         ErrorCode::C_PROJECTED_THING_REQUIRED_SCALAR_ROLE_MISSING,
                         "The hydrated thing is missing a required projected scalar role",
                     ),
@@ -1823,7 +1824,7 @@ pub unsafe extern "C" fn type_bridge_projected_thing_scalar_role_reference(
             }
             _ => {
                 return return_execution_error(
-                    scalar_hydration_integrity(
+                    stored_value_diagnostic(
                         ErrorCode::C_PROJECTED_THING_SCALAR_ROLE_CARDINALITY_INVALID,
                         "The hydrated thing contains more than one player for a scalar role",
                     ),
@@ -1956,7 +1957,7 @@ pub unsafe extern "C" fn type_bridge_projected_reference_validate_role(
             .and_then(|model| model.query_tokens().roles().get(&role_id))
         else {
             return return_execution_error(
-                scalar_hydration_integrity(
+                stored_value_diagnostic(
                     ErrorCode::C_PROJECTED_REFERENCE_ROLE_TOKEN_MISSING,
                     "The generated role token is absent from its retained model projection",
                 ),
@@ -2081,7 +2082,7 @@ pub unsafe extern "C" fn type_bridge_projected_reference_model_ordinal(
             .projected_token_ordinal(&identity)
         else {
             return return_execution_error(
-                scalar_hydration_integrity(
+                stored_value_diagnostic(
                     ErrorCode::C_PROJECTED_REFERENCE_MODEL_TOKEN_MISSING,
                     "The projected reference model has no generated token ordinal",
                 ),

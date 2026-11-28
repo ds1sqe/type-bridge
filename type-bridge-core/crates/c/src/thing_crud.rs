@@ -130,10 +130,6 @@ fn message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static C thing CRUD message is valid")
 }
 
-fn invalid_input(code_value: ErrorCode, message_value: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::new(code_value, message(message_value))
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CrudKind {
     Entity,
@@ -150,52 +146,56 @@ impl CrudKind {
 
     fn invalid_iid(self) -> SdkExecutionDiagnostic {
         match self {
-            Self::Entity => invalid_input(
+            Self::Entity => SdkExecutionDiagnostic::new(
                 ErrorCode::C_ENTITY_IID_INVALID,
-                "The entity IID is not canonical TypeDB identity text",
+                message("The entity IID is not canonical TypeDB identity text"),
             ),
-            Self::Relation => invalid_input(
+            Self::Relation => SdkExecutionDiagnostic::new(
                 ErrorCode::C_RELATION_IID_INVALID,
-                "The relation IID is not canonical TypeDB identity text",
+                message("The relation IID is not canonical TypeDB identity text"),
             ),
         }
     }
 
     fn invalid_model_kind(self) -> SdkExecutionDiagnostic {
         match self {
-            Self::Entity => invalid_input(
+            Self::Entity => SdkExecutionDiagnostic::new(
                 ErrorCode::C_ENTITY_MODEL_KIND_INVALID,
-                "The generated model token does not identify an entity",
+                message("The generated model token does not identify an entity"),
             ),
-            Self::Relation => invalid_input(
+            Self::Relation => SdkExecutionDiagnostic::new(
                 ErrorCode::C_RELATION_MODEL_KIND_INVALID,
-                "The generated model token does not identify a relation",
+                message("The generated model token does not identify a relation"),
             ),
         }
     }
 
     fn create_model_mismatch(self) -> SdkExecutionDiagnostic {
         match self {
-            Self::Entity => invalid_input(
+            Self::Entity => SdkExecutionDiagnostic::new(
                 ErrorCode::C_ENTITY_CREATE_MODEL_MISMATCH,
-                "The projected create value does not match the generated entity model token",
+                message(
+                    "The projected create value does not match the generated entity model token",
+                ),
             ),
-            Self::Relation => invalid_input(
+            Self::Relation => SdkExecutionDiagnostic::new(
                 ErrorCode::C_RELATION_CREATE_MODEL_MISMATCH,
-                "The projected create value does not match the generated relation model token",
+                message(
+                    "The projected create value does not match the generated relation model token",
+                ),
             ),
         }
     }
 
     fn inactive_transaction(self) -> SdkExecutionDiagnostic {
         match self {
-            Self::Entity => invalid_input(
+            Self::Entity => SdkExecutionDiagnostic::new(
                 ErrorCode::C_ENTITY_TRANSACTION_INACTIVE,
-                "The entity CRUD operation requires an active transaction handle",
+                message("The entity CRUD operation requires an active transaction handle"),
             ),
-            Self::Relation => invalid_input(
+            Self::Relation => SdkExecutionDiagnostic::new(
                 ErrorCode::C_RELATION_TRANSACTION_INACTIVE,
-                "The relation CRUD operation requires an active transaction handle",
+                message("The relation CRUD operation requires an active transaction handle"),
             ),
         }
     }

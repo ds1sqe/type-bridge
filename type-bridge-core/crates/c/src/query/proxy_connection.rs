@@ -174,10 +174,6 @@ struct CopiedOptions {
     caller_item_limit: Option<u64>,
 }
 
-fn options_invalid(code_text: ErrorCode, text: &'static str) -> SdkExecutionDiagnostic {
-    invalid(code_text, text)
-}
-
 unsafe fn copied_text(
     view: TypeBridgeByteView,
     max: usize,
@@ -185,12 +181,12 @@ unsafe fn copied_text(
     text: &'static str,
 ) -> Result<String, SdkExecutionDiagnostic> {
     if view.length > max || (view.length != 0 && view.data.is_null()) {
-        return Err(options_invalid(code_text, text));
+        return Err(SdkExecutionDiagnostic::new(code_text, message(text)));
     }
     // SAFETY: preflighted caller range, retained immutable for the call.
     let bytes = unsafe { copy_query_bytes(view, AllocationSite::ProxyConnectionBytes) }
         .map_err(|_| allocation_exhausted())?;
-    String::from_utf8(bytes).map_err(|_| options_invalid(code_text, text))
+    String::from_utf8(bytes).map_err(|_| SdkExecutionDiagnostic::new(code_text, message(text)))
 }
 
 unsafe fn read_limits(
@@ -216,9 +212,9 @@ unsafe fn copy_options(
         || options.reserved0 != 0
         || options.reserved != [0; 4]
     {
-        return Err(options_invalid(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::C_PROXY_OPTIONS_LAYOUT_INVALID,
-            "The proxy connection options layout is invalid",
+            message("The proxy connection options layout is invalid"),
         ));
     }
     // SAFETY: limits descriptors were preflighted.
@@ -235,17 +231,17 @@ unsafe fn copy_options(
         )
     }?;
     if url.is_empty() {
-        return Err(options_invalid(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::C_PROXY_ENDPOINT_INVALID,
-            "The proxy endpoint must be bounded UTF-8",
+            message("The proxy endpoint must be bounded UTF-8"),
         ));
     }
     let path_view = options.custom_root_ca_path;
     let tls = match options.tls_mode {
         TLS_DISABLED | TLS_NATIVE_ROOTS if path_view.length != 0 || !path_view.data.is_null() => {
-            return Err(options_invalid(
+            return Err(SdkExecutionDiagnostic::new(
                 ErrorCode::C_PROXY_CUSTOM_ROOT_MUST_BE_EMPTY,
-                "The custom-root path must be empty outside custom-root TLS mode",
+                message("The custom-root path must be empty outside custom-root TLS mode"),
             ));
         }
         TLS_DISABLED => TlsPolicy::disabled(),
@@ -263,9 +259,9 @@ unsafe fn copy_options(
             TlsPolicy::custom_root(PathBuf::from(path))?
         }
         _ => {
-            return Err(options_invalid(
+            return Err(SdkExecutionDiagnostic::new(
                 ErrorCode::C_PROXY_TLS_MODE_INVALID,
-                "The proxy TLS mode is invalid",
+                message("The proxy TLS mode is invalid"),
             ));
         }
     };
@@ -273,9 +269,9 @@ unsafe fn copy_options(
     if options.header_count > PROXY_HEADER_COUNT_MAX
         || (options.header_count != 0 && options.headers.is_null())
     {
-        return Err(options_invalid(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::C_PROXY_HEADERS_INVALID,
-            "The proxy header array is invalid",
+            message("The proxy header array is invalid"),
         ));
     }
     for index in 0..options.header_count {
@@ -491,9 +487,9 @@ unsafe fn proxy_connection_open_with_query_limits(
         };
         let Some(options) = options else {
             return return_execution_error(
-                options_invalid(
+                SdkExecutionDiagnostic::new(
                     ErrorCode::C_PROXY_OPTIONS_MISSING,
-                    "The proxy connection options are required",
+                    message("The proxy connection options are required"),
                 ),
                 out_diagnostics,
             );

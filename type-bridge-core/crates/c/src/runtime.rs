@@ -604,16 +604,11 @@ fn message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static C execution diagnostic message is valid")
 }
 
-/// A refusal under `code`, whose table category it takes.
-fn refusal(code: ErrorCode, text: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::new(code, message(text))
-}
-
 fn lifecycle_statement_limit() -> SdkExecutionDiagnostic {
     type_bridge_contract::execution_limits::with_measurement(
-        refusal(
+        SdkExecutionDiagnostic::new(
             type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
-            "The transaction lifecycle operation exceeds its provider dispatch ceiling",
+            message("The transaction lifecycle operation exceeds its provider dispatch ceiling"),
         ),
         type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
         1,
@@ -632,9 +627,9 @@ fn require_lifecycle_dispatch(
 }
 
 fn in_use_diagnostic() -> SdkExecutionDiagnostic {
-    refusal(
+    SdkExecutionDiagnostic::new(
         ErrorCode::C_PROVIDER_PARENT_IN_USE,
-        "The provider parent cannot close while child handles remain open",
+        message("The provider parent cannot close while child handles remain open"),
     )
 }
 
@@ -921,39 +916,39 @@ unsafe fn copied_utf8(
     allow_empty: bool,
 ) -> Result<String, SdkExecutionDiagnostic> {
     if view.length > maximum {
-        return Err(refusal(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::C_DATABASE_CONFIG_TEXT_LIMIT_EXCEEDED,
-            "A database configuration value exceeds its stable byte ceiling",
+            message("A database configuration value exceeds its stable byte ceiling"),
         ));
     }
     if view.length == 0 {
         return if allow_empty {
             Ok(String::new())
         } else {
-            Err(refusal(
+            Err(SdkExecutionDiagnostic::new(
                 ErrorCode::C_DATABASE_CONFIG_TEXT_EMPTY,
-                "A required database configuration value is empty",
+                message("A required database configuration value is empty"),
             ))
         };
     }
     if view.data.is_null() {
-        return Err(refusal(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::C_DATABASE_CONFIG_VIEW_INVALID,
-            "A database configuration byte view is invalid",
+            message("A database configuration byte view is invalid"),
         ));
     }
     // SAFETY: the caller promises readable bytes for this call; length is bounded above.
     let copied = unsafe { std::slice::from_raw_parts(view.data, view.length) }.to_vec();
     let value = String::from_utf8(copied).map_err(|_| {
-        refusal(
+        SdkExecutionDiagnostic::new(
             ErrorCode::C_DATABASE_CONFIG_UTF8_INVALID,
-            "A database configuration value is not valid UTF-8",
+            message("A database configuration value is not valid UTF-8"),
         )
     })?;
     if value.as_bytes().contains(&0) {
-        return Err(refusal(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::C_DATABASE_CONFIG_NUL_INVALID,
-            "A database configuration value contains a NUL byte",
+            message("A database configuration value contains a NUL byte"),
         ));
     }
     Ok(value)
@@ -963,9 +958,9 @@ unsafe fn preflight_database_config(
     config: *const TypeBridgeDatabaseConfig,
 ) -> Result<DatabaseConfigPreflight, SdkExecutionDiagnostic> {
     if config.is_null() {
-        return Err(refusal(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::C_DATABASE_CONFIG_MISSING,
-            "The database configuration is required",
+            message("The database configuration is required"),
         ));
     }
     // SAFETY: unaligned reads admit hostile-but-readable C descriptor storage.
@@ -974,9 +969,9 @@ unsafe fn preflight_database_config(
         || config.version != DATABASE_CONFIG_VERSION
         || config.reserved != [0; 4]
     {
-        return Err(refusal(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::C_DATABASE_CONFIG_LAYOUT_INVALID,
-            "The database configuration layout is invalid",
+            message("The database configuration layout is invalid"),
         ));
     }
     let connection_limits = parse_database_limits(config.connection_limits)?;
@@ -1008,44 +1003,44 @@ unsafe fn copied_custom_root(
 ) -> Result<Option<Arc<[u8]>>, SdkExecutionDiagnostic> {
     if tls_mode != TLS_CUSTOM_ROOT_CA {
         if view.length != 0 || !view.data.is_null() {
-            return Err(refusal(
+            return Err(SdkExecutionDiagnostic::new(
                 ErrorCode::C_DATABASE_CUSTOM_ROOT_MUST_BE_EMPTY,
-                "Custom-root bytes must be canonical-empty outside custom-root TLS mode",
+                message("Custom-root bytes must be canonical-empty outside custom-root TLS mode"),
             ));
         }
         return Ok(None);
     }
     if view.length == 0 {
-        return Err(refusal(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::C_DATABASE_CUSTOM_ROOT_MISSING,
-            "Custom-root TLS mode requires a nonempty captured PEM bundle",
+            message("Custom-root TLS mode requires a nonempty captured PEM bundle"),
         ));
     }
     if view.length > DATABASE_CUSTOM_ROOT_CA_BYTES_MAX {
-        return Err(refusal(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::C_DATABASE_CUSTOM_ROOT_LIMIT_EXCEEDED,
-            "The captured custom-root PEM bundle exceeds its stable byte ceiling",
+            message("The captured custom-root PEM bundle exceeds its stable byte ceiling"),
         ));
     }
     if view.data.is_null() {
-        return Err(refusal(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::C_DATABASE_CUSTOM_ROOT_VIEW_INVALID,
-            "The captured custom-root PEM byte view is invalid",
+            message("The captured custom-root PEM byte view is invalid"),
         ));
     }
     // SAFETY: the caller promises a readable range and its length is now bounded.
     let source = unsafe { std::slice::from_raw_parts(view.data, view.length) };
     if std::str::from_utf8(source).is_err() {
-        return Err(refusal(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::TLS_CUSTOM_ROOT_CA_INVALID_PEM,
-            "The captured custom-root PEM bundle is not valid UTF-8 PEM",
+            message("The captured custom-root PEM bundle is not valid UTF-8 PEM"),
         ));
     }
     let mut copied = Vec::new();
     copied.try_reserve_exact(source.len()).map_err(|_| {
-        refusal(
+        SdkExecutionDiagnostic::new(
             ErrorCode::C_ALLOCATION_EXHAUSTED,
-            "The C runtime could not allocate bounded database configuration storage",
+            message("The C runtime could not allocate bounded database configuration storage"),
         )
     })?;
     copied.extend_from_slice(source);
@@ -1064,9 +1059,9 @@ unsafe fn prepare_database_config(
         .ok()
         .filter(|value| *value != 0)
         .ok_or_else(|| {
-            refusal(
+            SdkExecutionDiagnostic::new(
                 ErrorCode::C_DATABASE_CONFIG_HTTP_PORT_INVALID,
-                "The database HTTP probe port is invalid",
+                message("The database HTTP probe port is invalid"),
             )
         })?;
     let tls_mode = match preflight.config.tls_mode {
@@ -1076,9 +1071,9 @@ unsafe fn prepare_database_config(
             TlsMode::CustomRootCa(PathBuf::from("typebridge-c-captured-custom-root.pem"))
         }
         _ => {
-            return Err(refusal(
+            return Err(SdkExecutionDiagnostic::new(
                 ErrorCode::C_DATABASE_CONFIG_TLS_MODE_INVALID,
-                "The database TLS mode is invalid",
+                message("The database TLS mode is invalid"),
             ));
         }
     };
@@ -1086,15 +1081,15 @@ unsafe fn prepare_database_config(
     // SAFETY: configuration text is copied under its stable ceiling before use.
     let address = unsafe { copied_utf8(preflight.config.address, MAX_ADDRESS_BYTES, false) }?;
     if !is_identity_safe_provider_address(&address) {
-        return Err(refusal(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::C_DATABASE_ADDRESS_INVALID,
-            "The database address is not a canonical credential-free provider endpoint",
+            message("The database address is not a canonical credential-free provider endpoint"),
         ));
     }
     if address.contains(',') {
-        return Err(refusal(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::C_DATABASE_MULTI_ENDPOINT_UNSUPPORTED,
-            "C database configuration version 2 supports exactly one provider endpoint",
+            message("C database configuration version 2 supports exactly one provider endpoint"),
         ));
     }
     // SAFETY: the database name is copied under its stable ceiling before use.
@@ -1153,9 +1148,9 @@ fn increment_child(counter: &AtomicUsize) -> Result<(), SdkExecutionDiagnostic> 
         })
         .map(|_| ())
         .map_err(|_| {
-            refusal(
+            SdkExecutionDiagnostic::new(
                 ErrorCode::C_PROVIDER_CHILD_LIMIT_EXCEEDED,
-                "The provider child handle counter exceeded its stable range",
+                message("The provider child handle counter exceeded its stable range"),
             )
         })
 }
@@ -1224,9 +1219,9 @@ pub unsafe extern "C" fn type_bridge_runtime_open_v1(
             || config.reserved != [0; 4]
         {
             return return_execution_error(
-                refusal(
+                SdkExecutionDiagnostic::new(
                     ErrorCode::C_RUNTIME_CONFIG_LAYOUT_INVALID,
-                    "The runtime configuration layout is invalid",
+                    message("The runtime configuration layout is invalid"),
                 ),
                 out_diagnostics,
             );
@@ -1235,9 +1230,9 @@ pub unsafe extern "C" fn type_bridge_runtime_open_v1(
             .contains(&config.worker_threads)
         {
             return return_execution_error(
-                refusal(
+                SdkExecutionDiagnostic::new(
                     ErrorCode::C_RUNTIME_WORKER_LIMIT_INVALID,
-                    "The runtime worker count is outside its stable range",
+                    message("The runtime worker count is outside its stable range"),
                 ),
                 out_diagnostics,
             );
@@ -1546,9 +1541,11 @@ unsafe fn database_open_with_query_limits(
         let package = unsafe { &*package };
         let Some(release) = package_release_for_database(package.state()) else {
             return return_execution_error(
-                refusal(
+                SdkExecutionDiagnostic::new(
                     ErrorCode::C_DATABASE_SEMANTIC_PROFILE_UNSUPPORTED,
-                    "The verified schema package targets a semantic profile unsupported by C database configuration version 2",
+                    message(
+                        "The verified schema package targets a semantic profile unsupported by C database configuration version 2",
+                    ),
                 ),
                 out_diagnostics,
             );
@@ -1608,9 +1605,11 @@ unsafe fn database_open_with_query_limits(
         else {
             let _ = database.close();
             return return_execution_error(
-                refusal(
+                SdkExecutionDiagnostic::new(
                     ErrorCode::C_DATABASE_SERVER_VERSION_NOT_EXACT,
-                    "The C database ABI requires a detected TypeDB version admitted by the package semantic profile",
+                    message(
+                        "The C database ABI requires a detected TypeDB version admitted by the package semantic profile",
+                    ),
                 ),
                 out_diagnostics,
             );
@@ -1618,9 +1617,11 @@ unsafe fn database_open_with_query_limits(
         if database.check_given_stage_support().is_err() {
             let _ = database.close();
             return return_execution_error(
-                refusal(
+                SdkExecutionDiagnostic::new(
                     ErrorCode::C_DATABASE_GIVEN_ROWS_UNSUPPORTED,
-                    "C database configuration version 2 requires the active band-9 GivenRows provider capability",
+                    message(
+                        "C database configuration version 2 requires the active band-9 GivenRows provider capability",
+                    ),
                 ),
                 out_diagnostics,
             );

@@ -263,15 +263,11 @@ pub(crate) fn same_package_brand(
                 == right._projection.projection_fingerprint())
 }
 
-fn message(value: &'static str) -> SdkDiagnosticMessage {
+pub(crate) fn message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static C projected-value message is valid")
 }
 
-fn invalid_input(code_value: ErrorCode, message_value: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::new(code_value, message(message_value))
-}
-
-fn resource_limit() -> SdkExecutionDiagnostic {
+fn text_limit_exceeded() -> SdkExecutionDiagnostic {
     SdkExecutionDiagnostic::new(
         ErrorCode::C_PROJECTED_VALUE_TEXT_LIMIT_EXCEEDED,
         message("The projected scalar text exceeds its stable byte ceiling"),
@@ -279,9 +275,9 @@ fn resource_limit() -> SdkExecutionDiagnostic {
 }
 
 fn model_mismatch() -> SdkExecutionDiagnostic {
-    invalid_input(
+    SdkExecutionDiagnostic::new(
         ErrorCode::C_PROJECTED_VALUE_MODEL_MISMATCH,
-        "The projected scalar value does not match the generated attribute model token",
+        message("The projected scalar value does not match the generated attribute model token"),
     )
 }
 
@@ -302,12 +298,12 @@ unsafe fn preflight_value_output(
 
 unsafe fn copied_text(input: TypeBridgeByteView) -> Result<String, SdkExecutionDiagnostic> {
     if input.length > MAX_CANONICAL_STRING_BYTES {
-        return Err(resource_limit());
+        return Err(text_limit_exceeded());
     }
     if input.length != 0 && input.data.is_null() {
-        return Err(invalid_input(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::C_PROJECTED_VALUE_TEXT_VIEW_INVALID,
-            "The projected scalar text view is invalid",
+            message("The projected scalar text view is invalid"),
         ));
     }
     let bytes = if input.length == 0 {
@@ -318,9 +314,9 @@ unsafe fn copied_text(input: TypeBridgeByteView) -> Result<String, SdkExecutionD
         unsafe { std::slice::from_raw_parts(input.data, input.length) }.to_vec()
     };
     String::from_utf8(bytes).map_err(|_| {
-        invalid_input(
+        SdkExecutionDiagnostic::new(
             ErrorCode::C_PROJECTED_VALUE_TEXT_UTF8_INVALID,
-            "The projected scalar text is not valid UTF-8",
+            message("The projected scalar text is not valid UTF-8"),
         )
     })
 }
@@ -425,7 +421,7 @@ macro_rules! lexical_constructor {
                         let text = copied_text(input)?;
                         <$type>::from_str(&text)
                             .map(CanonicalValue::$variant)
-                            .map_err(|_| invalid_input($code, $message))
+                            .map_err(|_| SdkExecutionDiagnostic::new($code, message($message)))
                     },
                 )
             }
@@ -454,7 +450,7 @@ pub unsafe extern "C" fn type_bridge_projected_value_string_open(
                 let text = copied_text(input)?;
                 CanonicalString::new(text)
                     .map(CanonicalValue::String)
-                    .map_err(|_| resource_limit())
+                    .map_err(|_| text_limit_exceeded())
             },
         )
     }
@@ -503,9 +499,9 @@ pub unsafe extern "C" fn type_bridge_projected_value_double_64_open(
                 CanonicalDouble::from_bits(input_bits)
                     .map(CanonicalValue::Double)
                     .map_err(|_| {
-                        invalid_input(
+                        SdkExecutionDiagnostic::new(
                             ErrorCode::C_PROJECTED_VALUE_DOUBLE_NON_FINITE,
-                            "The projected double must contain finite IEEE binary64 bits",
+                            message("The projected double must contain finite IEEE binary64 bits"),
                         )
                     })
             },
@@ -533,9 +529,9 @@ pub unsafe extern "C" fn type_bridge_projected_value_boolean_open(
             || match input {
                 0 => Ok(CanonicalValue::Boolean(false)),
                 1 => Ok(CanonicalValue::Boolean(true)),
-                _ => Err(invalid_input(
+                _ => Err(SdkExecutionDiagnostic::new(
                     ErrorCode::C_PROJECTED_VALUE_BOOLEAN_INVALID,
-                    "The projected Boolean must be exactly zero or one",
+                    message("The projected Boolean must be exactly zero or one"),
                 )),
             },
         )
@@ -578,10 +574,7 @@ pub unsafe extern "C" fn type_bridge_projected_value_datetime_tz_open(
                 parse_provider_datetime_tz(&text)
                     .map(CanonicalValue::DateTimeTz)
                     .map_err(|_| {
-                        invalid_input(
-                            ErrorCode::C_PROJECTED_VALUE_DATETIME_TZ_INVALID,
-                            "The projected timezone-aware date-time must use canonical lexical form",
-                        )
+                        SdkExecutionDiagnostic::new(ErrorCode::C_PROJECTED_VALUE_DATETIME_TZ_INVALID, message("The projected timezone-aware date-time must use canonical lexical form"))
                     })
             },
         )
@@ -608,15 +601,15 @@ pub unsafe extern "C" fn type_bridge_projected_value_decimal_open(
             || {
                 let text = copied_text(input)?;
                 let decimal = DecimalValue::new(&text).map_err(|_| {
-                    invalid_input(
+                    SdkExecutionDiagnostic::new(
                         ErrorCode::C_PROJECTED_VALUE_DECIMAL_INVALID,
-                        "The projected decimal must use canonical lexical form",
+                        message("The projected decimal must use canonical lexical form"),
                     )
                 })?;
                 if decimal.as_str() != text {
-                    return Err(invalid_input(
+                    return Err(SdkExecutionDiagnostic::new(
                         ErrorCode::C_PROJECTED_VALUE_DECIMAL_NOT_CANONICAL,
-                        "The projected decimal must already be normalized",
+                        message("The projected decimal must already be normalized"),
                     ));
                 }
                 Ok(CanonicalValue::Decimal(decimal))
@@ -862,13 +855,6 @@ pub(crate) fn invalid_brand_diagnostic() -> SdkExecutionDiagnostic {
     SdkExecutionDiagnostic::generated_token_package_mismatch()
 }
 
-pub(crate) fn invalid_shape_diagnostic(
-    code_value: ErrorCode,
-    message_value: &'static str,
-) -> SdkExecutionDiagnostic {
-    invalid_input(code_value, message_value)
-}
-
 pub(crate) unsafe fn snapshot_handle_array<T>(
     values: *const *const T,
     length: usize,
@@ -883,9 +869,9 @@ pub(crate) unsafe fn snapshot_handle_array<T>(
         return Ok(Vec::new());
     }
     if values.is_null() {
-        return Err(invalid_input(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::C_PROJECTED_HANDLE_ARRAY_INVALID,
-            "The projected handle array is invalid",
+            message("The projected handle array is invalid"),
         ));
     }
     let mut output = Vec::with_capacity(length);

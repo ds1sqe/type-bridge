@@ -49,35 +49,31 @@ fn message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static C projected-create builder message is valid")
 }
 
-fn invalid_input(code_value: ErrorCode, message_value: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::new(code_value, message(message_value))
-}
-
 fn invalid_lane() -> SdkExecutionDiagnostic {
-    invalid_input(
+    SdkExecutionDiagnostic::new(
         ErrorCode::C_PROJECTED_CREATE_BUILDER_HANDLE_LANE_INVALID,
-        "The projected create builder member requires exactly one matching handle lane",
+        message("The projected create builder member requires exactly one matching handle lane"),
     )
 }
 
 fn invalid_handle_array() -> SdkExecutionDiagnostic {
-    invalid_input(
+    SdkExecutionDiagnostic::new(
         ErrorCode::C_PROJECTED_CREATE_BUILDER_HANDLE_ARRAY_INVALID,
-        "The projected create builder handle array is invalid",
+        message("The projected create builder handle array is invalid"),
     )
 }
 
 fn owner_mismatch() -> SdkExecutionDiagnostic {
-    invalid_input(
+    SdkExecutionDiagnostic::new(
         ErrorCode::C_PROJECTED_CREATE_BUILDER_MEMBER_OWNER_MISMATCH,
-        "The projected create builder member token belongs to a different model",
+        message("The projected create builder member token belongs to a different model"),
     )
 }
 
 fn invalid_member_token() -> SdkExecutionDiagnostic {
-    invalid_input(
+    SdkExecutionDiagnostic::new(
         ErrorCode::C_PROJECTED_CREATE_BUILDER_MEMBER_TOKEN_INVALID,
-        "The projected create builder member token is not a field or role",
+        message("The projected create builder member token is not a field or role"),
     )
 }
 
