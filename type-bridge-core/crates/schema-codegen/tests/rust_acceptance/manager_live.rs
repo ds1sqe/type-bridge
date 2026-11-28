@@ -34,7 +34,7 @@ const AUTHORITY_FILES: [(&str, &str, &str); 3] = [
     (
         "journey",
         "tests/contracts/sdk_conformance/models/journey.json",
-        "bd91e1b8734d426facb8e103cd7a947a023ffd482d224e8a209593f5a9c6de58",
+        "b86473cb411d288103b20f70158c5e558c73036eb30b505d9e24163b8ca471b0",
     ),
     (
         "provider",
@@ -491,7 +491,7 @@ async fn pre_io_observations(
                 &generated(RobotId::new(7), "wrong-owner literal")?,
             ),
             "wrong_field_owner",
-            "integrity",
+            "invalid_input",
             "field_owner_mismatch",
         )?,
         require_where_error(

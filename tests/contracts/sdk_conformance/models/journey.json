@@ -1143,7 +1143,7 @@
       "rejections": [
         {
           "kind": "wrong_field_owner",
-          "category": "integrity",
+          "category": "invalid_input",
           "code": "field_owner_mismatch",
           "rejected_before_provider_io": true
         },

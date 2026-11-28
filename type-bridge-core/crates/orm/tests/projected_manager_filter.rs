@@ -271,7 +271,7 @@ fn token_package_owner_domain_and_boolean_order_fail_with_frozen_categories() {
             &string_value(&python, "identifier", "ada"),
         )
         .unwrap_err();
-    assert_eq!(wrong_owner.category(), ErrorCategory::Integrity);
+    assert_eq!(wrong_owner.category(), ErrorCategory::InvalidInput);
     assert_eq!(wrong_owner.code().as_str(), "field_owner_mismatch");
 
     let wrong_domain = filter

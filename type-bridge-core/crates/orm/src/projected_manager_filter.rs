@@ -225,7 +225,7 @@ impl ProjectedManagerFilter {
         };
         let path = indexed_field_path(&self.model, index, field_id);
         if owner != &self.model || field_id.owner() != owner {
-            return Err(integrity(
+            return Err(invalid_input(
                 ErrorCode::FIELD_OWNER_MISMATCH,
                 "The generated field token belongs to a different exact model owner",
                 path,
@@ -236,7 +236,7 @@ impl ProjectedManagerFilter {
             .projected_token_ordinal(field)
             .is_none()
         {
-            return Err(integrity(
+            return Err(invalid_input(
                 ErrorCode::FIELD_NOT_PROJECTED,
                 "The generated field token is absent from the installed projection",
                 path,
@@ -248,7 +248,7 @@ impl ProjectedManagerFilter {
             .get(&self.model)
             .expect("the filter model was revalidated");
         let field_projection = model.query_tokens().fields().get(field_id).ok_or_else(|| {
-            integrity(
+            invalid_input(
                 ErrorCode::FIELD_NOT_PROJECTED,
                 "The generated field token is absent from the selected exact model",
                 indexed_field_path(&self.model, index, field_id),
@@ -522,14 +522,14 @@ impl ProjectedManagerFilter {
                 .projected_token_ordinal(&identity)
                 .is_none()
             {
-                return Err(integrity(
+                return Err(invalid_input(
                     ErrorCode::FIELD_NOT_PROJECTED,
                     "The manager filter contains a field absent from the installed projection",
                     indexed_field_path(&self.model, index, &predicate.field),
                 ));
             }
             if predicate.field.owner() != &self.model {
-                return Err(integrity(
+                return Err(invalid_input(
                     ErrorCode::FIELD_OWNER_MISMATCH,
                     "The manager filter contains a field owned by a different exact model",
                     indexed_field_path(&self.model, index, &predicate.field),

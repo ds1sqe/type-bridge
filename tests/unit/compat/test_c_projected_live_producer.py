@@ -34,7 +34,7 @@ def test_c_projected_live_producer_is_independent_and_exactly_authority_bound() 
     assert not any(marker in joined for marker in FORBIDDEN_MARKERS)
     for digest in (
         "74b9161e3d8fd70a1f22c3a8b7fc70a823b18cb07973064e2e10ce0940f76f1f",
-        "bd91e1b8734d426facb8e103cd7a947a023ffd482d224e8a209593f5a9c6de58",
+        "b86473cb411d288103b20f70158c5e558c73036eb30b505d9e24163b8ca471b0",
         "af61aaece22d666e19d2c1357f8ebc39b8cbcf4bff7b98a19a56daf171a1faba",
     ):
         assert digest in harness

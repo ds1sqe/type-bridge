@@ -421,10 +421,10 @@ codes! {
     FIELD_GROUP_TUPLE_TOO_SHORT = "field_group_tuple_too_short", InvalidPlan, "tuple-field reductions require at least two group fields";
     FIELD_NOT_CREATABLE = "field_not_creatable", InvalidInput, "The ownership token is outside the selected create facet";
     // Several sites use this code with different texts.
-    FIELD_NOT_PROJECTED = "field_not_projected", Integrity, "Field not projected";
+    FIELD_NOT_PROJECTED = "field_not_projected", InvalidInput, "Field not projected";
     FIELD_NOT_READABLE = "field_not_readable", Integrity, "The ownership token is outside the selected complete-read facet";
     // Several sites use this code with different texts.
-    FIELD_OWNER_MISMATCH = "field_owner_mismatch", Integrity, "Field owner mismatch";
+    FIELD_OWNER_MISMATCH = "field_owner_mismatch", InvalidInput, "Field owner mismatch";
     FIELD_REDUCTION_BINDING_MISSING = "field_reduction_binding_missing", ResultDecode, "group binding is absent";
     FIELD_REDUCTION_CONTRACT_MISMATCH = "field_reduction_contract_mismatch", ResultDecode, "remote reduction did not echo the exact validated field group and reducer contract";
     FIELD_REDUCTION_DESCRIPTOR_MISSING = "field_reduction_descriptor_missing", ResultDecode, "group descriptor is absent";

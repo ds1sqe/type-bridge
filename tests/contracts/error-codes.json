@@ -1956,7 +1956,7 @@
       "message": "The ownership token is outside the selected create facet"
     },
     {
-      "category": "integrity",
+      "category": "invalid_input",
       "code": "field_not_projected",
       "message": "Field not projected"
     },
@@ -1966,7 +1966,7 @@
       "message": "The ownership token is outside the selected complete-read facet"
     },
     {
-      "category": "integrity",
+      "category": "invalid_input",
       "code": "field_owner_mismatch",
       "message": "Field owner mismatch"
     },

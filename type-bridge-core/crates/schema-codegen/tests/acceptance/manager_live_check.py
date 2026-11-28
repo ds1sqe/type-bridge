@@ -48,7 +48,7 @@ SOURCE_PATHS = {
 }
 SOURCE_SHA256 = {
     "schema": "74b9161e3d8fd70a1f22c3a8b7fc70a823b18cb07973064e2e10ce0940f76f1f",
-    "journey": "bd91e1b8734d426facb8e103cd7a947a023ffd482d224e8a209593f5a9c6de58",
+    "journey": "b86473cb411d288103b20f70158c5e558c73036eb30b505d9e24163b8ca471b0",
     "provider": "af61aaece22d666e19d2c1357f8ebc39b8cbcf4bff7b98a19a56daf171a1faba",
 }
 
@@ -416,7 +416,7 @@ def _pre_io_rejections(
                 package.RobotId(7),
             ),
             kind="wrong_field_owner",
-            category="integrity",
+            category="invalid_input",
             code="field_owner_mismatch",
         ),
         _expect_diagnostic(

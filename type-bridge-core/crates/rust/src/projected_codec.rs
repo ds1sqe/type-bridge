@@ -1286,7 +1286,7 @@ mod tests {
         .unwrap_err();
         assert_manager_adapter_error(
             &owner_error,
-            ErrorCategory::Integrity,
+            ErrorCategory::InvalidInput,
             "field_owner_mismatch",
         );
 

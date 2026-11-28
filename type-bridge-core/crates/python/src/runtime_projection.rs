@@ -12202,7 +12202,7 @@ class StructBase:
                         )
                         .err()
                         .expect("wrong-owner token must fail"),
-                    "integrity",
+                    "invalid_input",
                     "field_owner_mismatch",
                 ),
                 (

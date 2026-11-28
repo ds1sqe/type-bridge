@@ -8220,8 +8220,9 @@ entities:
             )
             .err()
             .expect("wrong-owner field must reject");
+        assert_eq!(wrong_owner.status, napi::Status::InvalidArg);
         let diagnostic: Value = serde_json::from_str(&wrong_owner.reason).unwrap();
-        assert_eq!(diagnostic["category"], "integrity");
+        assert_eq!(diagnostic["category"], "invalid_input");
         assert_eq!(diagnostic["code"], "field_owner_mismatch");
 
         let wrong_domain = root

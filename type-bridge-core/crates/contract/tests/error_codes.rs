@@ -120,6 +120,8 @@ fn reviewed_categories_are_pinned() {
             ErrorCode::SCHEMA_LOWERING_OPAQUE,
             ErrorCategory::UnsupportedCapability,
         ),
+        (ErrorCode::FIELD_OWNER_MISMATCH, ErrorCategory::InvalidInput),
+        (ErrorCode::FIELD_NOT_PROJECTED, ErrorCategory::InvalidInput),
     ] {
         assert_eq!(code.category(), category, "{code}");
     }

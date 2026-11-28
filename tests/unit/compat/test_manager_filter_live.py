@@ -104,7 +104,7 @@ def test_contract_freezes_strict_first_rejections_and_borrowed_reuse() -> None:
     assert observation["rejections"] == [
         {
             "kind": "wrong_field_owner",
-            "category": "integrity",
+            "category": "invalid_input",
             "code": "field_owner_mismatch",
             "rejected_before_provider_io": True,
         },
