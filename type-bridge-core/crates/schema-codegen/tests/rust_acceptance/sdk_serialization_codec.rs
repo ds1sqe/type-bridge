@@ -1,4 +1,5 @@
 use generated::*;
+use generated::__legacy::*;
 use generated_foreign as foreign;
 use type_bridge::__codegen::{
     CanonicalDouble, Date, DateTime, DateTimeTz, Decimal, Duration, HydratedPlayer, HydratedRow,

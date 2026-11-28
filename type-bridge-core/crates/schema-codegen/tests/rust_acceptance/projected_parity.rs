@@ -9,6 +9,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use generated::*;
+use generated::__legacy::*;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use type_bridge::__codegen::{EncodedCreate, EncodedReference, EncodedScalar, IntoEncodedCreate};
@@ -1456,7 +1457,7 @@ fn build_report(
         Person::FOO__BAR.owns_id_json() != Person::SCORE__GTE.owns_id_json();
     let package_branded = RustTypeId::of::<PersonRef>() != RustTypeId::of::<foreign::PersonRef>()
         && RustTypeId::of::<Person>() != RustTypeId::of::<foreign::Person>()
-        && RustTypeId::of::<PersonNew>() != RustTypeId::of::<foreign::PersonNew>()
+        && RustTypeId::of::<PersonNew>() != RustTypeId::of::<foreign::__legacy::PersonNew>()
         && SCHEMA.projection_fingerprint_json() != foreign::SCHEMA.projection_fingerprint_json();
     assert!(token_identities_distinct && package_branded);
 

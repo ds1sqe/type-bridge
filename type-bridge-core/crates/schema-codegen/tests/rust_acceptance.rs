@@ -569,7 +569,7 @@ fn main() {}"#,
         (
             "entities-exact-update-many-rejects-string-iid",
             r#"use generated::{AppSchema, Person};
-fn check(db: &type_bridge::Database<AppSchema>, input: generated::PersonNew) {
+fn check(db: &type_bridge::Database<AppSchema>, input: generated::__legacy::PersonNew) {
     let _ = db.entities::<Person>().update_many(vec![("0x10".to_owned(), input)]);
 }
 fn main() {}"#,
@@ -605,7 +605,7 @@ fn main() {}"#,
         (
             "entities-transaction-update-many-rejects-string-iid",
             r#"use generated::{AppSchema, Person};
-fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>, input: generated::PersonNew) {
+fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>, input: generated::__legacy::PersonNew) {
     let _ = db.entities::<Person>().update_many(vec![("0x10".to_owned(), input)]);
 }
 fn main() {}"#,
@@ -641,7 +641,7 @@ fn main() {}"#,
         (
             "relations-exact-update-many-rejects-string-iid",
             r#"use generated::{AppSchema, Employment};
-fn check(db: &type_bridge::Database<AppSchema>, input: generated::EmploymentNew) {
+fn check(db: &type_bridge::Database<AppSchema>, input: generated::__legacy::EmploymentNew) {
     let _ = db.relations::<Employment>().update_many(vec![("0x10".to_owned(), input)]);
 }
 fn main() {}"#,
@@ -677,7 +677,7 @@ fn main() {}"#,
         (
             "relations-transaction-update-many-rejects-string-iid",
             r#"use generated::{AppSchema, Employment};
-fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>, input: generated::EmploymentNew) {
+fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>, input: generated::__legacy::EmploymentNew) {
     let _ = db.relations::<Employment>().update_many(vec![("0x10".to_owned(), input)]);
 }
 fn main() {}"#,
@@ -695,7 +695,7 @@ fn main() {}"#,
         (
             "entities-exact-update-rejects-string-iid",
             r#"use generated::{AppSchema, Person};
-fn check(db: &type_bridge::Database<AppSchema>, input: generated::PersonNew) {
+fn check(db: &type_bridge::Database<AppSchema>, input: generated::__legacy::PersonNew) {
     let _ = db.entities::<Person>().update("0x10", input);
 }
 fn main() {}"#,
@@ -713,7 +713,7 @@ fn main() {}"#,
         (
             "entities-transaction-update-rejects-string-iid",
             r#"use generated::{AppSchema, Person};
-fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>, input: generated::PersonNew) {
+fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>, input: generated::__legacy::PersonNew) {
     let _ = db.entities::<Person>().update("0x10", input);
 }
 fn main() {}"#,
@@ -731,7 +731,7 @@ fn main() {}"#,
         (
             "relations-exact-update-rejects-string-iid",
             r#"use generated::{AppSchema, Employment};
-fn check(db: &type_bridge::Database<AppSchema>, input: generated::EmploymentNew) {
+fn check(db: &type_bridge::Database<AppSchema>, input: generated::__legacy::EmploymentNew) {
     let _ = db.relations::<Employment>().update("0x10", input);
 }
 fn main() {}"#,
@@ -749,7 +749,7 @@ fn main() {}"#,
         (
             "relations-transaction-update-rejects-string-iid",
             r#"use generated::{AppSchema, Employment};
-fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>, input: generated::EmploymentNew) {
+fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>, input: generated::__legacy::EmploymentNew) {
     let _ = db.relations::<Employment>().update("0x10", input);
 }
 fn main() {}"#,
@@ -1423,7 +1423,8 @@ fn generated_external_manager_contract_compiles_exact_matrix() {
         &consumer,
         "manager-consumer",
         r#"
-use generated::{AppSchema, Contract, ContractNew, Empty, Employment, EmploymentFamily, Helper, Model, Name, Never, Party, PartyFamily, Person, PersonNew, Placement, Root, RootChild, RootFamily};
+use generated::{AppSchema, Contract, Empty, Employment, EmploymentFamily, Helper, Model, Name, Never, Party, PartyFamily, Person, Placement, Root, RootChild, RootFamily};
+use generated::__legacy::{ContractNew, PersonNew};
 use type_bridge::{Database};
 use type_bridge::__legacy::{EntityManager, EntitySubtypeManager, Predicate, RelationManager, RelationSubtypeManager, WriteTransaction, WriteResult, BatchWriteResult};
 use type_bridge::value::Text;
@@ -1697,7 +1698,7 @@ plays:
         ),
         (
             "wrong-create",
-            "use generated::{AppSchema, Person, OutsiderNew}; use type_bridge::Database; async fn f(db: &Database<AppSchema>, x: OutsiderNew) { let _ = db.entities::<Person>().insert(x); } fn main() {}",
+            "use generated::{AppSchema, Person}; use generated::__legacy::{OutsiderNew}; use type_bridge::Database; async fn f(db: &Database<AppSchema>, x: OutsiderNew) { let _ = db.entities::<Person>().insert(x); } fn main() {}",
             "OutsiderNew` is incompatible with the write input",
         ),
         (
@@ -3857,6 +3858,7 @@ plays:
 
     write_package(&pkg, &generated_dir);
     let main_rs = r#"use generated::*;
+use generated::__legacy::*;
 use type_bridge::__codegen::{
     EncodedScalar, HydratedPlayer, HydratedRow, IntoEncodedReference, IntoEncodedScalar,
     ValidationError, materialize_model_for_test,

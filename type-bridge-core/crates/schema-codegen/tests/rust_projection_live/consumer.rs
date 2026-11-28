@@ -19,19 +19,9 @@ use type_bridge::value::{
 };
 use type_bridge::{ErrorCode, AnswerCancellation, AnswerTransport, Connection, ConnectionOptions, DEFAULT_DIRECT_QUERY_ITEMS, Database, DirectConnectionPolicy, Error, ErrorCategory, ErrorDetail, ErrorPathSegment, ProxyConnectionPolicy, ProxyDatabase, ProxyEndpoint, ProxyExchange, QueryDiagnosticPathKind, QueryExecutionResourceLimits, TlsPolicy};
 use type_bridge::__legacy::{PageOptions, ProjectedManagerComparison, QuerySession, RowsOptions, aggregate};
-use type_bridge_generated_schema::{
-    Actor, Aliases, AppSchema, CanonicalDouble, Container, Contractor, ContractorCode, Counter,
-    CounterValue, Date, DateTime, DateTimeTz, Decimal, Duration, Employee, EmployeeFamily,
-    Employment, EmploymentNew, Event, FooBar, Identifier, Interaction,
-    InteractionActorPlayer, InteractionActorRef, Manager, ManagerNote, Membership,
-    MembershipFamily, MembershipMemberPlayer, MembershipMemberRef, NetworkLink, NetworkLinkNew, Nickname,
-    PROJECTION_FINGERPRINT_JSON, Party, PartyFamily, PartyName, Person, PersonNew, PersonRef,
-    PlainActivity, Rank, Robot, RobotId, SCHEMA, SEMANTIC_SCHEMA_FINGERPRINT_JSON, Score, ScoreGte,
-    ValBool, ValConstrained, ValDate, ValDatetime, ValDatetimeTz, ValDecimal, ValDouble,
-    ValDuration, plays_event_container_item,
-};
+use type_bridge_generated_schema::{Actor, Aliases, AppSchema, CanonicalDouble, Container, Contractor, ContractorCode, Counter, CounterValue, Date, DateTime, DateTimeTz, Decimal, Duration, Employee, EmployeeFamily, Employment, Event, FooBar, Identifier, Interaction, InteractionActorPlayer, Manager, ManagerNote, Membership, MembershipFamily, MembershipMemberPlayer, NetworkLink, Nickname, PROJECTION_FINGERPRINT_JSON, Party, PartyFamily, PartyName, Person, PersonRef, PlainActivity, Rank, Robot, RobotId, SCHEMA, SEMANTIC_SCHEMA_FINGERPRINT_JSON, Score, ScoreGte, ValBool, ValConstrained, ValDate, ValDatetime, ValDatetimeTz, ValDecimal, ValDouble, ValDuration, plays_event_container_item};
 use type_bridge_generated_schema::__legacy::{
-    IntegerCall, IntegerInput, integer_input, qualifying_score,
+    EmploymentNew, IntegerCall, IntegerInput, InteractionActorRef, MembershipMemberRef, NetworkLinkNew, PersonNew, integer_input, qualifying_score,
 };
 
 fn one_written<T>(result: type_bridge::__legacy::WriteResult<T>) -> T {

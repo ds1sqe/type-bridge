@@ -3,7 +3,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use models::*;
-use models::__legacy::Plan;
+use models::__legacy::{ItemNew, Plan};
 use serde_json::{Value as Json, json};
 use tracing_subscriber::{Layer, layer::SubscriberExt, registry::LookupSpan};
 use type_bridge::__legacy::plan::PlanResult;

@@ -192,7 +192,7 @@ pub(super) fn render(
     } else {
         format!("Positional parameters in order: {order}.")
     };
-    writeln!(output,"impl {owner} {{ #[doc = {doc:?}] #[allow(clippy::new_ret_no_self,clippy::too_many_arguments)] pub fn new{generics}({})->{name}<{before}> {bounds} {{ {name}::<recording::LiteralInput> {{",params.join(", ")).unwrap();
+    writeln!(output,"impl {owner} {{ #[doc = {doc:?}] #[doc(hidden)] #[allow(clippy::new_ret_no_self,clippy::too_many_arguments)] pub fn new{generics}({})->{name}<{before}> {bounds} {{ {name}::<recording::LiteralInput> {{",params.join(", ")).unwrap();
     for s in &slots {
         writeln!(output, "{}: Default::default(),", s.member.name).unwrap();
     }

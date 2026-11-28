@@ -136,7 +136,7 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
         let field_count = model.query_tokens().fields().len();
         let _ = writeln!(
             output,
-            "/// Begin a named match; call `.handle()` after supplying its fields.\npub fn matching_by(p: &recording::Recording<AppSchema>) -> {name}Match<'_> {{ {name}Match {{ __tb_handle: {name}Handle {{ __tb_handle: p.matching::<Self>(false, None) }}, __tb_seen: [false; {field_count}] }} }}"
+            "#[doc(hidden)]\n/// Begin a named match; call `.handle()` after supplying its fields.\npub fn matching_by(p: &recording::Recording<AppSchema>) -> {name}Match<'_> {{ {name}Match {{ __tb_handle: {name}Handle {{ __tb_handle: p.matching::<Self>(false, None) }}, __tb_seen: [false; {field_count}] }} }}"
         );
         let keys = model
             .query_tokens()
@@ -150,12 +150,12 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
             let token = field.to_ascii_uppercase();
             let _ = writeln!(
                 output,
-                "pub fn matching(p: &recording::Recording<AppSchema>, key: impl Into<{ty}>) -> {name}Handle<'_> {{ {name}Handle {{ __tb_handle: p.matching::<Self>(false, None).key({token_type}::{token}.owns_id_json(), key.into()) }} }}"
+                "#[doc(hidden)]\npub fn matching(p: &recording::Recording<AppSchema>, key: impl Into<{ty}>) -> {name}Handle<'_> {{ {name}Handle {{ __tb_handle: p.matching::<Self>(false, None).key({token_type}::{token}.owns_id_json(), key.into()) }} }}"
             );
         } else {
             let _ = writeln!(
                 output,
-                "pub fn matching(p: &recording::Recording<AppSchema>) -> {name}Handle<'_> {{ {name}Handle {{ __tb_handle: p.matching::<Self>(false, None) }} }}"
+                "#[doc(hidden)]\npub fn matching(p: &recording::Recording<AppSchema>) -> {name}Handle<'_> {{ {name}Handle {{ __tb_handle: p.matching::<Self>(false, None) }} }}"
             );
         }
         let _ = writeln!(
@@ -164,7 +164,7 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
         );
         let _ = writeln!(
             output,
-            "pub fn by_iid<'rec>(p: &'rec recording::Recording<AppSchema>, iid: &type_bridge::Iid) -> {name}Handle<'rec, Subtypes> {{ {name}Handle {{ __tb_handle: p.subtypes::<Self>(Some(iid)) }} }}\n}}"
+            "#[doc(hidden)]\npub fn by_iid<'rec>(p: &'rec recording::Recording<AppSchema>, iid: &type_bridge::Iid) -> {name}Handle<'rec, Subtypes> {{ {name}Handle {{ __tb_handle: p.subtypes::<Self>(Some(iid)) }} }}\n}}"
         );
         let _ = writeln!(
             output,
@@ -215,7 +215,7 @@ fn creates(
         for (method, put) in [("__insert_many", false), ("__put_many", true)] {
             let _ = writeln!(
                 output,
-                "#[doc(hidden)]\npub fn {method}(p: &recording::Recording<AppSchema>, rows: impl IntoIterator<Item = crate::{name}New>) -> Plan<Vec<Self>> {{\nlet rows = rows.into_iter().map(|values| {{"
+                "#[doc(hidden)]\npub fn {method}(p: &recording::Recording<AppSchema>, rows: impl IntoIterator<Item = crate::create::{name}New>) -> Plan<Vec<Self>> {{\nlet rows = rows.into_iter().map(|values| {{"
             );
             if model.create().fields().is_empty() {
                 output.push_str("let _ = values; Vec::new()\n");
@@ -262,7 +262,7 @@ fn creates(
     for (method, put) in [("__insert", false), ("__put", true)] {
         let _ = writeln!(
             output,
-            "#[doc(hidden)]\npub fn {method}(p: &recording::Recording<AppSchema>, values: impl recording::WriteInputFor<crate::{name}New<recording::RecordingInput>>) -> Plan<Vec<{name}>> {{\nlet values = recording::WriteInputFor::into_write_input(values); let created = p.create::<Self>({put});"
+            "#[doc(hidden)]\npub fn {method}(p: &recording::Recording<AppSchema>, values: impl recording::WriteInputFor<crate::create::{name}New<recording::RecordingInput>>) -> Plan<Vec<{name}>> {{\nlet values = recording::WriteInputFor::into_write_input(values); let created = p.create::<Self>({put});"
         );
         if model.create().fields().is_empty() && model.create().roles().is_empty() {
             output.push_str("let _ = values;\n");

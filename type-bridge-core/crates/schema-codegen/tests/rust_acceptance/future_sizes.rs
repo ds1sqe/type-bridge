@@ -1,6 +1,5 @@
-use generated::{
-    AppSchema, Employment, EmploymentNew, NetworkLink, NetworkLinkNew, Person, PersonNew,
-};
+use generated::{AppSchema, Employment, NetworkLink, Person};
+use generated::__legacy::{EmploymentNew, NetworkLinkNew, PersonNew};
 use type_bridge::{Iid};
 use type_bridge::__legacy::{Binding, EntityManager, Query, RelationManager};
 
