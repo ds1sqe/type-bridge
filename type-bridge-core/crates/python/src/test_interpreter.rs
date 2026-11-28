@@ -29,6 +29,7 @@ pub(crate) fn initialize(prepare: fn(Python<'_>)) {
 
 // The limited API has no `PyConfig`; the legacy setters are its way to name
 // the program and home before start-up.
+// ponytail: deprecated since 3.11; if removed, use `PyConfig` once the tests build without abi3.
 #[allow(deprecated)]
 fn configure() {
     let (Some(python), Some(home)) = (
