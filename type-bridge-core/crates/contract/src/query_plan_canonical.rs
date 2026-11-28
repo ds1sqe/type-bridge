@@ -1583,8 +1583,78 @@ impl ReadPlan {
         self.sort_patterns();
         self.renumber();
         let parameters = self.parameters();
+        self.forward_later_inputs();
         self.names(&parameters)?;
         Ok(self)
+    }
+
+    /// A `select` drops the plan's inputs, so a stage after one (a match or
+    /// a write) reads each input through `let $name_given = $name;` in the
+    /// leading match, kept by every earlier `select`. The value stays a
+    /// parameter.
+    fn forward_later_inputs(&mut self) {
+        // Every operand a stage reads, in patterns and write values.
+        fn each(stage: &mut Stage, f: &mut dyn FnMut(&mut QueryOperand)) {
+            if let Stage::Match { patterns } = stage {
+                for pattern in patterns {
+                    operands(pattern, &mut |operand, ()| f(operand));
+                }
+            }
+            stage_operands(stage, &mut |operand, _| f(operand));
+        }
+        let mut forwarded: BTreeMap<InputColumnId, BindingId> = BTreeMap::new();
+        for index in 0..self.stages.len() {
+            if !self.stages[..index]
+                .iter()
+                .any(|stage| matches!(stage, Stage::Select { .. }))
+            {
+                continue;
+            }
+            let mut read = BTreeSet::new();
+            each(&mut self.stages[index], &mut |operand| {
+                if let QueryOperand::Input { column } = operand {
+                    read.insert(*column);
+                }
+            });
+            if read.is_empty() {
+                continue;
+            }
+            for column in read {
+                if forwarded.contains_key(&column) {
+                    continue;
+                }
+                let Some(input) = self.inputs.iter().find(|input| input.id() == column) else {
+                    continue;
+                };
+                let binding = id(self.bindings.len());
+                self.bindings.push(AssertionBinding::new(
+                    binding,
+                    QueryVariable::new("given").expect("static variable"),
+                ));
+                self.origins
+                    .push(Origin::Given(input.public_name().as_str().to_owned()));
+                self.patterns.push(Pattern::Let {
+                    binding,
+                    expr: Expr::Operand(QueryOperand::Input { column }),
+                });
+                forwarded.insert(column, binding);
+            }
+            each(&mut self.stages[index], &mut |operand| {
+                if let QueryOperand::Input { column } = operand
+                    && let Some(binding) = forwarded.get(column)
+                {
+                    *operand = QueryOperand::Binding { binding: *binding };
+                }
+            });
+            let kept: Vec<BindingId> = forwarded.values().copied().collect();
+            for stage in &mut self.stages[..index] {
+                if let Stage::Select { bindings } = stage {
+                    bindings.extend(&kept);
+                    bindings.sort();
+                    bindings.dedup();
+                }
+            }
+        }
     }
 }
 

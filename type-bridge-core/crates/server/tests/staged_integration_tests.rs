@@ -3174,8 +3174,9 @@ async fn step_write_of_one_model_matching_two_is_refused_before_commit() {
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 async fn step_collected_purchases_window_their_accounts_on_every_target() {
     use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
+    use type_bridge_contract::migration_assertion::ValueComparator;
     use type_bridge_contract::query_plan::OrderDirection;
-    use type_bridge_contract::query_steps::{Column, Thing, select};
+    use type_bridge_contract::query_steps::{Column, Thing, Value, select};
     use type_bridge_orm::QueryExecutionResourceLimits;
     use type_bridge_orm::step_program::{StepOutcome, StepProgram};
     if !staged_live::given_rows_supported(
@@ -3190,7 +3191,16 @@ async fn step_collected_purchases_window_their_accounts_on_every_target() {
     let purchase = Thing::exact(TypeId::new(TypeKind::Relation, "purchase").unwrap());
     let purchase =
         purchase.and(purchase.links(RoleId::new("purchase", "buyer").unwrap(), &account));
-    let read = |limit: u64| {
+    // The purchases other than order O1: a literal in the members' match.
+    let not_first = purchase.and(
+        purchase
+            .field(AttributeId::new("order-id").unwrap())
+            .compare(
+                ValueComparator::NotEqual,
+                &Value::literal(text("O1").unwrap()),
+            ),
+    );
+    let read_of = |purchase: &Thing, limit: u64| {
         let read = select(vec![
             Column::Model(account.clone()),
             Column::Collect(purchase.clone()),
@@ -3202,6 +3212,7 @@ async fn step_collected_purchases_window_their_accounts_on_every_target() {
         .limit(limit);
         StepProgram::new(Arc::clone(&registry), read.record().unwrap()).unwrap()
     };
+    let read = |limit: u64| read_of(&purchase, limit);
     // Each row's members, in row order.
     let members = |outcome: StepOutcome| match outcome {
         StepOutcome::Models(models) => {
@@ -3235,8 +3246,13 @@ async fn step_collected_purchases_window_their_accounts_on_every_target() {
             .expect("purchases");
     }
     let limits = QueryExecutionResourceLimits::default;
-    for (limit, expected) in [(2, vec![3, 2]), (3, vec![3, 2, 0]), (1, vec![3])] {
-        let program = read(limit);
+    for (program, expected) in [
+        (read(2), vec![3, 2]),
+        (read(3), vec![3, 2, 0]),
+        (read(1), vec![3]),
+        (read_of(&not_first, 3), vec![2, 2, 0]),
+    ] {
+        let limit = expected.len();
         let outcome = direct.read_step(&program, limits()).await.expect("direct");
         assert_eq!(members(outcome), expected, "direct limit {limit}");
         let mut tx = borrowed.transaction(TransactionOptions::default());
@@ -3259,9 +3275,14 @@ async fn step_collected_purchases_window_their_accounts_on_every_target() {
         STEP_SCOPE,
     )
     .await;
-    for (limit, expected) in [(2, vec![3, 2]), (3, vec![3, 2, 0])] {
+    for (program, expected) in [
+        (read(2), vec![3, 2]),
+        (read(3), vec![3, 2, 0]),
+        (read_of(&not_first, 3), vec![2, 2, 0]),
+    ] {
+        let limit = expected.len();
         let (mut remote, _) = sdk_transaction(&proxy, false);
-        let staged = read(limit)
+        let staged = program
             .stage(&mut remote, limits())
             .expect("staged over the proxy");
         remote.commit().await.expect("proxy commit");

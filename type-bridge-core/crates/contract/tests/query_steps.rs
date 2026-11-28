@@ -1172,3 +1172,50 @@ fn a_collected_thing_is_read_only_by_its_column() {
     ]);
     assert_eq!(refusal(&written), "query_plan_step_collect_write");
 }
+
+#[test]
+fn a_collected_columns_literal_is_a_parameter_the_window_keeps() {
+    // The members' later match compares to a parameter: the window's
+    // `select` keeps it through a `let`, as TypeDB drops inputs there.
+    let (account, purchase) = account_purchases();
+    let purchase = purchase.and(
+        purchase
+            .field(attribute("purchase-id"))
+            .compare(ValueComparator::NotEqual, &Value::literal(text("p-0"))),
+    );
+    let built = build(&select(vec![
+        Column::Model(account),
+        Column::Collect(purchase),
+    ]));
+    let pipeline = built.pipeline();
+    let later = pipeline
+        .iter()
+        .skip(1)
+        .position(|stage| matches!(stage, Stage::Match { .. }))
+        .map(|offset| offset + 1)
+        .expect("the members' match");
+    let Stage::Match { patterns } = &pipeline[later] else {
+        unreachable!()
+    };
+    let text = format!("{patterns:?}");
+    assert!(!text.contains("Input"), "{text}");
+    let forwarded = built
+        .bindings()
+        .iter()
+        .find(|binding| binding.variable().as_str().ends_with("_given"))
+        .map(|binding| binding.id())
+        .expect("the forwarded parameter");
+    assert!(text.contains(&format!("{forwarded:?}")), "{text}");
+    assert!(
+        pipeline[..later]
+            .iter()
+            .any(|stage| stage_bindings(stage).contains(&forwarded)),
+        "{pipeline:?}"
+    );
+    assert!(
+        built
+            .inputs()
+            .iter()
+            .any(|input| input.public_name().as_str() == "purchase_id")
+    );
+}

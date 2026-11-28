@@ -2579,3 +2579,88 @@ fn incompatible_comparisons_are_checked_in_each_nested_scope() {
         );
     }
 }
+
+#[test]
+fn a_stage_after_a_select_cannot_read_an_input_it_dropped() {
+    use type_bridge_contract::migration_assertion::{QueryVariable, ValueComparator};
+    use type_bridge_contract::query_plan::QueryOperand;
+    use type_bridge_contract::value::{CanonicalString, CanonicalValue, ValueTypeTag};
+    // An account's identifier compared, after the window, to an input:
+    // TypeDB no longer sees the input there.
+    let read = |pattern| {
+        let mut request = spec(
+            vec![
+                matched(),
+                Stage::Select {
+                    bindings: vec![id(0)],
+                },
+                Stage::Distinct,
+                Stage::Match {
+                    patterns: vec![pattern],
+                },
+                Stage::Select {
+                    bindings: vec![id(0)],
+                },
+            ],
+            vec![0],
+        );
+        request.inputs = vec![InputColumn::new(
+            InputColumnId::new(0),
+            QueryVariable::new("seed").unwrap(),
+            ValueTypeTag::String,
+            false,
+        )];
+        request.given_rows = Some(vec![InputRow::new(vec![Some(CanonicalValue::String(
+            CanonicalString::new("key").unwrap(),
+        ))])]);
+        request
+    };
+    let compared = |right| {
+        type_bridge_contract::query_plan::Pattern::Read(QueryPattern::Value {
+            left: QueryOperand::Binding { binding: id(1) },
+            comparator: ValueComparator::Equal,
+            right,
+        })
+    };
+    let has = |pattern: type_bridge_contract::query_plan::Pattern| {
+        let mut request = read(pattern);
+        if let Stage::Match { patterns } = &mut request.pipeline[3] {
+            patterns.insert(
+                0,
+                QueryPattern::Has {
+                    owner: id(0),
+                    attribute: id(1),
+                    attribute_id: type_bridge_contract::id::AttributeId::new("id").unwrap(),
+                }
+                .into(),
+            );
+        }
+        request
+    };
+    let error = QueryPlan::new(
+        has(compared(QueryOperand::Input {
+            column: InputColumnId::new(0),
+        })),
+        &schema(),
+    )
+    .unwrap_err();
+    assert_eq!(error.code().as_str(), "query_plan_input_after_select");
+    // A literal there is fine, and so is the input through a forward the
+    // select keeps.
+    QueryPlan::new(has(compared(string("key"))), &schema()).unwrap();
+    let mut forwarded = has(compared(QueryOperand::Input {
+        column: InputColumnId::new(0),
+    }));
+    if let Stage::Match { patterns } = &mut forwarded.pipeline[0] {
+        patterns.push(type_bridge_contract::query_plan::Pattern::Let {
+            binding: id(2),
+            expr: type_bridge_contract::query_plan::Expr::Operand(QueryOperand::Input {
+                column: InputColumnId::new(0),
+            }),
+        });
+    }
+    forwarded.pipeline[1] = Stage::Select {
+        bindings: vec![id(0), id(2)],
+    };
+    QueryPlan::new(forwarded, &schema()).unwrap();
+}

@@ -1309,6 +1309,108 @@ fn has_wide_strings(spec: &PlanSpec) -> bool {
         })
 }
 
+/// The plan inputs a stage reads. A `select` drops the inputs, so a stage
+/// after one reads an input only through a forward the select keeps.
+fn inputs_read(stage: &Stage) -> BTreeSet<InputColumnId> {
+    fn operand(value: &QueryOperand, read: &mut BTreeSet<InputColumnId>) {
+        if let QueryOperand::Input { column } = value {
+            read.insert(*column);
+        }
+    }
+    fn pattern(value: &QueryPattern, read: &mut BTreeSet<InputColumnId>) {
+        match value {
+            QueryPattern::Iid { iid, .. } => operand(iid, read),
+            QueryPattern::Value { left, right, .. } => {
+                operand(left, read);
+                operand(right, read);
+            }
+            QueryPattern::FunctionCall { arguments, .. } => {
+                arguments
+                    .iter()
+                    .for_each(|argument| operand(argument, read));
+            }
+            QueryPattern::Or { branches } => {
+                branches
+                    .iter()
+                    .flatten()
+                    .for_each(|value| pattern(value, read));
+            }
+            QueryPattern::Not { patterns } | QueryPattern::Try { patterns } => {
+                patterns.iter().for_each(|value| pattern(value, read));
+            }
+            _ => {}
+        }
+    }
+    fn expr(value: &Expr, read: &mut BTreeSet<InputColumnId>) {
+        match value {
+            Expr::Operand(value) => operand(value, read),
+            Expr::Arith { lhs, rhs, .. } => {
+                expr(lhs, read);
+                expr(rhs, read);
+            }
+            Expr::Call { args, .. } => args.iter().for_each(|arg| expr(arg, read)),
+            Expr::Iid { .. } => {}
+        }
+    }
+    let mut read = BTreeSet::new();
+    match stage {
+        Stage::Match { patterns } => {
+            for value in patterns {
+                match value {
+                    Pattern::Read(value) => pattern(value, &mut read),
+                    Pattern::Let { expr: value, .. } => expr(value, &mut read),
+                    Pattern::Iid { .. } => {}
+                }
+            }
+        }
+        Stage::Insert { things } | Stage::Put { things, .. } => things
+            .iter()
+            .flat_map(|thing| &thing.fields)
+            .for_each(|(_, value)| operand(value, &mut read)),
+        Stage::Update { sets } => {
+            for set in sets {
+                if let Set::Field { operand: value, .. } = set {
+                    operand(value, &mut read);
+                }
+            }
+        }
+        Stage::Attach { items } => {
+            for item in items {
+                if let AttachItem::Has { operand: value, .. } = item {
+                    operand(value, &mut read);
+                }
+            }
+        }
+        _ => {}
+    }
+    read
+}
+
+/// Whether every `select` before `stage` keeps a forward of `column`
+/// (`let $alias = $input;` in the leading match), through which the
+/// lowering reads the input there.
+fn input_forwarded(pipeline: &[Stage], stage: usize, column: InputColumnId) -> bool {
+    let Some(Stage::Match { patterns }) = pipeline.first() else {
+        return false;
+    };
+    let forwards: Vec<BindingId> = patterns
+        .iter()
+        .filter_map(|pattern| match pattern {
+            Pattern::Let {
+                binding,
+                expr: Expr::Operand(QueryOperand::Input { column: read }),
+            } if *read == column => Some(*binding),
+            _ => None,
+        })
+        .collect();
+    forwards.iter().any(|forward| {
+        pipeline[..stage].iter().all(|earlier| match earlier {
+            Stage::Select { bindings } => bindings.contains(forward),
+            _ => true,
+        })
+    })
+}
+
 fn require_unordered_write(mode: crate::schema::CollectionMode) -> Result<(), Diagnostic> {
     if mode.is_unordered() {
         Ok(())
@@ -1394,6 +1496,18 @@ fn validate_stages(
         ));
     }
     for (stage_index, stage) in spec.pipeline.iter().enumerate() {
+        if spec.pipeline[..stage_index]
+            .iter()
+            .any(|stage| matches!(stage, Stage::Select { .. }))
+            && inputs_read(stage)
+                .into_iter()
+                .any(|column| !input_forwarded(&spec.pipeline, stage_index, column))
+        {
+            return Err(invalid(
+                ErrorCode::QUERY_PLAN_INPUT_AFTER_SELECT,
+                "a stage after a select reads a plan input the select dropped; forward it with a let the select keeps",
+            ));
+        }
         *nodes += 1;
         if *nodes > limits.structural.predicate_nodes {
             return Err(failure(

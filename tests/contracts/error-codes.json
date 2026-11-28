@@ -7881,6 +7881,11 @@
       "message": "Query plan iid untyped thing"
     },
     {
+      "category": "invalid_plan",
+      "code": "query_plan_input_after_select",
+      "message": "a stage after a select reads a plan input the select dropped; forward it with a let the select keeps"
+    },
+    {
       "category": "resource_limit",
       "code": "query_plan_input_limit",
       "message": "Query plan input limit"

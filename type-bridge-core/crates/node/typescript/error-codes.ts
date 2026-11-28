@@ -1590,6 +1590,7 @@ export type ErrorCode =
   | "query_plan_hydration_type"
   | "query_plan_iid_operand_type"
   | "query_plan_iid_untyped_thing"
+  | "query_plan_input_after_select"
   | "query_plan_input_limit"
   | "query_plan_inputs_not_dense"
   | "query_plan_insert_attribute_type"
