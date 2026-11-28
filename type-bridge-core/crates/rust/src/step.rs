@@ -52,6 +52,28 @@ use crate::schema::PlanSchema;
 
 mod sealed {
     pub trait Sealed {}
+    // References and tuples of sealed values: steps, columns, the tuples
+    // of `plan(..)`, `select(..)` and `reduce(..)`.
+    impl<T: Sealed + ?Sized> Sealed for &T {}
+    macro_rules! tuples {
+        ($($t:ident),+) => { impl<$($t),+> Sealed for ($($t,)+) {} };
+    }
+    tuples!(A);
+    tuples!(A, B);
+    tuples!(A, B, C);
+    tuples!(A, B, C, D);
+    tuples!(A, B, C, D, E);
+    tuples!(A, B, C, D, E, F);
+    tuples!(A, B, C, D, E, F, G);
+    tuples!(A, B, C, D, E, F, G, H);
+    tuples!(A, B, C, D, E, F, G, H, I);
+    tuples!(A, B, C, D, E, F, G, H, I, J);
+    tuples!(A, B, C, D, E, F, G, H, I, J, K);
+    tuples!(A, B, C, D, E, F, G, H, I, J, K, L);
+    tuples!(A, B, C, D, E, F, G, H, I, J, K, L, N);
+    tuples!(A, B, C, D, E, F, G, H, I, J, K, L, N, O);
+    tuples!(A, B, C, D, E, F, G, H, I, J, K, L, N, O, P);
+    tuples!(A, B, C, D, E, F, G, H, I, J, K, L, N, O, P, Q);
 }
 
 // ---- faults ---------------------------------------------------------------
@@ -348,7 +370,7 @@ macro_rules! literals {
 literals!(i64 => i64, bool => bool, f64 => CanonicalDouble, CanonicalDouble => CanonicalDouble,
     String => String, Decimal => Decimal, Date => Date, DateTime => DateTime,
     DateTimeTz => DateTimeTz, Duration => Duration);
-impl sealed::Sealed for &str {}
+impl sealed::Sealed for str {}
 impl Arg<String> for &str {
     type Card = One;
     fn __value(self) -> (Value, Fault) {
@@ -780,7 +802,7 @@ impl<M: Model, D> Grouped<M, D> {
     label = "not a step",
     note = "steps are bindings, `set`, `delete`, inserts, `select(..)` and nested `plan(..)`"
 )]
-pub trait Stage {
+pub trait Stage: sealed::Sealed {
     /// The generated package of the models the step mentions.
     type Schema: crate::schema::Schema;
     #[doc(hidden)]
@@ -1186,7 +1208,7 @@ impl<T: Stage> Stage for &T {
     message = "`plan(..)` takes a tuple of up to 8 steps ending in a step with rows",
     label = "not a tuple of steps"
 )]
-pub trait Stages {
+pub trait Stages: sealed::Sealed {
     /// One row of the result.
     type Row;
     /// The package of the steps.
@@ -1242,7 +1264,7 @@ pub fn plan<S: Stages>(steps: S) -> Rows<S::Row, Write, S::Schema> {
     message = "`{Self}` is not a selected column",
     label = "select `&binding`, `&insert` or `optional(&binding)`"
 )]
-pub trait Col {
+pub trait Col: sealed::Sealed {
     /// The column's value in a row.
     type Out;
     /// [`Read`], or [`Write`] for a thing the plan creates.
@@ -1289,6 +1311,7 @@ pub fn optional<M: Model, C>(binding: &Binding<M, C>) -> OptionalColumn<M> {
     }
 }
 
+impl<M> sealed::Sealed for OptionalColumn<M> {}
 impl<M: Model> Col for OptionalColumn<M> {
     type Out = Option<M>;
     type Kind = Read;
@@ -1317,6 +1340,7 @@ pub fn collect<M: Model, C>(binding: &Binding<M, C>) -> CollectColumn<M> {
     }
 }
 
+impl<M> sealed::Sealed for CollectColumn<M> {}
 impl<M: Model> Col for CollectColumn<M> {
     type Out = Vec<M>;
     type Kind = Read;
@@ -1331,7 +1355,7 @@ impl<M: Model> Col for CollectColumn<M> {
     message = "`select(..)` takes a tuple of 2 to 16 columns of one generated package",
     label = "not a tuple of selected columns"
 )]
-pub trait Selection {
+pub trait Selection: sealed::Sealed {
     /// One row.
     type Row;
     /// [`Read`] when every column reads.
@@ -1510,7 +1534,7 @@ where
 }
 
 /// A tuple of up to 8 reductions of a binding of `M`.
-pub trait Reduce<M> {
+pub trait Reduce<M>: sealed::Sealed {
     /// The reduced values, in order.
     type Out;
     #[doc(hidden)]

@@ -4794,6 +4794,11 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "let _ = Counter::insert(1).counter_value(2);",
             "no method named `counter_value`",
         ),
+        (
+            "a-step-outside-the-sdk",
+            "struct Mine; impl type_bridge::step::Stage for Mine { type Schema = AppSchema; fn __step(&self) -> (type_bridge::__steps::Step, type_bridge::step::Fault) { unimplemented!() } }",
+            "Sealed` is not satisfied",
+        ),
     ];
     for (name, body, reason) in cases {
         let consumer = stage.path().join(format!("steps-{name}"));
