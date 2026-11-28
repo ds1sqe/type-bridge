@@ -4369,7 +4369,7 @@ async fn step_purchase_selecting_its_item_and_buyer_answers_both_written() {
             *counted.lock().unwrap() += 1;
         }
     });
-    let dispatch = tracing::Dispatch::new(tracing_subscriber::layer::SubscriberExt::with(
+    let dispatch = type_bridge_orm::debug::scoped(tracing_subscriber::layer::SubscriberExt::with(
         tracing_subscriber::registry(),
         type_bridge_orm::debug::DebugLayer(listener),
     ));
@@ -4533,7 +4533,7 @@ async fn step_reads_match_once_and_hydrate_their_models_by_iid() {
                 .push(event.fields["statement"].as_str().unwrap().to_owned());
         }
     });
-    let dispatch = tracing::Dispatch::new(tracing_subscriber::layer::SubscriberExt::with(
+    let dispatch = type_bridge_orm::debug::scoped(tracing_subscriber::layer::SubscriberExt::with(
         tracing_subscriber::registry(),
         type_bridge_orm::debug::DebugLayer(listener),
     ));
