@@ -80,10 +80,7 @@ impl GeneratedProjectionValidator {
 }
 
 fn generated_validation_error(error: Error) -> ValidationError {
-    ValidationError::new(
-        error.generated_field_path(),
-        error.reported_code().to_owned(),
-    )
+    ValidationError::new(error.generated_field_path(), error.code())
 }
 
 /// Address and length of each embedded authority evidence string.
@@ -618,7 +615,10 @@ impl<S: Schema> SchemaPackage<S> {
         self.verify_and_install()
             .map(|installed| GeneratedProjectionValidator { installed })
             .map_err(|_| {
-                ValidationError::new("projection_evidence", "projection_evidence_mismatch")
+                ValidationError::new(
+                    "projection_evidence",
+                    crate::ErrorCode::PROJECTION_EVIDENCE_MISMATCH,
+                )
             })
     }
 

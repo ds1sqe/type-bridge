@@ -185,10 +185,18 @@ impl MaterializeModel for Worker {
         )?;
         let name = match row.fields().first().and_then(|(_, values)| values.first()) {
             Some(EncodedScalar::String(value)) => value.clone(),
-            _ => return Err(ValidationError::new("name", "missing_name")),
+            _ => {
+                return Err(ValidationError::new(
+                    "name",
+                    crate::ErrorCode::MISSING_HYDRATED_CONCEPT,
+                ));
+            }
         };
         if name == "reject-materialize" {
-            return Err(ValidationError::new("name", "rejected_materialization"));
+            return Err(ValidationError::new(
+                "name",
+                crate::ErrorCode::WRONG_CONCRETE_TYPE,
+            ));
         }
         Ok(Self {
             iid: row.iid().to_owned(),
@@ -251,7 +259,12 @@ impl MaterializeModel for Assignment {
         )?;
         let position = match row.fields().first().and_then(|(_, values)| values.first()) {
             Some(EncodedScalar::String(value)) => value.clone(),
-            _ => return Err(ValidationError::new("position", "missing_position")),
+            _ => {
+                return Err(ValidationError::new(
+                    "position",
+                    crate::ErrorCode::MISSING_HYDRATED_CONCEPT,
+                ));
+            }
         };
         Ok(Self {
             iid: row.iid().to_owned(),
@@ -610,7 +623,7 @@ async fn borrowed_single_materializer_failure_marks_rollback_only_and_retains_bi
     assert_model_error(
         error,
         crate::error::ModelValidationPhase::Hydration,
-        "rejected_materialization",
+        "wrong_concrete_type",
         &["name"],
     );
     assert_eq!(

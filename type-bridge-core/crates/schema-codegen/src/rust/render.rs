@@ -260,12 +260,12 @@ fn render_declaration(projection: &RuntimeProjection) -> Result<String, Diagnost
                         "{dn}::TYPE_ID_JSON => {dn}::materialize(__tb_row, __tb_cap).map({name}Family::{dn}),"
                     );
                 }
-                output.push_str("_ => Err(ValidationError::new(\"type_id\", \"wrong_concrete_model_type\")),\n}");
+                output.push_str("_ => Err(ValidationError::new(\"type_id\", type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE)),\n}");
             } else if concrete {
-                output.push_str(&format!("if __tb_row.type_id_json() == {name}::TYPE_ID_JSON {{ {name}::materialize(__tb_row, __tb_cap) }} else {{ Err(ValidationError::new(\"type_id\", \"wrong_concrete_model_type\")) }}"));
+                output.push_str(&format!("if __tb_row.type_id_json() == {name}::TYPE_ID_JSON {{ {name}::materialize(__tb_row, __tb_cap) }} else {{ Err(ValidationError::new(\"type_id\", type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE)) }}"));
             } else {
                 output.push_str(
-                    "Err(ValidationError::new(\"type_id\", \"wrong_concrete_model_type\"))",
+                    "Err(ValidationError::new(\"type_id\", type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE))",
                 );
             }
             output.push_str(" } }\n");
@@ -465,9 +465,9 @@ fn render_create(projection: &RuntimeProjection, ordered: bool) -> Result<String
             let token = member.token.as_deref().unwrap_or(mname);
             let source = if member.is_role { "roles" } else { "fields" };
             let duplicate = if member.is_role {
-                "duplicate_role_evidence"
+                "type_bridge::ErrorCode::DUPLICATE_ROLE_EVIDENCE"
             } else {
-                "duplicate_scalar_evidence"
+                "type_bridge::ErrorCode::DUPLICATE_SCALAR_EVIDENCE"
             };
             let materialize = if member.is_role {
                 format!("{mtype}::materialize_reference(__tb_item, &__tb_path.join({mname:?}))?")
@@ -483,19 +483,19 @@ fn render_create(projection: &RuntimeProjection, ordered: bool) -> Result<String
                 (ProjectedContainer::Scalar, true) => {
                     let _ = writeln!(
                         decode_members,
-                        "    let {mname} = {{ let __tb_values = __tb_value.{source}().iter().find(|(__tb_token, _)| __tb_token.as_str() == {token:?}).map(|(_, __tb_values)| __tb_values.as_slice()).ok_or_else(|| ValidationError::new(__tb_path.join({mname:?}).path(), \"missing_required_member\"))?; if __tb_values.len() != 1 {{ return Err(ValidationError::new(__tb_path.join({mname:?}).path(), {duplicate:?})); }} let __tb_item = &__tb_values[0]; {materialize} }};"
+                        "    let {mname} = {{ let __tb_values = __tb_value.{source}().iter().find(|(__tb_token, _)| __tb_token.as_str() == {token:?}).map(|(_, __tb_values)| __tb_values.as_slice()).ok_or_else(|| ValidationError::new(__tb_path.join({mname:?}).path(), type_bridge::ErrorCode::MISSING_REQUIRED_MEMBER))?; if __tb_values.len() != 1 {{ return Err(ValidationError::new(__tb_path.join({mname:?}).path(), {duplicate})); }} let __tb_item = &__tb_values[0]; {materialize} }};"
                     );
                 }
                 (ProjectedContainer::Scalar, false) => {
                     let _ = writeln!(
                         decode_members,
-                        "    let {mname} = if let Some(__tb_values) = __tb_value.{source}().iter().find(|(__tb_token, _)| __tb_token.as_str() == {token:?}).map(|(_, __tb_values)| __tb_values.as_slice()) {{ if __tb_values.len() != 1 {{ return Err(ValidationError::new(__tb_path.join({mname:?}).path(), {duplicate:?})); }} let __tb_item = &__tb_values[0]; Some({materialize}) }} else {{ None }};"
+                        "    let {mname} = if let Some(__tb_values) = __tb_value.{source}().iter().find(|(__tb_token, _)| __tb_token.as_str() == {token:?}).map(|(_, __tb_values)| __tb_values.as_slice()) {{ if __tb_values.len() != 1 {{ return Err(ValidationError::new(__tb_path.join({mname:?}).path(), {duplicate})); }} let __tb_item = &__tb_values[0]; Some({materialize}) }} else {{ None }};"
                     );
                 }
                 (ProjectedContainer::Sequence, _) => {
                     let _ = writeln!(
                         decode_members,
-                        "    let {mname} = {{ let __tb_values = __tb_value.{source}().iter().find(|(__tb_token, _)| __tb_token.as_str() == {token:?}).map(|(_, __tb_values)| __tb_values.as_slice()).ok_or_else(|| ValidationError::new(__tb_path.join({mname:?}).path(), \"missing_collection_member\"))?; let mut __tb_output = Vec::with_capacity(__tb_values.len()); for __tb_item in __tb_values {{ __tb_output.push({materialize}); }} __tb_output }};"
+                        "    let {mname} = {{ let __tb_values = __tb_value.{source}().iter().find(|(__tb_token, _)| __tb_token.as_str() == {token:?}).map(|(_, __tb_values)| __tb_values.as_slice()).ok_or_else(|| ValidationError::new(__tb_path.join({mname:?}).path(), type_bridge::ErrorCode::MISSING_COLLECTION_MEMBER))?; let mut __tb_output = Vec::with_capacity(__tb_values.len()); for __tb_item in __tb_values {{ __tb_output.push({materialize}); }} __tb_output }};"
                     );
                 }
             }
@@ -507,7 +507,7 @@ fn render_create(projection: &RuntimeProjection, ordered: bool) -> Result<String
             .join(", ");
         let _ = writeln!(
             output,
-            "impl MaterializeCreate for {name} {{\n  type Schema = crate::AppSchema;\n  fn materialize_create(__tb_value: &DecodedCreate, __tb_path: &ValidationPath) -> Result<Self, ValidationError> {{\n    if __tb_value.type_id_json() != {read_name}::TYPE_ID_JSON {{ return Err(ValidationError::new(__tb_path.path(), \"wrong_concrete_model_type\")); }}\n    let mut __tb_seen = std::collections::BTreeSet::<&str>::new();\n    for (__tb_token, _) in __tb_value.fields() {{\n      if !__tb_seen.insert(__tb_token.as_str()) {{ return Err(ValidationError::new(__tb_path.path(), \"duplicate_scalar_evidence\")); }}\n      if ![{expected_fields}].contains(&__tb_token.as_str()) {{ return Err(ValidationError::new(__tb_path.path(), \"unexpected_field_evidence\")); }}\n    }}\n    __tb_seen.clear();\n    for (__tb_token, _) in __tb_value.roles() {{\n      if !__tb_seen.insert(__tb_token.as_str()) {{ return Err(ValidationError::new(__tb_path.path(), \"duplicate_role_evidence\")); }}\n      if ![{expected_roles}].contains(&__tb_token.as_str()) {{ return Err(ValidationError::new(__tb_path.path(), \"unexpected_role_evidence\")); }}\n    }}\n{decode_members}    Self::try_new({arguments})\n  }}\n}}\n"
+            "impl MaterializeCreate for {name} {{\n  type Schema = crate::AppSchema;\n  fn materialize_create(__tb_value: &DecodedCreate, __tb_path: &ValidationPath) -> Result<Self, ValidationError> {{\n    if __tb_value.type_id_json() != {read_name}::TYPE_ID_JSON {{ return Err(ValidationError::new(__tb_path.path(), type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE)); }}\n    let mut __tb_seen = std::collections::BTreeSet::<&str>::new();\n    for (__tb_token, _) in __tb_value.fields() {{\n      if !__tb_seen.insert(__tb_token.as_str()) {{ return Err(ValidationError::new(__tb_path.path(), type_bridge::ErrorCode::DUPLICATE_SCALAR_EVIDENCE)); }}\n      if ![{expected_fields}].contains(&__tb_token.as_str()) {{ return Err(ValidationError::new(__tb_path.path(), type_bridge::ErrorCode::UNEXPECTED_FIELD_EVIDENCE)); }}\n    }}\n    __tb_seen.clear();\n    for (__tb_token, _) in __tb_value.roles() {{\n      if !__tb_seen.insert(__tb_token.as_str()) {{ return Err(ValidationError::new(__tb_path.path(), type_bridge::ErrorCode::DUPLICATE_ROLE_EVIDENCE)); }}\n      if ![{expected_roles}].contains(&__tb_token.as_str()) {{ return Err(ValidationError::new(__tb_path.path(), type_bridge::ErrorCode::UNEXPECTED_ROLE_EVIDENCE)); }}\n    }}\n{decode_members}    Self::try_new({arguments})\n  }}\n}}\n"
         );
     }
     Ok(output)
@@ -521,31 +521,31 @@ fn decode_field_expr(
 ) -> Result<String, Diagnostic> {
     match val_type {
         "String" => Ok(format!(
-            "{scalar_expr}.as_string().ok_or_else(|| ValidationError::new({path_expr}.path(), \"wrong_scalar_domain\"))?.to_owned()"
+            "{scalar_expr}.as_string().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?.to_owned()"
         )),
         "i64" => Ok(format!(
-            "{scalar_expr}.as_long().ok_or_else(|| ValidationError::new({path_expr}.path(), \"wrong_scalar_domain\"))?"
+            "{scalar_expr}.as_long().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?"
         )),
         "CanonicalDouble" => Ok(format!(
-            "{scalar_expr}.as_double().ok_or_else(|| ValidationError::new({path_expr}.path(), \"wrong_scalar_domain\"))?"
+            "{scalar_expr}.as_double().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?"
         )),
         "bool" => Ok(format!(
-            "{scalar_expr}.as_boolean().ok_or_else(|| ValidationError::new({path_expr}.path(), \"wrong_scalar_domain\"))?"
+            "{scalar_expr}.as_boolean().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?"
         )),
         "Decimal" => Ok(format!(
-            "{scalar_expr}.as_decimal().ok_or_else(|| ValidationError::new({path_expr}.path(), \"wrong_scalar_domain\"))?.clone()"
+            "{scalar_expr}.as_decimal().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?.clone()"
         )),
         "Date" => Ok(format!(
-            "{scalar_expr}.as_date().ok_or_else(|| ValidationError::new({path_expr}.path(), \"wrong_scalar_domain\"))?.clone()"
+            "{scalar_expr}.as_date().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?.clone()"
         )),
         "DateTime" => Ok(format!(
-            "{scalar_expr}.as_datetime().ok_or_else(|| ValidationError::new({path_expr}.path(), \"wrong_scalar_domain\"))?.clone()"
+            "{scalar_expr}.as_datetime().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?.clone()"
         )),
         "DateTimeTz" => Ok(format!(
-            "{scalar_expr}.as_datetime_tz().ok_or_else(|| ValidationError::new({path_expr}.path(), \"wrong_scalar_domain\"))?.clone()"
+            "{scalar_expr}.as_datetime_tz().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?.clone()"
         )),
         "Duration" => Ok(format!(
-            "{scalar_expr}.as_duration().ok_or_else(|| ValidationError::new({path_expr}.path(), \"wrong_scalar_domain\"))?.clone()"
+            "{scalar_expr}.as_duration().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?.clone()"
         )),
         _ => {
             for id in projection.emission().model_shells() {
@@ -555,31 +555,31 @@ fn decode_field_expr(
                 {
                     let inner = match vt {
                         ValueTypeTag::String => format!(
-                            "{scalar_expr}.as_string().ok_or_else(|| ValidationError::new({path_expr}.path(), \"wrong_scalar_domain\"))?.to_owned()"
+                            "{scalar_expr}.as_string().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?.to_owned()"
                         ),
                         ValueTypeTag::Long => format!(
-                            "{scalar_expr}.as_long().ok_or_else(|| ValidationError::new({path_expr}.path(), \"wrong_scalar_domain\"))?"
+                            "{scalar_expr}.as_long().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?"
                         ),
                         ValueTypeTag::Double => format!(
-                            "{scalar_expr}.as_double().ok_or_else(|| ValidationError::new({path_expr}.path(), \"wrong_scalar_domain\"))?"
+                            "{scalar_expr}.as_double().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?"
                         ),
                         ValueTypeTag::Boolean => format!(
-                            "{scalar_expr}.as_boolean().ok_or_else(|| ValidationError::new({path_expr}.path(), \"wrong_scalar_domain\"))?"
+                            "{scalar_expr}.as_boolean().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?"
                         ),
                         ValueTypeTag::Decimal => format!(
-                            "{scalar_expr}.as_decimal().ok_or_else(|| ValidationError::new({path_expr}.path(), \"wrong_scalar_domain\"))?.clone()"
+                            "{scalar_expr}.as_decimal().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?.clone()"
                         ),
                         ValueTypeTag::Date => format!(
-                            "{scalar_expr}.as_date().ok_or_else(|| ValidationError::new({path_expr}.path(), \"wrong_scalar_domain\"))?.clone()"
+                            "{scalar_expr}.as_date().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?.clone()"
                         ),
                         ValueTypeTag::DateTime => format!(
-                            "{scalar_expr}.as_datetime().ok_or_else(|| ValidationError::new({path_expr}.path(), \"wrong_scalar_domain\"))?.clone()"
+                            "{scalar_expr}.as_datetime().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?.clone()"
                         ),
                         ValueTypeTag::DateTimeTz => format!(
-                            "{scalar_expr}.as_datetime_tz().ok_or_else(|| ValidationError::new({path_expr}.path(), \"wrong_scalar_domain\"))?.clone()"
+                            "{scalar_expr}.as_datetime_tz().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?.clone()"
                         ),
                         ValueTypeTag::Duration => format!(
-                            "{scalar_expr}.as_duration().ok_or_else(|| ValidationError::new({path_expr}.path(), \"wrong_scalar_domain\"))?.clone()"
+                            "{scalar_expr}.as_duration().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?.clone()"
                         ),
                     };
                     return Ok(format!(
@@ -588,7 +588,7 @@ fn decode_field_expr(
                 }
             }
             Ok(format!(
-                "{val_type}::try_new({scalar_expr}.as_string().ok_or_else(|| ValidationError::new({path_expr}.path(), \"wrong_scalar_domain\"))?.to_owned()).map_err(|__tb_error| prefix_validation_path(__tb_error, &{path_expr}))?"
+                "{val_type}::try_new({scalar_expr}.as_string().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?.to_owned()).map_err(|__tb_error| prefix_validation_path(__tb_error, &{path_expr}))?"
             ))
         }
     }
@@ -703,7 +703,7 @@ fn render_read(projection: &RuntimeProjection, ordered: bool) -> Result<String, 
             };
             let _ = writeln!(
                 output,
-                "impl GroupedQueryValue for {name} {{\n  fn from_group_scalar(value: EncodedScalar) -> Result<Self, ValidationError> {{\n    match value {{\n      EncodedScalar::{scalar_variant}(value) => Self::new(value),\n      _ => Err(ValidationError::new(\"\", \"wrong_group_scalar_domain\")),\n    }}\n  }}\n}}\n"
+                "impl GroupedQueryValue for {name} {{\n  fn from_group_scalar(value: EncodedScalar) -> Result<Self, ValidationError> {{\n    match value {{\n      EncodedScalar::{scalar_variant}(value) => Self::new(value),\n      _ => Err(ValidationError::new(\"\", type_bridge::ErrorCode::WRONG_GROUP_SCALAR_DOMAIN)),\n    }}\n  }}\n}}\n"
             );
         } else {
             let members = read_members(projection, model)?;
@@ -750,7 +750,7 @@ fn render_read(projection: &RuntimeProjection, ordered: bool) -> Result<String, 
 
             let _ = writeln!(
                 output,
-                "impl MaterializeModel for {name} {{\n  fn materialize(__tb_row: &HydratedRow, __tb_cap: &HydrationCapability) -> Result<Self, ValidationError> {{\n    let __tb_path = ValidationPath::root();\n    __tb_row.validate_shape(Self::TYPE_ID_JSON, &[{exp_fields_str}], &[{exp_roles_str}], &__tb_path)?;\n    let __tb_iid = Iid::new(__tb_row.iid()).map_err(|_| ValidationError::new(__tb_path.join(\"iid\").path(), \"invalid_iid\"))?;",
+                "impl MaterializeModel for {name} {{\n  fn materialize(__tb_row: &HydratedRow, __tb_cap: &HydrationCapability) -> Result<Self, ValidationError> {{\n    let __tb_path = ValidationPath::root();\n    __tb_row.validate_shape(Self::TYPE_ID_JSON, &[{exp_fields_str}], &[{exp_roles_str}], &__tb_path)?;\n    let __tb_iid = Iid::new(__tb_row.iid()).map_err(|_| ValidationError::new(__tb_path.join(\"iid\").path(), type_bridge::ErrorCode::INVALID_IID))?;",
             );
             for member in &members {
                 if member.name == "iid" {
@@ -766,13 +766,13 @@ fn render_read(projection: &RuntimeProjection, ordered: bool) -> Result<String, 
                         (ProjectedContainer::Scalar, true) => {
                             let _ = writeln!(
                                 output,
-                                "    let {mname} = {{\n      let __tb_raw = __tb_row.roles().iter().find(|(__tb_token, _)| __tb_token.as_str() == {token_str:?}).map(|(_, __tb_values)| __tb_values.as_slice()).unwrap_or(&[]);\n      if __tb_raw.is_empty() {{ return Err(ValidationError::new(__tb_path.join({mname:?}).path(), \"missing_required_role\")); }}\n      if __tb_raw.len() > 1 {{ return Err(ValidationError::new(__tb_path.join({mname:?}).path(), \"duplicate_role_evidence\")); }}\n      {player_type}::__tb_from_player(&__tb_raw[0], &__tb_path.join({mname:?}))?\n    }};"
+                                "    let {mname} = {{\n      let __tb_raw = __tb_row.roles().iter().find(|(__tb_token, _)| __tb_token.as_str() == {token_str:?}).map(|(_, __tb_values)| __tb_values.as_slice()).unwrap_or(&[]);\n      if __tb_raw.is_empty() {{ return Err(ValidationError::new(__tb_path.join({mname:?}).path(), type_bridge::ErrorCode::MISSING_REQUIRED_ROLE)); }}\n      if __tb_raw.len() > 1 {{ return Err(ValidationError::new(__tb_path.join({mname:?}).path(), type_bridge::ErrorCode::DUPLICATE_ROLE_EVIDENCE)); }}\n      {player_type}::__tb_from_player(&__tb_raw[0], &__tb_path.join({mname:?}))?\n    }};"
                             );
                         }
                         (ProjectedContainer::Scalar, false) => {
                             let _ = writeln!(
                                 output,
-                                "    let {mname} = {{\n      let __tb_raw = __tb_row.roles().iter().find(|(__tb_token, _)| __tb_token.as_str() == {token_str:?}).map(|(_, __tb_values)| __tb_values.as_slice()).unwrap_or(&[]);\n      if __tb_raw.len() > 1 {{ return Err(ValidationError::new(__tb_path.join({mname:?}).path(), \"duplicate_role_evidence\")); }}\n      if let Some(__tb_player) = __tb_raw.first() {{ Some({player_type}::__tb_from_player(__tb_player, &__tb_path.join({mname:?}))?) }} else {{ None }}\n    }};"
+                                "    let {mname} = {{\n      let __tb_raw = __tb_row.roles().iter().find(|(__tb_token, _)| __tb_token.as_str() == {token_str:?}).map(|(_, __tb_values)| __tb_values.as_slice()).unwrap_or(&[]);\n      if __tb_raw.len() > 1 {{ return Err(ValidationError::new(__tb_path.join({mname:?}).path(), type_bridge::ErrorCode::DUPLICATE_ROLE_EVIDENCE)); }}\n      if let Some(__tb_player) = __tb_raw.first() {{ Some({player_type}::__tb_from_player(__tb_player, &__tb_path.join({mname:?}))?) }} else {{ None }}\n    }};"
                             );
                         }
                         (ProjectedContainer::Sequence, _) => {
@@ -807,13 +807,13 @@ fn render_read(projection: &RuntimeProjection, ordered: bool) -> Result<String, 
                         (ProjectedContainer::Scalar, true) => {
                             let _ = writeln!(
                                 output,
-                                "    let {mname} = {{\n      let __tb_raw = __tb_row.fields().iter().find(|(__tb_token, _)| __tb_token.as_str() == {token_str:?}).map(|(_, __tb_values)| __tb_values.as_slice()).unwrap_or(&[]);\n      if __tb_raw.is_empty() {{ return Err(ValidationError::new(__tb_path.join({mname:?}).path(), \"missing_required_field\")); }}\n      if __tb_raw.len() > 1 {{ return Err(ValidationError::new(__tb_path.join({mname:?}).path(), \"duplicate_scalar_evidence\")); }}\n      let __tb_member_path = __tb_path.join({mname:?});\n      let __tb_scalar = &__tb_raw[0];\n{ann_checks}      {decode_expr}\n    }};"
+                                "    let {mname} = {{\n      let __tb_raw = __tb_row.fields().iter().find(|(__tb_token, _)| __tb_token.as_str() == {token_str:?}).map(|(_, __tb_values)| __tb_values.as_slice()).unwrap_or(&[]);\n      if __tb_raw.is_empty() {{ return Err(ValidationError::new(__tb_path.join({mname:?}).path(), type_bridge::ErrorCode::MISSING_REQUIRED_FIELD)); }}\n      if __tb_raw.len() > 1 {{ return Err(ValidationError::new(__tb_path.join({mname:?}).path(), type_bridge::ErrorCode::DUPLICATE_SCALAR_EVIDENCE)); }}\n      let __tb_member_path = __tb_path.join({mname:?});\n      let __tb_scalar = &__tb_raw[0];\n{ann_checks}      {decode_expr}\n    }};"
                             );
                         }
                         (ProjectedContainer::Scalar, false) => {
                             let _ = writeln!(
                                 output,
-                                "    let {mname} = {{\n      let __tb_raw = __tb_row.fields().iter().find(|(__tb_token, _)| __tb_token.as_str() == {token_str:?}).map(|(_, __tb_values)| __tb_values.as_slice()).unwrap_or(&[]);\n      if __tb_raw.len() > 1 {{ return Err(ValidationError::new(__tb_path.join({mname:?}).path(), \"duplicate_scalar_evidence\")); }}\n      if let Some(__tb_scalar) = __tb_raw.first() {{\n        let __tb_member_path = __tb_path.join({mname:?});\n{ann_checks}        Some({decode_expr})\n      }} else {{ None }}\n    }};"
+                                "    let {mname} = {{\n      let __tb_raw = __tb_row.fields().iter().find(|(__tb_token, _)| __tb_token.as_str() == {token_str:?}).map(|(_, __tb_values)| __tb_values.as_slice()).unwrap_or(&[]);\n      if __tb_raw.len() > 1 {{ return Err(ValidationError::new(__tb_path.join({mname:?}).path(), type_bridge::ErrorCode::DUPLICATE_SCALAR_EVIDENCE)); }}\n      if let Some(__tb_scalar) = __tb_raw.first() {{\n        let __tb_member_path = __tb_path.join({mname:?});\n{ann_checks}        Some({decode_expr})\n      }} else {{ None }}\n    }};"
                             );
                         }
                         (ProjectedContainer::Sequence, _) => {
@@ -859,7 +859,7 @@ fn render_read(projection: &RuntimeProjection, ordered: bool) -> Result<String, 
             });
             let _ = writeln!(
                 output,
-                "impl {name} {{\n  pub(crate) fn __tb_from_player(__tb_player: &HydratedPlayer, __tb_path: &ValidationPath) -> Result<Self, ValidationError> {{\n    let __tb_row = __tb_player.complete_row().ok_or_else(|| ValidationError::new(__tb_path.path(), \"complete_role_player_evidence_missing\"))?;\n    Self::materialize(&__tb_row, &HydrationCapability::new()).map_err(|__tb_error| prefix_validation_path(__tb_error, __tb_path))\n  }}\n}}\n"
+                "impl {name} {{\n  pub(crate) fn __tb_from_player(__tb_player: &HydratedPlayer, __tb_path: &ValidationPath) -> Result<Self, ValidationError> {{\n    let __tb_row = __tb_player.complete_row().ok_or_else(|| ValidationError::new(__tb_path.path(), type_bridge::ErrorCode::COMPLETE_ROLE_PLAYER_EVIDENCE_MISSING))?;\n    Self::materialize(&__tb_row, &HydrationCapability::new()).map_err(|__tb_error| prefix_validation_path(__tb_error, __tb_path))\n  }}\n}}\n"
             );
 
             let mut snapshot_fields = String::new();
@@ -1063,10 +1063,10 @@ fn render_reference(projection: &RuntimeProjection) -> Result<String, Diagnostic
 
         let _ = writeln!(
             output,
-            "  pub(crate) fn __tb_from_player(__tb_player: &HydratedPlayer, __tb_path: &ValidationPath) -> Result<Self, ValidationError> {{\n    if __tb_player.type_id_json() != {read_name}::TYPE_ID_JSON {{\n      return Err(ValidationError::new(__tb_path.path(), \"wrong_concrete_model_type\"));\n    }}\n    let __tb_iid = __tb_player.iid().map(Iid::new).transpose().map_err(|_| ValidationError::new(__tb_path.join(\"iid\").path(), \"invalid_iid\"))?;"
+            "  pub(crate) fn __tb_from_player(__tb_player: &HydratedPlayer, __tb_path: &ValidationPath) -> Result<Self, ValidationError> {{\n    if __tb_player.type_id_json() != {read_name}::TYPE_ID_JSON {{\n      return Err(ValidationError::new(__tb_path.path(), type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE));\n    }}\n    let __tb_iid = __tb_player.iid().map(Iid::new).transpose().map_err(|_| ValidationError::new(__tb_path.join(\"iid\").path(), type_bridge::ErrorCode::INVALID_IID))?;"
         );
         if members.is_empty() {
-            output.push_str("\n    if !__tb_player.keys().is_empty() {\n      return Err(ValidationError::new(__tb_path.join(\"keys\").join_index(0).path(), \"unexpected_reference_key\"));\n    }\n");
+            output.push_str("\n    if !__tb_player.keys().is_empty() {\n      return Err(ValidationError::new(__tb_path.join(\"keys\").join_index(0).path(), type_bridge::ErrorCode::UNEXPECTED_REFERENCE_KEY));\n    }\n");
         } else {
             output.push_str("\n    let mut __tb_seen_keys = std::collections::BTreeSet::new();\n    for (__tb_index, (__tb_token, _)) in __tb_player.keys().iter().enumerate() {\n      let __tb_key_path = match __tb_token.as_str() {"
         );
@@ -1079,17 +1079,17 @@ fn render_reference(projection: &RuntimeProjection) -> Result<String, Diagnostic
                 );
             }
             output.push_str(
-            "        _ => __tb_path.join(\"keys\").join_index(__tb_index),\n      };\n      if !__tb_seen_keys.insert(__tb_token.as_str()) {\n        return Err(ValidationError::new(__tb_key_path.path(), \"duplicate_reference_key\"));\n      }\n      match __tb_token.as_str() {\n",
+            "        _ => __tb_path.join(\"keys\").join_index(__tb_index),\n      };\n      if !__tb_seen_keys.insert(__tb_token.as_str()) {\n        return Err(ValidationError::new(__tb_key_path.path(), type_bridge::ErrorCode::DUPLICATE_REFERENCE_KEY));\n      }\n      match __tb_token.as_str() {\n",
         );
             for member in &members {
                 let token_str = member.token.as_deref().unwrap_or(&member.name);
                 let _ = writeln!(output, "        {token_str:?} => {{}},");
             }
             output.push_str(
-            "        _ => return Err(ValidationError::new(__tb_key_path.path(), \"unexpected_reference_key\")),\n      }\n    }\n",
+            "        _ => return Err(ValidationError::new(__tb_key_path.path(), type_bridge::ErrorCode::UNEXPECTED_REFERENCE_KEY)),\n      }\n    }\n",
         );
         }
-        output.push_str("    if __tb_iid.is_none() && __tb_player.keys().is_empty() {\n      return Err(ValidationError::new(__tb_path.path(), \"missing_reference_identity\"));\n    }\n    if __tb_iid.is_none() && __tb_player.keys().len() > 1 {\n      return Err(ValidationError::new(__tb_path.path(), \"multiple_reference_keys_without_iid\"));\n    }\n",
+        output.push_str("    if __tb_iid.is_none() && __tb_player.keys().is_empty() {\n      return Err(ValidationError::new(__tb_path.path(), type_bridge::ErrorCode::MISSING_REFERENCE_IDENTITY));\n    }\n    if __tb_iid.is_none() && __tb_player.keys().len() > 1 {\n      return Err(ValidationError::new(__tb_path.path(), type_bridge::ErrorCode::MULTIPLE_REFERENCE_KEYS_WITHOUT_IID));\n    }\n",
         );
         for member in &members {
             let mname = &member.name;
@@ -1412,7 +1412,7 @@ fn render_families(projection: &RuntimeProjection) -> Result<String, Diagnostic>
                     "      {variant_name}::TYPE_ID_JSON => {variant_name}::materialize(__tb_row, __tb_cap).map(Self::{variant_name}),"
                 );
             }
-            output.push_str("      _ => Err(ValidationError::new(\"type_id\", \"unknown_concrete_type\")),\n    }\n  }\n}\n\n");
+            output.push_str("      _ => Err(ValidationError::new(\"type_id\", type_bridge::ErrorCode::UNKNOWN_CONCRETE_TYPE)),\n    }\n  }\n}\n\n");
         }
     }
     Ok(output)
@@ -1462,7 +1462,7 @@ fn render_tokens(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
             }
             let _ = writeln!(
                 output,
-                "      _ => Err(ValidationError::new(__tb_path.path(), \"wrong_concrete_model_type\")),\n    }}\n  }}\n}}\n\n"
+                "      _ => Err(ValidationError::new(__tb_path.path(), type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE)),\n    }}\n  }}\n}}\n\n"
             );
             let _ = writeln!(output, "impl sealed::Sealed for {union} {{}}");
             let _ = writeln!(
@@ -1734,14 +1734,14 @@ fn render_structs(projection: &RuntimeProjection) -> Result<String, Diagnostic> 
                 )?;
                 let _ = writeln!(
                     decoded_members,
-                    "    let Some(__tb_scalar) = &__tb_value.members()[{index}] else {{ return Err(ValidationError::new(__tb_path.join({field_name:?}).path(), \"missing_required_struct_member\")); }};\n    let {field_name} = {decoded};"
+                    "    let Some(__tb_scalar) = &__tb_value.members()[{index}] else {{ return Err(ValidationError::new(__tb_path.join({field_name:?}).path(), type_bridge::ErrorCode::MISSING_REQUIRED_STRUCT_MEMBER)); }};\n    let {field_name} = {decoded};"
                 );
             }
         }
         let expected_count = structure.fields().len();
         let _ = writeln!(
             output,
-            "impl IntoEncodedStruct for {name} {{\n  fn into_encoded_struct(self) -> EncodedStruct {{\n    EncodedStruct::new(Self::STRUCT_ID_JSON, vec![{}])\n  }}\n}}\n\nimpl MaterializeStruct for {name} {{\n  fn materialize_struct(__tb_value: &DecodedStruct, __tb_path: &ValidationPath) -> Result<Self, ValidationError> {{\n    if __tb_value.type_id_json() != Self::STRUCT_ID_JSON {{ return Err(ValidationError::new(__tb_path.path(), \"wrong_concrete_struct_type\")); }}\n    if __tb_value.members().len() != {expected_count} {{ return Err(ValidationError::new(__tb_path.path(), \"wrong_struct_member_count\")); }}\n{decoded_members}    Ok(Self::try_new({}))\n  }}\n}}\n",
+            "impl IntoEncodedStruct for {name} {{\n  fn into_encoded_struct(self) -> EncodedStruct {{\n    EncodedStruct::new(Self::STRUCT_ID_JSON, vec![{}])\n  }}\n}}\n\nimpl MaterializeStruct for {name} {{\n  fn materialize_struct(__tb_value: &DecodedStruct, __tb_path: &ValidationPath) -> Result<Self, ValidationError> {{\n    if __tb_value.type_id_json() != Self::STRUCT_ID_JSON {{ return Err(ValidationError::new(__tb_path.path(), type_bridge::ErrorCode::WRONG_CONCRETE_STRUCT_TYPE)); }}\n    if __tb_value.members().len() != {expected_count} {{ return Err(ValidationError::new(__tb_path.path(), type_bridge::ErrorCode::WRONG_STRUCT_MEMBER_COUNT)); }}\n{decoded_members}    Ok(Self::try_new({}))\n  }}\n}}\n",
             encoded_members.join(", "),
             arguments.join(", ")
         );
@@ -2356,7 +2356,7 @@ fn create_role_player_union<'a>(
             "      {ref_t}::TYPE_ID_JSON => {ref_t}::materialize_reference(__tb_value, __tb_path).map(Self::{variant}),"
         );
     }
-    code.push_str("      _ => Err(ValidationError::new(__tb_path.path(), \"wrong_concrete_model_type\")),\n    }\n  }\n}\n\n");
+    code.push_str("      _ => Err(ValidationError::new(__tb_path.path(), type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE)),\n    }\n  }\n}\n\n");
     Ok((union_name, Some(code)))
 }
 fn scalar_literal_expr(

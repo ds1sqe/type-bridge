@@ -190,7 +190,10 @@ impl<S: Schema> Recording<S> {
     pub fn missing_required_member(&self, field: &'static str) {
         self.inner.borrow_mut().error.get_or_insert_with(|| {
             crate::entity_codec::map_validation_error(
-                crate::__codegen::ValidationError::new(field, "missing_required_member"),
+                crate::__codegen::ValidationError::new(
+                    field,
+                    crate::ErrorCode::MISSING_REQUIRED_MEMBER,
+                ),
                 ModelValidationPhase::Input,
             )
         });

@@ -95,7 +95,10 @@ impl sealed::Sealed for AssignmentCreate {}
 impl IntoEncodedCreate for AssignmentCreate {
     fn into_encoded_create(self) -> Result<EncodedCreate, ValidationError> {
         if self.position == "reject-input" {
-            return Err(ValidationError::new("position", "rejected_create"));
+            return Err(ValidationError::new(
+                "position",
+                crate::ErrorCode::REGEX_CONSTRAINT_VIOLATION,
+            ));
         }
         let reference = match self.worker {
             AssignmentWorker::Iid(worker_iid) => EncodedReference::try_new(
@@ -163,7 +166,12 @@ impl MaterializeModel for Person {
         )?;
         let name = match row.fields().first().and_then(|(_, values)| values.first()) {
             Some(EncodedScalar::String(value)) => value.clone(),
-            _ => return Err(ValidationError::new("name", "missing_name")),
+            _ => {
+                return Err(ValidationError::new(
+                    "name",
+                    crate::ErrorCode::MISSING_HYDRATED_CONCEPT,
+                ));
+            }
         };
         Ok(Self {
             origin: row.origin().clone(),
@@ -241,10 +249,18 @@ impl MaterializeModel for Assignment {
         )?;
         let position = match row.fields().first().and_then(|(_, values)| values.first()) {
             Some(EncodedScalar::String(value)) => value.clone(),
-            _ => return Err(ValidationError::new("position", "missing_position")),
+            _ => {
+                return Err(ValidationError::new(
+                    "position",
+                    crate::ErrorCode::MISSING_HYDRATED_CONCEPT,
+                ));
+            }
         };
         if position == "reject-materialize" {
-            return Err(ValidationError::new("position", "rejected_materialization"));
+            return Err(ValidationError::new(
+                "position",
+                crate::ErrorCode::WRONG_CONCRETE_TYPE,
+            ));
         }
         let players = row
             .roles()
@@ -253,13 +269,22 @@ impl MaterializeModel for Assignment {
             .map(|(_, players)| players.as_slice())
             .unwrap_or(&[]);
         let [worker] = players else {
-            return Err(ValidationError::new("worker", "missing_worker"));
+            return Err(ValidationError::new(
+                "worker",
+                crate::ErrorCode::MISSING_HYDRATED_CONCEPT,
+            ));
         };
         if worker.type_id_json() != PERSON_JSON {
-            return Err(ValidationError::new("worker", "wrong_worker_type"));
+            return Err(ValidationError::new(
+                "worker",
+                crate::ErrorCode::WRONG_CONCRETE_TYPE,
+            ));
         }
         let Some(worker_iid) = worker.iid() else {
-            return Err(ValidationError::new("worker", "missing_worker_iid"));
+            return Err(ValidationError::new(
+                "worker",
+                crate::ErrorCode::HYDRATED_IID_MISSING,
+            ));
         };
         let worker_name_key = worker.fields().map_or_else(
             || {
@@ -543,7 +568,7 @@ async fn public_relation_preflight_failures_are_zero_io() {
         .insert_many(vec![create("ok", "0x9"), create("reject-input", "0x9")])
         .await
         .unwrap_err();
-    assert_eq!(error.reported_code(), "rejected_create");
+    assert_eq!(error.reported_code(), "regex_constraint_violation");
     assert_eq!(error.flat_path(), ["rows", "[1]", "position"]);
     assert_model_error(
         db.relations::<Assignment>()
@@ -845,7 +870,7 @@ async fn public_relation_materializer_failure_rolls_back() {
     assert_model_error(
         error,
         crate::error::ModelValidationPhase::Hydration,
-        "rejected_materialization",
+        "wrong_concrete_type",
         &["position"],
     );
     let guard = state.lock().unwrap();
@@ -1105,7 +1130,10 @@ impl __codegen::SubtypeRootModel for Engagement {
                 row, cap,
             )?))
         } else {
-            Err(ValidationError::new("type_id", "wrong_concrete_model_type"))
+            Err(ValidationError::new(
+                "type_id",
+                crate::ErrorCode::WRONG_CONCRETE_MODEL_TYPE,
+            ))
         }
     }
 }

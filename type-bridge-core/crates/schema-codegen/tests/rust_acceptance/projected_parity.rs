@@ -1028,7 +1028,7 @@ fn rejected<T>(
         panic!("provider-free {family} projection probe unexpectedly succeeded")
     });
     assert!(
-        expected_codes.contains(&error.code()),
+        expected_codes.contains(&error.code().as_str()),
         "{family} returned unexpected code {} at {}",
         error.code(),
         error.field()

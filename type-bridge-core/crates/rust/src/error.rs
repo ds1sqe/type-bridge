@@ -251,34 +251,6 @@ impl Error {
         Self::coded(code, path, message, source)
     }
 
-    /// A refusal whose code another component reports as text.
-    pub(crate) fn named(
-        code: &str,
-        message: impl Into<String>,
-        source: Option<Box<dyn StdError + Send + Sync + 'static>>,
-    ) -> Self {
-        let mut details = BTreeMap::new();
-        let known = known_code(code, &mut details);
-        let mut error = Self::coded(known, Vec::new(), message, source);
-        error.0.details.extend(details);
-        error
-    }
-
-    /// A generated-model refusal whose code a validator reports as text.
-    pub(crate) fn model_validation_named(
-        phase: ModelValidationPhase,
-        code: &str,
-        path: Vec<String>,
-        message: impl Into<String>,
-        source: Option<Box<dyn StdError + Send + Sync + 'static>>,
-    ) -> Self {
-        let mut details = BTreeMap::new();
-        let known = known_code(code, &mut details);
-        let mut error = Self::model_validation(phase, known, path, message, source);
-        error.0.details.extend(details);
-        error
-    }
-
     /// The generated validators' dotted field path: a core diagnostic's
     /// path flattened as `type.tag[1]`, else this error's own names.
     pub(crate) fn generated_field_path(&self) -> String {
@@ -343,7 +315,7 @@ impl Error {
         diagnostic: type_bridge_contract::diagnostic::Diagnostic,
     ) -> Self {
         use type_bridge_contract::diagnostic::{DiagnosticDetailValue, DiagnosticPathSegment};
-        let mut details: BTreeMap<String, ErrorDetail> = diagnostic
+        let details: BTreeMap<String, ErrorDetail> = diagnostic
             .details()
             .iter()
             .map(|(name, value)| {
@@ -370,9 +342,8 @@ impl Error {
                 }
             })
             .collect();
-        let raw_code = diagnostic.code().as_str().to_owned();
         Self(Box::new(Inner {
-            code: known_code(&raw_code, &mut details),
+            code: diagnostic.code(),
             message: diagnostic.message().to_owned(),
             path,
             details,
@@ -500,23 +471,16 @@ impl Error {
     }
 }
 
+#[cfg(test)]
 impl Error {
     /// The code a validator or transport reported, in the table or not.
     pub(crate) fn reported_code(&self) -> &str {
-        match (
-            self.0.details.get("remote_code"),
-            self.0.details.get("code"),
-        ) {
-            (Some(ErrorDetail::QueryIdentity(code)), _) | (_, Some(ErrorDetail::Text(code))) => {
-                code
-            }
+        match self.0.details.get("remote_code") {
+            Some(ErrorDetail::QueryIdentity(code)) => code,
             _ => self.0.code.as_str(),
         }
     }
-}
 
-#[cfg(test)]
-impl Error {
     /// Whether this refuses `code` at `phase`: a stored value breaking an
     /// input rule is `stored_value_constraint_violation` naming the rule.
     pub(crate) fn is_model_refusal(&self, phase: ModelValidationPhase, code: &str) -> bool {
@@ -565,17 +529,6 @@ impl Error {
             _ => self.reported_code(),
         }
     }
-}
-
-/// The table code for a locally raised `code`. Every code TypeBridge
-/// raises is in the table (a source scan checks it); one that is not is a
-/// TypeBridge bug, reported as `internal_failure` with the code in detail
-/// `code`.
-fn known_code(code: &str, details: &mut BTreeMap<String, ErrorDetail>) -> ErrorCode {
-    ErrorCode::find(code).unwrap_or_else(|| {
-        details.insert("code".into(), ErrorDetail::Text(code.to_owned()));
-        ErrorCode::INTERNAL_FAILURE
-    })
 }
 
 /// The table code for a `code` a server or an application transport sent;
@@ -972,17 +925,6 @@ mod tests {
         assert_eq!(error.code(), ErrorCode::RAW_TRANSACTION_CLOSED);
         assert_eq!(error.commit_failure(), None);
         assert!(!error.retry_safe());
-    }
-
-    #[test]
-    fn a_local_code_outside_the_table_is_an_internal_failure() {
-        let error = Error::named("not_a_table_code", "bug", None);
-        assert_eq!(error.code(), ErrorCode::INTERNAL_FAILURE);
-        assert_eq!(
-            error.details().get("code"),
-            Some(&ErrorDetail::Text("not_a_table_code".into()))
-        );
-        assert!(!error.details().contains_key("remote_code"));
     }
 
     #[test]

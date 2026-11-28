@@ -641,9 +641,9 @@ fn plan_error(error: type_bridge_schema_migration::MigrationApplyPlanError) -> E
             Some(Box::new(error)),
         ),
         type_bridge_schema_migration::MigrationApplyPlanError::Lowering(diagnostic) => {
-            let code = diagnostic.code().to_string();
-            Error::named(
-                &code,
+            Error::coded(
+                diagnostic.code(),
+                Vec::new(),
                 "generated migration preview lowering was rejected",
                 Some(Box::new(error)),
             )

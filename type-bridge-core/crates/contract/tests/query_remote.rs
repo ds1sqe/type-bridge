@@ -1894,8 +1894,7 @@ fn missing_player_proof_cell_keeps_coordinates_in_signed_failure() {
     );
     assert!(!empty.details().contains_key("source_row"));
 
-    let mut diagnostic =
-        SdkExecutionDiagnostic::from_code(ErrorCode::find(failure.code().as_str()).unwrap());
+    let mut diagnostic = SdkExecutionDiagnostic::from_code(failure.code());
     for (name, value) in failure.details() {
         let DiagnosticDetailValue::Long(value) = value else {
             panic!("proof coordinates are integers")

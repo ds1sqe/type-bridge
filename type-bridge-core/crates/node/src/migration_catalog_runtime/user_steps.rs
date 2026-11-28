@@ -26,11 +26,7 @@ impl UserSteps {
         forward: Function<'_, NodeRustTransactionContext, Promise<()>>,
         reverse: Option<Function<'_, NodeRustTransactionContext, Promise<()>>>,
     ) -> napi::Result<()> {
-        let id = MigrationStepId::new(id).map_err(|error| {
-            super::catalog_error(
-                ErrorCode::find(error.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
-            )
-        })?;
+        let id = MigrationStepId::new(id).map_err(|error| super::catalog_error(error.code()))?;
         if self.0.contains_key(&id) {
             return Err(super::catalog_error(
                 ErrorCode::MIGRATION_USER_STEP_DUPLICATE,
@@ -80,11 +76,7 @@ impl UserSteps {
                 }
                 None => result.register(id.clone(), bind(forward)),
             }
-            .map_err(|error| {
-                super::catalog_error(
-                    ErrorCode::find(error.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
-                )
-            })?;
+            .map_err(|error| super::catalog_error(error.code()))?;
         }
         Ok(result)
     }

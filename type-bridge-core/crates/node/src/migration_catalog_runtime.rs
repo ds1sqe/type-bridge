@@ -257,11 +257,7 @@ impl NodeMigrationCatalog {
                 &self.inner,
             ))
             .map(verification_report)
-            .map_err(|error| {
-                catalog_error(
-                    ErrorCode::find(error.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
-                )
-            })
+            .map_err(|error| catalog_error(error.code()))
     }
 
     #[napi]
@@ -278,11 +274,7 @@ impl NodeMigrationCatalog {
                 ),
             )
             .map(|identities| identities.iter().map(migration_identity).collect())
-            .map_err(|error| {
-                catalog_error(
-                    ErrorCode::find(error.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
-                )
-            })
+            .map_err(|error| catalog_error(error.code()))
     }
 }
 
@@ -491,11 +483,8 @@ impl NodeMigrationPlan {
             deadline,
             resources.map(|value| value.inner).unwrap_or_default(),
         );
-        let holder = type_bridge_schema_migration::LeaseHolderId::new(holder).map_err(|error| {
-            catalog_error(
-                ErrorCode::find(error.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
-            )
-        })?;
+        let holder = type_bridge_schema_migration::LeaseHolderId::new(holder)
+            .map_err(|error| catalog_error(error.code()))?;
         let (database, runtime) = database.handles();
         let user_steps = self.user_steps.bind(&runtime)?;
         let catalog = Arc::clone(&self.catalog);
@@ -514,8 +503,8 @@ impl NodeMigrationPlan {
                 }
             }.map(node_execution_report).map_err(|error| {
                 if error.code().as_str() == "migration_user_step_failed" {
-                    catalog_error_with_message(ErrorCode::find(error.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE), format!("migration catalog rejected [{}]: {error}", error.code()))
-                } else { catalog_error(ErrorCode::find(error.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE)) }
+                    catalog_error_with_message(error.code(), format!("migration catalog rejected [{}]: {error}", error.code()))
+                } else { catalog_error(error.code()) }
             })
         }.instrument(entry.clone()))
     }
@@ -540,9 +529,8 @@ pub fn open_migration_catalog(
 ) -> Result<NodeMigrationCatalog> {
     let schema_authority = crate::plan_runtime::non_shared_buffer(&env, schema_authority)?;
     let history_bundle = crate::plan_runtime::non_shared_buffer(&env, history_bundle)?;
-    let capabilities = migration_runtime_capability_vocabulary().map_err(|error| {
-        catalog_error(ErrorCode::find(error.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE))
-    })?;
+    let capabilities =
+        migration_runtime_capability_vocabulary().map_err(|error| catalog_error(error.code()))?;
     let authority = decode_schema_authority(schema_authority.as_ref(), &capabilities)
         .map_err(|_| catalog_error(ErrorCode::GENERATED_SCHEMA_AUTHORITY_INVALID))?;
     let context = ManagedDeltaContext::new(
@@ -555,11 +543,7 @@ pub fn open_migration_catalog(
             inner,
             user_steps: Default::default(),
         })
-        .map_err(|error| {
-            catalog_error(
-                ErrorCode::find(error.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
-            )
-        })
+        .map_err(|error| catalog_error(error.code()))
 }
 
 fn migration_identity(id: &type_bridge_contract::migration::MigrationId) -> NodeMigrationIdentity {
@@ -575,23 +559,15 @@ fn migration_set(
     identities
         .into_iter()
         .map(|id| {
-            type_bridge_contract::migration::MigrationId::new(id.app_label, id.name).map_err(
-                |error| {
-                    catalog_error(
-                        ErrorCode::find(error.code().as_str())
-                            .unwrap_or(ErrorCode::INTERNAL_FAILURE),
-                    )
-                },
-            )
+            type_bridge_contract::migration::MigrationId::new(id.app_label, id.name)
+                .map_err(|error| catalog_error(error.code()))
         })
         .collect()
 }
 
 fn plan_error(error: MigrationApplyPlanError) -> Error {
     match error {
-        MigrationApplyPlanError::Contract(error) => catalog_error(
-            ErrorCode::find(error.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
-        ),
+        MigrationApplyPlanError::Contract(error) => catalog_error(error.code()),
         MigrationApplyPlanError::Schema(_) => {
             catalog_error(ErrorCode::MIGRATION_PREVIEW_SCHEMA_REPLAY_FAILED)
         }
@@ -628,11 +604,7 @@ fn exact_approvals(
             ),
         })
         .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(|error| {
-            catalog_error(
-                ErrorCode::find(error.code().as_str()).unwrap_or(ErrorCode::INTERNAL_FAILURE),
-            )
-        })
+        .map_err(|error| catalog_error(error.code()))
 }
 
 fn authorize_plan(

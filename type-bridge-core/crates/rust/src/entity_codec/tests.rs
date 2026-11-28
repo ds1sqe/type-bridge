@@ -488,7 +488,7 @@ fn ambiguity_guard_and_generated_validation_mapping_preserve_stable_evidence() {
         fn into_encoded_create(self) -> std::result::Result<EncodedCreate, ValidationError> {
             Err(ValidationError::new(
                 "outer.children[2].name",
-                "fixture_rejected",
+                crate::ErrorCode::REGEX_CONSTRAINT_VIOLATION,
             ))
         }
     }
@@ -502,7 +502,7 @@ fn ambiguity_guard_and_generated_validation_mapping_preserve_stable_evidence() {
         error_code(error),
         (
             ModelValidationPhase::Input,
-            "fixture_rejected".into(),
+            "regex_constraint_violation".into(),
             vec!["outer".into(), "children[2]".into(), "name".into()]
         )
     );

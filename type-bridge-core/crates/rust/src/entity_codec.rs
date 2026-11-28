@@ -109,10 +109,10 @@ pub(crate) fn resolve_discovered_entity(
 }
 
 pub(crate) fn map_validation_error(error: ValidationError, phase: ModelValidationPhase) -> Error {
-    let code = error.code().to_owned();
+    let code = error.code();
     let path = split_path(error.field());
     let message = error.to_string();
-    Error::model_validation_named(phase, &code, path, message, Some(Box::new(error)))
+    Error::model_validation(phase, code, path, message, Some(Box::new(error)))
 }
 
 pub(crate) fn hydrate_entity(
@@ -474,11 +474,11 @@ pub(crate) fn hydrate_scalar(
 }
 
 fn map_scalar_validation(source: ValidationError, path: Vec<String>) -> Error {
-    let code = source.code().to_owned();
+    let code = source.code();
     let message = source.to_string();
-    Error::model_validation_named(
+    Error::model_validation(
         ModelValidationPhase::Hydration,
-        &code,
+        code,
         path,
         message,
         Some(Box::new(source)),

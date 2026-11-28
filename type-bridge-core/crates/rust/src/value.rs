@@ -14,7 +14,7 @@ use crate::__codegen::{
 };
 use type_bridge_contract::value::CanonicalString;
 
-fn literal_error(field: &'static str, code: &'static str) -> ValidationError {
+fn literal_error(field: &'static str, code: crate::ErrorCode) -> ValidationError {
     ValidationError::new(field, code)
 }
 
@@ -26,7 +26,8 @@ impl Text {
     /// Validate one bounded canonical text literal.
     pub fn new(value: impl Into<String>) -> Result<Self, ValidationError> {
         let value = value.into();
-        CanonicalString::new(&value).map_err(|_| literal_error("text", "string_limit_exceeded"))?;
+        CanonicalString::new(&value)
+            .map_err(|_| literal_error("text", crate::ErrorCode::STRING_LIMIT_EXCEEDED))?;
         Ok(Self(value))
     }
     /// Return the validated text.
@@ -48,8 +49,9 @@ impl Regex {
     pub fn new(pattern: impl Into<String>) -> Result<Self, ValidationError> {
         let pattern = pattern.into();
         CanonicalString::new(&pattern)
-            .map_err(|_| literal_error("regex", "string_limit_exceeded"))?;
-        regex::Regex::new(&pattern).map_err(|_| literal_error("regex", "invalid_regex_pattern"))?;
+            .map_err(|_| literal_error("regex", crate::ErrorCode::STRING_LIMIT_EXCEEDED))?;
+        regex::Regex::new(&pattern)
+            .map_err(|_| literal_error("regex", crate::ErrorCode::INVALID_REGEX_PATTERN))?;
         Ok(Self(pattern))
     }
     /// Return the validated pattern text.

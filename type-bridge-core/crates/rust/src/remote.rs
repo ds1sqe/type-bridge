@@ -2136,7 +2136,10 @@ mod tests {
             _: &HydrationCapability,
         ) -> std::result::Result<Self, ValidationError> {
             assert!(row.origin().projected().is_some());
-            Err(ValidationError::new("name", "rejected_materialization"))
+            Err(ValidationError::new(
+                "name",
+                crate::ErrorCode::WRONG_CONCRETE_TYPE,
+            ))
         }
     }
 
@@ -2174,7 +2177,7 @@ mod tests {
             .unwrap()
             .downcast_ref::<Error>()
             .unwrap();
-        assert_eq!(original.reported_code(), "rejected_materialization");
+        assert_eq!(original.reported_code(), "wrong_concrete_type");
         assert_eq!(original.flat_path(), ["name"]);
         assert!(
             std::error::Error::source(original)

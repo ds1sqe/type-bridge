@@ -390,7 +390,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let incomplete = Robot::new().robot_id(7);
     let error = incomplete.build().unwrap_err();
     assert_eq!(
-        (error.code(), error.field()),
+        (error.code().as_str(), error.field()),
         ("missing_required_member", "val_constrained")
     );
     let error = Plan::build(|p| Robot::insert(p, Robot::new().robot_id(7)))
@@ -553,7 +553,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![(Counter::COUNTER_VALUE.owns_id_json(), vec![1i64.into_encoded_scalar()])], vec![],
     );
     let invalid_iid = materialize_model_for_test::<Counter>(&invalid_iid_row).unwrap_err();
-    assert_eq!((invalid_iid.code(), invalid_iid.field()), ("invalid_iid", "iid"));
+    assert_eq!((invalid_iid.code().as_str(), invalid_iid.field()), ("invalid_iid", "iid"));
     let person: Person = materialize_model_for_test(&person_row)?;
     let _: &type_bridge::Iid = person.iid();
     assert!(std::ptr::eq(person.iid(), person.iid()));

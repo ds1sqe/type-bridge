@@ -215,7 +215,7 @@ pub(super) fn render(
         let mut val = format!("self.{field}");
         if s.member.required {
             val.push_str(&format!(
-                ".ok_or_else(|| ValidationError::new({field:?}, \"missing_required_member\"))?"
+                ".ok_or_else(|| ValidationError::new({field:?}, type_bridge::ErrorCode::MISSING_REQUIRED_MEMBER))?"
             ));
         }
         if !s.member.required && s.member.container == ProjectedContainer::Sequence {

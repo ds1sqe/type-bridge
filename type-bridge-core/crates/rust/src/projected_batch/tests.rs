@@ -142,12 +142,15 @@ impl sealed::Sealed for PersonCreate {}
 impl IntoEncodedCreate for PersonCreate {
     fn into_encoded_create(self) -> Result<EncodedCreate, ValidationError> {
         if self.name == "reject-input" {
-            return Err(ValidationError::new("name", "rejected_create"));
+            return Err(ValidationError::new(
+                "name",
+                crate::ErrorCode::REGEX_CONSTRAINT_VIOLATION,
+            ));
         }
         if self.name == "reject-nested" {
             return Err(ValidationError::new(
                 "children[2].name",
-                "rejected_nested_create",
+                crate::ErrorCode::RANGE_CONSTRAINT_VIOLATION,
             ));
         }
         if self.name == "foreign-field" {
@@ -220,12 +223,14 @@ impl MaterializeModel for Person {
                 })
                 .unwrap_or_default()
         };
-        let name = strings(NAME_OWNS)
-            .into_iter()
-            .next()
-            .ok_or_else(|| ValidationError::new("name", "missing_name"))?;
+        let name = strings(NAME_OWNS).into_iter().next().ok_or_else(|| {
+            ValidationError::new("name", crate::ErrorCode::MISSING_HYDRATED_CONCEPT)
+        })?;
         if name == "reject-materialize" {
-            return Err(ValidationError::new("name", "rejected_materialization"));
+            return Err(ValidationError::new(
+                "name",
+                crate::ErrorCode::WRONG_CONCRETE_TYPE,
+            ));
         }
         Ok(Self {
             iid: row.iid().to_owned(),
@@ -312,7 +317,9 @@ impl MaterializeModel for Assignment {
                 EncodedScalar::String(value) => Some(value.clone()),
                 _ => None,
             })
-            .ok_or_else(|| ValidationError::new("position", "missing_position"))?;
+            .ok_or_else(|| {
+                ValidationError::new("position", crate::ErrorCode::MISSING_HYDRATED_CONCEPT)
+            })?;
         Ok(Self {
             iid: row.iid().to_owned(),
             position,
@@ -1333,7 +1340,7 @@ async fn generated_input_failures_keep_rows_index_and_field_suffix() {
         ])
         .await
         .unwrap_err();
-    assert_eq!(error.reported_code(), "rejected_create");
+    assert_eq!(error.reported_code(), "regex_constraint_violation");
     assert_eq!(
         error.path(),
         &[
@@ -1348,7 +1355,7 @@ async fn generated_input_failures_keep_rows_index_and_field_suffix() {
         .insert_many(vec![PersonCreate::named("reject-nested")])
         .await
         .unwrap_err();
-    assert_eq!(nested.reported_code(), "rejected_nested_create");
+    assert_eq!(nested.reported_code(), "range_constraint_violation");
     assert_eq!(
         nested.path(),
         &[
@@ -2528,7 +2535,7 @@ async fn filter_materialization_failure_prevents_owned_and_borrowed_commit() {
         .update(PersonCreate::named("reject-materialize"))
         .await
         .unwrap_err();
-    assert_eq!(error.reported_code(), "rejected_materialization");
+    assert_eq!(error.reported_code(), "wrong_concrete_type");
     assert_eq!(state.lock().unwrap().commits, 0);
     assert_eq!(state.lock().unwrap().rollbacks, 1);
 
@@ -2543,7 +2550,7 @@ async fn filter_materialization_failure_prevents_owned_and_borrowed_commit() {
         .update(PersonCreate::named("reject-materialize"))
         .await
         .unwrap_err();
-    assert_eq!(error.reported_code(), "rejected_materialization");
+    assert_eq!(error.reported_code(), "wrong_concrete_type");
     assert_eq!(
         transaction.commit().await.unwrap_err().code(),
         "transaction_rollback_only"

@@ -54,16 +54,16 @@ impl ValidationPath {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ValidationError {
     path: String,
-    code: String,
+    code: crate::ErrorCode,
 }
 
 impl ValidationError {
-    /// Construct a failure for a canonical validation path and stable code.
+    /// Construct a failure for a canonical validation path and table code.
     #[must_use]
-    pub fn new(path: impl Into<String>, code: impl Into<String>) -> Self {
+    pub fn new(path: impl Into<String>, code: crate::ErrorCode) -> Self {
         Self {
             path: path.into(),
-            code: code.into(),
+            code,
         }
     }
 
@@ -73,10 +73,10 @@ impl ValidationError {
         &self.path
     }
 
-    /// Return the stable language-neutral validation code.
+    /// Return the table code of the refused rule.
     #[must_use]
-    pub fn code(&self) -> &str {
-        &self.code
+    pub const fn code(&self) -> crate::ErrorCode {
+        self.code
     }
 }
 
@@ -187,10 +187,14 @@ impl<T> Sequence<T> {
         cardinality: Cardinality,
         path: &ValidationPath,
     ) -> Result<Self, ValidationError> {
-        let length = u64::try_from(values.len())
-            .map_err(|_| ValidationError::new(path.path(), "cardinality_overflow"))?;
+        let length = u64::try_from(values.len()).map_err(|_| {
+            ValidationError::new(path.path(), crate::ErrorCode::CARDINALITY_OVERFLOW)
+        })?;
         if length < cardinality.min() || cardinality.max().is_some_and(|maximum| length > maximum) {
-            return Err(ValidationError::new(path.path(), "cardinality_violation"));
+            return Err(ValidationError::new(
+                path.path(),
+                crate::ErrorCode::CARDINALITY_VIOLATION,
+            ));
         }
         Ok(Self {
             values,
@@ -243,7 +247,10 @@ impl CanonicalDouble {
     /// Returns `noncanonical_double` for NaN or either infinity.
     pub fn try_new(value: f64) -> Result<Self, ValidationError> {
         if value.is_nan() || value.is_infinite() {
-            return Err(ValidationError::new("", "noncanonical_double"));
+            return Err(ValidationError::new(
+                "",
+                crate::ErrorCode::NONCANONICAL_DOUBLE,
+            ));
         }
         Ok(Self(value.to_bits()))
     }
@@ -256,7 +263,10 @@ impl CanonicalDouble {
     pub fn try_from_bits(bits: u64) -> Result<Self, ValidationError> {
         let val = f64::from_bits(bits);
         if val.is_nan() || val.is_infinite() {
-            return Err(ValidationError::new("", "noncanonical_double"));
+            return Err(ValidationError::new(
+                "",
+                crate::ErrorCode::NONCANONICAL_DOUBLE,
+            ));
         }
         Ok(Self(bits))
     }
@@ -290,7 +300,10 @@ macro_rules! canonical_scalar {
             pub fn try_new(value: impl Into<String>) -> Result<Self, ValidationError> {
                 let s = value.into();
                 if type_bridge_contract::value::CanonicalString::new(&s).is_err() {
-                    return Err(ValidationError::new("", "string_limit_exceeded"));
+                    return Err(ValidationError::new(
+                        "",
+                        crate::ErrorCode::STRING_LIMIT_EXCEEDED,
+                    ));
                 }
                 let check_fn: fn(&str) -> bool = $parse_expr;
                 if !check_fn(&s) {
@@ -315,7 +328,7 @@ macro_rules! canonical_scalar {
 canonical_scalar!(
     Decimal,
     "A decimal value in the shared canonical lexical form.",
-    "noncanonical_decimal",
+    crate::ErrorCode::NONCANONICAL_DECIMAL,
     |s| {
         if let Some(dec) = type_bridge_contract::decimal::parse_decimal(s) {
             dec.canonical_string() == s
@@ -328,7 +341,7 @@ canonical_scalar!(
 canonical_scalar!(
     Date,
     "A calendar date in the shared canonical lexical form.",
-    "noncanonical_date",
+    crate::ErrorCode::NONCANONICAL_DATE,
     |s| {
         if let Ok(d) = s.parse::<type_bridge_contract::temporal::CanonicalDate>() {
             d.to_string() == s
@@ -341,7 +354,7 @@ canonical_scalar!(
 canonical_scalar!(
     DateTime,
     "A timezone-free date-time in the shared canonical lexical form.",
-    "noncanonical_datetime",
+    crate::ErrorCode::NONCANONICAL_DATETIME,
     |s| {
         if let Ok(dt) = s.parse::<type_bridge_contract::temporal::CanonicalDateTime>() {
             dt.to_string() == s
@@ -386,12 +399,18 @@ impl DateTimeTz {
     pub fn try_new(value: impl Into<String>) -> Result<Self, ValidationError> {
         let spelling = value.into();
         if type_bridge_contract::value::CanonicalString::new(&spelling).is_err() {
-            return Err(ValidationError::new("", "string_limit_exceeded"));
+            return Err(ValidationError::new(
+                "",
+                crate::ErrorCode::STRING_LIMIT_EXCEEDED,
+            ));
         }
         let canonical = type_bridge_schema::parse_provider_datetime_tz(&spelling)
-            .map_err(|_| ValidationError::new("", "noncanonical_datetime_tz"))?;
+            .map_err(|_| ValidationError::new("", crate::ErrorCode::NONCANONICAL_DATETIME_TZ))?;
         if canonical.to_string() != spelling {
-            return Err(ValidationError::new("", "noncanonical_datetime_tz"));
+            return Err(ValidationError::new(
+                "",
+                crate::ErrorCode::NONCANONICAL_DATETIME_TZ,
+            ));
         }
         Ok(Self {
             spelling,
@@ -424,7 +443,7 @@ impl DateTimeTz {
 canonical_scalar!(
     Duration,
     "A duration in the shared canonical lexical form.",
-    "noncanonical_duration",
+    crate::ErrorCode::NONCANONICAL_DURATION,
     |s| {
         if let Ok(dur) = s.parse::<type_bridge_contract::temporal::CanonicalDuration>() {
             dur.to_string() == s
@@ -761,37 +780,55 @@ impl EncodedScalar {
         match self {
             Self::String(s) => CanonicalString::new(s)
                 .map(CanonicalValue::String)
-                .map_err(|_| ValidationError::new(path.path(), "string_limit_exceeded")),
+                .map_err(|_| {
+                    ValidationError::new(path.path(), crate::ErrorCode::STRING_LIMIT_EXCEEDED)
+                }),
             Self::Long(n) => Ok(CanonicalValue::Long(*n)),
             Self::Double(d) => CanonicalDouble::new(d.get())
                 .map(CanonicalValue::Double)
-                .map_err(|_| ValidationError::new(path.path(), "noncanonical_double")),
+                .map_err(|_| {
+                    ValidationError::new(path.path(), crate::ErrorCode::NONCANONICAL_DOUBLE)
+                }),
             Self::Boolean(b) => Ok(CanonicalValue::Boolean(*b)),
             Self::Decimal(d) => {
                 if type_bridge_contract::decimal::parse_decimal(d.as_str()).is_some() {
                     type_bridge_contract::value::DecimalValue::new(d.as_str())
                         .map(CanonicalValue::Decimal)
-                        .map_err(|_| ValidationError::new(path.path(), "noncanonical_decimal"))
+                        .map_err(|_| {
+                            ValidationError::new(
+                                path.path(),
+                                crate::ErrorCode::NONCANONICAL_DECIMAL,
+                            )
+                        })
                 } else {
-                    Err(ValidationError::new(path.path(), "noncanonical_decimal"))
+                    Err(ValidationError::new(
+                        path.path(),
+                        crate::ErrorCode::NONCANONICAL_DECIMAL,
+                    ))
                 }
             }
             Self::Date(d) => d
                 .as_str()
                 .parse::<CanonicalDate>()
                 .map(CanonicalValue::Date)
-                .map_err(|_| ValidationError::new(path.path(), "noncanonical_date")),
+                .map_err(|_| {
+                    ValidationError::new(path.path(), crate::ErrorCode::NONCANONICAL_DATE)
+                }),
             Self::DateTime(dt) => dt
                 .as_str()
                 .parse::<CanonicalDateTime>()
                 .map(CanonicalValue::DateTime)
-                .map_err(|_| ValidationError::new(path.path(), "noncanonical_datetime")),
+                .map_err(|_| {
+                    ValidationError::new(path.path(), crate::ErrorCode::NONCANONICAL_DATETIME)
+                }),
             Self::DateTimeTz(dtz) => Ok(CanonicalValue::DateTimeTz(dtz.canonical().clone())),
             Self::Duration(dur) => dur
                 .as_str()
                 .parse::<CanonicalDuration>()
                 .map(CanonicalValue::Duration)
-                .map_err(|_| ValidationError::new(path.path(), "noncanonical_duration")),
+                .map_err(|_| {
+                    ValidationError::new(path.path(), crate::ErrorCode::NONCANONICAL_DURATION)
+                }),
         }
     }
 }
@@ -806,7 +843,10 @@ pub fn validate_canonical_string(
     path: &ValidationPath,
 ) -> Result<(), ValidationError> {
     if type_bridge_contract::value::CanonicalString::new(value).is_err() {
-        return Err(ValidationError::new(path.path(), "string_limit_exceeded"));
+        return Err(ValidationError::new(
+            path.path(),
+            crate::ErrorCode::STRING_LIMIT_EXCEEDED,
+        ));
     }
     Ok(())
 }
@@ -858,12 +898,19 @@ impl ConstraintDescriptor {
     ) -> Result<(), ValidationError> {
         if let Some(pattern) = self.regex {
             let Some(s) = value.as_string() else {
-                return Err(ValidationError::new(path.path(), "wrong_scalar_domain"));
+                return Err(ValidationError::new(
+                    path.path(),
+                    crate::ErrorCode::WRONG_SCALAR_DOMAIN,
+                ));
             };
-            let re = regex::Regex::new(pattern)
-                .map_err(|_| ValidationError::new(path.path(), "invalid_regex_pattern"))?;
+            let re = regex::Regex::new(pattern).map_err(|_| {
+                ValidationError::new(path.path(), crate::ErrorCode::INVALID_REGEX_PATTERN)
+            })?;
             if !re.is_match(s) {
-                return Err(ValidationError::new(path.path(), "regex_violation"));
+                return Err(ValidationError::new(
+                    path.path(),
+                    crate::ErrorCode::REGEX_VIOLATION,
+                ));
             }
         }
 
@@ -874,7 +921,10 @@ impl ConstraintDescriptor {
             for item in allowed {
                 let allowed_canon = item.to_canonical_value(path)?;
                 if canonical_val.value_type() != allowed_canon.value_type() {
-                    return Err(ValidationError::new(path.path(), "wrong_scalar_domain"));
+                    return Err(ValidationError::new(
+                        path.path(),
+                        crate::ErrorCode::WRONG_SCALAR_DOMAIN,
+                    ));
                 }
                 let equal = match canonical_val.semantic_cmp_same_domain(&allowed_canon) {
                     Some(std::cmp::Ordering::Equal) => true,
@@ -887,25 +937,38 @@ impl ConstraintDescriptor {
                 }
             }
             if !found {
-                return Err(ValidationError::new(path.path(), "values_violation"));
+                return Err(ValidationError::new(
+                    path.path(),
+                    crate::ErrorCode::VALUES_VIOLATION,
+                ));
             }
         }
         if let Some(min) = &self.range_min {
             let min_canon = min.to_canonical_value(path)?;
             let cmp = canonical_val
                 .semantic_cmp_same_domain(&min_canon)
-                .ok_or_else(|| ValidationError::new(path.path(), "wrong_scalar_domain"))?;
+                .ok_or_else(|| {
+                    ValidationError::new(path.path(), crate::ErrorCode::WRONG_SCALAR_DOMAIN)
+                })?;
             if cmp == std::cmp::Ordering::Less {
-                return Err(ValidationError::new(path.path(), "range_violation"));
+                return Err(ValidationError::new(
+                    path.path(),
+                    crate::ErrorCode::RANGE_VIOLATION,
+                ));
             }
         }
         if let Some(max) = &self.range_max {
             let max_canon = max.to_canonical_value(path)?;
             let cmp = canonical_val
                 .semantic_cmp_same_domain(&max_canon)
-                .ok_or_else(|| ValidationError::new(path.path(), "wrong_scalar_domain"))?;
+                .ok_or_else(|| {
+                    ValidationError::new(path.path(), crate::ErrorCode::WRONG_SCALAR_DOMAIN)
+                })?;
             if cmp == std::cmp::Ordering::Greater {
-                return Err(ValidationError::new(path.path(), "range_violation"));
+                return Err(ValidationError::new(
+                    path.path(),
+                    crate::ErrorCode::RANGE_VIOLATION,
+                ));
             }
         }
         Ok(())
@@ -1005,27 +1068,30 @@ impl EncodedReference {
         path: &ValidationPath,
     ) -> Result<Self, ValidationError> {
         if iid.as_deref().is_some_and(|value| value.trim().is_empty()) {
-            return Err(ValidationError::new(path.join("iid").path(), "empty_iid"));
+            return Err(ValidationError::new(
+                path.join("iid").path(),
+                crate::ErrorCode::EMPTY_IID,
+            ));
         }
         let mut seen = std::collections::BTreeSet::new();
         for (index, (token, _)) in keys.iter().enumerate() {
             if !seen.insert(*token) {
                 return Err(ValidationError::new(
                     path.join("keys").join_index(index).path(),
-                    "duplicate_reference_key",
+                    crate::ErrorCode::DUPLICATE_REFERENCE_KEY,
                 ));
             }
         }
         if iid.is_none() && keys.is_empty() {
             return Err(ValidationError::new(
                 path.path(),
-                "missing_reference_identity",
+                crate::ErrorCode::MISSING_REFERENCE_IDENTITY,
             ));
         }
         if iid.is_none() && keys.len() > 1 {
             return Err(ValidationError::new(
                 path.path(),
-                "multiple_reference_keys_without_iid",
+                crate::ErrorCode::MULTIPLE_REFERENCE_KEYS_WITHOUT_IID,
             ));
         }
         Ok(Self {
@@ -1354,7 +1420,7 @@ impl HydratedRow {
         if self.type_id_json != expected_type_id {
             return Err(ValidationError::new(
                 path.path(),
-                "wrong_concrete_model_type",
+                crate::ErrorCode::WRONG_CONCRETE_MODEL_TYPE,
             ));
         }
         let mut seen_fields = std::collections::BTreeSet::new();
@@ -1362,25 +1428,28 @@ impl HydratedRow {
             if !seen_fields.insert(k.as_str()) {
                 return Err(ValidationError::new(
                     path.path(),
-                    "duplicate_scalar_evidence",
+                    crate::ErrorCode::DUPLICATE_SCALAR_EVIDENCE,
                 ));
             }
             if !expected_fields.contains(&k.as_str()) {
                 return Err(ValidationError::new(
                     path.path(),
-                    "unexpected_field_evidence",
+                    crate::ErrorCode::UNEXPECTED_FIELD_EVIDENCE,
                 ));
             }
         }
         let mut seen_roles = std::collections::BTreeSet::new();
         for (r, _) in &self.roles {
             if !seen_roles.insert(r.as_str()) {
-                return Err(ValidationError::new(path.path(), "duplicate_role_evidence"));
+                return Err(ValidationError::new(
+                    path.path(),
+                    crate::ErrorCode::DUPLICATE_ROLE_EVIDENCE,
+                ));
             }
             if !expected_roles.contains(&r.as_str()) {
                 return Err(ValidationError::new(
                     path.path(),
-                    "unexpected_role_evidence",
+                    crate::ErrorCode::UNEXPECTED_ROLE_EVIDENCE,
                 ));
             }
         }

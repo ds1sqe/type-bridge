@@ -1870,7 +1870,7 @@ fn generated_declaration_boundary_matrix_is_scoped() {
     }
     let leaf_expected = |name: &str| {
         format!(
-            "impl SubtypeRootModel for {name} {{ type Subtypes = {name}; fn __tb_dispatch_subtype(__tb_row: &HydratedRow, __tb_cap: &HydrationCapability) -> Result<Self::Subtypes, ValidationError> {{\nif __tb_row.type_id_json() == {name}::TYPE_ID_JSON {{ {name}::materialize(__tb_row, __tb_cap) }} else {{ Err(ValidationError::new(\"type_id\", \"wrong_concrete_model_type\")) }} }} }}"
+            "impl SubtypeRootModel for {name} {{ type Subtypes = {name}; fn __tb_dispatch_subtype(__tb_row: &HydratedRow, __tb_cap: &HydrationCapability) -> Result<Self::Subtypes, ValidationError> {{\nif __tb_row.type_id_json() == {name}::TYPE_ID_JSON {{ {name}::materialize(__tb_row, __tb_cap) }} else {{ Err(ValidationError::new(\"type_id\", type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE)) }} }} }}"
         )
     };
     let family_expected = |root: &str, family: &str, arms: &[&str]| {
@@ -1881,13 +1881,13 @@ fn generated_declaration_boundary_matrix_is_scoped() {
             value.push_str(&format!("{arm}::TYPE_ID_JSON => {arm}::materialize(__tb_row, __tb_cap).map({family}::{arm}),\n"));
         }
         value.push_str(
-            "_ => Err(ValidationError::new(\"type_id\", \"wrong_concrete_model_type\")),\n} } }",
+            "_ => Err(ValidationError::new(\"type_id\", type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE)),\n} } }",
         );
         value
     };
     let never_expected = |name: &str| {
         format!(
-            "impl SubtypeRootModel for {name} {{ type Subtypes = runtime::Never; fn __tb_dispatch_subtype(__tb_row: &HydratedRow, __tb_cap: &HydrationCapability) -> Result<Self::Subtypes, ValidationError> {{\nErr(ValidationError::new(\"type_id\", \"wrong_concrete_model_type\")) }} }}"
+            "impl SubtypeRootModel for {name} {{ type Subtypes = runtime::Never; fn __tb_dispatch_subtype(__tb_row: &HydratedRow, __tb_cap: &HydrationCapability) -> Result<Self::Subtypes, ValidationError> {{\nErr(ValidationError::new(\"type_id\", type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE)) }} }}"
         )
     };
     assert_eq!(
@@ -2194,20 +2194,18 @@ plays:
         .unwrap();
     let empty_impl =
         &declarations[empty..empty + declarations[empty..].find(" } }\n").unwrap() + 4];
-    assert!(
-        empty_impl
-            .contains("Err(ValidationError::new(\"type_id\", \"wrong_concrete_model_type\"))")
-    );
+    assert!(empty_impl.contains(
+        "Err(ValidationError::new(\"type_id\", type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE))"
+    ));
     let empty_relation = declarations
         .find("impl SubtypeRootModel for EmptyAbstractRelation")
         .unwrap();
     let empty_relation_impl = &declarations[empty_relation
         ..empty_relation + declarations[empty_relation..].find(" } }\n").unwrap() + 4];
     assert!(empty_relation_impl.contains("type Subtypes = runtime::Never"));
-    assert!(
-        empty_relation_impl
-            .contains("Err(ValidationError::new(\"type_id\", \"wrong_concrete_model_type\"))")
-    );
+    assert!(empty_relation_impl.contains(
+        "Err(ValidationError::new(\"type_id\", type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE))"
+    ));
     let client_src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -3084,15 +3082,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Attribute-value @regex, @range, and @values.
     assert_eq!(AttributePattern::new("attr-good")?.value(), "attr-good");
     let err = AttributePattern::new("wrong").unwrap_err();
-    assert_eq!((err.code(), err.field()), ("regex_violation", "value"));
+    assert_eq!((err.code().as_str(), err.field()), ("regex_violation", "value"));
 
     assert_eq!(DecimalWindow::new(Decimal::try_new("3")?)?.value().as_str(), "3");
     let err = DecimalWindow::new(Decimal::try_new("11")?).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("range_violation", "value"));
+    assert_eq!((err.code().as_str(), err.field()), ("range_violation", "value"));
 
     assert_eq!(*AttributeChoice::new(4i64)?.value(), 4);
     let err = AttributeChoice::new(3i64).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("values_violation", "value"));
+    assert_eq!((err.code().as_str(), err.field()), ("values_violation", "value"));
 
     // Exact-bit signed zero identity is distinct, while generated @values uses semantic equality.
     let negative_zero = CanonicalDouble::try_new(-0.0)?;
@@ -3106,13 +3104,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "P1D"
     );
     let err = DurationChoice::new(Duration::try_new("P3D")?).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("values_violation", "value"));
+    assert_eq!((err.code().as_str(), err.field()), ("values_violation", "value"));
 
     // Owns-edge @range differs for the same attribute under two owners.
     let score_30 = SharedScore::new(30i64)?;
     assert!(AlphaOwner::new(score_30.clone()).build().is_ok());
     let err = BetaOwner::new(score_30.clone()).build().unwrap_err();
-    assert_eq!((err.code(), err.field()), ("range_violation", "shared_score"));
+    assert_eq!((err.code().as_str(), err.field()), ("range_violation", "shared_score"));
     assert!(BetaOwner::new(SharedScore::new(75i64)?).build().is_ok());
     assert!(AlphaOwner::new(SharedScore::new(75i64)?).build().is_err());
 
@@ -3123,19 +3121,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let encoded = ChildOwner::new(inherited.clone()).into_encoded_create()?;
     assert!(encoded.fields()[0].0.contains("base_owner"));
     let err = ChildOwner::new(InheritedScore::new(7i64)?).build().unwrap_err();
-    assert_eq!((err.code(), err.field()), ("range_violation", "inherited_score"));
+    assert_eq!((err.code().as_str(), err.field()), ("range_violation", "inherited_score"));
 
     // Owns-edge @regex preserves a dynamic sequence index.
     let edge_ok = EdgeText::new("edge-good")?;
     let edge_bad = EdgeText::new("bad")?;
     assert!(EdgeRegexOwner::new(vec![edge_ok.clone()]).build().is_ok());
     let err = EdgeRegexOwner::new(vec![edge_ok.clone(), edge_bad.clone()]).build().unwrap_err();
-    assert_eq!((err.code(), err.field()), ("regex_violation", "edge_text[1]"));
+    assert_eq!((err.code().as_str(), err.field()), ("regex_violation", "edge_text[1]"));
 
     // Owns-edge @values.
     assert!(EdgeValuesOwner::new(EdgeChoice::new(7i64)?).build().is_ok());
     let err = EdgeValuesOwner::new(EdgeChoice::new(8i64)?).build().unwrap_err();
-    assert_eq!((err.code(), err.field()), ("values_violation", "edge_choice"));
+    assert_eq!((err.code().as_str(), err.field()), ("values_violation", "edge_choice"));
 
     // UTC semantic ordering: spelling sorts below 04:00Z, instant is 05:30Z and in range.
     let timezone = TimezoneValue::new(DateTimeTz::try_new(
@@ -3171,7 +3169,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
     );
     let err = materialize_model_for_test::<AttributeRegexOwner>(&attribute_regex_row).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("regex_violation", "attribute_pattern"));
+    assert_eq!((err.code().as_str(), err.field()), ("regex_violation", "attribute_pattern"));
 
     let attribute_range_row = HydratedRow::new(
         AttributeRangeOwner::TYPE_ID_JSON,
@@ -3183,7 +3181,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
     );
     let err = materialize_model_for_test::<AttributeRangeOwner>(&attribute_range_row).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("range_violation", "decimal_window"));
+    assert_eq!((err.code().as_str(), err.field()), ("range_violation", "decimal_window"));
 
     let attribute_values_row = HydratedRow::new(
         AttributeValuesOwner::TYPE_ID_JSON,
@@ -3195,7 +3193,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
     );
     let err = materialize_model_for_test::<AttributeValuesOwner>(&attribute_values_row).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("values_violation", "attribute_choice"));
+    assert_eq!((err.code().as_str(), err.field()), ("values_violation", "attribute_choice"));
 
     // Owns-edge materialization checks use the same descriptors and current field/index paths.
     let edge_regex_row = HydratedRow::new(
@@ -3211,7 +3209,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
     );
     let err = materialize_model_for_test::<EdgeRegexOwner>(&edge_regex_row).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("regex_violation", "edge_text[1]"));
+    assert_eq!((err.code().as_str(), err.field()), ("regex_violation", "edge_text[1]"));
     let edge_regex_domain_row = HydratedRow::new(
         EdgeRegexOwner::TYPE_ID_JSON,
         "0xa104".to_owned(),
@@ -3223,7 +3221,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let err = materialize_model_for_test::<EdgeRegexOwner>(&edge_regex_domain_row).unwrap_err();
     assert_eq!(
-        (err.code(), err.field()),
+        (err.code().as_str(), err.field()),
         ("wrong_scalar_domain", "edge_text[0]")
     );
 
@@ -3237,7 +3235,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
     );
     let err = materialize_model_for_test::<AlphaOwner>(&alpha_row).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("range_violation", "shared_score"));
+    assert_eq!((err.code().as_str(), err.field()), ("range_violation", "shared_score"));
 
     let edge_values_row = HydratedRow::new(
         EdgeValuesOwner::TYPE_ID_JSON,
@@ -3249,7 +3247,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
     );
     let err = materialize_model_for_test::<EdgeValuesOwner>(&edge_values_row).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("values_violation", "edge_choice"));
+    assert_eq!((err.code().as_str(), err.field()), ("values_violation", "edge_choice"));
 
     let child_row = HydratedRow::new(
         ChildOwner::TYPE_ID_JSON,
@@ -3273,7 +3271,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let err = materialize_model_for_test::<ChildOwner>(&inherited_failure_row).unwrap_err();
     assert_eq!(
-        (err.code(), err.field()),
+        (err.code().as_str(), err.field()),
         ("range_violation", "inherited_score")
     );
 
@@ -3295,7 +3293,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // An unannotated generated string attribute still enforces canonical byte size.
     let oversized = "x".repeat(1024 * 1024 + 1);
     let err = PlainText::new(oversized.clone()).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("string_limit_exceeded", "value"));
+    assert_eq!((err.code().as_str(), err.field()), ("string_limit_exceeded", "value"));
     let oversized_row = HydratedRow::new(
         TextOwner::TYPE_ID_JSON,
         "0xa10a".to_owned(),
@@ -3306,7 +3304,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
     );
     let err = materialize_model_for_test::<TextOwner>(&oversized_row).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("string_limit_exceeded", "plain_text"));
+    assert_eq!((err.code().as_str(), err.field()), ("string_limit_exceeded", "plain_text"));
 
     println!("Review 06A semantics and owns constraint probes PASSED.");
     Ok(())
@@ -3559,7 +3557,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let encoded = Person::new(path).into_encoded_create()?;
     assert_eq!(encoded.fields().len(), 1);
     let error = Person::new(Path::new("not-x")?).build().unwrap_err();
-    assert_eq!((error.code(), error.field()), ("regex_violation", "path"));
+    assert_eq!((error.code().as_str(), error.field()), ("regex_violation", "path"));
 
     let player = Player::new("player-key")?;
     let seen_keys = SeenKeys::new("seen-key")?;
@@ -3897,14 +3895,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let external_token = MultiKey::EXTERNAL_ID.owns_id_json();
 
     let err = player_error(HydratedPlayer::new(OneKey::TYPE_ID_JSON, None, vec![]));
-    assert_eq!((err.code(), err.field()), ("missing_reference_identity", "participant[0]"));
+    assert_eq!((err.code().as_str(), err.field()), ("missing_reference_identity", "participant[0]"));
 
     let err = player_error(HydratedPlayer::new(
         NoKey::TYPE_ID_JSON,
         Some("   ".to_owned()),
         vec![],
     ));
-    assert_eq!((err.code(), err.field()), ("invalid_iid", "participant[0].iid"));
+    assert_eq!((err.code().as_str(), err.field()), ("invalid_iid", "participant[0].iid"));
 
     let err = player_error(HydratedPlayer::new(
         OneKey::TYPE_ID_JSON,
@@ -3914,21 +3912,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             (email_token, email.value().into_encoded_scalar()),
         ],
     ));
-    assert_eq!((err.code(), err.field()), ("duplicate_reference_key", "participant[0].email"));
+    assert_eq!((err.code().as_str(), err.field()), ("duplicate_reference_key", "participant[0].email"));
 
     let err = player_error(HydratedPlayer::new(
         NoKey::TYPE_ID_JSON,
         Some("0xa10d".to_owned()),
         vec![(email_token, email.value().into_encoded_scalar())],
     ));
-    assert_eq!((err.code(), err.field()), ("unexpected_reference_key", "participant[0].keys[0]"));
+    assert_eq!((err.code().as_str(), err.field()), ("unexpected_reference_key", "participant[0].keys[0]"));
 
     let err = player_error(HydratedPlayer::new(
         OneKey::TYPE_ID_JSON,
         Some("0xa10f".to_owned()),
         vec![(external_token, external_id.value().into_encoded_scalar())],
     ));
-    assert_eq!((err.code(), err.field()), ("unexpected_reference_key", "participant[0].keys[0]"));
+    assert_eq!((err.code().as_str(), err.field()), ("unexpected_reference_key", "participant[0].keys[0]"));
 
     let err = player_error(HydratedPlayer::new(
         MultiKey::TYPE_ID_JSON,
@@ -3942,7 +3940,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ],
     ));
     assert_eq!(
-        (err.code(), err.field()),
+        (err.code().as_str(), err.field()),
         ("multiple_reference_keys_without_iid", "participant[0]")
     );
 
@@ -3951,7 +3949,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None,
         vec![(email_token, EncodedScalar::Long(7))],
     ));
-    assert_eq!((err.code(), err.field()), ("wrong_scalar_domain", "participant[0].email"));
+    assert_eq!((err.code().as_str(), err.field()), ("wrong_scalar_domain", "participant[0].email"));
 
     let success = HydratedPlayer::new(
         MultiKey::TYPE_ID_JSON,

@@ -43,7 +43,10 @@ impl sealed::Sealed for RecordCreate {}
 impl IntoEncodedCreate for RecordCreate {
     fn into_encoded_create(self) -> Result<EncodedCreate, ValidationError> {
         if self.name == "reject-input" {
-            return Err(ValidationError::new("name", "rejected_create"));
+            return Err(ValidationError::new(
+                "name",
+                crate::ErrorCode::REGEX_CONSTRAINT_VIOLATION,
+            ));
         }
         Ok(EncodedCreate::new(
             r#"{"kind":"entity","label":"record"}"#,
@@ -173,14 +176,27 @@ impl MaterializeModel for Record {
         )?;
         let name = match row.fields().first().and_then(|(_, v)| v.first()) {
             Some(EncodedScalar::String(v)) => v.clone(),
-            _ => return Err(ValidationError::new("name", "missing_name")),
+            _ => {
+                return Err(ValidationError::new(
+                    "name",
+                    crate::ErrorCode::MISSING_HYDRATED_CONCEPT,
+                ));
+            }
         };
         let value = match row.fields().get(1).and_then(|(_, v)| v.first()) {
             Some(EncodedScalar::String(v)) => v.clone(),
-            _ => return Err(ValidationError::new("value", "missing_value")),
+            _ => {
+                return Err(ValidationError::new(
+                    "value",
+                    crate::ErrorCode::MISSING_HYDRATED_CONCEPT,
+                ));
+            }
         };
         if value == "reject-materialize" {
-            return Err(ValidationError::new("text", "rejected_materialization"));
+            return Err(ValidationError::new(
+                "text",
+                crate::ErrorCode::WRONG_CONCRETE_TYPE,
+            ));
         }
         Ok(Self {
             origin: row.origin().clone(),
@@ -332,7 +348,7 @@ async fn public_preflight_failures_are_zero_io() {
         ])
         .await
         .unwrap_err();
-    assert_eq!(err.reported_code(), "rejected_create");
+    assert_eq!(err.reported_code(), "regex_constraint_violation");
     assert_eq!(err.flat_path(), ["rows", "[1]", "name"]);
     assert_eq!(state.lock().unwrap().events.as_slice(), &[] as &[Event]);
 }
@@ -541,12 +557,12 @@ async fn public_all_materializer_failure_returns_no_vector() {
     ]))]);
     let error = db.entities::<Record>().all().await.unwrap_err();
 
-    assert_eq!(error.reported_code(), "rejected_materialization");
+    assert_eq!(error.reported_code(), "wrong_concrete_type");
     assert_eq!(error.flat_path(), &["text"]);
-    assert_eq!(error.message(), "text: rejected_materialization");
+    assert_eq!(error.message(), "text: wrong_concrete_type");
     let source = std::error::Error::source(&error).expect("materializer source");
     assert!(source.is::<ValidationError>());
-    assert_eq!(source.to_string(), "text: rejected_materialization");
+    assert_eq!(source.to_string(), "text: wrong_concrete_type");
     let guard = state.lock().unwrap();
     let [Event::Open(TxType::Read), Event::Query(query), Event::Close] = guard.events.as_slice()
     else {
@@ -650,12 +666,12 @@ async fn public_insert_materializer_rejection_rolls_back() {
         .await
         .unwrap_err();
 
-    assert_eq!(error.reported_code(), "rejected_materialization");
+    assert_eq!(error.reported_code(), "wrong_concrete_type");
     assert_eq!(error.flat_path(), &["text"]);
-    assert_eq!(error.message(), "text: rejected_materialization");
+    assert_eq!(error.message(), "text: wrong_concrete_type");
     let source = std::error::Error::source(&error).expect("materializer source");
     assert!(source.is::<ValidationError>());
-    assert_eq!(source.to_string(), "text: rejected_materialization");
+    assert_eq!(source.to_string(), "text: wrong_concrete_type");
     assert_post_write_events(&state.lock().unwrap().events, "\"reject-materialize\"");
 }
 
@@ -790,7 +806,10 @@ impl SubtypeRootModel for Base {
         if row.type_id_json() == Record::TYPE_ID_JSON {
             Ok(BaseFamily::Record(Record::materialize(row, cap)?))
         } else {
-            Err(ValidationError::new("type_id", "wrong_concrete_model_type"))
+            Err(ValidationError::new(
+                "type_id",
+                crate::ErrorCode::WRONG_CONCRETE_MODEL_TYPE,
+            ))
         }
     }
 }
@@ -831,7 +850,10 @@ impl SubtypeRootModel for Leaf {
         if row.type_id_json() == Self::TYPE_ID_JSON {
             Self::materialize(row, cap)
         } else {
-            Err(ValidationError::new("type_id", "wrong_concrete_model_type"))
+            Err(ValidationError::new(
+                "type_id",
+                crate::ErrorCode::WRONG_CONCRETE_MODEL_TYPE,
+            ))
         }
     }
 }
@@ -1013,12 +1035,12 @@ async fn public_subtypes_all_generated_materializer_rejection_fails_closed() {
     let (db, state) = test_db(vec![fetch("0x1", "n1", "reject-materialize")]);
     let error = db.entities::<Base>().subtypes().all().await.unwrap_err();
 
-    assert_eq!(error.reported_code(), "rejected_materialization");
+    assert_eq!(error.reported_code(), "wrong_concrete_type");
     assert_eq!(error.flat_path(), &["text"]);
-    assert_eq!(error.message(), "text: rejected_materialization");
+    assert_eq!(error.message(), "text: wrong_concrete_type");
     let source = std::error::Error::source(&error).unwrap();
     assert!(source.is::<ValidationError>());
-    assert_eq!(source.to_string(), "text: rejected_materialization");
+    assert_eq!(source.to_string(), "text: wrong_concrete_type");
     let guard = state.lock().unwrap();
     let [Event::Open(TxType::Read), Event::Query(query), Event::Close] = guard.events.as_slice()
     else {

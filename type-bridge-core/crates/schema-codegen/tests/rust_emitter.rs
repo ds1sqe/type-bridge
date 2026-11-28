@@ -88,9 +88,9 @@ fn emits_exact_deterministic_single_dependency_crate() {
         .unwrap();
     let materialize = person_impl.find("Person::materialize").unwrap();
     assert!(identity < materialize);
-    assert!(
-        person_impl.contains("ValidationError::new(\"type_id\", \"wrong_concrete_model_type\")")
-    );
+    assert!(person_impl.contains(
+        "ValidationError::new(\"type_id\", type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE)"
+    ));
     let membership_start = declarations
         .find("impl SubtypeRootModel for Membership")
         .unwrap();
@@ -101,7 +101,7 @@ fn emits_exact_deterministic_single_dependency_crate() {
     assert!(membership_impl.contains("Employment::TYPE_ID_JSON => Employment::materialize(__tb_row, __tb_cap).map(MembershipFamily::Employment)"));
     assert!(
         membership_impl
-            .contains("_ => Err(ValidationError::new(\"type_id\", \"wrong_concrete_model_type\"))")
+            .contains("_ => Err(ValidationError::new(\"type_id\", type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE))")
     );
     assert!(
         declarations.find("impl Model for Membership").unwrap()
@@ -123,7 +123,7 @@ fn emits_exact_deterministic_single_dependency_crate() {
         "duplicate_role_evidence",
         "unexpected_role_evidence",
     ] {
-        assert!(create.contains(evidence));
+        assert!(create.contains(&format!("ErrorCode::{}", evidence.to_ascii_uppercase())));
     }
     assert!(create.contains("pub struct ContainerNew"));
     assert!(create.contains("pub fn try_new"));
