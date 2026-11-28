@@ -647,8 +647,9 @@ plan like any other:
   the thing itself, valid only as a schema function's argument, where it
   reads the thing's binding (`let $v = f($x);`); elsewhere it is
   `query_plan_step_thing_value`. A thing's IID equal to a string literal
-  is recorded as the thing's IID pattern (`$x iid 0x...`), a lookup; text
-  that is not an IID is `query_plan_invalid_iid`.
+  is recorded as the thing's IID pattern (`$x iid 0x...`), a lookup; the
+  text must be an IID as TypeDB writes it, `0x` and 22 lower-case
+  hexadecimal digits, else it is `query_plan_invalid_iid`.
 - A `Step` is a stage or the result a statement ends with: `sort`,
   `offset`, `limit`, `set`, `unset` (field deletes that keep the thing;
   the SDKs spell it `set(field=None)`), `delete`, `link` (or unlink),
@@ -660,8 +661,9 @@ plan like any other:
   one statement per field shape and chunk of at most 4096 rows, listed by
   `explain()`. They are a statement of their own: joined with another
   step, narrowed or counted they are `query_plan_step_rows_alone`, and a
-  field that is not a literal is `query_plan_step_rows_literal`. No rows
-  answer no models without provider work.
+  field that is not a literal is `query_plan_step_rows_literal`. Equal
+  rows of a `put_many` (and of a typed bulk put) put one thing, answered
+  at each of their rows. No rows answer no models without provider work.
 
 `Step::record` declares every matched thing the statement mentions once,
 in the leading match, just before its own conditions, in the order the
@@ -735,20 +737,25 @@ whose staged entry carries the row range (`answer_rows`). After a `delete` they 
 narrow the match before the delete. A window after a write gets the IID
 tie-break.
 
-A write's `select` of one model is that model fetched in place, as its
-own answer is. Of several, the write answers their columns as rows and
-each column's models are read back by literal IID after it, in the same
-transaction, so they are what was written. None may be a thing the write
-deletes (`query_plan_fetch_not_last`), and over a proxy the executor must
-advertise `query.stage.hydration-v1` (`staged_proxy_unsupported`).
+A write's `select` answers only things its steps write, read or create
+(`plan_returning_models_after_write`): another thing would make the write
+run once per match of it. Of one model, it is fetched in place, as the
+write's own answer is. Of several, the write answers their columns as
+rows and each column's models are read back by literal IID after it, in
+the same transaction, so they are what was written. None may be a thing
+the write deletes (`query_plan_fetch_not_last`), a value column is
+`query_plan_step_write_value` (values come from a read), and over a proxy
+the executor must advertise `query.stage.hydration-v1`
+(`staged_proxy_unsupported`).
 
 A column is a model, an optional model (TypeQL `try`, absent in rows
 where it does not match), a value or a collected list. An optional
 column's refinements of required things stay outside its `try`, and a
 thing the plan also requires is reported as required. A value column or
-a sort reading an optional column's thing reads it inside that `try`, so
-the value is absent with the thing (`Value { optional: true }`, `null` in
-positional rows). A sort orders the absent value as TypeDB does: first
+a sort reading an optional column's thing reads it in a `try` of its own
+inside that thing's, so the value is absent with the thing or without it,
+and the thing's presence depends on neither (`Value { optional: true }`,
+`null` in positional rows). A sort orders the absent value as TypeDB does: first
 ascending, last descending. A value reading the things of two optional
 columns has no one `try` (`query_plan_step_optional_value`). Rows of
 optional models alone answer too: each optional column's models are
@@ -812,9 +819,10 @@ list of model cells in IID order.
 `Database::read_step` and `write_step` run one statement in its own
 transaction. `execute(context, ..)` runs it in a `TransactionContext` its
 caller owns and commits, such as a migration callback's; a read context
-refuses a writing statement (`query_plan_read_only`), and
+refuses a writing statement (`query_plan_read_only`),
 `insert_many`/`put_many` rows need a staged transaction
-(`plan_batch_requires_staging`). `ExecutionProgramExplanation::text()`
+(`plan_batch_requires_staging`), and a writing statement whose answer
+fails its proof or rows leaves the context rollback-only. `ExecutionProgramExplanation::text()`
 prints the program's provider statements in dispatch order, separated by
 a blank line, with a hydration as its `{hydration_iids}` template; the
 native layers return the same text.
