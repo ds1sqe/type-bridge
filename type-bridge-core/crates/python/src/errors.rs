@@ -105,8 +105,6 @@ fn raise(class: &str, mut json: serde_json::Value) -> PyErr {
 }
 
 fn build(py: Python<'_>, class: &str, json: &serde_json::Value) -> PyResult<PyErr> {
-    #[cfg(test)]
-    install_test_package(py);
     let errors = py.import("type_bridge_core._errors")?;
     let kwargs = PyDict::new(py);
     for key in [
@@ -161,27 +159,10 @@ fn integer_details(json: &mut serde_json::Value) {
     }
 }
 
-/// Make `type_bridge_core` importable from this crate's unit tests: the
-/// source package directory stands in for the installed package.
-#[cfg(test)]
-pub(crate) fn install_test_package(py: Python<'_>) {
-    let modules = py.import("sys").unwrap().getattr("modules").unwrap();
-    if modules.contains("type_bridge_core").unwrap() {
-        return;
-    }
-    let package = PyModule::new(py, "type_bridge_core").unwrap();
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../python/type_bridge_core");
-    package
-        .add("__path__", pyo3::types::PyList::new(py, [path]).unwrap())
-        .unwrap();
-    modules.set_item("type_bridge_core", package).unwrap();
-}
-
 /// Whether `error` is an instance of the `type_bridge_core._errors` class
 /// named `class`.
 #[cfg(test)]
 pub(crate) fn is_instance(py: Python<'_>, error: &PyErr, class: &str) -> bool {
-    install_test_package(py);
     let class = py
         .import("type_bridge_core._errors")
         .unwrap()
@@ -199,7 +180,6 @@ mod tests {
     fn commit_failures_raise_their_class_and_others_the_base() {
         crate::test_python::initialize();
         Python::attach(|py| {
-            install_test_package(py);
             let errors = py.import("type_bridge_core._errors").unwrap();
             let unknown = sdk_error(&SdkExecutionDiagnostic::commit_failure(
                 SdkCommitFailureOutcome::Unknown,

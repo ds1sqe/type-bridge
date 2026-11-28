@@ -10687,29 +10687,6 @@ entities:
         py: Python<'_>,
         projection: &RuntimeProjection,
     ) -> Vec<(Py<PyType>, Option<Py<PyType>>)> {
-        let modules = py.import("sys").unwrap().getattr("modules").unwrap();
-        if !modules.contains("type_bridge_core").unwrap() {
-            let package = PyModule::new(py, "type_bridge_core").unwrap();
-            package
-                .add(
-                    "__path__",
-                    PyList::new(
-                        py,
-                        [concat!(
-                            env!("CARGO_MANIFEST_DIR"),
-                            "/../../python/type_bridge_core"
-                        )],
-                    )
-                    .unwrap(),
-                )
-                .unwrap();
-            modules.set_item("type_bridge_core", package).unwrap();
-        }
-        modules
-            .get_item("type_bridge_core")
-            .unwrap()
-            .setattr("Iid", py.get_type::<PyIid>())
-            .unwrap();
         py.import("type_bridge_core.write_result").unwrap();
         let module = PyModule::from_code(
             py,
