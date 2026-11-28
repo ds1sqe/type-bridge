@@ -1245,3 +1245,16 @@ fn two_collected_columns_join_the_rows_own_thing() {
     ]);
     assert_eq!(refusal(&twice), "query_plan_step_collect_scope");
 }
+
+#[test]
+fn a_value_column_cannot_read_an_optional_columns_thing() {
+    // The value would make the purchase required and drop the rows
+    // without one.
+    let (account, purchase) = account_purchases();
+    let read = select(vec![
+        Column::Model(account),
+        Column::Optional(purchase.clone()),
+        Column::Value(purchase.field(attribute("purchase-id"))),
+    ]);
+    assert_eq!(refusal(&read), "query_plan_step_optional_value");
+}

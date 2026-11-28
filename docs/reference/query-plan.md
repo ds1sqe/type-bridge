@@ -721,7 +721,9 @@ tie-break.
 A column is a model, an optional model (TypeQL `try`, absent in rows
 where it does not match), a value or a collected list. An optional
 column's refinements of required things stay outside its `try`, and a
-thing the plan also requires is reported as required.
+thing the plan also requires is reported as required. A value column
+cannot read an optional column's thing: it would make the thing required
+and drop the rows without one (`query_plan_step_optional_value`).
 
 A collected column (`Column::Collect(thing)`) gives each row of the other
 columns the distinct models of `thing` that match with it, in IID order,

@@ -1639,6 +1639,29 @@ impl Step {
                 "a collected column is read only by a plan that does not write",
             ));
         }
+        // A value column reading an optional column's thing would make it
+        // required and drop the rows without it.
+        if let Shape::Rows(columns) = &node.shape {
+            let optional: BTreeSet<usize> = columns
+                .iter()
+                .filter_map(|column| match column {
+                    Column::Optional(thing) => Some(identity(thing)),
+                    _ => None,
+                })
+                .collect();
+            for column in columns {
+                if let Column::Value(value) = column {
+                    let mut read = Vec::new();
+                    owners(value, &mut read);
+                    if read.iter().any(|thing| optional.contains(&identity(thing))) {
+                        return Err(Diagnostic::new(
+                            ErrorCode::QUERY_PLAN_STEP_OPTIONAL_VALUE,
+                            "a value column reads a thing an optional column may leave absent",
+                        ));
+                    }
+                }
+            }
+        }
         let mut optional: Vec<Thing> = Vec::new();
         match &node.shape {
             Shape::Rows(columns) | Shape::Count(columns) | Shape::Exists(columns) => {

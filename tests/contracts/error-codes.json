@@ -8222,6 +8222,11 @@
     },
     {
       "category": "invalid_plan",
+      "code": "query_plan_step_optional_value",
+      "message": "a value column reads a thing an optional column may leave absent"
+    },
+    {
+      "category": "invalid_plan",
       "code": "query_plan_step_refinement_scope",
       "message": "a refinement of a thing matched in an enclosing not or any must be read in that scope"
     },
