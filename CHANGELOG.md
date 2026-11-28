@@ -41,6 +41,26 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   commit is `raw_transaction_closed`. Python errors pickle and copy, and
   Python `Failure` is a named tuple. See
   [Upgrading to 3.0](docs/guide/upgrade-3.0.md#one-error-type).
+- Every refusal is built from an `ErrorCode`, and its category is that
+  code's table category. Removed from `type_bridge_contract`:
+  `DiagnosticCategory`, `DiagnosticCode`, `SdkDiagnosticCategory`,
+  `SdkDiagnosticCode`, `SdkQueryDiagnosticCategory` and the per-category
+  `SdkExecutionDiagnostic` constructors (`Diagnostic::new(code, message)`,
+  `SdkExecutionDiagnostic::new(code, message)` and `from_code(code)`
+  remain); from `type_bridge_orm`: `MatchErrorCategory` and
+  `MatchErrorCode` (`MatchError::category()` returns `ErrorCategory`,
+  `code()` an `ErrorCode`). Generated Rust validation errors carry an
+  `ErrorCode` (`ValidationError::code()`); regenerate Rust packages. The
+  SDK diagnostic host JSON and signed staged replies drop `sdk_category`
+  and `query_category`, and a remote diagnostic carries its code's table
+  category, so client and server must run the same release. A server code
+  this release does not know is `remote_code_unknown`, with the received
+  code in detail `remote_code`, in every SDK. C and Node statuses follow
+  the table category: `invalid_plan`, `cardinality` and
+  `invalid_contract` are invalid arguments, `stale_schema` and
+  `result_decode` execution failures, so a code whose table category
+  differs from the one its call site chose changes status
+  (`tls_native_roots_unavailable` is `UNSUPPORTED`).
 
 - The C ABI is 3.0.0, numbered like the product and a breaking line: it
   replaces ABI 1.x (2.3.x) and the unreleased ABI 2.0. Regenerate every C
