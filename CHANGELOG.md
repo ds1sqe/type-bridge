@@ -10,6 +10,12 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 <!-- --8<-- [start:breaking-3-0] -->
 
+- `QueryPattern::Links` gains `include_subtypes: bool`. Rust code that
+  builds the variant with a struct literal sets it (`false` keeps the
+  exact meaning), and a match on the variant without `..` names it. In
+  plan JSON the member is `"include_subtypes": true` and is left out when
+  false, so exact plans keep their bytes.
+
 - One error type and one category set in every SDK. Python and
   TypeScript raise `TypeBridgeError` (Python subclasses `Exception`, not
   `ValueError`), with `CommitRejected`, `CommitConflict`,
@@ -2300,6 +2306,14 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Fixed
 
+- A relation matched with subtypes and reached through a role matched
+  only its own type. `PlanBuilder` `subtypes(T)` with `links(...)`
+  (Python, TypeScript, Rust, C) and the step core's `relation.links(...)`
+  dropped every subtype relation: a required row disappeared, an optional
+  column read absent, a fetch left the relation out and a negation let it
+  through. These links now also match subtypes (`$r isa T, links (...)`).
+  Typed session reads and relation managers were not affected. The bug
+  dates from 2.3.0.
 - Native writes count all their work against the call's limits, as the
   proxy already did. A keyed batch update with missing rows is refused
   before its first key check when the update's statements plus the key
