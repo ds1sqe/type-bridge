@@ -85,6 +85,7 @@ pub mod remote_signing;
 pub mod runtime_projection;
 pub mod session;
 pub mod step_program;
+pub mod step_rows;
 pub mod value;
 mod write_result;
 
