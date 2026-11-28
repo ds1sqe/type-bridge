@@ -1,141 +1,84 @@
-import {
-  Container,
-  Employment,
-  Event,
-  Identifier,
-  Person,
-  QuerySession,
-  Score,
-  type Page,
-  type Query,
-} from "./generated_package/src/index.js";
-import {
-  Database,
-  type TransactionContext,
-} from "@type-bridge/node";
+import { Container, Event, Person, cross, plan, select } from "./generated_package/src/index.js";
+import { Database } from "@type-bridge/node";
 
 const db = Database.connect("localhost:1729", "typed_query_example");
-const session = new QuerySession(db);
-const person = session.exact(Person);
-const event = session.exact(Event);
-const container = session.exact(Container);
-const employment = session.exact(Employment);
+// Model values build plans; nothing is sent until db.read fires one.
+const person = Person.all();
+const event = Event.where(Event.subject.eq(person));
+const container = Container.where(Container.item.eq(event));
 
-const employee = employment.role(Employment.employee).links(person);
-const subject = event.role(Event.subject).links(person);
-const contained = container.role(Container.item).links(event);
+const scalar: Person = await db.read(Person.all().one());
+const scalarRows: Person[] = await db.read(Person.all().limit(20));
+const pairRows: [Person, Event][] = await db.read(select(person, event).limit(20));
 
-const onePerson: Query<Person> = session.select(person);
-const scalar: Person = await onePerson.one();
-const scalarRows: readonly Person[] = await onePerson.rows({ limit: 20n });
+const colleague = Person.all();
+const otherEvent = Event.where(Event.subject.eq(colleague));
+const linked = Container.where(Container.item.eq(event), Container.item.eq(otherEvent));
+const fiveSlots: [Person, Event, Container, Event, Person][] = await db.read(
+  select(person, event, linked, otherEvent, colleague).limit(20),
+);
 
-const twoSlots: Query<readonly [Person, Event]> = session
-  .select(person, event)
-  .where(subject);
-const pairRows: readonly (readonly [Person, Event])[] = await twoSlots.rows({
-  limit: 20n,
-});
-
-const colleague = session.exact(Person);
-const otherEvent = session.exact(Event);
-const fiveSlots: Query<
-  readonly [Person, Event, Container, Event, Person]
-> = session
-  .select(person, event, container, otherEvent, colleague)
-  .where(
-    subject,
-    contained,
-    otherEvent.role(Event.subject).links(colleague),
-    container.role(Container.item).links(otherEvent),
-  );
-
-const personPair: Query<readonly [Person, Person]> = session
-  .select(person, colleague)
-  .match(event, otherEvent, container)
-  .where(
-    subject,
-    contained,
-    otherEvent.role(Event.subject).links(colleague),
-    container.role(Container.item).links(otherEvent),
-  );
+// A binding that only connects the selected ones is matched by an earlier step.
+const personPair: [Person, Person][] = await db.read(
+  plan(linked, select(person, colleague)).limit(20),
+);
 
 void scalar;
 void scalarRows;
 void pairRows;
 void fiveSlots;
 void personPair;
-// Generated query() accepts 1..16 selections. Seventeen is a tsc and Rust
-// diagnostic.
 
-const adults = onePerson.where(
-  person.field(Person.score).ge(Score.create(18n)),
-  person.field(Person.identifier).startsWith(Identifier.create("Al")),
-  person.field(Person.identifier).contains(Identifier.create("Research")),
-  person.field(Person.identifier).endsWith(Identifier.create("Labs")),
-  person.field(Person.identifier).like(Identifier.create(String.raw`^A[[:alpha:]]+$`)),
+const adults = Person.where(
+  Person.score.ge(18n),
+  Person.identifier.startsWith("Al"),
+  Person.identifier.contains("Research"),
+  Person.identifier.endsWith("Labs"),
+  Person.identifier.like(String.raw`^A[[:alpha:]]+$`),
 );
 
-const literalPercent = onePerson.where(
-  person.field(Person.identifier).contains(Identifier.create("50%")),
-);
+// Literals are plain values; `%` and `_` are not wildcards in contains.
+const literalPercent = Person.where(Person.identifier.contains("50%"));
 
-const independentPairs: Query<readonly [Person, Container]> = session
-  .select(person, container)
-  .allowCrossJoin(person, container);
+// Two bindings nothing connects: cross makes the product explicit.
+const independentPairs: [Person, Container][] = await db.read(
+  cross(Person.all(), Container.all()).limit(20),
+);
 
 void adults;
 void literalPercent;
 void independentPairs;
 
-const orderedPeople: readonly Person[] = await onePerson
-  .sort(person.field(Person.identifier).asc())
-  .rows({ limit: 50, offset: 0 });
+const orderedPeople: Person[] = await db.read(
+  Person.all().sort(Person.identifier).offset(0).limit(50),
+);
 
-const personCount: bigint = await twoSlots.countBy(person);
-const anyPerson: boolean = await twoSlots.existsBy(person);
+const personCount: bigint = await db.read(select(person, event).count());
+const anyPerson: boolean = await db.read(select(person, event).exists());
 
-const work: Query<Readonly<{
-  person: Person;
-  events: readonly Event[];
-}>> = session.queryNamed({
-  person,
-  events: event.collect().distinct(),
-}).where(subject);
-
-const page: Page<Readonly<{
-  person: Person;
-  events: readonly Event[];
-}>> = await work.sort(person.field(Person.identifier).asc()).pageBy(person, {
-  limit: 50n,
-  offset: 0n,
-  includeTotal: true,
-});
+// A page and its total on one snapshot.
+const ordered = Person.where(Person.identifier.startsWith("A")).sort(Person.identifier);
+const [page, total] = await db.read((tx) => [
+  tx.stage(ordered.offset(0).limit(50)),
+  tx.stage(Person.where(Person.identifier.startsWith("A")).count()),
+]);
 
 void orderedPeople;
 void personCount;
 void anyPerson;
 void page;
+void total;
 
-// Owned: rows() opens and closes one read transaction on every exit path.
-const ownedSession = new QuerySession(db);
-const ownedPerson = ownedSession.exact(Person);
-const ownedRows = await ownedSession.select(ownedPerson).rows({ limit: 10n });
+// A plan fired alone opens and closes its own read transaction.
+const ownedRows: Person[] = await db.read(Person.all().limit(10));
 
-// Borrowed: only the caller closes the context, which remains reusable.
-const tx: TransactionContext = db.transaction("read");
-try {
-  const borrowed = new QuerySession(tx);
-  const borrowedPerson = borrowed.exact(Person);
-  const firstPage = await borrowed.select(borrowedPerson).rows({ limit: 10n });
-  const secondPage = await borrowed.select(borrowedPerson).rows({
-    limit: 10n,
-    offset: 10n,
-  });
-  void firstPage;
-  void secondPage;
-} finally {
-  tx.close();
-}
+// A block stages plans in one read transaction, closed when the call resolves.
+const [firstPage, secondPage] = await db.read((tx) => [
+  tx.stage(Person.all().sort(Person.identifier).limit(10)),
+  tx.stage(Person.all().sort(Person.identifier).offset(10).limit(10)),
+]);
 
-void employee;
 void ownedRows;
+void firstPage;
+void secondPage;
+void container;
