@@ -274,3 +274,57 @@ async fn sdk_typed_reads_and_writes_answer_their_types() {
     assert_eq!(accounts.len(), 2);
     drop_database(raw).await;
 }
+
+/// A derived proxy handle bounds value answers as it bounds models: group
+/// rows over its item limit are refused. The orm meters model fetches by
+/// the handle's limits today; value plans follow in 12.2d.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "waiting on 12.2d: the orm meters every plan kind by the handle's limits"]
+async fn sdk_derived_proxy_limits_bound_value_plans_waiting_on_12_2d() {
+    if !staged_live::given_rows_supported("sdk_derived_proxy_limits_bound_value_plans").await {
+        return;
+    }
+    let (name, raw) = seeded("sdk-typed-limits").await;
+    database(name.clone())
+        .await
+        .write(Account::insert().account_id("A2").balance(5))
+        .await
+        .expect("a second account");
+    let (declared, _) = purchase_models::authority();
+    let policy = LivePolicy {
+        vouch: true,
+        ..LivePolicy::default()
+    };
+    let proxy = proxy_with(&name, policy, false, declared, purchase_models::SCOPE).await;
+    let remote = type_bridge::ProxyDatabase::connect(
+        type_bridge::ProxyConnectionPolicy::with_exchange(RouterExchange(proxy.router.clone())),
+    )
+    .await
+    .expect("proxy connect")
+    .with_schema(purchase_models::package())
+    .expect("proxy schema bound");
+    let narrow = remote.with_limits(type_bridge::QueryExecutionResourceLimits {
+        items: 1,
+        ..type_bridge::QueryExecutionResourceLimits::default()
+    });
+    let models = narrow.read(Account::all()).await;
+    let groups = narrow
+        .read(Account::all().group_by(Account::BALANCE).reduce((count(),)))
+        .await;
+    drop(proxy);
+    drop_database(raw).await;
+    assert_eq!(
+        models
+            .expect_err("two accounts exceed one item")
+            .code()
+            .as_str(),
+        "processed_item_limit"
+    );
+    assert_eq!(
+        groups
+            .expect_err("two groups exceed one item")
+            .code()
+            .as_str(),
+        "processed_item_limit"
+    );
+}

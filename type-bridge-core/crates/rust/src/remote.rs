@@ -800,6 +800,21 @@ impl<S: Schema> ProxyDatabase<S> {
                     .unwrap_or(limits.timeout_milliseconds)
                     .constrained_by(limits.timeout_milliseconds),
             );
+            // The derived limits bound the transaction's answers, and the
+            // request policy built from them. ponytail: a field-by-field
+            // conversion until 12.2d's one public conversion lands.
+            options = options.with_answer_limits(type_bridge_orm::session::backend::AnswerLimits {
+                answer: type_bridge_orm::session::backend::BoundedAnswerLimits {
+                    max_items: limits.items,
+                    max_bytes: limits.bytes,
+                    deadline: None,
+                    cancellation: AnswerCancellation::default(),
+                },
+                max_graph_nodes: limits.graph_nodes,
+                max_attribute_values: limits.attribute_values,
+                max_collection_members: limits.collection_members,
+                max_role_players: limits.role_players,
+            });
         }
         let cancellation = AnswerCancellation::default();
         runtime
