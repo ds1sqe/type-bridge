@@ -383,7 +383,7 @@ For the equivalent Python steps see [an atomic purchase](models.md#an-atomic-pur
         let buyer = buyer.clone().where_(item.price().le(buyer.balance()));
         item.set().stock(item.stock() - 1_i64);
         buyer.set().balance(buyer.balance() - item.price());
-        Purchase::insert(p, Purchase::new().order_id("O1").buyer(&buyer).item(&item))
+        Purchase::__insert(p, Purchase::new().order_id("O1").buyer(&buyer).item(&item))
     })?;
     let pending = tx.stage(&order)?; // Pending<Vec<Purchase>>
     tx.commit().await?;
@@ -545,7 +545,7 @@ arguments; optional fields may be omitted.
 
     ```rust
     let inserted: Plan<Vec<Item>> = Plan::build(|p| {
-        Item::insert_many(p, [Item::new().item_id("I2").price(3)])
+        Item::__insert_many(p, [Item::new().item_id("I2").price(3)])
     })?;
     let pending = tx.stage(&inserted)?; // Pending<Vec<Item>>
     tx.commit().await?;

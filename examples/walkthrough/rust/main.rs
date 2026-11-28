@@ -205,7 +205,7 @@ async fn manager<T: Record>(
 }
 fn account(key: &str, balance: i64) -> Result<Plan<Vec<Account>>> {
     Ok(Plan::build(|p| {
-        Account::insert(
+        Account::__insert(
             p,
             Account::new(key).balance(balance),
         )
@@ -213,7 +213,7 @@ fn account(key: &str, balance: i64) -> Result<Plan<Vec<Account>>> {
 }
 fn item(key: &str, price: i64, stock: i64) -> Result<Plan<Vec<Item>>> {
     Ok(Plan::build(|p| {
-        Item::insert(
+        Item::__insert(
             p,
             Item::new(key).price(price).stock(stock),
         )
@@ -227,7 +227,7 @@ fn purchase() -> Result<Plan<Vec<OrderLine>>> {
         let buyer = buyer.clone().where_(buyer.balance().ge(item.price()));
         item.set().stock(item.stock() - 1_i64);
         buyer.set().balance(buyer.balance() - item.price());
-        OrderLine::insert(
+        OrderLine::__insert(
             p,
             OrderLine::new().order_id("O1").quantity(1).buyer(&buyer).item(&item),
         )
@@ -240,7 +240,7 @@ const PURCHASE_CALL: &str = r#"Plan::build(|p| {
     let buyer = buyer.clone().where_(buyer.balance().ge(item.price()));
     item.set().stock(item.stock() - 1_i64);
     buyer.set().balance(buyer.balance() - item.price());
-    OrderLine::insert(p, OrderLine::new().order_id("O1").quantity(1).buyer(&buyer).item(&item))
+    OrderLine::__insert(p, OrderLine::new().order_id("O1").quantity(1).buyer(&buyer).item(&item))
 })"#;
 fn item_create(stock: i64) -> ItemNew {
     Item::new("M1").price(3).stock(stock)
@@ -250,13 +250,13 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
     tx.stage(&account("A1", 10)?)?;
     tx.stage(&item("I1", 3, 5)?)?;
     let report: Plan<Vec<Report>> = Plan::build(|p| {
-        Report::insert(
+        Report::__insert(
             p,
             Report::new().doc_id("R1").status("archived"),
         )
     })?;
     let memo: Plan<Vec<Memo>> = Plan::build(|p| {
-        Memo::insert(
+        Memo::__insert(
             p,
             Memo::new().doc_id("M1").status("archived"),
         )
@@ -280,7 +280,7 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
     assert_eq!(*bought[0].buyer().unwrap().balance().unwrap().value(), 7);
     assert_eq!(*bought[0].item().unwrap().stock().unwrap().value(), 4);
     let deletion: Plan<Vec<DocumentFamily>> = Plan::build(|p| {
-        let documents = Document::subtypes(p);
+        let documents = Document::__subtypes(p);
         documents.clone().where_(documents.status().eq("archived")).delete_returning()
     })?;
     let removed = show(
@@ -288,7 +288,7 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
         capture,
         "delete_subtypes",
         r#"Plan::build(|p| {
-    let documents = Document::subtypes(p);
+    let documents = Document::__subtypes(p);
     documents.clone().where_(documents.status().eq("archived")).delete_returning()
 })"#,
         deletion,
@@ -300,12 +300,12 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
     assert!(removed.iter().all(DocumentFamily::deleted));
     assert_ne!(removed[0].exact_type(), removed[1].exact_type());
     let batch = Plan::build(|p| {
-        Item::insert_many(
+        Item::__insert_many(
             p,
             (0..10_000).map(|n| Item::new(format!("B{n}")).price(3).stock(10)),
         )
     })?;
-    let items = show(db, capture, "bulk_insert", r#"Plan::build(|p| Item::insert_many(p, (0..10_000).map(|n| Item::new(format!("B{n}")).price(3).stock(10))))"#, batch, 3, true).await?;
+    let items = show(db, capture, "bulk_insert", r#"Plan::build(|p| Item::__insert_many(p, (0..10_000).map(|n| Item::new(format!("B{n}")).price(3).stock(10))))"#, batch, 3, true).await?;
     assert_eq!(items.len(), 10_000);
     assert!(
         items
@@ -399,7 +399,7 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
     let new_order: Plan<Vec<OrderLine>> = Plan::build(|p| {
         let buyer = Account::matching(p, "A2");
         let item = Item::matching(p, "I2");
-        OrderLine::insert(
+        OrderLine::__insert(
             p,
             OrderLine::new().order_id("O2").quantity(1).buyer(&buyer).item(&item),
         )
@@ -412,7 +412,7 @@ let new_item = item("I2", 4, 3)?;
 let new_order = Plan::build(|p| {
     let buyer = Account::matching(p, "A2");
     let item = Item::matching(p, "I2");
-    OrderLine::insert(p, OrderLine::new().order_id("O2").quantity(1).buyer(&buyer).item(&item))
+    OrderLine::__insert(p, OrderLine::new().order_id("O2").quantity(1).buyer(&buyer).item(&item))
 })?;
 let mut tx = db.transaction(Default::default());
 let account_pending = tx.stage(&new_account)?;

@@ -160,7 +160,7 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
         }
         let _ = writeln!(
             output,
-            "pub fn subtypes(p: &recording::Recording<AppSchema>) -> {name}Handle<'_, Subtypes> {{ {name}Handle {{ __tb_handle: p.subtypes::<Self>(None) }} }}"
+            "#[doc(hidden)]\npub fn __subtypes(p: &recording::Recording<AppSchema>) -> {name}Handle<'_, Subtypes> {{ {name}Handle {{ __tb_handle: p.subtypes::<Self>(None) }} }}"
         );
         let _ = writeln!(
             output,
@@ -212,10 +212,10 @@ fn creates(
     let name = model.target_name().as_str();
     if model.id().kind() == TypeKind::Entity {
         let _ = writeln!(output, "impl {name} {{");
-        for (method, put) in [("insert_many", false), ("put_many", true)] {
+        for (method, put) in [("__insert_many", false), ("__put_many", true)] {
             let _ = writeln!(
                 output,
-                "pub fn {method}(p: &recording::Recording<AppSchema>, rows: impl IntoIterator<Item = crate::{name}New>) -> Plan<Vec<Self>> {{\nlet rows = rows.into_iter().map(|values| {{"
+                "#[doc(hidden)]\npub fn {method}(p: &recording::Recording<AppSchema>, rows: impl IntoIterator<Item = crate::{name}New>) -> Plan<Vec<Self>> {{\nlet rows = rows.into_iter().map(|values| {{"
             );
             if model.create().fields().is_empty() {
                 output.push_str("let _ = values; Vec::new()\n");
@@ -259,10 +259,10 @@ fn creates(
         output.push_str("}\n");
     }
     let _ = writeln!(output, "impl {name} {{");
-    for (method, put) in [("insert", false), ("put", true)] {
+    for (method, put) in [("__insert", false), ("__put", true)] {
         let _ = writeln!(
             output,
-            "pub fn {method}(p: &recording::Recording<AppSchema>, values: impl recording::WriteInputFor<crate::{name}New<recording::RecordingInput>>) -> Plan<Vec<{name}>> {{\nlet values = recording::WriteInputFor::into_write_input(values); let created = p.create::<Self>({put});"
+            "#[doc(hidden)]\npub fn {method}(p: &recording::Recording<AppSchema>, values: impl recording::WriteInputFor<crate::{name}New<recording::RecordingInput>>) -> Plan<Vec<{name}>> {{\nlet values = recording::WriteInputFor::into_write_input(values); let created = p.create::<Self>({put});"
         );
         if model.create().fields().is_empty() && model.create().roles().is_empty() {
             output.push_str("let _ = values;\n");

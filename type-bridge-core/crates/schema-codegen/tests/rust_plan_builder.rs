@@ -180,7 +180,7 @@ fn authoring_helpers_compile_and_record_typed_purchase() {
     assert!(create.contains("Positional parameters in order: order_id, buyer, item."));
     assert!(create.contains("Positional parameters in order: item_id, price."));
     let helpers = std::str::from_utf8(generated.get("src/plan.rs").unwrap()).unwrap();
-    for method in ["insert_many", "put_many"] {
+    for method in ["__insert_many", "__put_many"] {
         let (row_mapping, metadata) = helpers
             .split(&format!("pub fn {method}("))
             .skip(1)
@@ -212,11 +212,11 @@ fn main() {
         let buyer = buyer.clone().where_(buyer.balance().ge(item.price()));
         item.set().stock(item.stock() - 1_i64);
         buyer.set().balance(buyer.balance() - item.price());
-        Purchase::insert(p, Purchase::new("O1", &buyer, &item))
+        Purchase::__insert(p, Purchase::new("O1", &buyer, &item))
     }).unwrap();
     let copied: Plan<Vec<Item>> = Plan::build(|p| {
         let source = Item::matching(p, "I1");
-        Item::insert(p, Item::new("I2", source.price()).stock(source.stock() - 1_i64))
+        Item::__insert(p, Item::new("I2", source.price()).stock(source.stock() - 1_i64))
     }).unwrap();
     assert!(!copied.canonical_bytes().unwrap().is_empty());
     let strings: Plan<i64> = Plan::build(|p| {
@@ -258,14 +258,14 @@ fn main() {
         let item = Item::matching(p, "I1");
         p.returning((item.stock(), item.item_id()))
     }).unwrap();
-    let bulk: Plan<Vec<Item>> = Plan::build(|p| Item::insert_many(p, [
+    let bulk: Plan<Vec<Item>> = Plan::build(|p| Item::__insert_many(p, [
         Item::new("I1", 3),
         Item::new("I2", 4).stock(2),
     ])).unwrap();
     assert!(bulk.writes());
     assert_eq!(bulk.canonical_bytes().unwrap_err().code(), "plan_batch_split");
     assert_eq!(bulk.explain().unwrap_err().code(), "plan_batch_split");
-    let empty: Plan<Vec<Item>> = Plan::build(|p| Item::put_many(p, [])).unwrap();
+    let empty: Plan<Vec<Item>> = Plan::build(|p| Item::__put_many(p, [])).unwrap();
     assert!(empty.writes());
     assert_eq!(empty.canonical_bytes().unwrap_err().code(), "plan_batch_split");
     assert!(plan.writes());
@@ -320,19 +320,19 @@ fn main() {
             "concrete role players in manager mode",
         ),
         (
-            "use models::*; use type_bridge::plan::recording::{ManagerInput,Recording}; fn manager_to_recording(p: &mut Recording<AppSchema>, input: PurchaseNew<ManagerInput>) { Purchase::insert(p,input); } fn main() {}",
+            "use models::*; use type_bridge::plan::recording::{ManagerInput,Recording}; fn manager_to_recording(p: &mut Recording<AppSchema>, input: PurchaseNew<ManagerInput>) { Purchase::__insert(p,input); } fn main() {}",
             "bound expressions and handles in recording mode",
         ),
         (
-            "use models::*; use type_bridge::plan::recording::{RecordingInput,Recording}; fn nonliteral_to_bulk(p: &mut Recording<AppSchema>, input: ItemNew<RecordingInput>) { Item::insert_many(p,[input]); } fn main() {}",
+            "use models::*; use type_bridge::plan::recording::{RecordingInput,Recording}; fn nonliteral_to_bulk(p: &mut Recording<AppSchema>, input: ItemNew<RecordingInput>) { Item::__insert_many(p,[input]); } fn main() {}",
             "LiteralInput",
         ),
         (
-            r#"use models::*; fn main() { let _: Plan<Vec<Purchase>> = Plan::build(|p| { let item = Item::matching(p, "I1"); let buyer = Account::matching(p, "A1"); Purchase::insert(p, Purchase::new(&buyer, &item)) }).unwrap(); }"#,
+            r#"use models::*; fn main() { let _: Plan<Vec<Purchase>> = Plan::build(|p| { let item = Item::matching(p, "I1"); let buyer = Account::matching(p, "A1"); Purchase::__insert(p, Purchase::new(&buyer, &item)) }).unwrap(); }"#,
             "3 arguments",
         ),
         (
-            r#"use models::*; fn main() { let _: Plan<Vec<Purchase>> = Plan::build(|p| { let item = Item::matching(p, "I1"); Purchase::insert(p, Purchase::new("O1", &item, &item)) }).unwrap(); }"#,
+            r#"use models::*; fn main() { let _: Plan<Vec<Purchase>> = Plan::build(|p| { let item = Item::matching(p, "I1"); Purchase::__insert(p, Purchase::new("O1", &item, &item)) }).unwrap(); }"#,
             "PurchaseBuyerPlayer",
         ),
         (
@@ -383,13 +383,13 @@ fn main() {
     let _ = Shared::X_2;
     let _: Plan<Vec<Shared>> = Plan::build(|p| {
         let account = Account::matching(p);
-        Shared::insert(p, Shared::new().x("text").x_2(&account))
+        Shared::__insert(p, Shared::new().x("text").x_2(&account))
     }).unwrap();
     HelperNames::new().into_("a").from_("b").clone_("c").into_encoded_create_("d").build().unwrap();
     let _: Plan<Vec<Transfer>> = Plan::build(|p| {
         let sender = Account::matching(p);
         let receiver = Account::matching(p);
-        Transfer::insert(p, Transfer::new().sender(&sender).receiver(&receiver))
+        Transfer::__insert(p, Transfer::new().sender(&sender).receiver(&receiver))
     }).unwrap();
 }"#;
     write_consumer(&consumer, positive);

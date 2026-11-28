@@ -1,0 +1,398 @@
+//! The generated step layer: each model's field kinds, `get`, `all`,
+//! `where_`, `subtypes`, `insert` and `put`, and the per-model traits that
+//! give a binding its field values and an insert its setters.
+//!
+//! `Binding` and `Insert` belong to the `type_bridge` crate, so per-model
+//! methods on them are traits (`{Model}Fields`, `{Model}Insert`) that
+//! `use <package>::*` brings into scope.
+use super::render::{
+    concrete_descendants, facet_error, header, model, role_owner_and_union, scalar_type,
+};
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::id::{TypeId, TypeKind};
+use type_bridge_contract::projection::{ModelProjection, ProjectedContainer, RuntimeProjection};
+use type_bridge_contract::schema::OwnsFactId;
+
+/// The library names a consumer of the package uses with `use <package>::*`.
+pub(super) const REEXPORTS: &[&str] = &[
+    "IntoPlan", "RowStage", "count", "cross", "max", "mean", "median", "min", "optional", "plan",
+    "select", "std", "sum",
+];
+
+/// The canonical value domain of a field, as `type_bridge::step` names it.
+fn domain(projection: &RuntimeProjection, field: &OwnsFactId) -> Result<&'static str, Diagnostic> {
+    let id = TypeId::new(TypeKind::Attribute, field.attribute().label().as_str())?;
+    let tag = projection.models()[&id]
+        .declaration()
+        .value_type()
+        .ok_or_else(|| facet_error("step field has no scalar domain"))?;
+    Ok(scalar_type(tag))
+}
+
+/// The family type a model's `subtypes()` reads as, when it has one.
+fn family(
+    projection: &RuntimeProjection,
+    model: &ModelProjection,
+) -> Result<Option<String>, Diagnostic> {
+    let descendants = concrete_descendants(projection, model.id())?;
+    Ok(
+        (descendants.len() >= 2 || (model.declaration().is_abstract() && !descendants.is_empty()))
+            .then(|| format!("{}Family", model.target_name().as_str())),
+    )
+}
+
+pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
+    let mut output = String::from(header());
+    // Library types are spelled out: a schema may name a model or an
+    // attribute `Insert`, `Binding` or `Expr`.
+    output.push_str("//! Plans as typed step values over this package's models.\n\n#[allow(unused_imports)]\nuse crate::*;\n");
+    let _ = writeln!(
+        output,
+        "pub use type_bridge::step::{{{}}};\n",
+        REEXPORTS.join(", ")
+    );
+    for id in projection.emission().model_shells() {
+        if !matches!(id.kind(), TypeKind::Entity | TypeKind::Relation) {
+            continue;
+        }
+        let model = model(projection, id)?;
+        render_model(&mut output, projection, model)?;
+    }
+    Ok(output)
+}
+
+fn render_model(
+    output: &mut String,
+    projection: &RuntimeProjection,
+    model: &ModelProjection,
+) -> Result<(), Diagnostic> {
+    let name = model.target_name().as_str();
+    let tokens = model.query_tokens();
+    let family = family(projection, model)?;
+    let concrete = !model.declaration().is_abstract();
+
+    // Each field's kind on this model: what `set` may do with it.
+    for field in tokens.fields().values() {
+        let value = super::render::projected_type(
+            projection,
+            super::render::projected_field_value(model, field.id())?,
+        )?;
+        let kind = if field.is_key() {
+            "Key"
+        } else if field.multiplicity().container() != ProjectedContainer::Scalar {
+            "Multiple"
+        } else if field.multiplicity().required() {
+            "Required"
+        } else {
+            "Optional"
+        };
+        let _ = writeln!(
+            output,
+            "impl type_bridge::__codegen::FieldKind<{name}> for {value} {{ type Kind = type_bridge::step::{kind}; }}"
+        );
+    }
+
+    // Class-level bindings.
+    let _ = writeln!(output, "impl {name} {{");
+    if concrete {
+        let keys = tokens
+            .fields()
+            .iter()
+            .filter(|(_, field)| field.is_key())
+            .collect::<Vec<_>>();
+        if let [(key_id, key)] = keys.as_slice() {
+            let key_name = key.target_name().as_str();
+            let token = key_name.to_ascii_uppercase();
+            let ty = domain(projection, key_id)?;
+            let _ = writeln!(
+                output,
+                "/// The `{name}` whose key `{key_name}` equals `{key_name}`: at most one.\npub fn get({key_name}: impl type_bridge::step::Arg<{ty}>) -> type_bridge::step::Binding<{name}, type_bridge::step::AtMostOne> {{ type_bridge::step::Binding::__get(Self::{token}, {key_name}) }}"
+            );
+        }
+        let _ = writeln!(
+            output,
+            "/// Every `{name}`, of exactly this type.\npub fn all() -> type_bridge::step::Binding<{name}> {{ type_bridge::step::Binding::__all() }}\n/// Every `{name}` satisfying `condition`.\npub fn where_(condition: type_bridge::step::Cond<{name}>) -> type_bridge::step::Binding<{name}> {{ Self::all().where_(condition) }}"
+        );
+    }
+    if let Some(family) = &family {
+        let _ = writeln!(
+            output,
+            "/// Every `{name}` and every thing of a subtype, read as [`{family}`].\npub fn subtypes() -> type_bridge::step::Binding<{family}> {{ type_bridge::step::Binding::__subtypes() }}"
+        );
+    }
+    let setters = if concrete && crate::supports_scalar_plan_writes(model) {
+        let (constructors, setters) = render_creates(projection, model)?;
+        output.push_str(&constructors);
+        setters
+    } else {
+        String::new()
+    };
+    output.push_str("}\n");
+    output.push_str(&setters);
+
+    // A family binding takes the conditions and fields of its root and the
+    // root's supertypes.
+    if let Some(family) = &family {
+        let mut upcasts = BTreeSet::new();
+        upcasts.insert(name.to_owned());
+        for upcast in model.complete_read().nominal_upcasts() {
+            upcasts.insert(
+                super::render::model(projection, upcast)?
+                    .target_name()
+                    .as_str()
+                    .to_owned(),
+            );
+        }
+        for upcast in upcasts {
+            let _ = writeln!(
+                output,
+                "impl type_bridge::__codegen::NominalUpcast<{upcast}> for {family} {{}}"
+            );
+        }
+    }
+
+    // Field values of a binding.
+    if !tokens.fields().is_empty() {
+        let mut declarations = String::new();
+        let mut bodies = String::new();
+        for (id, field) in tokens.fields() {
+            let field_name = field.target_name().as_str();
+            let token = field_name.to_ascii_uppercase();
+            let ty = domain(projection, id)?;
+            let _ = writeln!(
+                declarations,
+                "  /// The binding's `{field_name}`.\n  fn {field_name}(&self) -> type_bridge::step::Expr<{ty}>;"
+            );
+            let _ = writeln!(
+                bodies,
+                "  fn {field_name}(&self) -> type_bridge::step::Expr<{ty}> {{ self.__field({name}::{token}) }}"
+            );
+        }
+        let _ = writeln!(
+            output,
+            "/// Field values of a [`{name}`] binding.\npub trait {name}Fields {{\n{declarations}}}"
+        );
+        let mut targets = Vec::new();
+        if concrete {
+            targets.push(name.to_owned());
+        }
+        targets.extend(family.clone());
+        for target in targets {
+            let _ = writeln!(
+                output,
+                "impl<C> {name}Fields for type_bridge::step::Binding<{target}, C> {{\n{bodies}}}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A member of an insert: a field or a role, required or not.
+struct Member {
+    name: String,
+    token: String,
+    required: bool,
+    sequence: bool,
+    /// The field's domain, or the role's player union.
+    kind: MemberKind,
+}
+
+enum MemberKind {
+    Field(&'static str),
+    Role(String),
+}
+
+/// The `insert` and `put` constructors, and the setter trait of the
+/// members they do not take.
+fn render_creates(
+    projection: &RuntimeProjection,
+    model: &ModelProjection,
+) -> Result<(String, String), Diagnostic> {
+    let mut output = String::new();
+    let name = model.target_name().as_str();
+    let tokens = model.query_tokens();
+    let mut members = Vec::new();
+    for field in model.create().fields() {
+        let field_name = tokens.fields()[field.token()].target_name().as_str();
+        members.push(Member {
+            name: field_name.to_owned(),
+            token: field_name.to_ascii_uppercase(),
+            required: field.multiplicity().required(),
+            sequence: field.multiplicity().container() != ProjectedContainer::Scalar,
+            kind: MemberKind::Field(domain(projection, field.token())?),
+        });
+    }
+    let mut required_players = BTreeSet::new();
+    let mut overlapping_roles = false;
+    for (id, role) in model.create().roles() {
+        let token = &tokens.roles()[id];
+        let (_, players) = role_owner_and_union(projection, token.role())?;
+        if role.multiplicity().required() {
+            overlapping_roles |= role
+                .players()
+                .iter()
+                .any(|player| !required_players.insert(player.id()));
+        }
+        members.push(Member {
+            name: token.target_name().as_str().to_owned(),
+            token: token.target_name().as_str().to_ascii_uppercase(),
+            required: role.multiplicity().required(),
+            sequence: role.multiplicity().container() != ProjectedContainer::Scalar,
+            kind: MemberKind::Role(players.to_owned()),
+        });
+    }
+    // The constructor rule of the create input: required members are
+    // positional unless two of them could be swapped unnoticed (the same
+    // scalar domain, or overlapping players); then every member is a
+    // setter and an unset required one is refused when the plan is built.
+    let mut required_domains = BTreeSet::new();
+    let named = overlapping_roles
+        || members.iter().any(|member| match member.kind {
+            MemberKind::Field(domain) => {
+                member.required && !member.sequence && !required_domains.insert(domain)
+            }
+            MemberKind::Role(_) => false,
+        });
+
+    for (method, verb) in [("insert", "New"), ("put", "Put")] {
+        let mut generics = Vec::new();
+        let mut params = Vec::new();
+        let mut bounds = Vec::new();
+        let mut body = String::from("type_bridge::step::Insert::__new()");
+        let mut card = "type_bridge::step::One".to_owned();
+        if named {
+            let required = members
+                .iter()
+                .filter(|member| member.required)
+                .map(|member| match member.kind {
+                    MemberKind::Field(_) => {
+                        format!("(Self::{}.owns_id_json(), {:?})", member.token, member.name)
+                    }
+                    MemberKind::Role(_) => {
+                        format!("(Self::{}.role_id_json(), {:?})", member.token, member.name)
+                    }
+                })
+                .collect::<Vec<_>>();
+            if !required.is_empty() {
+                let _ = write!(body, ".__requires(&[{}])", required.join(", "));
+            }
+        } else {
+            for (index, member) in members.iter().filter(|member| member.required).enumerate() {
+                let parameter = &member.name;
+                match &member.kind {
+                    MemberKind::Field(domain) => {
+                        generics.push(format!("A{index}: type_bridge::step::Arg<{domain}>"));
+                        params.push(format!("{parameter}: A{index}"));
+                        card = format!("<{card} as type_bridge::step::Card>::Join<A{index}::Card>");
+                        let _ = write!(body, ".__field(Self::{}, {parameter})", member.token);
+                    }
+                    MemberKind::Role(players) => {
+                        generics.push(format!(
+                            "P{index}: type_bridge::__codegen::ThingModel, C{index}"
+                        ));
+                        params.push(format!(
+                            "{parameter}: &type_bridge::step::Binding<P{index}, C{index}>"
+                        ));
+                        bounds.push(format!(
+                            "{players}: type_bridge::__codegen::RolePlayer<P{index}>"
+                        ));
+                        card = "type_bridge::step::Many".to_owned();
+                        let _ = write!(body, ".__player(Self::{}, {parameter})", member.token);
+                    }
+                }
+            }
+        }
+        let generics = if generics.is_empty() {
+            String::new()
+        } else {
+            format!("<{}>", generics.join(", "))
+        };
+        let bounds = if bounds.is_empty() {
+            String::new()
+        } else {
+            format!(" where {}", bounds.join(", "))
+        };
+        let action = if verb == "New" { "Insert" } else { "Put" };
+        let doc = if named {
+            format!(
+                "{action} one `{name}`: every member is a setter of [`{name}Insert`]; an unset required one is refused when the plan is built."
+            )
+        } else {
+            format!(
+                "{action} one `{name}`: required members are arguments, the others setters of [`{name}Insert`]."
+            )
+        };
+        let _ = writeln!(
+            output,
+            "/// {}\n#[allow(clippy::type_complexity, clippy::too_many_arguments)]\npub fn {method}{generics}({}) -> type_bridge::step::Insert<{name}, {card}, type_bridge::step::{verb}>{bounds} {{ {body} }}",
+            doc,
+            params.join(", ")
+        );
+    }
+
+    // Setters for the members the constructor does not take.
+    let setters = members
+        .iter()
+        .filter(|member| named || !member.required)
+        .collect::<Vec<_>>();
+    if setters.is_empty() {
+        return Ok((output, String::new()));
+    }
+    let mut declarations = String::new();
+    let mut bodies = String::new();
+    for member in setters {
+        let setter = &member.name;
+        let each = if member.sequence {
+            " One value per call."
+        } else {
+            ""
+        };
+        match &member.kind {
+            MemberKind::Field(domain) => {
+                let signature = format!(
+                    "fn {setter}<A: type_bridge::step::Arg<{domain}>>(self, value: A) -> type_bridge::step::Insert<{name}, C::Join<A::Card>, V>"
+                );
+                let _ = writeln!(declarations, "  /// Set `{setter}`.{each}\n  {signature};");
+                let _ = writeln!(
+                    bodies,
+                    "  {signature} {{ self.__field({name}::{}, value) }}",
+                    member.token
+                );
+            }
+            MemberKind::Role(players) => {
+                let signature = format!(
+                    "fn {setter}<P: type_bridge::__codegen::ThingModel, PC>(self, player: &type_bridge::step::Binding<P, PC>) -> type_bridge::step::Insert<{name}, type_bridge::step::Many, V> where {players}: type_bridge::__codegen::RolePlayer<P>"
+                );
+                let _ = writeln!(
+                    declarations,
+                    "  /// Link `player` as `{setter}`.{each}\n  {signature};"
+                );
+                let _ = writeln!(
+                    bodies,
+                    "  {signature} {{ self.__player({name}::{}, player) }}",
+                    member.token
+                );
+            }
+        }
+    }
+    let setters = format!(
+        "/// Setters of an insert of [`{name}`].\npub trait {name}Insert<C: type_bridge::step::Card, V> {{\n{declarations}}}\nimpl<C: type_bridge::step::Card, V: type_bridge::step::Verb> {name}Insert<C, V> for type_bridge::step::Insert<{name}, C, V> {{\n{bodies}}}\n"
+    );
+    Ok((output, setters))
+}
+
+#[cfg(test)]
+mod tests {
+    use type_bridge_contract::projection::RUST_TYPE_RESERVED_NAMES;
+
+    /// A package re-exports these names at its root, so a schema cannot
+    /// take them.
+    #[test]
+    fn reexported_step_names_are_reserved() {
+        for name in super::REEXPORTS {
+            assert!(RUST_TYPE_RESERVED_NAMES.contains(name), "{name}");
+        }
+    }
+}

@@ -58,6 +58,7 @@ fn emits_exact_deterministic_single_dependency_crate() {
             "src/reference.rs",
             "src/runtime.rs",
             "src/schema.rs",
+            "src/steps.rs",
             "src/structs.rs",
             "src/tokens.rs",
             "typebridge/migration-history.json",

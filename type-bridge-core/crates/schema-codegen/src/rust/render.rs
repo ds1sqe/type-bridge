@@ -53,6 +53,10 @@ pub(super) fn render(
             "src/plan.rs".to_owned(),
             super::plan::render(projection)?.into_bytes(),
         ),
+        (
+            "src/steps.rs".to_owned(),
+            super::steps::render(projection)?.into_bytes(),
+        ),
         ("src/runtime.rs".to_owned(), runtime.to_vec()),
         (
             "src/declaration.rs".to_owned(),
@@ -112,7 +116,7 @@ fn render_lib(projection: &RuntimeProjection) -> String {
     if !projection.emission().structs().is_empty() {
         output.push_str("pub use structs::*;\n");
     }
-    output.push_str("pub use plan::*;\n");
+    output.push_str("pub use plan::*;\npub mod steps;\npub use steps::*;\n");
     if !projection.playing_facts().is_empty()
         || projection
             .models()
@@ -2486,7 +2490,7 @@ fn read_members(
     Ok(members)
 }
 
-fn projected_type(
+pub(super) fn projected_type(
     projection: &RuntimeProjection,
     value: &ProjectedTypeRef,
 ) -> Result<String, Diagnostic> {
@@ -2592,7 +2596,7 @@ fn function_element_type(
     })
 }
 
-fn projected_field_value<'a>(
+pub(super) fn projected_field_value<'a>(
     model: &'a ModelProjection,
     id: &OwnsFactId,
 ) -> Result<&'a ProjectedTypeRef, Diagnostic> {
@@ -2754,7 +2758,7 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
             format!("complete model {id:?}"),
         )?;
         if matches!(id.kind(), TypeKind::Entity | TypeKind::Relation) {
-            for suffix in ["Handle", "Set", "Match"] {
+            for suffix in ["Handle", "Set", "Match", "Fields", "Insert"] {
                 reserve_rust_name(
                     &mut reservations,
                     "root",
@@ -2762,7 +2766,16 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
                     format!("plan {suffix} for {id:?}"),
                 )?;
             }
-            for name in ["matching", "matching_by", "subtypes", "by_iid"] {
+            for name in [
+                "matching",
+                "matching_by",
+                "__subtypes",
+                "by_iid",
+                "get",
+                "all",
+                "where_",
+                "subtypes",
+            ] {
                 reserve_rust_name(
                     &mut reservations,
                     model_name,
@@ -2771,7 +2784,7 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
                 )?;
             }
             if crate::supports_scalar_plan_writes(model) {
-                for name in ["insert", "put"] {
+                for name in ["__insert", "__put", "insert", "put"] {
                     reserve_rust_name(
                         &mut reservations,
                         model_name,
@@ -2795,7 +2808,7 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
                 )?;
             }
             if id.kind() == TypeKind::Entity && crate::supports_scalar_plan_writes(model) {
-                for name in ["insert_many", "put_many"] {
+                for name in ["__insert_many", "__put_many"] {
                     reserve_rust_name(
                         &mut reservations,
                         model_name,

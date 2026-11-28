@@ -1,6 +1,7 @@
 use type_bridge_contract::error_code::ErrorCode;
 mod plan;
 mod render;
+mod steps;
 
 use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::projection::{

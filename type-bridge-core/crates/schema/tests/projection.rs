@@ -1796,7 +1796,7 @@ fn reserved_model_members_escape_only_in_the_target_that_reserves_them() {
             ProjectionConfig::rust(),
             ProjectionHandler::rust_v1(),
             [
-                "count",
+                "count_",
                 "type_",
                 "value",
                 "where__",

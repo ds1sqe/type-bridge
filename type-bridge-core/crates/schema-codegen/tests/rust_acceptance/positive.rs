@@ -393,7 +393,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (error.code().as_str(), error.field()),
         ("missing_required_member", "val_constrained")
     );
-    let error = Plan::build(|p| Robot::insert(p, Robot::new().robot_id(7)))
+    let error = Plan::build(|p| Robot::__insert(p, Robot::new().robot_id(7)))
         .err()
         .expect("missing required input rejected before execution");
     assert!(error.to_string().contains("missing_required_member"));

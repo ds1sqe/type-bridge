@@ -1,0 +1,92 @@
+//! The generated step layer: every plan's result type is written out, and
+//! every plan builds and explains without a connection.
+use std::marker::PhantomData;
+
+use generated::*;
+
+fn out<P: IntoPlan>(_: &P) -> PhantomData<P::Out> {
+    PhantomData
+}
+
+fn explained<P: IntoPlan>(plan: &P) {
+    plan.explain().expect("explains without a connection");
+}
+
+fn main() {
+    let person = Person::get("P1");
+    let _: PhantomData<Option<Person>> = out(&person);
+    explained(&person);
+
+    let ranked = Person::where_(Person::SCORE.ge(10).and(!Person::VAL_BOOL.eq(true)))
+        .sort((Person::SCORE.desc(), Person::IDENTIFIER))
+        .limit(5);
+    let _: PhantomData<Vec<Person>> = out(&ranked);
+    explained(&ranked);
+
+    // A family reads every subtype; its root's conditions apply.
+    let parties = Party::subtypes()
+        .where_(Party::PARTY_NAME.starts_with("A"))
+        .limit(10);
+    let _: PhantomData<Vec<PartyFamily>> = out(&parties);
+    explained(&parties);
+    let named: PhantomData<Option<PartyFamily>> = out(&Party::subtypes().first());
+    let _ = named;
+
+    // Required members are arguments; literal inserts are one model.
+    let counter = Counter::insert(1);
+    let _: PhantomData<Counter> = out(&counter);
+    explained(&counter);
+    let bumped = Counter::all();
+    let bump = bumped.set(Counter::COUNTER_VALUE, bumped.counter_value() + 1);
+    let _: PhantomData<Vec<Counter>> = out(&bump);
+    explained(&bump);
+    let _: PhantomData<u64> = out(&bumped.delete().count());
+
+    // A required role is an argument, an optional one a setter; reading a
+    // binding makes the insert rows.
+    let interaction = Interaction::insert("I1", &person).nickname("hello");
+    let _: PhantomData<Vec<Interaction>> = out(&interaction);
+    explained(&interaction);
+    let charged = plan((
+        person.set(Person::SCORE, person.score() - 1),
+        Interaction::insert("I2", &person),
+    ))
+    .first();
+    let _: PhantomData<Option<Interaction>> = out(&charged);
+    explained(&charged);
+
+    // Two required members of one domain: every member is a setter, and an
+    // unset required one is refused when the plan is built.
+    let employee = Employee::insert()
+        .identifier("E1")
+        .party_name("Ann")
+        .rank(3);
+    let _: PhantomData<Employee> = out(&employee);
+    explained(&employee);
+    let missing = Employee::insert().identifier("E2").explain();
+    assert_eq!(
+        missing.expect_err("refused").code().as_str(),
+        "missing_required_member"
+    );
+
+    let lines = Interaction::where_(Interaction::TARGET.eq(&person));
+    let rows = select((&person, optional(&lines))).limit(10);
+    let _: PhantomData<Vec<(Person, Option<Interaction>)>> = out(&rows);
+    explained(&rows);
+    let pairs = cross((&Counter::all(), &Person::all())).limit(10);
+    let _: PhantomData<Vec<(Counter, Person)>> = out(&pairs);
+    explained(&pairs);
+
+    let reduced = Person::all().reduce((
+        count(),
+        sum(Person::SCORE),
+        max(Person::SCORE),
+        mean(Person::SCORE),
+    ));
+    let _: PhantomData<(u64, i64, Option<i64>, Option<f64>)> = out(&reduced);
+    explained(&reduced);
+    let grouped = Person::all().group_by(Person::SCORE).reduce((count(),));
+    let _: PhantomData<Vec<(i64, (u64,))>> = out(&grouped);
+    explained(&grouped);
+    println!("step plans explained");
+}

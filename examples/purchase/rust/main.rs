@@ -71,7 +71,7 @@ fn purchase() -> Result<Built> {
         let order = Purchase::new("O1");
         #[cfg(not(feature = "constraints"))]
         let order = Purchase::new().order_id("O1");
-        Purchase::insert(&p, order.buyer(&buyer).item(&item));
+        Purchase::__insert(&p, order.buyer(&buyer).item(&item));
     }
     p.build(&models::SCHEMA)
 }
@@ -267,7 +267,7 @@ fn insert_named_doctor(p: &Recording<AppSchema>, on_call: bool) {
     let doctor = Doctor::new("D1");
     #[cfg(not(feature = "constraints"))]
     let doctor = Doctor::new().name("D1");
-    Doctor::insert(p, doctor.on_call(on_call));
+    Doctor::__insert(p, doctor.on_call(on_call));
 }
 
 /// The doctor whose name the constraints suite inserts twice.

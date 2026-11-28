@@ -19,6 +19,7 @@ use support::{CARGO_MUTEX, Stage, cargo_with_env, repository_root, write_package
 
 const POSITIVE: &str = include_str!("rust_acceptance/positive.rs");
 const NEGATIVE: &str = include_str!("rust_acceptance/negative.rs");
+const STEPS_POSITIVE: &str = include_str!("rust_acceptance/steps_positive.rs");
 const PROJECTED_PARITY: &str = include_str!("rust_acceptance/projected_parity.rs");
 const PROJECTED_FOREIGN_NEGATIVE: &str =
     include_str!("rust_acceptance/projected_foreign_negative.rs");
@@ -4644,4 +4645,168 @@ fn refuses_abstract_attribute_ownership_with_a_source_diagnostic() {
     support::assert_abstract_attribute_ownership_refused(
         type_bridge_contract::projection::BindingTarget::Rust,
     );
+}
+
+/// The generated step layer types every plan's result and explains it
+/// without a connection; each misuse fails to compile on its own, with
+/// its message.
+#[test]
+fn generated_step_layer_types_plans_and_refuses_misuse() {
+    let stage = Stage::new();
+    write_package(&emit(), &stage.path().join("generated"));
+    let positive = stage.path().join("steps-positive");
+    write_consumer(&positive, "rust-steps-positive", STEPS_POSITIVE);
+    let output = cargo_with_env(
+        &[
+            "run",
+            "--quiet",
+            "--manifest-path",
+            positive.join("Cargo.toml").to_str().unwrap(),
+        ],
+        &[],
+    );
+    assert!(
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout).contains("step plans explained"),
+        "positive step consumer failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+
+    let cases = [
+        (
+            "read-fires-write",
+            "db.read(counter.set(Counter::COUNTER_VALUE, 1)).await?;",
+            "a write plan cannot be fired by `read`",
+        ),
+        (
+            "wrong-value-type",
+            "let _ = counter.set(Counter::COUNTER_VALUE, \"x\");",
+            "cannot be written to a",
+        ),
+        (
+            "other-model-condition",
+            "let _ = Counter::where_(Person::SCORE.gt(1));",
+            "mismatched types",
+        ),
+        (
+            "unordered-comparison",
+            "let _ = Person::where_(Person::VAL_BOOL.gt(true));",
+            "`ValBool: OrderedValued`",
+        ),
+        (
+            "last-step-without-rows",
+            "let _ = plan((counter.set(Counter::COUNTER_VALUE, 1), counter.counter_value()));",
+            "cannot end a plan",
+        ),
+        (
+            "not-a-step",
+            "let _ = plan((3, counter.delete()));",
+            "is not a step",
+        ),
+        (
+            "narrowed-before-another-step",
+            "let _ = plan((counter.delete().first(), counter.delete()));",
+            "is not a step",
+        ),
+        (
+            "read-fires-write-selection",
+            "let event = Event::insert(&person); db.read(select((&event, &person))).await?;",
+            "a write plan cannot be fired by `read`",
+        ),
+        (
+            "wrong-role-player",
+            "let _ = Interaction::insert(\"I1\", &counter);",
+            "mismatched types",
+        ),
+        (
+            "wrong-role-condition",
+            "let _ = Interaction::where_(Interaction::TARGET.eq(&counter));",
+            "mismatched types",
+        ),
+        (
+            "write-in-read-transaction",
+            "let mut tx = db.read_transaction().await?; tx.stage(counter.delete())?;",
+            "a write plan cannot be staged in a read transaction",
+        ),
+        (
+            "missing-required-insert-argument",
+            "let _ = Counter::insert();",
+            "takes 1 argument but 0 arguments were supplied",
+        ),
+        (
+            "not-a-plan",
+            "db.write(counter.counter_value()).await?;",
+            "is not a plan",
+        ),
+        (
+            "set-a-key",
+            "let _ = person.set(Person::IDENTIFIER, \"x\");",
+            "a `Key` field cannot be set",
+        ),
+        (
+            "set-a-multi-valued-field",
+            "let _ = person.set(Person::ALIASES, \"x\");",
+            "a `Multiple` field cannot be set",
+        ),
+        (
+            "sum-of-a-string",
+            "let _ = Person::all().reduce((sum(Person::IDENTIFIER),));",
+            "values cannot be summed",
+        ),
+        (
+            "get-without-a-key",
+            "let _ = Counter::get(1);",
+            "no function or associated item named `get`",
+        ),
+        (
+            "field-of-another-binding",
+            "let _ = counter.set(Counter::COUNTER_VALUE, person.identifier());",
+            "cannot be written to a",
+        ),
+        (
+            "subtypes-without-a-family",
+            "let _ = Counter::subtypes();",
+            "no function or associated item named `subtypes`",
+        ),
+        (
+            "family-with-a-subtype-condition",
+            "let _ = Party::subtypes().where_(Employee::RANK.gt(1));",
+            "mismatched types",
+        ),
+        // rustc suggests `Iterator::all` here; the code is what is stable.
+        ("all-of-an-abstract-model", "let _ = Party::all();", "E0599"),
+        (
+            "exists-after-a-write",
+            "let _ = counter.delete().exists();",
+            "E0271",
+        ),
+        (
+            "setter-of-a-positional-member",
+            "let _ = Counter::insert(1).counter_value(2);",
+            "no method named `counter_value`",
+        ),
+    ];
+    for (name, body, reason) in cases {
+        let consumer = stage.path().join(format!("steps-{name}"));
+        let source = format!(
+            "#![allow(unused)]\nuse generated::*;\nasync fn case(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {{\n    let person = Person::get(\"P1\");\n    let counter = Counter::all();\n    {body}\n    Ok(())\n}}\nfn main() {{}}\n"
+        );
+        write_consumer_with_features(&consumer, &format!("steps-{name}"), &source, &[]);
+        let output = cargo_with_env(
+            &[
+                "check",
+                "--offline",
+                "--manifest-path",
+                consumer.join("Cargo.toml").to_str().unwrap(),
+            ],
+            &[],
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{name} unexpectedly compiled");
+        assert!(
+            stderr.contains(reason),
+            "{name}: expected `{reason}`\n{stderr}"
+        );
+    }
 }

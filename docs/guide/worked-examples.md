@@ -98,7 +98,7 @@ Plan::build(|p| {
     let buyer = buyer.clone().where_(buyer.balance().ge(item.price()));
     item.set().stock(item.stock() - 1_i64);
     buyer.set().balance(buyer.balance() - item.price());
-    OrderLine::insert(p, OrderLine::new().order_id("O1").quantity(1).buyer(&buyer).item(&item))
+    OrderLine::__insert(p, OrderLine::new().order_id("O1").quantity(1).buyer(&buyer).item(&item))
 })
 ```
 
@@ -646,7 +646,7 @@ Plan.build(() => Document.subtypes().where(Document.status.eq("archived")).delet
 <!-- walkthrough:delete_subtypes:call:rust -->
 ```rust
 Plan::build(|p| {
-    let documents = Document::subtypes(p);
+    let documents = Document::__subtypes(p);
     documents.clone().where_(documents.status().eq("archived")).delete_returning()
 })
 ```
@@ -865,7 +865,7 @@ Plan.build(() => Item.insertMany(Array.from({ length: 10_000 }, (_, n) => ({ sku
 
 <!-- walkthrough:bulk_insert:call:rust -->
 ```rust
-Plan::build(|p| Item::insert_many(p, (0..10_000).map(|n| Item::new(format!("B{n}")).price(3).stock(10))))
+Plan::build(|p| Item::__insert_many(p, (0..10_000).map(|n| Item::new(format!("B{n}")).price(3).stock(10))))
 ```
 
 ### C
@@ -1765,7 +1765,7 @@ let new_item = item("I2", 4, 3)?;
 let new_order = Plan::build(|p| {
     let buyer = Account::matching(p, "A2");
     let item = Item::matching(p, "I2");
-    OrderLine::insert(p, OrderLine::new().order_id("O2").quantity(1).buyer(&buyer).item(&item))
+    OrderLine::__insert(p, OrderLine::new().order_id("O2").quantity(1).buyer(&buyer).item(&item))
 })?;
 let mut tx = db.transaction(Default::default());
 let account_pending = tx.stage(&new_account)?;

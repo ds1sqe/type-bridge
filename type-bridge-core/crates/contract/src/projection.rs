@@ -991,6 +991,19 @@ pub const RUST_MODEL_RESERVED_NAMES: &[&str] = &[
     "iid_in",
     // `Selectable::binding_key(self)` would make a member call ambiguous (E0034).
     "binding_key",
+    // Step-value class factories and binding, row and plan methods.
+    "get",
+    "all",
+    "sort",
+    "reduce",
+    "group_by",
+    "first",
+    "one",
+    "count",
+    "exists",
+    "limit",
+    "offset",
+    "explain",
 ];
 
 /// Generated Python public namespace reservations shared with projection.
@@ -1133,6 +1146,17 @@ pub const RUST_TYPE_RESERVED_NAMES: &[&str] = &[
     "TypeToken",
     "FieldToken",
     "FieldKind",
+    "IntoPlan",
+    "RowStage",
+    "count",
+    "cross",
+    "max",
+    "mean",
+    "median",
+    "min",
+    "optional",
+    "select",
+    "sum",
     "RoleToken",
     "PlaysToken",
     "FunctionToken",
