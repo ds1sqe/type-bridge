@@ -197,15 +197,14 @@ pub fn dispatch(callback: DebugListener) -> tracing::Dispatch {
     )
 }
 
-/// A dispatch to scope (`with_default`, `with_subscriber`) around the code
-/// whose events it receives, while other threads run outside any dispatch.
-///
-/// tracing caches each callsite's interest. While a single dispatch is
-/// registered, the first use of a callsite asks only the using thread's
-/// default, so a callsite first reached outside this dispatch would stay
-/// disabled for it. A second, process-lifetime dispatch makes the cache ask
-/// every live dispatch instead.
+/// Test support: a dispatch for capture tests that scope it around traced code.
+#[doc(hidden)]
 pub fn scoped(subscriber: impl tracing::Subscriber + Send + Sync + 'static) -> tracing::Dispatch {
+    // tracing caches each callsite's interest. While a single dispatch is
+    // registered, a callsite's first use asks only the using thread's
+    // default, so one first reached outside this dispatch would stay
+    // disabled for it; a second, process-lifetime dispatch makes the cache
+    // ask every live dispatch.
     static UNLISTENED: OnceLock<tracing::Dispatch> = OnceLock::new();
     UNLISTENED.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
     tracing::Dispatch::new(subscriber)
