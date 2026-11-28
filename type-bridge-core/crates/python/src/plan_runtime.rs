@@ -25,10 +25,6 @@ use type_bridge_schema::{
     decode_schema_authority, schema_authority_capability_vocabulary,
 };
 
-fn binding_diagnostic(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
-}
-
 /// Opaque prepared-query schema authority handle.
 #[pyclass(name = "PlanAuthority", frozen)]
 pub struct PyPlanAuthority {
@@ -227,7 +223,7 @@ pub(crate) fn schema_authority_diagnostic(error: &SchemaAuthorityError) -> Diagn
             "generated schema authority contains stale or mismatched evidence",
         ),
     };
-    binding_diagnostic(code, message)
+    Diagnostic::new(code, message)
 }
 
 fn build_plan_authority_from_schema_authority(
@@ -244,14 +240,14 @@ fn build_plan_authority_from_schema_authority(
             .semantic_fingerprint()
             .as_fingerprint()
     {
-        return Err(binding_diagnostic(
+        return Err(Diagnostic::new(
             ErrorCode::GENERATED_SCHEMA_AUTHORITY_SEMANTIC_MISMATCH,
             "generated schema authority does not belong to the installed runtime projection",
         ));
     }
     if to_canonical_json(verified.resolved_schema().semantic_fingerprint())? != semantic_fingerprint
     {
-        return Err(binding_diagnostic(
+        return Err(Diagnostic::new(
             ErrorCode::GENERATED_SCHEMA_AUTHORITY_SEMANTIC_NONCANONICAL,
             "generated semantic fingerprint is not canonical",
         ));
