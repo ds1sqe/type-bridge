@@ -48,7 +48,8 @@ const TYPED_QUERY_CORPUS: &str =
     include_str!("../../../../tests/contracts/typed_query/corpus-v1.json");
 const ENUM_SPELLINGS: &str = include_str!("../../../../tests/contracts/enum-spellings.json");
 const DIAGNOSTIC_JSON: &str = include_str!("../../../../tests/contracts/diagnostic-json.json");
-const HEADER: &str = include_str!("../include/typebridge/type_bridge.h");
+// The query session's constants moved with it to the legacy header.
+const HEADER: &str = include_str!("../include/typebridge/type_bridge_legacy.h");
 
 const SCHEMA: &str = r#"format: typebridge.schema/v2
 attributes:

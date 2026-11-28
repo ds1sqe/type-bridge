@@ -2477,10 +2477,21 @@ fn shared_library_exports_the_current_abi() {
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     let actual = expected_exported_symbols();
 
+    // The shipped runtime exports exactly the ABI; an in-tree build with the
+    // legacy-v2 feature adds exactly the surfaces 3.0 removes.
     let expected = expected_exported_symbols();
-    assert_eq!(
-        actual, expected,
-        "shared-library exports must match the C ABI inventory"
+    let legacy = include_str!("../include/typebridge/type_bridge_legacy.h")
+        .split("TYPE_BRIDGE_CALL")
+        .skip(1)
+        .filter_map(|tail| {
+            let name = tail.trim_start().split('(').next()?.trim();
+            name.starts_with("type_bridge_").then(|| name.to_owned())
+        })
+        .collect::<BTreeSet<_>>();
+    let with_legacy = expected.union(&legacy).cloned().collect::<BTreeSet<_>>();
+    assert!(
+        actual == expected || actual == with_legacy,
+        "shared-library exports must match the C ABI inventory, with or without the legacy surfaces"
     );
 }
 
@@ -2989,8 +3000,8 @@ void type_bridge_header_compatibility_probe() {
   auto open = &fixture_schema_package_open;
   auto runtime_open = &type_bridge_runtime_open_v1;
   auto database_open = &type_bridge_database_open;
-  auto read_open = &type_bridge_read_transaction_open;
-  auto write_open = &type_bridge_write_transaction_open;
+  auto read_open = &type_bridge_database_read;
+  auto write_open = &type_bridge_database_write;
   auto generated_preflight = &type_bridge_generated_opaque_alias_preflight_v1;
   (void)abi_major;
   (void)open;
@@ -3458,8 +3469,6 @@ int main(void) {
     .expect("pkg-config consumer source is written");
     let executable = stage.path().join("pkg-config-consumer");
     let mut compile = Command::new(compiler);
-    // The legacy authoring layers, until the producers move to steps.
-    compile.arg("-DTYPE_BRIDGE_C_LEGACY_V2");
     compile
         .args([
             "-std=c17",

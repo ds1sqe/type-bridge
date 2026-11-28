@@ -733,7 +733,10 @@ fn validate_result_fence(
 }
 
 /// Open one exact-model projected batch builder.
-#[unsafe(export_name = "type_bridge_projected_batch_builder_open_v1")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_projected_batch_builder_open_v1")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_projected_batch_builder_open_v1_impl(
     package: *const TypeBridgeSchemaPackage,
     model: *const TypeBridgeProjectedTokenV1,
@@ -825,7 +828,10 @@ pub(crate) unsafe extern "C" fn type_bridge_projected_batch_builder_open_v1_impl
 }
 
 /// Add one copied row.
-#[unsafe(export_name = "type_bridge_projected_batch_builder_add_v1")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_projected_batch_builder_add_v1")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_projected_batch_builder_add_v1_impl(
     builder: *mut TypeBridgeProjectedBatchBuilder,
     iid: *const TypeBridgeIid,
@@ -891,7 +897,10 @@ pub(crate) unsafe extern "C" fn type_bridge_projected_batch_builder_add_v1_impl(
 }
 
 /// Recoverably finish one builder.
-#[unsafe(export_name = "type_bridge_projected_batch_builder_finish")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_projected_batch_builder_finish")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_projected_batch_builder_finish_impl(
     builder: *mut *mut TypeBridgeProjectedBatchBuilder,
     out_batch: *mut *mut TypeBridgeProjectedBatch,
@@ -964,7 +973,10 @@ pub(crate) unsafe extern "C" fn type_bridge_projected_batch_builder_finish_impl(
 }
 
 /// Close one builder.
-#[unsafe(export_name = "type_bridge_projected_batch_builder_close")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_projected_batch_builder_close")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_projected_batch_builder_close_impl(
     builder: *mut *mut TypeBridgeProjectedBatchBuilder,
 ) -> TypeBridgeStatus {
@@ -973,7 +985,10 @@ pub(crate) unsafe extern "C" fn type_bridge_projected_batch_builder_close_impl(
 }
 
 /// Close one immutable batch.
-#[unsafe(export_name = "type_bridge_projected_batch_close")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_projected_batch_close")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_projected_batch_close_impl(
     batch: *mut *mut TypeBridgeProjectedBatch,
 ) -> TypeBridgeStatus {
@@ -1268,7 +1283,10 @@ fn execution_outputs(
 }
 
 /// Execute one batch through an owned database transaction.
-#[unsafe(export_name = "type_bridge_database_projected_batch_execute_v1")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_database_projected_batch_execute_v1")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_database_projected_batch_execute_v1_impl(
     database: *const TypeBridgeDatabase,
     batch: *const TypeBridgeProjectedBatch,
@@ -1291,7 +1309,10 @@ pub(crate) unsafe extern "C" fn type_bridge_database_projected_batch_execute_v1_
     }
 }
 
-#[unsafe(export_name = "type_bridge_database_projected_batch_delete_returning")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_database_projected_batch_delete_returning")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_database_projected_batch_delete_returning_impl(
     database: *const TypeBridgeDatabase,
     batch: *const TypeBridgeProjectedBatch,
@@ -1315,7 +1336,10 @@ pub(crate) unsafe extern "C" fn type_bridge_database_projected_batch_delete_retu
 }
 
 /// Explain one database batch without provider I/O.
-#[unsafe(export_name = "type_bridge_database_projected_batch_explain_v1")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_database_projected_batch_explain_v1")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_database_projected_batch_explain_v1_impl(
     database: *const TypeBridgeDatabase,
     batch: *const TypeBridgeProjectedBatch,
@@ -1339,7 +1363,10 @@ pub(crate) unsafe extern "C" fn type_bridge_database_projected_batch_explain_v1_
 }
 
 /// Explain one database returning delete without provider I/O.
-#[unsafe(export_name = "type_bridge_database_projected_batch_explain_delete_returning")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_database_projected_batch_explain_delete_returning")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_database_projected_batch_explain_delete_returning_impl(
     database: *const TypeBridgeDatabase,
     batch: *const TypeBridgeProjectedBatch,
@@ -1411,7 +1438,10 @@ unsafe fn database_execute(
 }
 
 /// Execute one batch through a borrowed write transaction.
-#[unsafe(export_name = "type_bridge_write_transaction_projected_batch_execute_v1")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_write_transaction_projected_batch_execute_v1")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_write_transaction_projected_batch_execute_v1_impl(
     transaction: *const TypeBridgeWriteTransaction,
     batch: *const TypeBridgeProjectedBatch,
@@ -1434,7 +1464,10 @@ pub(crate) unsafe extern "C" fn type_bridge_write_transaction_projected_batch_ex
     }
 }
 
-#[unsafe(export_name = "type_bridge_write_transaction_projected_batch_delete_returning")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_write_transaction_projected_batch_delete_returning")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_write_transaction_projected_batch_delete_returning_impl(
     transaction: *const TypeBridgeWriteTransaction,
     batch: *const TypeBridgeProjectedBatch,
@@ -1458,7 +1491,10 @@ pub(crate) unsafe extern "C" fn type_bridge_write_transaction_projected_batch_de
 }
 
 /// Explain one write-transaction batch without provider I/O.
-#[unsafe(export_name = "type_bridge_write_transaction_projected_batch_explain_v1")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_write_transaction_projected_batch_explain_v1")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_write_transaction_projected_batch_explain_v1_impl(
     transaction: *const TypeBridgeWriteTransaction,
     batch: *const TypeBridgeProjectedBatch,
@@ -1482,7 +1518,10 @@ pub(crate) unsafe extern "C" fn type_bridge_write_transaction_projected_batch_ex
 }
 
 /// Explain one write-transaction returning delete without provider I/O.
-#[unsafe(export_name = "type_bridge_write_transaction_projected_batch_explain_delete_returning")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_write_transaction_projected_batch_explain_delete_returning")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_write_transaction_projected_batch_explain_delete_returning_impl(
     transaction: *const TypeBridgeWriteTransaction,
     batch: *const TypeBridgeProjectedBatch,
@@ -1558,7 +1597,10 @@ unsafe fn write_transaction_execute(
 }
 
 /// Execute a projected batch through the proxy's single staged request.
-#[unsafe(export_name = "type_bridge_proxy_connection_projected_batch_execute")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_proxy_connection_projected_batch_execute")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_proxy_connection_projected_batch_execute(
     proxy: *const TypeBridgeProxyConnection,
     batch: *const TypeBridgeProjectedBatch,
@@ -1582,7 +1624,10 @@ pub(crate) unsafe extern "C" fn type_bridge_proxy_connection_projected_batch_exe
 }
 
 /// Return every deleted root through the proxy's single staged request.
-#[unsafe(export_name = "type_bridge_proxy_connection_projected_batch_delete_returning")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_proxy_connection_projected_batch_delete_returning")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_proxy_connection_projected_batch_delete_returning(
     proxy: *const TypeBridgeProxyConnection,
     batch: *const TypeBridgeProjectedBatch,
@@ -1606,7 +1651,10 @@ pub(crate) unsafe extern "C" fn type_bridge_proxy_connection_projected_batch_del
 }
 
 /// Explain the proxy's staged batch request without provider I/O.
-#[unsafe(export_name = "type_bridge_proxy_connection_projected_batch_explain")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_proxy_connection_projected_batch_explain")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_proxy_connection_projected_batch_explain(
     proxy: *const TypeBridgeProxyConnection,
     batch: *const TypeBridgeProjectedBatch,
@@ -1630,7 +1678,10 @@ pub(crate) unsafe extern "C" fn type_bridge_proxy_connection_projected_batch_exp
 }
 
 /// Explain the proxy's staged returning delete without provider I/O.
-#[unsafe(export_name = "type_bridge_proxy_connection_projected_batch_explain_delete_returning")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_proxy_connection_projected_batch_explain_delete_returning")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_proxy_connection_projected_batch_explain_delete_returning(
     proxy: *const TypeBridgeProxyConnection,
     batch: *const TypeBridgeProjectedBatch,
@@ -1696,7 +1747,10 @@ unsafe fn proxy_execute(
 }
 
 /// Return the immutable input cardinality.
-#[unsafe(export_name = "type_bridge_projected_batch_result_count")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_projected_batch_result_count")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_projected_batch_result_count_impl(
     result: *const TypeBridgeProjectedBatchResult,
     expected_model: *const TypeBridgeProjectedTokenV1,
@@ -1739,7 +1793,10 @@ pub(crate) unsafe extern "C" fn type_bridge_projected_batch_result_count_impl(
 }
 
 /// Clone one projected result thing.
-#[unsafe(export_name = "type_bridge_projected_batch_result_thing_at")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_projected_batch_result_thing_at")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_projected_batch_result_thing_at_impl(
     result: *const TypeBridgeProjectedBatchResult,
     expected_model: *const TypeBridgeProjectedTokenV1,
@@ -1762,7 +1819,10 @@ pub(crate) unsafe extern "C" fn type_bridge_projected_batch_result_thing_at_impl
 }
 
 /// Clone the item only when the result contains exactly one root; otherwise return null.
-#[unsafe(export_name = "type_bridge_projected_batch_result_item")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_projected_batch_result_item")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_projected_batch_result_item_impl(
     result: *const TypeBridgeProjectedBatchResult,
     expected_model: *const TypeBridgeProjectedTokenV1,
@@ -1845,7 +1905,10 @@ unsafe fn result_thing(
 }
 
 /// Close one projected batch result.
-#[unsafe(export_name = "type_bridge_projected_batch_result_close")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_projected_batch_result_close")
+)]
 pub(crate) unsafe extern "C" fn type_bridge_projected_batch_result_close_impl(
     result: *mut *mut TypeBridgeProjectedBatchResult,
 ) -> TypeBridgeStatus {
@@ -4490,13 +4553,13 @@ plays:
             "type_bridge_projected_batch_result_close",
         ] {
             assert!(
-                source.contains(&format!("#[unsafe(export_name = \"{name}\")]")),
+                source.contains(&format!("unsafe(export_name = \"{name}\")")),
                 "missing exact projected-batch export {name}",
             );
         }
         assert_eq!(
             source
-                .matches("#[unsafe(export_name = \"type_bridge_")
+                .matches("unsafe(export_name = \"type_bridge_")
                 .count(),
             21
         );

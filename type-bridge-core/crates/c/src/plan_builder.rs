@@ -462,7 +462,7 @@ unsafe fn run(
 }
 
 /// Create an empty plan builder.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_new(
     out_builder: *mut *mut TypeBridgePlanBuilder,
 ) -> TypeBridgeStatus {
@@ -488,7 +488,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_free(builder: *mut *mut TypeBr
 }
 
 /// Register a thing type identity: `kind` is ENTITY or RELATION.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_type(
     builder: *mut TypeBridgePlanBuilder,
     kind: u32,
@@ -504,7 +504,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_type(
 }
 
 /// Register the ownership of `attribute` by the registered type `owner`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_owns(
     builder: *mut TypeBridgePlanBuilder,
     owner: u32,
@@ -520,7 +520,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_owns(
 }
 
 /// Register the role `role` declared by the registered relation type.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_role(
     builder: *mut TypeBridgePlanBuilder,
     relation: u32,
@@ -536,7 +536,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_role(
 }
 
 /// Match things of exactly the registered type.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_exact(
     builder: *mut TypeBridgePlanBuilder,
     type_id: u32,
@@ -551,7 +551,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_exact(
 }
 
 /// Match things of the registered type or any subtype.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_subtypes(
     builder: *mut TypeBridgePlanBuilder,
     type_id: u32,
@@ -566,7 +566,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_subtypes(
 }
 
 /// Bind the value of `owner`'s registered field.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_field(
     builder: *mut TypeBridgePlanBuilder,
     owner: u32,
@@ -587,7 +587,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_field(
 }
 
 /// Require `relation` to link `player` in the registered role.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_links(
     builder: *mut TypeBridgePlanBuilder,
     relation: u32,
@@ -608,7 +608,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_links(
 }
 
 /// Require `left comparator right` over plain operands.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_compare(
     builder: *mut TypeBridgePlanBuilder,
     left_kind: u32,
@@ -659,7 +659,7 @@ fn value_type(kind: i32) -> Option<ValueTypeTag> {
 
 /// Declare a typed input column; `value_type` is a
 /// `type_bridge_projected_value_kind_t` and `optional` is zero or one.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_input(
     builder: *mut TypeBridgePlanBuilder,
     name: TypeBridgeByteView,
@@ -691,7 +691,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_input(
 }
 
 /// Bind `name` to an operand or a registered expression.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_let(
     builder: *mut TypeBridgePlanBuilder,
     name: TypeBridgeByteView,
@@ -712,7 +712,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_let(
 }
 
 /// Register `left op right`; `op` is a TYPE_BRIDGE_PLAN_ARITH_* constant.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_expr_arith(
     builder: *mut TypeBridgePlanBuilder,
     op: u32,
@@ -754,7 +754,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_expr_arith(
 
 /// Register a builtin call; `function` is a TYPE_BRIDGE_PLAN_CALL_* constant.
 /// A unary function takes `second_kind` TYPE_BRIDGE_PLAN_OPERAND_NONE.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_expr_call(
     builder: *mut TypeBridgePlanBuilder,
     function: u32,
@@ -800,7 +800,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_expr_call(
 }
 
 /// Replace `owner`'s registered field value with a plain operand.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_update(
     builder: *mut TypeBridgePlanBuilder,
     owner: u32,
@@ -824,7 +824,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_update(
 }
 
 /// Set `relation`'s registered role player to `player`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_update_player(
     builder: *mut TypeBridgePlanBuilder,
     relation: u32,
@@ -845,7 +845,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_update_player(
 }
 
 /// Add a role player, preserving the relation's existing players.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_link(
     builder: *mut TypeBridgePlanBuilder,
     relation: u32,
@@ -866,7 +866,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_link(
 }
 
 /// Create a thing of the registered type.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_insert(
     builder: *mut TypeBridgePlanBuilder,
     type_id: u32,
@@ -882,7 +882,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_insert(
 
 /// Match a thing of the registered type with its fields and players, or
 /// create it.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_put(
     builder: *mut TypeBridgePlanBuilder,
     type_id: u32,
@@ -897,7 +897,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_put(
 }
 
 /// Give an inserted or put thing a registered field value.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_thing_field(
     builder: *mut TypeBridgePlanBuilder,
     thing: u32,
@@ -921,7 +921,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_thing_field(
 }
 
 /// Give an inserted or put relation the `player` in a registered role.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_thing_player(
     builder: *mut TypeBridgePlanBuilder,
     thing: u32,
@@ -942,7 +942,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_thing_player(
 }
 
 /// Delete `thing`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_delete(
     builder: *mut TypeBridgePlanBuilder,
     thing: u32,
@@ -959,7 +959,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_delete(
 }
 
 /// Delete `owner`'s registered field ownership, keeping the owner.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_delete_field(
     builder: *mut TypeBridgePlanBuilder,
     owner: u32,
@@ -977,7 +977,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_delete_field(
 }
 
 /// Remove `player` from `relation`'s registered role.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_delete_player(
     builder: *mut TypeBridgePlanBuilder,
     relation: u32,
@@ -999,7 +999,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_delete_player(
 
 /// Restrict an existing matched thing to its canonical provider IID.
 /// IID syntax and binding admission remain core validation rules.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_by_iid(
     builder: *mut TypeBridgePlanBuilder,
     owner: u32,
@@ -1033,7 +1033,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_by_iid(
 
 /// Add one input row of `count` value ids, positional by input column.
 /// TYPE_BRIDGE_PLAN_VALUE_ABSENT leaves an optional cell empty.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_row(
     builder: *mut TypeBridgePlanBuilder,
     values: *const u32,
@@ -1067,7 +1067,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_row(
 }
 
 /// Project `count` bindings, in order. A write plan then answers rows.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_returning(
     builder: *mut TypeBridgePlanBuilder,
     bindings: *const u32,
@@ -1093,7 +1093,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_returning(
 }
 
 /// Describe one thing and its registered role players.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_fetch(
     builder: *mut TypeBridgePlanBuilder,
     thing: u32,
@@ -1127,7 +1127,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_fetch(
 }
 
 /// Answer the number of matched rows of a read plan.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_count(
     builder: *mut TypeBridgePlanBuilder,
 ) -> TypeBridgeStatus {
@@ -1141,7 +1141,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_count(
 }
 
 /// Answer whether a read plan matches any row.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_exists(
     builder: *mut TypeBridgePlanBuilder,
 ) -> TypeBridgeStatus {
@@ -1185,7 +1185,7 @@ unsafe fn text_value(
 }
 
 /// Register a UTF-8 string value.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_value_string(
     builder: *mut TypeBridgePlanBuilder,
     input: TypeBridgeByteView,
@@ -1202,7 +1202,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_value_string(
 }
 
 /// Register a signed 64-bit value.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_value_integer_64(
     builder: *mut TypeBridgePlanBuilder,
     input: i64,
@@ -1217,7 +1217,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_value_integer_64(
 }
 
 /// Register a finite binary64 value from its exact IEEE-754 bits.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_value_double_64(
     builder: *mut TypeBridgePlanBuilder,
     input_bits: u64,
@@ -1236,7 +1236,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_value_double_64(
 }
 
 /// Register a Boolean value from exactly zero or one.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_value_boolean(
     builder: *mut TypeBridgePlanBuilder,
     input: u8,
@@ -1255,7 +1255,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_value_boolean(
 }
 
 /// Register a date value in canonical lexical form.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_value_date(
     builder: *mut TypeBridgePlanBuilder,
     input: TypeBridgeByteView,
@@ -1270,7 +1270,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_value_date(
 }
 
 /// Register a timezone-free date-time value in canonical lexical form.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_value_datetime(
     builder: *mut TypeBridgePlanBuilder,
     input: TypeBridgeByteView,
@@ -1287,7 +1287,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_value_datetime(
 }
 
 /// Register a timezone-aware date-time value in canonical lexical form.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_value_datetime_tz(
     builder: *mut TypeBridgePlanBuilder,
     input: TypeBridgeByteView,
@@ -1304,7 +1304,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_value_datetime_tz(
 }
 
 /// Register a decimal value, which must already be normalized.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_value_decimal(
     builder: *mut TypeBridgePlanBuilder,
     input: TypeBridgeByteView,
@@ -1322,7 +1322,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_value_decimal(
 }
 
 /// Register a duration value in canonical lexical form.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_value_duration(
     builder: *mut TypeBridgePlanBuilder,
     input: TypeBridgeByteView,
@@ -1343,7 +1343,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_value_duration(
 /// same bytes. The first invalid C argument, else the core builder's first
 /// invalid call, else any plan validation failure is returned as
 /// diagnostics.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_build(
     builder: *const TypeBridgePlanBuilder,
     package: *const TypeBridgeSchemaPackage,
@@ -1429,7 +1429,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_build(
 /// Refuse a generated recording mutation after the first typed stage.
 /// # Safety
 /// A non-null builder is live and exclusively borrowed for this call.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_require_open(
     builder: *mut TypeBridgePlanBuilder,
 ) -> TypeBridgeStatus {
@@ -1449,7 +1449,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_require_open(
 /// An untouched recording returns an empty owned diagnostics handle.
 /// # Safety
 /// Builder is live; output is writable, possibly unaligned, and disjoint from inputs.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_diagnostics(
     builder: *const TypeBridgePlanBuilder,
     out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,

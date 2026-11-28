@@ -1082,7 +1082,7 @@ pub struct TypeBridgeQueryLimitOverrideV1 {
 }
 
 /// Open an isolated provider-free typed-query construction session.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_session_open(
     package: *const TypeBridgeSchemaPackage,
     out_session: *mut *mut TypeBridgeQuerySession,
@@ -1107,7 +1107,7 @@ pub unsafe extern "C" fn type_bridge_query_session_open(
 /// NULL pointer with a zero count selects the defaults. The shared engine
 /// admits the values: an unknown name, a repeated name, or an unsupported
 /// value returns `TYPE_BRIDGE_STATUS_INVALID_ARGUMENT` and opens nothing.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_session_open_with_limits(
     package: *const TypeBridgeSchemaPackage,
     overrides: *const TypeBridgeQueryLimitOverrideV1,
@@ -1255,7 +1255,7 @@ pub(crate) unsafe fn connection_query_limits(
 }
 
 /// Close an immutable query-construction session handle.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_session_close(
     session: *mut *mut TypeBridgeQuerySession,
 ) -> TypeBridgeStatus {
@@ -1264,7 +1264,7 @@ pub unsafe extern "C" fn type_bridge_query_session_close(
 }
 
 /// Open one fresh exact or subtype-inclusive model binding.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_binding_open(
     session: *const TypeBridgeQuerySession,
     model: *const TypeBridgeProjectedTokenV1,
@@ -1334,7 +1334,7 @@ pub unsafe extern "C" fn type_bridge_query_binding_open(
 }
 
 /// Close one immutable query binding.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_binding_close(
     binding: *mut *mut TypeBridgeQueryBinding,
 ) -> TypeBridgeStatus {
@@ -1343,7 +1343,7 @@ pub unsafe extern "C" fn type_bridge_query_binding_close(
 }
 
 /// Resolve one generated field token against a binding occurrence.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_field_open(
     binding: *const TypeBridgeQueryBinding,
     field: *const TypeBridgeProjectedTokenV1,
@@ -1409,7 +1409,7 @@ pub unsafe extern "C" fn type_bridge_query_field_open(
 }
 
 /// Close one immutable query field.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_field_close(
     field: *mut *mut TypeBridgeQueryField,
 ) -> TypeBridgeStatus {
@@ -1418,7 +1418,7 @@ pub unsafe extern "C" fn type_bridge_query_field_close(
 }
 
 /// Resolve one generated role token against a relation binding occurrence.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_role_open(
     binding: *const TypeBridgeQueryBinding,
     role: *const TypeBridgeProjectedTokenV1,
@@ -1480,7 +1480,7 @@ pub unsafe extern "C" fn type_bridge_query_role_open(
 }
 
 /// Close one immutable query role.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_role_close(
     role: *mut *mut TypeBridgeQueryRole,
 ) -> TypeBridgeStatus {
@@ -1489,7 +1489,7 @@ pub unsafe extern "C" fn type_bridge_query_role_close(
 }
 
 /// Resolve one exact generated schema-function token.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_function_open(
     session: *const TypeBridgeQuerySession,
     function: *const TypeBridgeProjectedTokenV1,
@@ -1548,7 +1548,7 @@ pub unsafe extern "C" fn type_bridge_query_function_open(
 }
 
 /// Close one exact generated schema-function handle.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_function_close(
     function: *mut *mut TypeBridgeQueryFunction,
 ) -> TypeBridgeStatus {
@@ -1557,7 +1557,7 @@ pub unsafe extern "C" fn type_bridge_query_function_close(
 }
 
 /// Admit one exact-package projected scalar as a function input.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_function_value_open(
     session: *const TypeBridgeQuerySession,
     value: *const TypeBridgeProjectedValue,
@@ -1620,7 +1620,7 @@ pub unsafe extern "C" fn type_bridge_query_function_value_open(
 }
 
 /// Close one session-branded schema-function value.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_function_value_close(
     value: *mut *mut TypeBridgeQueryFunctionValue,
 ) -> TypeBridgeStatus {
@@ -1667,7 +1667,7 @@ fn function_argument_graph_layout(value: TypeBridgeQueryFunctionArgumentsGraphV1
 }
 
 /// Construct one immutable, signature-checked scalar schema-function call.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_function_call_open(
     function: *const TypeBridgeQueryFunction,
     expected_function: *const TypeBridgeProjectedTokenV1,
@@ -1892,7 +1892,7 @@ pub unsafe extern "C" fn type_bridge_query_function_call_open(
 }
 
 /// Close one immutable scalar schema-function call.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_function_call_close(
     call: *mut *mut TypeBridgeQueryFunctionCall,
 ) -> TypeBridgeStatus {
@@ -1901,7 +1901,7 @@ pub unsafe extern "C" fn type_bridge_query_function_call_close(
 }
 
 /// Compare one scalar function result with one exact generated field.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_function_call_compare_field(
     call: *const TypeBridgeQueryFunctionCall,
     comparison_kind: u32,
@@ -1975,7 +1975,7 @@ pub unsafe extern "C" fn type_bridge_query_function_call_compare_field(
 }
 
 /// Compare one scalar function result with one branded projected scalar.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_function_call_compare_value(
     call: *const TypeBridgeQueryFunctionCall,
     comparison_kind: u32,
@@ -2042,7 +2042,7 @@ pub unsafe extern "C" fn type_bridge_query_function_call_compare_value(
 }
 
 /// Compare two scalar function results in the same query session.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_function_call_compare_call(
     call: *const TypeBridgeQueryFunctionCall,
     comparison_kind: u32,
@@ -2105,7 +2105,7 @@ pub unsafe extern "C" fn type_bridge_query_function_call_compare_call(
 }
 
 /// Compare one exact generated field with one scalar function result.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_field_compare_function(
     field: *const TypeBridgeQueryField,
     expected_field: *const TypeBridgeProjectedTokenV1,
@@ -2278,7 +2278,7 @@ unsafe fn binding_iid_impl(
 }
 
 /// Construct one generated-model-fenced IID predicate.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_binding_iid(
     binding: *const TypeBridgeQueryBinding,
     expected_model: *const TypeBridgeProjectedTokenV1,
@@ -2302,7 +2302,7 @@ pub unsafe extern "C" fn type_bridge_query_binding_iid(
 }
 
 /// Construct one generated-model-fenced bounded IID-set predicate.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_binding_iid_in(
     binding: *const TypeBridgeQueryBinding,
     expected_model: *const TypeBridgeProjectedTokenV1,
@@ -2327,7 +2327,7 @@ pub unsafe extern "C" fn type_bridge_query_binding_iid_in(
 }
 
 /// Compare a generated field with one exact-domain projected literal.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_field_compare_value(
     field: *const TypeBridgeQueryField,
     expected_field: *const TypeBridgeProjectedTokenV1,
@@ -2403,7 +2403,7 @@ pub unsafe extern "C" fn type_bridge_query_field_compare_value(
 }
 
 /// Compare two exact generated fields.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_field_compare_field(
     left: *const TypeBridgeQueryField,
     expected_left: *const TypeBridgeProjectedTokenV1,
@@ -2479,7 +2479,7 @@ pub unsafe extern "C" fn type_bridge_query_field_compare_field(
 }
 
 /// Construct one exact generated field-presence predicate.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_field_presence(
     field: *const TypeBridgeQueryField,
     expected_field: *const TypeBridgeProjectedTokenV1,
@@ -2532,7 +2532,7 @@ pub unsafe extern "C" fn type_bridge_query_field_presence(
 }
 
 /// Construct one exact generated role-player edge predicate.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_role_links(
     role: *const TypeBridgeQueryRole,
     expected_role: *const TypeBridgeProjectedTokenV1,
@@ -2611,7 +2611,7 @@ pub unsafe extern "C" fn type_bridge_query_role_links(
 }
 
 /// Construct one finite generated-role reachability predicate.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn type_bridge_query_session_reachable(
     session: *const TypeBridgeQuerySession,
@@ -2738,7 +2738,7 @@ pub unsafe extern "C" fn type_bridge_query_session_reachable(
 }
 
 /// Combine or negate immutable predicate trees.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_predicate_combine(
     operation: u32,
     left: *const TypeBridgeQueryPredicate,
@@ -2842,7 +2842,7 @@ pub unsafe extern "C" fn type_bridge_query_predicate_combine(
 }
 
 /// Close one immutable predicate tree.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_predicate_close(
     predicate: *mut *mut TypeBridgeQueryPredicate,
 ) -> TypeBridgeStatus {
@@ -2851,7 +2851,7 @@ pub unsafe extern "C" fn type_bridge_query_predicate_close(
 }
 
 /// Open one immutable exact-field stable order term.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_order_open(
     descriptor: *const TypeBridgeQueryOrderDescriptorV1,
     out_order: *mut *mut TypeBridgeQueryOrder,
@@ -2940,7 +2940,7 @@ pub unsafe extern "C" fn type_bridge_query_order_open(
 }
 
 /// Close one immutable order term.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_order_close(
     order: *mut *mut TypeBridgeQueryOrder,
 ) -> TypeBridgeStatus {
@@ -2973,7 +2973,7 @@ unsafe fn snapshot_orders(
 }
 
 /// Open one singular or collection selected output slot.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_selection_open(
     descriptor: *const TypeBridgeQuerySelectionDescriptorV1,
     out_selection: *mut *mut TypeBridgeQuerySelection,
@@ -3100,7 +3100,7 @@ pub unsafe extern "C" fn type_bridge_query_selection_open(
 }
 
 /// Close one immutable selected output slot.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_selection_close(
     selection: *mut *mut TypeBridgeQuerySelection,
 ) -> TypeBridgeStatus {
@@ -3109,7 +3109,7 @@ pub unsafe extern "C" fn type_bridge_query_selection_close(
 }
 
 /// Open one immutable positional or declaration-checked named query lineage.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_open(
     session: *const TypeBridgeQuerySession,
     descriptor: *const TypeBridgeQueryDescriptorV1,
@@ -3351,7 +3351,7 @@ unsafe fn preflight_query_transition<T>(
 }
 
 /// Add one generated-model-fenced hidden binding to an immutable query lineage.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_match(
     query: *const TypeBridgeQuery,
     binding: *const TypeBridgeQueryBinding,
@@ -3412,7 +3412,7 @@ pub unsafe extern "C" fn type_bridge_query_match(
 }
 
 /// Attach one immutable predicate by canonical conjunction.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_where(
     query: *const TypeBridgeQuery,
     predicate: *const TypeBridgeQueryPredicate,
@@ -3465,7 +3465,7 @@ pub unsafe extern "C" fn type_bridge_query_where(
 }
 
 /// Permit one generated-model-fenced topology-level cross join.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn type_bridge_query_allow_cross_join(
     query: *const TypeBridgeQuery,
@@ -3554,7 +3554,7 @@ pub unsafe extern "C" fn type_bridge_query_allow_cross_join(
 }
 
 /// Close one immutable query lineage.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_close(
     query: *mut *mut TypeBridgeQuery,
 ) -> TypeBridgeStatus {
@@ -3933,7 +3933,7 @@ unsafe fn reducer_specs(
 }
 
 /// Open one immutable reusable terminal plan.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_terminal_open(
     query: *const TypeBridgeQuery,
     descriptor: *const TypeBridgeQueryTerminalDescriptorV1,
@@ -4252,7 +4252,7 @@ fn validate_terminal(
 }
 
 /// Close one immutable reusable terminal plan.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_terminal_close(
     terminal: *mut *mut TypeBridgeQueryTerminal,
 ) -> TypeBridgeStatus {
@@ -4674,7 +4674,7 @@ fn take_remote_claim(
 
 /// Stage one typed query with execute's nominal, resource and cancellation fences.
 /// No provider transaction opens until commit. Manager terminals are unsupported.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_staged_query_stage(
     transaction: *mut crate::staged::TypeBridgeStagedTransaction,
     terminal: *const TypeBridgeQueryTerminal,
@@ -4786,7 +4786,7 @@ fn pending_read_status(status: TypeBridgeStatus) -> TypeBridgeStatus {
 
 /// Publish a typed query result after commit; IN_USE means it has not committed.
 /// The result retains its proof independently of the pending and authoring handles.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_pending_query_result(
     pending: *const crate::staged::TypeBridgePending,
     out_result: *mut *mut TypeBridgeQueryResult,
@@ -4851,7 +4851,7 @@ pub unsafe extern "C" fn type_bridge_pending_query_result(
 }
 
 /// Execute one reusable terminal through a database-owned read transaction.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_database_query_execute(
     database: *const TypeBridgeDatabase,
     terminal: *const TypeBridgeQueryTerminal,
@@ -4983,7 +4983,7 @@ pub unsafe extern "C" fn type_bridge_database_query_execute(
 }
 
 /// Execute one reusable terminal through a caller-owned borrowed read transaction.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_read_transaction_query_execute(
     transaction: *const TypeBridgeReadTransaction,
     terminal: *const TypeBridgeQueryTerminal,
@@ -5254,7 +5254,7 @@ fn read_transaction_explain_target<'a>(
 /// # Safety
 /// As `type_bridge_database_query_execute`, with `out_bytes` in place of
 /// `out_result`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_database_query_explain(
     database: *const TypeBridgeDatabase,
     terminal: *const TypeBridgeQueryTerminal,
@@ -5286,7 +5286,7 @@ pub unsafe extern "C" fn type_bridge_database_query_explain(
 /// # Safety
 /// As `type_bridge_read_transaction_query_execute`, with `out_bytes` in
 /// place of `out_result`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_read_transaction_query_explain(
     transaction: *const TypeBridgeReadTransaction,
     terminal: *const TypeBridgeQueryTerminal,
@@ -5313,7 +5313,7 @@ pub unsafe extern "C" fn type_bridge_read_transaction_query_explain(
 }
 
 /// Open one managed caller-transport remote query context.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_remote_context_open(
     package: *const TypeBridgeSchemaPackage,
     advertisement: TypeBridgeByteView,
@@ -5399,7 +5399,7 @@ pub unsafe extern "C" fn type_bridge_query_remote_context_open(
 }
 
 /// Close one immutable caller-transport remote query context.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_remote_context_close(
     context: *mut *mut TypeBridgeQueryRemoteContext,
 ) -> TypeBridgeStatus {
@@ -5408,7 +5408,7 @@ pub unsafe extern "C" fn type_bridge_query_remote_context_close(
 }
 
 /// Prepare one fresh authenticated remote request from a reusable terminal.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_remote_prepare(
     context: *const TypeBridgeQueryRemoteContext,
     terminal: *const TypeBridgeQueryTerminal,
@@ -5530,7 +5530,7 @@ pub unsafe extern "C" fn type_bridge_query_remote_prepare(
 }
 
 /// Borrow the exact canonical request bytes owned by one pending request.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_remote_pending_request_bytes(
     pending: *const TypeBridgeQueryRemotePending,
     out_request: *mut TypeBridgeByteView,
@@ -5572,7 +5572,7 @@ pub unsafe extern "C" fn type_bridge_query_remote_pending_request_bytes(
 }
 
 /// Atomically claim the sole authenticated reply slot for a pending request.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_remote_pending_claim(
     pending: *const TypeBridgeQueryRemotePending,
     cancellation: *const TypeBridgeCancellation,
@@ -5652,7 +5652,7 @@ pub unsafe extern "C" fn type_bridge_query_remote_pending_claim(
 }
 
 /// Close one prepared pending request handle.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_remote_pending_close(
     pending: *mut *mut TypeBridgeQueryRemotePending,
 ) -> TypeBridgeStatus {
@@ -5661,7 +5661,7 @@ pub unsafe extern "C" fn type_bridge_query_remote_pending_close(
 }
 
 /// Return the maximum reply snapshot admitted for one pending exchange.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_remote_pending_response_snapshot_limit(
     pending: *const TypeBridgeQueryRemotePending,
     out_limit: *mut usize,
@@ -5700,7 +5700,7 @@ pub unsafe extern "C" fn type_bridge_query_remote_pending_response_snapshot_limi
 }
 
 /// Snapshot, authenticate, decode, and materialize one claimed remote reply.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_remote_claim_decode(
     claim: *const TypeBridgeQueryRemoteClaim,
     expected_terminal_kind: u32,
@@ -5822,7 +5822,7 @@ pub unsafe extern "C" fn type_bridge_query_remote_claim_decode(
 }
 
 /// Close one remote reply claim handle, decoded or still live.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_remote_claim_close(
     claim: *mut *mut TypeBridgeQueryRemoteClaim,
 ) -> TypeBridgeStatus {
@@ -5879,7 +5879,7 @@ unsafe fn result_scalar_preflight<T: Copy>(
 }
 
 /// Return one materialized result's closed terminal-result kind.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_result_kind(
     result: *const TypeBridgeQueryResult,
     out_kind: *mut u32,
@@ -5916,7 +5916,7 @@ pub unsafe extern "C" fn type_bridge_query_result_kind(
 }
 
 /// Return the number of rows after exact result-kind fencing.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_result_row_count(
     result: *const TypeBridgeQueryResult,
     expected_kind: u32,
@@ -6022,7 +6022,7 @@ unsafe fn checked_row_slot(
 }
 
 /// Return one exact generated row-slot multiplicity.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn type_bridge_query_result_row_slot_count(
     result: *const TypeBridgeQueryResult,
@@ -6098,7 +6098,7 @@ pub unsafe extern "C" fn type_bridge_query_result_row_slot_count(
 }
 
 /// Clone one exact/subtype-fenced projected thing from a selected row slot.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn type_bridge_query_result_row_slot_thing_at(
     result: *const TypeBridgeQueryResult,
@@ -6183,7 +6183,7 @@ pub unsafe extern "C" fn type_bridge_query_result_row_slot_thing_at(
 }
 
 /// Return page window and optional same-snapshot total metadata.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_result_page_metadata(
     result: *const TypeBridgeQueryResult,
     out_metadata: *mut TypeBridgeQueryPageMetadataV1,
@@ -6238,7 +6238,7 @@ pub unsafe extern "C" fn type_bridge_query_result_page_metadata(
 }
 
 /// Return a distinct-root count result.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_result_count(
     result: *const TypeBridgeQueryResult,
     out_count: *mut u64,
@@ -6277,7 +6277,7 @@ pub unsafe extern "C" fn type_bridge_query_result_count(
 }
 
 /// Return a distinct-root existence result.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_result_exists(
     result: *const TypeBridgeQueryResult,
     out_exists: *mut u8,
@@ -6316,7 +6316,7 @@ pub unsafe extern "C" fn type_bridge_query_result_exists(
 }
 
 /// Return the number of rows in any typed reduction result.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_result_reduction_row_count(
     result: *const TypeBridgeQueryResult,
     expected_result_kind: u32,
@@ -6358,7 +6358,7 @@ fn reduction_row(
 }
 
 /// Return the group-key kind for one reduction row.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_result_reduction_group_kind(
     result: *const TypeBridgeQueryResult,
     expected_result_kind: u32,
@@ -6421,7 +6421,7 @@ fn binding_group_contract(
 }
 
 /// Clone one generated-model-fenced binding reduction group thing.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_result_reduction_group_thing(
     result: *const TypeBridgeQueryResult,
     expected_result_kind: u32,
@@ -6508,7 +6508,7 @@ pub unsafe extern "C" fn type_bridge_query_result_reduction_group_thing(
 }
 
 /// Return the scalar-field count in one reduction group key.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_result_reduction_group_field_count(
     result: *const TypeBridgeQueryResult,
     expected_result_kind: u32,
@@ -6577,7 +6577,7 @@ fn field_contract_matches(
 }
 
 /// Clone one exact generated-field-fenced scalar group value.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_result_reduction_group_field_at(
     result: *const TypeBridgeQueryResult,
     expected_result_kind: u32,
@@ -6655,7 +6655,7 @@ pub unsafe extern "C" fn type_bridge_query_result_reduction_group_field_at(
 }
 
 /// Return kind and optionality metadata for one reducer output cell.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_result_reduction_value_metadata(
     result: *const TypeBridgeQueryResult,
     expected_result_kind: u32,
@@ -6734,7 +6734,7 @@ fn reduced_value(
 }
 
 /// Return one exact count reducer cell.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_result_reduction_value_count(
     result: *const TypeBridgeQueryResult,
     expected_result_kind: u32,
@@ -6770,7 +6770,7 @@ pub unsafe extern "C" fn type_bridge_query_result_reduction_value_count(
 }
 
 /// Return one present long-domain reducer cell.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_result_reduction_value_integer_64(
     result: *const TypeBridgeQueryResult,
     expected_result_kind: u32,
@@ -6806,7 +6806,7 @@ pub unsafe extern "C" fn type_bridge_query_result_reduction_value_integer_64(
 }
 
 /// Return exact finite IEEE-754 bits from one present double reducer cell.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_result_reduction_value_double_64_bits(
     result: *const TypeBridgeQueryResult,
     expected_result_kind: u32,
@@ -6842,7 +6842,7 @@ pub unsafe extern "C" fn type_bridge_query_result_reduction_value_double_64_bits
 }
 
 /// Close one materialized typed-query result.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_query_result_close(
     result: *mut *mut TypeBridgeQueryResult,
 ) -> TypeBridgeStatus {

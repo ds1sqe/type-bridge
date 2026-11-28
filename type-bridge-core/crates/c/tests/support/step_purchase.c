@@ -5,7 +5,8 @@
  * one row: order O1 with buyer balance 60 and item stock 1), stages two
  * counted purchases in one transaction (1, then 0 for lack of stock),
  * counts the purchases with a read (2), unlinks the item from both lines
- * and links it back, reads the buyer once with both lines collected, and
+ * and links it back, reads the buyer once with both lines collected,
+ * refuses reading both lines through handles derived with one item, and
  * checks that a read refuses a write. Directly, every statement sent appears in the explanation. Every
  * owner is released on every path, so the sanitizers see no leak. */
 #include <shop/models.h>
@@ -45,6 +46,13 @@ static void report(type_bridge_execution_diagnostics_t *diagnostics) {
     fprintf(stderr, "%.*s: %.*s\n", (int)item.code.length,
             (const char *)item.code.data, (int)item.message.length,
             (const char *)item.message.data);
+}
+
+static int has_code(type_bridge_execution_diagnostics_t *diagnostics, const char *code) {
+  type_bridge_execution_diagnostic_view_v1_t item;
+  return diagnostics != NULL &&
+         type_bridge_execution_diagnostics_get_v1(diagnostics, 0, &item) == TYPE_BRIDGE_STATUS_OK &&
+         item.code.length == strlen(code) && memcmp(item.code.data, code, item.code.length) == 0;
 }
 
 /* Provider statements the direct database sent, as raw JSON strings. */
@@ -108,6 +116,9 @@ int main(int argc, char **argv) {
   type_bridge_schema_package_t *package = NULL;
   type_bridge_database_t *database = NULL;
   type_bridge_proxy_connection_t *proxy = NULL;
+  /* Handles derived with tighter limits, then with looser ones. */
+  type_bridge_database_t *derived_database[2] = {NULL, NULL};
+  type_bridge_proxy_connection_t *derived_proxy[2] = {NULL, NULL};
   type_bridge_plan_builder_t *p = NULL;
   type_bridge_canonical_bytes_t *explanation = NULL;
   type_bridge_rows_result_t *rows = NULL, *counted[2] = {NULL, NULL};
@@ -202,6 +213,43 @@ int main(int argc, char **argv) {
     EXPECT(number == (index == 0 ? 1 : 0));
   }
 
+  /* A handle derived with one item refuses reading both lines, and one
+   * derived from it with looser limits is clamped to it; the parent reads. */
+  {
+    type_bridge_query_execution_limits_v1_t tight = TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_V1_DEFAULT;
+    type_bridge_query_execution_limits_v1_t loose = TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_V1_DEFAULT;
+    tight.items = 1;
+    CHECK(shop_order_line_all(p, &lines));
+    CHECK(shop_order_line_rows(p, lines, &rows_step));
+    if (direct) {
+      CHECK(type_bridge_database_with_limits(database, &tight, &derived_database[0], &diagnostics));
+      CHECK(type_bridge_database_with_limits(derived_database[0], &loose, &derived_database[1],
+                                             &diagnostics));
+    } else {
+      CHECK(type_bridge_proxy_connection_with_limits(proxy, &tight, &derived_proxy[0], &diagnostics));
+      CHECK(type_bridge_proxy_connection_with_limits(derived_proxy[0], &loose, &derived_proxy[1],
+                                                     &diagnostics));
+    }
+    for (index = 0; index < 2; ++index) {
+      EXPECT((direct ? type_bridge_database_read(derived_database[index], p, &rows_step, 1,
+                                                 TYPE_BRIDGE_PLAN_STEP_ROWS, &rows, &diagnostics)
+                     : type_bridge_proxy_connection_read(derived_proxy[index], p, &rows_step, 1,
+                                                         TYPE_BRIDGE_PLAN_STEP_ROWS, &rows,
+                                                         &diagnostics)) != TYPE_BRIDGE_STATUS_OK);
+      EXPECT(rows == NULL && has_code(diagnostics, "processed_item_limit"));
+      type_bridge_execution_diagnostics_close(&diagnostics);
+    }
+    if (direct)
+      CHECK(type_bridge_database_read(database, p, &rows_step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                      &rows, &diagnostics));
+    else
+      CHECK(type_bridge_proxy_connection_read(proxy, p, &rows_step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                              &rows, &diagnostics));
+    CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+    EXPECT(count == 2);
+    type_bridge_rows_result_free(&rows);
+  }
+
   /* A read counts both purchases and refuses a write. */
   CHECK(shop_order_line_all(p, &lines));
   CHECK(shop_order_line_rows(p, lines, &rows_step));
@@ -281,11 +329,21 @@ cleanup:
   type_bridge_canonical_bytes_close(&explanation);
   type_bridge_plan_builder_free(&p);
   type_bridge_execution_diagnostics_close(&diagnostics);
+  /* Parents close first: a derived handle outlives its parent. */
   if (proxy != NULL && type_bridge_proxy_connection_close(&proxy) != TYPE_BRIDGE_STATUS_OK)
     failed = 1;
   if (database != NULL &&
       type_bridge_database_close(&database, &diagnostics) != TYPE_BRIDGE_STATUS_OK)
     failed = 1;
+  for (index = 0; index < 2; ++index) {
+    if (derived_proxy[index] != NULL &&
+        type_bridge_proxy_connection_close(&derived_proxy[index]) != TYPE_BRIDGE_STATUS_OK)
+      failed = 1;
+    if (derived_database[index] != NULL &&
+        type_bridge_database_close(&derived_database[index], &diagnostics) !=
+            TYPE_BRIDGE_STATUS_OK)
+      failed = 1;
+  }
   type_bridge_execution_diagnostics_close(&diagnostics);
   type_bridge_schema_package_close(&package);
   if (runtime != NULL &&

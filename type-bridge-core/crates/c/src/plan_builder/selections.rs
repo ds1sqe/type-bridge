@@ -193,7 +193,7 @@ impl TypeBridgePlanBuilder {
 /// # Safety
 /// The recording is live and exclusively borrowed. The writable output cannot
 /// overlap the recording or any captured package bytes and may be unaligned.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_hold(
     builder: *mut TypeBridgePlanBuilder,
     kind: u32,
@@ -362,7 +362,7 @@ impl AuthoredPending {
 /// # Safety
 /// The builder is live and exclusively borrowed. Both output slots are writable,
 /// disjoint, and do not overlap the builder or its borrowed package ranges.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_selection_plan(
     builder: *mut TypeBridgePlanBuilder,
     selection: u32,

@@ -88,10 +88,12 @@ pub(crate) struct BuiltStep {
 }
 
 impl BuiltStep {
-    /// The committed outcome as rows, with models from `origin`.
+    /// The committed outcome as rows, with models from `origin` built
+    /// within `limits`.
     fn rows(
         &self,
         origin: type_bridge_orm::ProjectedQueryOrigin,
+        limits: type_bridge_orm::QueryExecutionResourceLimits,
         outcome: StepOutcome,
     ) -> Result<Arc<RowsResultState>, SdkExecutionDiagnostic> {
         let plan = self
@@ -104,6 +106,7 @@ impl BuiltStep {
             registry: &self.registry,
             view_layouts: self.view_layouts.as_deref(),
             origin,
+            budget: limits.projected(),
         };
         RowsResultState::from_step(source, self.program.result(), plan, outcome).map(Arc::new)
     }
@@ -114,6 +117,7 @@ pub struct TypeBridgeStagedStep {
     staged: StagedStep,
     built: BuiltStep,
     origin: type_bridge_orm::ProjectedQueryOrigin,
+    limits: type_bridge_orm::QueryExecutionResourceLimits,
     rows: OnceLock<Arc<RowsResultState>>,
 }
 
@@ -1201,7 +1205,11 @@ unsafe fn fire(
                     .map_err(|error| (crate::execution_diagnostic::status_for(&error), error))?;
                 let outcome = staged.outcome().map_err(outcome_error)?;
                 built
-                    .rows(transaction.projected_origin(), outcome)
+                    .rows(
+                        transaction.projected_origin(),
+                        transaction.answer_limits(),
+                        outcome,
+                    )
                     .map_err(|error| (crate::execution_diagnostic::status_for(&error), error))
             });
         transaction.close();
@@ -1412,6 +1420,7 @@ pub unsafe extern "C" fn type_bridge_staged_transaction_stage_step(
                     staged,
                     built,
                     origin: transaction.projected_origin(),
+                    limits: transaction.answer_limits(),
                     rows: OnceLock::new(),
                 })
             });
@@ -1464,7 +1473,7 @@ pub unsafe extern "C" fn type_bridge_staged_step_rows(
                 .and_then(|outcome| {
                     staged
                         .built
-                        .rows(staged.origin.clone(), outcome)
+                        .rows(staged.origin.clone(), staged.limits, outcome)
                         .map_err(|error| (crate::execution_diagnostic::status_for(&error), error))
                 })
                 .map(|rows| Arc::clone(staged.rows.get_or_init(|| rows))),

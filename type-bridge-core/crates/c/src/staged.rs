@@ -100,6 +100,8 @@ pub struct TypeBridgeStagedTransaction {
     // Dropped after the transaction so the database stays busy until then.
     owner: StagedOwner,
     pending_views: Vec<Weak<PendingState>>,
+    /// The owner's limits, which bound each staged statement's answer.
+    limits: type_bridge_orm::QueryExecutionResourceLimits,
 }
 
 /// What a staged transaction runs on: a direct database, or a proxy
@@ -195,6 +197,7 @@ impl TypeBridgeStagedTransaction {
             poisoned: false,
             owner: StagedOwner::Database(guard),
             pending_views: Vec::new(),
+            limits: database.answer_ceiling(),
         })
     }
 
@@ -209,12 +212,18 @@ impl TypeBridgeStagedTransaction {
             poisoned: false,
             owner: StagedOwner::Proxy(guard),
             pending_views: Vec::new(),
+            limits: proxy.answer_limits(),
         })
     }
 
     /// The connection target this transaction's models come from.
     pub(crate) fn projected_origin(&self) -> type_bridge_orm::ProjectedQueryOrigin {
         self.owner.projected_origin()
+    }
+
+    /// The limits its statements' answers are held to.
+    pub(crate) fn answer_limits(&self) -> type_bridge_orm::QueryExecutionResourceLimits {
+        self.limits
     }
 
     /// Commit every staged statement. A commit that panics leaves the
@@ -257,7 +266,7 @@ impl TypeBridgeStagedTransaction {
         if self.poisoned {
             return Err(poisoned_transaction_diagnostic());
         }
-        let limits = type_bridge_orm::QueryExecutionResourceLimits::default();
+        let limits = self.limits;
         match self.owner.debug_dispatch() {
             Some(dispatch) => tracing::dispatcher::with_default(&dispatch, || {
                 program.stage(&mut self.transaction, limits)
@@ -453,7 +462,7 @@ unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
 }
 
 /// Decode canonical `query-plan/v3` bytes under declared schema bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_decode(
     schema: *const u8,
     schema_len: usize,
@@ -511,7 +520,7 @@ pub unsafe extern "C" fn type_bridge_plan_decode(
 /// # Safety
 /// The plan must be live. Output slots must be writable and must not overlap
 /// each other, the plan, or its retained canonical bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_explain(
     plan: *const TypeBridgePlan,
     out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
@@ -545,7 +554,7 @@ pub unsafe extern "C" fn type_bridge_plan_explain(
 ///
 /// # Safety
 /// As [`type_bridge_plan_explain`].
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_explain_program(
     plan: *const TypeBridgePlan,
     out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
@@ -626,7 +635,7 @@ pub(crate) unsafe fn publish_canonical_bytes(
 
 /// Write the canonical bytes of `plan` into a caller buffer. With a null or
 /// short buffer, only the required length is reported.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_canonical_bytes(
     plan: *const TypeBridgePlan,
     buffer: *mut u8,
@@ -670,7 +679,7 @@ pub unsafe extern "C" fn type_bridge_plan_canonical_bytes(
 }
 
 /// Free a plan handle and null its owner slot. A null slot is a no-op.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_free(plan: *mut *mut TypeBridgePlan) {
     // SAFETY: forwarded owner-slot contract.
     unsafe { free_slot(plan) }
@@ -719,7 +728,7 @@ pub unsafe extern "C" fn type_bridge_database_transaction(
 
 /// Open a deferred transaction with an explicit timeout and phase collection policy.
 /// A null options pointer preserves the default 60000 ms and collection off.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_database_transaction_with_options(
     database: *const TypeBridgeDatabase,
     kind: u32,
@@ -799,7 +808,7 @@ pub unsafe extern "C" fn type_bridge_proxy_connection_transaction(
 
 /// Open a deferred transaction with an explicit timeout and phase collection policy.
 /// A null options pointer preserves the default 60000 ms and collection off.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_proxy_connection_transaction_with_options(
     proxy: *const TypeBridgeProxyConnection,
     kind: u32,
@@ -853,7 +862,7 @@ pub unsafe extern "C" fn type_bridge_proxy_connection_transaction_with_options(
 }
 
 /// Stage one plan. The pending answer resolves at commit.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_staged_transaction_stage(
     transaction: *mut TypeBridgeStagedTransaction,
     plan: *const TypeBridgePlan,
@@ -916,7 +925,7 @@ pub unsafe extern "C" fn type_bridge_staged_transaction_stage(
 /// # Safety
 /// Inputs are live and exclusively borrowed. Outputs are writable, possibly
 /// unaligned owner slots, disjoint from all inputs and their retained bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_staged_transaction_stage_selection(
     transaction: *mut TypeBridgeStagedTransaction,
     builder: *mut crate::plan_builder::TypeBridgePlanBuilder,
@@ -1099,7 +1108,7 @@ fn answer(pending: &TypeBridgePending) -> Result<Arc<PlanAnswer>, TypeBridgeStat
 
 /// Report the resolved answer kind and, for count, exists (0/1), matched
 /// and rows, its scalar (`rows` reports the row count).
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_pending_answer(
     pending: *const TypeBridgePending,
     out_kind: *mut u32,
@@ -1167,7 +1176,7 @@ pub unsafe extern "C" fn type_bridge_pending_answer(
 }
 
 /// Free a pending handle and null its owner slot. A null slot is a no-op.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_pending_free(pending: *mut *mut TypeBridgePending) {
     // SAFETY: forwarded owner-slot contract.
     unsafe { free_slot(pending) }
@@ -1207,6 +1216,7 @@ mod tests {
     const EXISTS: &[u8] = include_bytes!("../../../../tests/contracts/plan/exists.json");
     const BATCH: &[u8] = include_bytes!("../../../../tests/contracts/plan/batch.json");
     const HEADER: &str = include_str!("../include/typebridge/type_bridge.h");
+    const LEGACY_HEADER: &str = include_str!("../include/typebridge/type_bridge_legacy.h");
 
     type Diagnostics = *mut TypeBridgeExecutionDiagnostics;
 
@@ -1421,7 +1431,7 @@ mod tests {
             ("MATCHED", TypeBridgePlanAnswerKind::Matched),
         ] {
             let line = format!("TYPE_BRIDGE_PLAN_ANSWER_{name} = {}", kind as u32);
-            assert!(HEADER.contains(&line), "{line}");
+            assert!(LEGACY_HEADER.contains(&line), "{line}");
         }
         assert_eq!(size_of::<TypeBridgePlanAnswerKind>(), size_of::<u32>());
     }

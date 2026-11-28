@@ -61,10 +61,13 @@ pub struct TypeBridgeProxyConnectionOptionsV1 {
 /// Opaque connection to a TypeBridge server bound to one schema package.
 pub struct TypeBridgeProxyConnection {
     package: Arc<SchemaPackageState>,
-    connection: ProxyQueryConnection,
+    // Shared with the handles derived by `type_bridge_proxy_connection_with_limits`.
+    connection: Arc<ProxyQueryConnection>,
     // Shared with the staged transactions opened on this connection, which
     // may outlive it.
     runtime: Arc<tokio::runtime::Runtime>,
+    /// Limits tighter than the connection's, on a derived handle.
+    limits: Option<type_bridge_orm::QueryExecutionResourceLimits>,
 }
 
 /// What a staged transaction opened on a proxy connection keeps: the I/O
@@ -108,9 +111,17 @@ impl TypeBridgeProxyConnection {
     ) -> Self {
         Self {
             package,
-            connection,
+            connection: Arc::new(connection),
             runtime,
+            limits: None,
         }
+    }
+
+    /// The limits this handle's statements run under: the connection's, or
+    /// the tighter ones of a derived handle.
+    pub(crate) fn answer_limits(&self) -> type_bridge_orm::QueryExecutionResourceLimits {
+        self.limits
+            .unwrap_or_else(|| self.connection.answer_limits())
     }
 
     pub(crate) fn check_borrowed_ranges(
@@ -151,6 +162,17 @@ impl TypeBridgeProxyConnection {
         ),
         SdkExecutionDiagnostic,
     > {
+        let mut options = options;
+        if let Some(limits) = self.limits {
+            // The connection tightens these again when it stages them.
+            options.collect_phase_timestamps |= limits.collect_phase_timestamps;
+            options.timeout = Some(
+                options
+                    .timeout
+                    .unwrap_or(limits.timeout_milliseconds)
+                    .constrained_by(limits.timeout_milliseconds),
+            );
+        }
         let cancellation = type_bridge_orm::AnswerCancellation::default();
         let transaction = self
             .runtime
@@ -556,6 +578,62 @@ unsafe fn proxy_connection_open_with_query_limits(
     })
 }
 
+/// A handle over the same proxy connection whose statements and
+/// transactions run under `limits`, clamped dimension by dimension to this
+/// handle's own: a derived handle never widens its parent. It closes with
+/// `type_bridge_proxy_connection_close`, before or after its parent.
+/// # Safety
+/// The connection and limits are readable; both output slots are writable,
+/// distinct and disjoint from the inputs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_proxy_connection_with_limits(
+    proxy: *const TypeBridgeProxyConnection,
+    limits: *const TypeBridgeQueryExecutionLimitsV1,
+    out_proxy: *mut *mut TypeBridgeProxyConnection,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    let inputs = |outputs: &DirectOutputPreflight| {
+        if !limits.is_null() {
+            outputs.check_bytes(limits.cast(), size_of::<TypeBridgeQueryExecutionLimitsV1>())?;
+        }
+        if !proxy.is_null() {
+            outputs.check_bytes(proxy.cast(), size_of::<TypeBridgeProxyConnection>())?;
+            // SAFETY: the complete connection handle was fenced above.
+            unsafe { &*proxy }.check_borrowed_ranges(outputs)?;
+        }
+        Ok(())
+    };
+    // SAFETY: the outputs are fenced against the connection and limits first.
+    if let Err(status) =
+        unsafe { crate::staged::prepare_handle_outputs(out_proxy, out_diagnostics, inputs) }
+    {
+        return status;
+    }
+    if proxy.is_null() || limits.is_null() {
+        return TypeBridgeStatus::InvalidArgument;
+    }
+    guarded(|| {
+        // SAFETY: both inputs are live and were fenced above.
+        let (proxy, limits) = (unsafe { &*proxy }, unsafe { limits.read_unaligned() });
+        let limits = match crate::policy::parse_common_limits(
+            Some(limits),
+            type_bridge_orm::AnswerTransport::Proxy,
+        ) {
+            Ok(limits) => limits,
+            Err(diagnostic) => return return_execution_error(diagnostic, out_diagnostics),
+        };
+        let derived = TypeBridgeProxyConnection {
+            package: Arc::clone(&proxy.package),
+            connection: Arc::clone(&proxy.connection),
+            runtime: Arc::clone(&proxy.runtime),
+            limits: Some(limits.constrained_by(proxy.answer_limits())),
+        };
+        // SAFETY: the output slot was fenced and initialized above.
+        unsafe { out_proxy.write_unaligned(Box::into_raw(Box::new(derived))) };
+        TypeBridgeStatus::Ok
+    })
+}
+
 /// Close one proxy connection; no execute call may be running on it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_proxy_connection_close(
@@ -566,7 +644,7 @@ pub unsafe extern "C" fn type_bridge_proxy_connection_close(
 }
 
 /// Execute one reusable terminal on a TypeBridge server.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_proxy_query_execute(
     proxy: *const TypeBridgeProxyConnection,
     terminal: *const TypeBridgeQueryTerminal,
@@ -690,7 +768,7 @@ fn proxy_explain_target<'a>(
 /// # Safety
 /// As `type_bridge_proxy_query_execute`, with `out_bytes` in place of
 /// `out_result`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_proxy_query_explain(
     proxy: *const TypeBridgeProxyConnection,
     terminal: *const TypeBridgeQueryTerminal,

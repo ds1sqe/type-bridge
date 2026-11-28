@@ -565,7 +565,7 @@ macro_rules! scalar {
         #[unsafe(no_mangle)]
         pub extern "C" fn $literal(value: $host) -> $ty { $ty { base: ValueBase::LITERAL, literal: value } }
         /// Return a cached scalar field; its builder must remain live while the value is used.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub unsafe extern "C" fn $field(builder: *mut TypeBridgePlanBuilder, owner: u32, identity: u32) -> $ty {
             $ty { base: field(builder, owner, identity), literal: 0 as $host }
         }
@@ -778,7 +778,7 @@ comparisons!(TypeBridgePlanDouble64;
     type_bridge_plan_double_64_gt => Greater, 20; type_bridge_plan_double_64_ge => GreaterOrEqual, 21);
 
 /// Apply a typed condition, reporting any earlier sticky constructor fault.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_require(
     builder: *mut TypeBridgePlanBuilder,
     condition: TypeBridgePlanCondition,
@@ -962,7 +962,7 @@ fn set(
 macro_rules! setter {
     ($ty:ident, $function:ident, $assignment:ident) => {
         /// Apply one generated scalar field or key assignment.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub unsafe extern "C" fn $function(
             builder: *mut TypeBridgePlanBuilder,
             owner: u32,
@@ -1385,7 +1385,7 @@ macro_rules! text_scalar {
             }
         }
         /// Return a cached scalar field borrowed from a live, exclusively used builder.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub unsafe extern "C" fn $field(
             builder: *mut TypeBridgePlanBuilder,
             owner: u32,
@@ -1603,7 +1603,7 @@ setter!(TypeBridgePlanDuration, type_bridge_plan_duration_key, Key);
 macro_rules! column {
     ($ty:ident, $function:ident, $domain:expr) => {
         /// Hold a typed scalar result column; the recording consumes it lazily.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub extern "C" fn $function(value: $ty) -> super::columns::TypeBridgePlanColumn {
             super::columns::TypeBridgePlanColumn {
                 value: value.base,

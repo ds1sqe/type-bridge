@@ -439,6 +439,7 @@ int main(void) {
         };
         let object = stage.path().join(format!("function-types-{suffix}.o"));
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .arg(standard)
             .args([
                 "-Wall",
@@ -462,6 +463,7 @@ int main(void) {
         );
         let executable = stage.path().join(format!("layout-{suffix}"));
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .arg(standard)
             .args(["-Wall", "-Wextra", "-Werror", "-pedantic-errors"])
             .arg("-I")
@@ -502,6 +504,7 @@ void misuse(type_bridge_read_transaction_t **read,
     )
     .expect("negative transaction source is written");
     let output = Command::new(compiler)
+        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .args([
             "-std=c17",
             "-Wall",

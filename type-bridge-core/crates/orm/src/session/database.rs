@@ -483,6 +483,18 @@ impl Database {
         })
     }
 
+    /// A handle over the same connection whose operations run under
+    /// `limits` within this handle's own ceiling: a limit looser than the
+    /// ceiling (or than the direct defaults, without one) is clamped to it.
+    #[must_use]
+    pub fn with_answer_limits(&self, limits: QueryExecutionResourceLimits) -> Self {
+        let ceiling = self.answer_limits.unwrap_or_default();
+        Self {
+            answer_limits: Some(limits.constrained_by(ceiling)),
+            ..self.clone()
+        }
+    }
+
     /// Create a deferred transaction. No provider transaction opens until commit.
     pub fn transaction(
         &self,
@@ -1425,6 +1437,38 @@ mod tests {
             .unwrap();
         assert_eq!(bounded.answer_limits(), Some(requested.effective()));
         bounded.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn derived_handles_only_tighten_the_answer_ceiling() {
+        let ceiling = QueryExecutionResourceLimits::tightened(9_000, 11, 101, 13, 17, 19, 23, 2);
+        let database =
+            Database::with_backend_answer_limits(Box::new(TransactionBackend), "ceiling", ceiling);
+        let requested = QueryExecutionResourceLimits::tightened(8_000, 7, 1_000, 11, 13, 17, 19, 1);
+        let derived = database.with_answer_limits(requested);
+        assert_eq!(
+            derived.answer_limits(),
+            Some(requested.constrained_by(ceiling))
+        );
+        // Its transactions inherit the derived ceiling.
+        let context = derived.transaction_context(TxType::Read).await.unwrap();
+        assert_eq!(context.answer_limits(), derived.answer_limits());
+        context.close().await.unwrap();
+        // Looser than the derived ceiling: clamped, never loosened.
+        let looser = derived.with_answer_limits(QueryExecutionResourceLimits::default());
+        assert_eq!(looser.answer_limits(), derived.answer_limits());
+        assert_eq!(database.answer_limits(), Some(ceiling));
+
+        // Without a ceiling, the defaults operations run under bound it.
+        let unbounded = Database::with_backend(Box::new(TransactionBackend), "unbounded");
+        let wide = QueryExecutionResourceLimits {
+            items: u64::MAX,
+            ..QueryExecutionResourceLimits::default()
+        };
+        assert_eq!(
+            unbounded.with_answer_limits(wide).answer_limits(),
+            Some(QueryExecutionResourceLimits::default())
+        );
     }
     struct SlowRawBackend(Arc<std::sync::atomic::AtomicUsize>);
     impl DriverBackend for SlowRawBackend {

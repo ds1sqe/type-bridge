@@ -436,6 +436,8 @@ def build_runtime(output: Path, build_root: Path, *, commit: str, tree: str) -> 
             "-p",
             "type-bridge-c",
             "--lib",
+            # Shipped runtimes leave out the removed surfaces (legacy-v2).
+            "--no-default-features",
         ],
         env=environment,
     )

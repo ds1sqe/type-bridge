@@ -128,7 +128,7 @@ unsafe fn scalar(
 /// The builder is live and exclusively borrowed. Arrays name their declared
 /// readable lengths; present cells initialize the union member selected by their
 /// column. Textual present cells name readable views. Arrays may be unaligned.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_model_rows(
     builder: *mut TypeBridgePlanBuilder,
     thing: u32,
@@ -253,7 +253,7 @@ fn host_rows_layout_invalid(builder: &mut TypeBridgePlanBuilder) -> TypeBridgeSt
 /// readable descriptors. Rows name row_count readable host structs of row_size
 /// bytes, with initialized boolean flags and present values. Non-null present
 /// string pointers name readable NUL-terminated UTF-8 strings.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_model_host_rows(
     builder: *mut TypeBridgePlanBuilder,
     thing: u32,

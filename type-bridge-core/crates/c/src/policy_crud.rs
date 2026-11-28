@@ -545,7 +545,7 @@ unsafe fn count_impl(
 
 macro_rules! define_database_create {
     ($name:ident, $export_name:literal, $kind:expr, $operation:expr) => {
-        #[unsafe(export_name = $export_name)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(export_name = $export_name))]
         pub(crate) unsafe extern "C" fn $name(
             database: *const TypeBridgeDatabase,
             model: *const TypeBridgeProjectedTokenV1,
@@ -584,7 +584,7 @@ macro_rules! define_database_create {
 
 macro_rules! define_write_transaction_create {
     ($name:ident, $export_name:literal, $kind:expr, $operation:expr) => {
-        #[unsafe(export_name = $export_name)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(export_name = $export_name))]
         pub(crate) unsafe extern "C" fn $name(
             transaction: *const TypeBridgeWriteTransaction,
             model: *const TypeBridgeProjectedTokenV1,
@@ -623,7 +623,7 @@ macro_rules! define_write_transaction_create {
 
 macro_rules! define_update {
     ($name:ident, $export_name:literal, $kind:expr, $target_type:ty, $target:ident) => {
-        #[unsafe(export_name = $export_name)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(export_name = $export_name))]
         pub(crate) unsafe extern "C" fn $name(
             target: *const $target_type,
             model: *const TypeBridgeProjectedTokenV1,
@@ -664,7 +664,7 @@ macro_rules! define_update {
 
 macro_rules! define_get {
     ($name:ident, $export_name:literal, $kind:expr, $target_type:ty, $target:ident) => {
-        #[unsafe(export_name = $export_name)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(export_name = $export_name))]
         pub(crate) unsafe extern "C" fn $name(
             target: *const $target_type,
             model: *const TypeBridgeProjectedTokenV1,
@@ -702,7 +702,7 @@ macro_rules! define_get {
 
 macro_rules! define_delete {
     ($name:ident, $export_name:literal, $kind:expr, $target_type:ty, $target:ident) => {
-        #[unsafe(export_name = $export_name)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(export_name = $export_name))]
         pub(crate) unsafe extern "C" fn $name(
             target: *const $target_type,
             model: *const TypeBridgeProjectedTokenV1,
@@ -737,7 +737,7 @@ macro_rules! define_delete {
 
 macro_rules! define_count {
     ($name:ident, $export_name:literal, $kind:expr, $target_type:ty, $target:ident) => {
-        #[unsafe(export_name = $export_name)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(export_name = $export_name))]
         pub(crate) unsafe extern "C" fn $name(
             target: *const $target_type,
             model: *const TypeBridgeProjectedTokenV1,

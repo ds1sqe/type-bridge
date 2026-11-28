@@ -88,7 +88,16 @@ def test_current_abi_has_one_complete_header_and_export_inventory() -> None:
         re.findall(r"TYPE_BRIDGE_CALL\s+(type_bridge_[a-z0-9_]+)\s*\(", header.read_text())
     )
     assert contract["exports"] == sorted(exports)
-    assert len(exports) == 729
+    assert len(exports) == 380
+    # ABI 3.0 removes the 2.x surfaces (managers, CRUD, the query session,
+    # the recording, ...): their declarations move to the in-tree legacy
+    # header, which the shipped runtime does not export.
+    legacy_header = header.with_name("type_bridge_legacy.h")
+    removed = set(
+        re.findall(r"TYPE_BRIDGE_CALL\s+(type_bridge_[a-z0-9_]+)\s*\(", legacy_header.read_text())
+    )
+    assert len(removed) == 351
+    assert not removed & exports
     previous = ROOT / "type-bridge-core/crates/c/tests/fixtures/abi-1.6/typebridge/type_bridge.h"
     assert hashlib.sha256(previous.read_bytes()).hexdigest() == (
         "fa990bf4e896948f104645e343131ac81be958069b3741a2691672aebd888fbb"
@@ -211,7 +220,19 @@ def test_current_abi_has_one_complete_header_and_export_inventory() -> None:
             "type_bridge_query_session_open_with_limits",
         }
     )
-    assert retained <= exports
+    # Every ABI 1.6 export, renamed, is either kept or removed by 3.0.
+    assert retained <= exports | removed
+    assert {
+        "type_bridge_database_read",
+        "type_bridge_database_write",
+        "type_bridge_database_with_limits",
+        "type_bridge_proxy_connection_read",
+        "type_bridge_proxy_connection_write",
+        "type_bridge_proxy_connection_with_limits",
+        "type_bridge_staged_transaction_stage_step",
+        "type_bridge_staged_step_rows",
+        "type_bridge_plan_step_explain",
+    } <= exports
     assert "type_bridge_rows_stage" not in exports
     assert contract["options"]["size_64_bit"] == 72
     assert contract["options"]["alignment_64_bit"] == 8

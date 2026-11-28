@@ -646,7 +646,7 @@ unsafe fn read<C: Cursor, T: Copy>(
 macro_rules! pending_cursor {
     ($count:ident, $at:ident, $variant:ident, $cursor:ty) => {
         /// Number of values of the corresponding committed answer kind.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub unsafe extern "C" fn $count(
             pending: *const TypeBridgePending,
             out: *mut usize,
@@ -662,7 +662,7 @@ macro_rules! pending_cursor {
             }
         }
         /// Borrow one value until the pending handle is freed.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub unsafe extern "C" fn $at(
             pending: *const TypeBridgePending,
             index: usize,
@@ -702,7 +702,7 @@ pending_cursor!(
 macro_rules! document_text {
     ($name:ident, $key:ident) => {
         /// Borrow a document identity string until its pending handle is freed.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub unsafe extern "C" fn $name(
             doc: *const TypeBridgeDocument,
             out: *mut TypeBridgeByteView,
@@ -725,7 +725,7 @@ document_text!(type_bridge_document_iid, iid_key);
 document_text!(type_bridge_document_type, type_key);
 
 /// Number of scalar values of a schema-owned attribute; an absent one has zero.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_document_attribute_count(
     doc: *const TypeBridgeDocument,
     label: TypeBridgeByteView,
@@ -751,7 +751,7 @@ pub unsafe extern "C" fn type_bridge_document_attribute_count(
 }
 
 /// Kind of one attribute element, before selecting its typed getter.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_document_attribute_kind(
     doc: *const TypeBridgeDocument,
     label: TypeBridgeByteView,
@@ -767,7 +767,7 @@ pub unsafe extern "C" fn type_bridge_document_attribute_kind(
 }
 
 /// Borrow a listed role player, or return null for an absent optional player.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_document_role(
     doc: *const TypeBridgeDocument,
     index: usize,
@@ -788,7 +788,7 @@ pub unsafe extern "C" fn type_bridge_document_role(
 }
 
 /// Kind of a projected variable (including absent, thing and list).
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_row_value_kind(
     row: *const TypeBridgeRow,
     variable: TypeBridgeByteView,
@@ -805,7 +805,7 @@ pub unsafe extern "C" fn type_bridge_row_value_kind(
 macro_rules! scalar_getters {
     ($doc_fn:ident, $row_fn:ident, $out:ty, $empty:expr, $get:expr) => {
         /// Read one attribute element; wrong kind and bounds are INVALID_ARGUMENT.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub unsafe extern "C" fn $doc_fn(
             doc: *const TypeBridgeDocument,
             label: TypeBridgeByteView,
@@ -820,7 +820,7 @@ macro_rules! scalar_getters {
             }
         }
         /// Read one projected scalar; wrong kind and absent values are INVALID_ARGUMENT.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub unsafe extern "C" fn $row_fn(
             row: *const TypeBridgeRow,
             variable: TypeBridgeByteView,

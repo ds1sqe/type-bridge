@@ -13,6 +13,7 @@ fn answer_cursors_compile_under_strict_c17_and_cpp17() {
     let stage = temp::TempDirectory::new("answer-cursors");
     for (compiler, standard, language) in [("cc", "c17", "c"), ("c++", "c++17", "c++")] {
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-x",
                 language,

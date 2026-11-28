@@ -57,7 +57,7 @@ impl TypeBridgePlanOptionsV1 {
 /// # Safety
 /// Package/options are live and immutable during the call. The owner output is
 /// writable, possibly unaligned, and may not overlap any input or retained bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_new_with_package(
     package: *const TypeBridgeSchemaPackage,
     options: *const TypeBridgePlanOptionsV1,

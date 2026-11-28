@@ -97,6 +97,7 @@ fn aggregate_header_compiles_exact_prototypes_and_hosted_layouts() {
                 continue;
             }
             let output = Command::new(compiler)
+                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .arg(format!("-std={standard}"))
                 .args(["-Wall", "-Wextra", "-Werror", "-pedantic-errors"])
                 .args(["-x", language, "-fsyntax-only", "-I"])
@@ -135,6 +136,7 @@ fn aggregate_header_compiles_exact_prototypes_and_hosted_layouts() {
                 continue;
             }
             let output = Command::new(compiler)
+                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .args(["/nologo", standard, "/W4", "/WX", "/Zs", language])
                 .arg(format!("/I{}", include.display()))
                 .arg(&source)

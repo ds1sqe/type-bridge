@@ -99,7 +99,10 @@ unsafe fn publish(
 }
 
 /// Validate a generated manager's exact model before dispatching a terminal.
-#[unsafe(export_name = "type_bridge_manager_filter_validate_model")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_manager_filter_validate_model")
+)]
 pub(crate) unsafe extern "C" fn filter_validate_model(
     filter: *const TypeBridgeManagerFilter,
     owner: *const TypeBridgeManagerFilter,
@@ -148,7 +151,10 @@ pub(crate) unsafe extern "C" fn filter_validate_model(
 }
 
 /// Start an explicit all-matches filter for one exact generated model.
-#[unsafe(export_name = "type_bridge_manager_filter_open")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_manager_filter_open")
+)]
 pub(crate) unsafe extern "C" fn filter_open(
     package: *const TypeBridgeSchemaPackage,
     model: *const TypeBridgeProjectedTokenV1,
@@ -277,7 +283,10 @@ unsafe fn iid_filter(
 }
 
 /// Append an exact validated IID predicate without changing the source filter.
-#[unsafe(export_name = "type_bridge_manager_filter_iid")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_manager_filter_iid")
+)]
 pub(crate) unsafe extern "C" fn filter_iid(
     source: *const TypeBridgeManagerFilter,
     iid: *const TypeBridgeIid,
@@ -289,7 +298,10 @@ pub(crate) unsafe extern "C" fn filter_iid(
 }
 
 /// Append an IID list. An empty list matches none and needs no pointer table.
-#[unsafe(export_name = "type_bridge_manager_filter_iids")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_manager_filter_iids")
+)]
 pub(crate) unsafe extern "C" fn filter_iids(
     source: *const TypeBridgeManagerFilter,
     iids: *const *const TypeBridgeIid,
@@ -302,7 +314,10 @@ pub(crate) unsafe extern "C" fn filter_iids(
 }
 
 /// Append one typed field comparison using the shared manager predicate rules.
-#[unsafe(export_name = "type_bridge_manager_filter_compare")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_manager_filter_compare")
+)]
 pub(crate) unsafe extern "C" fn filter_compare(
     source: *const TypeBridgeManagerFilter,
     field: *const TypeBridgeProjectedTokenV1,
@@ -375,7 +390,10 @@ pub(crate) unsafe extern "C" fn filter_compare(
 }
 
 /// Close one filter; derived filters retain independent immutable state.
-#[unsafe(export_name = "type_bridge_manager_filter_close")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_manager_filter_close")
+)]
 pub(crate) unsafe extern "C" fn filter_close(
     filter: *mut *mut TypeBridgeManagerFilter,
 ) -> TypeBridgeStatus {

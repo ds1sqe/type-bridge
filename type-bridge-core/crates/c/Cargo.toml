@@ -29,7 +29,11 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 type-bridge-perf-stages = { path = "../perf-stages", default-features = false, optional = true }
 
 [features]
-default = []
+# The C surfaces ABI 3.0 removes (type_bridge_legacy.h), exported for the
+# in-tree producers until they move to steps. Shipped archives and the
+# export check build with --no-default-features.
+default = ["legacy-v2"]
+legacy-v2 = []
 # The private, non-ABI `tb_perf_stages_json` recorder for the perf drivers.
 # Never enabled for shipped archives.
 perf-stages = ["dep:type-bridge-perf-stages"]

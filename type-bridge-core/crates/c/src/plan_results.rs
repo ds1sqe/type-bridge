@@ -170,6 +170,8 @@ pub(crate) struct ModelSource<'a> {
     pub(crate) registry: &'a type_bridge_orm::_registry::DescriptorRegistry,
     pub(crate) view_layouts: Option<&'a type_bridge_contract::projection::c_view::CViewLayouts>,
     pub(crate) origin: type_bridge_orm::ProjectedQueryOrigin,
+    /// What building the models may spend: the answer's own limits.
+    pub(crate) budget: type_bridge_orm::ProjectedQueryMaterializationLimits,
 }
 impl ModelResultState {
     /// Materialize `proof` once; `declared` names each proof slot's declared
@@ -223,7 +225,7 @@ impl ModelResultState {
             source.registry,
             request,
             result,
-            Default::default(),
+            source.budget,
             &Default::default(),
             None,
         )?;
@@ -313,6 +315,7 @@ impl AuthoredPending {
                         .ok_or_else(SdkExecutionDiagnostic::internal_failure)?,
                     view_layouts: self.source.view_layouts.as_deref(),
                     origin: self.origin.clone(),
+                    budget: Default::default(),
                 };
                 ModelResultState::build(source, proof, &declared, self.source.model.clone())
                     .map(Arc::new)
@@ -324,7 +327,7 @@ impl AuthoredPending {
 /// Return an owned model result snapshot. Repeated calls share one materialization.
 /// # Safety
 /// Inputs are live; writable owner slots may be unaligned and cannot alias inputs.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_pending_plan_result(
     pending: *const TypeBridgePending,
     out_result: *mut *mut TypeBridgePlanResult,
@@ -388,7 +391,7 @@ pub unsafe extern "C" fn type_bridge_pending_plan_result(
 /// Free an owned result and invalidate every borrowed view from it.
 /// # Safety
 /// The owner slot is writable and holds null or a live result allocated here.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_result_free(result: *mut *mut TypeBridgePlanResult) {
     // SAFETY: forwarded owner-slot contract.
     unsafe { crate::staged::free_slot(result) }
@@ -397,7 +400,7 @@ pub unsafe extern "C" fn type_bridge_plan_result_free(result: *mut *mut TypeBrid
 /// Read the number of authored model rows.
 /// # Safety
 /// Result is live; output is writable, possibly unaligned, and disjoint from it.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_result_count(
     result: *const TypeBridgePlanResult,
     out_count: *mut usize,
@@ -450,7 +453,7 @@ unsafe fn result_read<T: Copy>(
 /// # Safety
 /// Result/token are live. Output names view_size writable bytes, possibly
 /// unaligned, and is disjoint from every input and result-owned borrowed range.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_result_view(
     result: *const TypeBridgePlanResult,
     row: usize,

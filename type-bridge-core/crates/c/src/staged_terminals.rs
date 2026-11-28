@@ -54,7 +54,7 @@ unsafe fn scalar<T: Copy>(
 /// Read a held matched result. Read-only matched plans use the core count answer.
 /// # Safety
 /// Pending is a live cursor; output is writable, possibly unaligned, and disjoint.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_matched_pending_result(
     pending: *const TypeBridgePending,
     output: *mut u64,
@@ -70,7 +70,7 @@ pub unsafe extern "C" fn type_bridge_matched_pending_result(
 /// Read a held count result without narrowing its unsigned count.
 /// # Safety
 /// Pending is a live cursor; output is writable, possibly unaligned, and disjoint.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_count_pending_result(
     pending: *const TypeBridgePending,
     output: *mut u64,
@@ -86,7 +86,7 @@ pub unsafe extern "C" fn type_bridge_count_pending_result(
 /// Read a held exists result.
 /// # Safety
 /// Pending is a live cursor; output is writable, possibly unaligned, and disjoint.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_exists_pending_result(
     pending: *const TypeBridgePending,
     output: *mut bool,

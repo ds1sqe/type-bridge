@@ -18,7 +18,7 @@ pub struct TypeBridgePlanColumn {
 /// Hold one nominal model column without recording or dereferencing the recording.
 /// # Safety
 /// The returned column borrows the recording until it is consumed or discarded.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_model_column(
     recording: *mut TypeBridgePlanBuilder,
     binding: u32,
@@ -43,7 +43,7 @@ pub unsafe extern "C" fn type_bridge_plan_model_column(
 /// # Safety
 /// The recording is live and exclusively borrowed. Columns borrow live recordings.
 /// The writable marker may be unaligned and cannot alias any input/retained package bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_returning(
     builder: *mut TypeBridgePlanBuilder,
     columns: *const TypeBridgePlanColumn,

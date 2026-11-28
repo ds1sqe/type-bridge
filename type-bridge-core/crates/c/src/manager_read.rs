@@ -240,7 +240,7 @@ macro_rules! reads {
         $(
         /// Explain this read on this target without provider I/O, as owned
         /// canonical execution-program JSON.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub(crate) unsafe extern "C" fn $explain(
             owner: *const $owner,
             filter: *const TypeBridgeManagerFilter,
@@ -263,7 +263,7 @@ macro_rules! reads {
         }
         )+
         /// Read all matches on this connection target.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub(crate) unsafe extern "C" fn $all(
             owner: *const $owner,
             filter: *const TypeBridgeManagerFilter,
@@ -285,7 +285,7 @@ macro_rules! reads {
             }
         }
         /// Read the optional identity-proven first match on this target.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub(crate) unsafe extern "C" fn $first(
             owner: *const $owner,
             filter: *const TypeBridgeManagerFilter,
@@ -307,7 +307,7 @@ macro_rules! reads {
             }
         }
         /// Count matches without hydrating objects.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub(crate) unsafe extern "C" fn $count(
             owner: *const $owner,
             filter: *const TypeBridgeManagerFilter,
@@ -329,7 +329,7 @@ macro_rules! reads {
             }
         }
         /// Test whether any match exists without hydrating objects.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub(crate) unsafe extern "C" fn $exists(
             owner: *const $owner,
             filter: *const TypeBridgeManagerFilter,
@@ -443,7 +443,10 @@ unsafe fn validate_result(
 }
 
 /// Count one nominal manager result.
-#[unsafe(export_name = "type_bridge_manager_result_count")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_manager_result_count")
+)]
 pub(crate) unsafe extern "C" fn result_count(
     result: *const TypeBridgeManagerResult,
     model: *const TypeBridgeProjectedTokenV1,
@@ -485,7 +488,10 @@ pub(crate) unsafe extern "C" fn result_count(
 }
 
 /// Retain one nominal result thing independently of the result owner.
-#[unsafe(export_name = "type_bridge_manager_result_at")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_manager_result_at")
+)]
 pub(crate) unsafe extern "C" fn result_at(
     result: *const TypeBridgeManagerResult,
     model: *const TypeBridgeProjectedTokenV1,
@@ -539,7 +545,10 @@ pub(crate) unsafe extern "C" fn result_at(
 }
 
 /// Close one result; individually retained things remain live.
-#[unsafe(export_name = "type_bridge_manager_result_close")]
+#[cfg_attr(
+    feature = "legacy-v2",
+    unsafe(export_name = "type_bridge_manager_result_close")
+)]
 pub(crate) unsafe extern "C" fn result_close(
     result: *mut *mut TypeBridgeManagerResult,
 ) -> TypeBridgeStatus {

@@ -197,7 +197,7 @@ authority_view!(
 /// # Safety
 /// The authority is live; the plan range is readable for the call; output
 /// slots are writable, distinct and do not overlap the inputs.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_schema_authority_decode_plan(
     authority: *const TypeBridgeSchemaAuthority,
     plan: *const u8,

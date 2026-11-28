@@ -235,16 +235,26 @@ run_c() {
         --test query_remote_abi \
         --test typed_query_corpus
 
-    run_step "build the isolated C ABI shared library" \
+    run_step "build the isolated C ABI shared library as shipped" \
         env CARGO_TARGET_DIR="$c_shared_target" \
         cargo build --locked --manifest-path type-bridge-core/Cargo.toml \
-        -p type-bridge-c --lib
+        -p type-bridge-c --lib --no-default-features
 
     run_step "C ABI header, exports, and package" \
         env TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
         TYPE_BRIDGE_C_SHARED_LIBRARY="$c_shared_library" \
         cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-c --test abi
+
+    run_step "C runtime as shipped, without the removed surfaces" \
+        cargo clippy --locked --manifest-path type-bridge-core/Cargo.toml \
+        -p type-bridge-c --lib --no-default-features -- -D warnings
+
+    # The consumers below still use the removed surfaces (legacy-v2).
+    run_step "build the isolated C ABI shared library" \
+        env CARGO_TARGET_DIR="$c_shared_target" \
+        cargo build --locked --manifest-path type-bridge-core/Cargo.toml \
+        -p type-bridge-c --lib
 
     run_step "C provider-free Projected parity producer" \
         env TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \

@@ -115,6 +115,7 @@ void type_bridge_query_remote_function_probe(void) {
 
         #[cfg(not(windows))]
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .arg(format!("-std={standard}"))
             .args(["-Wall", "-Wextra", "-Werror", "-pedantic-errors"])
             .args(["-x", language, "-c"])
@@ -130,6 +131,7 @@ void type_bridge_query_remote_function_probe(void) {
 
         #[cfg(windows)]
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "/nologo",
                 if language == "c" { "/TC" } else { "/TP" },

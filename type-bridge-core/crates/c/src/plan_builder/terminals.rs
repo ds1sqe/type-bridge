@@ -16,7 +16,7 @@ macro_rules! terminal {
         /// # Safety
         /// Builder is live and exclusively borrowed. The writable marker may
         /// be unaligned and cannot alias the recording or retained package bytes.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub unsafe extern "C" fn $function(
             builder: *mut TypeBridgePlanBuilder,
             output: *mut TypeBridgeHeldPlan,

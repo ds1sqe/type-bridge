@@ -1651,6 +1651,70 @@ unsafe fn database_open_with_query_limits(
     })
 }
 
+/// A handle over the same connection whose statements and transactions run
+/// under `limits`, clamped dimension by dimension to this handle's own: a
+/// derived handle never widens its parent. It has its own debug listener and
+/// closes with `type_bridge_database_close`, before or after its parent.
+/// # Safety
+/// The database and limits are readable; both output slots are writable,
+/// distinct and disjoint from the inputs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_database_with_limits(
+    database: *const TypeBridgeDatabase,
+    limits: *const TypeBridgeQueryExecutionLimitsV1,
+    out_database: *mut *mut TypeBridgeDatabase,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    let inputs = |outputs: &DirectOutputPreflight| {
+        if !limits.is_null() {
+            outputs.check_bytes(limits.cast(), size_of::<TypeBridgeQueryExecutionLimitsV1>())?;
+        }
+        if !database.is_null() {
+            outputs.check_bytes(database.cast(), size_of::<TypeBridgeDatabase>())?;
+            // SAFETY: the complete database handle was fenced above.
+            check_database_borrowed_ranges(outputs, unsafe { &*database })?;
+        }
+        Ok(())
+    };
+    // SAFETY: the outputs are fenced against the database and limits first.
+    if let Err(status) =
+        unsafe { crate::staged::prepare_handle_outputs(out_database, out_diagnostics, inputs) }
+    {
+        return status;
+    }
+    if database.is_null() || limits.is_null() {
+        return TypeBridgeStatus::InvalidArgument;
+    }
+    guarded(|| {
+        // SAFETY: both inputs are live and were fenced above.
+        let (state, limits) = (&unsafe { &*database }.state, unsafe {
+            limits.read_unaligned()
+        });
+        let limits =
+            match parse_common_limits(Some(limits), type_bridge_orm::AnswerTransport::Direct) {
+                Ok(limits) => limits,
+                Err(diagnostic) => return return_execution_error(diagnostic, out_diagnostics),
+            };
+        if let Err(diagnostic) = increment_child(&state.runtime.database_children) {
+            return return_execution_error(diagnostic, out_diagnostics);
+        }
+        let derived = TypeBridgeDatabase {
+            state: Arc::new(DatabaseState {
+                runtime: Arc::clone(&state.runtime),
+                _package: Arc::clone(&state._package),
+                database: Arc::new(state.database.with_answer_limits(limits)),
+                server_version: state.server_version.clone(),
+                transaction_children: AtomicUsize::new(0),
+                debug_dispatch: std::sync::Mutex::new(None),
+                debug_listener: Arc::new(std::sync::Mutex::new(None)),
+            }),
+        };
+        // SAFETY: the output slot was fenced and initialized above.
+        unsafe { out_database.write_unaligned(Box::into_raw(Box::new(derived))) };
+        TypeBridgeStatus::Ok
+    })
+}
+
 /// Borrow the authoritative exact server version until the database closes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_database_server_version(
@@ -1762,7 +1826,7 @@ fn open_transaction_context(
 }
 
 /// Open one policy-aware read transaction.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_read_transaction_open(
     database: *const TypeBridgeDatabase,
     limits: *const TypeBridgeQueryExecutionLimitsV1,
@@ -1854,7 +1918,7 @@ pub unsafe extern "C" fn type_bridge_read_transaction_open(
 }
 
 /// Open one policy-aware write transaction.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_write_transaction_open(
     database: *const TypeBridgeDatabase,
     limits: *const TypeBridgeQueryExecutionLimitsV1,
@@ -1956,7 +2020,7 @@ fn terminal_outputs_valid<T>(
 }
 
 /// Close one read transaction without committing and clear its owner slot.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_read_transaction_close(
     transaction: *mut *mut TypeBridgeReadTransaction,
     out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
@@ -2010,7 +2074,7 @@ pub unsafe extern "C" fn type_bridge_read_transaction_close(
 }
 
 /// Commit one policy-aware write transaction.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_write_transaction_commit(
     transaction: *mut *mut TypeBridgeWriteTransaction,
     limits: *const TypeBridgeQueryExecutionLimitsV1,
@@ -2155,7 +2219,7 @@ const _: unsafe extern "C" fn(
 ) -> TypeBridgeStatus = type_bridge_write_transaction_commit;
 
 /// Roll back one write transaction and clear its owner slot.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_write_transaction_rollback(
     transaction: *mut *mut TypeBridgeWriteTransaction,
     out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
@@ -2168,7 +2232,7 @@ pub unsafe extern "C" fn type_bridge_write_transaction_rollback(
 ///
 /// A provider rollback failure consumes the handle; preflight failure retains it.
 /// A null owner slot succeeds.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_write_transaction_rollback_keep(
     transaction: *mut *mut TypeBridgeWriteTransaction,
     out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
@@ -2243,7 +2307,7 @@ unsafe fn rollback_write_transaction(
 }
 
 /// Roll back and close a write transaction, clearing its owner slot.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_write_transaction_close(
     transaction: *mut *mut TypeBridgeWriteTransaction,
     out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
@@ -2711,6 +2775,56 @@ entities:
             reserved: [0; 4],
         };
         (address, database, username, password, config)
+    }
+
+    #[test]
+    fn derived_databases_only_tighten_their_parents_limits() {
+        let ceiling = QueryExecutionResourceLimits::tightened(9_000, 11, 101, 13, 17, 19, 23, 2);
+        let fixture = crate::entity_crud::tests::fixture_with_answer_ceiling(
+            vec![],
+            crate::entity_crud::tests::COMMIT_SUCCESS,
+            Some(ceiling),
+        );
+        let derive = |parent: *const TypeBridgeDatabase, limits| {
+            let descriptor = limits_descriptor(limits);
+            let (mut out, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+            // SAFETY: live inputs and two distinct output slots.
+            let status = unsafe {
+                type_bridge_database_with_limits(parent, &descriptor, &mut out, &mut diagnostics)
+            };
+            assert_eq!(status, TypeBridgeStatus::Ok);
+            assert!(diagnostics.is_null());
+            out
+        };
+        let requested = QueryExecutionResourceLimits::tightened(8_000, 7, 1_000, 11, 13, 17, 19, 1);
+        let mut derived = derive(&*fixture.database, requested);
+        // SAFETY: a live handle returned above.
+        let tight = unsafe { &*derived }.answer_limits();
+        assert_eq!(tight, Some(requested.constrained_by(ceiling)));
+        // Looser than the derived handle: clamped to it, never loosened.
+        let mut looser = derive(derived, QueryExecutionResourceLimits::default());
+        // SAFETY: as above.
+        assert_eq!(unsafe { &*looser }.answer_limits(), tight);
+        assert_eq!(fixture.database.answer_limits(), Some(ceiling));
+        // A null parent or limits is refused, and both outputs stay cleared.
+        let descriptor = limits_descriptor(requested);
+        let (mut out, mut diagnostics) = (derived, derived.cast());
+        // SAFETY: the output slots are distinct; the inputs are null.
+        let status = unsafe {
+            type_bridge_database_with_limits(ptr::null(), &descriptor, &mut out, &mut diagnostics)
+        };
+        assert_eq!(status, TypeBridgeStatus::InvalidArgument);
+        assert!(out.is_null() && diagnostics.is_null());
+        // SAFETY: each handle is owned here and closed once, parent first.
+        unsafe {
+            for handle in [&mut derived, &mut looser] {
+                let mut diagnostics = ptr::null_mut();
+                assert_eq!(
+                    type_bridge_database_close(handle, &mut diagnostics),
+                    TypeBridgeStatus::Ok
+                );
+            }
+        }
     }
 
     fn limits_descriptor(limits: QueryExecutionResourceLimits) -> TypeBridgeQueryExecutionLimitsV1 {

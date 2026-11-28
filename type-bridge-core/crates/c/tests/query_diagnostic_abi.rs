@@ -123,6 +123,7 @@ fn verify_compiler(
         .path()
         .join(format!("query-diagnostic-types-{artifact}.o"));
     let output = Command::new(compiler)
+        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .arg(format!("-std={standard}"))
         .args(["-Wall", "-Wextra", "-Werror", "-pedantic-errors"])
         .args(["-x", language, "-DTYPE_BRIDGE_FUNCTION_PROBE", "-c"])
@@ -146,6 +147,7 @@ fn verify_compiler(
         .path()
         .join(format!("query-diagnostic-layout-{artifact}"));
     let output = Command::new(compiler)
+        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .arg(format!("-std={standard}"))
         .args(["-Wall", "-Wextra", "-Werror", "-pedantic-errors"])
         .args(["-x", language])
@@ -192,6 +194,7 @@ fn verify_compiler(
         .path()
         .join(format!("query-diagnostic-types-{artifact}.obj"));
     let output = Command::new(compiler)
+        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .args(["/nologo", language_flag, "/W4", "/WX", "/c"])
         .arg(format!("/std:{standard}"))
         .arg("/DTYPE_BRIDGE_FUNCTION_PROBE")
@@ -214,6 +217,7 @@ fn verify_compiler(
         .path()
         .join(format!("query-diagnostic-layout-{artifact}.exe"));
     let output = Command::new(compiler)
+        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .args(["/nologo", language_flag, "/W4", "/WX"])
         .arg(format!("/std:{standard}"))
         .arg(format!("/I{}", include.display()))

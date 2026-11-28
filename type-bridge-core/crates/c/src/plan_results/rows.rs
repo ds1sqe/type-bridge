@@ -45,6 +45,7 @@ impl MemberColumn {
             registry: source.registry,
             view_layouts: source.view_layouts,
             origin: source.origin.clone(),
+            budget: source.budget,
         };
         Ok(Self {
             models: ModelResultState::column(source, Arc::clone(proof), column, declared.clone())?,
@@ -383,7 +384,7 @@ impl RowsResultState {
 /// Publish a typed rows owner after successful commit. Repeated snapshots share its cache.
 /// # Safety
 /// Pending is live. Both writable, possibly unaligned owner slots are disjoint from inputs.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_rows_pending_result(
     pending: *const TypeBridgePending,
     output: *mut *mut TypeBridgeRowsResult,

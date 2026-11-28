@@ -3,6 +3,9 @@
 // Database one-shot calls await the deeper staged::Transaction::commit future.
 #![recursion_limit = "256"]
 #![deny(missing_docs)]
+// ponytail: without legacy-v2 the removed surfaces lose their exports and
+// read as dead; 12.7 deletes them together with this allow.
+#![cfg_attr(not(feature = "legacy-v2"), allow(dead_code))]
 
 mod abi;
 mod allocation;

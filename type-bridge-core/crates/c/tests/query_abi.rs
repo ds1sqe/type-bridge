@@ -211,6 +211,7 @@ void query_abi_probe(void) {
             .path()
             .join(format!("query-abi-{compiler}-{standard}.o"));
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .arg(format!("-std={standard}"))
             .args(["-Wall", "-Wextra", "-Werror", "-pedantic-errors", "-c"])
             .args(["-x", language])
@@ -245,6 +246,7 @@ void query_abi_probe(void) {
     {
         let object = stage.path().join(format!("query-abi-{index}.obj"));
         let output = Command::new(compiler)
+            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args(["/nologo", standard, language, "/W4", "/WX", "/c"])
             .arg(format!("/I{}", include.display()))
             .arg(&source)

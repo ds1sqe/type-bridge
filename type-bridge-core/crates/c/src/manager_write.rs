@@ -174,7 +174,7 @@ macro_rules! mutations {
         $explain_delete:ident
     ) => {
         /// Explain the filtered replacement without provider I/O.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub(crate) unsafe extern "C" fn $explain_update(
             owner: *const $owner,
             filter: *const TypeBridgeManagerFilter,
@@ -198,7 +198,7 @@ macro_rules! mutations {
             }
         }
         /// Explain the filtered deletion without provider I/O.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub(crate) unsafe extern "C" fn $explain_delete(
             owner: *const $owner,
             filter: *const TypeBridgeManagerFilter,
@@ -221,7 +221,7 @@ macro_rules! mutations {
             }
         }
         /// Replace every matching root through the shared mutation executor.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub(crate) unsafe extern "C" fn $update(
             owner: *const $owner,
             filter: *const TypeBridgeManagerFilter,
@@ -245,7 +245,7 @@ macro_rules! mutations {
             }
         }
         /// Delete all matches without fetching or returning their objects.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub(crate) unsafe extern "C" fn $delete(
             owner: *const $owner,
             filter: *const TypeBridgeManagerFilter,

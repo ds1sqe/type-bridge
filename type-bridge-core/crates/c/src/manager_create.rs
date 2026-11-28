@@ -134,7 +134,7 @@ macro_rules! creates {
     ($owner:ty, $target:ident, $name:ident, $explain:ident, $operation:ident) => {
         /// Explain this create without provider I/O, as owned canonical
         /// execution-program JSON.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub(crate) unsafe extern "C" fn $explain(
             owner: *const $owner,
             model: *const TypeBridgeProjectedTokenV1,
@@ -159,7 +159,7 @@ macro_rules! creates {
             }
         }
         /// Execute one create and retain every returned root.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub(crate) unsafe extern "C" fn $name(
             owner: *const $owner,
             model: *const TypeBridgeProjectedTokenV1,

@@ -162,7 +162,7 @@ macro_rules! returning {
         $explain_many:ident
     ) => {
         /// Explain the single returning delete without provider I/O.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub(crate) unsafe extern "C" fn $explain_single(
             owner: *const $owner,
             model: *const TypeBridgeProjectedTokenV1,
@@ -187,7 +187,7 @@ macro_rules! returning {
             }
         }
         /// Explain the IID-list returning delete without provider I/O.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub(crate) unsafe extern "C" fn $explain_many(
             owner: *const $owner,
             model: *const TypeBridgeProjectedTokenV1,
@@ -213,7 +213,7 @@ macro_rules! returning {
             }
         }
         /// Delete one typed IID and return its complete snapshot, or an empty result if absent.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub(crate) unsafe extern "C" fn $single(
             owner: *const $owner,
             model: *const TypeBridgeProjectedTokenV1,
@@ -238,7 +238,7 @@ macro_rules! returning {
             }
         }
         /// Delete an IID list, omitting absent roots; an empty list performs no provider I/O.
-        #[unsafe(no_mangle)]
+        #[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
         pub(crate) unsafe extern "C" fn $many(
             owner: *const $owner,
             model: *const TypeBridgeProjectedTokenV1,
