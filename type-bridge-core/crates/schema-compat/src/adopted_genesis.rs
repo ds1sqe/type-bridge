@@ -77,7 +77,7 @@ impl AdoptedGenesisAuthority {
         if self.released_extension_identity == live.released_extension_identity {
             Ok(())
         } else {
-            Err(failure(
+            Err(Diagnostic::new(
                 ErrorCode::MIGRATION_ADOPTED_EXTENSION_DRIFT,
                 "live released-only schema extensions differ from adopted-genesis authority",
             ))
@@ -99,10 +99,7 @@ impl AdoptedGenesisAuthority {
                 ReleasedExtensionFact::OmittedFunction { name, .. } => {
                     let id = SchemaFactId::Function(FunctionId::new(name.as_str())?);
                     if target.fact(&id).is_some() {
-                        return Err(failure(
-                            ErrorCode::ADOPTED_GENESIS_EXTENSION_SUBJECT_MODIFIED,
-                            "canonical migration target defines a function whose released definition is retained outside the portable fact graph",
-                        )
+                        return Err(Diagnostic::new(ErrorCode::ADOPTED_GENESIS_EXTENSION_SUBJECT_MODIFIED, "canonical migration target defines a function whose released definition is retained outside the portable fact graph")
                         .with_detail("subject", format!("{id:?}")));
                     }
                     continue;
@@ -110,10 +107,7 @@ impl AdoptedGenesisAuthority {
                 ReleasedExtensionFact::OmittedStruct { name, .. } => {
                     let id = SchemaFactId::Struct(StructId::new(name.as_str())?);
                     if target.fact(&id).is_some() {
-                        return Err(failure(
-                            ErrorCode::ADOPTED_GENESIS_EXTENSION_SUBJECT_MODIFIED,
-                            "canonical migration target defines a struct whose released definition is retained outside the portable fact graph",
-                        )
+                        return Err(Diagnostic::new(ErrorCode::ADOPTED_GENESIS_EXTENSION_SUBJECT_MODIFIED, "canonical migration target defines a struct whose released definition is retained outside the portable fact graph")
                         .with_detail("subject", format!("{id:?}")));
                     }
                     continue;
@@ -131,7 +125,7 @@ impl AdoptedGenesisAuthority {
                         "entity" => TypeKind::Entity,
                         "relation" => TypeKind::Relation,
                         _ => {
-                            return Err(failure(
+                            return Err(Diagnostic::new(
                                 ErrorCode::ADOPTED_GENESIS_EXTENSION_SUBJECT_INVALID,
                                 "released ownership extension has an invalid owner kind",
                             ));
@@ -154,28 +148,19 @@ impl AdoptedGenesisAuthority {
                 }
             };
             if target.fact(&subject).is_none() {
-                return Err(failure(
-                    ErrorCode::ADOPTED_GENESIS_EXTENSION_SUBJECT_REMOVED,
-                    "canonical migration target removes a fact carrying a released-only adopted-genesis extension",
-                )
+                return Err(Diagnostic::new(ErrorCode::ADOPTED_GENESIS_EXTENSION_SUBJECT_REMOVED, "canonical migration target removes a fact carrying a released-only adopted-genesis extension")
                 .with_detail("subject", format!("{subject:?}")));
             }
             let source_annotations = annotations_for(&self.declared, &annotation_subject);
             let target_annotations = annotations_for(target, &annotation_subject);
             if source_annotations != target_annotations {
-                return Err(failure(
-                    ErrorCode::ADOPTED_GENESIS_EXTENSION_SUBJECT_MODIFIED,
-                    "canonical migration target changes portable annotations on a fact carrying a released-only adopted-genesis extension",
-                )
+                return Err(Diagnostic::new(ErrorCode::ADOPTED_GENESIS_EXTENSION_SUBJECT_MODIFIED, "canonical migration target changes portable annotations on a fact carrying a released-only adopted-genesis extension")
                 .with_detail("subject", format!("{subject:?}")));
             }
             let source_receivers = inherited_type_closure(&self.declared, &extension_owner);
             let target_receivers = inherited_type_closure(target, &extension_owner);
             if !source_receivers.is_subset(&target_receivers) {
-                return Err(failure(
-                    ErrorCode::ADOPTED_GENESIS_EXTENSION_INHERITANCE_REMOVED,
-                    "canonical migration target removes an inherited released-only adopted-genesis extension",
-                )
+                return Err(Diagnostic::new(ErrorCode::ADOPTED_GENESIS_EXTENSION_INHERITANCE_REMOVED, "canonical migration target removes an inherited released-only adopted-genesis extension")
                 .with_detail("subject", format!("{subject:?}")));
             }
         }
@@ -334,16 +319,13 @@ pub fn parse_adopted_genesis_authority_with_internal(
     allowed_internal: Option<&DeclaredSchema>,
 ) -> Result<AdoptedGenesisAuthority, Diagnostic> {
     if source.len() > crate::MAX_TYPEQL_SCHEMA_BYTES {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::ADOPTED_GENESIS_SIZE_LIMIT,
             "adopted-genesis TypeQL exceeds the schema byte ceiling",
         ));
     }
     let full = released_typeql_to_declared_projection_with_references(document, source).map_err(|_| {
-        failure(
-            ErrorCode::ADOPTED_GENESIS_INVALID,
-            "adopted-genesis TypeQL cannot be normalized through the released compatibility grammar",
-        )
+        Diagnostic::new(ErrorCode::ADOPTED_GENESIS_INVALID, "adopted-genesis TypeQL cannot be normalized through the released compatibility grammar")
     })?;
     reject_reserved_function_references(&full)?;
     let full = full.into_declared();
@@ -359,13 +341,13 @@ pub fn parse_adopted_genesis_authority_with_internal(
     for fact in full.facts() {
         let id = fact.id();
         let source = full.source(&id).cloned().ok_or_else(|| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::ADOPTED_GENESIS_MISSING_PROVENANCE,
                 "normalized adopted-genesis fact has no source provenance",
             )
         })?;
         let id_value = serde_json::to_value(&id).map_err(|_| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::ADOPTED_GENESIS_IDENTITY_ENCODE_FAILED,
                 "adopted-genesis fact identity cannot be inspected for reserved labels",
             )
@@ -382,7 +364,7 @@ pub fn parse_adopted_genesis_authority_with_internal(
 
     if !internal.is_empty() {
         let Some(expected) = allowed_internal else {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::ADOPTED_GENESIS_RESERVED_NAMESPACE,
                 "adopted genesis mentions the reserved V2 control namespace; a \
                  pre-adoption v1 database cannot carry canonical control state",
@@ -390,13 +372,13 @@ pub fn parse_adopted_genesis_authority_with_internal(
         };
         let internal = DeclaredSchema::from_facts(full.format(), CapabilitySet::new(), internal)
             .map_err(|_| {
-                failure(
+                Diagnostic::new(
                     ErrorCode::ADOPTED_GENESIS_INTERNAL_CROSS_REFERENCE,
                     "canonical control facts cross-reference adopted user facts",
                 )
             })?;
         if internal.declared_identity_fingerprint() != expected.declared_identity_fingerprint() {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::ADOPTED_GENESIS_INTERNAL_MISMATCH,
                 "live canonical control facts differ from the exact resumable adoption contract",
             ));
@@ -409,7 +391,7 @@ pub fn parse_adopted_genesis_authority_with_internal(
         let expected_document = DocumentId::new("typebridge-legacy-ledger-schema.typeql")?;
         let expected =
             typeql_to_declared(expected_document, LEGACY_LEDGER_SCHEMA_TYPEQL).map_err(|_| {
-                failure(
+                Diagnostic::new(
                     ErrorCode::ADOPTED_GENESIS_FROZEN_LEDGER_INVALID,
                     "frozen legacy migration-ledger schema cannot be normalized",
                 )
@@ -421,7 +403,7 @@ pub fn parse_adopted_genesis_authority_with_internal(
 
     let declared =
         DeclaredSchema::from_facts(full.format(), CapabilitySet::new(), user).map_err(|_| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::ADOPTED_GENESIS_CROSS_REFERENCE,
                 "adopted-genesis user facts reference the frozen legacy ledger",
             )
@@ -432,14 +414,14 @@ pub fn parse_adopted_genesis_authority_with_internal(
     // after removing only the already-verified legacy ledger partition.
     let unresolved =
         type_bridge_core_lib::__internal::archive::parse_unresolved(source).map_err(|_| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::ADOPTED_GENESIS_RELEASED_PARSE_FAILED,
                 "adopted-genesis TypeQL is outside the released schema grammar",
             )
         })?;
     let released_extensions = released_extensions(&unresolved, &full, source)?;
     let extension_bytes = serde_json::to_vec(&released_extensions).map_err(|_| {
-        failure(
+        Diagnostic::new(
             ErrorCode::ADOPTED_GENESIS_EXTENSION_ENCODE_FAILED,
             "released adopted-genesis extensions cannot be encoded",
         )
@@ -453,7 +435,7 @@ pub fn parse_adopted_genesis_authority_with_internal(
 
     let mut legacy =
         type_bridge_core_lib::__internal::archive::parse_resolved(source).map_err(|_| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::ADOPTED_GENESIS_RELEASED_PARSE_FAILED,
                 "adopted-genesis TypeQL is outside the released schema grammar",
             )
@@ -519,7 +501,7 @@ pub fn parse_adopted_genesis_authority_with_internal(
         compatibility_extensions: &released_extensions,
     })
     .map_err(|_| {
-        failure(
+        Diagnostic::new(
             ErrorCode::ADOPTED_GENESIS_IDENTITY_ENCODE_FAILED,
             "released adopted-genesis identity cannot be encoded",
         )
@@ -626,7 +608,7 @@ fn released_extensions(
         }
         reject_reserved_omitted_definition_label(definition.label.as_str())?;
         let spelling = source.get(definition.extent.clone()).ok_or_else(|| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::ADOPTED_GENESIS_DEFINITION_EXTENT_INVALID,
                 "released definition extent falls outside the adopted-genesis source",
             )
@@ -758,7 +740,7 @@ fn push_definition_token<'a>(
     token: ScannedDefinitionToken<'a>,
 ) -> Result<(), Diagnostic> {
     if tokens.len() >= MAX_RELEASED_DEFINITION_TOKENS {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::ADOPTED_GENESIS_DEFINITION_TOKEN_LIMIT,
             "released definition exceeds the compatibility token ceiling",
         ));
@@ -810,7 +792,7 @@ fn validate_omitted_function(
     tokens: &[ScannedDefinitionToken<'_>],
 ) -> Result<ValidatedOmittedFunction, Diagnostic> {
     let function = schema.functions.get(label).ok_or_else(|| {
-        failure(
+        Diagnostic::new(
             ErrorCode::ADOPTED_GENESIS_OMITTED_FUNCTION_MISSING,
             "released function extent has no frozen-parser definition",
         )
@@ -833,7 +815,7 @@ fn validate_omitted_function(
         if let ScannedDefinitionToken::Word(label) = token
             && is_reserved_schema_label(label)
         {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::ADOPTED_GENESIS_OMITTED_DEFINITION_RESERVED_REFERENCE,
                 "omitted released function references a reserved control-schema label",
             )
@@ -874,7 +856,7 @@ fn validate_omitted_struct(
     tokens: &[ScannedDefinitionToken<'_>],
 ) -> Result<Vec<ReleasedStructField>, Diagnostic> {
     let structure = schema.structs.get(label).ok_or_else(|| {
-        failure(
+        Diagnostic::new(
             ErrorCode::ADOPTED_GENESIS_OMITTED_STRUCT_MISSING,
             "released struct extent has no frozen-parser definition",
         )
@@ -886,7 +868,7 @@ fn validate_omitted_struct(
         if let ScannedDefinitionToken::Word(label) = token
             && is_reserved_schema_label(label)
         {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::ADOPTED_GENESIS_OMITTED_DEFINITION_RESERVED_REFERENCE,
                 "omitted released struct mentions a reserved control-schema label",
             )
@@ -907,7 +889,7 @@ fn validate_omitted_struct(
 
 fn reject_reserved_omitted_definition_label(label: &str) -> Result<(), Diagnostic> {
     if is_reserved_schema_label(label) {
-        Err(failure(
+        Err(Diagnostic::new(
             ErrorCode::ADOPTED_GENESIS_OMITTED_DEFINITION_RESERVED_REFERENCE,
             "omitted released definition references the reserved migration-control namespace",
         )
@@ -941,7 +923,7 @@ fn omitted_function_body_tokens<'a>(
 }
 
 fn omitted_function_scan_failure() -> Diagnostic {
-    failure(
+    Diagnostic::new(
         ErrorCode::ADOPTED_GENESIS_OMITTED_FUNCTION_SCAN_FAILED,
         "released function signature cannot be separated from its opaque body",
     )
@@ -997,7 +979,7 @@ fn sort_serialized<T: serde::Serialize>(values: &mut [T]) {
 }
 
 fn ledger_mismatch() -> Diagnostic {
-    failure(
+    Diagnostic::new(
         ErrorCode::ADOPTED_GENESIS_LEGACY_LEDGER_MISMATCH,
         "legacy migration-ledger facts differ from the frozen v1 contract",
     )
@@ -1014,10 +996,6 @@ fn value_mentions_label(value: &Value, predicate: fn(&str) -> bool) -> bool {
             .any(|value| value_mentions_label(value, predicate)),
         Value::Null | Value::Bool(_) | Value::Number(_) => false,
     }
-}
-
-fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }
 
 #[cfg(test)]

@@ -81,10 +81,7 @@ pub(crate) fn reject_reserved_function_references(
 ) -> Result<(), Diagnostic> {
     for (function, references) in parsed.function_body_references() {
         if references.has_dynamic_type_reference() {
-            return Err(failure(
-                ErrorCode::MIGRATION_TYPEDB_DYNAMIC_FUNCTION_REFERENCE,
-                "function body supplies a type position dynamically and cannot be proven free of the reserved control namespace",
-            )
+            return Err(Diagnostic::new(ErrorCode::MIGRATION_TYPEDB_DYNAMIC_FUNCTION_REFERENCE, "function body supplies a type position dynamically and cannot be proven free of the reserved control namespace")
             .with_detail("function", function.label().as_str().to_owned()));
         }
         for reference in references.references() {
@@ -97,7 +94,7 @@ pub(crate) fn reject_reserved_function_references(
                 SchemaReference::Function(id) => is_reserved_schema_label(id.label().as_str()),
             };
             if reserved {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::RESERVED_SCHEMA_CROSS_REFERENCE,
                     "function body references the reserved TypeDB control namespace",
                 )
@@ -110,10 +107,6 @@ pub(crate) fn reject_reserved_function_references(
 
 fn is_reserved_schema_label(label: &str) -> bool {
     is_typebridge_internal_label(label) || is_legacy_ledger_label(label)
-}
-
-fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }
 
 /// Static schema references found in one function body.
@@ -160,7 +153,7 @@ pub(crate) fn collect_function_body_references(
     collector.visit_stages(&block.stages);
     collector.visit_return_statement(&block.return_stmt);
     if collector.invalid_reference {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::TYPEQL_FUNCTION_REFERENCE_INVALID,
             "function body contains a schema reference outside the canonical identifier domain",
         ));
@@ -478,7 +471,7 @@ pub(crate) fn inspect_function_body(
     use typeql::query::{QueryStructure, schema::SchemaQuery};
     use typeql::schema::definable::Definable;
     let invalid = || {
-        failure(
+        Diagnostic::new(
             ErrorCode::INVALID_FUNCTION_BODY,
             "function signature or body is not valid TypeQL",
         )
