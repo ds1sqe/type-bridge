@@ -110,6 +110,27 @@ pub const TYPESCRIPT_MODEL_RESERVED_NAMES: &[&str] = &[
     "collect",
     "role",
     "iidIn",
+    // Step model values, bindings and plans (`node/typescript/steps.ts`).
+    "all",
+    "build",
+    "columns",
+    "count",
+    "decode",
+    "exists",
+    "expected",
+    "explain",
+    "get",
+    "groupBy",
+    "limit",
+    "model",
+    "offset",
+    "one",
+    "pkg",
+    "program",
+    "reduce",
+    "sort",
+    "tuple",
+    "windows",
 ];
 
 /// Generated Python model state and method names, shared with projection.

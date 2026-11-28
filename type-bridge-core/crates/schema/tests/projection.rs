@@ -1235,6 +1235,7 @@ fn typescript_runtime_reserved_model_members_are_escaped() {
         // Labels are projected through camel case before checking runtime names.
         let label = match *reserved {
             "toString" => "to-string",
+            "groupBy" => "group-by",
             "iid" => "Iid",
             "plays" => "Plays",
             "links" => "Links",
@@ -1775,7 +1776,7 @@ fn reserved_model_members_escape_only_in_the_target_that_reserves_them() {
             ProjectionConfig::typescript(),
             ProjectionHandler::typescript_v1(),
             [
-                "count",
+                "count_",
                 "type_",
                 "value",
                 "where_",

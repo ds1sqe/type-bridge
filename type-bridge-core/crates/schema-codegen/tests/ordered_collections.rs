@@ -246,7 +246,7 @@ fn ordered_roles_omit_plan_factories_and_link_helpers_but_keep_scalar_setters() 
         .split("\n}\n")
         .next()
         .unwrap();
-    assert!(handle.contains("set(values: { readonly count?:"));
+    assert!(handle.contains("set(values: { readonly count_?:"));
     assert!(!handle.contains("link("));
     assert!(!handle.contains("unlink("));
 }
