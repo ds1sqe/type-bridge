@@ -2012,8 +2012,11 @@ impl Step {
                         "a value reads the things of two optional columns",
                     ));
                 }
-                let operand = flatten.operand(value)?;
-                flatten.operands.insert(value_key(value), operand);
+                // In a `try` of its own: the thing is there without it.
+                flatten.nested(PlanBuilder::optional, false);
+                let operand = flatten.operand(value);
+                flatten.end();
+                flatten.operands.insert(value_key(value), operand?);
                 flatten.optional_values.insert(value_key(value));
             }
             flatten.end();

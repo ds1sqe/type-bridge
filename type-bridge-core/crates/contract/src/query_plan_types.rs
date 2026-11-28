@@ -219,8 +219,9 @@ pub enum QueryPattern {
     ///
     /// Bindings established only inside the body survive as optional: rows
     /// where the body matched carry them, other rows carry an explicit
-    /// absence. The first optional vocabulary admits `isa`, `has`, `links`,
-    /// and value comparisons in the body, at the root conjunction only.
+    /// absence. The optional vocabulary admits `isa`, `has`, `links`, value
+    /// comparisons and nested optional blocks in the body, at the root
+    /// conjunction only.
     Try {
         /// The optional conjunction.
         patterns: Vec<QueryPattern>,

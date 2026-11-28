@@ -4122,12 +4122,16 @@ async fn step_optional_values_are_absent_with_their_thing_on_every_target() {
     let bought = bought.and(bought.links(RoleId::new("purchase", "buyer").unwrap(), &account));
     let order = bought.field(AttributeId::new("order-id").unwrap());
     let program = |direction| {
+        let id = account.field(AttributeId::new("account-id").unwrap());
         let read = select(vec![
-            Column::Value(account.field(AttributeId::new("account-id").unwrap())),
+            Column::Value(id.clone()),
             Column::Optional(bought.clone()),
             Column::Value(order.clone()),
         ])
-        .sort(vec![(order.clone(), direction)]);
+        .sort(vec![
+            (order.clone(), direction),
+            (id, OrderDirection::Ascending),
+        ]);
         StepProgram::new(Arc::clone(&registry), read.record().unwrap()).unwrap()
     };
     let ascending = program(OrderDirection::Ascending);
@@ -4159,10 +4163,12 @@ async fn step_optional_values_are_absent_with_their_thing_on_every_target() {
             })
             .collect::<Vec<_>>()
     };
+    // A3's purchase has no order: it is there, its order absent.
     let absent = ("A2".to_owned(), false, None);
+    let unordered = ("A3".to_owned(), true, None);
     let bought_once = ("A1".to_owned(), true, Some("O1".to_owned()));
-    let first = vec![absent.clone(), bought_once.clone()];
-    let last = vec![bought_once, absent];
+    let first = vec![absent.clone(), unordered.clone(), bought_once.clone()];
+    let last = vec![bought_once, absent, unordered];
     let (_, direct) = seeded("step-optional-value-direct").await;
     let (_, borrowed) = seeded("step-optional-value-borrowed").await;
     let (name, proxied) = seeded("step-optional-value-proxy").await;
@@ -4180,6 +4186,14 @@ async fn step_optional_values_are_absent_with_their_thing_on_every_target() {
         )
         .await
         .expect("purchase");
+        db.execute_raw(
+            r#"match $i isa item, has item-id "I1";
+               insert $a3 isa account, has account-id "A3", has balance 10;
+               (buyer: $a3, item: $i) isa purchase;"#,
+            TxType::Write,
+        )
+        .await
+        .expect("purchase without an order");
     }
     let limits = QueryExecutionResourceLimits::default;
     let proxy = staged_live::proxy_with(

@@ -406,26 +406,7 @@ fn validate_pipeline_inner(
         collect_negation_positive_bindings(pattern, &mut scoped_positive);
     }
     let mut optional = BTreeSet::new();
-    for pattern in patterns {
-        let QueryPattern::Try { patterns } = pattern else {
-            continue;
-        };
-        let mut body_positive = BTreeSet::new();
-        for child in patterns {
-            collect_direct_positive_bindings(child, &mut body_positive);
-        }
-        for local in body_positive
-            .difference(&root_mandatory)
-            .filter(|binding| !retained.contains(binding))
-        {
-            if !optional.insert(*local) {
-                return Err(Diagnostic::new(
-                    crate::error_code::ErrorCode::QUERY_PLAN_TRY_BINDING_SHARED,
-                    "an optional binding belongs to exactly one try body",
-                ));
-            }
-        }
-    }
+    collect_optional_bindings(patterns, &root_mandatory, retained, &mut optional)?;
     if !scoped_positive.is_disjoint(&optional) {
         return Err(Diagnostic::new(
             crate::error_code::ErrorCode::QUERY_PLAN_TRY_BINDING_SHARED,
@@ -660,6 +641,90 @@ fn supported_optional_body(pattern: &QueryPattern, unions: bool) -> bool {
     }
 }
 
+/// An optional block's body: the optional vocabulary, and blocks nested
+/// in it, such as a value its optional thing may lack.
+fn inspect_try_body(
+    patterns: &[QueryPattern],
+    depth: usize,
+    binding_count: usize,
+    input_count: usize,
+    limits: StructuralLimits,
+    nodes: &mut usize,
+    native_optional_union: bool,
+) -> Result<(), Diagnostic> {
+    if patterns.is_empty() || patterns.len() > limits.boolean_terms {
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::QUERY_PLAN_TRY_TERM_LIMIT,
+            "optional block is empty or exceeds the boolean-term ceiling",
+        ));
+    }
+    for child in patterns {
+        if let QueryPattern::Try { patterns } = child {
+            *nodes += 1;
+            inspect_try_body(
+                patterns,
+                depth + 1,
+                binding_count,
+                input_count,
+                limits,
+                nodes,
+                native_optional_union,
+            )?;
+            continue;
+        }
+        if !supported_optional_body(child, native_optional_union) {
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::QUERY_PLAN_TRY_BODY_UNSUPPORTED,
+                "an optional block admits only isa, has, links, value and nested optional patterns",
+            ));
+        }
+        inspect_pattern(
+            child,
+            depth + 1,
+            binding_count,
+            input_count,
+            limits,
+            nodes,
+            native_optional_union,
+        )?;
+    }
+    Ok(())
+}
+
+/// Collect the optional bindings of the `try` blocks in `patterns`, and of
+/// the blocks nested in them: each established only in its own body.
+fn collect_optional_bindings(
+    patterns: &[QueryPattern],
+    outer: &BTreeSet<BindingId>,
+    retained: &BTreeSet<BindingId>,
+    optional: &mut BTreeSet<BindingId>,
+) -> Result<(), Diagnostic> {
+    for pattern in patterns {
+        let QueryPattern::Try { patterns } = pattern else {
+            continue;
+        };
+        let mut body_positive = BTreeSet::new();
+        for child in patterns {
+            collect_direct_positive_bindings(child, &mut body_positive);
+        }
+        for local in body_positive
+            .difference(outer)
+            .filter(|binding| !retained.contains(binding))
+        {
+            if !optional.insert(*local) {
+                return Err(Diagnostic::new(
+                    crate::error_code::ErrorCode::QUERY_PLAN_TRY_BINDING_SHARED,
+                    "an optional binding belongs to exactly one try body",
+                ));
+            }
+        }
+        let mut visible = outer.clone();
+        visible.extend(body_positive);
+        collect_optional_bindings(patterns, &visible, retained, optional)?;
+    }
+    Ok(())
+}
+
 fn inspect_pattern(
     pattern: &QueryPattern,
     depth: usize,
@@ -779,30 +844,15 @@ fn inspect_pattern(
                     "optional blocks are admitted only in the root conjunction",
                 ));
             }
-            if patterns.is_empty() || patterns.len() > limits.boolean_terms {
-                return Err(Diagnostic::new(
-                    crate::error_code::ErrorCode::QUERY_PLAN_TRY_TERM_LIMIT,
-                    "optional block is empty or exceeds the boolean-term ceiling",
-                ));
-            }
-            for child in patterns {
-                if !supported_optional_body(child, native_optional_union) {
-                    return Err(Diagnostic::new(
-                        crate::error_code::ErrorCode::QUERY_PLAN_TRY_BODY_UNSUPPORTED,
-                        "the first optional vocabulary admits only isa, has, links, and value patterns",
-                    ));
-                }
-                inspect_pattern(
-                    child,
-                    depth + 1,
-                    binding_count,
-                    input_count,
-                    limits,
-                    nodes,
-                    native_optional_union,
-                )?;
-            }
-            Ok(())
+            inspect_try_body(
+                patterns,
+                depth,
+                binding_count,
+                input_count,
+                limits,
+                nodes,
+                native_optional_union,
+            )
         }
         QueryPattern::Reachable {
             min_depth,

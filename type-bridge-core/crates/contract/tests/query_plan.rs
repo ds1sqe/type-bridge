@@ -2486,12 +2486,13 @@ fn native_optional_unions_keep_branch_visibility_and_legacy_fences() {
             patterns: vec![isa(0, entity("account"))],
         },
     ] {
-        for child in [
-            forbidden.clone(),
-            QueryPattern::Or {
-                branches: vec![vec![forbidden]],
-            },
-        ] {
+        // A try nested directly in a try is admitted: a value its optional
+        // thing may lack.
+        let nested = matches!(forbidden, QueryPattern::Try { .. });
+        let direct = (!nested).then(|| forbidden.clone());
+        for child in direct.into_iter().chain([QueryPattern::Or {
+            branches: vec![vec![forbidden]],
+        }]) {
             assert_eq!(
                 QueryPlan::new(
                     spec(
@@ -2514,6 +2515,23 @@ fn native_optional_unions_keep_branch_visibility_and_legacy_fences() {
             );
         }
     }
+    QueryPlan::new(
+        spec(
+            vec![Stage::Match {
+                patterns: vec![
+                    QueryPattern::Try {
+                        patterns: vec![QueryPattern::Try {
+                            patterns: vec![isa(0, entity("account"))],
+                        }],
+                    }
+                    .into(),
+                ],
+            }],
+            vec![0],
+        ),
+        &schema(),
+    )
+    .unwrap();
 }
 
 #[test]

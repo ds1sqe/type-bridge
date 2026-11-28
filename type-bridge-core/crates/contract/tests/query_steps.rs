@@ -1255,7 +1255,7 @@ fn two_collected_columns_join_the_rows_own_thing() {
 fn a_value_reading_an_optional_columns_thing_is_read_inside_its_try() {
     // Selected or sorted, the purchase's field is read where the purchase
     // is matched, so the purchase stays optional and the value is absent
-    // with it.
+    // with it, or without it.
     let (account, purchase) = account_purchases();
     let id = purchase.field(attribute("purchase-id"));
     let read = select(vec![
@@ -1298,10 +1298,19 @@ fn a_value_reading_an_optional_columns_thing_is_read_inside_its_try() {
     let [tried] = tried.as_slice() else {
         panic!("one try: {patterns:#?}");
     };
+    // The value sits in a `try` of its own inside the purchase's: a
+    // purchase without the value is still there.
+    assert!(
+        !tried
+            .iter()
+            .any(|pattern| matches!(pattern, QueryPattern::Has { .. })),
+        "{tried:#?}"
+    );
     assert!(
         tried
             .iter()
-            .any(|pattern| matches!(pattern, QueryPattern::Has { .. })),
+            .any(|pattern| matches!(pattern, QueryPattern::Try { patterns }
+            if patterns.iter().any(|inner| matches!(inner, QueryPattern::Has { .. })))),
         "{tried:#?}"
     );
     // A value reading two optional columns' things has no one `try`.
