@@ -1788,7 +1788,7 @@ codes! {
     // Several sites use this code with different texts.
     QUERY_PLAN_IID_UNTYPED_THING = "query_plan_iid_untyped_thing", InvalidPlan, "Query plan iid untyped thing";
     // Several sites use this code with different texts.
-    QUERY_PLAN_INPUT_AFTER_SELECT = "query_plan_input_after_select", InvalidPlan, "a stage after a select reads a plan input the select dropped; forward it with a let the select keeps";
+    QUERY_PLAN_INPUT_AFTER_SELECT = "query_plan_input_after_select", InvalidPlan, "a stage after a select reads a plan input the select dropped, and no forward can keep it";
     QUERY_PLAN_INPUT_LIMIT = "query_plan_input_limit", ResourceLimit, "Query plan input limit";
     QUERY_PLAN_INPUTS_NOT_DENSE = "query_plan_inputs_not_dense", InvalidPlan, "input column IDs must be ordered dense zero-based ordinals";
     QUERY_PLAN_INSERT_ATTRIBUTE_TYPE = "query_plan_insert_attribute_type", InvalidPlan, "insert and put require an entity or relation type";

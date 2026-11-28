@@ -1157,6 +1157,31 @@ fn lower_inner(
     let mut snapshot = None;
     let mut snapshot_value_bearing_inputs = BTreeSet::new();
     let dead_forwards = dead_input_forwards(plan);
+    // A `select` drops the inputs: one a later stage reads with no forward
+    // the plan keeps is forwarded here, `let $alias = $input;` in the
+    // leading match, kept by every `select`.
+    let forwards: Vec<(type_bridge_contract::query_plan::InputColumnId, String)> = {
+        let mut used: BTreeSet<String> = bindings
+            .iter()
+            .map(|binding| binding.variable().as_str().to_owned())
+            .chain(
+                inputs
+                    .iter()
+                    .map(|input| input.public_name().as_str().to_owned()),
+            )
+            .collect();
+        plan.unforwarded_inputs_after_select()
+            .into_iter()
+            .filter_map(|column| inputs.iter().find(|input| input.id() == column))
+            .map(|input| {
+                let mut alias = format!("{}_forward", input.public_name().as_str());
+                while !used.insert(alias.clone()) {
+                    alias.push('x');
+                }
+                (input.id(), alias)
+            })
+            .collect()
+    };
     for (index, stage) in plan.pipeline().iter().enumerate() {
         match stage {
             Stage::Match { patterns } => {
@@ -1165,13 +1190,27 @@ fn lower_inner(
                     matches!(pattern, Pattern::Let { binding, .. } if dead_forwards.contains(binding))
                         .then_some(position)
                 }));
-                let lowered = if let Some(membership) = &membership {
+                let mut lowered = if let Some(membership) = &membership {
                     let mut lowered = scope.patterns(index, &patterns[..1], &omitted)?;
                     lowered.push(membership.predicate(plan, &literal_policy)?);
                     lowered
                 } else {
                     scope.patterns(index, patterns, &omitted)?
                 };
+                if index == 0 {
+                    for (column, alias) in &forwards {
+                        lowered.push(ast(tql::let_value(
+                            &[alias.as_str()],
+                            lower_operand(
+                                &scope.inputs,
+                                bindings,
+                                &QueryOperand::Input { column: *column },
+                                None,
+                            )?,
+                            false,
+                        ))?);
+                    }
+                }
                 stages.push(tql::match_stage(lowered));
                 for (position, pattern) in patterns.iter().enumerate() {
                     if omitted.contains(&position) {
@@ -1216,8 +1255,10 @@ fn lower_inner(
                     .copied()
                     .filter(|binding| !dead_forwards.contains(binding))
                     .collect::<Vec<_>>();
-                stages.push(ast(tql::select(&scope.names(&bindings)?))?);
-                scope.retain_input_names(&bindings)?;
+                let mut names = scope.names(&bindings)?;
+                names.extend(forwards.iter().map(|(_, alias)| alias.as_str()));
+                stages.push(ast(tql::select(&names))?);
+                scope.retain_input_names(&bindings, &forwards)?;
                 scope.visible = bindings.iter().copied().collect();
                 scope.input_names.clear();
             }
@@ -2351,37 +2392,44 @@ struct Scope<'a> {
 }
 
 impl Scope<'_> {
-    fn retain_input_names(&mut self, retained: &[BindingId]) -> Result<(), Diagnostic> {
-        if self.plan.inputs().is_empty()
-            || !self
-                .plan
-                .pipeline()
-                .iter()
-                .skip(1)
-                .any(|stage| matches!(stage, Stage::Match { .. }))
-        {
+    /// After a `select`, every later stage reads each input through the
+    /// forward the `select` keeps: the plan's own, or one the lowering adds.
+    fn retain_input_names(
+        &mut self,
+        retained: &[BindingId],
+        forwards: &[(type_bridge_contract::query_plan::InputColumnId, String)],
+    ) -> Result<(), Diagnostic> {
+        if self.plan.inputs().is_empty() {
             return Ok(());
         }
         let Some(Stage::Match { patterns }) = self.plan.pipeline().first() else {
             return Ok(());
         };
-        if !patterns.iter().any(|pattern| matches!(pattern,Pattern::Let { binding,expr:Expr::Operand(QueryOperand::Input { .. }) } if retained.contains(binding))) { return Ok(()); }
         let mut inputs = Vec::with_capacity(self.plan.inputs().len());
         let mut changed = false;
         for input in self.plan.inputs() {
-            let alias = patterns.iter().find_map(|pattern| match pattern {
-                Pattern::Let {
-                    binding,
-                    expr: Expr::Operand(QueryOperand::Input { column }),
-                } if *column == input.id() && retained.contains(binding) => Some(*binding),
-                _ => None,
-            });
+            let alias = patterns
+                .iter()
+                .find_map(|pattern| match pattern {
+                    Pattern::Let {
+                        binding,
+                        expr: Expr::Operand(QueryOperand::Input { column }),
+                    } if *column == input.id() && retained.contains(binding) => {
+                        Some(self.name(*binding))
+                    }
+                    _ => None,
+                })
+                .transpose()?
+                .or_else(|| {
+                    forwards
+                        .iter()
+                        .find(|(column, _)| *column == input.id())
+                        .map(|(_, alias)| alias.as_str())
+                });
             if let Some(alias) = alias {
                 inputs.push(InputColumn::new(
                     input.id(),
-                    type_bridge_contract::migration_assertion::QueryVariable::new(
-                        self.name(alias)?,
-                    )?,
+                    type_bridge_contract::migration_assertion::QueryVariable::new(alias)?,
                     input.value_type(),
                     input.optional(),
                 ));

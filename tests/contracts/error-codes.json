@@ -7883,7 +7883,7 @@
     {
       "category": "invalid_plan",
       "code": "query_plan_input_after_select",
-      "message": "a stage after a select reads a plan input the select dropped; forward it with a let the select keeps"
+      "message": "a stage after a select reads a plan input the select dropped, and no forward can keep it"
     },
     {
       "category": "resource_limit",

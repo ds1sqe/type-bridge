@@ -611,3 +611,215 @@ async fn step_writes_run_once_per_match_of_what_they_read_through_windows() {
     db.delete_database().await.unwrap();
     result.unwrap();
 }
+
+/// A `select` drops the plan's inputs: a later stage reads them through a
+/// forward the `select` keeps, the plan's own or one the lowering adds. A
+/// re-match reads an IID input, from one given row or two, and a write
+/// after the `select` reads its value through the plan's forward.
+#[tokio::test]
+#[ignore = "requires TYPE_BRIDGE_OWNERSHIP_LIVE_DATABASE and TYPEDB_ADDRESS"]
+async fn inputs_after_a_select_are_read_through_a_forward() {
+    use type_bridge_contract::migration_assertion::{AssertionBinding, BindingId, QueryVariable};
+    use type_bridge_contract::query_plan::{
+        Expr, InputColumn, InputColumnId, InputRow, Operation, Pattern, PlanSpec, QueryOutput,
+        QueryPattern, QueryPlan, Set, Stage, WriteReturns,
+    };
+    use type_bridge_contract::value::{CanonicalString, ValueTypeTag};
+    let db = database("_forwards").await;
+    let result = tokio::spawn({
+        let db = Arc::clone(&db);
+        async move {
+            let schema_text = "define attribute item-id, value string; attribute stock, value integer; \
+                entity item, owns item-id @key, owns stock;";
+            db.execute_raw(schema_text, TxType::Schema).await.unwrap();
+            db.execute_raw(
+                "insert $a isa item, has item-id \"I1\", has stock 1; $b isa item, has item-id \"I2\", has stock 1;",
+                TxType::Write,
+            )
+            .await
+            .unwrap();
+            let declared =
+                typeql_to_declared(DocumentId::new("forwards.typeql").unwrap(), schema_text)
+                    .unwrap();
+            let semantics = ManagedSemanticSchemaFingerprint::compute(
+                SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+                b"native-ownership-live",
+            )
+            .unwrap();
+            let item = TypeId::new(TypeKind::Entity, "item").unwrap();
+            let id = |n| BindingId::new(n).unwrap();
+            let binding = |n, name: &str| AssertionBinding::new(id(n), QueryVariable::new(name).unwrap());
+            let text = |value: &str| CanonicalValue::String(CanonicalString::new(value).unwrap());
+            let isa = |n| {
+                Pattern::Read(QueryPattern::Isa {
+                    binding: id(n),
+                    include_subtypes: false,
+                    type_id: item.clone(),
+                })
+            };
+            let iids = match db
+                .execute_raw(
+                    "match $i isa item; select $i;",
+                    TxType::Read,
+                )
+                .await
+                .unwrap()
+            {
+                QueryResult::Rows(rows) => {
+                    let mut iids = rows
+                        .iter()
+                        .map(|row| row.to_string())
+                        .map(|row| {
+                            let start = row.find("0x").expect("an IID");
+                            row[start..]
+                                .chars()
+                                .take_while(|c| c.is_ascii_hexdigit() || *c == 'x')
+                                .collect::<String>()
+                        })
+                        .collect::<Vec<_>>();
+                    iids.sort();
+                    iids
+                }
+                other => panic!("rows: {other:?}"),
+            };
+            // An IID input in a re-match, with no forward in the plan.
+            let rematch = |rows: Vec<&str>| {
+                QueryPlan::new(
+                    PlanSpec {
+                        bindings: vec![binding(0, "i"), binding(1, "j")],
+                        inputs: vec![InputColumn::new(
+                            InputColumnId::new(0),
+                            QueryVariable::new("p").unwrap(),
+                            ValueTypeTag::String,
+                            false,
+                        )],
+                        given_rows: Some(
+                            rows.into_iter()
+                                .map(|iid| InputRow::new(vec![Some(text(iid))]))
+                                .collect(),
+                        ),
+                        operation: Operation::Rows,
+                        pipeline: vec![
+                            Stage::Match {
+                                patterns: vec![isa(0)],
+                            },
+                            Stage::Select {
+                                bindings: vec![id(0)],
+                            },
+                            Stage::Distinct,
+                            Stage::Match {
+                                patterns: vec![
+                                    isa(1),
+                                    Pattern::Read(QueryPattern::Iid {
+                                        binding: id(1),
+                                        iid: QueryOperand::Input {
+                                            column: InputColumnId::new(0),
+                                        },
+                                    }),
+                                ],
+                            },
+                            Stage::Select {
+                                bindings: vec![id(1)],
+                            },
+                            Stage::Distinct,
+                        ],
+                        output: QueryOutput::Rows {
+                            columns: vec![id(1)],
+                        },
+                        managed_semantics: semantics.clone(),
+                        functions: vec![],
+                    },
+                    &declared,
+                )
+                .unwrap()
+            };
+            for (rows, expected) in [(vec![iids[0].as_str()], 1), (vec![&iids[0], &iids[1]], 2)] {
+                let plan = rematch(rows);
+                let mut tx = db.transaction(TransactionOptions::default());
+                let answer = tx.stage_plan(&plan).unwrap();
+                tx.commit().await.unwrap();
+                match answer.get().unwrap().as_ref() {
+                    PlanAnswer::Rows(rows) => assert_eq!(rows.len(), expected, "{rows:?}"),
+                    other => panic!("rows: {other:?}"),
+                }
+            }
+            // A write after the `select` reads its value through the plan's
+            // own forward.
+            let update = QueryPlan::new(
+                PlanSpec {
+                    bindings: vec![binding(0, "i"), binding(1, "key"), binding(2, "fwd")],
+                    inputs: vec![InputColumn::new(
+                        InputColumnId::new(0),
+                        QueryVariable::new("level").unwrap(),
+                        ValueTypeTag::Long,
+                        false,
+                    )],
+                    given_rows: Some(vec![InputRow::new(vec![Some(CanonicalValue::Long(7))])]),
+                    operation: Operation::Write {
+                        returns: WriteReturns::Matched,
+                    },
+                    pipeline: vec![
+                        Stage::Match {
+                            patterns: vec![
+                                isa(0),
+                                Pattern::Read(QueryPattern::Has {
+                                    owner: id(0),
+                                    attribute: id(1),
+                                    attribute_id: AttributeId::new("item-id").unwrap(),
+                                }),
+                                Pattern::Read(QueryPattern::Value {
+                                    left: QueryOperand::Binding { binding: id(1) },
+                                    comparator: ValueComparator::Equal,
+                                    right: QueryOperand::Literal { value: text("I1") },
+                                }),
+                                Pattern::Let {
+                                    binding: id(2),
+                                    expr: Expr::Operand(QueryOperand::Input {
+                                        column: InputColumnId::new(0),
+                                    }),
+                                },
+                            ],
+                        },
+                        Stage::Select {
+                            bindings: vec![id(0), id(2)],
+                        },
+                        Stage::Distinct,
+                        Stage::Update {
+                            sets: vec![Set::Field {
+                                owner: id(0),
+                                field: OwnsFactId::new(item.clone(), AttributeId::new("stock").unwrap())
+                                    .unwrap(),
+                                operand: QueryOperand::Input {
+                                    column: InputColumnId::new(0),
+                                },
+                            }],
+                        },
+                    ],
+                    output: QueryOutput::Rows { columns: vec![] },
+                    managed_semantics: semantics,
+                    functions: vec![],
+                },
+                &declared,
+            )
+            .unwrap();
+            let mut tx = db.transaction(TransactionOptions::default());
+            let answer = tx.stage_plan(&update).unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(*answer.get().unwrap(), PlanAnswer::Matched(1));
+            match db
+                .execute_raw(
+                    "match $i isa item, has item-id \"I1\", has stock 7; select $i;",
+                    TxType::Read,
+                )
+                .await
+                .unwrap()
+            {
+                QueryResult::Rows(rows) => assert_eq!(rows.len(), 1),
+                other => panic!("rows: {other:?}"),
+            }
+        }
+    })
+    .await;
+    db.delete_database().await.unwrap();
+    result.unwrap();
+}

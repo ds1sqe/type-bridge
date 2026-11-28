@@ -2581,7 +2581,7 @@ fn incompatible_comparisons_are_checked_in_each_nested_scope() {
 }
 
 #[test]
-fn a_stage_after_a_select_cannot_read_an_input_it_dropped() {
+fn an_input_after_a_select_is_refused_only_where_no_forward_can_keep_it() {
     use type_bridge_contract::migration_assertion::{QueryVariable, ValueComparator};
     use type_bridge_contract::query_plan::QueryOperand;
     use type_bridge_contract::value::{CanonicalString, CanonicalValue, ValueTypeTag};
@@ -2637,13 +2637,20 @@ fn a_stage_after_a_select_cannot_read_an_input_it_dropped() {
         }
         request
     };
-    let error = QueryPlan::new(
-        has(compared(QueryOperand::Input {
-            column: InputColumnId::new(0),
-        })),
-        &schema(),
-    )
-    .unwrap_err();
+    // The lowering forwards it; an input that may be absent has no
+    // forward.
+    let input = || QueryOperand::Input {
+        column: InputColumnId::new(0),
+    };
+    QueryPlan::new(has(compared(input())), &schema()).unwrap();
+    let mut optional = has(compared(input()));
+    optional.inputs = vec![InputColumn::new(
+        InputColumnId::new(0),
+        QueryVariable::new("seed").unwrap(),
+        ValueTypeTag::String,
+        true,
+    )];
+    let error = QueryPlan::new(optional, &schema()).unwrap_err();
     assert_eq!(error.code().as_str(), "query_plan_input_after_select");
     // A literal there is fine, and so is the input through a forward the
     // select keeps.
