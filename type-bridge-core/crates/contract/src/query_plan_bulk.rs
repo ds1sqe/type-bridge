@@ -578,8 +578,8 @@ impl BulkRowSlice<'_> {
         if documents.len() != self.values.len() || self.positions.len() != self.values.len() {
             return Err(result_error());
         }
-        let mut candidates: BTreeMap<Vec<ScalarKey>, Vec<usize>> = BTreeMap::new();
-        for (index, document) in documents.iter().enumerate() {
+        let mut keys = Vec::with_capacity(documents.len());
+        for document in documents {
             let Some(RemoteFieldValue::Document { fields }) = document.get("attributes") else {
                 return Err(result_error());
             };
@@ -588,27 +588,60 @@ impl BulkRowSlice<'_> {
                 .iter()
                 .map(
                     |field| match fields.get(field.attribute().label().as_str()) {
-                        Some(RemoteFieldValue::Scalar { value }) => Ok(ScalarKey(value)),
+                        Some(RemoteFieldValue::Scalar { value }) => Ok(value),
                         _ => Err(result_error()),
                     },
                 )
                 .collect::<Result<Vec<_>, _>>()?;
-            candidates.entry(key).or_default().push(index);
+            keys.push(key);
         }
-        let indices = self
+        if self.values.iter().any(|row| row.len() != self.fields.len()) {
+            return Err(result_error());
+        }
+        // Each row takes a document with its exact values first, in
+        // document order, so equal instants in two zones keep their own;
+        // a row the provider spelled otherwise then takes an equal one.
+        let mut exact: BTreeMap<&[&CanonicalValue], std::collections::VecDeque<usize>> =
+            BTreeMap::new();
+        let mut semantic: BTreeMap<Vec<ScalarKey<'_>>, std::collections::VecDeque<usize>> =
+            BTreeMap::new();
+        for (index, key) in keys.iter().enumerate() {
+            exact.entry(key.as_slice()).or_default().push_back(index);
+            semantic
+                .entry(key.iter().map(|value| ScalarKey(value)).collect())
+                .or_default()
+                .push_back(index);
+        }
+        let mut taken = vec![false; documents.len()];
+        let mut indices: Vec<Option<usize>> = self
             .values
             .iter()
             .map(|row| {
-                if row.len() != self.fields.len() {
-                    return Err(result_error());
-                }
-                let key = row.iter().map(ScalarKey).collect::<Vec<_>>();
-                candidates
-                    .get_mut(&key)
-                    .and_then(Vec::pop)
-                    .ok_or_else(result_error)
+                let row: Vec<&CanonicalValue> = row.iter().collect();
+                let index = exact.get_mut(row.as_slice())?.pop_front()?;
+                taken[index] = true;
+                Some(index)
             })
-            .collect::<Result<Vec<_>, Diagnostic>>()?;
+            .collect();
+        for (row, index) in self.values.iter().zip(&mut indices) {
+            if index.is_some() {
+                continue;
+            }
+            let candidates = semantic
+                .get_mut(&row.iter().map(ScalarKey).collect::<Vec<_>>())
+                .ok_or_else(result_error)?;
+            while let Some(candidate) = candidates.pop_front() {
+                if !taken[candidate] {
+                    taken[candidate] = true;
+                    *index = Some(candidate);
+                    break;
+                }
+            }
+        }
+        let indices = indices
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(result_error)?;
         Ok(BulkCorrelation { indices })
     }
 }
@@ -620,18 +653,19 @@ pub(super) fn distinct_bulk_rows(groups: &[BulkRows]) -> (Vec<BulkRows>, Vec<(us
     let groups = groups
         .iter()
         .map(|group| {
-            let mut seen: BTreeMap<Vec<ScalarKey<'_>>, usize> = BTreeMap::new();
+            // Structurally equal: TypeDB keeps instants in two zones, and
+            // 0.0 and -0.0, apart.
+            let mut seen: BTreeMap<&[CanonicalValue], usize> = BTreeMap::new();
             let mut distinct = BulkRows {
                 fields: group.fields.clone(),
                 values: vec![],
                 positions: vec![],
             };
             for (row, position) in group.values.iter().zip(&group.positions) {
-                let key = row.iter().map(ScalarKey).collect();
-                if let Some(first) = seen.get(&key) {
+                if let Some(first) = seen.get(row.as_slice()) {
                     aliases.push((*position, *first));
                 } else {
-                    seen.insert(key, *position);
+                    seen.insert(row, *position);
                     distinct.values.push(row.clone());
                     distinct.positions.push(*position);
                 }
@@ -916,8 +950,9 @@ mod correlation_tests {
             document(CanonicalValue::Long(1)),
             document(CanonicalValue::Long(1)),
         ];
+        // Equal rows take equal documents in document order.
         let indexes = group.correlate(&docs).unwrap();
-        assert_eq!(indexes, vec![2, 0, 1]);
+        assert_eq!(indexes, vec![1, 0, 2]);
         for wrong in [
             docs[..2].to_vec(),
             [docs.clone(), vec![document(CanonicalValue::Long(1))]].concat(),
@@ -960,5 +995,42 @@ mod correlation_tests {
             };
             assert_eq!(group.correlate(&[document(output)]).unwrap(), vec![0]);
         }
+    }
+    #[test]
+    fn rows_equal_only_as_instants_or_zeros_keep_their_own_documents() {
+        let tz =
+            |text: &str| CanonicalValue::DateTimeTz(text.parse::<CanonicalDateTimeTz>().unwrap());
+        let double = |value: f64| CanonicalValue::Double(CanonicalDouble::new(value).unwrap());
+        for (first, second) in [
+            (tz("2026-01-01T09:00:00+09:00"), tz("2026-01-01T00:00:00Z")),
+            (double(0.0), double(-0.0)),
+        ] {
+            let group = BulkRows {
+                fields: vec![field()],
+                positions: vec![0, 1],
+                values: vec![vec![first.clone()], vec![second.clone()]],
+            };
+            // In either answer order, each row keeps its own document.
+            let docs = vec![document(first.clone()), document(second.clone())];
+            assert_eq!(group.correlate(&docs).unwrap(), vec![0, 1]);
+            let docs = vec![document(second.clone()), document(first.clone())];
+            assert_eq!(group.correlate(&docs).unwrap(), vec![1, 0]);
+            // A put keeps both rows: TypeDB keeps them apart.
+            let (distinct, aliases) = distinct_bulk_rows(std::slice::from_ref(&group));
+            assert_eq!(distinct[0].values.len(), 2);
+            assert!(aliases.is_empty());
+        }
+        let group = BulkRows {
+            fields: vec![field()],
+            positions: vec![0, 1],
+            values: vec![
+                vec![tz("2026-01-01T00:00:00Z")],
+                vec![tz("2026-01-01T00:00:00Z")],
+            ],
+        };
+        assert_eq!(
+            distinct_bulk_rows(std::slice::from_ref(&group)).1,
+            vec![(1, 0)]
+        );
     }
 }

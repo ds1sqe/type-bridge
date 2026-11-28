@@ -3964,6 +3964,163 @@ async fn step_rows_insert_and_put_one_model_per_row_on_every_target() {
     }
 }
 
+/// Rows equal only as instants in two zones, or as 0.0 and -0.0, are two
+/// rows: `put_many` puts both and `insert_many` answers each its own model,
+/// whichever order TypeDB answers them in, live on 3.14.0.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn step_rows_equal_only_as_instants_or_zeros_stay_two_rows() {
+    use type_bridge_contract::fingerprint::SemanticProfileId;
+    use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
+    use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
+    use type_bridge_contract::query_steps::{Value, insert_many, put_many};
+    use type_bridge_contract::schema::{DocumentId, OwnsFactId};
+    use type_bridge_orm::QueryExecutionResourceLimits;
+    use type_bridge_orm::step_program::StepProgram;
+    use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
+    const SOURCE: &str = "format: typebridge.schema/v2
+attributes:
+  at: { value: datetime-tz }
+  weight: { value: double }
+entities:
+  reading:
+    owns: { at: {}, weight: {} }
+";
+    const DEFINE: &str = "define attribute at, value datetime-tz; attribute weight, value double;
+entity reading, owns at, owns weight;";
+    if !staged_live::given_rows_supported("step_rows_equal_only_as_instants_or_zeros_stay_two_rows")
+        .await
+    {
+        return;
+    }
+    let documents =
+        SchemaDocumentSet::parse([(DocumentId::new("readings.yaml").unwrap(), SOURCE)]).unwrap();
+    let declared = normalize_documents(&documents).unwrap();
+    let resolved = resolve(
+        &declared,
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+    )
+    .unwrap();
+    let installed = type_bridge_orm::InstalledRuntimeProjection::try_new(
+        project(
+            &resolved,
+            BindingTarget::Python,
+            &ProjectionConfig::python(),
+            &[ProjectionHandler::python_v1()],
+            &[],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let registry = installed.manager_registry().unwrap();
+    let reading = TypeId::new(TypeKind::Entity, "reading").unwrap();
+    let field = |name| OwnsFactId::new(reading.clone(), AttributeId::new(name).unwrap()).unwrap();
+    let at = |text: &str| {
+        Value::literal(CanonicalValue::DateTimeTz(
+            text.parse::<type_bridge_contract::temporal::CanonicalDateTimeTz>()
+                .unwrap(),
+        ))
+    };
+    let weight = |value: f64| {
+        Value::literal(CanonicalValue::Double(
+            type_bridge_contract::value::CanonicalDouble::new(value).unwrap(),
+        ))
+    };
+    let name = match std::env::var("TB_STAGED_DATABASE_PREFIX") {
+        Ok(prefix) => format!(
+            "{prefix}step-instants_{}_{}",
+            std::process::id(),
+            SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ),
+        Err(_) => staged_live::live_database::name("server_staged_step-instants"),
+    };
+    let db = staged_live::connect(&name).await;
+    db.create_database().await.expect("database created");
+    db.execute_raw(DEFINE, TxType::Schema)
+        .await
+        .expect("schema");
+    let rows = |program: &StepProgram, outcome: &type_bridge_orm::step_program::StepOutcome| {
+        type_bridge_orm::step_rows::step_rows(
+            program,
+            outcome,
+            Some(type_bridge_orm::step_rows::RowModels {
+                installed: &installed,
+                registry: &registry,
+                origin: type_bridge_orm::ProjectedQueryOrigin::for_database(&db),
+            }),
+        )
+        .unwrap()["rows"]
+            .clone()
+    };
+    let limits = QueryExecutionResourceLimits::default;
+    for (cells, query) in [
+        (
+            [at("2026-01-01T09:00:00+01:00"), at("2026-01-01T08:00:00Z")],
+            "match $r isa reading, has at $a; select $r;",
+        ),
+        (
+            [weight(0.0), weight(-0.0)],
+            "match $r isa reading, has weight $w; select $r;",
+        ),
+    ] {
+        let owns = if query.contains("has at") {
+            field("at")
+        } else {
+            field("weight")
+        };
+        let rows_of = || {
+            cells
+                .iter()
+                .map(|cell| vec![(owns.clone(), cell.clone())])
+                .collect::<Vec<_>>()
+        };
+        // Put: two readings, each answering itself.
+        let put = StepProgram::new(
+            Arc::clone(&registry),
+            put_many(reading.clone(), rows_of()).record().unwrap(),
+        )
+        .unwrap();
+        let outcome = db.write_step(&put, limits()).await.expect("put");
+        let answered = rows(&put, &outcome);
+        assert_ne!(answered[0][0][1], answered[1][0][1], "{answered:#}");
+        assert_eq!(row_count(&db, query).await, 2);
+        // Insert: each row its own model, in row order.
+        let inserted = StepProgram::new(
+            Arc::clone(&registry),
+            insert_many(reading.clone(), rows_of()).record().unwrap(),
+        )
+        .unwrap();
+        let outcome = db.write_step(&inserted, limits()).await.expect("insert");
+        let answered = rows(&inserted, &outcome);
+        let values: Vec<String> = answered
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row[0].to_string())
+            .collect();
+        assert_ne!(values[0], values[1], "{answered:#}");
+        // The first row's model holds the first row's own value.
+        let first = answered[0][0].to_string();
+        let second = answered[1][0].to_string();
+        if query.contains("has at") {
+            assert!(first.contains("+01:00"), "{first}");
+            assert!(
+                second.contains('Z') && !second.contains("+01:00"),
+                "{second}"
+            );
+        } else {
+            assert!(
+                !first.contains("-0") && second.contains("-0"),
+                "{answered:#}"
+            );
+        }
+        db.execute_raw("match $r isa reading; delete $r;", TxType::Write)
+            .await
+            .expect("clean");
+    }
+    drop_database(db).await;
+}
+
 /// A schema function taking a thing reads the step's thing as its
 /// argument (`let $v = f($account);`), directly and over the proxy.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
