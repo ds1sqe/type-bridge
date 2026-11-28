@@ -31,7 +31,7 @@ exact matching.
 | Python | `db.read(Party.all())` returns concrete descendants. |
 | Node | `Party.manager(db)` or `session.subtypes(Party)` returns concrete descendants. |
 | C | `<pkg>_party_all` selects concrete descendants. Read the variant through `<pkg>_party_at`. |
-| Rust | `session.subtypes::<Party>()` returns the closed `PartyFamily`; `exact::<Party>()` is refused at compile time. |
+| Rust | `Party::subtypes()` reads the closed `PartyFamily`; an abstract model has no `get`, `all` or `where_`. |
 
 The session APIs and generic recordings require an explicit subtype binding for abstract
 types. Dynamic exact bindings report `query_plan_abstract_exact_read` before
@@ -58,23 +58,20 @@ const rows = await q.select(person, employment)
 ```
 
 ```rust
-use app_models::query_members::*;
+use app_models::*;
 
-let mut q = db.query();
-let (person, employment) = (q.exact::<Person>(), q.exact::<Employment>());
-let rows = q
-    .select((person, employment))
-    .where_(person.age().ge(18))
-    .where_(employment.employee().links(person))
-    .sort(person.name().asc())
-    .rows(100)
+let person = Person::where_(Person::AGE.ge(18));
+let employment = Employment::where_(Employment::EMPLOYEE.eq(&person));
+let rows: Vec<(Person, Employment)> = db
+    .read(select((&person, &employment)).limit(100))
     .await?;
 ```
 
-Rust bindings belong to the SDK crate, so each generated model has an extension
-trait in `query_members`; import them once with `use <package>::query_members::*;`.
-Rust composition is infallible: an invalid binding, predicate or closed session
-is reported by the terminal before any provider call.
+Rust plans are typed step values ([Rust Client](rust.md#plans)): a
+binding's conditions are field-token comparisons, and its fields
+(`person.age()`) come from the generated `PersonFields` trait. Building a
+plan is infallible; an invalid literal is reported by `explain` or when the
+plan is fired, before any provider call.
 
 In Python use `absent()` to test for a missing field. See [queries and predicates](queries.md).
 
@@ -140,11 +137,14 @@ await query.count();
 ```
 
 ```rust
-let by_id = person.person_id().asc();
-query.sort(by_id).rows(100).await?;
-query.sort(by_id).rows(RowsOptions::new(100).offset(100)).await?;
-query.sort(by_id).page_by(person, PageOptions::new(25).include_total(true)).await?;
-query.count().await?;
+let people = Person::all().sort(Person::PERSON_ID);
+db.read(people.clone().limit(100)).await?;
+db.read(people.clone().offset(100).limit(100)).await?;
+// A page and its total from one snapshot.
+let mut read = db.read_transaction().await?;
+let page = read.stage(people.limit(25))?;
+let total = read.stage(Person::all().count())?;
+read.commit().await?;
 ```
 
 ### Explain a terminal
@@ -156,7 +156,7 @@ query.sort(byId).explain.rows({ limit: 100 }); // TypeScript
 ```
 
 ```rust
-query.sort(by_id).explain().rows(100)?; // Rust
+Person::all().sort(Person::PERSON_ID).limit(100).explain()?; // Rust
 ```
 
 Grouped queries, managers and filters have the same view. See
@@ -165,7 +165,9 @@ Grouped queries, managers and filters have the same view. See
 ## Direct reductions and grouping
 
 In Python, group or reduce a binding directly, as in `db.read(people.reduce(count()))`.
-The TypeScript and Rust session forms take their root from the selection:
+Rust plans take `count()`, `sum(Person::SCORE)`, `min`, `max`, `mean`, `median`
+and `std` from `type_bridge::step` and group by one field.
+The TypeScript session form takes its root from the selection:
 
 ```ts
 const [people, total] = await q.select(person).reduce(count(person), sum(person.score));
@@ -174,11 +176,11 @@ const byTeam = await q.select(person).match(employment).where(employee)
 ```
 
 ```rust
-let (people, total) = q.select(person)
-    .reduce((aggregate::count(person), person.score().sum()))
+let (people, total): (u64, i64) = db
+    .read(Person::all().reduce((count(), sum(Person::SCORE))))
     .await?;
-let by_score = q.select(person).group_by((person.score(), person.age()))
-    .reduce((aggregate::count(person),))
+let by_score: Vec<(i64, (u64,))> = db
+    .read(Person::all().group_by(Person::SCORE).reduce((count(),)))
     .await?;
 ```
 
@@ -240,11 +242,9 @@ const snapshots = people.deleteManyReturning(iids); // BatchWriteResult<Person>
 ```
 
 ```rust
-let people = database.entities::<Person>();
-let deleted: type_bridge::WriteResult<Person> = people.delete_returning(iid).await?;
-let snapshots: type_bridge::BatchWriteResult<Person> =
-    people.delete_many_returning(&iids).await?;
-assert!(deleted.item().is_none_or(Person::deleted));
+// A delete answers the models it deleted, in one statement.
+let deleted: Vec<Person> = database.write(Person::get("ada").delete()).await?;
+assert!(deleted.iter().all(Person::deleted));
 ```
 
 Batch snapshots preserve input order and omit missing things; their parallel
@@ -376,18 +376,17 @@ For the equivalent Python steps see [an atomic purchase](models.md#an-atomic-pur
 === "Rust"
 
     ```rust
-    let order: Plan<Vec<Purchase>> = Plan::build(|p| {
-        let item = Item::matching_by(p).item_id("I1").handle(); // ItemHandle
-        let item = item.clone().where_(item.stock().gt(0_i64));
-        let buyer = Account::matching_by(p).account_id("A1").handle(); // AccountHandle
-        let buyer = buyer.clone().where_(item.price().le(buyer.balance()));
-        item.set().stock(item.stock() - 1_i64);
-        buyer.set().balance(buyer.balance() - item.price());
-        Purchase::__insert(p, Purchase::new().order_id("O1").buyer(&buyer).item(&item))
-    })?;
-    let pending = tx.stage(&order)?; // Pending<Vec<Purchase>>
+    let item = Item::get("I1").where_(Item::STOCK.gt(0)); // Binding<Item, AtMostOne>
+    let buyer = Account::get("A1").where_(Account::BALANCE.ge(item.price()));
+    let order = plan(( // Rows<Purchase, Write, AppSchema>
+        item.set(Item::STOCK, item.stock() - 1),
+        buyer.set(Account::BALANCE, buyer.balance() - item.price()),
+        Purchase::insert().order_id("O1").buyer(&buyer).item(&item),
+    ));
+    let mut tx = db.write_transaction().await?;
+    let staged = tx.stage(order)?; // Staged<Vec<Purchase>>
     tx.commit().await?;
-    let orders = pending.result()?; // Vec<Purchase>; orders[0].order_id.value == "O1"
+    let orders = staged.result()?; // Vec<Purchase>; orders[0].order_id == Some("O1")
     ```
 
 === "C"
@@ -473,12 +472,9 @@ not perform a second query while it is read.
 === "Rust"
 
     ```rust
-    let removed: Plan<Vec<Item>> = Plan::build(|p| {
-        Item::matching_by(p).item_id("I1").handle().delete_returning()
-    })?;
-    let pending = tx.stage(&removed)?; // Pending<Vec<Item>>
+    let staged = tx.stage(Item::get("I1").delete())?; // Staged<Vec<Item>>
     tx.commit().await?;
-    let snapshots = pending.result()?; // Vec<Item>, marked deleted
+    let snapshots = staged.result()?; // Vec<Item>, marked deleted
     ```
 
 === "C"
@@ -544,12 +540,10 @@ arguments; optional fields may be omitted.
 === "Rust"
 
     ```rust
-    let inserted: Plan<Vec<Item>> = Plan::build(|p| {
-        Item::__insert_many(p, [Item::new().item_id("I2").price(3)])
-    })?;
-    let pending = tx.stage(&inserted)?; // Pending<Vec<Item>>
+    // No bulk insert yet: stage one literal insert per row.
+    let staged = tx.stage(Item::insert("I2").price(3))?; // Staged<Item>
     tx.commit().await?;
-    let items = pending.result()?; // Vec<Item>
+    let item = staged.result()?; // Item
     ```
 
 === "C"
@@ -588,6 +582,9 @@ fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $it
 
 The result is an ordered sequence of generated `Item` models, or borrowed C
 views. An empty input is an empty model result and performs no provider I/O.
+
+A Rust plan takes values directly. A function that builds it from its
+arguments is the template (`fn purchase(order: &str) -> Rows<..>`).
 
 C can fire the same steps again or add steps to the plan after firing.
 Returned rows outlive the plan. See [C plan lifetimes](c.md#read-rows).
@@ -729,11 +726,11 @@ const session = new QuerySession(database, {
 ```
 
 ```rust
-use type_bridge::QueryLimits;
+use type_bridge::{DirectConnectionPolicy, QueryLimits};
 
-let session = db
-    .query()
-    .with_query_limits(QueryLimits::from_overrides([("canonical_bytes", 64 << 20)])?)?;
+// Rust sets query limits on the connection policy.
+let policy = DirectConnectionPolicy::new("localhost:1729", "app", "admin", "password")
+    .query_limits(QueryLimits::from_overrides([("canonical_bytes", 64 << 20)])?)?;
 ```
 
 Proxy sessions take the same option, since a proxy connection is passed to
@@ -860,13 +857,12 @@ The normative cross-language behavior is maintained in the
 [unified typed-query contract](../development/typed-query-contract.md).
 
 
-Rust staged transactions expose `tx.query()`. Its session uses the same
-`one()`, `rows()`, `first()`, `page_by()`, count, existence and reduce
-terminals as `db.query()`; each returns `query::Pending<T>` instead of `T`.
-Drop the session before `tx.commit().await?`, then call `pending.result()?`
-to obtain the direct terminal's exact output type. Reads see earlier staged
-writes and publish only after a successful commit, directly and over the
-proxy. The pending owns the decoding evidence and survives its session.
+Rust stages plans in typed transactions (`db.read_transaction()`,
+`db.write_transaction()`): `stage(plan)` returns `Staged<T>`, and after
+`tx.commit().await?`, `staged.result()?` is the plan's answer, the same type
+`db.read(plan)` gives. Reads see earlier staged writes and publish only after
+a successful commit, directly and over the proxy. See
+[Rust Client](rust.md#transactions).
 
 For Python use `with db.read() as tx` and `tx.stage(binding.count())`; read
 the pending result after exit.

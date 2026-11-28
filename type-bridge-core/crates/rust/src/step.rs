@@ -6,10 +6,11 @@
 //! [`Expr`] a value read from it, and [`Binding::set`], [`Binding::delete`]
 //! and the generated inserts are write steps. [`plan`] joins steps into one
 //! statement whose last step is the result; [`select`] and [`cross`] return
-//! several bindings per row. Nothing is sent until the plan is fired with
-//! `read` or `write` on a connection, or staged in a [`Transaction`]; the
-//! plan's type says what comes back. [`IntoPlan::explain`] shows the program
-//! without a connection.
+//! several bindings per row, an [`optional`] column where it matches and a
+//! [`collect`] column with each row's matches. Nothing is sent until the
+//! plan is fired with `read` or `write` on a connection, or staged in a
+//! [`Transaction`]; the plan's type says what comes back.
+//! [`IntoPlan::explain`] shows the program without a connection.
 //!
 //! The values are recorded through the core's step list
 //! (`type_bridge_contract::query_steps`); every literal travels as a plan

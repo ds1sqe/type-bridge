@@ -199,29 +199,19 @@ such as `token` uses the reported method name `token_` and the field token
 `TOKEN_` alongside the model's `TOKEN` constant. When opening old projection evidence reports
 `rust_naming_policy_requires_regeneration`, regenerate the Rust package.
 
-Rust create policy `typebridge.rust.validated-create-input/v2` generates a
-single write input for each concrete model. In a schema with required
-`item_id` and `price`, replace `ItemValues { item_id: "I1".into(), price: 3, stock: Some(2) }`
-with `Item::new("I1", 3).stock(2)`. The same value works in manager, recording
-and bulk inserts.
-Each generated `new` documents its positional arguments. Required fields
+Rust create policy `typebridge.rust.validated-create-input/v2` generates one
+insert for each concrete model. In a schema with required `item_id` and
+`price`, replace `ItemValues { item_id: "I1".into(), price: 3, stock: Some(2) }`
+with `Item::insert("I1", 3).stock(2)`, fired with `db.write(..)`; `Item::put`
+takes the same arguments. Required fields are positional: they
 follow schema owns order, followed by required roles in ascending role ID
 order. When required scalar fields share a domain or required roles admit
 the same player, use the zero-argument constructor and named setters. Omitting one
 reports `missing_required_member` at its field before execution. Regenerate
 old create-policy evidence on `rust_create_policy_requires_regeneration`.
 
-A matched handle borrows its recorder. Using an outer handle inside a
-nested `Plan::build` records the operation in the outer plan. Linking or
-creating a relation with a player from another recorder produces
-`plan_context_missing`. For explicit write-input signatures, import
-`LiteralInput`, `ManagerInput`, or `RecordingInput` from `type_bridge::plan`.
-
-| Rust write input contains | Inferred mode | Consumer |
-| --- | --- | --- |
-| Literal fields | Literal | Manager, recording, bulk recording |
-| Recorded value, expression or player handle | Recording | Recording |
-| Owned role player reference | Manager | Manager |
+A setter takes a literal of its field's type, or a value read from a
+binding in the same plan (`item.price()`):
 
 | Schema type | Rust write input |
 | --- | --- |
@@ -397,37 +387,41 @@ control state. Ordinary operations use the imported evidence, so the old
 applied-ledger rows are no longer required after successful import. From then
 on, back up and restore the managed database with `<database>__tb_journal`.
 
+## Rust plans as step values
+
+Rust plans are typed step values (`type_bridge::step`, generated
+`Item::get`, `all`, `where_`, `insert`, `put`, `subtypes`), fired by
+`db.read(plan)`, `db.write(plan)` or a typed transaction block. The
+entity and relation managers, the query session, recorded plans, staged
+`Transaction` and `Pending` answers, lifecycle hooks and `SelectedRow`
+are no longer part of the public API. See [Rust Client](rust.md#plans).
+
+| Before | After |
+|---|---|
+| `Plan::build(\|p\| Item::matching(p, "I1").where_(..).models())?` | `Item::get("I1").where_(..)` |
+| `item.set().stock(item.stock() - 1_i64)` in a recording | `item.set(Item::STOCK, item.stock() - 1)` |
+| `Item::insert(p, Item::new("M1").price(3))` | `Item::insert("M1").price(3)` |
+| `db.entities::<Item>().insert(x).await?` | `db.write(Item::insert(..)).await?` |
+| `db.entities::<Item>().filter()?.iid(i)?.all()` | `db.read(Item::where_(..))` |
+| `.update(model)` / `.delete_returning(iid)` | `db.write(item.set(..))` / `db.write(item.delete())`; `.count()` for the number |
+| `db.query().select(..).rows(n)`, `#[derive(SelectedRow)]` | `db.read(select((&a, &b)).limit(n))`, tuples |
+| `allow_cross_join(a, b)` | `cross((&a, &b))` |
+| `db.transaction(opts)`, `tx.stage(&plan)?`, `pending.result()?` | `db.write_transaction()`, `tx.stage(plan)?`, `staged.result()?` |
+| `plan.explain()`, `plan.explain_program()`, `mgr.explain().insert(..)` | `plan.explain()` |
+| `db.read()` / `db.write()` eager transactions | `db.read(plan)` / `db.write(plan)` |
+| `EntityManager::add_hook` | wrap the call site |
+
+Limits for one call come from a derived handle,
+`db.with_limits(limits)`, whose limits only tighten. Clearing an optional
+field and bulk inserts are not available as step values yet.
+
 ## Rust model identifiers
 
 Generated Rust models and families return `&Iid` from `iid()`; references return
 `Option<&Iid>`. Pass `Iid::new("0x1234")?` to reference `from_iid` constructors.
 Use `.as_str()` to borrow the identifier text or `.to_string()` to own it. Models
 validate the IID during hydration and retain it, so repeated getters do not
-parse or allocate.
-
-Rust `get_by_iid` methods on exact, subtype, and transaction managers take
-`&Iid`. Pass a model's `iid()` directly, or construct `Iid::new("0x1234")?`.
-The permanent redirect is equivalent to `manager.filter()?.iid(&iid)?.first().await`.
-Malformed provider documents are classified as hydration failures; the previous
-exact IID read path incorrectly labeled these as input failures.
-
-Rust `update` and `delete` likewise take `&Iid`, including transaction managers.
-Their permanent redirects are `filter()?.iid(&iid)?.update(input).await` and
-`filter()?.iid(&iid)?.delete().await`. Lifecycle hooks run in those filter
-terminals, so aliases and direct filter calls have the same events.
-
-Rust `delete_many` and `delete_many_returning` take `&[Iid]`, `delete_returning`
-takes `&Iid`, and `update_many` takes `Vec<(Iid, Create)>`, including transaction
-managers. `delete_many` redirects to `filter()?.iids(&iids)?.delete().await`.
-`update_many` retains heterogeneous per-row replacements and ordinal results;
-`delete_many_returning` retains ordinal snapshots, and `delete_returning` wraps
-one returning batch row. Their existing lifecycle events remain unchanged.
-
-Query bindings use `binding.iid(&iid)` and `binding.iid_in([&first, &second])`.
-`PlanBuilder::by_iid` and generated model `by_iid` authoring likewise borrow
-`Iid`. Declare staged identifier columns with `input::<Iid>("target_iid")`;
-`Input<Iid>` accepts nominal identifier values and earlier staged IID result
-references. These authoring methods retain their existing staged plans.
+parse or allocate. A Rust plan reads one model by key with `Item::get(key)`.
 
 ## Python identifiers
 
@@ -503,10 +497,8 @@ return a `BatchWriteResult` whose `items` list every written model.
 Python applications receive models directly from [generated model steps](#python-generated-model-steps).
 
 For Node, use `people.insert(input).item`, or iterate the returned `items`.
-For Rust, retain the result with `let result = people.insert(input).await?;`,
-then use `result.item()` to borrow the single model, or `result.into_items()` to
-take ownership of all models. Rust exposes `count()`, `items()`, and `item()`
-accessors.
+A Rust literal insert answers the model itself
+(`let item: Item = db.write(Item::insert(..)).await?`).
 
 ## Keyless put
 
@@ -829,8 +821,8 @@ exports.
 
 ## Removed Rust compatibility helpers
 
-`Transaction` now refers to the staged transaction at the ORM session/root and
-Rust SDK root. Code using the old eager ORM alias must name `OwnedTransaction`.
+`Transaction` now refers to the staged transaction at the ORM session/root;
+the Rust SDK's transactions are `type_bridge::step::Transaction`. Code using the old eager ORM alias must name `OwnedTransaction`.
 Checked schema generation returns `Result` instead of silently returning an
 empty string on invalid input. Select the semantic profile explicitly when
 constructing a schema-lowering binding or validating a migration server.
@@ -1333,9 +1325,8 @@ functions according to their parameter types. Use Python comparisons such as
 `Employee.n >= 3` for predicates. TypeScript retains the distinction
 between text, decimal and duration even when their host values are strings.
 
-Canonical manager comparisons use Rust `ProjectedManagerComparison::Ge`
-and `Le`, and TypeScript `"ge"` and `"le"`. Replace the former
-`Gte`/`Lte` and `"gte"`/`"lte"` spellings respectively.
+Canonical manager comparisons in TypeScript use `"ge"` and `"le"` in place
+of `"gte"` and `"lte"`. Rust field tokens compare with `ge` and `le`.
 
 For Rust ORM expressions, replace `type_bridge_orm::expr::Expr::gte` and
 `Expr::lte` with `Expr::ge` and `Expr::le`. Match the variants `Ge` and
@@ -1398,35 +1389,10 @@ const person = session.exact(Person);
 await session.select(person).where(person.age.ge(18n)).rows({ limit: 10n });
 ```
 
-Rust composition no longer returns `Result`. Remove `?` from `db.query()`,
-`tx.query()`, `query_with_resources(..)`, `exact`, `subtypes`, `matching`,
-`where_`, `where_all` and `allow_cross_join`; errors surface at the terminal
-before any provider call. Field and role accessors are generated extension
-traits; import them once per module:
-
-```rust
-// before
-let mut session = db.query()?;
-let person = session.exact::<Person>()?;
-let rows = session
-    .query(person)?
-    .where_(person.field(Person::AGE).ge(Age::new(18)?))?
-    .rows(RowsOptions::new(10))
-    .await?;
-
-// after
-use models::query_members::*;
-let mut session = db.query();
-let person = session.exact::<Person>();
-let rows = session
-    .select(person)
-    .where_(person.age().ge(18))
-    .rows(10)
-    .await?;
-```
+Rust plans are step values; see [Rust plans as step values](#rust-plans-as-step-values).
 
 Replace Python's `QuerySession.query(...)` with the generated `select(...)`.
-TypeScript and Rust query sessions use their `select` method. C selects
+TypeScript query sessions use their `select` method. C selects
 columns with `type_bridge_plan_step_select`.
 
 ## Generated query binding members
@@ -1460,9 +1426,8 @@ to use the subtype read form of its SDK.
 
 ## Sorting
 
-Ordering is a query modifier. Move Python `order_by=`/`sort=`, TypeScript
-`orderBy:`/`sort:` and Rust `RowsOptions::sort`/`PageOptions::sort`/`first(order)`
-onto `.sort(...)` before the terminal; `first()` takes no argument. Plans
+Ordering is a query modifier. Move Python `order_by=`/`sort=` and TypeScript
+`orderBy:`/`sort:` onto `.sort(...)` before the terminal; `first()` takes no argument. Plans
 are unchanged.
 
 In Python use `db.read(people.sort(Person.name).limit(10))` or `db.read(people.sort(Person.name).first())`.
@@ -1474,26 +1439,15 @@ await people.rows({ limit: 10n, sort: [person.name.asc()] });
 await people.sort(person.name.asc()).rows({ limit: 10 });
 ```
 
-```rust
-// before
-people.rows(RowsOptions::new(10).sort(person.name().asc())).await?;
-people.first(person.name().asc()).await?;
-// after
-people.sort(person.name().asc()).rows(10).await?;
-people.sort(person.name().asc()).first().await?;
-```
+Rust sorts a binding: `Person::all().sort(Person::NAME).limit(10)`.
 
-A sort key must come from a selected binding. `tsc`, `rustc` and (except
-for nominal subclasses) Pyright now reject an order whose binding model is
+A sort key must come from a selected binding. `tsc` and (except for nominal
+subclasses) Pyright now reject an order whose binding model is
 not selected; another binding of a selected model passes statically and the
 core refuses it with `order_scope_mismatch`. TypeScript limits and offsets
-accept `number` or `bigint`. `FirstOptions` is removed, and Rust
-`RowsOptions`/`PageOptions` lose their schema parameter. Rust `Order` gains
-the binding model, `Order<S, M>`: replace `Vec<Order<AppSchema>>` with one
-`Vec<Order<AppSchema, Model>>` per model, or build each order at its `sort`
-call. In Python sort the source binding before selecting its fields or
-collecting children. C applies `type_bridge_plan_step_sort` to the
-selection step.
+accept `number` or `bigint`. `FirstOptions` is removed. In Python sort the
+source binding before selecting its fields or collecting children. C applies
+`type_bridge_plan_step_sort` to the selection step.
 
 ## Matching and role edges
 
@@ -1534,26 +1488,19 @@ await people.reduce(count(person), sum(score));
 await people.groupBy(person.valBool).reduce(count(person));
 ```
 
-```rust
-// before
-people.reduce((aggregate::count(), score.sum())).await?;
-people.group_by_fields((val_bool, score))?.reduce((aggregate::count(),)).await?;
-// after
-people.reduce((aggregate::count(person), score.sum())).await?;
-people.group_by((val_bool, score)).reduce((aggregate::count(person),)).await?;
-```
+Rust reduces a binding: `Person::all().reduce((count(), sum(Person::SCORE)))`.
 
 In C, pass `TYPE_BRIDGE_PLAN_STEP_COUNT` or `TYPE_BRIDGE_PLAN_STEP_EXISTS`
 when firing a read. Use `type_bridge_plan_step_reduce` for aggregates.
 
 ### Plan authoring and pending answers
 
-In Python, build statements with model bindings and `plan(...)`. In Rust typed recordings, replace `Bound.filter` and generated `<Model>Handle.filter` with `where_`. Rust keeps
-`let_` because `let` is a keyword; manager `filter` methods remain unchanged.
+In Python, build statements with model bindings and `plan(...)`.
+Rust plans are step values. See [Rust plans as step values](#rust-plans-as-step-values).
 
 In TypeScript, import `Pending` instead of `PendingPlanAnswer` and resolve it with
 `result()` instead of `get()`. This is the same staged answer and lifecycle.
-Rust's borrowed `Pending.get()` and owned `Pending.result()` remain distinct.
+A Rust staged plan answers through `Staged::result()`.
 
 ### Staged answer conversions
 

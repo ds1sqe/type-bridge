@@ -1,9 +1,9 @@
 # Rust Client
 
-TypeBridge 3.0 ships a public, generated-schema Rust application surface with
-the same model, CRUD, immutable-query, transaction, and one-exchange remote
-contracts as the Python and TypeScript bindings. Rust 1.88 or newer is
-required.
+TypeBridge 3.0 ships a public, generated-schema Rust application surface:
+plans as typed step values, typed transactions and one-exchange remote
+execution, with the same answers as the Python and TypeScript bindings.
+Rust 1.88 or newer is required.
 
 ## Distribution
 
@@ -38,9 +38,10 @@ type-bridge --manifest typebridge.yaml schema generate
 ```
 
 The Rust output is an ordinary application-owned crate. It contains the model
-and create types, type/field/role tokens, schema fingerprints, canonical
-compiled authority, and the owner-branded `SCHEMA` package used at connection
-time. Its managers and query sessions need no external JSON authority.
+types and their step functions (`get`, `all`, `where_`, `insert`, `put`,
+`subtypes`), type/field/role tokens, schema fingerprints, canonical compiled
+authority, and the owner-branded `SCHEMA` package used at connection time.
+Its plans need no external JSON authority.
 Regenerate the crate whenever the canonical Split-YAML schema changes; do not
 hand-edit generated code.
 
@@ -87,220 +88,94 @@ generated package cannot be used with that handle. Enable verified TypeDB TLS
 with `.tls(true)` and provision custom roots through the process's native
 trust store.
 
-## CRUD
+## Plans
 
-Generated constructors require complete schema-valid input. For the reference
-workspace's `person` type:
-
-```rust
-use models::Person;
-
-let create = Person::new().display_name("Ada Lovelace").employee_id("EMP-001");
-
-// put is idempotent by the generated key; retain its complete result.
-let result = db.entities::<Person>().put(create).await?;
-let ada = result.item().expect("expected exactly one person");
-let iid = ada.iid().to_owned();
-
-let same = db
-    .entities::<Person>()
-    .get_by_iid(&iid)
-    .await?
-    .expect("person exists");
-assert_eq!(same.employee_id().value(), "EMP-001");
-
-let all = db.entities::<Person>().all().await?;
-let count = db.entities::<Person>().count().await?;
-assert_eq!(all.len() as u64, count);
-
-db.entities::<Person>().delete(&iid).await?;
-```
-
-`insert`, `insert_many`, `put_many`, and `update` are also available.
-Generated `put` and `update` replace the complete non-key state: an omitted
-optional or empty multivalue deletes its prior ownership. Relation managers
-provide the corresponding keyed lifecycle, role replacement, repeated
-players, and IID/key-fallback references.
-
-Batch methods use the shared native plan executor for both current and older
-generated packages. Repeated Put keys fail with `duplicate_batch_key`;
-repeated Update or Delete IIDs fail with `duplicate_batch_target` before
-provider work. For keyless models, `put` and `put_many` are TypeQL `put` of
-each row's given values on the exact model type: identical rows return the same
-instance, and a row matching several instances refuses the call with
-`put_ambiguous_match`. Distinct rows of one shape share one put statement. See
-[Keyless put](upgrade-3.0.md#keyless-put).
-
-For several writes that must commit together, stage their plans in one
-write transaction (`type_bridge::step`). Nothing is sent until `commit`, which
-runs the plans in order as one TypeDB transaction:
+A plan is a typed value built from the generated models: what to match,
+what to write, and what to answer. Building one performs no I/O; `db.read`
+and `db.write` fire it, each in its own transaction. The examples use a shop
+schema: `item` (key `item-id`, `stock`, `price`), `account` (key
+`account-id`, `balance`) and a `purchase` relation of a `buyer` and an
+`item` that owns `order-id`.
 
 ```rust
-let mut write = db.write_transaction().await?;
-let first = write.stage(first_plan)?;
-let second = write.stage(second_plan)?;
-write.commit().await?;
-let (first, second) = (first.result()?, second.result()?);
+use models::*; // models, tokens and the step functions
+
+// One by key: Option<Item>.
+let item = db.read(Item::get("I1")).await?;
+
+// Matches: Vec<Item>. Conditions combine with `and`, `or` and `!`.
+let cheap = db
+    .read(
+        Item::where_(Item::PRICE.lt(10).and(Item::STOCK.gt(0)))
+            .sort(Item::PRICE.desc())
+            .offset(20)
+            .limit(10),
+    )
+    .await?;
+
+// Counts and existence: u64 and bool.
+let items = db.read(Item::all().count()).await?;
+let any = db.read(Item::all().exists()).await?;
 ```
 
-Dropping a write transaction never commits it; `rollback` discards the staged
-plans and keeps it usable.
+Field tokens compare with `eq` and `ne`; ordered fields also with `lt`,
+`le`, `gt` and `ge`; text fields with `contains`, `starts_with`,
+`ends_with` and `like`. A comparison takes a literal or another binding's
+field (`Account::BALANCE.ge(item.price())`), and numbers take `+` and `-`.
+`sort` takes a token (ascending), `token.desc()`, or a tuple of them.
+`first()` answers `Option<M>`; `one()` answers `M` and refuses no row or
+several with `query_model_exactly_one`. An abstract root reads its concrete
+models through `Party::subtypes()`, typed as the generated family enum.
 
-## Exact manager filters
-
-Generated field tokens also build immutable single-model filters without
-opening the broader typed-query grammar:
+Writes answer what they wrote:
 
 ```rust
-use type_bridge::ProjectedManagerComparison;
+// A literal insert answers the model. Required members are arguments,
+// the others setters; put inserts unless an equal one exists.
+let item: Item = db.write(Item::insert("I2").price(30).stock(5)).await?;
+let account: Account = db.write(Account::put("A2")).await?;
 
-let adult = db.entities::<Person>().where_(
-    Person::AGE,
-    ProjectedManagerComparison::Ge,
-    &Age::new(18)?,
-)?;
-let people: Vec<Person> = adult.all().await?;
-
-let ada = db.entities::<Person>().where_(
-    Person::PERSON_ID,
-    ProjectedManagerComparison::Eq,
-    &PersonId::new("ada")?,
-)?.first().await?;
+// set and delete answer the models they changed; `.count()` the number.
+let item = Item::get("I1");
+let sold: Vec<Item> = db.write(item.set(Item::STOCK, item.stock() - 1)).await?;
+let gone: u64 = db.write(Item::where_(Item::STOCK.eq(0)).delete().count()).await?;
 ```
 
-`where_`, `iid`, and `iids` return sibling filters. `where_` accepts the six
-canonical scalar comparisons. By-IID reads take `&Iid` and permanently redirect to
-`filter()?.iid(iid)?.first()`, including subtype and transaction managers.
-Generated model `iid()` accessors return `&Iid`
-(and reference accessors return `Option<&Iid>`); use `.as_str()` for text. IID predicates accept validated `Iid` values;
-`iids` can be combined with field comparisons. An empty IID set matches nothing
-and completes without a provider request.
+Selections answer tuples, one per row:
 
 ```rust
-use type_bridge::Iid;
+let buyer = Account::get("A1");
+let lines = Purchase::where_(Purchase::BUYER.eq(&buyer));
 
-let iid = Iid::new("0x1234")?;
-let person = db.entities::<Person>().filter()?.iid(&iid)?.first().await?;
-let people = db.entities::<Person>().filter()?.iids(&[
-    iid,
-    Iid::new("0x5678")?,
-])?.all().await?;
+// optional(..) is None where the binding does not match;
+// collect(..) holds the matching models, empty where none does.
+let rows: Vec<(Account, Option<Purchase>)> = db.read(select((&buyer, optional(&lines)))).await?;
+let orders: Vec<(Account, Vec<Purchase>)> = db.read(select((&buyer, collect(&lines)))).await?;
+
+// Bindings that share no condition join only through cross(..).
+let pairs: Vec<(Account, Item)> = db.read(cross((&Account::all(), &Item::all())).limit(10)).await?;
+
+// Reductions: one tuple, or one per group.
+let (count, revenue): (u64, i64) = db.read(Item::all().reduce((count(), sum(Item::PRICE)))).await?;
+let per_price: Vec<(i64, (u64,))> = db
+    .read(Item::all().group_by(Item::PRICE).reduce((count(),)))
+    .await?;
 ```
 
-Filter `delete()` and `update(replacement)` act on every exact match. Updates
-return freshly hydrated models in a `WriteResult`; the replacement is the same
-complete create input accepted by the manager's update method. Both terminals
-require a writable target. Empty IID selections perform input admission but
-emit no hooks or provider requests. A pure IID-list delete keeps the existing
-batch input limits. Reads and updates that compile the list as an OR predicate
-retain the 256-term Boolean limit and refuse oversized lists before I/O.
+`max`, `min`, `mean`, `median` and `std` answer `Option`, which is `None`
+over no rows. A binding in a selection must share a condition with another
+selected binding, or the core refuses the plan; `cross` says that the rows
+multiply on purpose.
 
-`delete_many(&[Iid])` permanently redirects to `filter()?.iids(iids)?.delete()`.
-For different replacements per row, `update_many` takes `Vec<(Iid, Create)>` and
-preserves ordinal batch results. `delete_many_returning(&[Iid])` returns ordinal
-snapshots; `delete_returning(&Iid)` wraps a single returning batch row.
+## Joined plans
 
-Filters inherit the manager's registered lifecycle hooks. Pure IID filters emit
-one event per supplied IID. Field and mixed filters emit one invocation event
-with no IID; update events carry the authored replacement. Use an IID filter or
-a prior read when a hook needs individual row identity. Post-hooks run only after
-success, after commit for owned transactions.
+`plan((..))` joins up to eight steps into one statement that runs in one
+TypeDB transaction: its steps run in order and the last one's rows are the
+answer. A plan that matches no row writes nothing, so one plan is a
+complete conditional write. Which writes make it race-safe is in
+[Concurrency and conditional writes](concurrency.md).
 
-Use `manager.subtypes().filter()` to read a root and its concrete descendants.
-It accepts the same `where_`, `iid`, and `iids` predicates and exposes `all`,
-`first`, `count`, and `exists`. Results retain the generated concrete leaf or
-family type. Subtype filters are read-only; use an exact manager for mutations.
-
-`first` requires a singleton IID predicate or equality evidence for every
-effective reference-key field and proves that at most one exact IID matched.
-Stage several reads in one read transaction when they must share one
-snapshot, such as a page and its total:
-
-```rust
-let mut read = db.read_transaction().await?;
-let page = read.stage(Person::all().sort(Person::NAME).offset(20).limit(10))?;
-let total = read.stage(Person::all().count())?;
-read.commit().await?;
-let (page, total) = (page.result()?, total.result()?);
-```
-
-Generated token types provide the package fence for ordinary Rust code, and
-foreign-package tokens fail to compile against a local manager. The public
-low-level `FieldToken` constructor remains available for compatibility; a
-manually reconstructed token is therefore admitted only when its canonical
-owner, ownership fact, attribute domain, and metadata are indistinguishable
-from the installed projection.
-
-## Immutable typed queries
-
-```rust
-use models::Person;
-use models::query_members::*;
-
-let mut session = db.query();
-let person = session.exact::<Person>();
-let employee_id = person.employee_id();
-
-let query = session
-    .select(person)
-    .where_(employee_id.starts_with("EMP-"));
-
-let people: Vec<Person> = query.sort(employee_id.asc()).rows(50).await?;
-let exists = query.exists().await?;
-let count = query.count().await?;
-```
-
-The same grammar supports exact and subtype bindings, attribute predicates,
-role connections, bounded reachability, tuples, derived `SelectedRow`
-shapes, collected children, pages, aggregates, and grouping. All bindings
-carry the generated schema owner, so cross-schema comparisons fail at
-compile time.
-
-Field and role accessors such as `person.employee_id()` come from the
-generated per-model extension traits in `models::query_members`; import them
-once with `use models::query_members::*;`. `person.field(Person::EMPLOYEE_ID)`
-is equivalent. Predicates take raw values (`person.age().ge(18)`) as well as
-generated wrappers.
-
-Composition does not return `Result`: `db.query()`, `exact`, `subtypes`,
-`select`, `matching`, `where_`, `sort`, `group_by` and `allow_cross_join`
-are infallible. The
-first invalid input (a closed or foreign session, a binding from another
-session, a missing schema authority) is reported by the terminal before any
-provider call.
-
-`sort(order)` orders `rows`, `first` and `page_by` and accepts only an order
-whose binding model is in the selection. When two selected bindings share a
-model, name the slot: `query.sort::<_, type_bridge::Slot<1>>(order)`. `Slot`
-only resolves the type inference: it is not checked against the order, and
-an order from the other same-model binding, or from an unselected binding of
-a selected model, compiles; the core refuses an order outside the selection
-before I/O (`order_scope_mismatch`).
-
-`Order<S, M>` carries the binding model, so `Vec<Order<AppSchema>>` no longer
-compiles. Hold one model's orders as `Vec<Order<AppSchema, Person>>` and
-apply them with one `sort` call each; keep orders over different models in
-separate collections, or build each `Order` where you call `sort`.
-`rows` and `page_by` take a limit (`rows(50)`) or `RowsOptions`/`PageOptions`
-for offsets and totals. `reduce` takes a tuple of aggregates, with
-`aggregate::count(binding)` naming the selected root, and `group_by` takes a
-binding, a field, or a tuple of fields.
-
-## Reuse one read transaction
-
-Database-owned query terminals open their own read context. To read several
-plans from one snapshot, stage them in one read transaction, as shown above.
-
-## Staged transactions and plans
-
-A plan is one typed `query-plan/v3` pipeline: a match with comparisons and
-`let` values, then updates, inserts, puts and deletes. A staged transaction
-queues plans and runs them all at commit, in order, as one TypeDB
-transaction. Nothing opens before `commit`, and a plan that matches no row
-writes nothing, so one plan is a complete conditional write. Which writes
-make it race-safe is in [Concurrency and conditional writes](concurrency.md).
-
-The one-query purchase checks the stock and the balance, takes the item and
+The purchase checks the stock and the balance, takes the item and charges
 the price, and records the purchase:
 
 <!-- rust-plan-example:begin -->
@@ -327,66 +202,74 @@ async fn buy(db: &Database<AppSchema>) -> type_bridge::Result<bool> {
 ```
 <!-- rust-plan-example:end -->
 
-Generated models also expose a closure recorder. A matched handle's
-`stock()` returns a typed plan value that conditions compare
-(`item.stock().gt(0)`); the token namespace (`Item::STOCK.gt(0)`) builds
-step conditions (`type_bridge::step`). A named match finishes explicitly:
+`plan.explain()` returns the program the plan lowers to, without a
+connection: the statements, their kinds and their parameters, the same
+program a fired plan sends. A plan's invalid literal (a string over the
+limit, a token of another package) is reported by `explain` or when the
+plan is fired, before any I/O.
+
+## Plan types
+
+Each plan's Rust type is its answer, and mistakes are compile errors:
+
+| Plan | Answer |
+|---|---|
+| `Item::get(key)`, `.first()` | `Option<Item>` |
+| `Item::all()`, `where_(..)`, `.limit(n)` | `Vec<Item>` |
+| `.one()`, a literal `insert` or `put` | `Item` |
+| `.count()`, `.exists()` | `u64`, `bool` |
+| `set`, `delete`, an insert that reads a binding | `Vec<Item>` |
+| `select((..))`, `cross((..))` | `Vec<(A, B, ..)>` |
+| `reduce((..))`, `group_by(F).reduce((..))` | `(..)`, `Vec<(key, (..))>` |
+| `plan((.., last))` | the last step's answer |
+
+`db.read` takes only plans that write nothing ("a write plan cannot be
+fired by `read`"). A setter takes only a value of its field's type, and a
+role only a binding of a model that can play it. Models of one generated
+package cannot be mixed with another's, in a plan or on a database.
+
+These are not available yet: clearing an optional field, a bulk
+`insert_many` / `put_many`, and an `insert` for a model with a
+multi-valued create field. A write whose answer is a selection of several
+models is refused with `plan_returning_models_after_write`.
+
+## Transactions
+
+Several plans that must see one snapshot, or commit together, are staged
+in one transaction. Nothing is sent until `commit`, which runs them in
+order as one TypeDB transaction; each staged plan's answer is read after
+it:
 
 ```rust
-let count: models::Plan<i64> = models::Plan::build(|p| {
-    models::Item::matching_by(p)
-        .item_id("I1")
-        .stock(2_i64)
-        .handle();
-    p.count()
-})?;
+let mut read = db.read_transaction().await?;
+let page = read.stage(Item::all().sort(Item::ITEM_ID).offset(20).limit(10))?;
+let total = read.stage(Item::all().count())?;
+read.commit().await?;
+let (page, total) = (page.result()?, total.result()?);
+
+let mut write = db.write_transaction().await?;
+let bought = write.stage(purchase("O1"))?;
+let restocked = write.stage(Item::get("I2").set(Item::STOCK, 9))?;
+write.commit().await?;
 ```
 
-Supplying the same named field twice refuses the build with
-`plan_duplicate_match_field`. The raw builder remains available; its value,
-expression, and condition types are `PlanValue`, `PlanExpr`, and
-`PlanCondition`. Generated helpers use `Value<T>`, `Expr<T>`, and `Condition`.
-
-The builder's handles (`item`, `stock`, `order_input`) come from generated
-model and field tokens, so a field another model owns does not compile.
-`build` validates the plan against the generated schema and returns the
-first invalid call; nothing is checked against TypeDB until commit.
-
-- **Reads.** A plan without writes answers rows of the columns passed to
-  `returning`, or `count()` / `exists()`.
-- **Writes.** A write plan answers `Matched(n)`, the number of rows its
-  pipeline wrote, or with `returning(..)` the rows from the same pipeline.
-- **Batches.** Each `row` binds the inputs once; many rows run the one plan
-  over all of them.
-- **Answers.** Each `stage` returns a `Pending` answer that resolves after a
-  successful commit. A failed commit stores nothing and reports the failing
-  plan's index and its typed failure; see
-  [Classified errors](#classified-errors).
-- **Kinds.** `TransactionOptions::default().with_kind(..)` makes the
-  transaction `Read`, `Write` or `Schema`; without one, a staged write makes
-  it `Write`. `Read` refuses write plans and `Schema` refuses every plan.
-- **Reuse.** `rollback` discards the queued plans and keeps the transaction;
-  `close` ends it. Dropping it never commits.
-
-`ProxyDatabase::transaction` returns the same `Transaction`. Its commit is
-one signed request; a lost reply is `commit_outcome_unknown`, and the caller
-reads the database to learn whether the plans applied.
-
-Building is deterministic: handles are numbered in creation order, match
-terms keep their call order, consecutive writes of one kind share a stage,
-and names come from labels (`item`, `item_stock`). The same program always
-has the same canonical plan bytes (`Plan::canonical_bytes`).
+A read transaction stages only plans that write nothing. `rollback`
+discards the staged plans and keeps the transaction usable; `close` ends
+it; dropping it never commits. A failed commit stores nothing, and its
+error names the failing plan's index in `path()`; see
+[Classified errors](#classified-errors). On a proxy connection the commit
+is one signed request; a lost reply is `commit_outcome_unknown`, and the
+caller reads the database to learn whether the plans applied.
 
 ## Direct or proxy
 
-Generated managers and typed queries on a `Connection` use the configured
-TypeDB or TypeBridge server target. For example,
-`connection.entities::<Person>().count().await?` works with either policy.
-`ProxyDatabase` also exposes `entities()` and `relations()` directly. Only
-the policy passed to `SCHEMA.connect` differs:
+Plans fired on a `Connection` use the configured TypeDB or TypeBridge
+server target: `connection.read(Item::all().count()).await?` works with
+either policy, and `ProxyDatabase` fires the same plans directly. Only the
+policy passed to `SCHEMA.connect` differs:
 
 ```rust
-use models::{AppSchema, Person, SCHEMA};
+use models::{AppSchema, Item, SCHEMA};
 use type_bridge::{
     Connection, ConnectionPolicy, DirectConnectionPolicy, ProxyConnectionPolicy,
     ProxyEndpoint, QueryExecutionResourceLimits, TlsPolicy,
@@ -406,28 +289,27 @@ fn policy(proxy: bool) -> ConnectionPolicy {
 }
 
 let connection: Connection<AppSchema> = SCHEMA.connect(policy(use_proxy)).await?;
-let mut session = connection.query_with_resources(
-    QueryExecutionResourceLimits {
-        items: 100,
-        ..QueryExecutionResourceLimits::default()
-    },
-    type_bridge::AnswerCancellation::default(),
-);
-let person = session.exact::<Person>();
-let rows: Vec<Person> = session
-    .select(person)
-    .rows(50)
-    .await?;
+// A handle over the same connection with tighter limits.
+let small = connection.with_limits(QueryExecutionResourceLimits {
+    items: 100,
+    ..QueryExecutionResourceLimits::default()
+});
+let items: Vec<Item> = small.read(Item::all().limit(50)).await?;
 ```
 
-Both policies take `answer_limits(..)`, the ceiling every session of the
-connection is constrained by, and `connection_limits(..)`, the deadline for
-connecting. A session's resources are the stricter of its own and the
-ceiling, on either transport. With nothing configured, a session runs under
-its transport's defaults: the executor defaults direct, the wire limits
-(65,536 items, 32 MiB) through a proxy.
+Both policies take `answer_limits(..)`, the ceiling every plan and
+transaction of the connection runs under, and `connection_limits(..)`, the
+deadline for connecting. With nothing configured, they run under the
+transport's defaults: the executor defaults direct, the wire limits (65,536
+items, 32 MiB) through a proxy.
 
-Direct manager connections also accept the full `QueryLimits` through
+`with_limits(limits)` on a `Database`, `ProxyDatabase` or `Connection`
+derives a handle whose plans and transactions run under `limits`. Limits
+only tighten: each dimension looser than the handle's own is clamped to
+it, so a derived handle never widens its parent. An answer over a limit is
+refused before it is materialized (`processed_item_limit` for items).
+
+Direct connections also accept the full `QueryLimits` through
 `DirectConnectionPolicy::query_limits`. Transactions inherit that policy.
 Each dimension is independent: a 300-value full-match put needs both the
 binding and Boolean-term ceilings raised to keep one statement. Leaving a
@@ -455,7 +337,8 @@ A proxy connection fetches the server's `/v3/capabilities`
 advertisement when it connects, or uses the exact bytes pinned with
 `.advertisement(bytes)`. Fetch it only over TLS you trust, or pin it: the
 advertisement carries the key every reply is verified with. Each terminal
-then performs exactly one `POST /v3/staged`. The SDK binds the scope and
+then performs exactly one `POST /v3/staged` per fired plan or committed
+transaction. The SDK binds the scope and
 semantic profile embedded in `SCHEMA`, the nonce, request fingerprint,
 deadline, limits, and reply identity before it materializes the same model
 types as a direct connection.
@@ -463,9 +346,9 @@ types as a direct connection.
 A host that routes or authenticates requests itself implements
 `ProxyExchange` and passes it to `ProxyConnectionPolicy::with_exchange`.
 `capabilities()` returns the `GET /v3/capabilities` bytes and `exchange()`
-performs one `POST /v3/staged`. Native terminals and transactions both use
-them, with the connection's advertisement cache.
-A staged transaction sends its complete plan stack in one exchange at commit.
+performs one `POST /v3/staged`. Reads, writes and transactions use them,
+with the connection's advertisement cache; a transaction sends all its
+staged plans in one exchange at commit.
 
 ## Classified errors
 
@@ -522,13 +405,13 @@ after an unknown outcome. Staged errors keep the failing plan's index in
 
 Never compare an attribute variable with itself (for example, `$x == $x`) in
 raw TypeQL. This crashes TypeDB 3.13.6 and 3.14.0, including other
-comparison operators. Generic Plan builds refuse that shape before execution;
-raw text cannot be guarded. Use two independent attribute witnesses or remove
+comparison operators. Plans refuse that shape before execution; raw text
+cannot be guarded. Use two independent attribute witnesses or remove
 the redundant comparison.
 The upstream report is
 [typedb/typedb#7725](https://github.com/typedb/typedb/issues/7725).
 
-Raw TypeQL also bypasses the plan builder's duration range check.
+Raw TypeQL also bypasses the plans' duration range check.
 On TypeDB 3.14.0 an owned `P2D` matched equality but neither `> P1D`
 nor `< P3D`. Use equality or compare a derived numeric value.
 

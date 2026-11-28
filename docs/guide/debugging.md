@@ -38,9 +38,10 @@ Inspect a generated step before firing it. For example, a person lookup needs no
 === "Rust"
 
     ```rust
+    // A step plan explains as its program, without a connection.
     let explanation = plan.explain()?;
     println!("{}", String::from_utf8(explanation.canonical_bytes()?)?);
-    println!("{}", explanation.statements[0]);
+    println!("{} steps", explanation.steps.len());
     ```
 
 === "C"
@@ -104,9 +105,9 @@ contains the provider plans in execution order.
 === "Rust"
 
     ```rust
-    let program = query.sort(person.name().asc()).explain().rows(100)?;
-    people.explain().insert(ada)?;
-    people.filter()?.explain().delete()?;
+    // Every plan explains the same way, reads and writes alike.
+    let program = Person::all().sort(Person::NAME).limit(100).explain()?;
+    let program = Person::where_(Person::NAME.eq("Ada")).delete().explain()?;
     ```
 
 === "C"
@@ -135,10 +136,11 @@ open transaction and run only on execution.
 
 ## Inspect committed documents
 
-For TypeScript and Rust plan pendings, `pending.documents()` exposes the
+For TypeScript plan pendings, `pending.documents()` exposes the
 retained raw documents after a successful commit. C reads a statement's models
 through its rows instead (`type_bridge_staged_step_rows`).
 Python step pendings return their typed answer from `result()`.
+A Rust staged plan answers its typed result only (`Staged::result`).
 
 ## Send traces to the host logger
 
