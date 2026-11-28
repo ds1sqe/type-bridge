@@ -3534,6 +3534,131 @@ async fn step_write_row_ranges_hold_over_the_proxy_before_commit() {
     drop_database(direct).await;
 }
 
+/// `insert_many` answers one model per row, in row order, with one
+/// statement per field shape; `put_many` of the same rows inserts nothing
+/// more and answers them again; no rows answer no models and send nothing.
+/// Alike directly, borrowed and over the proxy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn step_rows_insert_and_put_one_model_per_row_on_every_target() {
+    use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
+    use type_bridge_contract::query_steps::{Value, insert_many, put_many};
+    use type_bridge_contract::schema::OwnsFactId;
+    use type_bridge_orm::QueryExecutionResourceLimits;
+    use type_bridge_orm::step_program::{StepOutcome, StepProgram};
+    if !staged_live::given_rows_supported(
+        "step_rows_insert_and_put_one_model_per_row_on_every_target",
+    )
+    .await
+    {
+        return;
+    }
+    let (installed, declared) = step_projection();
+    let registry = installed.manager_registry().unwrap();
+    let item = TypeId::new(TypeKind::Entity, "item").unwrap();
+    let owns = |name| OwnsFactId::new(item.clone(), AttributeId::new(name).unwrap()).unwrap();
+    let row = |id: &str, price: Option<i64>| {
+        let mut row = vec![
+            (owns("item-id"), Value::literal(text(id).unwrap())),
+            (owns("stock"), Value::literal(CanonicalValue::Long(1))),
+        ];
+        if let Some(price) = price {
+            row.push((owns("price"), Value::literal(CanonicalValue::Long(price))));
+        }
+        row
+    };
+    // Two field shapes: the second row has no price.
+    let rows = vec![row("N1", Some(5)), row("N2", None), row("N3", Some(7))];
+    let program = |step: type_bridge_contract::query_steps::Step| {
+        StepProgram::new(Arc::clone(&registry), step.record().unwrap()).unwrap()
+    };
+    let inserted = program(insert_many(item.clone(), rows.clone()));
+    let put = program(put_many(item.clone(), rows));
+    let none = program(insert_many(item.clone(), vec![]));
+    for program in [&inserted, &put] {
+        let explanation: serde_json::Value =
+            serde_json::from_slice(&program.explain().unwrap().canonical_bytes().unwrap()).unwrap();
+        assert_eq!(
+            explanation["steps"].as_array().unwrap().len(),
+            2,
+            "{explanation:#}"
+        );
+    }
+    let ids = |db: &type_bridge_orm::Database, program: &StepProgram, outcome: &StepOutcome| {
+        let rows = type_bridge_orm::step_rows::step_rows(
+            program,
+            outcome,
+            Some(type_bridge_orm::step_rows::RowModels {
+                installed: &installed,
+                registry: &registry,
+                origin: type_bridge_orm::ProjectedQueryOrigin::for_database(db),
+            }),
+        )
+        .unwrap()["rows"]
+            .clone();
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                let cells = row[0].as_array().unwrap();
+                ["N1", "N2", "N3"]
+                    .into_iter()
+                    .find(|id| cells.contains(&serde_json::json!(id)))
+                    .unwrap_or("?")
+            })
+            .collect::<Vec<_>>()
+    };
+    let ordered = ["N1", "N2", "N3"];
+    let new_items = r#"match $i isa item, has stock 1, has item-id $id; $id like "^N"; select $i;"#;
+    let limits = QueryExecutionResourceLimits::default;
+    let (_, direct) = seeded("step-rows-direct").await;
+    let (_, borrowed) = seeded("step-rows-borrowed").await;
+    let (name, proxied) = seeded("step-rows-proxy").await;
+    let proxy = staged_live::proxy_with(
+        &name,
+        LivePolicy {
+            vouch: true,
+            ..LivePolicy::default()
+        },
+        false,
+        declared.clone(),
+        STEP_SCOPE,
+    )
+    .await;
+    for program in [&inserted, &put, &none] {
+        let expected: &[&str] = if std::ptr::eq(program, &none) {
+            &[]
+        } else {
+            &ordered
+        };
+        let outcome = direct.write_step(program, limits()).await.expect("direct");
+        assert_eq!(ids(&direct, program, &outcome), expected);
+        let mut tx = borrowed.transaction(TransactionOptions::default());
+        let staged = program.stage(&mut tx, limits()).expect("staged");
+        tx.commit().await.expect("borrowed commit");
+        assert_eq!(
+            ids(&borrowed, program, &staged.outcome().expect("answer")),
+            expected
+        );
+        let (mut remote, _) = sdk_transaction(&proxy, false);
+        let staged = program
+            .stage(&mut remote, limits())
+            .expect("staged over the proxy");
+        remote.commit().await.expect("proxy commit");
+        assert_eq!(
+            ids(&proxied, program, &staged.outcome().expect("answer")),
+            expected
+        );
+        // The insert's three items, not one more after the put.
+        for db in [&direct, &borrowed, &proxied] {
+            assert_eq!(row_count(db, new_items).await, 3);
+        }
+    }
+    for db in [direct, borrowed, proxied] {
+        drop_database(db).await;
+    }
+}
+
 /// A schema function taking a thing reads the step's thing as its
 /// argument (`let $v = f($account);`), directly and over the proxy.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

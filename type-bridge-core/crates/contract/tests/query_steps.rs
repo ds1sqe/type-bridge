@@ -1463,3 +1463,47 @@ fn a_thing_is_a_value_only_as_a_schema_functions_argument() {
         "query_plan_step_thing_value"
     );
 }
+
+#[test]
+fn rows_of_literals_are_a_statement_of_their_own() {
+    use type_bridge_contract::query_steps::{insert_many, put_many};
+    let row = |id: &str| vec![(owns(entity("item"), "item-id"), Value::literal(text(id)))];
+    let rows = insert_many(entity("item"), vec![row("item-1"), row("item-2")]);
+    let recorded = rows.record().unwrap();
+    assert!(matches!(recorded.models, Models::Rows { .. }));
+    assert_eq!(
+        recorded.result,
+        StepResult::Rows(vec![ResultColumn::Model {
+            type_id: entity("item"),
+            optional: false
+        }])
+    );
+    assert!(matches!(
+        put_many(entity("item"), vec![row("item-1")])
+            .record()
+            .unwrap()
+            .models,
+        Models::Rows { .. }
+    ));
+    // Joined with another step, narrowed or counted, it is refused.
+    let (item, _) = purchase_things();
+    for joined in [
+        plan(&[
+            rows.clone(),
+            item.set(vec![(owns(entity("item"), "stock"), long(1))]),
+        ]),
+        rows.first(),
+        rows.count(),
+    ] {
+        assert_eq!(refusal(&joined), "query_plan_step_rows_alone");
+    }
+    // A field that is not a literal is refused.
+    let read = insert_many(
+        entity("item"),
+        vec![vec![(
+            owns(entity("item"), "stock"),
+            item.field(attribute("stock")),
+        )]],
+    );
+    assert_eq!(refusal(&read), "query_plan_step_rows_literal");
+}

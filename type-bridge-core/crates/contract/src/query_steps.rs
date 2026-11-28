@@ -382,6 +382,12 @@ enum Stage {
         player: Thing,
         unlink: bool,
     },
+    /// One thing per row of literal fields; a statement of its own.
+    CreateRows {
+        thing: Thing,
+        put: bool,
+        rows: Vec<Vec<(OwnsFactId, Value)>>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -665,6 +671,38 @@ pub fn put(
     create(type_id, true, fields, players)
 }
 
+/// Insert one thing of `type_id` per row of literal fields, answering
+/// their models in row order. A statement of its own: joined with another
+/// step it is refused (`query_plan_step_rows_alone`), as is a field that
+/// is not a literal (`query_plan_step_rows_literal`). Rows of one field
+/// shape share a statement, at most 4096 rows a statement.
+#[must_use]
+pub fn insert_many(type_id: TypeId, rows: Vec<Vec<(OwnsFactId, Value)>>) -> Step {
+    create_rows(type_id, false, rows)
+}
+
+/// [`insert_many`] as TypeQL `put`: each row's thing unless an equal one
+/// exists.
+#[must_use]
+pub fn put_many(type_id: TypeId, rows: Vec<Vec<(OwnsFactId, Value)>>) -> Step {
+    create_rows(type_id, true, rows)
+}
+
+fn create_rows(type_id: TypeId, put: bool, rows: Vec<Vec<(OwnsFactId, Value)>>) -> Step {
+    let thing = Thing {
+        root: Arc::new(Root::Created { type_id }),
+        conditions: Arc::from([]),
+    };
+    Step::new(
+        vec![Stage::CreateRows {
+            thing: thing.clone(),
+            put,
+            rows,
+        }],
+        Shape::Created(thing),
+    )
+}
+
 fn create(
     type_id: TypeId,
     put: bool,
@@ -811,6 +849,15 @@ pub enum Models {
         /// Its declared type.
         type_id: TypeId,
     },
+    /// One created thing per bound row (`PlanBuilder::bind_model_rows`),
+    /// fetched in place, in row order: build it with
+    /// `PlanBuilder::build_plans`.
+    Rows {
+        /// The created binding.
+        thing: BindingId,
+        /// Its declared type.
+        type_id: TypeId,
+    },
 }
 
 /// A statement recorded into its one builder.
@@ -873,6 +920,70 @@ struct Flatten {
     kept: Vec<BindingId>,
     /// Things the statement deletes.
     deleted: Vec<BindingId>,
+}
+
+impl StepNode {
+    /// A rows step, which is a statement of its own: its thing inserted or
+    /// put once per row, its rows bound as literals.
+    fn record_rows(&self) -> Result<Option<Recorded>, Diagnostic> {
+        let Some(index) = self
+            .stages
+            .iter()
+            .position(|stage| matches!(stage, Stage::CreateRows { .. }))
+        else {
+            return Ok(None);
+        };
+        let Stage::CreateRows { thing, put, rows } = &self.stages[index] else {
+            unreachable!("found above")
+        };
+        if self.stages.len() != 1
+            || !self.mentions.is_empty()
+            || !self.crosses.is_empty()
+            || self.narrow != Narrow::All
+            || self.narrowed_early
+            || self.result_early
+            || !matches!(&self.shape, Shape::Created(created) if created.same(thing))
+        {
+            return Err(Diagnostic::new(
+                ErrorCode::QUERY_PLAN_STEP_ROWS_ALONE,
+                "insert_many and put_many are a statement of their own",
+            ));
+        }
+        let rows = rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|(field, value)| match value.0.as_ref() {
+                        ValueNode::Literal(literal) => Ok((field.clone(), literal.clone())),
+                        _ => Err(Diagnostic::new(
+                            ErrorCode::QUERY_PLAN_STEP_ROWS_LITERAL,
+                            "insert_many and put_many rows hold literal fields only",
+                        )),
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut builder = PlanBuilder::new();
+        let type_id = thing.type_id().clone();
+        let binding = if *put {
+            builder.put(type_id.clone())
+        } else {
+            builder.insert(type_id.clone())
+        };
+        builder.bind_model_rows(binding, rows);
+        Ok(Some(Recorded {
+            builder,
+            result: StepResult::Rows(vec![ResultColumn::Model {
+                type_id: type_id.clone(),
+                optional: false,
+            }]),
+            models: Models::Rows {
+                thing: binding,
+                type_id,
+            },
+            default_window: false,
+        }))
+    }
 }
 
 fn refinement(thing: &Thing) -> (usize, usize) {
@@ -1522,6 +1633,7 @@ impl Flatten {
                     things.push(relation.clone());
                     things.push(player.clone());
                 }
+                Stage::CreateRows { .. } => unreachable!("rows are a statement of their own"),
             }
         }
         // A thing the plan creates is bound only by its step.
@@ -1677,6 +1789,9 @@ impl Step {
     /// recording is built.
     pub fn record(&self) -> Result<Recorded, Diagnostic> {
         let node = self.0.as_ref();
+        if let Some(recorded) = node.record_rows()? {
+            return Ok(recorded);
+        }
         if node.narrowed_early {
             return Err(Diagnostic::new(
                 ErrorCode::QUERY_PLAN_STEP_NARROWED_EARLY,
@@ -1743,6 +1858,7 @@ impl Step {
                     flatten.mention(relation, &mut pending);
                     flatten.mention(player, &mut pending);
                 }
+                Stage::CreateRows { .. } => unreachable!("rows are a statement of their own"),
             }
         }
         if writes
@@ -1914,6 +2030,7 @@ impl Step {
             Stage::Link {
                 relation, player, ..
             } => matched(relation) || matched(player),
+            Stage::CreateRows { .. } => unreachable!("rows are a statement of their own"),
         };
         let result_reads_matched = match &node.shape {
             Shape::Written(thing) => matched(thing),
@@ -2024,6 +2141,7 @@ impl Step {
                         flatten.builder.link(relation, role.clone(), player);
                     }
                 }
+                Stage::CreateRows { .. } => unreachable!("rows are a statement of their own"),
             }
         }
         flatten.finish(node, writes, windowed, lone_insert)

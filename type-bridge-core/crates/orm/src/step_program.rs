@@ -165,6 +165,26 @@ impl StepProgram {
                 stack.rows = rows;
                 Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry))
             }
+            Models::Rows { thing, type_id } => {
+                let roles = crate::match_request::plan_fetch_stack::model_document_roles(
+                    &registry, &authority, &type_id,
+                )?;
+                builder.fetch_held(thing, roles);
+                // One statement per field shape and chunk of rows; the
+                // models come back in row order.
+                let plans = builder.build_plans(
+                    authority.declared(),
+                    semantics,
+                    false,
+                    type_bridge_contract::split::SplitLimits::CANONICAL,
+                )?;
+                let stack = crate::match_request::build_bulk_plan_fetch_stack(
+                    &registry,
+                    plans,
+                    (thing, descriptor(&type_id)),
+                )?;
+                Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry))
+            }
         };
         Ok(Self {
             result,

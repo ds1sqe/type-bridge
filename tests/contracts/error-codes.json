@@ -8242,6 +8242,16 @@
     },
     {
       "category": "invalid_plan",
+      "code": "query_plan_step_rows_alone",
+      "message": "insert_many and put_many are a statement of their own"
+    },
+    {
+      "category": "invalid_plan",
+      "code": "query_plan_step_rows_literal",
+      "message": "insert_many and put_many rows hold literal fields only"
+    },
+    {
+      "category": "invalid_plan",
       "code": "query_plan_step_thing_value",
       "message": "a thing is a value only as a schema function's argument"
     },
