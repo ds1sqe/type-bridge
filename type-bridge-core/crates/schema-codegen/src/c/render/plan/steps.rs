@@ -72,7 +72,7 @@ pub(super) fn symbols(
 ) -> Result<Vec<String>, Diagnostic> {
     let mut symbols = Vec::new();
     for model in models(projection) {
-        for suffix in ["all", "where", "set", "delete", "rows", "at"] {
+        for suffix in ["all", "where", "set", "delete", "rows", "at", "collect_at"] {
             symbols.push(name(model, suffix)?);
         }
         if key(model).is_some() {
@@ -94,8 +94,9 @@ pub(super) fn symbols(
         }
         for (_, role) in roles::roles(model) {
             let member = roles::escaped_member(prefix, role.target_name())?;
-            symbols.push(name(model, &format!("link_{member}"))?);
-            symbols.push(name(model, &format!("unlink_{member}"))?);
+            for verb in ["link", "unlink", "links"] {
+                symbols.push(name(model, &format!("{verb}_{member}"))?);
+            }
         }
     }
     Ok(symbols)
@@ -231,8 +232,12 @@ static inline type_bridge_status_t {rows}(type_bridge_plan_builder_t *p, {handle
 if (p == NULL || h.recording != p) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
 return type_bridge_plan_step_of(p, h.binding, out_step);
 }}
-/* The model in `column` of `row`; the view and its spans borrow `rows`. */
-static inline type_bridge_status_t {at}(const type_bridge_rows_result_t *rows, size_t row, size_t column, const {view} **out, type_bridge_execution_diagnostics_t **diagnostics) {{ return type_bridge_rows_result_model_view(rows, row, column, &{token}, (const void **)out, diagnostics); }}");
+/* The model in `column` of `row`, NULL where an optional column is absent;
+ * the view and its spans borrow `rows`. */
+static inline type_bridge_status_t {at}(const type_bridge_rows_result_t *rows, size_t row, size_t column, const {view} **out, type_bridge_execution_diagnostics_t **diagnostics) {{ return type_bridge_rows_result_model_view(rows, row, column, &{token}, (const void **)out, diagnostics); }}
+/* The `index`-th model of a collected cell, in IID order
+ * (type_bridge_rows_result_collect_count gives how many). */
+static inline type_bridge_status_t {collect_at}(const type_bridge_rows_result_t *rows, size_t row, size_t column, size_t index, const {view} **out, type_bridge_execution_diagnostics_t **diagnostics) {{ return type_bridge_rows_result_collect_view(rows, row, column, index, &{token}, (const void **)out, diagnostics); }}", collect_at = name(model, "collect_at")?);
         if has_step_insert(model) {
             render_create(output, projection, model, prefix, &opened)?;
         }
@@ -271,6 +276,31 @@ fn render_links(
             cases.push_str("\ndefault: return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT; }");
             cases
         };
+        // A player of another plan is an unknown id, refused when fired.
+        let linked = if role.accepted_players().len() == 1 {
+            "binding = player.recording == p ? player.binding : UINT32_MAX;".to_owned()
+        } else {
+            let base = roles::base(model, role, prefix)?;
+            let mut cases = String::from("switch (player.kind) {");
+            for accepted in role.accepted_players() {
+                let variant =
+                    roles::escaped_member(prefix, projection.models()[accepted].target_name())?;
+                let tag = generated_symbol(&base, &variant)?;
+                let _ = write!(
+                    cases,
+                    "\ncase {tag}: binding = player.value.{variant}.recording == p ? player.value.{variant}.binding : UINT32_MAX; break;"
+                );
+            }
+            cases.push_str("\ndefault: break; }");
+            cases
+        };
+        let links = name(model, &format!("links_{member}"))?;
+        let _ = writeln!(output, "/* `h` links `player` in this role. */
+static inline tb_cond_t {links}(type_bridge_plan_builder_t *p, {handle} h, {carrier} player) {{
+uint32_t binding = UINT32_MAX;
+{linked}
+return type_bridge_plan_step_links(p, h.recording == p ? h.binding : UINT32_MAX, type_bridge_plan_builder_model_role(p, h.model_ordinal, {index}u), binding);
+}}");
         for (verb, unlink) in [("link", 0), ("unlink", 1)] {
             let function = name(model, &format!("{verb}_{member}"))?;
             let _ = writeln!(output, "static inline type_bridge_status_t {function}(type_bridge_plan_builder_t *p, {handle} h, {carrier} player, uint32_t *out_step) {{

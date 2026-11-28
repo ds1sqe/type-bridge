@@ -5,7 +5,8 @@
  * one row: order O1 with buyer balance 60 and item stock 1), stages two
  * counted purchases in one transaction (1, then 0 for lack of stock),
  * counts the purchases with a read (2), unlinks the item from both lines
- * and links it back, and checks that a read refuses a write. Directly, every statement sent appears in the explanation. Every
+ * and links it back, reads the buyer once with both lines collected, and
+ * checks that a read refuses a write. Directly, every statement sent appears in the explanation. Every
  * owner is released on every path, so the sanitizers see no leak. */
 #include <shop/models.h>
 #include <stdio.h>
@@ -229,6 +230,37 @@ int main(int argc, char **argv) {
                                                TYPE_BRIDGE_PLAN_STEP_ROWS, &rows, &diagnostics));
     CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
     EXPECT(count == 2);
+    type_bridge_rows_result_free(&rows);
+  }
+
+  /* The buyer once, with both lines collected: balance 20 after O1 and O2. */
+  {
+    shop_account_handle_t buyer;
+    const shop_account_plan_view_t *account = NULL;
+    const shop_order_line_plan_view_t *member = NULL;
+    uint32_t kinds[2] = {TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL, TYPE_BRIDGE_PLAN_STEP_COLUMN_COLLECT};
+    uint32_t ids[2];
+    CHECK(shop_account_get(p, "A1", &buyer));
+    CHECK(shop_order_line_all(p, &lines));
+    CHECK(shop_order_line_where(p, &lines, shop_order_line_links_buyer(p, lines, buyer)));
+    ids[0] = buyer.binding;
+    ids[1] = lines.binding;
+    CHECK(type_bridge_plan_step_select(p, kinds, ids, 2, &rows_step));
+    if (direct)
+      CHECK(type_bridge_database_read(database, p, &rows_step, 1, TYPE_BRIDGE_PLAN_STEP_ONE,
+                                      &rows, &diagnostics));
+    else
+      CHECK(type_bridge_proxy_connection_read(proxy, p, &rows_step, 1, TYPE_BRIDGE_PLAN_STEP_ONE,
+                                              &rows, &diagnostics));
+    CHECK(shop_account_at(rows, 0, 0, &account, &diagnostics));
+    EXPECT(account->has_balance && account->balance == 20);
+    CHECK(type_bridge_rows_result_collect_count(rows, 0, 1, &count, &diagnostics));
+    EXPECT(count == 2);
+    for (index = 0; index < count; ++index) {
+      CHECK(shop_order_line_collect_at(rows, 0, 1, index, &member, &diagnostics));
+      EXPECT(member->has_order_id && (strcmp(member->order_id, "O1") == 0 ||
+                                      strcmp(member->order_id, "O2") == 0));
+    }
     type_bridge_rows_result_free(&rows);
   }
   EXPECT((direct ? type_bridge_database_read(database, p, first, 3, TYPE_BRIDGE_PLAN_STEP_ROWS,

@@ -684,7 +684,8 @@ impl NameRegistry {
                     family.push(format!("{}_create_role_{raw}_chunks_v1_t", owner.as_str()));
                     // The step layer's per-role edits.
                     family.extend(
-                        ["link", "unlink"].map(|op| format!("{}_{op}_{bare}", owner.as_str())),
+                        ["link", "unlink", "links"]
+                            .map(|op| format!("{}_{op}_{bare}", owner.as_str())),
                     );
                 } else {
                     family.extend(

@@ -684,7 +684,7 @@ impl RowsResultState {
 /// # Safety
 /// Result is live; output and diagnostics are writable and disjoint from inputs.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_rows_result_member_count(
+pub unsafe extern "C" fn type_bridge_rows_result_collect_count(
     result: *const TypeBridgeRowsResult,
     row: usize,
     column: usize,
@@ -704,7 +704,7 @@ pub unsafe extern "C" fn type_bridge_rows_result_member_count(
 /// # Safety
 /// Result/token are live; output and diagnostics are writable and disjoint from inputs.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_rows_result_member_view(
+pub unsafe extern "C" fn type_bridge_rows_result_collect_view(
     result: *const TypeBridgeRowsResult,
     row: usize,
     column: usize,

@@ -2152,12 +2152,12 @@ type_bridge_rows_result_duration(const type_bridge_rows_result_t *result, size_t
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_rows_result_model_view(const type_bridge_rows_result_t *result, size_t row, size_t column, const type_bridge_projected_token_v1_t *model, const void **out_view, type_bridge_execution_diagnostics_t **out_diagnostics);
 /* A collected cell (TYPE_BRIDGE_PLAN_STEP_COLUMN_COLLECT) holds the models
- * that match with its row, in IID order: member_count of them, zero when
+ * that match with its row, in IID order: collect_count of them, zero when
  * none does, each read by index like model_view. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_rows_result_member_count(const type_bridge_rows_result_t *result, size_t row, size_t column, size_t *out_count, type_bridge_execution_diagnostics_t **out_diagnostics);
+type_bridge_rows_result_collect_count(const type_bridge_rows_result_t *result, size_t row, size_t column, size_t *out_count, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_rows_result_member_view(const type_bridge_rows_result_t *result, size_t row, size_t column, size_t index, const type_bridge_projected_token_v1_t *model, const void **out_view, type_bridge_execution_diagnostics_t **out_diagnostics);
+type_bridge_rows_result_collect_view(const type_bridge_rows_result_t *result, size_t row, size_t column, size_t index, const type_bridge_projected_token_v1_t *model, const void **out_view, type_bridge_execution_diagnostics_t **out_diagnostics);
 
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_plan_require(type_bridge_plan_builder_t *builder, tb_cond_t condition);
 
@@ -5019,7 +5019,7 @@ type_bridge_plan_step_reachable(type_bridge_plan_builder_t *builder, uint32_t so
  * answer the models they wrote; insert (put 0) or put (put 1) returns its
  * step and the thing it creates. A select column is MODEL, OPTIONAL or
  * COLLECT (a thing id: its models matching with the row, read with
- * rows_result_member_*) or VALUE (a value id); cross selects a pair nothing connects,
+ * rows_result_collect_*) or VALUE (a value id); cross selects a pair nothing connects,
  * or declares it for a later write. reduce takes group value ids and
  * TYPE_BRIDGE_PLAN_STEP_REDUCE_* reducers over value ids (UINT32_MAX for
  * COUNT); a row holds the groups, then the reductions. */

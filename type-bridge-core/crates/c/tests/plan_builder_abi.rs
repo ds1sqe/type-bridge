@@ -3548,7 +3548,7 @@ unsafe extern "C" {
         out: *mut usize,
         out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     ) -> TypeBridgeStatus;
-    fn type_bridge_rows_result_member_count(
+    fn type_bridge_rows_result_collect_count(
         rows: *const RowsResult,
         row: usize,
         column: usize,
@@ -3796,7 +3796,7 @@ relation purchase, relates buyer, relates item, owns order-id;",
                     .map(|row| {
                         let mut members = usize::MAX;
                         assert_eq!(
-                            type_bridge_rows_result_member_count(
+                            type_bridge_rows_result_collect_count(
                                 rows,
                                 row,
                                 1,
@@ -3850,7 +3850,7 @@ relation purchase, relates buyer, relates item, owns order-id;",
             errors = ptr::null_mut();
             let mut members = 0;
             assert_ne!(
-                type_bridge_rows_result_member_count(rows[0], 0, 0, &mut members, &mut errors),
+                type_bridge_rows_result_collect_count(rows[0], 0, 0, &mut members, &mut errors),
                 TypeBridgeStatus::Ok
             );
             assert_eq!(take_code(errors), "plan_cell_kind_mismatch");

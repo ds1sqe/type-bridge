@@ -6473,6 +6473,18 @@ int purchase(type_bridge_database_t *db, type_bridge_execution_diagnostics_t **d
     OK(acme_order_line_link_buyer(p, lines, item, &moved));
 #endif
   }
+  {
+    /* The buyer with its lines collected: a member count, then each line. */
+    acme_order_line_handle_t mine; const acme_order_line_plan_view_t *member = NULL;
+    uint32_t kinds[2] = {TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL, TYPE_BRIDGE_PLAN_STEP_COLUMN_COLLECT}, ids[2], step;
+    size_t members = 0;
+    OK(acme_order_line_all(p, &mine));
+    OK(acme_order_line_where(p, &mine, acme_order_line_links_buyer(p, mine, buyer)));
+    ids[0] = buyer.binding; ids[1] = mine.binding;
+    OK(type_bridge_plan_step_select(p, kinds, ids, 2, &step));
+    OK(type_bridge_rows_result_collect_count(line, 0, 1, &members, diag));
+    OK(acme_order_line_collect_at(line, 0, 1, 0, &member, diag));
+  }
 #if defined(WRONG_MODEL)
   OK(acme_account_where(p, &item, tb_integer_64_gt(acme_item_plan_stock(p, item), tb_integer_64(0))));
 #elif defined(WRONG_PLAYER)
