@@ -322,31 +322,31 @@ pub fn validate_migration_assertion_plan(
         let is_output = plan.outputs().binary_search(&id).is_ok();
         let is_witness = plan.witnesses().binary_search(&id).is_ok();
         if is_output && !positive.contains(&id) {
-            return Err(query_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_ASSERTION_BINDING_NOT_POSITIVE,
                 "an output binding must be positively established at the root",
             ));
         }
         if is_witness && !positive.contains(&id) && !scoped_positive.contains(&id) {
-            return Err(query_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_ASSERTION_INVALID_WITNESS,
                 "witness must be positively established in its lexical scope",
             ));
         }
         if !used.contains(&id) {
-            return Err(query_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_ASSERTION_BINDING_NOT_USED,
                 "every declared binding must be referenced by an assertion pattern",
             ));
         }
         if positive.contains(&id) && domains[&id].is_empty() {
-            return Err(query_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_ASSERTION_EMPTY_DOMAIN,
                 "schema validation reduced a binding to an empty runtime domain",
             ));
         }
         if !is_output && !is_witness {
-            return Err(query_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_ASSERTION_UNCLASSIFIED_BINDING,
                 "every binding must be an output or a hidden witness",
             ));
@@ -356,7 +356,7 @@ pub fn validate_migration_assertion_plan(
         if !used.contains(witness)
             || (!positive.contains(witness) && !scoped_positive.contains(witness))
         {
-            return Err(query_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_ASSERTION_INVALID_WITNESS,
                 "witness must be positively bound and used",
             ));
@@ -412,7 +412,7 @@ fn validate_limits(
             .iter()
             .any(|binding| binding.variable().as_str().len() > limits.output_name_bytes)
     {
-        return Err(query_failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_ASSERTION_VALIDATION_LIMIT,
             "assertion exceeds caller structural limits",
         ));
@@ -428,7 +428,7 @@ fn inspect_limits(
     nodes: &mut usize,
 ) -> Result<(), Diagnostic> {
     if patterns.len() > limits.boolean_terms {
-        return Err(query_failure(
+        return Err(Diagnostic::new(
             ErrorCode::MIGRATION_ASSERTION_VALIDATION_LIMIT,
             "assertion boolean term count exceeds caller limits",
         ));
@@ -436,7 +436,7 @@ fn inspect_limits(
     for pattern in patterns {
         *nodes += 1;
         if !limits.allows_predicate_nodes(*nodes) || !limits.allows_predicate_depth(depth) {
-            return Err(query_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_ASSERTION_VALIDATION_LIMIT,
                 "assertion pattern size exceeds caller limits",
             ));
@@ -446,10 +446,6 @@ fn inspect_limits(
         }
     }
     Ok(())
-}
-
-fn query_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }
 
 /// The released stable diagnostic vocabulary of assertion validation.

@@ -67,7 +67,7 @@ pub fn lower_condition_to_plan(
             no_orphan_attributes_plan(attribute, context)?
         }
         SafetyCondition::Unresolvable { reason, unlock } => {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::SAFETY_CONDITION_UNRESOLVABLE,
                 "safety condition cannot be represented by the current assertion algebra",
             )
@@ -95,7 +95,7 @@ fn validate_condition_source(
         != context.resolved_schema().declared_identity_fingerprint()
         || condition.source_declared_identity() != context.managed_state().declared_identity()
     {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::SAFETY_CONDITION_SOURCE_IDENTITY_MISMATCH,
             "safety condition source identity does not match validation state",
         ));
@@ -128,7 +128,7 @@ fn owns_minimum_plan(
     context: &MigrationAssertionValidationContext<'_>,
 ) -> Result<MigrationAssertionPlan, Diagnostic> {
     if minimum != 1 {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::SAFETY_CONDITION_INVALID_OWNS_MINIMUM,
             "the lexical-not lowerer supports only an owns minimum of one",
         ));
@@ -167,13 +167,13 @@ fn owns_maximum_plan(
         .checked_add(1)
         .and_then(|value| usize::try_from(value).ok())
         .ok_or_else(|| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::SAFETY_CONDITION_BINDING_LIMIT,
                 "owns maximum cannot fit the canonical binding range",
             )
         })?;
     let binding_count = violating_attributes.checked_add(1).ok_or_else(|| {
-        failure(
+        Diagnostic::new(
             ErrorCode::SAFETY_CONDITION_BINDING_LIMIT,
             "owns maximum cannot fit the canonical binding range",
         )
@@ -181,7 +181,7 @@ fn owns_maximum_plan(
     if !limits.allows_bindings(binding_count)
         || !StructuralLimits::CANONICAL.allows_bindings(binding_count)
     {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::SAFETY_CONDITION_BINDING_LIMIT,
             "owns maximum assertion exceeds the binding ceiling",
         ));
@@ -340,16 +340,12 @@ fn binding(index: usize, variable: &str) -> Result<AssertionBinding, Diagnostic>
 
 fn binding_id(index: usize) -> Result<BindingId, Diagnostic> {
     let index = u16::try_from(index).map_err(|_| {
-        failure(
+        Diagnostic::new(
             ErrorCode::SAFETY_CONDITION_BINDING_LIMIT,
             "condition binding ordinal exceeds the canonical range",
         )
     })?;
     BindingId::new(index)
-}
-
-fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }
 
 #[cfg(test)]
