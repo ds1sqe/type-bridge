@@ -126,14 +126,26 @@ def main():
     for server in args.server:
         typedb, address, http_port = server.split(",")
         profile = released.PROFILE
-        selected_versions = ("head",) if args.mode == "proxy" else ("2.3.3", "head")
+        # TYPE_BRIDGE_PERF_SURFACE=pair pairs head's typed read with the same
+        # read as step values ("head-steps", head's packages).
+        pair = os.environ.get("TYPE_BRIDGE_PERF_SURFACE") == "pair"
+        selected_versions = (
+            ("head",)
+            if args.mode == "proxy"
+            else ("head", "head-steps")
+            if pair
+            else ("2.3.3", "head")
+        )
+        built = {
+            version: "head" if version == "head-steps" else version for version in selected_versions
+        }
         prepared = {
-            version: prepare(args.cache_dir, version, args.core_wheel, profile)
+            version: prepare(args.cache_dir, built[version], args.core_wheel, profile)
             for version in selected_versions
         }
         node_models = (
             {
-                version: prepare_node(args.cache_dir, version, args.node_package, profile)
+                version: prepare_node(args.cache_dir, built[version], args.node_package, profile)
                 for version in prepared
             }
             if args.sdk == "node"

@@ -10,7 +10,7 @@ const mod = require("@type-bridge/node");
 const m = await import(pathToFileURL(path.join(config.nodeModels, "dist/index.js")).href);
 const { queries } = await import(pathToFileURL(path.join(config.nodeModels, "dist/queries.js")).href);
 // The root-rows read as step values instead of the query session (head only).
-const steps = process.env.TYPE_BRIDGE_PERF_SURFACE === "steps" && config.version !== "2.3.3"
+const steps = config.version === "head-steps" || (process.env.TYPE_BRIDGE_PERF_SURFACE === "steps" && config.version !== "2.3.3")
   ? await import(pathToFileURL(path.join(config.nodeModels, "dist/step_queries.js")).href) : null;
 if (steps !== null && (config.selection !== "root" || config.terminal !== "rows")) {
   throw new Error("the step surface runs the root-rows read only");
