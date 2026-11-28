@@ -2811,6 +2811,29 @@ unsafe extern "C" {
         out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     ) -> TypeBridgeStatus;
     fn type_bridge_step_program_free(program: *mut *mut StepProgram);
+    fn type_bridge_step_program_explain_text(
+        program: *const StepProgram,
+        out: *mut *mut CanonicalBytes,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_unset(
+        b: *mut Builder,
+        thing: u32,
+        fields: *const u32,
+        count: usize,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    #[allow(clippy::too_many_arguments)]
+    fn type_bridge_plan_step_insert_rows(
+        b: *mut Builder,
+        ty: u32,
+        put: u8,
+        fields: *const u32,
+        field_count: usize,
+        values: *const u32,
+        row_count: usize,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
     fn type_bridge_staged_transaction_stage_step(
         transaction: *mut StagedTransaction,
         program: *const StepProgram,
@@ -3039,6 +3062,71 @@ fn c_step_purchase_builds_the_recorded_purchase_and_explains_offline() {
     );
     // SAFETY: as above.
     unsafe { type_bridge_step_program_free(&mut program) };
+}
+
+#[test]
+fn c_step_rows_and_unset_build_and_explain_as_text() {
+    const NO_VALUE: u32 = u32::MAX;
+    let fixture = purchase_package();
+    let package = OpenPackage::new(&fixture);
+    let p = B::new();
+    // SAFETY (every call below): a live builder, valid views and arrays,
+    // and one writable output slot per id.
+    let (rows, unset) = unsafe {
+        let item_type =
+            p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("item"), out));
+        let owns = |attribute: &str| {
+            p.id(|b, out| type_bridge_plan_builder_owns(b, item_type, p.text(attribute), out))
+        };
+        let (item_key, price) = (owns("item-id"), owns("price"));
+        let literal = |value| p.id(|b, out| type_bridge_plan_step_literal(b, value, out));
+        let text = |value: &str| {
+            literal(p.id(|b, out| type_bridge_plan_builder_value_string(b, p.text(value), out)))
+        };
+        let long = |value| {
+            literal(p.id(|b, out| type_bridge_plan_builder_value_integer_64(b, value, out)))
+        };
+        // Two rows, the second without a price: two field shapes.
+        let fields = [item_key, price];
+        let values = [text("N1"), long(5), text("N2"), NO_VALUE];
+        let rows = p.id(|b, out| {
+            type_bridge_plan_step_insert_rows(
+                b,
+                item_type,
+                0,
+                fields.as_ptr(),
+                2,
+                values.as_ptr(),
+                2,
+                out,
+            )
+        });
+        let item = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, item_type, out));
+        let unset = p.id(|b, out| type_bridge_plan_step_unset(b, item, &price, 1, out));
+        (rows, unset)
+    };
+    for (step, statements) in [(rows, 2), (unset, 1)] {
+        let mut program = build_step(&p, step, &package);
+        let explained: serde_json::Value = serde_json::from_str(&explain_step(program)).unwrap();
+        let listed: Vec<String> = explained["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|step| step["plan"]["statements"].as_array().unwrap().clone())
+            .map(|statement| statement.as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(listed.len(), statements, "{explained:#}");
+        let mut bytes = ptr::null_mut();
+        let mut diagnostics = ptr::null_mut();
+        // SAFETY: a live program and two distinct output slots.
+        let status =
+            unsafe { type_bridge_step_program_explain_text(program, &mut bytes, &mut diagnostics) };
+        assert_eq!(status, TypeBridgeStatus::Ok);
+        // The text is the explanation's statements, as every SDK prints it.
+        assert_eq!(take_bytes(bytes), listed.join("\n\n"));
+        // SAFETY: the program handle is owned here.
+        unsafe { type_bridge_step_program_free(&mut program) };
+    }
 }
 
 #[test]

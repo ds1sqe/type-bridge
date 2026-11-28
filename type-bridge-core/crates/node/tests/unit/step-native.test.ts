@@ -14,6 +14,7 @@ interface StepThing {
   links(role: string, player: StepThing): StepCondition;
   field(label: string): StepValue;
   set(owns: string[], values: StepValue[]): Step;
+  unset(owns: string[]): Step;
   step(): Step;
 }
 interface StepValue {
@@ -27,6 +28,7 @@ interface Step {
 interface StepProgram {
   planBytes(): Buffer[];
   explainJson(): string;
+  explainText(): string;
   resultJson(): string;
 }
 interface StepNative {
@@ -38,7 +40,9 @@ interface StepNative {
   NodeStepValue: {
     literal(valueType: string, value: unknown): StepValue;
     arith(op: string, lhs: StepValue, rhs: StepValue): StepValue;
+    thing(thing: StepThing): StepValue;
   };
+  stepInsertMany(type: string, owns: string[][], values: StepValue[][]): Step;
   NodeStepProgram: { withAuthority(authority: unknown, step: Step): StepProgram };
   stepInsert(
     type: string,
@@ -208,4 +212,23 @@ test("a collected column reaches the step core as a model read only by its colum
     () => native.NodeStepProgram.withAuthority(authority, twice),
     /query_plan_step_collect_scope/,
   );
+});
+
+test("a native step program explains as text its statements in order", () => {
+  const program = native.NodeStepProgram.withAuthority(authority, purchaseSteps("O1").count());
+  const explanation = JSON.parse(program.explainJson()) as { steps: { plan: { statements: string[] } }[] };
+  assert.equal(program.explainText(), explanation.steps.flatMap((step) => step.plan.statements).join("\n\n"));
+  const item = native.NodeStepThing.get(ITEM, "item-id", text("I1"));
+  const unset = native.NodeStepProgram.withAuthority(authority, item.unset([owns(ITEM, "price")]).count());
+  assert.match(unset.explainText(), /delete/);
+});
+
+test("native rows hold literals alone and a thing is only a function argument", () => {
+  const item = native.NodeStepThing.get(ITEM, "item-id", text("I1"));
+  const read = native.stepInsertMany(ITEM, [[owns(ITEM, "stock")]], [[item.field("stock")]]);
+  assert.throws(() => native.NodeStepProgram.withAuthority(authority, read), /query_plan_step_rows_literal/);
+  const rows = native.stepInsertMany(ITEM, [[owns(ITEM, "item-id")]], [[text("N1")]]);
+  assert.throws(() => native.NodeStepProgram.withAuthority(authority, rows.count()), /query_plan_step_rows_alone/);
+  const thing = native.stepSelect(["value"], [null], [native.NodeStepValue.thing(item)]);
+  assert.throws(() => native.NodeStepProgram.withAuthority(authority, thing), /query_plan_step_thing_value/);
 });

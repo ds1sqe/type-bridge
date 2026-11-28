@@ -76,7 +76,8 @@ pub use runtime_projection::{
 };
 pub use step_runtime::{
     NodeStagedStep, NodeStep, NodeStepCondition, NodeStepCreated, NodeStepProgram, NodeStepThing,
-    NodeStepValue, step_cross, step_insert, step_plan, step_put, step_select,
+    NodeStepValue, step_cross, step_insert, step_insert_many, step_plan, step_put, step_put_many,
+    step_select,
 };
 
 use std::path::PathBuf;

@@ -79,6 +79,10 @@ fn fields(fields: Vec<(String, PyRef<'_, PyStepValue>)>) -> PyResult<Vec<(OwnsFa
         .collect()
 }
 
+fn owns_ids(fields: Vec<String>) -> PyResult<Vec<OwnsFactId>> {
+    fields.iter().map(|field| owns_id(field)).collect()
+}
+
 fn values(values: Vec<PyRef<'_, PyStepValue>>) -> Vec<Value> {
     values.into_iter().map(|value| value.0.clone()).collect()
 }
@@ -167,6 +171,12 @@ impl PyStepThing {
     fn delete(&self) -> PyStep {
         PyStep(self.0.delete())
     }
+
+    /// Remove the fields `owns_json` from every matched thing; the typed
+    /// surface's `set(field=None)`.
+    fn unset(&self, fields: Vec<String>) -> PyResult<PyStep> {
+        Ok(PyStep(self.0.unset(owns_ids(fields)?)))
+    }
 }
 
 /// An expression over things.
@@ -201,6 +211,12 @@ impl PyStepValue {
             spelling::<Builtin>(func, "unknown builtin function")?,
             values(args),
         )))
+    }
+
+    /// `thing` itself, as a schema function's argument.
+    #[staticmethod]
+    fn thing(thing: PyRef<'_, PyStepThing>) -> Self {
+        Self(Value::thing(&thing.0))
     }
 
     /// The scalar a schema function returns for `args`.
@@ -302,6 +318,10 @@ impl PyStep {
     }
 
     /// Delete `thing` once per row.
+    fn unset(&self, thing: PyRef<'_, PyStepThing>, fields: Vec<String>) -> PyResult<Self> {
+        Ok(Self(self.0.unset(&thing.0, owns_ids(fields)?)))
+    }
+
     fn delete(&self, thing: PyRef<'_, PyStepThing>) -> Self {
         Self(self.0.delete(&thing.0))
     }
@@ -380,6 +400,31 @@ fn _step_put(
     players: Vec<(String, PyRef<'_, PyStepThing>)>,
 ) -> PyResult<(PyStep, PyStepThing)> {
     create(type_json, fields, players, true)
+}
+
+/// Insert one thing of `type_json` per row of literal fields; a statement
+/// of its own, answering their models in row order.
+#[pyfunction]
+fn _step_insert_many(
+    type_json: &str,
+    rows: Vec<Vec<(String, PyRef<'_, PyStepValue>)>>,
+) -> PyResult<PyStep> {
+    Ok(PyStep(type_bridge_contract::query_steps::insert_many(
+        type_id(type_json)?,
+        rows.into_iter().map(fields).collect::<PyResult<_>>()?,
+    )))
+}
+
+/// `_step_insert_many` as TypeQL `put`.
+#[pyfunction]
+fn _step_put_many(
+    type_json: &str,
+    rows: Vec<Vec<(String, PyRef<'_, PyStepValue>)>>,
+) -> PyResult<PyStep> {
+    Ok(PyStep(type_bridge_contract::query_steps::put_many(
+        type_id(type_json)?,
+        rows.into_iter().map(fields).collect::<PyResult<_>>()?,
+    )))
 }
 
 fn create(
@@ -531,6 +576,15 @@ impl PyStepProgram {
         String::from_utf8(bytes).map_err(|_| pyo3::exceptions::PyValueError::new_err("utf-8"))
     }
 
+    /// The program's provider statements as text, the same in every SDK.
+    fn explain_text(&self) -> PyResult<String> {
+        Ok(self
+            .0
+            .explain()
+            .map_err(|error| contract_error(&error))?
+            .text())
+    }
+
     /// Queue the statement in `transaction`; its outcome resolves at commit.
     fn stage(
         &self,
@@ -576,6 +630,8 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyStagedStep>()?;
     module.add_function(wrap_pyfunction!(_step_insert, module)?)?;
     module.add_function(wrap_pyfunction!(_step_put, module)?)?;
+    module.add_function(wrap_pyfunction!(_step_insert_many, module)?)?;
+    module.add_function(wrap_pyfunction!(_step_put_many, module)?)?;
     module.add_function(wrap_pyfunction!(_step_select, module)?)?;
     module.add_function(wrap_pyfunction!(_step_cross, module)?)?;
     module.add_function(wrap_pyfunction!(_step_plan, module)?)?;

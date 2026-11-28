@@ -16,7 +16,7 @@
 use super::*;
 use type_bridge_contract::query_plan::OrderDirection;
 use type_bridge_contract::query_steps::{
-    Column, Condition, Step, Thing, Value, insert, plan, put, select,
+    Column, Condition, Step, Thing, Value, insert, insert_many, plan, put, put_many, select,
 };
 use type_bridge_orm::step_program::{StagedStep, StepProgram};
 
@@ -36,6 +36,9 @@ pub const TYPE_BRIDGE_PLAN_STEP_ONE: u32 = 2;
 pub const TYPE_BRIDGE_PLAN_STEP_COUNT: u32 = 3;
 pub const TYPE_BRIDGE_PLAN_STEP_EXISTS: u32 = 4;
 
+/// A row cell of [`type_bridge_plan_step_insert_rows`] whose field the row
+/// omits.
+pub const TYPE_BRIDGE_PLAN_STEP_NO_VALUE: u32 = u32::MAX;
 /// Sort directions accepted by [`type_bridge_plan_step_sort`].
 pub const TYPE_BRIDGE_PLAN_STEP_ASCENDING: u32 = 1;
 pub const TYPE_BRIDGE_PLAN_STEP_DESCENDING: u32 = 2;
@@ -487,6 +490,102 @@ pub unsafe extern "C" fn type_bridge_plan_step_set(
     }
 }
 
+/// Remove `count` registered fields from the thing once per matched row;
+/// the statement answers the models it wrote. A thing already without a
+/// field is kept.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_plan_step_unset(
+    builder: *mut TypeBridgePlanBuilder,
+    thing: u32,
+    fields: *const u32,
+    count: usize,
+    out_step: *mut u32,
+) -> TypeBridgeStatus {
+    let range = match id_range(fields, count) {
+        Ok(range) => range,
+        Err(status) => return status,
+    };
+    // SAFETY: the array is read only after the pointer contract holds.
+    unsafe {
+        run(builder, Some(out_step), &[range], |b| {
+            let thing = b.step_thing(thing);
+            let mut owns = Some(Vec::with_capacity(count));
+            for field in ids(fields, count) {
+                match (b.field_id(field), owns.as_mut()) {
+                    (Some(field), Some(list)) => list.push(field),
+                    _ => owns = None,
+                }
+            }
+            let step = match (thing, owns) {
+                (Some(thing), Some(owns)) => Some(thing.unset(owns)),
+                _ => None,
+            };
+            b.push_step(step)
+        })
+    }
+}
+
+/// Insert (`put` 0) or put (`put` 1) one thing of the registered type per
+/// row: `values` holds `row_count` rows of `field_count` step values, one
+/// per field, and TYPE_BRIDGE_PLAN_STEP_NO_VALUE omits that field from its
+/// row. The values are literals; the statement is one of its own and
+/// answers the models in row order.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn type_bridge_plan_step_insert_rows(
+    builder: *mut TypeBridgePlanBuilder,
+    type_id: u32,
+    put_flag: u8,
+    fields: *const u32,
+    field_count: usize,
+    values: *const u32,
+    row_count: usize,
+    out_step: *mut u32,
+) -> TypeBridgeStatus {
+    let Some(cells) = field_count.checked_mul(row_count) else {
+        return TypeBridgeStatus::InvalidArgument;
+    };
+    let ranges = match (id_range(fields, field_count), id_range(values, cells)) {
+        (Ok(fields), Ok(values)) => [fields, values],
+        (Err(status), _) | (_, Err(status)) => return status,
+    };
+    // SAFETY: both arrays are read only after the pointer contract holds.
+    unsafe {
+        run(builder, Some(out_step), &ranges, |b| {
+            let create = b.constant(match put_flag {
+                0 => Some(insert_many as fn(_, _) -> Step),
+                1 => Some(put_many as fn(_, _) -> Step),
+                _ => None,
+            });
+            let type_id = b.type_id(type_id);
+            let fields = ids(fields, field_count);
+            let values = ids(values, cells);
+            let mut rows = Some(Vec::with_capacity(row_count));
+            for row in values.chunks(field_count.max(1)).take(row_count) {
+                let present: Vec<(u32, u32)> = fields
+                    .iter()
+                    .zip(row)
+                    .filter(|(_, value)| **value != TYPE_BRIDGE_PLAN_STEP_NO_VALUE)
+                    .map(|(field, value)| (*field, *value))
+                    .collect();
+                let (row_fields, row_values): (Vec<u32>, Vec<u32>) = present.into_iter().unzip();
+                match (b.assignments(&row_fields, &row_values), rows.as_mut()) {
+                    (Some(row), Some(list)) => list.push(row),
+                    _ => rows = None,
+                }
+            }
+            if field_count == 0 {
+                rows = rows.map(|_| vec![vec![]; row_count]);
+            }
+            let step = match (create, type_id, rows) {
+                (Some(create), Some(type_id), Some(rows)) => Some(create(type_id, rows)),
+                _ => None,
+            };
+            b.push_step(step)
+        })
+    }
+}
+
 /// Delete the thing once per matched row; the statement answers the
 /// deleted models.
 #[unsafe(no_mangle)]
@@ -849,6 +948,41 @@ pub unsafe extern "C" fn type_bridge_step_program_explain(
             .map_err(|error| contract_error(&error, "the statement cannot be explained"));
         // SAFETY: both output slots were fenced and initialized above.
         unsafe { crate::staged::publish_explanation(explained, out_bytes, out_diagnostics) }
+    })
+}
+
+/// A step program's provider statements as owned UTF-8 text, in dispatch
+/// order and separated by a blank line: the same text every SDK prints.
+/// Performs no I/O. Close the buffer with
+/// `type_bridge_canonical_bytes_close`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_step_program_explain_text(
+    program: *const TypeBridgeStepProgram,
+    out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    let inputs = |outputs: &DirectOutputPreflight| {
+        if program.is_null() {
+            return Ok(());
+        }
+        outputs.check_bytes(program.cast(), size_of::<TypeBridgeStepProgram>())
+    };
+    // SAFETY: the outputs are fenced against the program first.
+    if let Err(status) = unsafe { prepare_handle_outputs(out_bytes, out_diagnostics, inputs) } {
+        return status;
+    }
+    if program.is_null() {
+        return TypeBridgeStatus::InvalidArgument;
+    }
+    guarded(|| {
+        // SAFETY: a live program by contract.
+        let text = unsafe { &*program }
+            .program
+            .explain()
+            .map(|explained| explained.text().into_bytes())
+            .map_err(|error| contract_error(&error, "the statement cannot be explained"));
+        // SAFETY: both output slots were fenced and initialized above.
+        unsafe { crate::staged::publish_canonical_bytes(text, out_bytes, out_diagnostics) }
     })
 }
 

@@ -74,6 +74,10 @@ where
     check(spelling.parse::<T>().map_err(Diagnostic::from))
 }
 
+fn owns_ids(owns: &[String]) -> napi::Result<Vec<OwnsFactId>> {
+    owns.iter().map(|owns| owns_id(owns)).collect()
+}
+
 fn values(values: &[ClassInstance<'_, NodeStepValue>]) -> Vec<Value> {
     values.iter().map(|value| value.inner.clone()).collect()
 }
@@ -236,6 +240,15 @@ impl NodeStepThing {
             inner: self.inner.delete(),
         }
     }
+
+    /// Remove the fields (`owns_json` identities) from every matched thing;
+    /// the typed surface's `set` of an absent value.
+    #[napi]
+    pub fn unset(&self, owns: Vec<String>) -> napi::Result<NodeStep> {
+        Ok(NodeStep {
+            inner: self.inner.unset(owns_ids(&owns)?),
+        })
+    }
 }
 
 /// An expression over things.
@@ -282,6 +295,14 @@ impl NodeStepValue {
         Ok(Self {
             inner: Value::call(func, values(&args)),
         })
+    }
+
+    /// `thing` itself, as a schema function's argument.
+    #[napi]
+    pub fn thing(thing: &NodeStepThing) -> Self {
+        Self {
+            inner: Value::thing(&thing.inner),
+        }
     }
 
     /// The scalar a schema function returns for `args`.
@@ -437,6 +458,14 @@ impl NodeStep {
         })
     }
 
+    /// Remove the fields from `thing` once per row.
+    #[napi]
+    pub fn unset(&self, thing: &NodeStepThing, owns: Vec<String>) -> napi::Result<Self> {
+        Ok(Self {
+            inner: self.inner.unset(&thing.inner, owns_ids(&owns)?),
+        })
+    }
+
     /// Delete `thing` once per row.
     #[napi]
     pub fn delete(&self, thing: &NodeStepThing) -> Self {
@@ -552,6 +581,54 @@ pub fn step_insert(
         fields(owns, values)?,
         players(roles, things)?,
     )))
+}
+
+/// Insert one thing of `type_json` per row; `owns[i]` names the fields of
+/// row `i`, `values[i]` their literals. A statement of its own, answering
+/// the models in row order.
+#[napi(js_name = "stepInsertMany")]
+pub fn step_insert_many(
+    type_json: String,
+    owns: Vec<Vec<String>>,
+    values: Vec<Vec<ClassInstance<'_, NodeStepValue>>>,
+) -> napi::Result<NodeStep> {
+    Ok(NodeStep {
+        inner: type_bridge_contract::query_steps::insert_many(
+            type_id(&type_json)?,
+            rows(owns, values)?,
+        ),
+    })
+}
+
+/// `stepInsertMany` as TypeQL `put`.
+#[napi(js_name = "stepPutMany")]
+pub fn step_put_many(
+    type_json: String,
+    owns: Vec<Vec<String>>,
+    values: Vec<Vec<ClassInstance<'_, NodeStepValue>>>,
+) -> napi::Result<NodeStep> {
+    Ok(NodeStep {
+        inner: type_bridge_contract::query_steps::put_many(
+            type_id(&type_json)?,
+            rows(owns, values)?,
+        ),
+    })
+}
+
+fn rows(
+    owns: Vec<Vec<String>>,
+    values: Vec<Vec<ClassInstance<'_, NodeStepValue>>>,
+) -> napi::Result<Vec<Vec<(OwnsFactId, Value)>>> {
+    if owns.len() != values.len() {
+        return Err(napi_error(&Diagnostic::new(
+            ErrorCode::PLAN_BUILDER_ROW_ARITY,
+            "each row needs its fields and values",
+        )));
+    }
+    owns.into_iter()
+        .zip(values)
+        .map(|(owns, values)| fields(owns, values))
+        .collect()
 }
 
 /// Insert a thing of `type_json` unless an equal one exists (TypeQL `put`).
@@ -722,6 +799,12 @@ impl NodeStepProgram {
                 .and_then(|program| program.canonical_bytes()),
         )?;
         String::from_utf8(bytes).map_err(|error| napi::Error::from_reason(error.to_string()))
+    }
+
+    /// The program's provider statements as text, the same in every SDK.
+    #[napi(js_name = "explainText")]
+    pub fn explain_text(&self) -> napi::Result<String> {
+        Ok(check(self.inner.explain())?.text())
     }
 
     /// Queue the statement in `transaction`; its outcome resolves at commit.

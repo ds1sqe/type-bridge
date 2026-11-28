@@ -12,6 +12,7 @@ from type_bridge_core import (
     _PlanBuilderCore,
     _Step,
     _step_insert,
+    _step_insert_many,
     _step_plan,
     _step_select,
     _StepProgram,
@@ -180,3 +181,31 @@ def test_a_collected_column_reaches_the_step_core_as_a_model_read_only_by_its_co
     with pytest.raises(TypeBridgeError) as raised:
         _StepProgram(twice, _authority())
     assert getattr(raised.value, "code", None) == "query_plan_step_collect_scope"
+
+
+def test_a_step_program_explains_as_text_its_statements_in_order() -> None:
+    program = _StepProgram(step_purchase("O1").count(), _authority())
+    [step] = json.loads(program.explain_json())["steps"]
+    assert program.explain_text() == "\n\n".join(step["plan"]["statements"])
+
+
+def test_unset_removes_a_field_in_one_statement() -> None:
+    item = _StepThing.get(ITEM, "item-id", _text("I1"))
+    program = _StepProgram(item.unset([_owns(ITEM, "price")]).count(), _authority())
+    [statement] = program.explain_text().split("\n\n")
+    assert "delete" in statement and "price" in statement
+
+
+def test_rows_hold_literals_alone_and_a_thing_is_only_a_function_argument() -> None:
+    item = _StepThing.get(ITEM, "item-id", _text("I1"))
+    read = _step_insert_many(ITEM, [[(_owns(ITEM, "stock"), item.field("stock"))]])
+    with pytest.raises(TypeBridgeError) as raised:
+        _StepProgram(read, _authority())
+    assert getattr(raised.value, "code", None) == "query_plan_step_rows_literal"
+    rows = _step_insert_many(ITEM, [[(_owns(ITEM, "item-id"), _text("N1"))]])
+    with pytest.raises(TypeBridgeError) as raised:
+        _StepProgram(rows.count(), _authority())
+    assert getattr(raised.value, "code", None) == "query_plan_step_rows_alone"
+    with pytest.raises(TypeBridgeError) as raised:
+        _StepProgram(_step_select([("value", _StepValue.thing(item))]), _authority())
+    assert getattr(raised.value, "code", None) == "query_plan_step_thing_value"

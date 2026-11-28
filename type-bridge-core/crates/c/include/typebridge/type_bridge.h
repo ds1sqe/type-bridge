@@ -4888,6 +4888,8 @@ typedef struct type_bridge_staged_step type_bridge_staged_step_t;
 #define TYPE_BRIDGE_PLAN_STEP_ASCENDING 1u
 #define TYPE_BRIDGE_PLAN_STEP_DESCENDING 2u
 
+#define TYPE_BRIDGE_PLAN_STEP_NO_VALUE 0xFFFFFFFFu
+
 /* Things: mode is TYPE_BRIDGE_PLAN_STEP_EXACT or _SUBTYPES; thing_key names
  * the thing whose key ownership `field` equals the step value `value`. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
@@ -4949,6 +4951,19 @@ type_bridge_plan_step_set(type_bridge_plan_builder_t *builder, uint32_t thing,
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_delete(type_bridge_plan_builder_t *builder, uint32_t thing,
                              uint32_t *out_step);
+/* unset removes fields once per matched row and keeps the thing.
+ * insert_rows inserts (put 0) or puts (put 1) one thing per row of literal
+ * step values, row_count rows of field_count cells, a cell of
+ * TYPE_BRIDGE_PLAN_STEP_NO_VALUE omitting its field; it is a statement of
+ * its own, answering the models in row order. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_unset(type_bridge_plan_builder_t *builder, uint32_t thing,
+                            const uint32_t *fields, size_t count, uint32_t *out_step);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_insert_rows(type_bridge_plan_builder_t *builder, uint32_t type,
+                                  uint8_t put, const uint32_t *fields, size_t field_count,
+                                  const uint32_t *values, size_t row_count,
+                                  uint32_t *out_step);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_insert(type_bridge_plan_builder_t *builder, uint32_t type,
                              uint8_t put, const uint32_t *fields, const uint32_t *values,
@@ -4993,6 +5008,12 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_step_program_explain(const type_bridge_step_program_t *program,
                                  type_bridge_canonical_bytes_t **out_bytes,
                                  type_bridge_execution_diagnostics_t **out_diagnostics);
+/* The program's provider statements as UTF-8 text, separated by a blank
+ * line: the text every SDK prints. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_step_program_explain_text(const type_bridge_step_program_t *program,
+                                      type_bridge_canonical_bytes_t **out_bytes,
+                                      type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API void TYPE_BRIDGE_CALL
 type_bridge_step_program_free(type_bridge_step_program_t **program);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
