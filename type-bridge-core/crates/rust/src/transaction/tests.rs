@@ -455,7 +455,7 @@ fn assert_model_error(
 #[tokio::test]
 async fn routed_borrowed_transaction_future_is_send() {
     let (db, state) = test_db(Vec::new());
-    let tx = db.write().await.unwrap();
+    let tx = db.__eager_write().await.unwrap();
     let manager = tx.entities::<Worker>();
     assert_send(manager.insert(WorkerCreate {
         name: "send-proof".into(),
@@ -478,7 +478,7 @@ async fn write_transaction_requires_schema_binding_before_io() {
         OrmDatabase::with_backend(Box::new(backend), "t01"),
     );
     assert_model_error(
-        db.write().await.unwrap_err(),
+        db.__eager_write().await.unwrap_err(),
         crate::error::ModelValidationPhase::Input,
         "schema_not_bound",
         &[],
@@ -497,7 +497,7 @@ async fn read_transaction_requires_schema_binding_before_io() {
         OrmDatabase::with_backend(Box::new(backend), "t01"),
     );
     assert_model_error(
-        db.read().await.unwrap_err(),
+        db.__eager_read().await.unwrap_err(),
         crate::error::ModelValidationPhase::Input,
         "schema_not_bound",
         &[],
@@ -508,7 +508,7 @@ async fn read_transaction_requires_schema_binding_before_io() {
 #[tokio::test]
 async fn read_transaction_reuses_one_borrowed_context_and_closes_without_commit() {
     let (db, state) = test_db(vec![]);
-    let read = db.read().await.unwrap();
+    let read = db.__eager_read().await.unwrap();
     let mut session = read.query();
     let worker = session.exact::<Worker>();
     let query = session.select(worker);
@@ -555,7 +555,7 @@ async fn write_transaction_commits_multiple_operations_in_one_context() {
         worker_fetch("0x1", "alice"),
         assignment_fetch("0x2", "captain", "0x1", "alice"),
     ]);
-    let tx = db.write().await.unwrap();
+    let tx = db.__eager_write().await.unwrap();
     let worker = tx
         .entities::<Worker>()
         .insert(WorkerCreate {
@@ -612,7 +612,7 @@ async fn write_transaction_commits_multiple_operations_in_one_context() {
 #[tokio::test]
 async fn borrowed_single_materializer_failure_marks_rollback_only_and_retains_binding_error() {
     let (db, state) = test_db(vec![worker_fetch("0x1", "reject-materialize")]);
-    let tx = db.write().await.unwrap();
+    let tx = db.__eager_write().await.unwrap();
     let error = tx
         .entities::<Worker>()
         .insert(WorkerCreate {
@@ -662,7 +662,7 @@ async fn borrowed_single_materializer_failure_marks_rollback_only_and_retains_bi
 #[tokio::test]
 async fn write_transaction_explicit_rollback_discards_operations() {
     let (db, state) = test_db(vec![worker_fetch("0x1", "alice")]);
-    let tx = db.write().await.unwrap();
+    let tx = db.__eager_write().await.unwrap();
     tx.entities::<Worker>()
         .insert(WorkerCreate {
             name: "alice".into(),
@@ -686,7 +686,7 @@ async fn write_transaction_explicit_rollback_discards_operations() {
 #[tokio::test]
 async fn write_transaction_uncommitted_drop_releases_without_commit() {
     let (db, state) = test_db(vec![worker_fetch("0x1", "alice")]);
-    let tx = db.write().await.unwrap();
+    let tx = db.__eager_write().await.unwrap();
     tx.entities::<Worker>()
         .insert(WorkerCreate {
             name: "alice".into(),
@@ -709,7 +709,7 @@ async fn write_transaction_uncommitted_drop_releases_without_commit() {
 #[tokio::test]
 async fn write_transaction_error_leaves_terminal_control_with_caller() {
     let (db, state) = test_db(vec![Response::Error("insert failed".into())]);
-    let tx = db.write().await.unwrap();
+    let tx = db.__eager_write().await.unwrap();
     let error = tx
         .entities::<Worker>()
         .insert(WorkerCreate {
@@ -738,7 +738,7 @@ async fn write_transaction_preflight_and_reads_share_the_open_context() {
         Response::Result(QueryResult::Documents(Vec::new())),
         Response::Result(QueryResult::Rows(vec![serde_json::json!({"$count": 0})])),
     ]);
-    let tx = db.write().await.unwrap();
+    let tx = db.__eager_write().await.unwrap();
 
     {
         let guard = state.lock().unwrap();
@@ -913,7 +913,7 @@ async fn sdk_models_rust_data_plane_fragment() {
 #[tokio::test]
 async fn rollback_keep_accepts_more_work_and_commit() {
     let (db, state) = test_db(vec![worker_fetch("0x1", "alice")]);
-    let mut tx = db.write().await.unwrap();
+    let mut tx = db.__eager_write().await.unwrap();
     tx.rollback_keep().await.unwrap();
     tx.entities::<Worker>()
         .insert(WorkerCreate {
@@ -961,7 +961,7 @@ async fn transaction_manager_reads_send_their_explained_database_manager_program
     let count = || Response::Result(QueryResult::Rows(vec![json!({"$count": 0})]));
     let none = || Response::Result(QueryResult::Documents(vec![]));
     let (db, state) = test_db(vec![count(), none(), count(), none()]);
-    let tx = db.write().await.unwrap();
+    let tx = db.__eager_write().await.unwrap();
     let workers = tx.entities::<Worker>();
     let assignments = tx.relations::<Assignment>();
     let programs = [

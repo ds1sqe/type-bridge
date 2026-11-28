@@ -593,7 +593,7 @@ async fn manager_observation(database: &GeneratedDatabase<AppSchema>) -> Produce
         drop(type_bridge::plan::PlanBuilder::<AppSchema>::new());
     }
     let (rejections, nonsingular_rejection) = pre_io_observations(database).await?;
-    let read = live(database.read().await, "open reusable borrowed read")?;
+    let read = live(database.__eager_read().await, "open reusable borrowed read")?;
     let journey = async {
         let manager = read.entities::<Person>();
         let root = live(manager.filter(), "compose root manager filter")?;

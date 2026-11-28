@@ -1469,7 +1469,7 @@ fn narrow(value: PartyFamily) { match value { PartyFamily::Person(person) => { l
 
 async fn convertible_relation_batch(db: &Database<AppSchema>, literal: ContractNew) {
     let _ = db.relations::<Contract>().insert_many(vec![literal.clone()]).await;
-    let _ = db.write().await.unwrap().relations::<Contract>().put_many(vec![literal]).await;
+    let _ = db.__eager_write().await.unwrap().relations::<Contract>().put_many(vec![literal]).await;
 }
 
 async fn relation_positive(db: &Database<AppSchema>, create: ContractNew<type_bridge::plan::ManagerInput>) {
@@ -1498,7 +1498,7 @@ async fn relation_positive(db: &Database<AppSchema>, create: ContractNew<type_br
 }
 
 async fn transaction_positive(db: &Database<AppSchema>, create: PersonNew, relation_create: ContractNew<type_bridge::plan::ManagerInput>) {
-    let tx: WriteTransaction<'_, AppSchema> = db.write().await.unwrap();
+    let tx: WriteTransaction<'_, AppSchema> = db.__eager_write().await.unwrap();
     let _: WriteResult<Person> = tx.entities::<Person>().insert(create.clone()).await.unwrap();
     let _: WriteResult<Person> = tx.entities::<Person>().put(create.clone()).await.unwrap();
     let _: WriteResult<Person> = tx.entities::<Person>().update(&type_bridge::Iid::new("0x1").unwrap(), create.clone()).await.unwrap();
@@ -1520,9 +1520,9 @@ async fn transaction_positive(db: &Database<AppSchema>, create: PersonNew, relat
     let _: Vec<Contract> = tx.relations::<Contract>().all().await.unwrap();
     let _: u64 = tx.relations::<Contract>().count().await.unwrap();
     tx.commit().await.unwrap();
-    let tx = db.write().await.unwrap();
+    let tx = db.__eager_write().await.unwrap();
     tx.rollback().await.unwrap();
-    let _dropped = db.write().await.unwrap();
+    let _dropped = db.__eager_write().await.unwrap();
 }
 
 fn query_positive(db: &Database<AppSchema>) {
@@ -1733,12 +1733,12 @@ plays:
         ),
         (
             "transaction-commit-while-borrowed",
-            "use generated::{AppSchema, Person}; use type_bridge::Database; async fn f(db: &Database<AppSchema>) { let tx = db.write().await.unwrap(); let manager = tx.entities::<Person>(); tx.commit().await.unwrap(); let _ = manager.count().await.unwrap(); } fn main() {}",
+            "use generated::{AppSchema, Person}; use type_bridge::Database; async fn f(db: &Database<AppSchema>) { let tx = db.__eager_write().await.unwrap(); let manager = tx.entities::<Person>(); tx.commit().await.unwrap(); let _ = manager.count().await.unwrap(); } fn main() {}",
             "cannot move out of `tx` because it is borrowed",
         ),
         (
             "transaction-not-cloneable",
-            "use generated::AppSchema; use type_bridge::Database; async fn f(db: &Database<AppSchema>) { let tx = db.write().await.unwrap(); let _second = tx.clone(); } fn main() {}",
+            "use generated::AppSchema; use type_bridge::Database; async fn f(db: &Database<AppSchema>) { let tx = db.__eager_write().await.unwrap(); let _second = tx.clone(); } fn main() {}",
             "no method named `clone`",
         ),
         (
@@ -1783,7 +1783,7 @@ plays:
         ),
         (
             "transaction-double-terminal",
-            "use generated::AppSchema; use type_bridge::Database; async fn f(db: &Database<AppSchema>) { let tx = db.write().await.unwrap(); tx.commit().await.unwrap(); tx.rollback().await.unwrap(); } fn main() {}",
+            "use generated::AppSchema; use type_bridge::Database; async fn f(db: &Database<AppSchema>) { let tx = db.__eager_write().await.unwrap(); tx.commit().await.unwrap(); tx.rollback().await.unwrap(); } fn main() {}",
             "use of moved value: `tx`",
         ),
     ];

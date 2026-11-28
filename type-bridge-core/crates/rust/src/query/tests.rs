@@ -969,7 +969,7 @@ async fn successor_direct_and_borrowed_queries_retain_the_database_origin() {
     assert_eq!(state.opened.load(Ordering::SeqCst), 1);
     assert_eq!(state.closed.load(Ordering::SeqCst), 1);
 
-    let read = database.read().await.unwrap();
+    let read = database.__eager_read().await.unwrap();
     let mut borrowed = read.query();
     let record = borrowed.exact::<OriginRecord>();
     let materialized = borrowed.select(record).one().await.unwrap();

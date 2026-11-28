@@ -403,12 +403,14 @@ impl<S: Schema> Database<S> {
     /// database. Operations on its borrowed managers never auto-commit;
     /// the caller terminally commits or rolls back, and dropping the open
     /// transaction releases the context without commit.
-    pub async fn write(&self) -> Result<crate::transaction::WriteTransaction<'_, S>> {
+    #[doc(hidden)]
+    pub async fn __eager_write(&self) -> Result<crate::transaction::WriteTransaction<'_, S>> {
         crate::transaction::WriteTransaction::open(self).await
     }
     /// Open one reusable client-owned read transaction. Query terminals
     /// borrow and reuse its retained context until explicit close or drop.
-    pub async fn read(&self) -> Result<crate::transaction::ReadTransaction<'_, S>> {
+    #[doc(hidden)]
+    pub async fn __eager_read(&self) -> Result<crate::transaction::ReadTransaction<'_, S>> {
         crate::transaction::ReadTransaction::open(self).await
     }
     /// Return the target database name.

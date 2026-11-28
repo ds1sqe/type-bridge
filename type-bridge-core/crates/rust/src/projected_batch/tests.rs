@@ -846,7 +846,7 @@ async fn run_borrowed(kind: Kind, operation: Operation, rust_v2: bool) {
         CommitBehavior::Success,
         installed_from(SUCCESSOR_SCHEMA, rust_v2),
     );
-    let transaction = database.write().await.unwrap();
+    let transaction = database.__eager_write().await.unwrap();
     match (kind, operation) {
         (Kind::Entity, Operation::Insert) => {
             transaction
@@ -959,7 +959,7 @@ async fn returning_delete_models_keep_snapshot_origin_and_input_order() {
         ],
         CommitBehavior::Success,
     );
-    let transaction = database.write().await.unwrap();
+    let transaction = database.__eager_write().await.unwrap();
     let snapshot = transaction
         .entities::<Person>()
         .delete_returning(&crate::Iid::new("0x10").unwrap())
@@ -1078,7 +1078,7 @@ async fn both_rust_handlers_validate_empty_batches_without_provider_work_on_ever
             assert!(state.calls.is_empty());
         }
 
-        let transaction = database.write().await.unwrap();
+        let transaction = database.__eager_write().await.unwrap();
         transaction
             .entities::<Person>()
             .insert_many(Vec::<<Person as crate::__codegen::CompleteModel>::Create>::new())
@@ -1287,7 +1287,7 @@ async fn duplicate_key_and_target_keep_common_details_and_run_no_hooks_or_io() {
             assert!(observed.opens.is_empty());
             assert!(observed.calls.is_empty());
         }
-        let transaction = database.write().await.unwrap();
+        let transaction = database.__eager_write().await.unwrap();
         let borrowed = transaction.entities::<Person>();
         assert_eq!(
             borrowed
@@ -1396,7 +1396,7 @@ async fn rust_v1_handler_public_commit_uses_shared_classified_terminal() {
         CommitBehavior::Success,
         installed_from(SUCCESSOR_SCHEMA, false),
     );
-    let transaction = database.write().await.unwrap();
+    let transaction = database.__eager_write().await.unwrap();
     assert!(
         transaction
             .entities::<Person>()
@@ -1450,7 +1450,7 @@ async fn materialization_failure_rolls_back_owned_and_makes_borrowed_commit_unav
     }
 
     let (database, state) = fixture(failure_responses(), CommitBehavior::Success);
-    let transaction = database.write().await.unwrap();
+    let transaction = database.__eager_write().await.unwrap();
     let error = transaction
         .entities::<Person>()
         .insert_many(inputs())
@@ -1799,7 +1799,7 @@ async fn hard_row_cap_precedes_adapter_reservation_and_projection() {
     assert_eq!(error.code(), "batch_item_limit");
     assert_eq!(hook.before.load(Ordering::SeqCst), 0);
 
-    let transaction = database.write().await.unwrap();
+    let transaction = database.__eager_write().await.unwrap();
     let error = transaction
         .entities::<ProbePerson>()
         .insert_many(inputs())
@@ -1981,7 +1981,7 @@ async fn keyless_manager_put_many_puts_rows_in_one_statement_and_returns_complet
                     installed_from(&schema, rust_v2),
                 );
                 let transaction = if borrowed {
-                    Some(database.write().await.unwrap())
+                    Some(database.__eager_write().await.unwrap())
                 } else {
                     None
                 };
@@ -2174,7 +2174,7 @@ async fn missing_inputs_do_not_shift_later_model_materialization_failures() {
             PersonCreate::named("reject-materialize"),
         ];
         let error = if borrowed {
-            let transaction = database.write().await.unwrap();
+            let transaction = database.__eager_write().await.unwrap();
             let error = transaction
                 .entities::<Person>()
                 .insert_many(inputs)
@@ -2540,7 +2540,7 @@ async fn filter_materialization_failure_prevents_owned_and_borrowed_commit() {
     assert_eq!(state.lock().unwrap().rollbacks, 1);
 
     let (database, state) = fixture(response(), CommitBehavior::Success);
-    let transaction = database.write().await.unwrap();
+    let transaction = database.__eager_write().await.unwrap();
     let error = transaction
         .entities::<Person>()
         .filter()

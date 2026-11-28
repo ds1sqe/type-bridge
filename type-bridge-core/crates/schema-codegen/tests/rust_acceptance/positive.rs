@@ -207,7 +207,7 @@ fn polymorphic_role_binding_modes_compile(
 async fn reusable_read_context_compiles(
     database: &type_bridge::Database<AppSchema>,
 ) -> type_bridge::Result<()> {
-    let read = database.read().await?;
+    let read = database.__eager_read().await?;
     let mut session = read.query();
     let person = session.exact::<Person>();
     let _ = session
@@ -267,7 +267,7 @@ async fn canonical_manager_filters_compile(
         .first()
         .await?;
 
-    let read = database.read().await?;
+    let read = database.__eager_read().await?;
     let borrowed = read.entities::<Person>().where_(
         Person::FOO__BAR,
         type_bridge::ProjectedManagerComparison::Eq,

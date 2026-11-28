@@ -4542,7 +4542,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
     .await;
 
     Box::pin(async {
-        let read = db.read().await.expect("F4 read transaction opens");
+        let read = db.__eager_read().await.expect("F4 read transaction opens");
         let mut session = read.query();
         let person_binding = session.exact::<Person>();
         let identifier = person_binding.field(Person::IDENTIFIER);
@@ -6083,7 +6083,7 @@ async fn generated_write_transaction_commit_rollback_and_drop() {
         .count()
         .await
         .expect("transaction person baseline");
-    let tx = db.write().await.expect("write transaction opens");
+    let tx = db.__eager_write().await.expect("write transaction opens");
     let committed_worker = one_written(
         tx.entities::<Person>()
             .insert(relation_person_input("p-300", "f2d-committed"))
@@ -6134,7 +6134,7 @@ async fn generated_write_transaction_commit_rollback_and_drop() {
             .is_some()
     );
 
-    let tx = db.write().await.expect("second write transaction opens");
+    let tx = db.__eager_write().await.expect("second write transaction opens");
     let rolled = one_written(
         tx.entities::<Person>()
             .insert(relation_person_input("p-301", "f2d-rolled"))
@@ -6151,7 +6151,7 @@ async fn generated_write_transaction_commit_rollback_and_drop() {
             .is_none()
     );
 
-    let tx = db.write().await.expect("third write transaction opens");
+    let tx = db.__eager_write().await.expect("third write transaction opens");
     let dropped = one_written(
         tx.entities::<Person>()
             .insert(relation_person_input("p-302", "f2d-dropped"))
@@ -7519,7 +7519,7 @@ async fn sdk_models_data_model_runtime_live() {
         ))
         .await
         .expect("transaction read seed"));
-    let read = db.read().await.expect("borrowed read transaction opens");
+    let read = db.__eager_read().await.expect("borrowed read transaction opens");
     let read_manager = read.entities::<Person>();
     let read_filter = read_manager
         .where_(
@@ -7557,7 +7557,7 @@ async fn sdk_models_data_model_runtime_live() {
     drop(read_manager);
     read.close().await.expect("borrowed read closes");
 
-    let commit_transaction = db.write().await.expect("commit transaction opens");
+    let commit_transaction = db.__eager_write().await.expect("commit transaction opens");
     let committed = one_written(commit_transaction
         .entities::<Person>()
         .insert(ownership_edge_person_input(
@@ -7591,7 +7591,7 @@ async fn sdk_models_data_model_runtime_live() {
         .expect("outside postcommit read")
         .is_some();
 
-    let mut rollback_transaction = db.write().await.expect("rollback transaction opens");
+    let mut rollback_transaction = db.__eager_write().await.expect("rollback transaction opens");
     let rolled = one_written(rollback_transaction
         .entities::<Person>()
         .insert(ownership_edge_person_input(
@@ -7660,7 +7660,7 @@ async fn sdk_models_data_model_runtime_live() {
         ))
         .await
         .expect("poison conflict seed"));
-    let poison_transaction = db.write().await.expect("poison transaction opens");
+    let poison_transaction = db.__eager_write().await.expect("poison transaction opens");
     let first_cause = poison_transaction
         .entities::<Person>()
         .insert_many(vec![
@@ -7693,7 +7693,7 @@ async fn sdk_models_data_model_runtime_live() {
         .any(|person| person.identifier().value() == "data-poison-prefix");
     assert!(!poison_prefix_visible);
 
-    let recovery_transaction = db.write().await.expect("recovery transaction opens");
+    let recovery_transaction = db.__eager_write().await.expect("recovery transaction opens");
     let recovery_cause = recovery_transaction
         .entities::<Person>()
         .insert_many(vec![
@@ -7771,7 +7771,7 @@ async fn sdk_models_data_model_runtime_live() {
         .await
         .expect("poison conflict cleanup");
 
-    let resource_read = db.read().await.expect("resource read transaction opens");
+    let resource_read = db.__eager_read().await.expect("resource read transaction opens");
     let database_close_in_use = db
         .close()
         .expect_err("database close rejects an open child");
