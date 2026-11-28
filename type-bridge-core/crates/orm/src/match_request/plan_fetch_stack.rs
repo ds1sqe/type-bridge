@@ -336,6 +336,13 @@ pub(crate) fn build_under_authority(
     if plan.fetch_document_shape().is_some() {
         return build_single_fetch(registry, plan, model_slots, authority);
     }
+    if plan.operation()
+        == (Operation::Write {
+            returns: type_bridge_contract::query_plan::WriteReturns::Rows,
+        })
+    {
+        return build_written_rows(registry, plan, model_slots, authority);
+    }
     if plan.writes() {
         return Err(Diagnostic::new(
             ErrorCode::PLAN_RETURNING_MODELS_AFTER_WRITE,
@@ -590,6 +597,115 @@ pub(crate) fn build_under_authority(
         model_slots: slots,
         schema_proof: None,
         prepared: None,
+        rows: None,
+        collected: Vec::new(),
+        optional: Vec::new(),
+        bulk: None,
+    })
+}
+
+/// A write answering its model columns as rows. The write is the
+/// selection and the mapping, run once; each model column hydrates by
+/// literal IID from its column after the write, in the same transaction,
+/// so it reads what was written. Nothing else can match a written thing
+/// again, so the stack has no plans of its own to fall back on.
+fn build_written_rows(
+    registry: &DescriptorRegistry,
+    plan: &QueryPlan,
+    model_slots: &[(BindingId, DescriptorId)],
+    authority: &MatchRequestAdapterAuthority,
+) -> Result<PlanFetchStack, Diagnostic> {
+    let refusal = || {
+        Diagnostic::new(
+            ErrorCode::PLAN_RETURNING_MODELS_AFTER_WRITE,
+            "a write's models are among the columns it answers",
+        )
+    };
+    let QueryOutput::Rows { columns } = plan.output() else {
+        return Err(refusal());
+    };
+    let mut slots = model_slots.to_vec();
+    slots.sort_by_key(|(binding, _)| *binding);
+    if slots.is_empty()
+        || slots.windows(2).any(|pair| pair[0].0 == pair[1].0)
+        || slots.iter().any(|(binding, _)| !columns.contains(binding))
+    {
+        return Err(refusal());
+    }
+    let hydration = slot_hydration(registry, plan, &slots, authority)?;
+    // The partitions' plans are their hydrations' own: a match of the
+    // column's concrete types and its fetch, reading no input.
+    let template = QueryPlan::new_with_limits(
+        PlanSpec {
+            bindings: plan.bindings().to_vec(),
+            inputs: vec![],
+            given_rows: None,
+            operation: Operation::Rows,
+            output: QueryOutput::Rows {
+                columns: slots.iter().map(|(binding, _)| *binding).collect(),
+            },
+            functions: vec![],
+            managed_semantics: plan.managed_semantics().clone(),
+            pipeline: vec![Stage::Match {
+                patterns: slots
+                    .iter()
+                    .map(|(binding, descriptor)| {
+                        Ok(QueryPattern::Isa {
+                            binding: *binding,
+                            type_id: descriptor_id_type(descriptor.as_str())?,
+                            include_subtypes: true,
+                        }
+                        .into())
+                    })
+                    .collect::<Result<_, Diagnostic>>()?,
+            }],
+        },
+        authority.declared(),
+        plan.limits(),
+    )?;
+    let mut plans = vec![plan.clone()];
+    let mut partitions = Vec::new();
+    for binding in hydration.bindings() {
+        partitions.extend(append_hydration_partitions(
+            FetchPrefix {
+                source: &template,
+                stages: &[],
+                rematch: &[],
+                origins: &[],
+                baseline: Some(binding.binding()),
+            },
+            std::slice::from_ref(binding),
+            &hydration,
+            authority,
+            &mut plans,
+        )?);
+    }
+    let sources: Vec<super::plan_adapter::HydrationSource> = partitions
+        .iter()
+        .map(|(index, binding, concrete)| (*index, *binding, concrete.clone(), 0))
+        .collect();
+    let entries = super::plan_adapter::staged_hydration_entries(
+        &plans,
+        &sources,
+        authority.declared(),
+        u64::MAX,
+    )?;
+    type_bridge_contract::query_remote::validate_staged_result_refs(
+        &entries,
+        authority.declared(),
+    )?;
+    Ok(PlanFetchStack {
+        plans,
+        selection: Some(0),
+        mapping: Some(0),
+        partitions,
+        hydration,
+        model_slots: slots,
+        schema_proof: None,
+        prepared: Some(Box::new(super::plan_adapter::PreparedHydration {
+            entries,
+            authority: MatchRequestAdapterAuthority::from_registry(registry)?,
+        })),
         rows: None,
         collected: Vec::new(),
         optional: Vec::new(),
@@ -2226,9 +2342,10 @@ pub(crate) fn append_hydration_partitions(
         }
         for (concretes, _, roles) in groups {
             let mut pipeline = prefix.stages.to_vec();
-            if !pipeline
-                .iter()
-                .any(|stage| matches!(stage, Stage::Distinct))
+            if !pipeline.is_empty()
+                && !pipeline
+                    .iter()
+                    .any(|stage| matches!(stage, Stage::Distinct))
             {
                 pipeline.push(Stage::Distinct);
             }

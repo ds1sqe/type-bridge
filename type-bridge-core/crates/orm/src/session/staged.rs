@@ -1680,11 +1680,19 @@ impl Transaction {
         let identity = std::ptr::from_ref(stack) as usize;
         let start = self.stack.0.len();
         // A selected-once stack hydrates its columns by literal IID; a proxy
-        // without hydration runs its plans as they are.
-        let hydration = stack.hydration_entries().filter(|_| match &self.backend {
-            Backend::Proxy(proxy) => proxy.supports_hydration(),
-            Backend::Local(_) => true,
-        });
+        // without hydration runs a read's plans as they are, but nothing
+        // else reads a write's things back.
+        let hydration = match (stack.hydration_entries(), &self.backend) {
+            (Some(_), Backend::Proxy(proxy)) if !proxy.supports_hydration() => {
+                if stack.writes() {
+                    return Err(PendingError::InvalidPlan(Box::new(proxy_refusal(
+                        "a write's model columns hydrate by IID, which the proxy does not advertise",
+                    ))));
+                }
+                None
+            }
+            (entries, _) => entries,
+        };
         for index in 0..plans.len() {
             let staged = match &hydration {
                 Some((entries, schema)) if entries[index].hydration().is_some() => {
@@ -5885,6 +5893,57 @@ mod tests {
         assert_eq!(template["kind"], "iid_hydration");
         assert_eq!(template["source_plan"], 0);
         assert_eq!(program.plans().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_write_selecting_two_models_reads_them_back_by_iid() {
+        use crate::execution_program::ExplainedStep;
+        use type_bridge_contract::id::{TypeId, TypeKind};
+        use type_bridge_contract::query_steps::{Column, insert, plan, select};
+        let person = || TypeId::new(TypeKind::Entity, "person").unwrap();
+        let (first, a) = insert(person(), vec![], vec![]);
+        let (second, b) = insert(person(), vec![], vec![]);
+        let step = plan(&[
+            first,
+            second,
+            select(vec![Column::Model(a), Column::Model(b)]),
+        ]);
+        for hydration in [true, false] {
+            let (mut tx, registry, _) = proxy_match_fixture_with_transport(
+                Default::default(),
+                false,
+                None,
+                None,
+                None,
+                hydration,
+            );
+            let program =
+                crate::step_program::StepProgram::new(Arc::new(registry), step.record().unwrap())
+                    .unwrap();
+            // The write once, then each column's model by literal IID.
+            let steps = program.explain().unwrap().steps;
+            assert!(
+                matches!(
+                    steps.as_slice(),
+                    [
+                        ExplainedStep::Bound { .. },
+                        ExplainedStep::DeferredProgram { .. },
+                        ExplainedStep::DeferredProgram { .. }
+                    ]
+                ),
+                "{steps:#?}"
+            );
+            let staged = program.stage(&mut tx, Default::default());
+            if hydration {
+                staged.unwrap();
+            } else {
+                // Nothing else reads the written things back.
+                let Err(PendingError::InvalidPlan(error)) = staged else {
+                    panic!("a proxy without hydration refuses the write");
+                };
+                assert_eq!(error.code(), ErrorCode::STAGED_PROXY_UNSUPPORTED);
+            }
+        }
     }
 
     #[tokio::test]

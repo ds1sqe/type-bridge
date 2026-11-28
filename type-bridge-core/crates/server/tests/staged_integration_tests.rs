@@ -2889,10 +2889,28 @@ fn step_purchase(
     registry: &Arc<type_bridge_orm::_registry::DescriptorRegistry>,
     order: &str,
 ) -> type_bridge_orm::step_program::StepProgram {
+    let (steps, _, _) = purchase_steps(order);
+    type_bridge_orm::step_program::StepProgram::new(
+        Arc::clone(registry),
+        type_bridge_contract::query_steps::plan(&steps)
+            .record()
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+/// The purchase's three steps, with its item and buyer.
+fn purchase_steps(
+    order: &str,
+) -> (
+    Vec<type_bridge_contract::query_steps::Step>,
+    type_bridge_contract::query_steps::Thing,
+    type_bridge_contract::query_steps::Thing,
+) {
     use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
     use type_bridge_contract::migration_assertion::ValueComparator;
     use type_bridge_contract::query_plan::ArithOp;
-    use type_bridge_contract::query_steps::{Thing, Value, insert, plan};
+    use type_bridge_contract::query_steps::{Thing, Value, insert};
     use type_bridge_contract::schema::OwnsFactId;
     let attribute = |name| AttributeId::new(name).unwrap();
     let entity = |name| TypeId::new(TypeKind::Entity, name).unwrap();
@@ -2926,15 +2944,11 @@ fn step_purchase(
         purchase.clone(),
         vec![(owns(&purchase, "order-id"), string(order))],
         vec![
-            (RoleId::new("purchase", "buyer").unwrap(), buyer),
-            (RoleId::new("purchase", "item").unwrap(), item),
+            (RoleId::new("purchase", "buyer").unwrap(), buyer.clone()),
+            (RoleId::new("purchase", "item").unwrap(), item.clone()),
         ],
     );
-    type_bridge_orm::step_program::StepProgram::new(
-        Arc::clone(registry),
-        plan(&[take, charge, record]).record().unwrap(),
-    )
-    .unwrap()
+    (vec![take, charge, record], item, buyer)
 }
 
 /// The statements an explanation lists, in order.
@@ -3518,6 +3532,116 @@ async fn step_write_row_ranges_hold_over_the_proxy_before_commit() {
     drop(proxy);
     drop_database(proxied).await;
     drop_database(direct).await;
+}
+
+/// A purchase that selects its item and buyer answers both as written: the
+/// write runs once, then each model is read back by literal IID in the
+/// same transaction, alike directly, borrowed and over the proxy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn step_purchase_selecting_its_item_and_buyer_answers_both_written() {
+    use tracing::instrument::WithSubscriber;
+    use type_bridge_contract::query_steps::{Column, plan, select};
+    use type_bridge_orm::QueryExecutionResourceLimits;
+    use type_bridge_orm::step_program::{StepOutcome, StepProgram};
+    if !staged_live::given_rows_supported(
+        "step_purchase_selecting_its_item_and_buyer_answers_both_written",
+    )
+    .await
+    {
+        return;
+    }
+    let (installed, declared) = step_projection();
+    let registry = installed.manager_registry().unwrap();
+    let (mut steps, item, buyer) = purchase_steps("O1");
+    steps.push(select(vec![Column::Model(item), Column::Model(buyer)]));
+    let program = StepProgram::new(Arc::clone(&registry), plan(&steps).record().unwrap()).unwrap();
+    let explanation: serde_json::Value =
+        serde_json::from_slice(&program.explain().unwrap().canonical_bytes().unwrap()).unwrap();
+    let kinds: Vec<bool> = explanation["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| step["template"]["kind"] == "iid_hydration")
+        .collect();
+    assert_eq!(kinds, [false, true, true], "{explanation:#}");
+    let statements = Arc::new(std::sync::Mutex::new(0_usize));
+    let counted = Arc::clone(&statements);
+    let listener: type_bridge_orm::debug::DebugListener = Arc::new(move |event| {
+        if event.name == "type_bridge.io.provider.statement" {
+            *counted.lock().unwrap() += 1;
+        }
+    });
+    let dispatch = tracing::Dispatch::new(tracing_subscriber::layer::SubscriberExt::with(
+        tracing_subscriber::registry(),
+        type_bridge_orm::debug::DebugLayer(listener),
+    ));
+    // The item's stock and the buyer's balance after the purchase, as
+    // positional cells: the item's fields, then the buyer's.
+    let written = |db: &type_bridge_orm::Database, outcome: &StepOutcome| {
+        let rows = type_bridge_orm::step_rows::step_rows(
+            &program,
+            outcome,
+            Some(type_bridge_orm::step_rows::RowModels {
+                installed: &installed,
+                registry: &registry,
+                origin: type_bridge_orm::ProjectedQueryOrigin::for_database(db),
+            }),
+        )
+        .unwrap()["rows"]
+            .clone();
+        let [row] = rows.as_array().unwrap().as_slice() else {
+            panic!("one purchase: {rows:#}");
+        };
+        let cells = |index: usize| row[index].as_array().unwrap().clone();
+        assert_eq!(cells(0)[0], "item");
+        assert!(cells(0).contains(&serde_json::json!("0")), "{row:#}");
+        assert_eq!(cells(1)[0], "account");
+        assert!(cells(1).contains(&serde_json::json!("60")), "{row:#}");
+    };
+    let limits = QueryExecutionResourceLimits::default;
+
+    let (_, direct) = seeded("step-select-written-direct").await;
+    let outcome = direct
+        .write_step(&program, limits())
+        .with_subscriber(dispatch)
+        .await
+        .expect("direct");
+    written(&direct, &outcome);
+    assert_eq!(
+        *statements.lock().unwrap(),
+        3,
+        "the write and two hydrations"
+    );
+
+    let (_, borrowed) = seeded("step-select-written-borrowed").await;
+    let mut tx = borrowed.transaction(TransactionOptions::default());
+    let staged = program.stage(&mut tx, limits()).expect("staged");
+    tx.commit().await.expect("borrowed commit");
+    written(&borrowed, &staged.outcome().expect("answer"));
+
+    let (name, proxied) = seeded("step-select-written-proxy").await;
+    let proxy = staged_live::proxy_with(
+        &name,
+        LivePolicy {
+            vouch: true,
+            ..LivePolicy::default()
+        },
+        false,
+        declared.clone(),
+        STEP_SCOPE,
+    )
+    .await;
+    let (mut remote, sent) = sdk_transaction(&proxy, false);
+    let staged = program
+        .stage(&mut remote, limits())
+        .expect("staged over the proxy");
+    remote.commit().await.expect("proxy commit");
+    assert_eq!(sent.load(Ordering::SeqCst), 1);
+    written(&proxied, &staged.outcome().expect("answer"));
+    for db in [direct, borrowed, proxied] {
+        drop_database(db).await;
+    }
 }
 
 /// A step read matches its selection once and hydrates each model column

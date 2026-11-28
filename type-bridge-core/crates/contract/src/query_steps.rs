@@ -819,6 +819,8 @@ struct Flatten {
     refined: BTreeSet<(usize, usize)>,
     /// The bindings the window keeps: a collected thing joins only these.
     kept: Vec<BindingId>,
+    /// Things the statement deletes.
+    deleted: Vec<BindingId>,
 }
 
 fn refinement(thing: &Thing) -> (usize, usize) {
@@ -879,6 +881,7 @@ impl Flatten {
             planned: BTreeSet::new(),
             refined: BTreeSet::new(),
             kept: Vec::new(),
+            deleted: Vec::new(),
         }
     }
 
@@ -1840,6 +1843,7 @@ impl Step {
                 Stage::Delete(thing) => {
                     let binding = flatten.thing(thing)?;
                     flatten.builder.delete(binding);
+                    flatten.deleted.push(binding);
                 }
                 Stage::Create {
                     thing,
@@ -1924,10 +1928,36 @@ impl Flatten {
                     }
                     None => {}
                 }
+                // A write's one model is fetched in place, its snapshot
+                // before a delete; several are read back after the write,
+                // so none may be a thing it deletes.
+                let written = match columns.as_slice() {
+                    [Column::Model(thing)] if writes => Some(Models::Written {
+                        thing: bindings[0],
+                        type_id: thing.type_id().clone(),
+                    }),
+                    _ => None,
+                };
+                if writes
+                    && written.is_none()
+                    && columns.iter().zip(&bindings).any(|(column, binding)| {
+                        matches!(column, Column::Model(_) | Column::Optional(_))
+                            && self.deleted.contains(binding)
+                    })
+                {
+                    return Err(Diagnostic::new(
+                        ErrorCode::QUERY_PLAN_FETCH_NOT_LAST,
+                        "a write's selected models are read after it, so none can be a thing it deletes",
+                    ));
+                }
                 let mut bindings = bindings;
                 self.collect(columns, &mut bindings)?;
-                self.builder.returning(bindings);
-                let models = if shapes.iter().any(|shape| {
+                if written.is_none() {
+                    self.builder.returning(bindings);
+                }
+                let models = if let Some(written) = written {
+                    written
+                } else if shapes.iter().any(|shape| {
                     matches!(
                         shape,
                         ResultColumn::Model { .. } | ResultColumn::Collect { .. }

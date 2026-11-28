@@ -1258,3 +1258,35 @@ fn a_value_column_cannot_read_an_optional_columns_thing() {
     ]);
     assert_eq!(refusal(&read), "query_plan_step_optional_value");
 }
+
+#[test]
+fn a_write_selecting_its_models_answers_them_as_rows() {
+    let (item, buyer) = purchase_things();
+    let mut steps = purchase_steps();
+    steps.push(select(vec![
+        Column::Model(item.clone()),
+        Column::Model(buyer.clone()),
+    ]));
+    let recorded = plan(&steps).record().unwrap();
+    assert_eq!(recorded.models, Models::Columns);
+    let built = recorded.builder.build(&schema(), semantics()).unwrap();
+    assert_eq!(
+        built.operation(),
+        Operation::Write {
+            returns: WriteReturns::Rows
+        }
+    );
+    // One model is fetched in place, as the write's own answer is.
+    let mut one = purchase_steps();
+    one.push(select(vec![Column::Model(item.clone())]));
+    assert!(matches!(
+        plan(&one).record().unwrap().models,
+        Models::Written { .. }
+    ));
+    // Several are read back after the write: none may be one it deleted.
+    let deleted = plan(&[
+        item.delete(),
+        select(vec![Column::Model(item), Column::Model(buyer)]),
+    ]);
+    assert_eq!(refusal(&deleted), "query_plan_fetch_not_last");
+}

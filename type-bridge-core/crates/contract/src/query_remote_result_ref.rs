@@ -412,8 +412,13 @@ pub fn validate_staged_result_refs(
             .get(usize::from(hydration.source_column))
             .and_then(|binding| source_types.get(binding))
             .filter(|_| {
-                source.plan.operation() == Operation::Rows
-                    && source.plan.fetch_document_shape().is_none()
+                matches!(
+                    source.plan.operation(),
+                    Operation::Rows
+                        | Operation::Write {
+                            returns: crate::query_plan::WriteReturns::Rows
+                        }
+                ) && source.plan.fetch_document_shape().is_none()
             })
             .ok_or_else(|| {
                 invalid(
