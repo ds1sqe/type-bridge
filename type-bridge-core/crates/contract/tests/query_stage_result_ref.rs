@@ -624,6 +624,18 @@ fn hydration_requires_an_earlier_thing_column_and_read_only_document_fetch() {
         ["0x20", "0x10"]
     );
     assert!(entry.hydration_iids(&answer(&[])).unwrap().is_empty());
+    // An answer of the wrong shape is a provider answer, not a plan shape.
+    let documents = entry
+        .hydration_iids(&StagedAnswer::Documents { documents: vec![] })
+        .unwrap_err();
+    assert_eq!(
+        documents.code(),
+        type_bridge_contract::error_code::ErrorCode::QUERY_STAGE_HYDRATION_ANSWER
+    );
+    assert_eq!(
+        documents.category(),
+        type_bridge_contract::error_code::ErrorCategory::ResultDecode
+    );
     validate_staged_result_refs(&[source(), entry.clone()], &schema()).unwrap();
     let plans = vec![source(), entry.clone()];
     let mut capabilities = plan.required_capabilities().clone();

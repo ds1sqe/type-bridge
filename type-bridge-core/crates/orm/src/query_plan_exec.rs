@@ -575,7 +575,7 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
             let (plan, result) = if let Some((entry, source)) = prepared.take_hydration() {
                 let selection = wire_answers.get(source).ok_or_else(|| {
                     plan_execution_error(
-                        ErrorCode::QUERY_STAGE_HYDRATION_SOURCE,
+                        ErrorCode::QUERY_STAGE_HYDRATION_ANSWER,
                         "hydration requires an earlier selection",
                     )
                 })?;

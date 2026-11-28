@@ -106,7 +106,7 @@ impl StagedPlan {
         })?;
         let StagedAnswer::Rows { rows } = answer else {
             return Err(result_failure(
-                ErrorCode::QUERY_STAGE_HYDRATION_SOURCE,
+                ErrorCode::QUERY_STAGE_HYDRATION_ANSWER,
                 "hydration requires selected rows",
             ));
         };
