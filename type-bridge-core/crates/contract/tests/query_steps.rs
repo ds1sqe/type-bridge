@@ -1440,6 +1440,16 @@ fn an_iid_equal_to_a_literal_is_the_things_iid_pattern() {
         panic!("a leading match");
     };
     assert_eq!(compares(patterns), 1, "{patterns:#?}");
+    // Only an IID as the provider writes it is a lookup: upper case or a
+    // short IID is refused too.
+    for text in ["0x1E00000000000000000000", "0x1"] {
+        let other = account.and(account.iid().compare(ValueComparator::Equal, &iid(text)));
+        assert_eq!(
+            refusal(&select(vec![Column::Model(other)])),
+            "query_plan_invalid_iid",
+            "{text}"
+        );
+    }
     // Text that is not an IID is refused as the IID pattern refuses it.
     let bad = account.and(
         account

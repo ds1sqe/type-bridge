@@ -1054,6 +1054,17 @@ fn written_things(node: &StepNode) -> BTreeSet<usize> {
     things.iter().map(identity).collect()
 }
 
+/// An entity or relation IID as TypeDB 3 writes it: `0x`, a prefix byte,
+/// two type bytes and eight object bytes, in lower-case hexadecimal.
+fn is_thing_iid_text(text: &str) -> bool {
+    text.strip_prefix("0x").is_some_and(|digits| {
+        digits.len() == 22
+            && digits
+                .bytes()
+                .all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
 /// The thing and IID text of `iid` compared to the literal `other`.
 fn iid_literal<'a>(iid: &'a Value, other: &'a Value) -> Option<(&'a Thing, &'a str)> {
     match (iid.0.as_ref(), other.0.as_ref()) {
@@ -1468,6 +1479,12 @@ impl Flatten {
                     && let Some((thing, iid)) =
                         iid_literal(left, right).or(iid_literal(right, left))
                 {
+                    if !is_thing_iid_text(iid) {
+                        return Err(Diagnostic::new(
+                            ErrorCode::QUERY_PLAN_INVALID_IID,
+                            "a thing's IID is 0x and 22 lower-case hexadecimal digits",
+                        ));
+                    }
                     let binding = self.thing(thing)?;
                     self.builder.by_iid(binding, iid);
                     return Ok(());
