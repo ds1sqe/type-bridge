@@ -3534,6 +3534,117 @@ async fn step_write_row_ranges_hold_over_the_proxy_before_commit() {
     drop_database(direct).await;
 }
 
+/// A program runs in a transaction context its caller owns and commits,
+/// as a migration callback's: the purchase joins the caller's transaction,
+/// a read there sees it before the commit, and the caller's rollback
+/// leaves nothing. A read context refuses the write, and rows need a
+/// staged transaction.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn step_programs_execute_in_the_callers_transaction_context() {
+    use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
+    use type_bridge_contract::query_steps::{Column, Thing, Value, insert_many, select};
+    use type_bridge_contract::schema::OwnsFactId;
+    use type_bridge_orm::step_program::{StepOutcome, StepProgram};
+    use type_bridge_orm::{
+        AnswerCancellation, QueryExecutionDeadline, QueryExecutionResourceLimits,
+    };
+    if !staged_live::given_rows_supported(
+        "step_programs_execute_in_the_callers_transaction_context",
+    )
+    .await
+    {
+        return;
+    }
+    let (registry, _) = step_registry();
+    let purchase = step_purchase(&registry, "O1");
+    let account = Thing::exact(TypeId::new(TypeKind::Entity, "account").unwrap());
+    let bought = Thing::exact(TypeId::new(TypeKind::Relation, "purchase").unwrap());
+    let bought = bought.and(bought.links(RoleId::new("purchase", "buyer").unwrap(), &account));
+    let accounts = StepProgram::new(
+        Arc::clone(&registry),
+        select(vec![Column::Model(account), Column::Collect(bought)])
+            .record()
+            .unwrap(),
+    )
+    .unwrap();
+    let rows = StepProgram::new(
+        Arc::clone(&registry),
+        insert_many(
+            TypeId::new(TypeKind::Entity, "item").unwrap(),
+            vec![vec![(
+                OwnsFactId::new(
+                    TypeId::new(TypeKind::Entity, "item").unwrap(),
+                    AttributeId::new("item-id").unwrap(),
+                )
+                .unwrap(),
+                Value::literal(text("I9").unwrap()),
+            )]],
+        )
+        .record()
+        .unwrap(),
+    )
+    .unwrap();
+    let models = |outcome: StepOutcome| match outcome {
+        StepOutcome::Models(models) => models,
+        other => panic!("models, not {other:?}"),
+    };
+    let limits = QueryExecutionResourceLimits::default;
+    let cancellation = AnswerCancellation::default();
+    let deadline = || QueryExecutionDeadline::for_limits(limits());
+    let (_, db) = seeded("step-execute").await;
+    for commit in [false, true] {
+        let context = db
+            .transaction_context(TxType::Write)
+            .await
+            .expect("context");
+        let bought = models(
+            purchase
+                .execute(&context, limits(), &cancellation, deadline())
+                .await
+                .expect("purchase"),
+        );
+        assert_eq!(bought.row_count(), 1);
+        // A read in the same transaction sees the purchase.
+        let read = models(
+            accounts
+                .execute(&context, limits(), &cancellation, deadline())
+                .await
+                .expect("read"),
+        );
+        assert_eq!(read.collections()[0].members(0).len(), 1);
+        let refused = rows
+            .execute(&context, limits(), &cancellation, deadline())
+            .await
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains("plan_batch_requires_staging"),
+            "{refused}"
+        );
+        if commit {
+            context.commit().await.expect("commit");
+        } else {
+            context.rollback().await.expect("rollback");
+        }
+        assert_eq!(
+            state(&db).await.2,
+            usize::from(commit),
+            "the purchase committed only once"
+        );
+    }
+    let read_only = db.transaction_context(TxType::Read).await.expect("context");
+    let refused = purchase
+        .execute(&read_only, limits(), &cancellation, deadline())
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("query_plan_read_only"),
+        "{refused}"
+    );
+    read_only.close().await.expect("close");
+    drop_database(db).await;
+}
+
 /// `insert_many` answers one model per row, in row order, with one
 /// statement per field shape; `put_many` of the same rows inserts nothing
 /// more and answers them again; no rows answer no models and send nothing.

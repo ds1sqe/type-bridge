@@ -175,6 +175,11 @@ impl PlanFetchStack {
         })
     }
 
+    /// Whether this is a bulk stack, which only a staged group correlates.
+    pub(crate) fn is_bulk(&self) -> bool {
+        self.bulk.is_some()
+    }
+
     pub(crate) fn execution_program(&self) -> crate::execution_program::ExecutionProgram<'_> {
         self.prepared.as_ref().map_or(
             crate::execution_program::ExecutionProgram::Bound(self.plans()),

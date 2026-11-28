@@ -263,6 +263,79 @@ impl StepProgram {
         .explain()
     }
 
+    /// Run the statement in `transaction`, a context the caller owns and
+    /// commits, such as a migration callback's: its writes join that
+    /// transaction. The outcome is checked as [`StagedStep::outcome`]
+    /// checks it.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a statement that writes in a read context
+    /// (`query_plan_read_only`) and rows of `insert_many` or `put_many`,
+    /// which only a staged transaction correlates
+    /// (`plan_batch_requires_staging`); returns execution failures and the
+    /// outcome's shape failures.
+    pub async fn execute(
+        &self,
+        transaction: &crate::session::context::TransactionContext,
+        limits: QueryExecutionResourceLimits,
+        cancellation: &crate::session::backend::AnswerCancellation,
+        deadline: crate::QueryExecutionDeadline,
+    ) -> Result<StepOutcome, crate::OrmError> {
+        let failure = crate::execution_diagnostic::plan_answer_error;
+        let outcome = match &self.body {
+            Body::Plan(plan) => {
+                let answers = transaction
+                    .execute_plan_stack(
+                        ExecutionProgram::Bound(std::slice::from_ref(plan.as_ref())),
+                        &limits,
+                        cancellation,
+                        deadline,
+                    )
+                    .await?;
+                let answer = answers.into_iter().next().ok_or_else(|| {
+                    failure(Diagnostic::new(
+                        ErrorCode::QUERY_REMOTE_ANSWER_KIND,
+                        "a statement answers once",
+                    ))
+                })?;
+                plan_outcome(Arc::new(answer))
+            }
+            Body::Models(models, registry) => {
+                let stack = &models.0;
+                if stack.is_bulk() {
+                    return Err(failure(Diagnostic::new(
+                        ErrorCode::PLAN_BATCH_REQUIRES_STAGING,
+                        "bulk model proofs require the staged group path",
+                    )));
+                }
+                let limits = stack.execution_limits(limits);
+                let answers: Vec<Arc<PlanAnswer>> = transaction
+                    .execute_plan_stack(stack.execution_program(), &limits, cancellation, deadline)
+                    .await?
+                    .into_iter()
+                    .map(Arc::new)
+                    .collect();
+                let evidence = stack
+                    .plans()
+                    .iter()
+                    .zip(&answers)
+                    .map(|(plan, answer)| answer.to_staged(plan).map(Arc::new))
+                    .collect::<Result<Vec<_>, Diagnostic>>()
+                    .map_err(failure)?;
+                let proof = stack.resolve_group(
+                    registry,
+                    &answers,
+                    &evidence,
+                    &vec![None; answers.len()],
+                    limits,
+                )?;
+                StepOutcome::Models(Arc::new(proof))
+            }
+        };
+        checked(&self.result, self.default_window, outcome).map_err(failure)
+    }
+
     /// Queue the statement in `transaction`; its outcome resolves after
     /// commit. `limits` bound the model answer, which is proved before the
     /// provider commits on a direct target and inside the atomic reply on a
@@ -430,54 +503,63 @@ impl StagedStep {
     pub fn outcome(&self) -> Result<StepOutcome, StepError> {
         let outcome = match &self.pending {
             StagedPending::Plan(pending) => {
-                let answer = pending.get().map_err(StepError::Pending)?;
-                match answer.as_ref() {
-                    PlanAnswer::Count(count) | PlanAnswer::Matched(count) => {
-                        StepOutcome::Count(*count)
-                    }
-                    PlanAnswer::Exists(exists) => StepOutcome::Exists(*exists),
-                    _ => StepOutcome::Values(answer),
-                }
+                plan_outcome(pending.get().map_err(StepError::Pending)?)
             }
             StagedPending::Models(pending) => {
                 StepOutcome::Models(pending.get().map_err(StepError::Pending)?)
             }
         };
-        let rows = match &outcome {
-            StepOutcome::Values(answer) => match answer.as_ref() {
-                PlanAnswer::Rows(rows) => Some(rows.len()),
-                _ => None,
-            },
-            StepOutcome::Models(models) => Some(models.row_count()),
-            _ => None,
-        };
-        if let Some(rows) = rows {
-            let exactly_one = || {
-                StepError::Answer(
-                    Diagnostic::new(
-                        ErrorCode::QUERY_MODEL_EXACTLY_ONE,
-                        "The query did not select exactly one result",
-                    )
-                    .with_detail("actual", i64::try_from(rows).unwrap_or(i64::MAX)),
-                )
-            };
-            match &self.result {
-                StepResult::One(_) if rows != 1 => return Err(exactly_one()),
-                StepResult::Optional(_) if rows > 1 => return Err(exactly_one()),
-                StepResult::Rows(_)
-                    if self.default_window
-                        && u64::try_from(rows).unwrap_or(u64::MAX) > DEFAULT_ROWS =>
-                {
-                    return Err(StepError::Answer(Diagnostic::new(
-                        ErrorCode::QUERY_MODEL_COMPLETE_ROWS_EXCEEDED,
-                        "more distinct rows matched than the complete fetch accepts",
-                    )));
-                }
-                _ => {}
-            }
-        }
-        Ok(outcome)
+        checked(&self.result, self.default_window, outcome).map_err(StepError::Answer)
     }
+}
+
+fn plan_outcome(answer: Arc<PlanAnswer>) -> StepOutcome {
+    match answer.as_ref() {
+        PlanAnswer::Count(count) | PlanAnswer::Matched(count) => StepOutcome::Count(*count),
+        PlanAnswer::Exists(exists) => StepOutcome::Exists(*exists),
+        _ => StepOutcome::Values(answer),
+    }
+}
+
+/// `outcome`, refused when its rows break `result`: a one-row result with
+/// none or several, an at-most-one result with several, or a read in the
+/// default window over [`DEFAULT_ROWS`] rows.
+fn checked(
+    result: &StepResult,
+    default_window: bool,
+    outcome: StepOutcome,
+) -> Result<StepOutcome, Diagnostic> {
+    let rows = match &outcome {
+        StepOutcome::Values(answer) => match answer.as_ref() {
+            PlanAnswer::Rows(rows) => Some(rows.len()),
+            _ => None,
+        },
+        StepOutcome::Models(models) => Some(models.row_count()),
+        _ => None,
+    };
+    if let Some(rows) = rows {
+        let exactly_one = || {
+            Diagnostic::new(
+                ErrorCode::QUERY_MODEL_EXACTLY_ONE,
+                "The query did not select exactly one result",
+            )
+            .with_detail("actual", i64::try_from(rows).unwrap_or(i64::MAX))
+        };
+        match result {
+            StepResult::One(_) if rows != 1 => return Err(exactly_one()),
+            StepResult::Optional(_) if rows > 1 => return Err(exactly_one()),
+            StepResult::Rows(_)
+                if default_window && u64::try_from(rows).unwrap_or(u64::MAX) > DEFAULT_ROWS =>
+            {
+                return Err(Diagnostic::new(
+                    ErrorCode::QUERY_MODEL_COMPLETE_ROWS_EXCEEDED,
+                    "more distinct rows matched than the complete fetch accepts",
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(outcome)
 }
 
 /// Why a statement has no outcome.
