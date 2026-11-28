@@ -21,7 +21,7 @@
         },
         {
           "path": "type-bridge-core/crates/rust/src/lib.rs",
-          "anchors": ["Public Rust client library for TypeBridge", "pub use entity_manager", "pub use remote"]
+          "anchors": ["Public Rust client library for TypeBridge", "pub mod step", "pub use remote"]
         }
       ]
     },

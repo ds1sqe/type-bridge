@@ -54,7 +54,7 @@ pub(crate) fn derive(input: TokenStream) -> Result<TokenStream> {
             pub fn select<__Schema, #(#selections),*>(
                 #(#field_names: #selections),*
             ) -> ::type_bridge::Result<
-                ::type_bridge::NamedSelection<
+                ::type_bridge::__legacy::NamedSelection<
                     __Schema,
                     Self,
                     (#(#selections,)*)
@@ -63,20 +63,20 @@ pub(crate) fn derive(input: TokenStream) -> Result<TokenStream> {
             where
                 __Schema: ::type_bridge::Schema,
                 #(
-                    #selections: ::type_bridge::SelectedSlot<
+                    #selections: ::type_bridge::__legacy::SelectedSlot<
                         __Schema,
                         Output = #field_types
                     >
                 ),*
             {
-                ::type_bridge::NamedSelection::__new(
+                ::type_bridge::__legacy::NamedSelection::__new(
                     (#(#field_names,)*),
                     &[#(#field_name_strings),*],
                 )
             }
         }
 
-        impl ::type_bridge::SelectedRowSpec<(#(#field_types,)*)> for #row {
+        impl ::type_bridge::__legacy::SelectedRowSpec<(#(#field_types,)*)> for #row {
             fn __from_selected_outputs(
                 (#(#field_names,)*): (#(#field_types,)*)
             ) -> Self {

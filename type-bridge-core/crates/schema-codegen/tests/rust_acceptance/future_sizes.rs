@@ -1,7 +1,8 @@
 use generated::{
     AppSchema, Employment, EmploymentNew, NetworkLink, NetworkLinkNew, Person, PersonNew,
 };
-use type_bridge::{Binding, EntityManager, Iid, Query, RelationManager};
+use type_bridge::{Iid};
+use type_bridge::__legacy::{Binding, EntityManager, Query, RelationManager};
 
 type People = EntityManager<'static, AppSchema, Person>;
 type Employments = RelationManager<'static, AppSchema, Employment>;
@@ -55,17 +56,17 @@ fn main() {
     );
     assert_future_size(
         "relation.insert_many",
-        |(m, inputs): (&'static Employments, Vec<EmploymentNew<type_bridge::plan::ManagerInput>>)| m.insert_many(inputs),
+        |(m, inputs): (&'static Employments, Vec<EmploymentNew<type_bridge::__legacy::plan::ManagerInput>>)| m.insert_many(inputs),
         12544,
     );
     assert_future_size(
         "relation.put_many",
-        |(m, inputs): (&'static Employments, Vec<EmploymentNew<type_bridge::plan::ManagerInput>>)| m.put_many(inputs),
+        |(m, inputs): (&'static Employments, Vec<EmploymentNew<type_bridge::__legacy::plan::ManagerInput>>)| m.put_many(inputs),
         12544,
     );
     assert_future_size(
         "relation.update_many",
-        |(m, inputs): (&'static Employments, Vec<(Iid, EmploymentNew<type_bridge::plan::ManagerInput>)>)| m.update_many(inputs),
+        |(m, inputs): (&'static Employments, Vec<(Iid, EmploymentNew<type_bridge::__legacy::plan::ManagerInput>)>)| m.update_many(inputs),
         13056,
     );
     assert_future_size(
@@ -75,12 +76,12 @@ fn main() {
     );
     assert_future_size(
         "relation.insert",
-        |(m, input): (&'static Links, NetworkLinkNew<type_bridge::plan::ManagerInput>)| m.insert(input),
+        |(m, input): (&'static Links, NetworkLinkNew<type_bridge::__legacy::plan::ManagerInput>)| m.insert(input),
         15360,
     );
     assert_future_size(
         "relation.put",
-        |(m, input): (&'static Links, NetworkLinkNew<type_bridge::plan::ManagerInput>)| m.put(input),
+        |(m, input): (&'static Links, NetworkLinkNew<type_bridge::__legacy::plan::ManagerInput>)| m.put(input),
         15360,
     );
     assert_future_size(

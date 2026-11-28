@@ -3,7 +3,7 @@
 mod purchase_models;
 
 use std::time::{Duration, Instant};
-use type_bridge::staged::{PlanAnswer, TransactionOptions};
+use type_bridge::__legacy::staged::{PlanAnswer, TransactionOptions};
 use type_bridge::{
     ConnectionOptions, ProxyConnectionPolicy, ProxyEndpoint, QueryExecutionResourceLimits,
     QueryTimeout,

@@ -36,8 +36,8 @@ use purchase_models::{
     Account, AccountType, Doctor, DoctorType, Item, ItemType, Purchase, PurchaseType, Shop,
 };
 use serde_json::{Value as Json, json};
-use type_bridge::plan::Plan;
-use type_bridge::staged::{PlanAnswer, TransactionKind, TransactionOptions};
+use type_bridge::__legacy::plan::Plan;
+use type_bridge::__legacy::staged::{PlanAnswer, TransactionKind, TransactionOptions};
 use type_bridge::{ConnectionOptions, Database, SchemaPackage};
 use type_bridge_perf::stages::{self, StageTimes};
 

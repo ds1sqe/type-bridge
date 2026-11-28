@@ -1,11 +1,10 @@
 //! Twelve binding chain/star query against the runner-owned database.
 use models::*;
-use models::query_members::*;
+use models::__legacy::*;
 use serde_json::json;
 use type_bridge::value::Text;
-use type_bridge::{
-    ConnectionOptions, Database, PageOptions, ProjectedManagerComparison, RowsOptions, aggregate,
-};
+use type_bridge::{ConnectionOptions, Database};
+use type_bridge::__legacy::{PageOptions, ProjectedManagerComparison, RowsOptions, aggregate};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -24,7 +23,7 @@ fn relay_player_identifier(item: &Relay) -> &Identifier {
 #[tokio::main]
 async fn main() -> Result<()> {
     for comparator in 0..6 {
-        let mut unsafe_plan = type_bridge::plan::PlanBuilder::new();
+        let mut unsafe_plan = type_bridge::__legacy::plan::PlanBuilder::new();
         let owner = unsafe_plan.subtypes::<Party>();
         let value = unsafe_plan.field(owner, Party::SCORE);
         let condition = match comparator {
@@ -53,21 +52,21 @@ async fn main() -> Result<()> {
         db.close()?;
         return Ok(());
     }
-    let mut exact_abstract = type_bridge::plan::PlanBuilder::new();
+    let mut exact_abstract = type_bridge::__legacy::plan::PlanBuilder::new();
     exact_abstract.exact::<Party>();
     exact_abstract.count();
     let error = exact_abstract.build(&SCHEMA).unwrap_err();
     assert_eq!(error.code(), "query_plan_abstract_exact_read");
-    let mut abstract_subtypes = type_bridge::plan::PlanBuilder::new();
+    let mut abstract_subtypes = type_bridge::__legacy::plan::PlanBuilder::new();
     abstract_subtypes.subtypes::<Party>();
     abstract_subtypes.count();
     let abstract_plan = abstract_subtypes.build(&SCHEMA)?;
-    let mut transaction = db.transaction(type_bridge::staged::TransactionOptions::default());
+    let mut transaction = db.transaction(type_bridge::__legacy::staged::TransactionOptions::default());
     let answer = transaction.stage(&abstract_plan)?;
     transaction.commit().await?;
     assert_eq!(
         answer.result()?,
-        type_bridge::staged::PlanAnswer::Count(db.entities::<Party>().subtypes().count().await?)
+        type_bridge::__legacy::staged::PlanAnswer::Count(db.entities::<Party>().subtypes().count().await?)
     );
     transaction.close()?;
     let mut s = db.query();

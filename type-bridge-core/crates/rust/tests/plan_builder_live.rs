@@ -33,7 +33,7 @@ async fn sdk_downloaded_authority_plans_commit_like_package_plans_over_the_proxy
     {
         return;
     }
-    use type_bridge::staged::{PlanAnswer, TransactionOptions};
+    use type_bridge::__legacy::staged::{PlanAnswer, TransactionOptions};
     let package = purchase_models::package();
     let (proxy_name, proxied) = seeded("sdk-downloaded-authority").await;
     let (declared, _) = purchase_models::authority();
@@ -54,7 +54,7 @@ async fn sdk_downloaded_authority_plans_commit_like_package_plans_over_the_proxy
     let authority =
         type_bridge::SchemaAuthority::from_bytes(&bytes, &fingerprint).expect("verified");
     assert_eq!(authority.managed_scope(), purchase_models::SCOPE);
-    let decoded = type_bridge::plan::Plan::decode(
+    let decoded = type_bridge::__legacy::plan::Plan::decode(
         &purchase_models::hand_built_purchase("O1", "I1", "A1")
             .canonical_bytes()
             .expect("bytes"),
@@ -94,7 +94,7 @@ async fn sdk_plan_builder_purchase_is_golden_and_commits_directly_and_over_the_p
     {
         return;
     }
-    use type_bridge::staged::{PlanAnswer, TransactionOptions};
+    use type_bridge::__legacy::staged::{PlanAnswer, TransactionOptions};
     let package = purchase_models::package();
     let first = purchase_models::purchase_plan(&package, "O1", "I1", "A1").expect("plan");
     let second = purchase_models::purchase_plan(&package, "O2", "I1", "A1").expect("plan");
@@ -117,10 +117,10 @@ async fn sdk_plan_builder_purchase_is_golden_and_commits_directly_and_over_the_p
         .expect("sdk connect")
         .with_schema(package)
         .expect("schema bound");
-    let program = |tx: &mut type_bridge::staged::Transaction<purchase_models::Shop>| {
+    let program = |tx: &mut type_bridge::__legacy::staged::Transaction<purchase_models::Shop>| {
         [&first, &second].map(|plan| tx.stage(plan).expect("staged"))
     };
-    let answers = |pending: &[type_bridge::staged::Pending<PlanAnswer>; 2]| {
+    let answers = |pending: &[type_bridge::__legacy::staged::Pending<PlanAnswer>; 2]| {
         pending
             .iter()
             .map(|answer| (*answer.get().expect("answer")).clone())
@@ -171,7 +171,7 @@ async fn sdk_plan_builder_purchase_race_never_oversells() {
     if !staged_live::given_rows_supported("sdk_plan_builder_purchase_race_never_oversells").await {
         return;
     }
-    use type_bridge::staged::{PlanAnswer, TransactionOptions};
+    use type_bridge::__legacy::staged::{PlanAnswer, TransactionOptions};
     let package = purchase_models::package();
     let (name, raw) = seeded("sdk-builder-race").await;
     let options = type_bridge::ConnectionOptions::new(
@@ -281,8 +281,8 @@ async fn sdk_step_purchase_builds_explains_stages_and_fires_directly_and_over_th
     {
         return;
     }
+    use type_bridge::__legacy::staged::TransactionOptions;
     use type_bridge::__steps::{self, StepOutcome};
-    use type_bridge::staged::TransactionOptions;
     let package = purchase_models::package();
     let counted =
         __steps::program::<purchase_models::Shop>(&step_purchase("O1").count()).expect("built");

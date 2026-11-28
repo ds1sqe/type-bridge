@@ -368,6 +368,7 @@ impl<S: Schema> Database<S> {
         }
     }
     /// Create a lightweight client-owned exact entity manager.
+    #[doc(hidden)]
     pub fn entities<M>(&self) -> crate::entity_manager::EntityManager<'_, S, M>
     where
         M: crate::__codegen::EntityModel<Schema = S>,
@@ -375,6 +376,7 @@ impl<S: Schema> Database<S> {
         crate::entity_manager::EntityManager::new(self)
     }
     /// Create a lightweight client-owned exact relation manager.
+    #[doc(hidden)]
     pub fn relations<M>(&self) -> crate::relation_manager::RelationManager<'_, S, M>
     where
         M: crate::__codegen::RelationModel<Schema = S>,
@@ -389,6 +391,7 @@ impl<S: Schema> Database<S> {
     /// or `Write` when a staged plan writes. A `Schema` transaction stages
     /// no plans; schema changes go through migrations.
     #[must_use]
+    #[doc(hidden)]
     pub fn transaction(
         &self,
         options: crate::staged::TransactionOptions,

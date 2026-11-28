@@ -104,19 +104,21 @@ pub(super) fn header() -> &'static str {
 
 fn render_lib(projection: &RuntimeProjection) -> String {
     let mut output = format!(
-        "{}#![forbid(unsafe_code)]\n\npub mod plan;\npub mod runtime;\npub mod structs;\npub mod reference;\npub mod read;\npub mod tokens;\npub mod query_members;\npub mod declaration;\npub mod create;\npub mod functions;\npub mod schema;\n\npub use create::*;\npub use declaration::*;\n",
-        header()
+        "{}#![forbid(unsafe_code)]\n\nmod plan;\npub mod runtime;\npub mod structs;\npub mod reference;\npub mod read;\npub mod tokens;\nmod query_members;\npub mod declaration;\npub mod create;\nmod functions;\npub mod schema;\n\n/// The recorded plans, query members and function inputs of the 2.x\n/// surface, kept for the conformance producers until they go.\n#[doc(hidden)]\npub mod __legacy {{\n{}    pub use crate::plan::*;\n    pub use crate::query_members::*;\n}}\n\npub use create::*;\npub use declaration::*;\n",
+        header(),
+        if projection.emission().functions().is_empty() {
+            ""
+        } else {
+            "    pub use crate::functions::*;\n"
+        }
     );
-    if !projection.emission().functions().is_empty() {
-        output.push_str("pub use functions::*;\n");
-    }
     output.push_str(
         "pub use read::*;\npub use reference::*;\npub use runtime::*;\npub use schema::*;\n",
     );
     if !projection.emission().structs().is_empty() {
         output.push_str("pub use structs::*;\n");
     }
-    output.push_str("pub use plan::*;\npub mod steps;\npub use steps::*;\n");
+    output.push_str("pub mod steps;\npub use steps::*;\n");
     if !projection.playing_facts().is_empty()
         || projection
             .models()
@@ -152,7 +154,7 @@ fn render_declaration(projection: &RuntimeProjection) -> Result<String, Diagnost
                     format!("crate::create::{}", name.as_str())
                 } else {
                     format!(
-                        "crate::create::{}<type_bridge::plan::ManagerInput>",
+                        "crate::create::{}<type_bridge::__legacy::plan::ManagerInput>",
                         name.as_str()
                     )
                 }
@@ -365,7 +367,7 @@ fn collect_optional_entries(entries: &str) -> String {
 fn render_create(projection: &RuntimeProjection, ordered: bool) -> Result<String, Diagnostic> {
     let mut output = String::from(header());
     output.push_str("use crate::read::*;\n#[allow(unused_imports)]\nuse crate::reference::*;\nuse crate::runtime::*;\n#[allow(unused_imports)]\nuse crate::structs::*;\n\n");
-    output.push_str("#[allow(unused_imports)]\nuse type_bridge::plan::recording;\n");
+    output.push_str("#[allow(unused_imports)]\nuse type_bridge::__legacy::plan::recording;\n");
     for id in projection.emission().model_shells() {
         let model = model(projection, id)?;
         if !model.create().enabled() || model.declaration().is_abstract() {
@@ -664,7 +666,7 @@ fn render_read(projection: &RuntimeProjection, ordered: bool) -> Result<String, 
             };
             let _ = writeln!(
                 output,
-                "impl<M: type_bridge::plan::recording::WriteMode> From<{name}> for type_bridge::plan::recording::FieldInput<{domain}, M, M> where Self: From<{domain}> {{ fn from(value: {name}) -> Self {{ Self::from({raw}) }} }}"
+                "impl<M: type_bridge::__legacy::plan::recording::WriteMode> From<{name}> for type_bridge::__legacy::plan::recording::FieldInput<{domain}, M, M> where Self: From<{domain}> {{ fn from(value: {name}) -> Self {{ Self::from({raw}) }} }}"
             );
             let domain_marker = match value_type {
                 ValueTypeTag::String => Some("TextValued"),
@@ -1485,7 +1487,7 @@ fn render_tokens(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
                 let root_name = model(projection, &root)?.target_name().as_str();
                 let _ = writeln!(
                     output,
-                    "impl RolePlayerBinding<{root_name}, type_bridge::Subtypes> for {union} {{}}"
+                    "impl RolePlayerBinding<{root_name}, type_bridge::__codegen::Subtypes> for {union} {{}}"
                 );
             }
             output.push('\n');
@@ -1586,7 +1588,7 @@ fn render_query_members(projection: &RuntimeProjection) -> Result<String, Diagno
                 render_indented_rustdoc(&mut declarations, "  ", documentation);
             }
             let signature = format!(
-                "fn {name}(self) -> type_bridge::BoundField<crate::AppSchema, crate::{owner}, {value}>"
+                "fn {name}(self) -> type_bridge::__legacy::BoundField<crate::AppSchema, crate::{owner}, {value}>"
             );
             let _ = writeln!(declarations, "  {signature};");
             let _ = writeln!(
@@ -1602,7 +1604,7 @@ fn render_query_members(projection: &RuntimeProjection) -> Result<String, Diagno
                 render_indented_rustdoc(&mut declarations, "  ", documentation);
             }
             let signature = format!(
-                "fn {name}(self) -> type_bridge::BoundRole<crate::AppSchema, crate::{token_owner}, crate::{token_union}>"
+                "fn {name}(self) -> type_bridge::__legacy::BoundRole<crate::AppSchema, crate::{token_owner}, crate::{token_union}>"
             );
             let _ = writeln!(declarations, "  {signature};");
             let _ = writeln!(
@@ -1613,7 +1615,7 @@ fn render_query_members(projection: &RuntimeProjection) -> Result<String, Diagno
         }
         let _ = writeln!(
             output,
-            "/// Fields and roles of a [`crate::{owner}`] query binding.\npub trait {owner}Members: Copy {{\n{declarations}}}\n\nimpl<Mode: type_bridge::SelectionMode> {owner}Members for type_bridge::Binding<crate::AppSchema, crate::{owner}, Mode> {{\n{bodies}}}\n"
+            "/// Fields and roles of a [`crate::{owner}`] query binding.\npub trait {owner}Members: Copy {{\n{declarations}}}\n\nimpl<Mode: type_bridge::__codegen::SelectionMode> {owner}Members for type_bridge::__legacy::Binding<crate::AppSchema, crate::{owner}, Mode> {{\n{bodies}}}\n"
         );
     }
     Ok(output)
@@ -1812,7 +1814,7 @@ fn render_functions(projection: &RuntimeProjection) -> Result<String, Diagnostic
                 let constructor = format!("{}_input", scalar_domain_function_name(domain));
                 let _ = writeln!(
                     output,
-                    "pub type {alias} = FunctionInput<AppSchema, {scalar}>;\n\npub fn {constructor}<Value, Target: type_bridge::query::QueryTarget>(session: &QuerySession<'_, AppSchema, Target>, value: &Value) -> type_bridge::Result<{alias}>\nwhere\n    Value: Model<Schema = AppSchema> + QueryValued<Domain = {scalar}>,\n{{\n    session.__function_input(value)\n}}"
+                    "pub type {alias} = FunctionInput<AppSchema, {scalar}>;\n\npub fn {constructor}<Value, Target: type_bridge::__legacy::query::QueryTarget>(session: &QuerySession<'_, AppSchema, Target>, value: &Value) -> type_bridge::Result<{alias}>\nwhere\n    Value: Model<Schema = AppSchema> + QueryValued<Domain = {scalar}>,\n{{\n    session.__function_input(value)\n}}"
                 );
             }
         }
@@ -1823,7 +1825,7 @@ fn render_functions(projection: &RuntimeProjection) -> Result<String, Diagnostic
             );
         }
 
-        let mut generics = vec!["Target: type_bridge::query::QueryTarget".to_owned()];
+        let mut generics = vec!["Target: type_bridge::__legacy::query::QueryTarget".to_owned()];
         let mut parameters = Vec::new();
         let mut where_bounds = Vec::new();
         let mut arguments_expr = Vec::new();
@@ -1837,12 +1839,14 @@ fn render_functions(projection: &RuntimeProjection) -> Result<String, Diagnostic
                     generics.push(model_generic.clone());
                     generics.push(mode_generic.clone());
                     parameters.push(format!(
-                        "{parameter_name}: type_bridge::Binding<AppSchema, {model_generic}, {mode_generic}>"
+                        "{parameter_name}: type_bridge::__legacy::Binding<AppSchema, {model_generic}, {mode_generic}>"
                     ));
                     where_bounds.push(format!(
                         "{model_generic}: ThingModel<Schema = AppSchema> + NominalUpcast<{model_name}>"
                     ));
-                    where_bounds.push(format!("{mode_generic}: type_bridge::SelectionMode"));
+                    where_bounds.push(format!(
+                        "{mode_generic}: type_bridge::__codegen::SelectionMode"
+                    ));
                     arguments_expr.push(format!("{parameter_name}.__function_argument()"));
                 }
                 ProjectedTypeRef::Scalar(domain) => {
@@ -1914,7 +1918,7 @@ fn render_schema(
 ) -> Result<String, Diagnostic> {
     let mut output = String::from(header());
     output.push_str(
-        "use crate::runtime::Cardinality;\n\n#[derive(Clone, Copy, Debug, Eq, PartialEq)]\npub struct AppSchema;\n\nimpl type_bridge::schema::sealed::Sealed for AppSchema {}\nimpl type_bridge::schema::Schema for AppSchema {}\nimpl type_bridge::plan::StageSchema<AppSchema> for AppSchema {}\nimpl type_bridge::plan::PlanSchema for AppSchema {\n  fn package() -> type_bridge::schema::SchemaPackage<Self> { SCHEMA }\n}\n\npub type Plan<R> = type_bridge::plan::Plan<R, AppSchema>;\n\npub type SchemaMarker = AppSchema;\n\npub const SEMANTIC_SCHEMA_FINGERPRINT_JSON: &str = ",
+        "use crate::runtime::Cardinality;\n\n#[derive(Clone, Copy, Debug, Eq, PartialEq)]\npub struct AppSchema;\n\nimpl type_bridge::schema::sealed::Sealed for AppSchema {}\nimpl type_bridge::schema::Schema for AppSchema {}\nimpl type_bridge::__legacy::plan::StageSchema<AppSchema> for AppSchema {}\nimpl type_bridge::schema::PlanSchema for AppSchema {\n  fn package() -> type_bridge::schema::SchemaPackage<Self> { SCHEMA }\n}\n\npub type SchemaMarker = AppSchema;\n\npub const SEMANTIC_SCHEMA_FINGERPRINT_JSON: &str = ",
     );
     output.push_str(&rust_literal(&canonical_text!(
         projection.semantic_fingerprint()
@@ -3327,6 +3331,7 @@ mod tests {
                                 || character == '('
                                 || character.is_whitespace()
                                 || character == ':'
+                                || character == ';'
                         })
                         .next()
                         .unwrap();

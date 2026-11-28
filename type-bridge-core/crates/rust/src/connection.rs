@@ -54,7 +54,7 @@ impl<S: Schema> std::fmt::Debug for Connection<S> {
     }
 }
 
-impl<S: crate::plan::PlanSchema> Connection<S> {
+impl<S: crate::schema::PlanSchema> Connection<S> {
     /// A connection over the same route whose plans and transactions run
     /// under `limits`, clamped to this connection's own: limits only
     /// tighten.
@@ -97,6 +97,7 @@ impl<S: Schema> Connection<S> {
     }
 
     /// Create an exact entity manager on the configured connection target.
+    #[doc(hidden)]
     pub fn entities<M>(&self) -> crate::entity_manager::EntityManager<'_, S, M>
     where
         M: crate::__codegen::EntityModel<Schema = S>,
@@ -108,6 +109,7 @@ impl<S: Schema> Connection<S> {
     }
 
     /// Create an exact relation manager on the configured connection target.
+    #[doc(hidden)]
     pub fn relations<M>(&self) -> crate::relation_manager::RelationManager<'_, S, M>
     where
         M: crate::__codegen::RelationModel<Schema = S>,
@@ -119,6 +121,7 @@ impl<S: Schema> Connection<S> {
     }
 
     /// Start one query session under this connection's answer-limit ceiling.
+    #[doc(hidden)]
     pub fn query(&self) -> QuerySession<'_, S> {
         self.query_with_resources(
             QueryExecutionResourceLimits::default(),
@@ -128,6 +131,7 @@ impl<S: Schema> Connection<S> {
 
     /// Start one query session whose resources are `resources` constrained by
     /// this connection's answer-limit ceiling.
+    #[doc(hidden)]
     pub fn query_with_resources(
         &self,
         resources: QueryExecutionResourceLimits,

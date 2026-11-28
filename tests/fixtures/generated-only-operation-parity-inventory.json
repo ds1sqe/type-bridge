@@ -448,7 +448,7 @@
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
                 "RecordingLifecycleHook::new(\"second\"",
-                ".only(type_bridge::CrudOperation::Update)",
+                ".only(type_bridge::__legacy::CrudOperation::Update)",
                 ".rejecting(\"cancel-b\")",
                 ".failing_after()",
                 "post-hook failure is non-fatal after atomic update",

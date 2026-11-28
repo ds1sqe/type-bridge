@@ -498,7 +498,7 @@ where
     })
 }
 
-fn single_written<T>(result: type_bridge::WriteResult<T>) -> ProducerResult<T> {
+fn single_written<T>(result: type_bridge::__legacy::WriteResult<T>) -> ProducerResult<T> {
     let mut items = result.into_items();
     if items.len() != 1 {
         return Err(ProducerError::new("seed_mismatch", "single-record insert did not return one item"));

@@ -35,7 +35,7 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
     {
         return Ok(output);
     }
-    output.push_str("use crate::*;\nuse type_bridge::plan::recording;\nuse type_bridge::{Exact, SelectionMode, Subtypes};\n\n");
+    output.push_str("use crate::*;\nuse type_bridge::__legacy::plan::recording;\nuse type_bridge::__codegen::{Exact, SelectionMode, Subtypes};\n\n/// A recorded plan over this schema.\npub type Plan<R> = type_bridge::__legacy::plan::Plan<R, AppSchema>;\n\n");
     for id in projection.emission().model_shells() {
         let model = model(projection, id)?;
         if !matches!(id.kind(), TypeKind::Entity | TypeKind::Relation) {
@@ -77,7 +77,7 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
         }
         let _ = writeln!(
             output,
-            "pub fn where_<C: recording::FilterFor<{name}, Mode>>(self, condition: C) -> Self {{ Self {{ __tb_handle: self.__tb_handle.where_(condition) }} }}\npub fn models(&self) -> Plan<Vec<<Mode as recording::ModelSelection<{name}>>::Output>> where Mode: recording::ModelSelection<{name}> {{ self.__tb_handle.models({roles}) }}\npub fn delete(&self) -> Plan<type_bridge::plan::Matched> {{ self.__tb_handle.delete() }}\npub fn set(&self) -> {name}Set<'_, Mode> {{ {name}Set {{ __tb_handle: self }} }}\n}}"
+            "pub fn where_<C: recording::FilterFor<{name}, Mode>>(self, condition: C) -> Self {{ Self {{ __tb_handle: self.__tb_handle.where_(condition) }} }}\npub fn models(&self) -> Plan<Vec<<Mode as recording::ModelSelection<{name}>>::Output>> where Mode: recording::ModelSelection<{name}> {{ self.__tb_handle.models({roles}) }}\npub fn delete(&self) -> Plan<type_bridge::__legacy::plan::Matched> {{ self.__tb_handle.delete() }}\npub fn set(&self) -> {name}Set<'_, Mode> {{ {name}Set {{ __tb_handle: self }} }}\n}}"
         );
         let _ = writeln!(
             output,

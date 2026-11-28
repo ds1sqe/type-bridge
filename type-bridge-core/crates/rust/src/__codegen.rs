@@ -8,6 +8,26 @@ use core::marker::PhantomData;
 
 pub use crate::schema::{Schema, SchemaPackage, Unbound, sealed};
 
+mod mode_sealed {
+    pub trait Sealed {}
+}
+
+/// Sealed marker for a binding's exact-versus-subtypes selection behavior.
+pub trait SelectionMode: mode_sealed::Sealed + 'static {}
+
+/// Exact-match selection: results materialize as the bound concrete model.
+#[derive(Clone, Copy, Debug)]
+pub struct Exact;
+impl mode_sealed::Sealed for Exact {}
+impl SelectionMode for Exact {}
+
+/// Subtype-inclusive selection: results materialize as the generated leaf or
+/// closed family associated with the bound root.
+#[derive(Clone, Copy, Debug)]
+pub struct Subtypes;
+impl mode_sealed::Sealed for Subtypes {}
+impl SelectionMode for Subtypes {}
+
 /// An owned, nestable validation path.
 #[derive(Clone, Debug, Eq, PartialEq, Default)]
 pub struct ValidationPath {
@@ -1702,7 +1722,7 @@ pub trait RolePlayer<Player: ThingModel> {}
 )]
 pub trait RolePlayerBinding<Player: ThingModel, Mode> {}
 
-impl<Players, Player> RolePlayerBinding<Player, crate::query::Exact> for Players
+impl<Players, Player> RolePlayerBinding<Player, Exact> for Players
 where
     Player: ThingModel,
     Players: RolePlayer<Player>,

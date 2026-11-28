@@ -1,16 +1,17 @@
 use generated::*;
+use generated::__legacy::*;
 use type_bridge::__codegen::{
     CanonicalDouble, Date, DateTime, DateTimeTz, Decimal, Duration, HydratedPlayer, HydratedRow,
     IntoEncodedScalar, materialize_model_for_test,
 };
 
-#[derive(type_bridge::SelectedRow)]
+#[derive(type_bridge::__legacy::SelectedRow)]
 struct PersonEventRow {
     person: Person,
     event: Event,
 }
 
-#[derive(type_bridge::SelectedRow)]
+#[derive(type_bridge::__legacy::SelectedRow)]
 struct PersonGraph {
     person: Person,
     events: Vec<Event>,
@@ -18,17 +19,17 @@ struct PersonGraph {
 
 struct GeneratedLifecycleHook;
 
-impl type_bridge::LifecycleHook for GeneratedLifecycleHook {
+impl type_bridge::__legacy::LifecycleHook for GeneratedLifecycleHook {
     fn name(&self) -> &str {
         "generated-lifecycle"
     }
 
     fn before_operation<'a>(
         &'a self,
-        context: &'a mut type_bridge::HookContext<'_>,
-    ) -> type_bridge::HookFuture<
+        context: &'a mut type_bridge::__legacy::HookContext<'_>,
+    ) -> type_bridge::__legacy::HookFuture<
         'a,
-        std::result::Result<type_bridge::PreHookResult, type_bridge::HookError>,
+        std::result::Result<type_bridge::__legacy::PreHookResult, type_bridge::__legacy::HookError>,
     > {
         Box::pin(async move {
             let _ = context.type_id_json();
@@ -42,14 +43,14 @@ impl type_bridge::LifecycleHook for GeneratedLifecycleHook {
                 let _ = input.roles();
             }
             context.set_metadata("accepted", true);
-            Ok(type_bridge::PreHookResult::Continue)
+            Ok(type_bridge::__legacy::PreHookResult::Continue)
         })
     }
 
     fn after_operation<'a>(
         &'a self,
-        context: &'a type_bridge::HookContext<'_>,
-    ) -> type_bridge::HookFuture<'a, std::result::Result<(), type_bridge::HookError>> {
+        context: &'a type_bridge::__legacy::HookContext<'_>,
+    ) -> type_bridge::__legacy::HookFuture<'a, std::result::Result<(), type_bridge::__legacy::HookError>> {
         Box::pin(async move {
             let _ = context.metadata().get("accepted");
             Ok(())
@@ -62,7 +63,7 @@ async fn generated_manager_mutation_parity_compiles(
     person_iid: type_bridge::Iid,
     person_input: PersonNew,
     employment_iid: type_bridge::Iid,
-    employment_input: EmploymentNew<type_bridge::plan::ManagerInput>,
+    employment_input: EmploymentNew<type_bridge::__legacy::plan::ManagerInput>,
 ) -> type_bridge::Result<()> {
     let mut people = database.entities::<Person>();
     people.add_hook(std::sync::Arc::new(GeneratedLifecycleHook));
@@ -92,9 +93,9 @@ async fn subtype_filters_compile(
 }
 
 fn selected_shapes_compile(
-    session: &type_bridge::QuerySession<'_, AppSchema>,
-    person: type_bridge::Binding<AppSchema, Person>,
-    event: type_bridge::Binding<AppSchema, Event>,
+    session: &type_bridge::__legacy::QuerySession<'_, AppSchema>,
+    person: type_bridge::__legacy::Binding<AppSchema, Person>,
+    event: type_bridge::__legacy::Binding<AppSchema, Event>,
 ) -> type_bridge::Result<()> {
     let tuple = session.select((person, event));
     let _ = tuple.allow_cross_join(person, event);
@@ -104,7 +105,7 @@ fn selected_shapes_compile(
     let _ = named_query.exists_by(event);
     let graph = PersonGraph::select(person, event.collect().distinct())?;
     let graph_query = session.select(graph);
-    let _ = graph_query.page_by(person, type_bridge::PageOptions::new(10));
+    let _ = graph_query.page_by(person, type_bridge::__legacy::PageOptions::new(10));
     let sixteen = session.select((
         person, event, person, event, person, event, person, event, person, event, person, event,
         person, event, person, event,
@@ -114,9 +115,9 @@ fn selected_shapes_compile(
 }
 
 fn bounded_reachability_compiles(
-    session: &type_bridge::QuerySession<'_, AppSchema>,
-    source: type_bridge::Binding<AppSchema, Person>,
-    target: type_bridge::Binding<AppSchema, Person>,
+    session: &type_bridge::__legacy::QuerySession<'_, AppSchema>,
+    source: type_bridge::__legacy::Binding<AppSchema, Person>,
+    target: type_bridge::__legacy::Binding<AppSchema, Person>,
 ) -> type_bridge::Result<()> {
     let reachable = session.reachable(
         NetworkLink::TOKEN,
@@ -131,9 +132,9 @@ fn bounded_reachability_compiles(
     Ok(())
 }
 
-fn projected_function_call_compiles<Target: type_bridge::query::QueryTarget>(
-    session: &type_bridge::QuerySession<'_, AppSchema, Target>,
-    person: type_bridge::Binding<AppSchema, Person>,
+fn projected_function_call_compiles<Target: type_bridge::__legacy::query::QueryTarget>(
+    session: &type_bridge::__legacy::QuerySession<'_, AppSchema, Target>,
+    person: type_bridge::__legacy::Binding<AppSchema, Person>,
     minimum_value: &Score,
 ) -> type_bridge::Result<()> {
     let minimum: IntegerInput = integer_input(session, minimum_value)?;
@@ -148,42 +149,41 @@ fn projected_function_call_compiles<Target: type_bridge::query::QueryTarget>(
 async fn binding_members_and_raw_values_compile(
     database: &type_bridge::Database<AppSchema>,
 ) -> type_bridge::Result<()> {
-    use generated::query_members::*;
     let mut q = database.query();
     let (person, actor, interaction) = (
         q.exact::<Person>(),
         q.subtypes::<Actor>(),
         q.exact::<Interaction>(),
     );
-    let _: type_bridge::BoundField<AppSchema, Person, Score> = person.score();
+    let _: type_bridge::__legacy::BoundField<AppSchema, Person, Score> = person.score();
     let _: Vec<(Person, Interaction)> = q
         .select((person, interaction))
         .where_(person.score().ge(18))
         .where_(person.identifier().starts_with("EMP-"))
         .where_(interaction.actor().links(actor))
         .where_(actor.nickname().is_present())
-        .rows(type_bridge::RowsOptions::new(10))
+        .rows(type_bridge::__legacy::RowsOptions::new(10))
         .await?;
     // Terminal shapes: sort is a modifier, a bare limit is a window, and
     // count carries its binding.
     let people = q.select(person).sort(person.identifier().asc()).sort(person.score().desc());
     let _: Vec<Person> = people.rows(100).await?;
     let _: Option<Person> = people.first().await?;
-    let _: type_bridge::Page<Person> = people.page_by(person, 25).await?;
+    let _: type_bridge::__legacy::Page<Person> = people.page_by(person, 25).await?;
     let (_count, _total): (u64, i64) = q
         .select(person)
-        .reduce((type_bridge::aggregate::count(person), person.score().sum()))
+        .reduce((type_bridge::__legacy::aggregate::count(person), person.score().sum()))
         .await?;
     let _: Vec<(Person, Interaction)> = q
         .select((person, interaction))
         .sort(interaction.field(Interaction::IDENTIFIER).asc())
-        .rows(type_bridge::RowsOptions::new(10).offset(5))
+        .rows(type_bridge::__legacy::RowsOptions::new(10).offset(5))
         .await?;
     // Two selected bindings of one model name the sorted slot.
     let other = q.exact::<Person>();
     let _: Vec<(Person, Person)> = q
         .select((person, other))
-        .sort::<_, type_bridge::Slot<1>>(other.score().asc())
+        .sort::<_, type_bridge::__legacy::Slot<1>>(other.score().asc())
         .rows(10)
         .await?;
     Ok(())
@@ -223,11 +223,11 @@ async fn reusable_read_context_compiles(
         person.field(Person::SCORE),
     ));
     let _: Vec<((ValBool, Score), (u64,))> = tuple_field_grouped
-        .reduce((type_bridge::aggregate::count(person),))
+        .reduce((type_bridge::__legacy::aggregate::count(person),))
         .await?;
     let _: Vec<(Score, (u64, Option<i64>))> = query
         .group_by(person.field(Person::SCORE))
-        .reduce((type_bridge::aggregate::count(person), person.field(Person::SCORE).max()))
+        .reduce((type_bridge::__legacy::aggregate::count(person), person.field(Person::SCORE).max()))
         .await?;
     let _ = query.count().await?;
     let _ = query.exists().await?;
@@ -246,12 +246,12 @@ async fn canonical_manager_filters_compile(
 
     let base = database.entities::<Person>().where_(
         Person::FOO__BAR,
-        type_bridge::ProjectedManagerComparison::Ge,
+        type_bridge::__legacy::ProjectedManagerComparison::Ge,
         &seven,
     )?;
     let sibling = base.where_(
         Person::SCORE,
-        type_bridge::ProjectedManagerComparison::Gt,
+        type_bridge::__legacy::ProjectedManagerComparison::Gt,
         &forty,
     )?;
     let _: Vec<Person> = base.all().await?;
@@ -261,7 +261,7 @@ async fn canonical_manager_filters_compile(
         .entities::<Person>()
         .where_(
             Person::IDENTIFIER,
-            type_bridge::ProjectedManagerComparison::Eq,
+            type_bridge::__legacy::ProjectedManagerComparison::Eq,
             &ada,
         )?
         .first()
@@ -270,7 +270,7 @@ async fn canonical_manager_filters_compile(
     let read = database.__eager_read().await?;
     let borrowed = read.entities::<Person>().where_(
         Person::FOO__BAR,
-        type_bridge::ProjectedManagerComparison::Eq,
+        type_bridge::__legacy::ProjectedManagerComparison::Eq,
         &seven,
     )?;
     let _: Vec<Person> = borrowed.all().await?;
@@ -280,7 +280,7 @@ async fn canonical_manager_filters_compile(
         .entities::<Person>()
         .where_(
             Person::IDENTIFIER,
-            type_bridge::ProjectedManagerComparison::Eq,
+            type_bridge::__legacy::ProjectedManagerComparison::Eq,
             &ada,
         )?
         .first()
@@ -344,11 +344,11 @@ async fn remote_generated_outputs_compile() -> type_bridge::Result<()> {
     let event = session.exact::<Event>();
     let tuple = session.select((person, event));
     let tuple = tuple.allow_cross_join(person, event);
-    let _rows: Vec<(Person, Event)> = tuple.rows(type_bridge::RowsOptions::new(10)).await?;
+    let _rows: Vec<(Person, Event)> = tuple.rows(type_bridge::__legacy::RowsOptions::new(10)).await?;
     let graph = PersonGraph::select(person, event.collect())?;
-    let page: type_bridge::Page<PersonGraph> = session
+    let page: type_bridge::__legacy::Page<PersonGraph> = session
         .select(graph)
-        .page_by(person, type_bridge::PageOptions::new(10))
+        .page_by(person, type_bridge::__legacy::PageOptions::new(10))
         .await?;
     let _ = page.items();
     Ok(())
@@ -467,7 +467,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![(role.clone(), vec![]), (role.clone(), vec![])],
     );
     assert_eq!(
-        ContainerNew::<type_bridge::plan::ManagerInput>::materialize_create(&duplicate, &ValidationPath::root())
+        ContainerNew::<type_bridge::__legacy::plan::ManagerInput>::materialize_create(&duplicate, &ValidationPath::root())
             .unwrap_err()
             .code(),
         "duplicate_role_evidence"
@@ -478,7 +478,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![("unexpected".to_owned(), vec![])],
     );
     assert_eq!(
-        ContainerNew::<type_bridge::plan::ManagerInput>::materialize_create(&unexpected, &ValidationPath::root())
+        ContainerNew::<type_bridge::__legacy::plan::ManagerInput>::materialize_create(&unexpected, &ValidationPath::root())
             .unwrap_err()
             .code(),
         "unexpected_role_evidence"
@@ -488,7 +488,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
         vec![(role, vec![])],
     );
-    ContainerNew::<type_bridge::plan::ManagerInput>::materialize_create(
+    ContainerNew::<type_bridge::__legacy::plan::ManagerInput>::materialize_create(
         &valid,
         &ValidationPath::root(),
     )?;
@@ -695,9 +695,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 
 async fn staged_query_terminals_keep_their_output_types(
-    tx: &mut type_bridge::staged::Transaction<AppSchema>,
+    tx: &mut type_bridge::__legacy::staged::Transaction<AppSchema>,
 ) -> type_bridge::Result<()> {
-    let pending: type_bridge::query::Pending<Person> = {
+    let pending: type_bridge::__legacy::query::Pending<Person> = {
         let mut session = tx.query();
         let person = session.exact::<Person>();
         projected_function_call_compiles(&session, person, &Score::new(1).unwrap())?;
@@ -709,12 +709,12 @@ async fn staged_query_terminals_keep_their_output_types(
 }
 
 fn nominal_iid_authoring_compiles(iid: type_bridge::Iid) {
-    let mut plan = type_bridge::plan::PlanBuilder::<AppSchema>::new();
+    let mut plan = type_bridge::__legacy::plan::PlanBuilder::<AppSchema>::new();
     let _ = plan.by_iid::<Person>(&iid);
     let column = plan.input::<type_bridge::Iid>("iid");
     let _ = plan.by_iid_input::<Person>(column);
     let _ = column.value(iid.clone());
     let _ = column.result_ref::<Person>(0, 0).unwrap();
-    let mut recording = type_bridge::plan::recording::Recording::<AppSchema>::new(Default::default());
+    let mut recording = type_bridge::__legacy::plan::recording::Recording::<AppSchema>::new(Default::default());
     let _ = Person::by_iid(&mut recording, &iid);
 }

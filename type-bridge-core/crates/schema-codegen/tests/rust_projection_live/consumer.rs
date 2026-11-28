@@ -17,38 +17,35 @@ use type_bridge::value::{
     Date as QueryDate, DateTime as QueryDateTime, DateTimeTz as QueryDateTimeTz,
     Decimal as QueryDecimal, Double as QueryDouble, Regex, Text,
 };
-use type_bridge::{
-    ErrorCode,
-    AnswerCancellation, AnswerTransport, Connection, ConnectionOptions, DEFAULT_DIRECT_QUERY_ITEMS,
-    Database, DirectConnectionPolicy, Error, ErrorCategory, ErrorDetail, ErrorPathSegment,
-    PageOptions, ProjectedManagerComparison, ProxyConnectionPolicy, ProxyDatabase, ProxyEndpoint,
-    ProxyExchange, QueryDiagnosticPathKind, QueryExecutionResourceLimits,
-    QuerySession, RowsOptions, TlsPolicy, aggregate,
-};
+use type_bridge::{ErrorCode, AnswerCancellation, AnswerTransport, Connection, ConnectionOptions, DEFAULT_DIRECT_QUERY_ITEMS, Database, DirectConnectionPolicy, Error, ErrorCategory, ErrorDetail, ErrorPathSegment, ProxyConnectionPolicy, ProxyDatabase, ProxyEndpoint, ProxyExchange, QueryDiagnosticPathKind, QueryExecutionResourceLimits, TlsPolicy};
+use type_bridge::__legacy::{PageOptions, ProjectedManagerComparison, QuerySession, RowsOptions, aggregate};
 use type_bridge_generated_schema::{
     Actor, Aliases, AppSchema, CanonicalDouble, Container, Contractor, ContractorCode, Counter,
     CounterValue, Date, DateTime, DateTimeTz, Decimal, Duration, Employee, EmployeeFamily,
-    Employment, EmploymentNew, Event, FooBar, Identifier, IntegerCall, IntegerInput, Interaction,
+    Employment, EmploymentNew, Event, FooBar, Identifier, Interaction,
     InteractionActorPlayer, InteractionActorRef, Manager, ManagerNote, Membership,
     MembershipFamily, MembershipMemberPlayer, MembershipMemberRef, NetworkLink, NetworkLinkNew, Nickname,
     PROJECTION_FINGERPRINT_JSON, Party, PartyFamily, PartyName, Person, PersonNew, PersonRef,
     PlainActivity, Rank, Robot, RobotId, SCHEMA, SEMANTIC_SCHEMA_FINGERPRINT_JSON, Score, ScoreGte,
     ValBool, ValConstrained, ValDate, ValDatetime, ValDatetimeTz, ValDecimal, ValDouble,
-    ValDuration, integer_input, plays_event_container_item, qualifying_score,
+    ValDuration, plays_event_container_item,
+};
+use type_bridge_generated_schema::__legacy::{
+    IntegerCall, IntegerInput, integer_input, qualifying_score,
 };
 
-fn one_written<T>(result: type_bridge::WriteResult<T>) -> T {
+fn one_written<T>(result: type_bridge::__legacy::WriteResult<T>) -> T {
     assert_eq!(result.count(), 1, "this fixture writes exactly one root");
     result.into_items().pop().expect("one written root")
 }
 
-#[derive(type_bridge::SelectedRow)]
+#[derive(type_bridge::__legacy::SelectedRow)]
 struct PersonGraph {
     person: Person,
     members: Vec<Person>,
 }
 
-#[derive(type_bridge::SelectedRow)]
+#[derive(type_bridge::__legacy::SelectedRow)]
 struct SdkNetworkShape {
     origin: Person,
     participants: Vec<Person>,
@@ -60,7 +57,7 @@ struct RecordingLifecycleHook {
     events: Arc<Mutex<Vec<String>>>,
     reject_value: Option<&'static str>,
     fail_after: bool,
-    only_operation: Option<type_bridge::CrudOperation>,
+    only_operation: Option<type_bridge::__legacy::CrudOperation>,
 }
 
 impl RecordingLifecycleHook {
@@ -84,12 +81,12 @@ impl RecordingLifecycleHook {
         self
     }
 
-    fn only(mut self, operation: type_bridge::CrudOperation) -> Self {
+    fn only(mut self, operation: type_bridge::__legacy::CrudOperation) -> Self {
         self.only_operation = Some(operation);
         self
     }
 
-    fn input_contains(context: &type_bridge::HookContext<'_>, expected: &str) -> bool {
+    fn input_contains(context: &type_bridge::__legacy::HookContext<'_>, expected: &str) -> bool {
         context.input().is_some_and(|input| {
             input.fields().iter().any(|(_, values)| {
                 values
@@ -100,17 +97,17 @@ impl RecordingLifecycleHook {
     }
 }
 
-impl type_bridge::LifecycleHook for RecordingLifecycleHook {
+impl type_bridge::__legacy::LifecycleHook for RecordingLifecycleHook {
     fn name(&self) -> &str {
         self.name
     }
 
     fn before_operation<'a>(
         &'a self,
-        context: &'a mut type_bridge::HookContext<'_>,
-    ) -> type_bridge::HookFuture<
+        context: &'a mut type_bridge::__legacy::HookContext<'_>,
+    ) -> type_bridge::__legacy::HookFuture<
         'a,
-        std::result::Result<type_bridge::PreHookResult, type_bridge::HookError>,
+        std::result::Result<type_bridge::__legacy::PreHookResult, type_bridge::__legacy::HookError>,
     > {
         Box::pin(async move {
             let saw_first = self.name == "first" || context.metadata().contains_key("hook:first");
@@ -124,18 +121,18 @@ impl type_bridge::LifecycleHook for RecordingLifecycleHook {
                 .reject_value
                 .is_some_and(|value| Self::input_contains(context, value))
             {
-                return Ok(type_bridge::PreHookResult::Reject {
+                return Ok(type_bridge::__legacy::PreHookResult::Reject {
                     reason: format!("{} rejected generated input", self.name),
                 });
             }
-            Ok(type_bridge::PreHookResult::Continue)
+            Ok(type_bridge::__legacy::PreHookResult::Continue)
         })
     }
 
     fn after_operation<'a>(
         &'a self,
-        context: &'a type_bridge::HookContext<'_>,
-    ) -> type_bridge::HookFuture<'a, std::result::Result<(), type_bridge::HookError>> {
+        context: &'a type_bridge::__legacy::HookContext<'_>,
+    ) -> type_bridge::__legacy::HookFuture<'a, std::result::Result<(), type_bridge::__legacy::HookError>> {
         Box::pin(async move {
             let saw_both = context.metadata().contains_key("hook:first")
                 && context.metadata().contains_key("hook:second");
@@ -145,7 +142,7 @@ impl type_bridge::LifecycleHook for RecordingLifecycleHook {
                 context.operation()
             ));
             if self.fail_after {
-                return Err(type_bridge::HookError::Internal {
+                return Err(type_bridge::__legacy::HookError::Internal {
                     hook_name: self.name.to_owned(),
                     source: Box::new(std::io::Error::other("expected post-hook failure")),
                 });
@@ -154,7 +151,7 @@ impl type_bridge::LifecycleHook for RecordingLifecycleHook {
         })
     }
 
-    fn should_run(&self, context: &type_bridge::HookContext<'_>) -> bool {
+    fn should_run(&self, context: &type_bridge::__legacy::HookContext<'_>) -> bool {
         self.only_operation
             .is_none_or(|operation| operation == context.operation())
     }
@@ -1720,8 +1717,8 @@ async fn sdk_queries_query_observations(
         .select((cross_left, cross_right))
         .allow_cross_join(cross_left, cross_right)
         .where_(left_scope & right_scope)
-        .sort::<_, type_bridge::Slot<0>>(cross_left_identifier.asc())
-        .sort::<_, type_bridge::Slot<1>>(cross_right_identifier.asc())
+        .sort::<_, type_bridge::__legacy::Slot<0>>(cross_left_identifier.asc())
+        .sort::<_, type_bridge::__legacy::Slot<1>>(cross_right_identifier.asc())
         .rows(RowsOptions::new(4))
         .await
         .expect("queries cross-join rows")
@@ -2009,7 +2006,7 @@ async fn sdk_queries_query_observations(
     assert_eq!(error.category(), ErrorCategory::Cardinality);
 
     let explanations = exchange_count.is_none().then(|| {
-        let explained = |program: type_bridge::Result<type_bridge::plan::ExecutionProgramExplanation>| {
+        let explained = |program: type_bridge::Result<type_bridge::step::ExecutionProgramExplanation>| {
             serde_json::to_value(program.expect("queries explain")).expect("explanation is JSON")
         };
         let sorted = people_query.sort(identifier.asc());
@@ -4168,7 +4165,7 @@ async fn generated_relation_query_and_remote_lifecycle() {
                     & source_identifier.eq(Identifier::new("p-200").expect("source key"))
                     & target_identifier.starts_with(Text::new("p-2").expect("target prefix")),
             )
-            .sort::<_, type_bridge::Slot<1>>(target_identifier.asc())
+            .sort::<_, type_bridge::__legacy::Slot<1>>(target_identifier.asc())
             .rows(RowsOptions::new(10))
             .await
             .expect("F5 reachable rows");
@@ -5073,14 +5070,14 @@ async fn generated_one_program_under_direct_and_proxy_connections() {
                 .await
                 .expect("staged proxy transaction"),
         };
-        let mut builder = type_bridge::plan::PlanBuilder::<AppSchema>::new();
+        let mut builder = type_bridge::__legacy::plan::PlanBuilder::<AppSchema>::new();
         let person = builder.exact::<Person>();
         let identifier = builder.field(person, Person::IDENTIFIER);
         builder.where_(identifier.eq("p-600".to_owned()));
         builder.update(person, Person::SCORE, score);
         let write = builder.build(&SCHEMA).expect("staged update plan");
         tx.stage(&write).expect("queue write");
-        let pending: type_bridge::query::Pending<Person> = {
+        let pending: type_bridge::__legacy::query::Pending<Person> = {
             let mut session = tx.query();
             let person = session.exact::<Person>();
             session
@@ -5861,7 +5858,7 @@ async fn generated_lifecycle_hooks_and_atomic_mutation_batches() {
     let mut operation_filtered = db.entities::<Person>();
     operation_filtered.add_hook(Arc::new(
         RecordingLifecycleHook::new("update-only", Arc::clone(&filtered_events))
-            .only(type_bridge::CrudOperation::Update),
+            .only(type_bridge::__legacy::CrudOperation::Update),
     ));
     one_written(
         operation_filtered
@@ -6369,7 +6366,7 @@ fn model_plan_identity(name: &str, iid: &str) {
 
 async fn sdk_models_counter_plan_lifecycle(db: &Database<AppSchema>) {
     if env::var_os("TYPE_BRIDGE_TEST_PLAN_CAPTURE").is_some() {
-        drop(type_bridge::plan::PlanBuilder::<AppSchema>::new());
+        drop(type_bridge::__legacy::plan::PlanBuilder::<AppSchema>::new());
     }
     let manager = db.entities::<Counter>();
     let before = manager.count().await.unwrap();

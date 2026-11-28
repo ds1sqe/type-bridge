@@ -1,8 +1,9 @@
 //! Public Rust client library for TypeBridge.
 //!
 //! Provides top-level [`Database`], [`ConnectionOptions`], [`SchemaPackage`],
-//! and owner-branded schema/model primitives. [`plan`] builds typed
-//! `query-plan/v3` programs and [`staged`] runs them in staged transactions.
+//! and owner-branded schema/model primitives. [`step`] builds plans as typed
+//! step values, and `db.read(plan)`, `db.write(plan)` and the typed
+//! transaction blocks fire them.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -11,8 +12,10 @@ extern crate self as type_bridge;
 
 pub mod __codegen;
 #[doc(hidden)]
+pub mod __legacy;
+#[doc(hidden)]
 pub mod __steps;
-pub mod aggregate;
+mod aggregate;
 mod canonical_codec;
 mod connection;
 #[allow(dead_code)]
@@ -25,15 +28,15 @@ pub use type_bridge_contract::execution_timeline::{
     ExecutionPhase, ExecutionPhaseStamp, ExecutionTimeline,
 };
 pub use type_bridge_contract::failure;
-pub mod hooks;
+mod hooks;
 mod manager_target;
 pub mod migration;
 pub mod model;
-pub mod plan;
+mod plan;
 mod projected_batch;
 mod projected_codec;
 mod projected_filter;
-pub mod query;
+mod query;
 pub mod raw;
 #[allow(dead_code)]
 mod relation_codec;
@@ -45,51 +48,41 @@ pub mod schema;
 #[allow(dead_code)]
 mod sdk_profile_matrix;
 pub mod session;
-pub mod staged;
+mod staged;
 pub mod step;
 mod transaction;
 pub mod value;
 
+// The legacy names stay reachable at the root inside the crate only.
+#[allow(unused_imports)]
+use __legacy::*;
+// Generated crates re-export these from the root in their fixed
+// `runtime.rs`, whose digest is part of the Rust projection fingerprint;
+// they leave with that line in 12.7, when the fingerprint moves once.
+#[doc(hidden)]
+pub use __legacy::{
+    FunctionArgument, FunctionCall, FunctionInput, FunctionScalarArgument, QuerySession,
+};
+
 pub use canonical_codec::{CanonicalCodecLimits, CanonicalCodecOptions};
 pub use connection::{Connection, ConnectionPolicy};
-pub use entity_manager::{EntityManager, EntitySubtypeManager};
 pub use error::{
     CommitFailure, Error, ErrorCategory, ErrorCode, ErrorDetail, ErrorPathSegment,
     QueryDiagnosticPathKind, Result,
 };
-pub use hooks::{
-    CrudOperation, HookContext, HookError, HookFuture, LifecycleHook, ModelKind, PreHookResult,
-};
-pub use manager_target::{FilterExplain, ManagerExplain};
 #[cfg(feature = "typedb")]
 pub use migration::MigrationTransaction;
 pub use migration::{
     MigrationApprovalBuilder, MigrationApprovalSet, MigrationCatalog, MigrationHistoryEntry,
     MigrationPlan, MigrationPreview, MigrationPreviewEntry,
 };
-pub use projected_filter::{
-    ProjectedEntityFilter, ProjectedRelationFilter, ProjectedSubtypeFilter, ReadEntityManager,
-    ReadRelationManager,
-};
-pub use query::{
-    Binding, BoundField, BoundRole, Collected, Exact, FunctionArgument, FunctionCall,
-    FunctionInput, FunctionScalarArgument, GroupKey, GroupedQuery, GroupedQueryExplain,
-    NamedSelection, Order, OrderedOperand, Page, PageOptions, Predicate, Query, QueryExplain,
-    QueryOperand, QuerySession, RowsOptions, Selectable, SelectedRowSpec, SelectedShape,
-    SelectedSlot, SelectionMode, SingularSelectedShape, Slot, SortScope, Subtypes,
-};
 pub use raw::RawTransaction;
-pub use relation_manager::{RelationManager, RelationSubtypeManager};
 pub use remote::{ProxyConnectionPolicy, ProxyDatabase, ProxyExchange};
-pub use schema::{Schema, SchemaAuthority, SchemaPackage, Unbound};
+pub use schema::{PlanSchema, Schema, SchemaAuthority, SchemaPackage, Unbound};
 pub use session::{ConnectionOptions, Database, DatabaseCreateOutcome, DatabaseDeleteOutcome};
 #[cfg(feature = "typedb")]
 pub use session::{
     ManagedDatabaseDeleteOutcome, ManagedDatabaseDeletionPlan, ManagedDatabasePairState,
-};
-pub use staged::Transaction;
-pub use transaction::{
-    ReadTransaction, TransactionEntityManager, TransactionRelationManager, WriteTransaction,
 };
 pub use type_bridge_contract::id::Iid;
 pub use type_bridge_contract::limits::{QueryLimits, QueryLimitsError};
@@ -104,12 +97,10 @@ pub use type_bridge_orm::{
     DEFAULT_PROXY_QUERY_BYTES, DEFAULT_PROXY_QUERY_COLLECTION_MEMBERS,
     DEFAULT_PROXY_QUERY_GRAPH_NODES, DEFAULT_PROXY_QUERY_ITEMS, DEFAULT_PROXY_QUERY_ROLE_PLAYERS,
     DEFAULT_PROXY_QUERY_STATEMENTS, DEFAULT_PROXY_QUERY_TIMEOUT_MILLISECONDS, MAX_QUERY_STATEMENTS,
-    ProjectedManagerComparison, QueryExecutionDeadline, QueryExecutionLimitOutOfRange,
-    QueryExecutionLimitsError, QueryExecutionResourceLimits, QueryTimeout,
+    QueryExecutionDeadline, QueryExecutionLimitOutOfRange, QueryExecutionLimitsError,
+    QueryExecutionResourceLimits, QueryTimeout,
 };
-pub use type_bridge_orm::{BatchWriteResult, WriteResult};
 pub use type_bridge_orm::{ProxyEndpoint, TlsPolicy};
-pub use type_bridge_orm_derive::SelectedRow;
 #[cfg(feature = "typedb")]
 pub use type_bridge_schema_migration::{
     MAX_MIGRATION_BACKFILL_OBSERVATIONS, MAX_MIGRATION_EXECUTION_GROUPS,

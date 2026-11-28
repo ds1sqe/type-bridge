@@ -1,16 +1,17 @@
 use generated::*;
+use generated::__legacy::*;
 
-#[derive(type_bridge::SelectedRow)]
+#[derive(type_bridge::__legacy::SelectedRow)]
 struct WrongSelectedOutput {
     event: Event,
 }
 
-#[derive(type_bridge::SelectedRow)]
+#[derive(type_bridge::__legacy::SelectedRow)]
 struct WrongCollectedOutput {
     events: Vec<Person>,
 }
 
-#[derive(type_bridge::SelectedRow)]
+#[derive(type_bridge::__legacy::SelectedRow)]
 struct TooManySelectedOutputs {
     a: Person,
     b: Person,
@@ -32,23 +33,23 @@ struct TooManySelectedOutputs {
 }
 
 fn selected_output_type_is_static(
-    person: type_bridge::Binding<AppSchema, Person>,
-    event: type_bridge::Binding<AppSchema, Event>,
+    person: type_bridge::__legacy::Binding<AppSchema, Person>,
+    event: type_bridge::__legacy::Binding<AppSchema, Event>,
 ) {
     let _ = WrongSelectedOutput::select(person);
     let _ = WrongCollectedOutput::select(event.collect());
 }
 
 fn collections_have_page_terminals_only(
-    session: &type_bridge::QuerySession<'_, AppSchema>,
-    person: type_bridge::Binding<AppSchema, Person>,
-    event: type_bridge::Binding<AppSchema, Event>,
+    session: &type_bridge::__legacy::QuerySession<'_, AppSchema>,
+    person: type_bridge::__legacy::Binding<AppSchema, Person>,
+    event: type_bridge::__legacy::Binding<AppSchema, Event>,
 ) {
     let query = session.select((person, event.collect()));
-    let _ = query.rows(type_bridge::RowsOptions::new(10));
+    let _ = query.rows(type_bridge::__legacy::RowsOptions::new(10));
 }
 
-async fn active_read_borrow_prevents_close(read: type_bridge::ReadTransaction<'_, AppSchema>) {
+async fn active_read_borrow_prevents_close(read: type_bridge::__legacy::ReadTransaction<'_, AppSchema>) {
     let mut session = read.query();
     let person = session.exact::<Person>();
     let query = session.select(person);
@@ -60,12 +61,12 @@ fn manager_filter_owner_and_value_are_static(database: &type_bridge::Database<Ap
     let identifier = Identifier::new("data-ada").unwrap();
     let _ = database.entities::<Person>().where_(
         Robot::ROBOT_ID,
-        type_bridge::ProjectedManagerComparison::Eq,
+        type_bridge::__legacy::ProjectedManagerComparison::Eq,
         &RobotId::new(7).unwrap(),
     );
     let _ = database.entities::<Person>().where_(
         Person::SCORE,
-        type_bridge::ProjectedManagerComparison::Eq,
+        type_bridge::__legacy::ProjectedManagerComparison::Eq,
         &identifier,
     );
 }
@@ -76,7 +77,7 @@ fn canonical_filter_exposes_no_mutations(database: &type_bridge::Database<AppSch
         .entities::<Person>()
         .where_(
             Person::IDENTIFIER,
-            type_bridge::ProjectedManagerComparison::Eq,
+            type_bridge::__legacy::ProjectedManagerComparison::Eq,
             &identifier,
         )
         .unwrap();
@@ -84,7 +85,7 @@ fn canonical_filter_exposes_no_mutations(database: &type_bridge::Database<AppSch
 }
 
 async fn active_manager_filter_borrow_prevents_close(
-    read: type_bridge::ReadTransaction<'_, AppSchema>,
+    read: type_bridge::__legacy::ReadTransaction<'_, AppSchema>,
 ) {
     let filter = read.entities::<Person>().filter().unwrap();
     read.close().await.unwrap();
@@ -102,9 +103,9 @@ fn role_owner_is_nominal() {
 }
 
 fn reachability_endpoint_roles_are_static(
-    session: &type_bridge::QuerySession<'_, AppSchema>,
-    person: type_bridge::Binding<AppSchema, Person>,
-    event: type_bridge::Binding<AppSchema, Event>,
+    session: &type_bridge::__legacy::QuerySession<'_, AppSchema>,
+    person: type_bridge::__legacy::Binding<AppSchema, Person>,
+    event: type_bridge::__legacy::Binding<AppSchema, Event>,
 ) {
     let _ = session.reachable(
         NetworkLink::TOKEN,
@@ -122,15 +123,15 @@ fn required_create_inputs_are_static() {
 }
 
 fn function_call_domain_is_static(
-    session: &type_bridge::QuerySession<'_, AppSchema>,
-    person: type_bridge::Binding<AppSchema, Person>,
-    wrong_domain: &type_bridge::FunctionCall<AppSchema, bool>,
+    session: &type_bridge::__legacy::QuerySession<'_, AppSchema>,
+    person: type_bridge::__legacy::Binding<AppSchema, Person>,
+    wrong_domain: &type_bridge::__legacy::FunctionCall<AppSchema, bool>,
 ) {
     let _ = qualifying_score(session, person, wrong_domain);
 }
 
 fn main() {
-    let _ = type_bridge::ProjectedManagerComparison::Gte;
+    let _ = type_bridge::__legacy::ProjectedManagerComparison::Gte;
 }
 
 fn raw_write_domain_mismatches() {

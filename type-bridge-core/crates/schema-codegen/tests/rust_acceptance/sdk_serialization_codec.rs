@@ -215,11 +215,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _: PlayerStats = SCHEMA.decode_struct(&decoded[1])?;
     let _: PersonNew = SCHEMA.decode_create(&decoded[2])?;
     let detached_person: Person = SCHEMA.decode_snapshot(&decoded[3])?;
-    let _: MembershipNew<type_bridge::plan::ManagerInput> =
+    let _: MembershipNew<type_bridge::__legacy::plan::ManagerInput> =
         SCHEMA.decode_create(&decoded[4])?;
-    let _: InteractionNew<type_bridge::plan::ManagerInput> =
+    let _: InteractionNew<type_bridge::__legacy::plan::ManagerInput> =
         SCHEMA.decode_create(&decoded[5])?;
-    let _: ContainerNew<type_bridge::plan::ManagerInput> =
+    let _: ContainerNew<type_bridge::__legacy::plan::ManagerInput> =
         SCHEMA.decode_create(&decoded[6])?;
     let detached_employment: Employment = SCHEMA.decode_snapshot(&decoded[7])?;
     let _: EventRef = SCHEMA.decode_reference(&decoded[8])?;

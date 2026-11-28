@@ -11,7 +11,7 @@ use type_bridge_orm::{
 
 use super::decode::{Decoding, result_shape};
 use super::{AllowedIn, Decode, IntoPlan, OfSchema, Read, ReadOnly, Write};
-use crate::plan::PlanSchema;
+use crate::schema::PlanSchema;
 use crate::staged::{TransactionKind, TransactionOptions};
 use crate::{Connection, Database, Error, ProxyDatabase, Result};
 use type_bridge_orm::_registry::DescriptorRegistry;

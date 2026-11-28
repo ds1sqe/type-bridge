@@ -35,6 +35,13 @@ pub mod sealed {
 /// A type-level marker representing a generated schema package.
 pub trait Schema: sealed::Sealed + Send + Sync + 'static {}
 
+/// A generated schema with the package evidence its plans are checked
+/// against.
+pub trait PlanSchema: Schema + Sized {
+    /// The generated package's immutable schema evidence.
+    fn package() -> SchemaPackage<Self>;
+}
+
 /// Default marker representing an unbound database handle.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Unbound;

@@ -1,5 +1,6 @@
-//! The Rust guide's plan-builder example compiles against a generated
-//! crate and builds the same plan bytes as the hand-built purchase.
+//! The Rust guide's purchase compiles against a generated crate and
+//! lowers to the native step purchase; the recorded plans of the generated
+//! legacy layer build the hand-built purchase's bytes.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,19 +13,11 @@ use support::{Stage, cargo_with_env, repository_root, write_package};
 #[path = "../../rust/tests/support/purchase_plan.rs"]
 mod purchase_plan;
 
-fn package() -> type_bridge_schema_codegen::GeneratedPackage {
-    let authority = support::authority_with(
-        purchase_plan::SOURCE,
-        purchase_plan::SCOPE,
-        purchase_plan::PROFILE,
-    );
+fn package_from(source: &str) -> type_bridge_schema_codegen::GeneratedPackage {
+    let authority = support::authority_with(source, purchase_plan::SCOPE, purchase_plan::PROFILE);
     RustEmitter::new()
         .emit(
-            &support::rust_projection_on(
-                purchase_plan::SOURCE,
-                "purchase.yaml",
-                purchase_plan::PROFILE,
-            ),
+            &support::rust_projection_on(source, "purchase.yaml", purchase_plan::PROFILE),
             &authority,
         )
         .expect("purchase package emits")
@@ -49,36 +42,49 @@ fn guide_example() -> String {
 }
 
 fn write_consumer(root: &Path, source: &str) {
-    let rust = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    let crates = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
-        .join("rust");
-    let rust = rust.to_string_lossy().replace('\\', "\\\\");
+        .to_path_buf();
+    let rust = crates.join("rust").to_string_lossy().replace('\\', "\\\\");
+    let contract = crates
+        .join("contract")
+        .to_string_lossy()
+        .replace('\\', "\\\\");
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
         root.join("Cargo.toml"),
         format!(
-            "[package]\nname = \"rust-plan-guide\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\nmodels = {{ package = \"type-bridge-generated-schema\", path = \"../generated\" }}\ntype-bridge = {{ path = \"{rust}\" }}\n\n[patch.crates-io]\ntype-bridge = {{ path = \"{rust}\" }}\n\n[workspace]\n"
+            "[package]\nname = \"rust-plan-guide\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\nmodels = {{ package = \"type-bridge-generated-schema\", path = \"../generated\" }}\ntype-bridge = {{ path = \"{rust}\" }}\ntype-bridge-contract = {{ path = \"{contract}\" }}\n\n[patch.crates-io]\ntype-bridge = {{ path = \"{rust}\" }}\n\n[workspace]\n"
         ),
     )
     .unwrap();
     fs::write(root.join("src/main.rs"), source).unwrap();
 }
 
-/// The guide example compiles against the generated crate, and its plan
-/// has the hand-built purchase's canonical bytes.
+/// The guide's purchase compiles against the generated crate of the
+/// purchase schema with its ids as keys, and its program is the native
+/// step purchase's, byte for byte.
 #[test]
-fn guide_plan_example_compiles_and_matches_the_hand_built_plan() {
+fn guide_purchase_compiles_and_lowers_to_the_native_step_purchase() {
     let stage = Stage::new();
-    write_package(&package(), &stage.path().join("generated"));
+    let keyed = purchase_plan::SOURCE
+        .replace("item-id: {}", "item-id: { key: true }")
+        .replace("account-id: {}", "account-id: { key: true }");
+    write_package(&package_from(&keyed), &stage.path().join("generated"));
     let consumer = stage.path().join("consumer");
     write_consumer(
         &consumer,
         &format!(
-            "#![allow(dead_code)]\n{}\nfn main() {{\n    let plan = purchase(\"O1\", \"I1\", \"A1\").expect(\"plan builds\");\n    let bytes = plan.canonical_bytes().expect(\"canonical bytes\");\n    print!(\"{{}}\", bytes.iter().map(|b| format!(\"{{b:02x}}\")).collect::<String>());\n}}\n",
+            "#![allow(dead_code)]\n{}\nmod native_purchase;\n\nfn main() {{\n    let typed = purchase(\"O1\").explain().expect(\"the guide's purchase explains\");\n    assert_eq!(\n        typed.canonical_bytes().expect(\"the explanation encodes\"),\n        native_purchase::native_purchase::<AppSchema>(\"O1\"),\n        \"the guide's purchase is the native step purchase\"\n    );\n}}\n",
             guide_example()
         ),
     );
+    fs::write(
+        consumer.join("src/native_purchase.rs"),
+        include_str!("../../rust/tests/support/native_purchase.rs"),
+    )
+    .unwrap();
     let manifest = consumer.join("Cargo.toml");
     let output = cargo_with_env(
         &[
@@ -109,25 +115,9 @@ fn guide_plan_example_compiles_and_matches_the_hand_built_plan() {
     );
     assert!(
         clippy_output.status.success(),
-        "complete-only consumer clippy failed\n{}",
+        "guide consumer clippy failed\n{}",
         String::from_utf8_lossy(&clippy_output.stderr)
     );
-    let authority = support::authority_with(
-        purchase_plan::SOURCE,
-        purchase_plan::SCOPE,
-        purchase_plan::PROFILE,
-    );
-    let expected = purchase_plan::hand_built_purchase(
-        authority.declared_schema(),
-        authority.managed_state().managed_semantic_schema().clone(),
-        "O1",
-        "I1",
-        "A1",
-    )
-    .canonical_bytes()
-    .unwrap();
-    let expected: String = expected.iter().map(|b| format!("{b:02x}")).collect();
-    assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
 }
 
 /// The `writes` conformance suite runs the hand-built purchase's schema, and
@@ -203,7 +193,7 @@ fn authoring_helpers_compile_and_record_typed_purchase() {
     write_consumer(
         &consumer,
         r#"
-use models::*;
+use models::*; use models::__legacy::*;
 fn main() {
     let plan: Plan<Vec<Purchase>> = Plan::build(|p| {
         let item = Item::matching(p, "I1");
@@ -308,39 +298,39 @@ fn main() {
     );
     for (source, expected) in [
         (
-            r#"use models::*; fn main() { let mut leaked = None; let _: Plan<i64> = Plan::build(|p| { leaked = Some(Item::matching(p,"key")); p.count() }).unwrap(); leaked.unwrap().delete(); }"#,
+            r#"use models::*; use models::__legacy::*; fn main() { let mut leaked = None; let _: Plan<i64> = Plan::build(|p| { leaked = Some(Item::matching(p,"key")); p.count() }).unwrap(); leaked.unwrap().delete(); }"#,
             "escapes",
         ),
         (
-            r#"use models::*; fn mixed(role: AccountRef) { let _: Plan<i64> = Plan::build(|p| { let item = Item::matching(p,"key"); let _ = Purchase::new(item.item_id(),role,&item); p.count() }).unwrap(); } fn main() {}"#,
+            r#"use models::*; use models::__legacy::*; fn mixed(role: AccountRef) { let _: Plan<i64> = Plan::build(|p| { let item = Item::matching(p,"key"); let _ = Purchase::new(item.item_id(),role,&item); p.count() }).unwrap(); } fn main() {}"#,
             "manager mode",
         ),
         (
-            "use models::*; use type_bridge::plan::recording::RecordingInput; fn recording_to_manager(input: ItemNew<RecordingInput>, db: &type_bridge::Database<AppSchema>) { drop(db.entities::<Item>().insert(input)); } fn main() {}",
+            "use models::*; use models::__legacy::*; use type_bridge::__legacy::plan::recording::RecordingInput; fn recording_to_manager(input: ItemNew<RecordingInput>, db: &type_bridge::Database<AppSchema>) { drop(db.entities::<Item>().insert(input)); } fn main() {}",
             "concrete role players in manager mode",
         ),
         (
-            "use models::*; use type_bridge::plan::recording::{ManagerInput,Recording}; fn manager_to_recording(p: &mut Recording<AppSchema>, input: PurchaseNew<ManagerInput>) { Purchase::__insert(p,input); } fn main() {}",
+            "use models::*; use models::__legacy::*; use type_bridge::__legacy::plan::recording::{ManagerInput,Recording}; fn manager_to_recording(p: &mut Recording<AppSchema>, input: PurchaseNew<ManagerInput>) { Purchase::__insert(p,input); } fn main() {}",
             "bound expressions and handles in recording mode",
         ),
         (
-            "use models::*; use type_bridge::plan::recording::{RecordingInput,Recording}; fn nonliteral_to_bulk(p: &mut Recording<AppSchema>, input: ItemNew<RecordingInput>) { Item::__insert_many(p,[input]); } fn main() {}",
+            "use models::*; use models::__legacy::*; use type_bridge::__legacy::plan::recording::{RecordingInput,Recording}; fn nonliteral_to_bulk(p: &mut Recording<AppSchema>, input: ItemNew<RecordingInput>) { Item::__insert_many(p,[input]); } fn main() {}",
             "LiteralInput",
         ),
         (
-            r#"use models::*; fn main() { let _: Plan<Vec<Purchase>> = Plan::build(|p| { let item = Item::matching(p, "I1"); let buyer = Account::matching(p, "A1"); Purchase::__insert(p, Purchase::new(&buyer, &item)) }).unwrap(); }"#,
+            r#"use models::*; use models::__legacy::*; fn main() { let _: Plan<Vec<Purchase>> = Plan::build(|p| { let item = Item::matching(p, "I1"); let buyer = Account::matching(p, "A1"); Purchase::__insert(p, Purchase::new(&buyer, &item)) }).unwrap(); }"#,
             "3 arguments",
         ),
         (
-            r#"use models::*; fn main() { let _: Plan<Vec<Purchase>> = Plan::build(|p| { let item = Item::matching(p, "I1"); Purchase::__insert(p, Purchase::new("O1", &item, &item)) }).unwrap(); }"#,
+            r#"use models::*; use models::__legacy::*; fn main() { let _: Plan<Vec<Purchase>> = Plan::build(|p| { let item = Item::matching(p, "I1"); Purchase::__insert(p, Purchase::new("O1", &item, &item)) }).unwrap(); }"#,
             "PurchaseBuyerPlayer",
         ),
         (
-            r#"use models::*; fn main() { let _: Plan<i64> = Plan::build(|p| { let item = Item::matching(p, "I1"); let buyer = Account::matching(p, "A1"); let _ = buyer.clone().where_(item.item_id().eq(buyer.balance())); p.count() }).unwrap(); }"#,
+            r#"use models::*; use models::__legacy::*; fn main() { let _: Plan<i64> = Plan::build(|p| { let item = Item::matching(p, "I1"); let buyer = Account::matching(p, "A1"); let _ = buyer.clone().where_(item.item_id().eq(buyer.balance())); p.count() }).unwrap(); }"#,
             "Comparable<String>",
         ),
         (
-            r#"use models::*; fn main() { let _: Plan<i64> = Plan::build(|p| { let item = Item::matching(p, "I1"); let buyer = Account::matching(p, "A1"); let _ = buyer.clone().where_(item.item_id().le(buyer.balance())); p.count() }).unwrap(); }"#,
+            r#"use models::*; use models::__legacy::*; fn main() { let _: Plan<i64> = Plan::build(|p| { let item = Item::matching(p, "I1"); let buyer = Account::matching(p, "A1"); let _ = buyer.clone().where_(item.item_id().le(buyer.balance())); p.count() }).unwrap(); }"#,
             "String: OrderedValued",
         ),
     ] {
@@ -377,7 +367,7 @@ fn generated_builder_setters_preserve_reserved_methods_and_name_overlapping_role
     write_package(&package, &stage.path().join("generated"));
     let consumer = stage.path().join("consumer");
     let manifest = consumer.join("Cargo.toml");
-    let positive = r#"use models::*;
+    let positive = r#"use models::*; use models::__legacy::*;
 fn main() {
     let _ = Shared::X;
     let _ = Shared::X_2;

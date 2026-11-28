@@ -3,10 +3,12 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use models::*;
+use models::__legacy::Plan;
 use serde_json::{Value as Json, json};
 use tracing_subscriber::{Layer, layer::SubscriberExt, registry::LookupSpan};
-use type_bridge::plan::PlanResult;
-use type_bridge::{ConnectionOptions, Database, ProjectedManagerComparison};
+use type_bridge::__legacy::plan::PlanResult;
+use type_bridge::{ConnectionOptions, Database};
+use type_bridge::__legacy::ProjectedManagerComparison;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -168,7 +170,7 @@ async fn manager<T: Record>(
     capture: &Statements,
     name: &str,
     call: &str,
-    program: Option<type_bridge::plan::ExecutionProgramExplanation>,
+    program: Option<type_bridge::step::ExecutionProgramExplanation>,
     execute: impl Future<Output = Result<Vec<T>>>,
     expected: usize,
 ) -> Result<Vec<T>> {

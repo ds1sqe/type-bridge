@@ -2,6 +2,8 @@
 //! out, its program builds and explains without a connection, and the
 //! core's recorded result fits the type.
 
+#[path = "support/native_purchase.rs"]
+mod native_purchase;
 #[path = "support/purchase_models.rs"]
 mod purchase_models;
 #[path = "support/step_models.rs"]
@@ -128,55 +130,10 @@ fn a_literal_outside_its_domain_fails_when_the_plan_is_explained() {
 
 #[test]
 fn the_purchase_records_the_core_calls_it_spells() {
-    use type_bridge::__steps::{Thing, Value, insert, plan as core_plan};
-    use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
-    use type_bridge_contract::migration_assertion::ValueComparator;
-    use type_bridge_contract::query_plan::ArithOp;
-    use type_bridge_contract::schema::OwnsFactId;
-    use type_bridge_contract::value::{CanonicalString, CanonicalValue};
-    let attribute = |name| AttributeId::new(name).unwrap();
-    let entity = |name| TypeId::new(TypeKind::Entity, name).unwrap();
-    let relation = TypeId::new(TypeKind::Relation, "purchase").unwrap();
-    let owns = |owner: &TypeId, name| OwnsFactId::new(owner.clone(), attribute(name)).unwrap();
-    let text =
-        |value: &str| Value::literal(CanonicalValue::String(CanonicalString::new(value).unwrap()));
-    let long = |value| Value::literal(CanonicalValue::Long(value));
-    let item = Thing::get(entity("item"), attribute("item-id"), text("I1"));
-    let item = item.and(
-        item.field(attribute("stock"))
-            .compare(ValueComparator::Greater, &long(0)),
-    );
-    let buyer = Thing::get(entity("account"), attribute("account-id"), text("A1"));
-    let buyer = buyer.and(buyer.field(attribute("balance")).compare(
-        ValueComparator::GreaterOrEqual,
-        &item.field(attribute("price")),
-    ));
-    let take = item.set(vec![(
-        owns(&entity("item"), "stock"),
-        Value::arith(ArithOp::Sub, item.field(attribute("stock")), long(1)),
-    )]);
-    let charge = buyer.set(vec![(
-        owns(&entity("account"), "balance"),
-        Value::arith(
-            ArithOp::Sub,
-            buyer.field(attribute("balance")),
-            item.field(attribute("price")),
-        ),
-    )]);
-    let (record, _) = insert(
-        relation.clone(),
-        vec![(owns(&relation, "order-id"), text("O1"))],
-        vec![
-            (RoleId::new("purchase", "buyer").unwrap(), buyer),
-            (RoleId::new("purchase", "item").unwrap(), item),
-        ],
-    );
-    let native = type_bridge::__steps::program::<Shop>(&core_plan(&[take, charge, record]))
-        .expect("native builds");
     let typed = purchase("O1").explain().expect("typed explains");
     assert_eq!(
         typed.canonical_bytes().unwrap(),
-        native.explain().unwrap().canonical_bytes().unwrap(),
+        native_purchase::native_purchase::<Shop>("O1"),
         "the typed purchase is the native step purchase"
     );
 }

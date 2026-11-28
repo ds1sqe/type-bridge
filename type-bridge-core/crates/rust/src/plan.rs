@@ -494,11 +494,7 @@ impl AsRef<PlanFetchStack> for PlanInner {
     }
 }
 
-/// A generated schema with the package evidence used for explicit plan validation.
-pub trait PlanSchema: Schema + Sized {
-    /// The generated package's immutable schema evidence.
-    fn package() -> SchemaPackage<Self>;
-}
+pub use crate::schema::PlanSchema;
 
 /// Compile-time admission for a plan's schema into a transaction schema.
 #[doc(hidden)]
@@ -810,7 +806,7 @@ impl<R, S: Schema> Plan<R, S> {
     /// Embedded plan constants remain visible.
     ///
     /// ```
-    /// # fn inspect<R, S: type_bridge::Schema>(plan: &type_bridge::plan::Plan<R, S>) -> type_bridge::Result<()> {
+    /// # fn inspect<R, S: type_bridge::Schema>(plan: &type_bridge::__legacy::plan::Plan<R, S>) -> type_bridge::Result<()> {
     /// let explanation = plan.explain()?;
     /// assert_eq!(explanation.statements.len(), explanation.read_statements + explanation.write_statements);
     /// # Ok(())
@@ -1169,7 +1165,7 @@ impl<S: Schema> StagedPlan<S> {
     }
 }
 
-/// Builds one [`Plan`]. See the [module documentation](self) for the rules.
+/// Builds one [`Plan`]. See the `plan` module documentation for the rules.
 ///
 /// Methods never fail; the first invalid call is returned by
 /// [`Self::build`].

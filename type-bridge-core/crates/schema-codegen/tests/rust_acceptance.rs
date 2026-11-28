@@ -388,7 +388,7 @@ fn generated_rust_crate_compiles_rejects_invalid_types_and_runs() {
         (&negative, "rust-projection-negative", NEGATIVE, false),
     ] {
         let mut source = source.to_owned();
-        source.push_str("\nfn operator_parity(person: type_bridge::Binding<AppSchema, Person>, handle: &PersonHandle) {\n");
+        source.push_str("\nfn operator_parity(person: type_bridge::__legacy::Binding<AppSchema, Person>, handle: &PersonHandle) {\n");
         for probe in parity.iter().filter(|probe| probe["accept"] == accept) {
             source.push_str(&format!(
                 "    let _ = {};\n",
@@ -507,35 +507,35 @@ fn generated_manager_filter_compile_boundaries_fail_independently() {
         (
             "query-binding-iid-rejects-string",
             r#"use generated::{AppSchema, Person};
-fn check(mut session: type_bridge::QuerySession<'_, AppSchema>) { let person = session.exact::<Person>(); let _ = person.iid("0x10"); }
+fn check(mut session: type_bridge::__legacy::QuerySession<'_, AppSchema>) { let person = session.exact::<Person>(); let _ = person.iid("0x10"); }
 fn main() {}"#,
             &["mismatched types", "Iid"],
         ),
         (
             "query-binding-iid-list-rejects-string",
             r#"use generated::{AppSchema, Person};
-fn check(mut session: type_bridge::QuerySession<'_, AppSchema>) { let person = session.exact::<Person>(); let _ = person.iid_in(["0x10"]); }
+fn check(mut session: type_bridge::__legacy::QuerySession<'_, AppSchema>) { let person = session.exact::<Person>(); let _ = person.iid_in(["0x10"]); }
 fn main() {}"#,
             &["type mismatch", "Iid"],
         ),
         (
             "plan-iid-rejects-string",
             r#"use generated::{AppSchema, Person};
-fn check(mut plan: type_bridge::plan::PlanBuilder<AppSchema>) { let _ = plan.by_iid::<Person>("0x10"); }
+fn check(mut plan: type_bridge::__legacy::plan::PlanBuilder<AppSchema>) { let _ = plan.by_iid::<Person>("0x10"); }
 fn main() {}"#,
             &["mismatched types", "Iid"],
         ),
         (
             "plan-iid-input-rejects-string-column",
             r#"use generated::{AppSchema, Person};
-fn check(mut plan: type_bridge::plan::PlanBuilder<AppSchema>) { let input = plan.input::<String>("iid"); let _ = plan.by_iid_input::<Person>(input); }
+fn check(mut plan: type_bridge::__legacy::plan::PlanBuilder<AppSchema>) { let input = plan.input::<String>("iid"); let _ = plan.by_iid_input::<Person>(input); }
 fn main() {}"#,
             &["mismatched types", "Iid"],
         ),
         (
             "generated-iid-authoring-rejects-string",
             r#"use generated::{AppSchema, Person};
-fn check(mut plan: type_bridge::plan::recording::Recording<AppSchema>) { let _ = Person::by_iid(&mut plan, "0x10"); }
+fn check(mut plan: type_bridge::__legacy::plan::recording::Recording<AppSchema>) { let _ = Person::by_iid(&mut plan, "0x10"); }
 fn main() {}"#,
             &["mismatched types", "Iid"],
         ),
@@ -578,7 +578,7 @@ fn main() {}"#,
         (
             "entities-transaction-delete-many-rejects-string-iid",
             r#"use generated::{AppSchema, Person};
-fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>) {
+fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>) {
     let _ = db.entities::<Person>().delete_many(&["0x10".to_owned()]);
 }
 fn main() {}"#,
@@ -587,7 +587,7 @@ fn main() {}"#,
         (
             "entities-transaction-delete-many-returning-rejects-string-iid",
             r#"use generated::{AppSchema, Person};
-fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>) {
+fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>) {
     let _ = db.entities::<Person>().delete_many_returning(&["0x10".to_owned()]);
 }
 fn main() {}"#,
@@ -596,7 +596,7 @@ fn main() {}"#,
         (
             "entities-transaction-delete-returning-rejects-string-iid",
             r#"use generated::{AppSchema, Person};
-fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>) {
+fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>) {
     let _ = db.entities::<Person>().delete_returning("0x10");
 }
 fn main() {}"#,
@@ -605,7 +605,7 @@ fn main() {}"#,
         (
             "entities-transaction-update-many-rejects-string-iid",
             r#"use generated::{AppSchema, Person};
-fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>, input: generated::PersonNew) {
+fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>, input: generated::PersonNew) {
     let _ = db.entities::<Person>().update_many(vec![("0x10".to_owned(), input)]);
 }
 fn main() {}"#,
@@ -650,7 +650,7 @@ fn main() {}"#,
         (
             "relations-transaction-delete-many-rejects-string-iid",
             r#"use generated::{AppSchema, Employment};
-fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>) {
+fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>) {
     let _ = db.relations::<Employment>().delete_many(&["0x10".to_owned()]);
 }
 fn main() {}"#,
@@ -659,7 +659,7 @@ fn main() {}"#,
         (
             "relations-transaction-delete-many-returning-rejects-string-iid",
             r#"use generated::{AppSchema, Employment};
-fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>) {
+fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>) {
     let _ = db.relations::<Employment>().delete_many_returning(&["0x10".to_owned()]);
 }
 fn main() {}"#,
@@ -668,7 +668,7 @@ fn main() {}"#,
         (
             "relations-transaction-delete-returning-rejects-string-iid",
             r#"use generated::{AppSchema, Employment};
-fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>) {
+fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>) {
     let _ = db.relations::<Employment>().delete_returning("0x10");
 }
 fn main() {}"#,
@@ -677,7 +677,7 @@ fn main() {}"#,
         (
             "relations-transaction-update-many-rejects-string-iid",
             r#"use generated::{AppSchema, Employment};
-fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>, input: generated::EmploymentNew) {
+fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>, input: generated::EmploymentNew) {
     let _ = db.relations::<Employment>().update_many(vec![("0x10".to_owned(), input)]);
 }
 fn main() {}"#,
@@ -704,7 +704,7 @@ fn main() {}"#,
         (
             "entities-transaction-delete-rejects-string-iid",
             r#"use generated::{AppSchema, Person};
-fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>) {
+fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>) {
     let _ = db.entities::<Person>().delete("0x10");
 }
 fn main() {}"#,
@@ -713,7 +713,7 @@ fn main() {}"#,
         (
             "entities-transaction-update-rejects-string-iid",
             r#"use generated::{AppSchema, Person};
-fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>, input: generated::PersonNew) {
+fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>, input: generated::PersonNew) {
     let _ = db.entities::<Person>().update("0x10", input);
 }
 fn main() {}"#,
@@ -740,7 +740,7 @@ fn main() {}"#,
         (
             "relations-transaction-delete-rejects-string-iid",
             r#"use generated::{AppSchema, Employment};
-fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>) {
+fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>) {
     let _ = db.relations::<Employment>().delete("0x10");
 }
 fn main() {}"#,
@@ -749,7 +749,7 @@ fn main() {}"#,
         (
             "relations-transaction-update-rejects-string-iid",
             r#"use generated::{AppSchema, Employment};
-fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>, input: generated::EmploymentNew) {
+fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>, input: generated::EmploymentNew) {
     let _ = db.relations::<Employment>().update("0x10", input);
 }
 fn main() {}"#,
@@ -776,7 +776,7 @@ fn main() {}"#,
         (
             "entities-transaction-lookup-rejects-string-iid",
             r#"use generated::{AppSchema, Person};
-fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>) {
+fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>) {
     let _ = db.entities::<Person>().get_by_iid("0x10");
 }
 fn main() {}"#,
@@ -803,7 +803,7 @@ fn main() {}"#,
         (
             "relations-transaction-lookup-rejects-string-iid",
             r#"use generated::{AppSchema, Employment};
-fn check(db: &type_bridge::WriteTransaction<'_, AppSchema>) {
+fn check(db: &type_bridge::__legacy::WriteTransaction<'_, AppSchema>) {
     let _ = db.relations::<Employment>().get_by_iid("0x10");
 }
 fn main() {}"#,
@@ -835,7 +835,8 @@ fn main() {}"#,
         (
             "manager-filter-rejects-wrong-owner",
             r#"use generated::{AppSchema, Person, RobotId, Robot};
-use type_bridge::{Database, ProjectedManagerComparison};
+use type_bridge::{Database};
+use type_bridge::__legacy::ProjectedManagerComparison;
 fn check(db: &Database<AppSchema>) {
     let _ = db.entities::<Person>().where_(
         Robot::ROBOT_ID,
@@ -849,7 +850,8 @@ fn main() {}"#,
         (
             "manager-filter-rejects-wrong-value",
             r#"use generated::{AppSchema, Identifier, Person};
-use type_bridge::{Database, ProjectedManagerComparison};
+use type_bridge::{Database};
+use type_bridge::__legacy::ProjectedManagerComparison;
 fn check(db: &Database<AppSchema>) {
     let identifier = Identifier::new("data-ada").unwrap();
     let _ = db.entities::<Person>().where_(
@@ -875,7 +877,7 @@ fn main() {}"#,
         (
             "manager-filter-borrow-prevents-read-close",
             r#"use generated::{AppSchema, Person};
-async fn check(read: type_bridge::ReadTransaction<'_, AppSchema>) {
+async fn check(read: type_bridge::__legacy::ReadTransaction<'_, AppSchema>) {
     let filter = read.entities::<Person>().filter().unwrap();
     read.close().await.unwrap();
     let _ = filter.count().await;
@@ -886,7 +888,7 @@ fn main() {}"#,
         (
             "staged-query-requires-result-after-commit",
             r#"use generated::{AppSchema, Person};
-async fn check(tx: &mut type_bridge::staged::Transaction<AppSchema>) -> type_bridge::Result<()> {
+async fn check(tx: &mut type_bridge::__legacy::staged::Transaction<AppSchema>) -> type_bridge::Result<()> {
     let mut session = tx.query();
     let person = session.exact::<Person>();
     let _: Person = session.select(person).one().await?;
@@ -901,7 +903,7 @@ fn main() {}"#,
 async fn check(database: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
     let mut q = database.query();
     let person = q.exact::<Person>();
-    let (_n,): (String,) = q.select(person).reduce((type_bridge::aggregate::count(person),)).await?;
+    let (_n,): (String,) = q.select(person).reduce((type_bridge::__legacy::aggregate::count(person),)).await?;
     Ok(())
 }
 fn main() {}"#,
@@ -910,7 +912,7 @@ fn main() {}"#,
         (
             "field-reducer-output-value-type-is-static",
             r#"use generated::{AppSchema, Person};
-use generated::query_members::*;
+use generated::__legacy::*;
 async fn check(database: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
     let mut q = database.query();
     let person = q.exact::<Person>();
@@ -923,7 +925,7 @@ fn main() {}"#,
         (
             "sort-key-from-unselected-binding-is-static",
             r#"use generated::{AppSchema, Person, Robot};
-use generated::query_members::*;
+use generated::__legacy::*;
 fn check(database: &type_bridge::Database<AppSchema>) {
     let mut q = database.query();
     let (person, robot) = (q.exact::<Person>(), q.exact::<Robot>());
@@ -935,7 +937,7 @@ fn main() {}"#,
         (
             "sort-key-outside-a-tuple-selection-is-static",
             r#"use generated::{AppSchema, Interaction, Person, Robot};
-use generated::query_members::*;
+use generated::__legacy::*;
 fn check(database: &type_bridge::Database<AppSchema>) {
     let mut q = database.query();
     let (person, interaction, robot) =
@@ -952,7 +954,7 @@ fn main() {}"#,
         (
             "sort-key-from-collected-binding-is-static",
             r#"use generated::{AppSchema, Person, Robot};
-use generated::query_members::*;
+use generated::__legacy::*;
 fn check(database: &type_bridge::Database<AppSchema>) {
     let mut q = database.query();
     let (person, robot) = (q.exact::<Person>(), q.exact::<Robot>());
@@ -1422,7 +1424,8 @@ fn generated_external_manager_contract_compiles_exact_matrix() {
         "manager-consumer",
         r#"
 use generated::{AppSchema, Contract, ContractNew, Empty, Employment, EmploymentFamily, Helper, Model, Name, Never, Party, PartyFamily, Person, PersonNew, Placement, Root, RootChild, RootFamily};
-use type_bridge::{Database, EntityManager, EntitySubtypeManager, Predicate, RelationManager, RelationSubtypeManager, WriteTransaction, WriteResult, BatchWriteResult};
+use type_bridge::{Database};
+use type_bridge::__legacy::{EntityManager, EntitySubtypeManager, Predicate, RelationManager, RelationSubtypeManager, WriteTransaction, WriteResult, BatchWriteResult};
 use type_bridge::value::Text;
 fn target_factories(connection: &type_bridge::Connection<AppSchema>, proxy: &type_bridge::ProxyDatabase<AppSchema>) {
     let _: EntityManager<'_, AppSchema, Person> = connection.entities::<Person>();
@@ -1473,7 +1476,7 @@ async fn convertible_relation_batch(db: &Database<AppSchema>, literal: ContractN
     let _ = db.__eager_write().await.unwrap().relations::<Contract>().put_many(vec![literal]).await;
 }
 
-async fn relation_positive(db: &Database<AppSchema>, create: ContractNew<type_bridge::plan::ManagerInput>) {
+async fn relation_positive(db: &Database<AppSchema>, create: ContractNew<type_bridge::__legacy::plan::ManagerInput>) {
     let exact = db.relations::<Contract>();
     let _: RelationManager<'_, AppSchema, Contract> = exact;
     let _: WriteResult<Contract> = exact.insert(create.clone()).await.unwrap();
@@ -1498,7 +1501,7 @@ async fn relation_positive(db: &Database<AppSchema>, create: ContractNew<type_br
     let _: u64 = family.count().await.unwrap();
 }
 
-async fn transaction_positive(db: &Database<AppSchema>, create: PersonNew, relation_create: ContractNew<type_bridge::plan::ManagerInput>) {
+async fn transaction_positive(db: &Database<AppSchema>, create: PersonNew, relation_create: ContractNew<type_bridge::__legacy::plan::ManagerInput>) {
     let tx: WriteTransaction<'_, AppSchema> = db.__eager_write().await.unwrap();
     let _: WriteResult<Person> = tx.entities::<Person>().insert(create.clone()).await.unwrap();
     let _: WriteResult<Person> = tx.entities::<Person>().put(create.clone()).await.unwrap();
@@ -1909,7 +1912,7 @@ fn generated_declaration_boundary_matrix_is_scoped() {
         "Placement",
     ] {
         let mode = if matches!(name, "Placement" | "Contract") {
-            "<type_bridge::plan::ManagerInput>"
+            "<type_bridge::__legacy::plan::ManagerInput>"
         } else {
             ""
         };
@@ -1990,10 +1993,11 @@ fn generated_declaration_boundary_matrix_is_scoped() {
         .parent()
         .unwrap()
         .join("rust/src");
-    let lib_source = fs::read_to_string(client_src.join("lib.rs")).unwrap();
+    let legacy_source = fs::read_to_string(client_src.join("__legacy.rs")).unwrap();
     assert!(
-        lib_source.contains("RelationManager") && lib_source.contains("RelationSubtypeManager"),
-        "client crate no longer exports the relation manager surface"
+        legacy_source.contains("RelationManager")
+            && legacy_source.contains("RelationSubtypeManager"),
+        "client crate no longer exports the legacy relation manager surface"
     );
     let session_source = fs::read_to_string(client_src.join("session.rs")).unwrap();
     assert!(
@@ -2267,10 +2271,11 @@ plays:
         .parent()
         .unwrap()
         .join("rust/src");
-    let lib_source = fs::read_to_string(client_src.join("lib.rs")).unwrap();
+    let legacy_source = fs::read_to_string(client_src.join("__legacy.rs")).unwrap();
     assert!(
-        lib_source.contains("RelationManager") && lib_source.contains("RelationSubtypeManager"),
-        "client crate no longer exports the relation manager surface"
+        legacy_source.contains("RelationManager")
+            && legacy_source.contains("RelationSubtypeManager"),
+        "client crate no longer exports the legacy relation manager surface"
     );
     let session_source = fs::read_to_string(client_src.join("session.rs")).unwrap();
     assert!(
@@ -4170,7 +4175,8 @@ fn generated_manager_filter_rejects_a_foreign_nominal_field_token() {
     write_projected_consumer(
         &consumer,
         r#"use generated::{AppSchema, Person};
-use type_bridge::{Database, ProjectedManagerComparison};
+use type_bridge::{Database};
+use type_bridge::__legacy::ProjectedManagerComparison;
 fn check(db: &Database<AppSchema>) {
     let value = foreign::FooBar::new(7).unwrap();
     let _ = db.entities::<Person>().where_(

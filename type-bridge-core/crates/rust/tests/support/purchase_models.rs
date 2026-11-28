@@ -3,11 +3,11 @@
 //! Split-YAML at run time. Used by the SDK's live plan-builder tests.
 #![allow(dead_code)]
 
+use type_bridge::__codegen::Exact;
 use type_bridge::__codegen::{
     EntityModel, FieldToken, Model, NominalUpcast, RelationModel, RolePlayerBinding, RoleToken,
     RoleTokenCompatible, ThingKind, ThingModel,
 };
-use type_bridge::Exact;
 use type_bridge::schema::{Schema, SchemaPackage, sealed};
 use type_bridge_contract::capability::CapabilitySet;
 use type_bridge_contract::codec::to_canonical_json;
@@ -30,8 +30,8 @@ pub use purchase_plan::{PROFILE, SCOPE, keyed_source};
 pub struct Shop;
 impl sealed::Sealed for Shop {}
 impl Schema for Shop {}
-impl type_bridge::plan::StageSchema<Shop> for Shop {}
-impl type_bridge::plan::PlanSchema for Shop {
+impl type_bridge::__legacy::plan::StageSchema<Shop> for Shop {}
+impl type_bridge::schema::PlanSchema for Shop {
     fn package() -> SchemaPackage<Self> {
         package()
     }
@@ -148,8 +148,10 @@ pub fn purchase_plan(
     order: &str,
     item_id: &str,
     account_id: &str,
-) -> type_bridge::Result<type_bridge::plan::Plan<type_bridge::staged::PlanAnswer, Shop>> {
-    use type_bridge::plan::Plan;
+) -> type_bridge::Result<
+    type_bridge::__legacy::plan::Plan<type_bridge::__legacy::staged::PlanAnswer, Shop>,
+> {
+    use type_bridge::__legacy::plan::Plan;
     let mut plan = Plan::builder();
     let item = plan.exact::<Item>();
     let buyer = plan.exact::<Account>();

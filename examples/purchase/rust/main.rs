@@ -9,10 +9,11 @@
 //! report. `models` is the crate generated from
 //! tests/contracts/sdk_conformance/writes/purchase.
 
-use models::{Account, AppSchema, Doctor, Item, Plan, Purchase};
+use models::__legacy::Plan;
+use models::{Account, AppSchema, Doctor, Item, Purchase};
 use serde_json::{Map, Value as Json, json};
-use type_bridge::plan::{FetchRole, PlanBuilder, Recording};
-use type_bridge::staged::{PlanAnswer, Transaction, TransactionKind, TransactionOptions};
+use type_bridge::__legacy::plan::{FetchRole, PlanBuilder, Recording};
+use type_bridge::__legacy::staged::{PlanAnswer, Transaction, TransactionKind, TransactionOptions};
 use type_bridge::{
     ConnectionOptions, Database, ProxyConnectionPolicy, ProxyDatabase, ProxyEndpoint, Result,
 };

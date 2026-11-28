@@ -533,7 +533,7 @@ impl ProxyDatabase<Unbound> {
     }
 }
 
-impl<S: crate::plan::PlanSchema> ProxyDatabase<S> {
+impl<S: crate::schema::PlanSchema> ProxyDatabase<S> {
     /// A handle over the same proxy connection whose plans and transactions
     /// run under `limits`. Limits only tighten: a limit looser than this
     /// handle's own (the connection's policy) is clamped to it.
@@ -755,6 +755,7 @@ impl<S: Schema> ProxyDatabase<S> {
     }
 
     /// Create a lightweight exact entity manager using this proxy connection.
+    #[doc(hidden)]
     pub fn entities<M>(&self) -> crate::entity_manager::EntityManager<'_, S, M>
     where
         M: crate::__codegen::EntityModel<Schema = S>,
@@ -763,6 +764,7 @@ impl<S: Schema> ProxyDatabase<S> {
     }
 
     /// Create a lightweight exact relation manager using this proxy connection.
+    #[doc(hidden)]
     pub fn relations<M>(&self) -> crate::relation_manager::RelationManager<'_, S, M>
     where
         M: crate::__codegen::RelationModel<Schema = S>,
@@ -786,6 +788,7 @@ impl<S: Schema> ProxyDatabase<S> {
     ///
     /// Returns an error before [`ProxyDatabase::with_schema`], or when the
     /// staged advertisement cannot be fetched or decoded.
+    #[doc(hidden)]
     pub async fn transaction(&self, mut options: TransactionOptions) -> Result<Transaction<S>> {
         let runtime = self.runtime.as_ref().ok_or_else(remote_not_bound)?;
         if let Some(limits) = self.limits.as_deref() {
@@ -812,12 +815,14 @@ impl<S: Schema> ProxyDatabase<S> {
 
     /// Start one owner-branded query session over this proxy connection.
     #[must_use]
+    #[doc(hidden)]
     pub fn query(&self) -> QuerySession<'_, S> {
         self.query_with_resources(self.answer_limits(), AnswerCancellation::default())
     }
 
     /// Start a query under this connection's resource ceiling.
     #[must_use]
+    #[doc(hidden)]
     pub fn query_with_resources(
         &self,
         resources: QueryExecutionResourceLimits,
@@ -1572,7 +1577,7 @@ mod tests {
         }
     }
 
-    impl crate::plan::PlanSchema for TestSchema {
+    impl crate::schema::PlanSchema for TestSchema {
         fn package() -> SchemaPackage<Self> {
             package()
         }

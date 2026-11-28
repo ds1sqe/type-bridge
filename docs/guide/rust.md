@@ -305,48 +305,24 @@ the price, and records the purchase:
 
 <!-- rust-plan-example:begin -->
 ```rust
-use models::{Account, AppSchema, Item, Plan, Purchase};
-use type_bridge::staged::{PlanAnswer, TransactionOptions};
+use models::*;
 use type_bridge::Database;
+use type_bridge::step::{Rows, Write};
 
-fn purchase(order: &str, item_id: &str, account_id: &str) -> type_bridge::Result<Plan<PlanAnswer>> {
-    let mut plan = Plan::builder();
-    let item = plan.exact::<Item>();
-    let buyer = plan.exact::<Account>();
-    let order_input = plan.input::<String>("order_id");
-    let item_input = plan.input::<String>("item_id");
-    let account_input = plan.input::<String>("account_id");
-    let item_key = plan.field(item, Item::ITEM_ID);
-    let buyer_key = plan.field(buyer, Account::ACCOUNT_ID);
-    let stock = plan.field(item, Item::STOCK);
-    let price = plan.field(item, Item::PRICE);
-    let balance = plan.field(buyer, Account::BALANCE);
-    plan.where_(item_key.eq(item_input))
-        .where_(buyer_key.eq(account_input))
-        .where_(stock.gt(0_i64))
-        .where_(balance.ge(price));
-    let next_stock = plan.let_("next_stock", stock - 1_i64);
-    let next_balance = plan.let_("next_balance", balance - price);
-    plan.update(item, Item::STOCK, next_stock)
-        .update(buyer, Account::BALANCE, next_balance);
-    plan.insert::<Purchase>()
-        .field(Purchase::ORDER_ID, order_input)
-        .player(Purchase::BUYER, buyer)
-        .player(Purchase::ITEM, item);
-    plan.row([
-        order_input.value(order.to_owned()),
-        item_input.value(item_id.to_owned()),
-        account_input.value(account_id.to_owned()),
-    ]);
-    plan.build(&models::SCHEMA)
+fn purchase(order: &str) -> Rows<Purchase, Write, AppSchema> {
+    let item = Item::get("I1").where_(Item::STOCK.gt(0));
+    let buyer = Account::get("A1").where_(Account::BALANCE.ge(item.price()));
+    plan((
+        item.set(Item::STOCK, item.stock() - 1),
+        buyer.set(Account::BALANCE, buyer.balance() - item.price()),
+        Purchase::insert().order_id(order).buyer(&buyer).item(&item),
+    ))
 }
 
 async fn buy(db: &Database<AppSchema>) -> type_bridge::Result<bool> {
-    let mut tx = db.transaction(TransactionOptions::default());
-    let bought = tx.stage(&purchase("O1", "I1", "A1")?)?;
-    tx.commit().await?;
-    // `Matched(0)`: out of stock or short of funds; nothing was written.
-    Ok(*bought.get()? == PlanAnswer::Matched(1))
+    // No purchase: out of stock or short of funds; nothing was written.
+    let bought = db.write(purchase("O1")).await?;
+    Ok(!bought.is_empty())
 }
 ```
 <!-- rust-plan-example:end -->

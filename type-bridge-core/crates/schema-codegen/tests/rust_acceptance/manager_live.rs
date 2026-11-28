@@ -10,7 +10,8 @@ use generated_foreign as foreign;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use type_bridge::__codegen::FieldToken;
-use type_bridge::{ConnectionOptions, Database as GeneratedDatabase, ProjectedManagerComparison};
+use type_bridge::{ConnectionOptions, Database as GeneratedDatabase};
+use type_bridge::__legacy::ProjectedManagerComparison;
 use type_bridge_orm::session::{ConnectOptions, Database as AdminDatabase, TxType};
 
 const REPORT_FORMAT: &str = "typebridge.manager-filter-live-report/v1";
@@ -590,7 +591,7 @@ fn plan_mark(name: &str) {
 
 async fn manager_observation(database: &GeneratedDatabase<AppSchema>) -> ProducerResult<Value> {
     if env::var_os("TYPE_BRIDGE_TEST_PLAN_CAPTURE").is_some() {
-        drop(type_bridge::plan::PlanBuilder::<AppSchema>::new());
+        drop(type_bridge::__legacy::plan::PlanBuilder::<AppSchema>::new());
     }
     let (rejections, nonsingular_rejection) = pre_io_observations(database).await?;
     let read = live(database.__eager_read().await, "open reusable borrowed read")?;
@@ -759,7 +760,7 @@ fn filter_explanations(
     database: &GeneratedDatabase<AppSchema>,
     ada: &PersonInput,
 ) -> ProducerResult<Value> {
-    let explained = |program: type_bridge::Result<type_bridge::plan::ExecutionProgramExplanation>,
+    let explained = |program: type_bridge::Result<type_bridge::step::ExecutionProgramExplanation>,
                      context: &'static str| {
         live(program, context).and_then(|program| {
             serde_json::to_value(program).map_err(|error| {

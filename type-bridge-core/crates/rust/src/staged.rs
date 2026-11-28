@@ -121,8 +121,8 @@ impl<S: Schema> Transaction<S> {
     ///
     /// ```compile_fail
     /// use type_bridge::schema::{Schema, sealed};
-    /// use type_bridge::plan::{Plan, StageSchema};
-    /// use type_bridge::staged::{PlanAnswer, Transaction};
+    /// use type_bridge::__legacy::plan::{Plan, StageSchema};
+    /// use type_bridge::__legacy::staged::{PlanAnswer, Transaction};
     /// struct A;
     /// struct B;
     /// impl sealed::Sealed for A {}

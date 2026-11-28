@@ -36,16 +36,18 @@ use type_bridge_contract::value::{CanonicalDouble as CoreDouble, CanonicalString
 
 pub use decode::Decode;
 pub use fire::{Staged, Transaction};
+/// The ordered program a plan lowers to, returned by [`IntoPlan::explain`].
+pub use type_bridge_orm::execution_program::ExecutionProgramExplanation;
 
+use crate::__codegen::Exact;
 use crate::__codegen::{
     CanonicalDouble, Date, DateTime, DateTimeTz, Decimal, Duration, EncodedScalar, FieldKind,
     FieldToken, Model, ModelFamily, NominalUpcast, OrderedValued, QueryValued, RolePlayerBinding,
     RoleToken, TextValued, ThingModel, ValidationPath,
 };
 use crate::ErrorCode;
-use crate::plan::PlanSchema;
 use crate::plan::recording::{Scalar, ScalarInput};
-use crate::query::Exact;
+use crate::schema::PlanSchema;
 
 mod sealed {
     pub trait Sealed {}
@@ -1509,7 +1511,7 @@ pub trait IntoPlan: sealed::Sealed {
     ///
     /// Returns an invalid literal or token the plan was built from, or the
     /// plan's validation and lowering failures.
-    fn explain(&self) -> crate::Result<crate::plan::ExecutionProgramExplanation> {
+    fn explain(&self) -> crate::Result<ExecutionProgramExplanation> {
         fire::program::<Self>(self)?
             .explain()
             .map_err(crate::Error::from_contract_diagnostic)
