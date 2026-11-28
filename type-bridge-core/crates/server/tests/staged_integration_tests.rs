@@ -3520,6 +3520,120 @@ async fn step_write_row_ranges_hold_over_the_proxy_before_commit() {
     drop_database(direct).await;
 }
 
+/// A step read matches its selection once and hydrates each model column
+/// by literal IID, as a typed read does: the provider runs the explained
+/// statements, the selection and the members once each, then one
+/// hydration per model column.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn step_reads_match_once_and_hydrate_their_models_by_iid() {
+    use tracing::instrument::WithSubscriber;
+    use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
+    use type_bridge_contract::query_plan::OrderDirection;
+    use type_bridge_contract::query_steps::{Column, Thing, select};
+    use type_bridge_orm::QueryExecutionResourceLimits;
+    use type_bridge_orm::step_program::{StepOutcome, StepProgram};
+    if !staged_live::given_rows_supported("step_reads_match_once_and_hydrate_their_models_by_iid")
+        .await
+    {
+        return;
+    }
+    let (registry, _) = step_registry();
+    let account = Thing::exact(TypeId::new(TypeKind::Entity, "account").unwrap());
+    let listed = Thing::exact(TypeId::new(TypeKind::Relation, "purchase").unwrap());
+    let listed = listed.and(listed.links(RoleId::new("purchase", "buyer").unwrap(), &account));
+    let read = select(vec![
+        Column::Model(account.clone()),
+        Column::Collect(listed),
+    ])
+    .sort(vec![(
+        account.field(AttributeId::new("account-id").unwrap()),
+        OrderDirection::Ascending,
+    )]);
+    let program = StepProgram::new(Arc::clone(&registry), read.record().unwrap()).unwrap();
+    let explanation: serde_json::Value =
+        serde_json::from_slice(&program.explain().unwrap().canonical_bytes().unwrap()).unwrap();
+    let steps = explanation["steps"].as_array().unwrap();
+    // Each step's statement: a bound plan's, or a hydration's template
+    // with its IIDs redacted.
+    let explained: Vec<(bool, String)> = steps
+        .iter()
+        .map(|step| {
+            let hydration = step["template"]["kind"] == "iid_hydration";
+            let statement = if hydration {
+                &step["template"]["typeql"]
+            } else {
+                let [statement] = step["plan"]["statements"].as_array().unwrap().as_slice() else {
+                    panic!("one statement a plan: {step:#?}");
+                };
+                statement
+            };
+            (hydration, statement.as_str().unwrap().to_owned())
+        })
+        .collect();
+    // The selection, the accounts, the members, the purchases.
+    assert_eq!(
+        explained
+            .iter()
+            .map(|(hydration, _)| *hydration)
+            .collect::<Vec<_>>(),
+        [false, true, false, true],
+        "{steps:#?}"
+    );
+
+    let statements = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured = Arc::clone(&statements);
+    let listener: type_bridge_orm::debug::DebugListener = Arc::new(move |event| {
+        if event.name == "type_bridge.io.provider.statement" {
+            captured
+                .lock()
+                .unwrap()
+                .push(event.fields["statement"].as_str().unwrap().to_owned());
+        }
+    });
+    let dispatch = tracing::Dispatch::new(tracing_subscriber::layer::SubscriberExt::with(
+        tracing_subscriber::registry(),
+        type_bridge_orm::debug::DebugLayer(listener),
+    ));
+    let (_, direct) = seeded("step-select-once").await;
+    direct
+        .execute_raw(
+            r#"insert $a2 isa account, has account-id "A2", has balance 10;"#,
+            TxType::Write,
+        )
+        .await
+        .expect("account");
+    direct
+        .execute_raw(
+            r#"match $a1 isa account, has account-id "A1"; $i isa item, has item-id "I1";
+               insert (buyer: $a1, item: $i) isa purchase, has order-id "O1";"#,
+            TxType::Write,
+        )
+        .await
+        .expect("purchase");
+    let outcome = direct
+        .read_step(&program, QueryExecutionResourceLimits::default())
+        .with_subscriber(dispatch)
+        .await
+        .expect("read");
+    let StepOutcome::Models(models) = outcome else {
+        panic!("rows of models");
+    };
+    let members: Vec<usize> = (0..models.row_count())
+        .map(|row| models.collections()[0].members(row).len())
+        .collect();
+    assert_eq!(members, [1, 0]);
+    let statements = statements.lock().unwrap().clone();
+    assert_eq!(
+        statements,
+        explained
+            .into_iter()
+            .map(|(_, statement)| statement)
+            .collect::<Vec<_>>()
+    );
+    drop_database(direct).await;
+}
+
 /// A step read's optional column is absent in a row whose thing does not
 /// match, beside a collected column with no members there, alike
 /// directly, in a borrowed transaction and over the proxy.

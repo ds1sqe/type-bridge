@@ -423,16 +423,38 @@ pub(crate) fn staged_fetch_entries(
     schema: &type_bridge_contract::schema::DeclaredSchema,
     provider_bytes: u64,
 ) -> Result<Vec<type_bridge_contract::query_remote::StagedPlan>, Diagnostic> {
+    let sources: Vec<HydrationSource> = partitions
+        .into_iter()
+        .flat_map(|(mapping, hydration)| {
+            hydration.iter().map(move |(index, binding, concrete)| {
+                (*index, *binding, concrete.clone(), mapping)
+            })
+        })
+        .collect();
+    staged_hydration_entries(plans, &sources, schema, provider_bytes)
+}
+
+/// A hydration partition and the plan whose selected column it reads:
+/// (partition plan, binding, concrete types, source plan).
+pub(crate) type HydrationSource = (usize, BindingId, Vec<TypeId>, usize);
+
+/// Stage `plans`, each partition of `sources` as a literal-IID hydration of
+/// its binding's column in its source plan.
+pub(crate) fn staged_hydration_entries(
+    plans: &[QueryPlan],
+    sources: &[HydrationSource],
+    schema: &type_bridge_contract::schema::DeclaredSchema,
+    provider_bytes: u64,
+) -> Result<Vec<type_bridge_contract::query_remote::StagedPlan>, Diagnostic> {
     use type_bridge_contract::query_remote::{StagedHydration, StagedPlan};
     plans
         .iter()
         .enumerate()
         .map(|(index, plan)| {
-            if let Some((mapping, hydration)) = partitions
-                && let Some((_, binding, concrete)) = hydration
-                    .iter()
-                    .find(|(partition, _, _)| *partition == index)
+            if let Some((_, binding, concrete, source)) =
+                sources.iter().find(|(partition, ..)| *partition == index)
             {
+                let mapping = *source;
                 let QueryOutput::Rows { columns } = plans[mapping].output() else {
                     return Err(Diagnostic::new(
                         ErrorCode::QUERY_STAGE_HYDRATION_SOURCE,

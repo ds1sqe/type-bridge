@@ -164,6 +164,9 @@ impl StepProgram {
                         "a step's optional model columns need a required model column beside them",
                     ));
                 }
+                // The selection's match runs once; staging bounds the
+                // hydrations' provider bytes by the statement's limits.
+                stack.prepare_select_once(&registry, u64::MAX)?;
                 Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry))
             }
             Models::Written { thing, type_id } => {
@@ -252,7 +255,11 @@ impl StepProgram {
     ///
     /// Returns a lowering failure.
     pub fn explain(&self) -> Result<ExecutionProgramExplanation, Diagnostic> {
-        ExecutionProgram::Bound(self.plans()).explain()
+        match &self.body {
+            Body::Plan(plan) => ExecutionProgram::Bound(std::slice::from_ref(plan.as_ref())),
+            Body::Models(models, _) => models.0.execution_program(),
+        }
+        .explain()
     }
 
     /// Queue the statement in `transaction`; its outcome resolves after

@@ -1679,8 +1679,22 @@ impl Transaction {
         }
         let identity = std::ptr::from_ref(stack) as usize;
         let start = self.stack.0.len();
+        // A selected-once stack hydrates its columns by literal IID; a proxy
+        // without hydration runs its plans as they are.
+        let hydration = stack.hydration_entries().filter(|_| match &self.backend {
+            Backend::Proxy(proxy) => proxy.supports_hydration(),
+            Backend::Local(_) => true,
+        });
         for index in 0..plans.len() {
-            if let Err(error) = self.stage_shared_plan(Arc::clone(&source), index) {
+            let staged = match &hydration {
+                Some((entries, schema)) if entries[index].hydration().is_some() => {
+                    let mut entry = entries[index].clone();
+                    entry.constrain_hydration_bytes(execution_limits.bytes);
+                    self.stage_deferred_plan(entry, Arc::clone(schema), start, index)
+                }
+                _ => self.stage_shared_plan(Arc::clone(&source), index),
+            };
+            if let Err(error) = staged {
                 self.stack.0.truncate(start);
                 return Err(error);
             }
@@ -3046,7 +3060,7 @@ mod tests {
         bad_projection: bool,
         pending_reply: Option<Arc<tokio::sync::Notify>>,
     ) -> (Transaction, DescriptorRegistry, Arc<Mutex<usize>>) {
-        proxy_match_fixture_with_transport(options, bad_projection, pending_reply, None, None)
+        proxy_match_fixture_with_transport(options, bad_projection, pending_reply, None, None, true)
     }
 
     fn proxy_match_fixture_with_transport(
@@ -3055,6 +3069,7 @@ mod tests {
         pending_reply: Option<Arc<tokio::sync::Notify>>,
         transport: Option<Arc<dyn super::super::staged_proxy::StagedTransport>>,
         connection_bytes: Option<u64>,
+        hydration: bool,
     ) -> (Transaction, DescriptorRegistry, Arc<Mutex<usize>>) {
         use type_bridge_contract::query_remote::{RemoteCapabilities, RemoteExecutorBinding};
         use type_bridge_contract::query_remote::{
@@ -3083,7 +3098,11 @@ mod tests {
             type_bridge_contract::query_remote::CAP_QUERY_REMOTE_STAGED,
             type_bridge_contract::query_remote::CAP_QUERY_REMOTE_WRITE,
             type_bridge_contract::query_remote::CAP_QUERY_REMOTE_ANSWER_DIMENSIONS,
-        ] {
+        ]
+        .into_iter()
+        .filter(|name| {
+            hydration || *name != type_bridge_contract::query_remote::CAP_QUERY_STAGE_HYDRATION_V1
+        }) {
             capabilities.insert(type_bridge_contract::capability::CapabilityId::new(name).unwrap());
         }
         let signer =
@@ -3236,6 +3255,7 @@ mod tests {
             None,
             Some(capture.clone()),
             Some(CONNECTION_BYTES),
+            true,
         );
         let mut raw = proxy_count_request(&registry).request().clone();
         let root = BindingId::new(0);
@@ -3375,6 +3395,7 @@ mod tests {
             None,
             Some(Arc::new(Fails)),
             None,
+            true,
         );
         let pending = tx
             .stage_match(&registry, proxy_count_request(&registry))
@@ -5833,6 +5854,100 @@ mod tests {
         let events = state.lock().unwrap().events.clone();
         assert!(!events.iter().any(|event| event == "commit"), "{events:?}");
         assert!(events.iter().any(|event| event == "rollback"), "{events:?}");
+    }
+
+    #[test]
+    fn a_step_read_matches_once_and_hydrates_its_models_by_iid() {
+        use crate::execution_program::ExplainedStep;
+        use type_bridge_contract::id::{TypeId, TypeKind};
+        use type_bridge_contract::query_steps::Thing;
+        let (_, registry, _) = proxy_match_fixture(Default::default(), false, None);
+        let person = Thing::exact(TypeId::new(TypeKind::Entity, "person").unwrap());
+        let program = crate::step_program::StepProgram::new(
+            Arc::new(registry),
+            person.step().record().unwrap(),
+        )
+        .unwrap();
+        let explanation = program.explain().unwrap();
+        // The selection, then its column's models by literal IID: no
+        // re-match of the selection to map or fetch them.
+        let [
+            ExplainedStep::Bound { plan, .. },
+            ExplainedStep::DeferredProgram { template, .. },
+        ] = explanation.steps.as_slice()
+        else {
+            panic!(
+                "expected a selection and one hydration: {:#?}",
+                explanation.steps
+            );
+        };
+        assert_eq!(plan.statements.len(), 1);
+        assert_eq!(template["kind"], "iid_hydration");
+        assert_eq!(template["source_plan"], 0);
+        assert_eq!(program.plans().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_step_read_over_a_proxy_without_hydration_sends_its_plans() {
+        use type_bridge_contract::id::{TypeId, TypeKind};
+        use type_bridge_contract::query_steps::Thing;
+        struct Capture(std::sync::Mutex<Option<serde_json::Value>>);
+        impl super::super::staged_proxy::StagedTransport for Capture {
+            fn staged_capabilities(
+                &self,
+            ) -> BoxFuture<'_, Result<Vec<u8>, crate::QueryTargetError>> {
+                panic!("fixture supplied capabilities")
+            }
+            fn exchange_staged<'a>(
+                &'a self,
+                bytes: &'a [u8],
+            ) -> BoxFuture<'a, Result<Vec<u8>, crate::QueryTargetError>> {
+                *self.0.lock().unwrap() = Some(serde_json::from_slice(bytes).unwrap());
+                Box::pin(async {
+                    Err(crate::QueryTargetError::Callback(Box::new(
+                        std::io::Error::other("captured request"),
+                    )))
+                })
+            }
+        }
+        for hydration in [true, false] {
+            let capture = Arc::new(Capture(Default::default()));
+            let (mut tx, registry, _) = proxy_match_fixture_with_transport(
+                Default::default(),
+                false,
+                None,
+                Some(capture.clone()),
+                None,
+                hydration,
+            );
+            let person = Thing::exact(TypeId::new(TypeKind::Entity, "person").unwrap());
+            let program = crate::step_program::StepProgram::new(
+                Arc::new(registry),
+                person.step().record().unwrap(),
+            )
+            .unwrap();
+            program.stage(&mut tx, Default::default()).unwrap();
+            tx.commit().await.unwrap_err();
+            let captured = capture.0.lock().unwrap();
+            let plans = captured.as_ref().expect("staged request")["plans"]
+                .as_array()
+                .unwrap()
+                .clone();
+            // The selection, then its models: by literal IID, or, without
+            // hydration, by the partition's own match.
+            assert_eq!(plans.len(), 2);
+            assert!(
+                plans[0]
+                    .get("hydration")
+                    .is_none_or(serde_json::Value::is_null)
+            );
+            assert_eq!(
+                plans[1]
+                    .get("hydration")
+                    .is_some_and(|value| !value.is_null()),
+                hydration
+            );
+        }
     }
 
     #[test]

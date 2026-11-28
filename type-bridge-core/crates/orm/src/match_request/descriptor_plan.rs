@@ -109,6 +109,10 @@ impl MatchRequestAdapterAuthority {
         self.0.declared()
     }
 
+    pub(crate) fn shared_declared(&self) -> Arc<type_bridge_contract::schema::DeclaredSchema> {
+        self.0.shared_declared()
+    }
+
     /// Borrow the ordinary validator context for adaptation.
     pub(crate) fn context(&self) -> MigrationAssertionValidationContext<'_> {
         MigrationAssertionValidationContext::new(self.0.resolved(), self.0.managed())

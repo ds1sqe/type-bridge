@@ -24,7 +24,7 @@ use type_bridge_contract::query_plan::{
 /// publishing any model or scalar result.
 pub struct PlanFetchStack {
     pub(crate) plans: Vec<QueryPlan>,
-    manager_hydration: Option<Box<super::plan_adapter::PreparedHydration>>,
+    prepared: Option<Box<super::plan_adapter::PreparedHydration>>,
     bulk: Option<Box<type_bridge_contract::query_plan::BuiltPlans>>,
     pub(crate) selection: Option<usize>,
     pub(crate) mapping: Option<usize>,
@@ -48,14 +48,14 @@ pub struct PlanFetchStack {
 }
 
 impl PlanFetchStack {
-    /// Use the unique manager root as both selection and mapping. The manager
-    /// proof consumes only this root, even when filters have helper bindings.
+    /// Select once over the unique manager root. The manager proof consumes
+    /// only this root, even when filters have helper bindings.
     pub(crate) fn prepare_manager_hydration(
         &mut self,
         registry: &DescriptorRegistry,
         provider_bytes: u64,
     ) -> Result<(), Diagnostic> {
-        if self.manager_hydration.is_some() || self.mapping.is_none() {
+        if self.prepared.is_some() || self.mapping.is_none() {
             return Ok(());
         }
         let [(root, _)] = self.model_slots.as_slice() else {
@@ -77,32 +77,106 @@ impl PlanFetchStack {
                 "manager partitions require a unique selected root",
             ));
         }
+        self.prepare_select_once(registry, provider_bytes)
+    }
+
+    /// Select once, as typed reads do: the selection is also the mapping,
+    /// and every model column hydrates by literal IID from its column of
+    /// the selection (a collected column's members from their own plan),
+    /// so the selection's match runs once. Keeps the plans when the stack
+    /// has no mapping of its own to drop.
+    pub(crate) fn prepare_select_once(
+        &mut self,
+        registry: &DescriptorRegistry,
+        provider_bytes: u64,
+    ) -> Result<(), Diagnostic> {
+        if self.prepared.is_some() || self.bulk.is_some() {
+            return Ok(());
+        }
+        let (Some(selection), Some(mapping)) = (self.selection, self.mapping) else {
+            return Ok(());
+        };
+        let QueryOutput::Rows { columns } = self.plans[selection].output() else {
+            return Ok(());
+        };
+        if selection == mapping
+            || self
+                .partitions
+                .iter()
+                .any(|(_, binding, _)| !columns.contains(binding))
+        {
+            return Ok(());
+        }
+        // Drop the mapping, then point every index past it one back.
+        let shift = |index: usize| if index > mapping { index - 1 } else { index };
+        let mut plans = self.plans.clone();
+        plans.remove(mapping);
+        let selection = shift(selection);
+        let partitions: Vec<_> = self
+            .partitions
+            .iter()
+            .map(|(index, binding, concrete)| (shift(*index), *binding, concrete.clone()))
+            .collect();
+        let mut sources: Vec<super::plan_adapter::HydrationSource> = partitions
+            .iter()
+            .map(|(index, binding, concrete)| (*index, *binding, concrete.clone(), selection))
+            .collect();
+        for column in &self.collected {
+            for (index, binding, concrete) in &column.partitions {
+                sources.push((
+                    shift(*index),
+                    *binding,
+                    concrete.clone(),
+                    shift(column.members),
+                ));
+            }
+        }
         let authority = MatchRequestAdapterAuthority::from_registry(registry)?;
-        let mut entries = super::plan_adapter::staged_fetch_entries(
-            &self.plans,
-            Some((0, &self.partitions)),
+        let entries = super::plan_adapter::staged_hydration_entries(
+            &plans,
+            &sources,
             authority.declared(),
             provider_bytes,
         )?;
-        entries.remove(1);
         type_bridge_contract::query_remote::validate_staged_result_refs(
             &entries,
             authority.declared(),
         )?;
-        self.plans.remove(1);
-        self.mapping = Some(0);
-        for (index, _, _) in &mut self.partitions {
-            *index -= 1;
+        self.plans = plans;
+        self.selection = Some(selection);
+        self.mapping = Some(selection);
+        self.partitions = partitions;
+        for column in &mut self.collected {
+            column.members = shift(column.members);
+            for (index, _, _) in &mut column.partitions {
+                *index = shift(*index);
+            }
         }
-        self.manager_hydration = Some(Box::new(super::plan_adapter::PreparedHydration {
+        self.prepared = Some(Box::new(super::plan_adapter::PreparedHydration {
             entries,
             authority,
         }));
         Ok(())
     }
 
+    /// The staged entries of a prepared stack, one per plan: the plan, or
+    /// a literal-IID hydration of its column.
+    pub(crate) fn hydration_entries(
+        &self,
+    ) -> Option<(
+        &[type_bridge_contract::query_remote::StagedPlan],
+        std::sync::Arc<type_bridge_contract::schema::DeclaredSchema>,
+    )> {
+        self.prepared.as_ref().map(|prepared| {
+            (
+                prepared.entries.as_slice(),
+                prepared.authority.shared_declared(),
+            )
+        })
+    }
+
     pub(crate) fn execution_program(&self) -> crate::execution_program::ExecutionProgram<'_> {
-        self.manager_hydration.as_ref().map_or(
+        self.prepared.as_ref().map_or(
             crate::execution_program::ExecutionProgram::Bound(self.plans()),
             |prepared| prepared.program(),
         )
@@ -362,7 +436,7 @@ pub(crate) fn build_under_authority(
                     hydration,
                     model_slots: slots,
                     schema_proof: None,
-                    manager_hydration: None,
+                    prepared: None,
                     rows: None,
                     collected: Vec::new(),
                     optional: Vec::new(),
@@ -515,7 +589,7 @@ pub(crate) fn build_under_authority(
         hydration,
         model_slots: slots,
         schema_proof: None,
-        manager_hydration: None,
+        prepared: None,
         rows: None,
         collected: Vec::new(),
         optional: Vec::new(),
@@ -1158,7 +1232,7 @@ impl PlanFetchStack {
     ) -> crate::QueryExecutionResourceLimits {
         limits.for_read_program(
             self.plans().len(),
-            if self.manager_hydration.is_some() {
+            if self.prepared.is_some() {
                 self.partitions.len()
             } else {
                 0
@@ -1992,7 +2066,7 @@ fn build_single_fetch(
         hydration,
         model_slots: model_slots.to_vec(),
         schema_proof: None,
-        manager_hydration: None,
+        prepared: None,
         rows: None,
         collected: Vec::new(),
         optional: Vec::new(),
