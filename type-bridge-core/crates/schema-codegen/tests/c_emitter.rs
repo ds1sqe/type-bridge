@@ -2325,30 +2325,8 @@ fn emitted_symbols_belong_to_the_allocated_model_families() {
     );
 }
 
-/// Roles whose member names collide: `manager` with the model's own
-/// `manager` family (so the member moves to `manager_2`), and `member` with
-/// the field `member-player`, whose getter is the role's player-union name.
-const ROLE_COLLISION_SOURCE: &str = "format: typebridge.schema/v2
-attributes:
-  name: { value: string }
-  member-player: { value: string }
-entities:
-  person:
-    owns:
-      name: { key: true }
-relations:
-  gathering:
-    owns:
-      member-player: { card: { min: 0, max: 1 } }
-    relates:
-      manager: {}
-      member: {}
-plays:
-  person:
-    gathering:
-      manager: {}
-      member: {}
-";
+/// Roles whose members move off colliding C (and Rust) names.
+const ROLE_COLLISION_SOURCE: &str = include_str!("fixtures/role-name-collisions.yaml");
 
 #[test]
 fn renamed_role_members_carry_their_player_unions_and_compile() {
@@ -2374,10 +2352,13 @@ fn renamed_role_members_carry_their_player_unions_and_compile() {
             )
         })
         .collect::<Vec<_>>();
-    // Each player union is named after the member it belongs to.
+    // Each player union is named after the member it belongs to. The
+    // relation itself moves off `gathering-manager`'s name.
+    let model = gathering.target_name().as_str();
+    assert_eq!(model, "acme_gathering_2");
     for (_, member, union) in &roles {
         let raw = member.strip_prefix("acme_").unwrap();
-        assert_eq!(union, &format!("acme_gathering_{raw}_player"), "{roles:?}");
+        assert_eq!(union, &format!("{model}_{raw}_player"), "{roles:?}");
     }
     assert!(
         roles

@@ -229,25 +229,13 @@ entities:
 #[test]
 fn create_role_reference_unions_move_off_model_references_and_compile() {
     use type_bridge_contract::id::{TypeId, TypeKind};
-    // A role two models play names a `{Relation}{Role}Ref` create union: here
-    // the reference of `gathering-manager`, then the model
-    // `mixed-link-participant-ref`. The member moves and the union follows.
+    // A role two models play names a `{Relation}{Role}Ref` create union:
+    // the reference of `gathering-manager` (in a schema whose C names move
+    // too), then the model `mixed-link-participant-ref`. The member moves
+    // and the union follows.
     let fixtures = [
         (
-            r"format: typebridge.schema/v2
-attributes:
-  name: { value: string }
-entities:
-  person: { owns: { name: { key: true } } }
-  robot: { owns: { name: { key: true } } }
-  gathering-manager: { owns: { name: { key: true } } }
-relations:
-  gathering:
-    relates: { manager: {} }
-plays:
-  person: { gathering: { manager: {} } }
-  robot: { gathering: { manager: {} } }
-",
+            include_str!("fixtures/role-name-collisions.yaml"),
             "gathering",
             "manager_2",
             "GatheringManager2Ref",
