@@ -430,7 +430,7 @@ impl SafetyConditionDomainIndex {
         {
             Ok(())
         } else {
-            Err(failure(
+            Err(Diagnostic::new(
                 ErrorCode::SAFETY_CONDITION_DOMAIN_INDEX_MISMATCH,
                 "safety-condition domain index does not match the exact transition declarations",
             ))
@@ -509,7 +509,7 @@ pub fn derive_safety_conditions_with_domain_index(
 ) -> Result<DerivedSafetyConditions, Diagnostic> {
     domain.ensure_bound_to(source_declared, target_declared)?;
     let operation_index = u32::try_from(operation_index).map_err(|_| {
-        failure(
+        Diagnostic::new(
             ErrorCode::SAFETY_CONDITION_OPERATION_INDEX_LIMIT,
             "operation index exceeds the canonical safety-condition range",
         )
@@ -1101,7 +1101,7 @@ fn annotation_subject_is_uninhabited(
 fn range_payload(annotation: &AnnotationFact) -> Result<&CanonicalValueRange, Diagnostic> {
     match annotation.value() {
         SchemaAnnotationValue::Range(range) => Ok(range),
-        _ => Err(failure(
+        _ => Err(Diagnostic::new(
             ErrorCode::SAFETY_CONDITION_MALFORMED_RANGE_TRANSITION,
             "range transition does not contain range payloads on both sides",
         )),
@@ -1124,7 +1124,7 @@ fn range_narrowing(
             .expect("canonical ranges are non-empty")
             .value_type();
         if old_domain != new_domain {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::SAFETY_CONDITION_INCOMPARABLE_RANGE_DOMAIN,
                 "range transition bounds use incomparable scalar domains",
             ));
@@ -1147,7 +1147,7 @@ fn range_narrowing(
 fn values_payload(annotation: &AnnotationFact) -> Result<&CanonicalValueSet, Diagnostic> {
     match annotation.value() {
         SchemaAnnotationValue::Values(values) => Ok(values),
-        _ => Err(failure(
+        _ => Err(Diagnostic::new(
             ErrorCode::SAFETY_CONDITION_MALFORMED_VALUES_TRANSITION,
             "values transition does not contain values payloads on both sides",
         )),
@@ -1172,7 +1172,7 @@ fn values_narrow(
         .expect("canonical value sets are non-empty")
         .value_type();
     if old_domain != new_domain {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::SAFETY_CONDITION_INCOMPARABLE_VALUES_DOMAIN,
             "values transition members use incomparable scalar domains",
         ));
@@ -1187,7 +1187,7 @@ fn compare_same_domain(
     right: &CanonicalValue,
 ) -> Result<Ordering, Diagnostic> {
     left.semantic_cmp_same_domain(right).ok_or_else(|| {
-        failure(
+        Diagnostic::new(
             ErrorCode::SAFETY_CONDITION_INCOMPARABLE_RANGE_DOMAIN,
             "range transition bounds use incomparable scalar domains",
         )
@@ -1282,7 +1282,7 @@ fn derive_cardinality_conditions(
             profile,
         )?,
         _ => {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::SAFETY_CONDITION_INVALID_CARDINALITY_SUBJECT,
                 "cardinality safety derivation requires an interface subject",
             ));
@@ -1301,7 +1301,7 @@ fn effective_cardinality(
         AnnotationSubjectId::Relates(_) => InterfaceKind::Relates,
         AnnotationSubjectId::Plays(_) => InterfaceKind::Plays,
         _ => {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::SAFETY_CONDITION_INVALID_CARDINALITY_SUBJECT,
                 "cardinality safety derivation requires an interface subject",
             ));
@@ -1337,7 +1337,7 @@ fn scalar_subject(subject: &AnnotationSubjectId) -> Result<ScalarSafetySubject, 
     match subject {
         AnnotationSubjectId::Value(value) => Ok(ScalarSafetySubject::Value(value.clone())),
         AnnotationSubjectId::Owns(owns) => Ok(ScalarSafetySubject::Owns(owns.clone())),
-        _ => Err(failure(
+        _ => Err(Diagnostic::new(
             ErrorCode::SAFETY_CONDITION_INVALID_SCALAR_SUBJECT,
             "value safety derivation requires a value or ownership subject",
         )),
@@ -1455,10 +1455,6 @@ fn find_fact<'a>(declared: &'a DeclaredSchema, id: &SchemaFactId) -> Option<&'a 
 }
 
 fn transition_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    failure(code, message)
-}
-
-fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
     Diagnostic::new(code, message)
 }
 

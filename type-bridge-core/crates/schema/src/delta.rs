@@ -162,7 +162,7 @@ pub fn apply_delta_with_function_dependencies(
         .ensure_supported_by(context.available_capabilities())?;
     let actual_source = managed_schema_state(source, context)?;
     if &actual_source != delta.source() {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::SCHEMA_DELTA_SOURCE_STATE_MISMATCH,
             "declared source does not match the delta source state",
         )
@@ -174,7 +174,7 @@ pub fn apply_delta_with_function_dependencies(
         .into_iter()
         .map(|(id, fact)| {
             let source = spans.get(&id).cloned().ok_or_else(|| {
-                failure(
+                Diagnostic::new(
                     ErrorCode::SCHEMA_DELTA_MISSING_SOURCE_SPAN,
                     format!("replayed fact {id:?} has no ephemeral source span"),
                 )
@@ -189,7 +189,7 @@ pub fn apply_delta_with_function_dependencies(
     )?;
     let actual_target = managed_schema_state(&target, context)?;
     if &actual_target != delta.target() {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::SCHEMA_DELTA_TARGET_STATE_MISMATCH,
             "replayed declaration does not match the delta target state",
         )
@@ -230,7 +230,7 @@ fn replay(
     for fact in source.facts() {
         let id = fact.id();
         let span = source.source(&id).cloned().ok_or_else(|| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::SCHEMA_DELTA_MISSING_SOURCE_SPAN,
                 format!("source fact {id:?} has no source span"),
             )
@@ -249,7 +249,7 @@ fn replay(
                 for fact in definitions {
                     let id = fact.id();
                     if facts.contains_key(&id) {
-                        return Err(failure(
+                        return Err(Diagnostic::new(
                             ErrorCode::SCHEMA_DELTA_DEFINE_COLLISION,
                             format!("define collides with existing fact {id:?}"),
                         )
@@ -272,7 +272,7 @@ fn replay(
                     .expect("redefine operation exposes replacement fact");
                 let id = expected.id();
                 if facts.get(&id) != Some(expected) {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::SCHEMA_DELTA_EXPECTED_FACT_MISMATCH,
                         format!("redefine expected fact does not match source at {id:?}"),
                     )
@@ -288,7 +288,7 @@ fn replay(
                     .expect("undefine operation exposes expected fact");
                 let id = expected.id();
                 if facts.get(&id) != Some(expected) {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::SCHEMA_DELTA_EXPECTED_FACT_MISMATCH,
                         format!("undefine expected fact does not match source at {id:?}"),
                     )
@@ -303,7 +303,7 @@ fn replay(
                         .iter()
                         .find(|dependent| facts.contains_key(*dependent))
                 {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::SCHEMA_DELTA_SURVIVOR_DEPENDENCY,
                         format!("cannot undefine {id:?} while dependent {survivor:?} survives"),
                     )
@@ -342,10 +342,7 @@ fn reject_opaque_function(
         .any(|fact| matches!(fact, SchemaFact::Function(function)
             if operation.kind() == SchemaOperationKind::Redefine || !dependencies.contains_key(function.id())));
     if contains_function {
-        return Err(failure(
-            ErrorCode::UNSUPPORTED_FUNCTION_MIGRATION,
-            "function body replacement is unsupported; remove the function in one migration and add it in the next",
-        )
+        return Err(Diagnostic::new(ErrorCode::UNSUPPORTED_FUNCTION_MIGRATION, "function body replacement is unsupported; remove the function in one migration and add it in the next")
         .into());
     }
     Ok(())
@@ -356,19 +353,19 @@ fn synthetic_span(operation_index: usize, fact_index: usize) -> Result<SourceSpa
         .checked_mul(1_000)
         .and_then(|value| value.checked_add(fact_index))
         .ok_or_else(|| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::SCHEMA_DELTA_SPAN_OVERFLOW,
                 "synthetic span ordinal overflow",
             )
         })?;
     let byte_start = u64::try_from(ordinal).map_err(|_| {
-        failure(
+        Diagnostic::new(
             ErrorCode::SCHEMA_DELTA_SPAN_OVERFLOW,
             "synthetic span byte overflow",
         )
     })?;
     let line = u32::try_from(ordinal + 1).map_err(|_| {
-        failure(
+        Diagnostic::new(
             ErrorCode::SCHEMA_DELTA_SPAN_OVERFLOW,
             "synthetic span line overflow",
         )
@@ -382,10 +379,6 @@ fn synthetic_span(operation_index: usize, fact_index: usize) -> Result<SourceSpa
         line,
         2,
     )
-}
-
-fn failure(code: ErrorCode, message: impl Into<String>) -> Diagnostic {
-    Diagnostic::new(code, message)
 }
 
 #[allow(dead_code)]

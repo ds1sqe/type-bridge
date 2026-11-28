@@ -38,7 +38,7 @@ impl FactDependencyGraph {
         for fact in facts {
             let id = fact.id();
             if inventory.insert(id.clone(), fact.clone()).is_some() {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::SCHEMA_DELTA_DUPLICATE_FACT,
                     format!("duplicate fact identity in dependency inventory: {id:?}"),
                 ));
@@ -122,7 +122,7 @@ impl FactDependencyGraph {
         for (dependent, prerequisites) in &self.dependencies {
             for prerequisite in prerequisites {
                 if !self.dependencies.contains_key(prerequisite) {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::SCHEMA_DELTA_MISSING_DEPENDENCY,
                         format!("fact {dependent:?} requires absent fact {prerequisite:?}"),
                     ));
@@ -174,7 +174,7 @@ pub(crate) fn plan_schema_operations_with_function_dependencies(
             source_facts.get(id).or_else(|| target_facts.get(id))
             && (redefined.contains(id) || !function_dependencies.contains_key(function.id()))
         {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::UNSUPPORTED_FUNCTION_MIGRATION,
                 "function body replacement is unsupported; remove the function in one migration and add it in the next",
             ));
@@ -312,13 +312,10 @@ fn dependencies_for(
                     &mut BTreeSet::new(),
                 )
                 .ok_or_else(|| {
-                    failure(
-                        ErrorCode::SCHEMA_DELTA_MISSING_SPECIALIZATION_PATH,
-                        format!(
+                    Diagnostic::new(ErrorCode::SCHEMA_DELTA_MISSING_SPECIALIZATION_PATH, format!(
                             "role specialization has no subtype path from {:?} to {parent_relation:?}",
                             fact.id().relation()
-                        ),
-                    )
+                        ))
                 })?;
                 dependencies.extend(path.into_iter().map(SchemaFactId::Sub));
             }
@@ -333,13 +330,13 @@ fn dependencies_for(
         SchemaFact::Function(fact) => {
             for label in fact.schema_references() {
                 let candidates = labels.get(label).ok_or_else(|| {
-                    failure(
+                    Diagnostic::new(
                         ErrorCode::SCHEMA_DELTA_MISSING_FUNCTION_REFERENCE,
                         format!("function references absent schema label {label:?}"),
                     )
                 })?;
                 if candidates.len() != 1 {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::SCHEMA_DELTA_AMBIGUOUS_FUNCTION_REFERENCE,
                         format!("function schema label {label:?} is ambiguous"),
                     ));
@@ -529,8 +526,4 @@ fn strongly_connected_components(
         }
     }
     state.components
-}
-
-fn failure(code: ErrorCode, message: impl Into<String>) -> Diagnostic {
-    Diagnostic::new(code, message)
 }
