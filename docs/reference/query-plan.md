@@ -497,7 +497,9 @@ the same program gives the same canonical bytes in every language:
   `input` call order.
 - `exact`, `subtypes`, `field`, `links`, `compare` and `let_` add to the
   plan's single leading `match`, in call order. A plan with no such call has
-  no match stage.
+  no match stage. After `rematch()` they add to a match stage after the
+  stages so far instead, in call order (a read re-matches after its
+  window: see selected-window re-matching).
 - `not`, `optional` (TypeQL `try`) and `or`/`or_branch` open a nested
   conjunction that later patterns join until `end`; `isa`, `links_as`,
   `reachable` and `function_call` add the remaining patterns. `let_` always
@@ -690,6 +692,7 @@ The last step decides what the statement answers (`StepResult`):
 | Last step | Recorded terminal | Result |
 |---|---|---|
 | a thing, `select`, `cross` (read) | `returning` the columns; without a limit of its own (an offset alone is not one), `limit 100001` | `Rows`; more than 100000 rows is `query_model_complete_rows_exceeded` |
+| `select` with a collected column | the window over the other columns, the members' later match, `returning` the columns | `Rows`, each collected column a list per row |
 | `Thing::get(..)` as the result | `limit 2` | `Optional`; two rows is `query_model_exactly_one` |
 | `.first()` | `limit 1` | `Optional` |
 | `.one()` | `limit 2` | `One`; zero or two rows is `query_model_exactly_one` |
@@ -707,17 +710,44 @@ narrows before a write instead (`sort; limit 1; update`). On a `set`,
 `link`, `insert` or `put` they narrow the models it answers, not the rows
 it writes: `set(..).first()` updates every match and answers one, so
 `sort(..).limit(1).set(..)` is the way to update one. The row count is
-proved with the models, before the provider commits on a direct target,
-so `set(..).one()` over another number of rows is rolled back
-(`query_model_exactly_one`). After a `delete` they are refused
+proved before the provider commits, so `set(..).one()` over another
+number of rows is rolled back (`query_model_exactly_one`): with the
+models on a direct or borrowed target, and by the server over a proxy,
+whose staged entry carries the row range (`answer_rows`). After a `delete` they are refused
 (`query_plan_fetch_not_last`), since its snapshot fetch comes first:
 narrow the match before the delete. A window after a write gets the IID
 tie-break.
 
 A column is a model, an optional model (TypeQL `try`, absent in rows
-where it does not match) or a value. An optional column's refinements of
-required things stay outside its `try`, and a thing the plan also
-requires is reported as required. A collected list is not a column yet.
+where it does not match), a value or a collected list. An optional
+column's refinements of required things stay outside its `try`, and a
+thing the plan also requires is reported as required.
+
+A collected column (`Column::Collect(thing)`) gives each row of the other
+columns the distinct models of `thing` that match with it, in IID order,
+and an empty list when none does: it neither filters nor multiplies rows,
+so the window, `first` and `one` count the rows of the other columns. The
+step records the window over the row's columns, then a later match with
+each collected thing (and what only its conditions reach) in a `try` of
+its own, then `select` of the row's columns and members, `distinct`:
+
+```typeql
+match $account isa! account; $account has account-id $account_account_id;
+select $account, $account_account_id; distinct;
+sort $account_account_id asc; limit 2;
+match try { $purchase isa! purchase, links (buyer: $account); };
+select $account, $purchase; distinct;
+```
+
+Members are not windowed; their total in an answer is bounded by the
+`collection_members` budget (`query_model_collection_limit`). The
+collected thing is read by its column alone: another column, a sort, an
+earlier step, or a member's join to a thing the window drops is refused
+(`query_plan_step_collect_scope`). A plan that writes has no collected
+column (`query_plan_step_collect_write`), and a row with no model column
+beside a collected one is `plan_returning_models_shape`. The fetch stack
+answers the rows as any read and fetches each collected column's members
+beside each row, proved as models of their own.
 
 Each comparison reads its own field binding, as typed reads record a
 predicate, so two comparisons of a multi-valued attribute are about two
@@ -737,7 +767,10 @@ same on every target: `explain()` needs no connection, and staging emits
 the same program as its `type_bridge.plan.program` TRACE event.
 `stage(transaction, limits)` queues it on a direct or proxy transaction;
 models over `limits` refuse the commit (the proof runs before the
-provider commits directly, and inside the atomic reply on a proxy).
+provider commits directly, and inside the atomic reply on a proxy). A
+statement's outcome JSON (`StepOutcome::to_json`) gives the model result,
+each row's row of it (`model_rows`) and, per collected column, its
+members' model result and each row's member rows (`collected`).
 `Database::read_step` and `write_step` run one statement in its own
 transaction.
 
@@ -1132,6 +1165,15 @@ and is omitted from canonical bytes. Any present dimension requires
 Execution and signed-reply verification charge these dimensions across the
 entire stack. Local execution uses the same semantic counters.
 
+
+A staged entry answering rows or documents can carry `answer_rows: {min,
+max}`: the executor fails the transaction with `query_model_exactly_one`
+before it commits when the entry's answer has another number of rows (or
+documents). A step write whose result is exactly one model carries
+`{min: 1, max: 1}` over a proxy. The field is omitted when absent, so
+other requests' bytes and fingerprints do not change; client and server
+run one release, so no capability announces it. A range whose `min`
+exceeds its `max`, or on another answer, is `query_remote_answer_rows`.
 
 A staged read entry can carry `hydration: {source_plan, source_column, provider_bytes}`
 when the executor advertises `query.stage.hydration-v1`. The zero-based indices

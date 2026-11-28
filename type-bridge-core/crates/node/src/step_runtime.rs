@@ -570,8 +570,9 @@ pub fn step_put(
     )))
 }
 
-/// Select columns: `kinds[i]` is `model` or `optional` (with `things[i]`)
-/// or `value` (with `values[i]`).
+/// Select columns: `kinds[i]` is `model`, `optional` or `collect` (with
+/// `things[i]`) or `value` (with `values[i]`). A collected column lists,
+/// per row, the models of its thing that match there.
 #[napi(js_name = "stepSelect")]
 pub fn step_select(
     kinds: Vec<String>,
@@ -594,6 +595,7 @@ pub fn step_select(
             |(kind, (thing, value))| match (kind.as_str(), thing, value) {
                 ("model", Some(thing), _) => Ok(Column::Model(thing.inner.clone())),
                 ("optional", Some(thing), _) => Ok(Column::Optional(thing.inner.clone())),
+                ("collect", Some(thing), _) => Ok(Column::Collect(thing.inner.clone())),
                 ("value", _, Some(value)) => Ok(Column::Value(value.inner.clone())),
                 _ => Err(unknown()),
             },
@@ -630,6 +632,9 @@ fn result_json(result: &StepResult) -> serde_json::Value {
                     serde_json::json!({"kind": "model", "type": type_id, "optional": optional})
                 }
                 ResultColumn::Value => serde_json::json!({"kind": "value"}),
+                ResultColumn::Collect { type_id } => {
+                    serde_json::json!({"kind": "collect", "type": type_id})
+                }
             })
             .collect::<Vec<_>>()
     };

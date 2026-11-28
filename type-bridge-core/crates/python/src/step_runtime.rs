@@ -401,8 +401,9 @@ fn create(
     Ok((PyStep(step), PyStepThing(thing)))
 }
 
-/// Select `columns` as the result: `("model" | "optional", thing)` or
-/// `("value", value)`.
+/// Select `columns` as the result: `("model" | "optional" | "collect",
+/// thing)` or `("value", value)`. A collected column lists, per row, the
+/// models of its thing that match there.
 #[pyfunction]
 fn _step_select(columns: Vec<(String, Bound<'_, PyAny>)>) -> PyResult<PyStep> {
     let columns = columns
@@ -411,11 +412,12 @@ fn _step_select(columns: Vec<(String, Bound<'_, PyAny>)>) -> PyResult<PyStep> {
             Ok(match kind.as_str() {
                 "model" => Column::Model(column.cast::<PyStepThing>()?.get().0.clone()),
                 "optional" => Column::Optional(column.cast::<PyStepThing>()?.get().0.clone()),
+                "collect" => Column::Collect(column.cast::<PyStepThing>()?.get().0.clone()),
                 "value" => Column::Value(column.cast::<PyStepValue>()?.get().0.clone()),
                 _ => {
                     return Err(invalid(
                         ErrorCode::PLAN_BUILDER_HANDLE_UNKNOWN,
-                        "a column is a model, an optional model or a value",
+                        "a column is a model, an optional model, a value or a collected model",
                     ));
                 }
             })
@@ -446,6 +448,9 @@ fn result_json(result: &StepResult) -> serde_json::Value {
                     serde_json::json!({"kind": "model", "type": type_id, "optional": optional})
                 }
                 ResultColumn::Value => serde_json::json!({"kind": "value"}),
+                ResultColumn::Collect { type_id } => {
+                    serde_json::json!({"kind": "collect", "type": type_id})
+                }
             })
             .collect::<Vec<_>>()
     };

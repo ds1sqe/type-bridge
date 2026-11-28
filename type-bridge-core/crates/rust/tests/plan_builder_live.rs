@@ -395,3 +395,78 @@ async fn sdk_step_purchase_builds_explains_stages_and_fires_directly_and_over_th
     drop_database(direct).await;
     drop_database(proxied).await;
 }
+
+/// A native step read with a collected column answers each account once
+/// with its purchases, an account without one with none; its window
+/// counts accounts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn sdk_step_collected_purchases_window_their_accounts() {
+    if !staged_live::given_rows_supported("sdk_step_collected_purchases_window_their_accounts")
+        .await
+    {
+        return;
+    }
+    use type_bridge::__steps::{self, Column, StepOutcome, Thing, select};
+    use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
+    use type_bridge_contract::query_plan::OrderDirection;
+    let account = Thing::exact(TypeId::new(TypeKind::Entity, "account").unwrap());
+    let purchase = Thing::exact(TypeId::new(TypeKind::Relation, "purchase").unwrap());
+    let purchase =
+        purchase.and(purchase.links(RoleId::new("purchase", "buyer").unwrap(), &account));
+    let read = |limit: u64| {
+        let read = select(vec![
+            Column::Model(account.clone()),
+            Column::Collect(purchase.clone()),
+        ])
+        .sort(vec![(
+            account.field(AttributeId::new("account-id").unwrap()),
+            OrderDirection::Ascending,
+        )])
+        .limit(limit);
+        __steps::program::<purchase_models::Shop>(&read).expect("built")
+    };
+    let (name, seeded_db) = seeded("sdk-steps-collect").await;
+    seeded_db
+        .execute_raw(
+            r#"insert $a2 isa account, has account-id "A2", has balance 10;
+               $a3 isa account, has account-id "A3", has balance 10;"#,
+            type_bridge_orm::TxType::Write,
+        )
+        .await
+        .expect("accounts");
+    seeded_db
+        .execute_raw(
+            r#"match $a1 isa account, has account-id "A1"; $a2 isa account, has account-id "A2";
+               $i isa item, has item-id "I1";
+               insert (buyer: $a1, item: $i) isa purchase, has order-id "O1";
+               (buyer: $a1, item: $i) isa purchase, has order-id "O2";
+               (buyer: $a1, item: $i) isa purchase, has order-id "O3";
+               (buyer: $a2, item: $i) isa purchase, has order-id "O4";
+               (buyer: $a2, item: $i) isa purchase, has order-id "O5";"#,
+            type_bridge_orm::TxType::Write,
+        )
+        .await
+        .expect("purchases");
+    let options = type_bridge::ConnectionOptions::new(
+        std::env::var("TYPEDB_ADDRESS").unwrap_or_else(|_| "localhost:1730".into()),
+        name,
+    )
+    .http_port(connect_options().http_port);
+    let db = type_bridge::Database::connect(options)
+        .await
+        .expect("sdk connect")
+        .with_schema(purchase_models::package())
+        .expect("schema bound");
+    for (limit, expected) in [(2, vec![3, 2]), (3, vec![3, 2, 0])] {
+        let outcome = __steps::read(&db, &read(limit)).await.expect("read");
+        let StepOutcome::Models(models) = outcome else {
+            panic!("rows of models, not {outcome:?}")
+        };
+        let members: Vec<usize> = (0..models.row_count())
+            .map(|row| models.collections()[0].members(row).len())
+            .collect();
+        assert_eq!(members, expected, "limit {limit}");
+    }
+    drop_database(seeded_db).await;
+}

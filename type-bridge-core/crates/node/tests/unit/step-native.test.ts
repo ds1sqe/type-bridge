@@ -11,6 +11,7 @@ import { planAuthorityHandle } from "../../typescript/plan-internals.js";
 // part of the package's typed native module yet.
 interface StepThing {
   and(condition: StepCondition): StepThing;
+  links(role: string, player: StepThing): StepCondition;
   field(label: string): StepValue;
   set(owns: string[], values: StepValue[]): Step;
   step(): Step;
@@ -21,6 +22,7 @@ interface StepValue {
 type StepCondition = object;
 interface Step {
   count(): Step;
+  limit(rows: number): Step;
 }
 interface StepProgram {
   planBytes(): Buffer[];
@@ -28,7 +30,11 @@ interface StepProgram {
   resultJson(): string;
 }
 interface StepNative {
-  NodeStepThing: { get(type: string, key: string, value: StepValue): StepThing };
+  NodeStepThing: {
+    get(type: string, key: string, value: StepValue): StepThing;
+    exact(type: string): StepThing;
+  };
+  stepSelect(kinds: string[], things: (StepThing | null)[], values: (StepValue | null)[]): Step;
   NodeStepValue: {
     literal(valueType: string, value: unknown): StepValue;
     arith(op: string, lhs: StepValue, rhs: StepValue): StepValue;
@@ -180,5 +186,26 @@ test("native steps refuse a model answer without a registry and a thing used bef
   assert.throws(
     () => native.NodeStepProgram.withAuthority(authority, native.stepPlan([early, created.step]).count()),
     /query_plan_step_not_created/,
+  );
+});
+
+test("a collected column reaches the step core as a model read only by its column", () => {
+  const { NodeStepThing: Thing } = native;
+  const account = Thing.exact(ACCOUNT);
+  let purchase = Thing.exact(PURCHASE);
+  purchase = purchase.and(purchase.links(role("buyer"), account));
+  const collected = native.stepSelect(["model", "collect"], [account, purchase], [null, null]).limit(2);
+  assert.throws(
+    () => native.NodeStepProgram.withAuthority(authority, collected),
+    /plan_returning_models_shape/,
+  );
+  const twice = native.stepSelect(
+    ["model", "model", "collect"],
+    [account, purchase, purchase],
+    [null, null, null],
+  );
+  assert.throws(
+    () => native.NodeStepProgram.withAuthority(authority, twice),
+    /query_plan_step_collect_scope/,
   );
 });

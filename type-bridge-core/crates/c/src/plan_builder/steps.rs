@@ -28,6 +28,7 @@ pub const TYPE_BRIDGE_PLAN_STEP_SUBTYPES: u32 = 2;
 pub const TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL: u32 = 1;
 pub const TYPE_BRIDGE_PLAN_STEP_COLUMN_OPTIONAL: u32 = 2;
 pub const TYPE_BRIDGE_PLAN_STEP_COLUMN_VALUE: u32 = 3;
+pub const TYPE_BRIDGE_PLAN_STEP_COLUMN_COLLECT: u32 = 4;
 
 /// Results accepted by [`type_bridge_plan_step_result`].
 pub const TYPE_BRIDGE_PLAN_STEP_FIRST: u32 = 1;
@@ -556,8 +557,9 @@ pub unsafe extern "C" fn type_bridge_plan_step_insert(
 }
 
 /// Select `count` columns as the result, one tuple per row: each a step
-/// thing's model (MODEL), an optional model (OPTIONAL) or a step value
-/// (VALUE).
+/// thing's model (MODEL), an optional model (OPTIONAL), a step value
+/// (VALUE) or the models of a step thing that match with the row
+/// (COLLECT).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_plan_step_select(
     builder: *mut TypeBridgePlanBuilder,
@@ -579,6 +581,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_select(
                     TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL => b.step_thing(id).map(Column::Model),
                     TYPE_BRIDGE_PLAN_STEP_COLUMN_OPTIONAL => b.step_thing(id).map(Column::Optional),
                     TYPE_BRIDGE_PLAN_STEP_COLUMN_VALUE => b.step_value(id).map(Column::Value),
+                    TYPE_BRIDGE_PLAN_STEP_COLUMN_COLLECT => b.step_thing(id).map(Column::Collect),
                     _ => b.constant(None),
                 };
                 match (column, out.as_mut()) {

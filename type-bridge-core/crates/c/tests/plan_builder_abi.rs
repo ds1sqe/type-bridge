@@ -2686,8 +2686,39 @@ type StagedTransaction = c_void;
 const STEP_COUNT: u32 = 3;
 const STEP_EXACT: u32 = 1;
 const LESS_OR_EQUAL: u32 = 4;
+const STEP_COLUMN_MODEL: u32 = 1;
+const STEP_COLUMN_COLLECT: u32 = 4;
+const STEP_ASCENDING: u32 = 1;
 
 unsafe extern "C" {
+    fn type_bridge_plan_step_links(
+        b: *mut Builder,
+        relation: u32,
+        role: u32,
+        player: u32,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_select(
+        b: *mut Builder,
+        kinds: *const u32,
+        columns: *const u32,
+        count: usize,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_sort(
+        b: *mut Builder,
+        step: u32,
+        values: *const u32,
+        directions: *const u32,
+        count: usize,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_limit(
+        b: *mut Builder,
+        step: u32,
+        rows: u64,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
     fn type_bridge_plan_step_thing(
         b: *mut Builder,
         mode: u32,
@@ -3097,98 +3128,8 @@ relation purchase, relates buyer, relates item, owns order-id;",
         let p = B::new();
         let first = build_step(&p, step_purchase(&p, "O1", true), &package);
         let second = build_step(&p, step_purchase(&p, "O2", true), &package);
-        let mut errors = ptr::null_mut();
-        let mut runtime = ptr::null_mut();
-        let mut database = ptr::null_mut();
-        let mut transaction = ptr::null_mut();
-        let outcomes;
-        // SAFETY: every handle is live for its calls and released here;
-        // each call gets distinct writable output slots.
-        unsafe {
-            let config = type_bridge_c::TypeBridgeRuntimeConfigV1 {
-                struct_size: u32::try_from(size_of::<type_bridge_c::TypeBridgeRuntimeConfigV1>())
-                    .unwrap(),
-                version: 1,
-                worker_threads: 1,
-                reserved0: 0,
-                reserved: [0; 4],
-            };
-            assert_eq!(
-                type_bridge_runtime_open_v1(&config, &mut runtime, &mut errors),
-                TypeBridgeStatus::Ok
-            );
-            let mut connection: type_bridge_c::TypeBridgeDatabaseConfig = std::mem::zeroed();
-            connection.struct_size =
-                u32::try_from(size_of::<type_bridge_c::TypeBridgeDatabaseConfig>()).unwrap();
-            connection.version = 2;
-            connection.address = view(address.as_bytes());
-            connection.database = view(name.as_bytes());
-            connection.username = view(b"admin");
-            connection.password = view(b"password");
-            connection.http_port = http_port;
-            assert_eq!(
-                type_bridge_database_open_with_query_limits(
-                    runtime,
-                    package.handle,
-                    &connection,
-                    ptr::null(),
-                    0,
-                    ptr::null(),
-                    &mut database,
-                    &mut errors,
-                ),
-                TypeBridgeStatus::Ok
-            );
-            assert_eq!(
-                type_bridge_database_transaction(database, 2, &mut transaction, &mut errors),
-                TypeBridgeStatus::Ok
-            );
-            let stage = |program| {
-                let mut staged = ptr::null_mut();
-                let mut errors = ptr::null_mut();
-                assert_eq!(
-                    type_bridge_staged_transaction_stage_step(
-                        transaction,
-                        program,
-                        &mut staged,
-                        &mut errors
-                    ),
-                    TypeBridgeStatus::Ok
-                );
-                staged
-            };
-            let mut staged = [stage(first), stage(second)];
-            assert_eq!(
-                type_bridge_staged_transaction_commit(transaction, &mut errors),
-                TypeBridgeStatus::Ok
-            );
-            outcomes = staged.map(|staged| {
-                let mut bytes = ptr::null_mut();
-                let mut errors = ptr::null_mut();
-                assert_eq!(
-                    type_bridge_staged_step_outcome(staged, &mut bytes, &mut errors),
-                    TypeBridgeStatus::Ok
-                );
-                take_bytes(bytes)
-            });
-            for staged in &mut staged {
-                type_bridge_staged_step_free(staged);
-            }
-            type_bridge_staged_transaction_close(&mut transaction);
-            assert_eq!(
-                type_bridge_database_close(&mut database, &mut errors),
-                TypeBridgeStatus::Ok
-            );
-            assert_eq!(
-                type_bridge_runtime_close(&mut runtime, &mut errors),
-                TypeBridgeStatus::Ok
-            );
-            let mut programs = [first, second];
-            for program in &mut programs {
-                type_bridge_step_program_free(program);
-            }
-        }
-        outcomes
+        // SAFETY: both programs are live and released by the call.
+        unsafe { fire_steps(&address, &name, http_port, &package, vec![first, second]) }
     });
     let purchases = setup.block_on(async {
         let rows = match admin
@@ -3214,6 +3155,115 @@ relation purchase, relates buyer, relates item, owns order-id;",
         ]
     );
     assert_eq!(purchases, 1);
+}
+
+/// Open a runtime, the database `name` under `package` and one write
+/// transaction, stage `programs` in order, commit, and answer each
+/// program's outcome JSON. The programs are freed.
+///
+/// # Safety
+///
+/// Every program must be live and owned by the caller.
+unsafe fn fire_steps(
+    address: &str,
+    name: &str,
+    http_port: u32,
+    package: &OpenPackage,
+    mut programs: Vec<*mut StepProgram>,
+) -> Vec<String> {
+    let mut errors = ptr::null_mut();
+    let mut runtime = ptr::null_mut();
+    let mut database = ptr::null_mut();
+    let mut transaction = ptr::null_mut();
+    // SAFETY: every handle is live for its calls and released here;
+    // each call gets distinct writable output slots.
+    unsafe {
+        let config = type_bridge_c::TypeBridgeRuntimeConfigV1 {
+            struct_size: u32::try_from(size_of::<type_bridge_c::TypeBridgeRuntimeConfigV1>())
+                .unwrap(),
+            version: 1,
+            worker_threads: 1,
+            reserved0: 0,
+            reserved: [0; 4],
+        };
+        assert_eq!(
+            type_bridge_runtime_open_v1(&config, &mut runtime, &mut errors),
+            TypeBridgeStatus::Ok
+        );
+        let mut connection: type_bridge_c::TypeBridgeDatabaseConfig = std::mem::zeroed();
+        connection.struct_size =
+            u32::try_from(size_of::<type_bridge_c::TypeBridgeDatabaseConfig>()).unwrap();
+        connection.version = 2;
+        connection.address = view(address.as_bytes());
+        connection.database = view(name.as_bytes());
+        connection.username = view(b"admin");
+        connection.password = view(b"password");
+        connection.http_port = http_port;
+        assert_eq!(
+            type_bridge_database_open_with_query_limits(
+                runtime,
+                package.handle,
+                &connection,
+                ptr::null(),
+                0,
+                ptr::null(),
+                &mut database,
+                &mut errors,
+            ),
+            TypeBridgeStatus::Ok
+        );
+        assert_eq!(
+            type_bridge_database_transaction(database, 2, &mut transaction, &mut errors),
+            TypeBridgeStatus::Ok
+        );
+        let stage = |program| {
+            let mut staged = ptr::null_mut();
+            let mut errors = ptr::null_mut();
+            assert_eq!(
+                type_bridge_staged_transaction_stage_step(
+                    transaction,
+                    program,
+                    &mut staged,
+                    &mut errors
+                ),
+                TypeBridgeStatus::Ok
+            );
+            staged
+        };
+        let mut staged: Vec<_> = programs.iter().map(|program| stage(*program)).collect();
+        assert_eq!(
+            type_bridge_staged_transaction_commit(transaction, &mut errors),
+            TypeBridgeStatus::Ok
+        );
+        let outcomes: Vec<String> = staged
+            .iter()
+            .map(|staged| {
+                let mut bytes = ptr::null_mut();
+                let mut errors = ptr::null_mut();
+                assert_eq!(
+                    type_bridge_staged_step_outcome(*staged, &mut bytes, &mut errors),
+                    TypeBridgeStatus::Ok
+                );
+                take_bytes(bytes)
+            })
+            .collect();
+        for staged in &mut staged {
+            type_bridge_staged_step_free(staged);
+        }
+        type_bridge_staged_transaction_close(&mut transaction);
+        assert_eq!(
+            type_bridge_database_close(&mut database, &mut errors),
+            TypeBridgeStatus::Ok
+        );
+        assert_eq!(
+            type_bridge_runtime_close(&mut runtime, &mut errors),
+            TypeBridgeStatus::Ok
+        );
+        for program in &mut programs {
+            type_bridge_step_program_free(program);
+        }
+        outcomes
+    }
 }
 
 #[test]
@@ -3271,4 +3321,113 @@ fn c_step_build_refuses_a_package_other_than_the_captured_one() {
     let mut program = build_step(&p, step, &package);
     // SAFETY: the program handle is owned here.
     unsafe { type_bridge_step_program_free(&mut program) };
+}
+
+/// Each account once with its purchases, sorted by id, under `limit`.
+fn step_collected_purchases(p: &B, limit: u64) -> u32 {
+    // SAFETY (every call below): a live builder, valid views and arrays,
+    // and one writable output slot per id.
+    unsafe {
+        let account_type =
+            p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("account"), out));
+        let purchase_type =
+            p.id(|b, out| type_bridge_plan_builder_type(b, RELATION, p.text("purchase"), out));
+        let account_key = p
+            .id(|b, out| type_bridge_plan_builder_owns(b, account_type, p.text("account-id"), out));
+        let buyer =
+            p.id(|b, out| type_bridge_plan_builder_role(b, purchase_type, p.text("buyer"), out));
+        let account = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, account_type, out));
+        let purchase =
+            p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, purchase_type, out));
+        let joined = p.id(|b, out| type_bridge_plan_step_links(b, purchase, buyer, account, out));
+        let purchase = p.id(|b, out| type_bridge_plan_step_thing_and(b, purchase, joined, out));
+        let kinds = [STEP_COLUMN_MODEL, STEP_COLUMN_COLLECT];
+        let columns = [account, purchase];
+        let rows = p
+            .id(|b, out| type_bridge_plan_step_select(b, kinds.as_ptr(), columns.as_ptr(), 2, out));
+        let key = p.id(|b, out| type_bridge_plan_step_field(b, account, account_key, out));
+        let sorted = p.id(|b, out| {
+            type_bridge_plan_step_sort(b, rows, [key].as_ptr(), [STEP_ASCENDING].as_ptr(), 1, out)
+        });
+        p.id(|b, out| type_bridge_plan_step_limit(b, sorted, limit, out))
+    }
+}
+
+/// A C step read with a collected column answers each account once with
+/// its purchases, an account without one with none; its window counts
+/// accounts.
+#[test]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+fn c_step_collected_purchases_window_their_accounts() {
+    let address = std::env::var("TYPEDB_ADDRESS").expect("TYPEDB_ADDRESS");
+    let http_port: u32 = std::env::var("TYPEDB_HTTP_PORT")
+        .expect("TYPEDB_HTTP_PORT")
+        .parse()
+        .unwrap();
+    let prefix =
+        std::env::var("TB_STAGED_DATABASE_PREFIX").unwrap_or_else(|_| "type_bridge_".to_owned());
+    let name = format!("{prefix}c_steps_collect_{}", std::process::id());
+    let setup = tokio::runtime::Runtime::new().unwrap();
+    let admin = setup.block_on(async {
+        let mut options = type_bridge_orm::ConnectOptions::default();
+        options.http_port = u16::try_from(http_port).unwrap();
+        let db = type_bridge_orm::Database::connect_with_options(
+            &address, &name, "admin", "password", options,
+        )
+        .await
+        .unwrap();
+        db.create_database().await.unwrap();
+        for (query, kind) in [
+            (
+                "define
+attribute item-id, value string; attribute stock, value integer; attribute price, value integer;
+attribute account-id, value string; attribute balance, value integer;
+attribute order-id, value string; attribute name, value string; attribute on-call, value boolean;
+entity item, owns item-id, owns stock, owns price, plays purchase:item;
+entity account, owns account-id, owns balance, plays purchase:buyer;
+entity doctor, owns name, owns on-call;
+relation purchase, relates buyer, relates item, owns order-id;",
+                type_bridge_orm::TxType::Schema,
+            ),
+            (
+                r#"insert $i isa item, has item-id "I1", has stock 1, has price 40;
+                   $a1 isa account, has account-id "A1", has balance 100;
+                   $a2 isa account, has account-id "A2", has balance 10;
+                   $a3 isa account, has account-id "A3", has balance 10;
+                   (buyer: $a1, item: $i) isa purchase, has order-id "O1";
+                   (buyer: $a1, item: $i) isa purchase, has order-id "O2";
+                   (buyer: $a1, item: $i) isa purchase, has order-id "O3";
+                   (buyer: $a2, item: $i) isa purchase, has order-id "O4";
+                   (buyer: $a2, item: $i) isa purchase, has order-id "O5";"#,
+                type_bridge_orm::TxType::Write,
+            ),
+        ] {
+            db.execute_raw(query, kind).await.unwrap();
+        }
+        db
+    });
+    let fired = std::panic::catch_unwind(|| {
+        let fixture = purchase_package();
+        let package = OpenPackage::new(&fixture);
+        let p = B::new();
+        let two = build_step(&p, step_collected_purchases(&p, 2), &package);
+        let three = build_step(&p, step_collected_purchases(&p, 3), &package);
+        // SAFETY: both programs are live and released by the call.
+        unsafe { fire_steps(&address, &name, http_port, &package, vec![two, three]) }
+    });
+    setup.block_on(async { admin.delete_database().await.unwrap() });
+    let members: Vec<Vec<usize>> = fired
+        .expect("the reads fire")
+        .iter()
+        .map(|outcome| {
+            let outcome: serde_json::Value = serde_json::from_str(outcome).unwrap();
+            outcome["collected"][0]["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row.as_array().unwrap().len())
+                .collect()
+        })
+        .collect();
+    assert_eq!(members, [vec![3, 2], vec![3, 2, 0]]);
 }

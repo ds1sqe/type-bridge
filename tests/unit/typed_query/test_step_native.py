@@ -13,6 +13,7 @@ from type_bridge_core import (
     _Step,
     _step_insert,
     _step_plan,
+    _step_select,
     _StepProgram,
     _StepThing,
     _StepValue,
@@ -165,3 +166,17 @@ def test_identities_and_spellings_are_checked_at_once() -> None:
     assert getattr(raised.value, "code", None) == "invalid_model_identity"
     with pytest.raises(TypeBridgeError):
         _long(1).compare("roughly", _long(2))
+
+
+def test_a_collected_column_reaches_the_step_core_as_a_model_read_only_by_its_column() -> None:
+    account = _StepThing.exact(ACCOUNT)
+    purchase = _StepThing.exact(PURCHASE)
+    purchase = purchase.and_(purchase.links(BUYER, account))
+    collected = _step_select([("model", account), ("collect", purchase)]).limit(2)
+    with pytest.raises(TypeBridgeError) as raised:
+        _StepProgram(collected, _authority())
+    assert getattr(raised.value, "code", None) == "plan_returning_models_shape"
+    twice = _step_select([("model", account), ("model", purchase), ("collect", purchase)])
+    with pytest.raises(TypeBridgeError) as raised:
+        _StepProgram(twice, _authority())
+    assert getattr(raised.value, "code", None) == "query_plan_step_collect_scope"
