@@ -1663,8 +1663,6 @@ async fn string_comparator_plans_and_semantic_limits_match_direct_and_staged() {
     use tracing_subscriber::layer::SubscriberExt;
     use type_bridge_contract::migration_assertion::ValueComparator;
     use type_bridge_orm::session::backend::AnswerLimits;
-    // Keep callsites aware that concurrent tests execute outside our dispatch.
-    let _unlistened = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let name = staged_live::live_database::name("strings");
     let db = staged_live::connect(&name).await;
     db.create_database().await.unwrap();
@@ -1689,7 +1687,7 @@ async fn string_comparator_plans_and_semantic_limits_match_direct_and_staged() {
         let pending = tx.stage_plan(&plan).unwrap();
         let records = Arc::new(std::sync::Mutex::new(Vec::new()));
         let captured = Arc::clone(&records);
-        let dispatch = tracing::Dispatch::new(
+        let dispatch = type_bridge_orm::debug::scoped(
             tracing_subscriber::registry()
                 .with(tracing_subscriber::EnvFilter::new("type_bridge=trace"))
                 .with(type_bridge_orm::debug::DebugLayer(Arc::new(move |event| {
@@ -2044,8 +2042,7 @@ async fn generated_manager_filter_targets_share_answers_and_one_staged_exchange(
     use tracing_subscriber::layer::SubscriberExt;
     let statements = Arc::new(Mutex::new(Vec::new()));
     let observed = Arc::clone(&statements);
-    let _unlistened = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    let server_dispatch = tracing::Dispatch::new(
+    let server_dispatch = type_bridge_orm::debug::scoped(
         tracing_subscriber::registry()
             .with(tracing_subscriber::EnvFilter::new("type_bridge=trace"))
             .with(type_bridge_orm::debug::DebugLayer(Arc::new(move |event| {
@@ -3009,7 +3006,7 @@ async fn step_purchase_explains_traces_and_runs_alike_on_every_target() {
             ));
         }
     });
-    let dispatch = tracing::Dispatch::new(tracing_subscriber::layer::SubscriberExt::with(
+    let dispatch = type_bridge_orm::debug::scoped(tracing_subscriber::layer::SubscriberExt::with(
         tracing_subscriber::registry(),
         type_bridge_orm::debug::DebugLayer(listener),
     ));

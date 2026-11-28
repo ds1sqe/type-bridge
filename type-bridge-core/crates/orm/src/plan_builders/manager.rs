@@ -2825,7 +2825,7 @@ plays:
                 let selected = manager.all().await?;
                 let read_events = std::mem::take(&mut *events.0.lock().unwrap());
                 Ok::<_, crate::OrmError>((inserted.count(), selected.len(), insert_events, read_events))
-            }.with_subscriber(subscriber).await?;
+            }.with_subscriber(crate::debug::scoped(subscriber)).await?;
             Ok::<_, crate::OrmError>((result, expected_insert, expected_read))
         }.await;
         db.delete_database().await.unwrap();

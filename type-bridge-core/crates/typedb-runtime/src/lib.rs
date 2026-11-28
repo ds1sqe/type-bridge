@@ -3880,6 +3880,18 @@ mod tests {
         }
     }
 
+    /// A dispatch that sees its events while other tests run outside any
+    /// dispatch. While a single dispatch is registered, tracing caches a
+    /// callsite's interest from whichever thread reaches it first, so one
+    /// first reached outside this dispatch would stay disabled for it; a
+    /// second, process-lifetime dispatch makes the cache ask both.
+    fn scoped(subscriber: impl tracing::Subscriber + Send + Sync + 'static) -> tracing::Dispatch {
+        static UNLISTENED: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+        UNLISTENED
+            .get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+        tracing::Dispatch::new(subscriber)
+    }
+
     fn capture_traces(emit: impl FnOnce()) -> String {
         let _capture_guard = TRACE_CAPTURE_LOCK.lock().expect("trace capture suite lock");
         let capture = TraceCapture::default();
@@ -3890,12 +3902,7 @@ mod tests {
             .with_max_level(tracing::Level::TRACE)
             .with_writer(capture.clone())
             .finish();
-        tracing::subscriber::with_default(subscriber, || {
-            // Another test thread may have cached a callsite as uninteresting
-            // while no subscriber was set; re-evaluate before emitting.
-            tracing::callsite::rebuild_interest_cache();
-            emit();
-        });
+        tracing::dispatcher::with_default(&scoped(subscriber), emit);
         let bytes = capture.bytes.lock().expect("trace capture lock").clone();
         String::from_utf8(bytes).expect("tracing formatter emits UTF-8")
     }
@@ -3928,10 +3935,7 @@ mod tests {
         let _guard = TRACE_CAPTURE_LOCK.lock().unwrap();
         let statements = Statements::default();
         let subscriber = tracing_subscriber::registry().with(statements.clone());
-        tracing::subscriber::with_default(subscriber, || {
-            tracing::callsite::rebuild_interest_cache();
-            run();
-        });
+        tracing::dispatcher::with_default(&scoped(subscriber), run);
         statements.0.lock().unwrap().clone()
     }
 

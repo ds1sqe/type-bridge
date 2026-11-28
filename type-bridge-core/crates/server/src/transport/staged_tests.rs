@@ -2131,7 +2131,7 @@ async fn unmarked_client_literals_stay_out_of_server_traces_and_signed_provider_
         .with_max_level(tracing::Level::TRACE)
         .with_writer(move || writer.clone())
         .finish();
-    let dispatch = tracing::Dispatch::new(subscriber);
+    let dispatch = type_bridge_orm::debug::scoped(subscriber);
     let fixture = staged_fixture(vouching_pipeline(), false);
     fixture.metrics.fail_query.store(true, Ordering::SeqCst);
     let mut shapes = Vec::new();

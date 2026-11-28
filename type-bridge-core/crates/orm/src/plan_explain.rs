@@ -256,7 +256,7 @@ mod tests {
         }
         let count = Arc::new(AtomicUsize::new(0));
         let subscriber = tracing_subscriber::registry().with(LowerSpans(Arc::clone(&count)));
-        tracing::subscriber::with_default(subscriber, || {
+        tracing::dispatcher::with_default(&crate::debug::scoped(subscriber), || {
             let plan = crate::query_plan_exec::race::purchase("buyer", "item", "account");
             crate::execution_program::ExecutionProgram::Bound(std::slice::from_ref(&plan))
                 .explain()

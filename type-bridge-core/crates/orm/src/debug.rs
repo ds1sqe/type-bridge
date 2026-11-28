@@ -187,10 +187,7 @@ pub fn init() {
 
 /// An isolated dispatch for one C database listener.
 pub fn dispatch(callback: DebugListener) -> tracing::Dispatch {
-    // Keep tracing's callsite cache aware that calls can run outside this dispatch.
-    static UNLISTENED: OnceLock<tracing::Dispatch> = OnceLock::new();
-    UNLISTENED.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
-    tracing::Dispatch::new(
+    scoped(
         tracing_subscriber::registry()
             .with(
                 EnvFilter::try_from_default_env()
@@ -198,6 +195,20 @@ pub fn dispatch(callback: DebugListener) -> tracing::Dispatch {
             )
             .with(DebugLayer(callback)),
     )
+}
+
+/// A dispatch to scope (`with_default`, `with_subscriber`) around the code
+/// whose events it receives, while other threads run outside any dispatch.
+///
+/// tracing caches each callsite's interest. While a single dispatch is
+/// registered, the first use of a callsite asks only the using thread's
+/// default, so a callsite first reached outside this dispatch would stay
+/// disabled for it. A second, process-lifetime dispatch makes the cache ask
+/// every live dispatch instead.
+pub fn scoped(subscriber: impl tracing::Subscriber + Send + Sync + 'static) -> tracing::Dispatch {
+    static UNLISTENED: OnceLock<tracing::Dispatch> = OnceLock::new();
+    UNLISTENED.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+    tracing::Dispatch::new(subscriber)
 }
 
 #[cfg(test)]
@@ -214,7 +225,7 @@ pub(crate) fn capture_statements() -> (Arc<std::sync::Mutex<Vec<String>>>, traci
     }));
     (
         statements,
-        tracing::Dispatch::new(tracing_subscriber::registry().with(layer)),
+        scoped(tracing_subscriber::registry().with(layer)),
     )
 }
 
@@ -225,10 +236,7 @@ pub(crate) fn capture_events() -> (Arc<std::sync::Mutex<Vec<DebugEvent>>>, traci
     let layer = DebugLayer(Arc::new(move |event| {
         captured.lock().unwrap().push(event.clone());
     }));
-    (
-        programs,
-        tracing::Dispatch::new(tracing_subscriber::registry().with(layer)),
-    )
+    (programs, scoped(tracing_subscriber::registry().with(layer)))
 }
 
 #[cfg(test)]

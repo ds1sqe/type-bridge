@@ -1685,7 +1685,7 @@ async fn public_returning_delete_charges_rendered_requests_and_structural_splits
             descriptor,
         )
         .delete_many_by_iid_exact_returning(ids)
-        .with_subscriber(subscriber)
+        .with_subscriber(type_bridge_orm::debug::scoped(subscriber))
         .await;
         let trace = String::from_utf8(output.lock().unwrap().clone()).unwrap();
         for iid in ids {
@@ -4392,11 +4392,9 @@ async fn compatibility_read_admission_checks_budget_and_cancellation_before_prov
 
 fn manager_statement_capture() -> (Arc<Mutex<Vec<String>>>, tracing::Dispatch) {
     use tracing_subscriber::layer::SubscriberExt;
-    static UNLISTENED: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
-    UNLISTENED.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
     let events = Arc::new(Mutex::new(Vec::new()));
     let captured = Arc::clone(&events);
-    let dispatch = tracing::Dispatch::new(
+    let dispatch = type_bridge_orm::debug::scoped(
         tracing_subscriber::registry()
             .with(tracing_subscriber::EnvFilter::new("type_bridge=trace"))
             .with(type_bridge_orm::debug::DebugLayer(Arc::new(move |event| {
