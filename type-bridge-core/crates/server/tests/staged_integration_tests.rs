@@ -3632,6 +3632,46 @@ async fn step_programs_execute_in_the_callers_transaction_context() {
             "the purchase committed only once"
         );
     }
+    // A write whose answer breaks its rows leaves the caller's transaction
+    // rollback-only: two items restocked where one was promised.
+    db.execute_raw(
+        r#"insert $i isa item, has item-id "I2", has stock 1, has price 5;"#,
+        TxType::Write,
+    )
+    .await
+    .expect("second item");
+    let item = TypeId::new(TypeKind::Entity, "item").unwrap();
+    let restock = StepProgram::new(
+        Arc::clone(&registry),
+        Thing::exact(item.clone())
+            .set(vec![(
+                OwnsFactId::new(item, AttributeId::new("stock").unwrap()).unwrap(),
+                Value::literal(CanonicalValue::Long(7)),
+            )])
+            .one()
+            .record()
+            .unwrap(),
+    )
+    .unwrap();
+    let context = db
+        .transaction_context(TxType::Write)
+        .await
+        .expect("context");
+    let broken = restock
+        .execute(&context, limits(), &cancellation, deadline())
+        .await
+        .unwrap_err();
+    assert!(broken.to_string().contains("exactly one"), "{broken}");
+    assert!(
+        context.commit().await.is_err(),
+        "the restock must not commit"
+    );
+    context.rollback().await.expect("rollback");
+    context.close().await.expect("close");
+    assert_eq!(
+        row_count(&db, "match $i isa item, has stock 7; select $i;").await,
+        0
+    );
     let read_only = db.transaction_context(TxType::Read).await.expect("context");
     let refused = purchase
         .execute(&read_only, limits(), &cancellation, deadline())

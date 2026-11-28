@@ -266,7 +266,8 @@ impl StepProgram {
     /// Run the statement in `transaction`, a context the caller owns and
     /// commits, such as a migration callback's: its writes join that
     /// transaction. The outcome is checked as [`StagedStep::outcome`]
-    /// checks it.
+    /// checks it; when a writing statement's answer fails, the context is
+    /// left rollback-only, so its writes cannot commit.
     ///
     /// # Errors
     ///
@@ -283,16 +284,60 @@ impl StepProgram {
         deadline: crate::QueryExecutionDeadline,
     ) -> Result<StepOutcome, crate::OrmError> {
         let failure = crate::execution_diagnostic::plan_answer_error;
-        let outcome = match &self.body {
+        let answers = match &self.body {
             Body::Plan(plan) => {
-                let answers = transaction
+                transaction
                     .execute_plan_stack(
                         ExecutionProgram::Bound(std::slice::from_ref(plan.as_ref())),
                         &limits,
                         cancellation,
                         deadline,
                     )
-                    .await?;
+                    .await?
+            }
+            Body::Models(models, _) => {
+                let stack = &models.0;
+                if stack.is_bulk() {
+                    return Err(failure(Diagnostic::new(
+                        ErrorCode::PLAN_BATCH_REQUIRES_STAGING,
+                        "bulk model proofs require the staged group path",
+                    )));
+                }
+                transaction
+                    .execute_plan_stack(
+                        stack.execution_program(),
+                        &stack.execution_limits(limits),
+                        cancellation,
+                        deadline,
+                    )
+                    .await?
+            }
+        };
+        let outcome = self.resolved(answers, limits);
+        // The writes ran in the caller's transaction: an answer that fails
+        // its proof or its rows must not commit them.
+        if let Err(error) = &outcome
+            && self.writes()
+        {
+            transaction
+                .latch_rollback_only(&crate::execution_diagnostic::lower_orm_error(
+                    error,
+                    type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write,
+                ))
+                .await;
+        }
+        outcome
+    }
+
+    /// The executed `answers`, proved and checked against the result.
+    fn resolved(
+        &self,
+        answers: Vec<PlanAnswer>,
+        limits: QueryExecutionResourceLimits,
+    ) -> Result<StepOutcome, crate::OrmError> {
+        let failure = crate::execution_diagnostic::plan_answer_error;
+        let outcome = match &self.body {
+            Body::Plan(_) => {
                 let answer = answers.into_iter().next().ok_or_else(|| {
                     failure(Diagnostic::new(
                         ErrorCode::QUERY_REMOTE_ANSWER_KIND,
@@ -303,19 +348,8 @@ impl StepProgram {
             }
             Body::Models(models, registry) => {
                 let stack = &models.0;
-                if stack.is_bulk() {
-                    return Err(failure(Diagnostic::new(
-                        ErrorCode::PLAN_BATCH_REQUIRES_STAGING,
-                        "bulk model proofs require the staged group path",
-                    )));
-                }
                 let limits = stack.execution_limits(limits);
-                let answers: Vec<Arc<PlanAnswer>> = transaction
-                    .execute_plan_stack(stack.execution_program(), &limits, cancellation, deadline)
-                    .await?
-                    .into_iter()
-                    .map(Arc::new)
-                    .collect();
+                let answers: Vec<Arc<PlanAnswer>> = answers.into_iter().map(Arc::new).collect();
                 let evidence = stack
                     .plans()
                     .iter()
