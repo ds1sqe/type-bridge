@@ -488,6 +488,46 @@ async fn step_columns_of_a_subtyped_relation_answer_its_subtypes() {
                 read(vec![Column::Model(account.clone()), Column::Collect(listed)]).await,
                 [(None, Some(1)), (None, Some(1)), (None, Some(0))]
             );
+            // Read back after a write: moving every purchase to a3 answers
+            // the rush as a rush beside the purchase.
+            let any = Thing::subtypes(TypeId::new(TypeKind::Relation, "purchase").unwrap());
+            let any = any.and(any.links(RoleId::new("purchase", "buyer").unwrap(), &account));
+            let a3 = Thing::get(
+                TypeId::new(TypeKind::Entity, "account").unwrap(),
+                AttributeId::new("name").unwrap(),
+                type_bridge_contract::query_steps::Value::literal(
+                    type_bridge_contract::value::CanonicalValue::String(
+                        type_bridge_contract::value::CanonicalString::new("a3").unwrap(),
+                    ),
+                ),
+            );
+            let role = || RoleId::new("purchase", "buyer").unwrap();
+            let linked = type_bridge_contract::query_steps::plan(&[
+                any.step().link(&any, role(), &account, true),
+                any.step().link(&any, role(), &a3, false),
+                select(vec![Column::Model(any.clone()), Column::Model(a3)]),
+            ]);
+            let program = StepProgram::new(Arc::clone(&registry), linked.record().unwrap()).unwrap();
+            let outcome = db.write_step(&program, Default::default()).await.unwrap();
+            let rows = type_bridge_orm::step_rows::step_rows(
+                &program,
+                &outcome,
+                Some(type_bridge_orm::step_rows::RowModels {
+                    installed: &installed,
+                    registry: &registry,
+                    origin: type_bridge_orm::ProjectedQueryOrigin::for_database(&db),
+                }),
+            )
+            .unwrap()["rows"]
+                .clone();
+            let mut labels: Vec<String> = rows
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row[0][0].as_str().unwrap().to_owned())
+                .collect();
+            labels.sort();
+            assert_eq!(labels, ["purchase", "rush"]);
         }
     })
     .await;
