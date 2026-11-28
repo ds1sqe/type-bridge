@@ -147,7 +147,7 @@ async fn main() {
         tx.execute_query("match $p isa person; fetch {\"ssn\":$p.ssn};")
             .await
             .unwrap_err()
-            .code,
+            .code(),
         "raw_transaction_closed"
     );
     authorize(
