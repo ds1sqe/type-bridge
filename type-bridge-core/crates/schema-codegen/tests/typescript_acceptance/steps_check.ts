@@ -2,7 +2,7 @@
 // equality, and every wrong call rejected (`@ts-expect-error`). Type-checked
 // only; the live suite runs the same shapes.
 import type { Database } from "@type-bridge/node";
-import { Employee, Interaction, Membership, Person, count, cross, max, optional, plan, select, sum } from "./generated_package/src/index.js";
+import { Employee, Interaction, Membership, Person, Score, count, cross, max, optional, plan, select, sum } from "./generated_package/src/index.js";
 // The package root names every row type, attribute wrappers included.
 import type * as Models from "./generated_package/src/index.js";
 
@@ -58,6 +58,13 @@ export async function steps(): Promise<void> {
   is<typeof p, [Models.Person[], bigint]>(true);
   const q = d[0]?.score.value;
   is<typeof q, bigint | undefined>(true);
+  // Step models carry the canonical codecs and factories of their tokens.
+  const bytes: Uint8Array = Person.encodeSnapshot(d[0]!);
+  is<ReturnType<typeof Person.decodeSnapshot>, Models.Person>(true);
+  void bytes;
+  const score = Score.create(3n);
+  is<typeof score, Models.Score>(true);
+  is<ReturnType<typeof Score.decodeAttribute>, Models.Score>(true);
   const named = Person.nickname.isPresent().and(Person.identifier.startsWith("P").or(Person.score.lt(3n)));
   const r = await db.read(Person.where(named, Person.score.le(actor.score)).limit(5));
   is<typeof r, Models.Person[]>(true);

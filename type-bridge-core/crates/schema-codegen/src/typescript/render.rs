@@ -618,7 +618,7 @@ fn render_model_link(
 fn render_steps(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
     let mut output = String::from(header());
     output.push_str(
-        "import * as _Models from \"./models.js\";\nimport { __stepModel } from \"./runtime.js\";\nimport type * as _Steps from \"@type-bridge/node\";\n\nexport { count, cross, max, mean, median, min, optional, plan, select, std, sum } from \"@type-bridge/node\";\n\n",
+        "import * as _Models from \"./models.js\";\nimport { __stepAttribute, __stepModel, type StepAttributeCodecs as _AttributeCodecs, type StepModelCodecs as _ModelCodecs } from \"./runtime.js\";\nimport type * as _Steps from \"@type-bridge/node\";\n\nexport { count, cross, max, mean, median, min, optional, plan, select, std, sum } from \"@type-bridge/node\";\n\n",
     );
     for id in projection.emission().model_shells() {
         let model = projection
@@ -628,7 +628,10 @@ fn render_steps(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
         let name = model.target_name().as_str();
         if !matches!(model.id().kind(), TypeKind::Entity | TypeKind::Relation) {
             // Rows hold attribute wrappers; the package root names their types.
-            let _ = writeln!(output, "export type {name} = _Models.{name};\n");
+            let _ = writeln!(
+                output,
+                "export type {name} = _Models.{name};\nexport const {name}: _AttributeCodecs<typeof _Models.{name}> = __stepAttribute(_Models.{name});\n"
+            );
             continue;
         }
         let _ = writeln!(output, "export interface {name}Fields {{");
@@ -676,7 +679,7 @@ fn render_steps(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
         }
         let _ = writeln!(
             output,
-            "}}\nexport type {name} = _Models.{name};\nexport const {name}: _Steps.Model<{name}, {name}Fields> = __stepModel(_Models.{name});\n"
+            "}}\nexport type {name} = _Models.{name};\nexport const {name}: _Steps.Model<{name}, {name}Fields> & _ModelCodecs<typeof _Models.{name}> = __stepModel(_Models.{name});\n"
         );
     }
     Ok(output)

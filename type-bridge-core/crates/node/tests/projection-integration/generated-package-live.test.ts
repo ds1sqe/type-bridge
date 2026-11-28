@@ -2520,6 +2520,11 @@ test("generated step values read, write and stage directly and over the proxy", 
       assert.equal(await target.write(ours.set({ nickname: "seen" }).count()), 2n);
       const renamed = await target.read(ours.sort(Person.identifier));
       assert.deepEqual(renamed.map((model: any) => model.nickname.value), ["seen", "seen"]);
+      // A read row round-trips through its model's canonical snapshot codec.
+      const copy = Person.decodeSnapshot(Person.encodeSnapshot(renamed[0]));
+      assert.equal(copy.identifier.value, renamed[0].identifier.value);
+      assert.equal(copy.iid.toString(), renamed[0].iid.toString());
+      assert.equal(copy.valDatetimeTz.canonical, renamed[0].valDatetimeTz.canonical);
 
       // Refusals carry table codes: a selected class field needs a binding.
       assert.throws(() => select(Person.get(first), Person.score), (error: any) => error?.code === "query_plan_step_value_unbound");

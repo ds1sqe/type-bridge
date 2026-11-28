@@ -763,9 +763,10 @@ class StepModel {
  * @internal Define a generated model's value from its package and spec. The
  * generated package calls this once per model.
  */
-export function defineModel<M, F>(pkg: StepPackage, spec: StepModelSpec): Model<M, F> {
+export function defineModel<M, F>(pkg: StepPackage, spec: StepModelSpec, members: Readonly<Record<string, unknown>> = {}): Model<M, F> {
   const model = new StepModel(pkg, spec);
   const value: Record<string, unknown> = {
+    ...members,
     where: (...conditions: StepPred[]) => model.matching(conditions),
     all: () => model.matching([]),
     insert: (values: Readonly<Record<string, unknown>>) => model.create(values, false),

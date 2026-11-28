@@ -125,12 +125,14 @@ fn emits_exact_deterministic_es_module_package() {
     assert!(!authority_resource.contains("SEMANTIC_PROFILE_ID"));
     let steps = String::from_utf8(first.get("src/steps.ts").unwrap().to_vec()).unwrap();
     assert!(steps.contains(
-        "export const Person: _Steps.Model<Person, PersonFields> = __stepModel(_Models.Person);"
+        "export const Person: _Steps.Model<Person, PersonFields> & _ModelCodecs<typeof _Models.Person> = __stepModel(_Models.Person);"
     ));
     assert!(steps.contains(
         "readonly identifier: _Steps.Key<_Models.Identifier, _Models.IdentifierCreate>;"
     ));
-    assert!(steps.contains("export type Identifier = _Models.Identifier;"));
+    assert!(steps.contains(
+        "export type Identifier = _Models.Identifier;\nexport const Identifier: _AttributeCodecs<typeof _Models.Identifier> = __stepAttribute(_Models.Identifier);"
+    ));
     assert!(steps.contains("import type * as _Steps from \"@type-bridge/node\";"));
     let schema = String::from_utf8(first.get("src/schema.ts").unwrap().to_vec()).unwrap();
     assert!(schema.contains("export const playsPersonMembershipMember"));

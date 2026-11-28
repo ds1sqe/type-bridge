@@ -1530,9 +1530,10 @@ function lowerProjectedValue(value: unknown): ProjectedWire {
       "value belongs to a different generated runtime projection",
     );
   }
+  // A step row's class carries the brand; a 2.x facade carries its own.
   if (
     form === "complete" &&
-    Object.getOwnPropertyDescriptor(value, COMPLETE_BRAND)?.value !== typeKey
+    (value as Record<symbol, unknown>)[COMPLETE_BRAND] !== typeKey
   ) {
     throw new TypeError(
       "complete value does not carry the generated nominal brand",
@@ -1540,7 +1541,7 @@ function lowerProjectedValue(value: unknown): ProjectedWire {
   }
   if (
     form === "reference" &&
-    Object.getOwnPropertyDescriptor(value, REFERENCE_BRAND)?.value !== typeKey
+    (value as Record<symbol, unknown>)[REFERENCE_BRAND] !== typeKey
   ) {
     throw new TypeError(
       "reference value does not carry the generated nominal brand",
@@ -1556,7 +1557,10 @@ function lowerProjectedValue(value: unknown): ProjectedWire {
       typeKey,
       form,
       iid,
-      value: attributeScalars.get(value) ?? scalarToWire(entry.definition.valueType, value["value"]),
+      value: attributeScalars.get(value)
+        ?? (isTemporal(entry.definition.valueType) && typeof value["canonical"] === "string"
+          ? { valueType: entry.definition.valueType, value: value["canonical"] }
+          : scalarToWire(entry.definition.valueType, value["value"])),
       values: {},
     };
   }
@@ -2476,7 +2480,24 @@ const stepPackage: StepPackage = {
 };
 
 /** @internal The step value of a generated model token (see `steps.ts`). */
-export function __stepModel<Model, Fields>(token: object): StepModel<Model, Fields> {
+/** The canonical codecs and factories a step model value carries from its token. */
+export type StepModelCodecs<Token> = Pick<Token, Extract<keyof Token,
+  "create" | "reference" | "encodeCreate" | "decodeCreate" | "encodeReference" | "decodeReference" | "encodeSnapshot" | "decodeSnapshot">>;
+/** The canonical codec and factory of an attribute model. */
+export type StepAttributeCodecs<Token> = Pick<Token, Extract<keyof Token, "create" | "encodeAttribute" | "decodeAttribute">>;
+
+const MODEL_CODECS = ["create", "reference", "encodeCreate", "decodeCreate", "encodeReference", "decodeReference", "encodeSnapshot", "decodeSnapshot"] as const;
+
+function tokenMembers(token: object, names: readonly string[]): Record<string, unknown> {
+  return Object.fromEntries(names.map((name) => [name, (token as Record<string, unknown>)[name]]));
+}
+
+/** @internal The codecs and factory of a generated attribute token (see `steps.ts`). */
+export function __stepAttribute<Token extends object>(token: Token): StepAttributeCodecs<Token> {
+  return Object.freeze(tokenMembers(token, ["create", "encodeAttribute", "decodeAttribute"])) as StepAttributeCodecs<Token>;
+}
+
+export function __stepModel<Model, Fields, Token extends object>(token: Token): StepModel<Model, Fields> & StepModelCodecs<Token> {
   const entry = [...runtimeModels.values()].find((candidate) => candidate.token === token);
   if (entry === undefined) throw tableError("internal_failure", "step model is not registered by this package");
   const fields: Record<string, StepFieldSpec> = {};
@@ -2510,7 +2531,7 @@ export function __stepModel<Model, Fields>(token: object): StepModel<Model, Fiel
     key: keys === 1 ? key : null,
     fields,
     roles,
-  });
+  }, tokenMembers(token, MODEL_CODECS)) as StepModel<Model, Fields> & StepModelCodecs<Token>;
 }
 
 /** Compose exact-package canonical records into one deterministic archive. */
