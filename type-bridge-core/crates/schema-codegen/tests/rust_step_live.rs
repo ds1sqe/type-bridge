@@ -1,6 +1,6 @@
-//! A generated step insert writes every value of a multi-valued field,
-//! against a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT); run it
-//! explicitly with `-- --ignored`.
+//! Generated step plans against a live TypeDB (TYPEDB_ADDRESS /
+//! TYPEDB_HTTP_PORT): multi-valued inserts, decimal averages, families as
+//! role players. Run it explicitly with `-- --ignored`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,13 +15,43 @@ attributes:
   person-id: { value: string }
   nickname: { value: string }
   tag: { value: string }
+  balance: { value: decimal }
+  title: { value: string }
 entities:
   person:
     owns:
       person-id: { key: true }
       nickname: { card: { min: 0, max: 5 } }
       tag: { card: { min: 1, max: 3 } }
+      balance: { card: { min: 0, max: 1 } }
+  document:
+    abstract: true
+    owns:
+      title: { key: true }
+  report:
+    sub: document
+  memo:
+    sub: document
+relations:
+  ownership:
+    relates:
+      owner: { card: 1 }
+      owned: { card: 1 }
+plays:
+  person:
+    ownership:
+      owner: {}
+  document:
+    ownership:
+      owned: {}
 ";
+const DEFINE: &str = "define attribute person-id, value string; attribute nickname, value string; \
+    attribute tag, value string; attribute balance, value decimal; attribute title, value string; \
+    entity person, owns person-id @key, owns nickname @card(0..5), owns tag @card(1..3), \
+    owns balance @card(0..1), plays ownership:owner; \
+    entity document @abstract, owns title @key, plays ownership:owned; \
+    entity report sub document; entity memo sub document; \
+    relation ownership, relates owner @card(1..1), relates owned @card(1..1);";
 const PROFILE: &str = "typedb-3.13.6/v1";
 
 const CONSUMER: &str = r##"use models::*;
@@ -30,8 +60,8 @@ use type_bridge::raw::TransactionKind;
 fn options() -> type_bridge::ConnectionOptions {
     let address = std::env::var("TYPEDB_ADDRESS").unwrap_or_else(|_| "localhost:1729".into());
     let port = std::env::var("TYPEDB_HTTP_PORT").unwrap_or_else(|_| "8000".into());
-    let name = std::env::var("TB_STEP_INSERT_DATABASE")
-        .unwrap_or_else(|_| format!("type_bridge_step_insert_{}", std::process::id()));
+    let name = std::env::var("TB_STEP_LIVE_DATABASE")
+        .unwrap_or_else(|_| format!("type_bridge_step_live_{}", std::process::id()));
     type_bridge::ConnectionOptions::new(address, name).http_port(port.parse().unwrap())
 }
 
@@ -63,6 +93,17 @@ async fn run(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
     assert_eq!(refused.code().as_str(), "missing_required_member");
     assert_eq!(format!("{:?}", refused.path()), r#"[Field("tag")]"#);
     assert!(db.read(Person::get("p3")).await?.is_none(), "nothing was sent");
+
+    // A decimal's mean and median are decimals.
+    db.write(Person::get("p1").set(Person::BALANCE, Decimal::try_new("10.5").unwrap()))
+        .await?;
+    db.write(Person::get("p2").set(Person::BALANCE, Decimal::try_new("20.25").unwrap()))
+        .await?;
+    let (average, middle): (Option<Decimal>, Option<Decimal>) = db
+        .read(Person::all().reduce((mean(Person::BALANCE), median(Person::BALANCE))))
+        .await?;
+    let expected = Decimal::try_new("15.375").unwrap();
+    assert_eq!((average, middle), (Some(expected.clone()), Some(expected)));
     Ok(())
 }
 
@@ -70,19 +111,12 @@ async fn run(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
 async fn main() -> type_bridge::Result<()> {
     let unbound = type_bridge::Database::connect(options()).await?;
     unbound.create_database().await?;
-    unbound
-        .execute_query(
-            "define attribute person-id, value string; attribute nickname, value string; \
-             attribute tag, value string; entity person, owns person-id @key, \
-             owns nickname @card(0..5), owns tag @card(1..3);",
-            TransactionKind::Schema,
-        )
-        .await?;
+    unbound.execute_query(DEFINE, TransactionKind::Schema).await?;
     let db = unbound.with_schema(SCHEMA)?;
     let outcome = run(&db).await;
     type_bridge::Database::connect(options()).await?.delete_database().await?;
     outcome?;
-    println!("step inserts wrote every value");
+    println!("step plans answered");
     Ok(())
 }
 "##;
@@ -98,27 +132,31 @@ fn write_consumer(root: &Path) {
     fs::write(
         root.join("Cargo.toml"),
         format!(
-            "[package]\nname = \"rust-step-insert-live\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\nmodels = {{ package = \"type-bridge-generated-schema\", path = \"../generated\" }}\ntokio = {{ version = \"1\", features = [\"macros\", \"rt-multi-thread\"] }}\ntype-bridge = {{ path = \"{rust}\" }}\n\n[patch.crates-io]\ntype-bridge = {{ path = \"{rust}\" }}\n\n[workspace]\n"
+            "[package]\nname = \"rust-step-live\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\nmodels = {{ package = \"type-bridge-generated-schema\", path = \"../generated\" }}\ntokio = {{ version = \"1\", features = [\"macros\", \"rt-multi-thread\"] }}\ntype-bridge = {{ path = \"{rust}\" }}\n\n[patch.crates-io]\ntype-bridge = {{ path = \"{rust}\" }}\n\n[workspace]\n"
         ),
     )
     .unwrap();
-    fs::write(root.join("src/main.rs"), CONSUMER).unwrap();
+    fs::write(
+        root.join("src/main.rs"),
+        format!("const DEFINE: &str = {DEFINE:?};\n{CONSUMER}"),
+    )
+    .unwrap();
 }
 
 /// Several values of a multi-valued field, and of a required one, are
 /// written by one insert and read back; an empty required list is refused
-/// before any I/O.
+/// before any I/O; a decimal's mean and median are decimals.
 #[test]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
-fn generated_step_insert_writes_each_value_of_a_multi_valued_field() {
+fn generated_step_plans_answer_live() {
     let stage = Stage::new();
-    let authority = support::authority_with(SOURCE, "rust-step-insert", PROFILE);
+    let authority = support::authority_with(SOURCE, "rust-step-live", PROFILE);
     let package = RustEmitter::new()
         .emit(
-            &support::rust_projection_on(SOURCE, "step-insert.yaml", PROFILE),
+            &support::rust_projection_on(SOURCE, "step-live.yaml", PROFILE),
             &authority,
         )
-        .expect("the step insert package emits");
+        .expect("the live step package emits");
     write_package(&package, &stage.path().join("generated"));
     let consumer = stage.path().join("consumer");
     write_consumer(&consumer);
@@ -133,8 +171,8 @@ fn generated_step_insert_writes_each_value_of_a_multi_valued_field() {
     );
     assert!(
         output.status.success()
-            && String::from_utf8_lossy(&output.stdout).contains("step inserts wrote every value"),
-        "live step insert consumer failed\nstdout:\n{}\nstderr:\n{}",
+            && String::from_utf8_lossy(&output.stdout).contains("step plans answered"),
+        "live step consumer failed\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );

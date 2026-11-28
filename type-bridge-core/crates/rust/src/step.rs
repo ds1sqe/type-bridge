@@ -1686,20 +1686,44 @@ pub fn min<O: Model, A: QueryValued + OrderedValued>(
     reduction(Reducer::Min, field)
 }
 
+/// A numeric domain's mean and median, as TypeDB answers them: a
+/// decimal's are decimals, an integer's and a double's doubles.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` values cannot be averaged",
+    label = "`mean` and `median` take an integer, double or decimal field"
+)]
+pub trait Averaged: Numeric {
+    /// The mean's Rust type.
+    type Out;
+}
+impl Averaged for i64 {
+    type Out = f64;
+}
+impl Averaged for CanonicalDouble {
+    type Out = f64;
+}
+impl Averaged for Decimal {
+    type Out = Decimal;
+}
+
 /// The mean of `field`; `None` over no rows.
 #[must_use]
-pub fn mean<O: Model, A: QueryValued>(field: FieldToken<O, A>) -> Reduction<O, Option<f64>>
+pub fn mean<O: Model, A: QueryValued>(
+    field: FieldToken<O, A>,
+) -> Reduction<O, Option<<A::Domain as Averaged>::Out>>
 where
-    A::Domain: Numeric,
+    A::Domain: Averaged,
 {
     reduction(Reducer::Mean, field)
 }
 
 /// The median of `field`; `None` over no rows.
 #[must_use]
-pub fn median<O: Model, A: QueryValued>(field: FieldToken<O, A>) -> Reduction<O, Option<f64>>
+pub fn median<O: Model, A: QueryValued>(
+    field: FieldToken<O, A>,
+) -> Reduction<O, Option<<A::Domain as Averaged>::Out>>
 where
-    A::Domain: Numeric,
+    A::Domain: Averaged,
 {
     reduction(Reducer::Median, field)
 }
