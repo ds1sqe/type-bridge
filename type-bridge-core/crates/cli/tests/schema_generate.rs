@@ -159,47 +159,40 @@ fn schema_generate_bindings_only_embed_authority_without_standalone_json() {
         String::from_utf8_lossy(&output.stdout),
     );
 
-    let embedded_sources = [
-        (
-            "typescript",
-            root.join("generated/typescript/src/authority.ts"),
-            "export const SCHEMA_AUTHORITY_JSON = ",
-        ),
-        (
-            "rust",
-            root.join("generated/rust/src/schema.rs"),
-            "pub(crate) const SCHEMA_AUTHORITY_JSON: &str = ",
-        ),
-    ];
     let available = schema_authority_capability_vocabulary();
     let canonical_authority =
         fs::read(root.join("generated/python/typebridge/authority.json")).unwrap();
-    for (target, path, assignment) in embedded_sources {
-        let source = fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("{target} embedded authority reads: {error}"));
-        let literal = source
-            .split_once(assignment)
-            .unwrap_or_else(|| panic!("{target} output omitted its private authority assignment"))
-            .1
-            .trim_start();
-        let embedded = serde_json::Deserializer::from_str(literal)
-            .into_iter::<String>()
-            .next()
-            .unwrap_or_else(|| panic!("{target} output omitted its authority string"))
-            .unwrap_or_else(|error| panic!("{target} authority string decodes: {error}"))
-            .into_bytes();
-        let authority = decode_schema_authority(&embedded, &available)
-            .unwrap_or_else(|error| panic!("{target} embedded authority verifies: {error}"));
-        assert_eq!(
-            encode_schema_authority(&authority),
-            embedded,
-            "{target} did not embed canonical schema-authority bytes",
-        );
-        assert_eq!(
-            embedded, canonical_authority,
-            "{target} authority differs from Python"
-        );
-    }
+    let source = fs::read_to_string(root.join("generated/rust/src/schema.rs"))
+        .expect("Rust embedded authority reads");
+    let literal = source
+        .split_once("pub(crate) const SCHEMA_AUTHORITY_JSON: &str = ")
+        .expect("Rust output contains its private authority assignment")
+        .1
+        .trim_start();
+    let embedded = serde_json::Deserializer::from_str(literal)
+        .into_iter::<String>()
+        .next()
+        .expect("Rust output contains its authority string")
+        .expect("Rust authority string decodes")
+        .into_bytes();
+    let authority =
+        decode_schema_authority(&embedded, &available).expect("Rust embedded authority verifies");
+    assert_eq!(
+        encode_schema_authority(&authority),
+        embedded,
+        "Rust did not embed canonical schema-authority bytes",
+    );
+    assert_eq!(
+        embedded, canonical_authority,
+        "Rust authority differs from Python"
+    );
+    // TypeScript ships the same bytes as a private package resource.
+    assert_eq!(
+        fs::read(root.join("generated/typescript/typebridge/authority.json"))
+            .expect("typescript authority resource reads"),
+        canonical_authority,
+        "TypeScript authority differs from Python",
+    );
     assert!(
         root.join("generated/c/include/tb_bindingsonly/models.h")
             .is_file(),

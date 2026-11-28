@@ -48,9 +48,14 @@ pub(super) fn render(
     validate_projection(projection)?;
     GeneratedPackage::try_new([
         ("package.json".to_owned(), package_json.to_vec()),
+        ("src/authority.ts".to_owned(), render_authority().into_bytes()),
         (
-            "src/authority.ts".to_owned(),
-            render_authority(authority)?.into_bytes(),
+            AUTHORITY_RESOURCE.to_owned(),
+            authority.canonical_envelope_json.clone().into_bytes(),
+        ),
+        (
+            PROJECTION_RESOURCE.to_owned(),
+            canonical_text!(projection).into_bytes(),
         ),
         (
             "src/functions.ts".to_owned(),
@@ -97,12 +102,23 @@ fn render_index() -> String {
     )
 }
 
-fn render_authority(authority: &EmbeddedAuthority) -> Result<String, Diagnostic> {
-    Ok(format!(
-        "{}export const SCHEMA_AUTHORITY_JSON = {};\n",
+/// Schema-sized JSON travels as package resources: one JS string literal
+/// would grow past the canonical string ceiling with the schema. The
+/// authority is the package's private copy, apart from the workspace's
+/// opt-in `schema-authority.json` artifact.
+const AUTHORITY_RESOURCE: &str = "typebridge/authority.json";
+const PROJECTION_RESOURCE: &str = "typebridge/runtime-projection.json";
+
+fn resource_text(path: &str) -> String {
+    format!("new TextDecoder().decode(_readFileSync(new URL(\"../{path}\", import.meta.url)))")
+}
+
+fn render_authority() -> String {
+    format!(
+        "{}import {{ readFileSync as _readFileSync }} from \"node:fs\";\n\nexport const SCHEMA_AUTHORITY_JSON: string = {};\n",
         header(),
-        js_string(&authority.canonical_envelope_json)?,
-    ))
+        resource_text(AUTHORITY_RESOURCE),
+    )
 }
 
 fn render_models(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
@@ -830,7 +846,7 @@ fn upper_first(value: &str) -> String {
 
 fn render_schema(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
     let mut output = String::from(header());
-    output.push_str("import { definePlaysToken } from \"./runtime.js\";\n\n");
+    output.push_str("import { readFileSync as _readFileSync } from \"node:fs\";\nimport { definePlaysToken } from \"./runtime.js\";\n\n");
     for playing in projection.playing_facts().values() {
         let name = playing
             .target_name()
@@ -861,13 +877,12 @@ fn render_schema(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
 
     let semantic = canonical_text!(projection.semantic_fingerprint());
     let binding = canonical_text!(projection.projection_fingerprint());
-    let runtime = canonical_text!(projection);
     let _ = writeln!(
         output,
-        "export const SEMANTIC_SCHEMA_FINGERPRINT_JSON = {};\nexport const PROJECTION_FINGERPRINT_JSON = {};\nexport const RUNTIME_PROJECTION_JSON = {};\nexport const SEMANTIC_SCHEMA_FINGERPRINT = Object.freeze({semantic} as const);\nexport const PROJECTION_FINGERPRINT = Object.freeze({binding} as const);",
+        "export const SEMANTIC_SCHEMA_FINGERPRINT_JSON = {};\nexport const PROJECTION_FINGERPRINT_JSON = {};\nexport const RUNTIME_PROJECTION_JSON: string = {};\nexport const SEMANTIC_SCHEMA_FINGERPRINT = Object.freeze({semantic} as const);\nexport const PROJECTION_FINGERPRINT = Object.freeze({binding} as const);",
         js_string(&semantic)?,
         js_string(&binding)?,
-        js_string(&runtime)?
+        resource_text(PROJECTION_RESOURCE)
     );
     Ok(output)
 }

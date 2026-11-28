@@ -11,8 +11,9 @@ const SOURCE = resolve(STAGE, "generated_package");
 const ORDERED = resolve(STAGE, "generated_ordered");
 const FOREIGN = resolve(STAGE, "generated_foreign");
 const MAX_SCHEMA_AUTHORITY_BYTES = 16 * 1024 * 1024;
-const AUTHORITY_PREFIX = "export const SCHEMA_AUTHORITY_JSON = ";
-const PROJECTION_PREFIX = "export const RUNTIME_PROJECTION_JSON = ";
+// The package reads its authority and projection from these resources.
+const AUTHORITY_RESOURCE = "typebridge/authority.json";
+const PROJECTION_RESOURCE = "typebridge/runtime-projection.json";
 const SEMANTIC_FINGERPRINT_PREFIX =
   "export const SEMANTIC_SCHEMA_FINGERPRINT_JSON = ";
 const PROJECTION_FINGERPRINT_PREFIX =
@@ -36,14 +37,6 @@ function canonical(value) {
   return JSON.stringify(sorted(value));
 }
 
-function exported(packageDirectory, relativePath, prefix) {
-  const line = readFileSync(resolve(packageDirectory, relativePath), "utf8")
-    .split("\n")
-    .find((candidate) => candidate.startsWith(prefix));
-  assert(line);
-  return JSON.parse(line.slice(prefix.length, -1));
-}
-
 function replaceExport(packageDirectory, relativePath, prefix, value) {
   const path = resolve(packageDirectory, relativePath);
   const lines = readFileSync(path, "utf8").split("\n");
@@ -54,20 +47,20 @@ function replaceExport(packageDirectory, relativePath, prefix, value) {
 }
 
 function envelope(packageDirectory) {
-  return exported(packageDirectory, "dist/authority.js", AUTHORITY_PREFIX);
+  return readFileSync(resolve(packageDirectory, AUTHORITY_RESOURCE), "utf8");
+}
+
+function replaceAuthority(packageDirectory, value) {
+  writeFileSync(resolve(packageDirectory, AUTHORITY_RESOURCE), value);
 }
 
 function projection(packageDirectory) {
-  return JSON.parse(
-    exported(packageDirectory, "dist/schema.js", PROJECTION_PREFIX),
-  );
+  return JSON.parse(readFileSync(resolve(packageDirectory, PROJECTION_RESOURCE), "utf8"));
 }
 
 function replaceProjection(packageDirectory, value) {
-  replaceExport(
-    packageDirectory,
-    "dist/schema.js",
-    PROJECTION_PREFIX,
+  writeFileSync(
+    resolve(packageDirectory, PROJECTION_RESOURCE),
     typeof value === "string" ? value : canonical(value),
   );
 }
@@ -104,12 +97,7 @@ function mutated(change, resignAfter, packageDirectory = SOURCE) {
 }
 
 function rejectAuthority(name, authority) {
-  rejectSuccessor(name, (directory) => {
-    writeFileSync(
-      resolve(directory, "dist/authority.js"),
-      `${AUTHORITY_PREFIX}${JSON.stringify(authority)};\n`,
-    );
-  }, SOURCE);
+  rejectSuccessor(name, (directory) => replaceAuthority(directory, authority), SOURCE);
 }
 
 const PROJECTION_EVIDENCE_MISMATCH = {
@@ -196,31 +184,25 @@ rejectSuccessor("missing_authority", (directory) => {
   writeFileSync(path, changed);
 });
 rejectSuccessor("malformed_authority", (directory) => {
-  replaceExport(directory, "dist/authority.js", AUTHORITY_PREFIX, "{");
+  replaceAuthority(directory, "{");
 });
 rejectSuccessor("foreign_authority", (directory) => {
-  replaceExport(
+  replaceAuthority(
     directory,
-    "dist/authority.js",
-    AUTHORITY_PREFIX,
     envelope(FOREIGN),
   );
 });
 rejectSuccessor("stale_authority", (directory) => {
-  replaceExport(
+  replaceAuthority(
     directory,
-    "dist/authority.js",
-    AUTHORITY_PREFIX,
     mutated((value) => {
       value.content.declared_identity.digest = "0".repeat(64);
     }, false, ORDERED),
   );
 });
 rejectSuccessor("unsupported_authority_version", (directory) => {
-  replaceExport(
+  replaceAuthority(
     directory,
-    "dist/authority.js",
-    AUTHORITY_PREFIX,
     mutated((value) => {
       value.content.authority_version = "typebridge.schema-authority/v2";
     }, true, ORDERED),

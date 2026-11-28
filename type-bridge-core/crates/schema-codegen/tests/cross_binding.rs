@@ -218,7 +218,11 @@ fn shared_schema_preserves_canonical_ids_and_target_specific_evidence() {
         python_package.get("typebridge/authority.json").unwrap(),
         encode_schema_authority(&authority)
     );
-    assert_embeds_authority(&typescript_package, "src/authority.ts", &authority);
+    // TypeScript ships the authority as a package resource, byte for byte.
+    assert_eq!(
+        typescript_package.get("typebridge/authority.json"),
+        Some(encode_schema_authority(&authority).as_slice())
+    );
     assert_embeds_authority(&rust_package, "src/schema.rs", &authority);
     assert!(c_package.get("include/cross_binding/models.h").is_some());
     assert!(c_package.get("src/models.c").is_some());

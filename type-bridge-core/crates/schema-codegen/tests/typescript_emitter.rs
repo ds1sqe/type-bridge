@@ -69,6 +69,8 @@ fn emits_exact_deterministic_es_module_package() {
             "src/structs.ts",
             "tsconfig.json",
             "typebridge/migration-history.json",
+            "typebridge/runtime-projection.json",
+            "typebridge/authority.json",
         ])
     );
     let models = String::from_utf8(first.get("src/models.ts").unwrap().to_vec()).unwrap();
@@ -97,10 +99,13 @@ fn emits_exact_deterministic_es_module_package() {
     assert!(!index.contains("export * from \"./authority.js\""));
     let authority_source =
         String::from_utf8(first.get("src/authority.ts").unwrap().to_vec()).unwrap();
-    assert!(authority_source.contains("typebridge.schema-authority/v1"));
-    assert!(!authority_source.contains("DECLARED_SCHEMA_JSON"));
-    assert!(!authority_source.contains("MANAGED_SCOPE_ID"));
-    assert!(!authority_source.contains("SEMANTIC_PROFILE_ID"));
+    assert!(authority_source.contains("../typebridge/authority.json"));
+    let authority_resource =
+        String::from_utf8(first.get("typebridge/authority.json").unwrap().to_vec()).unwrap();
+    assert!(authority_resource.contains("typebridge.schema-authority/v1"));
+    assert!(!authority_resource.contains("DECLARED_SCHEMA_JSON"));
+    assert!(!authority_resource.contains("MANAGED_SCOPE_ID"));
+    assert!(!authority_resource.contains("SEMANTIC_PROFILE_ID"));
     let schema = String::from_utf8(first.get("src/schema.ts").unwrap().to_vec()).unwrap();
     assert!(schema.contains("export const playsPersonMembershipMember"));
     assert!(schema.contains("export const playsRobotMembershipMember"));
@@ -329,4 +334,35 @@ fn schema_functions_named_like_public_reducers_are_escaped() {
         .collect::<Vec<_>>();
     assert_eq!(names, ["count_", "sum_"]);
     emitter.emit(&projection, &authority).unwrap();
+}
+
+/// The projection and authority grow with the schema; as resources they are
+/// not held to the canonical string ceiling (1 MiB) of one JS literal.
+#[test]
+fn a_schema_past_the_string_ceiling_still_emits() {
+    let mut attributes = String::from("attributes:\n");
+    let mut entities = String::from("entities:\n");
+    for model in 0..120 {
+        entities.push_str(&format!("  m{model}:\n    owns:\n"));
+        for field in 0..10 {
+            let value = if field % 2 == 0 { "string" } else { "integer" };
+            attributes.push_str(&format!("  m{model}-f{field}: {{ value: {value} }}\n"));
+            let card = if field == 0 {
+                "{ key: true }"
+            } else {
+                "{ card: { min: 0, max: 1 } }"
+            };
+            entities.push_str(&format!("      m{model}-f{field}: {card}\n"));
+        }
+    }
+    let source = format!("format: typebridge.schema/v2\n{attributes}{entities}");
+    let emitter = TypeScriptEmitter::new();
+    let resources = emitter.code_resources().unwrap();
+    let (projection, authority) = projected(&source, &resources);
+    let package = emitter.emit(&projection, &authority).unwrap();
+    let resource = package.get("typebridge/runtime-projection.json").unwrap();
+    assert!(
+        resource.len() > 1024 * 1024,
+        "the projection is past one string's ceiling"
+    );
 }
