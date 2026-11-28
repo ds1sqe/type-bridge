@@ -1396,13 +1396,13 @@ fn validate_exact_transition(
             for fact in operation.defined_facts().expect("define exposes facts") {
                 let id = fact.id();
                 if find_fact(source, &id).is_some() {
-                    return Err(transition_failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::SAFETY_CONDITION_SOURCE_DEFINE_CONFLICT,
                         "defined fact already exists in the declared source",
                     ));
                 }
                 if find_fact(target, &id) != Some(fact) {
-                    return Err(transition_failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::SAFETY_CONDITION_TARGET_DEFINE_MISMATCH,
                         "defined fact does not exactly match the declared target",
                     ));
@@ -1418,13 +1418,13 @@ fn validate_exact_transition(
                 .expect("redefine exposes replacement fact");
             let id = expected.id();
             if find_fact(source, &id) != Some(expected) {
-                return Err(transition_failure(
+                return Err(Diagnostic::new(
                     ErrorCode::SAFETY_CONDITION_SOURCE_REDEFINE_MISMATCH,
                     "expected fact does not exactly match the declared source",
                 ));
             }
             if find_fact(target, &id) != Some(replacement) {
-                return Err(transition_failure(
+                return Err(Diagnostic::new(
                     ErrorCode::SAFETY_CONDITION_TARGET_REDEFINE_MISMATCH,
                     "replacement fact does not exactly match the declared target",
                 ));
@@ -1434,13 +1434,13 @@ fn validate_exact_transition(
             let fact = operation.undefined_fact().expect("undefine exposes fact");
             let id = fact.id();
             if find_fact(source, &id) != Some(fact) {
-                return Err(transition_failure(
+                return Err(Diagnostic::new(
                     ErrorCode::SAFETY_CONDITION_SOURCE_UNDEFINE_MISMATCH,
                     "removed fact does not exactly match the declared source",
                 ));
             }
             if find_fact(target, &id).is_some() {
-                return Err(transition_failure(
+                return Err(Diagnostic::new(
                     ErrorCode::SAFETY_CONDITION_TARGET_UNDEFINE_CONFLICT,
                     "removed fact is still present in the declared target",
                 ));
@@ -1452,10 +1452,6 @@ fn validate_exact_transition(
 
 fn find_fact<'a>(declared: &'a DeclaredSchema, id: &SchemaFactId) -> Option<&'a SchemaFact> {
     declared.facts().find(|fact| fact.id() == id.clone())
-}
-
-fn transition_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }
 
 #[cfg(test)]
