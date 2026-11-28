@@ -4,8 +4,8 @@ import { normalizeTimeoutMilliseconds, type TimeoutMilliseconds } from "./timeou
 import { RawTransaction, type NativeRawTransaction, type RawValue } from "./raw-query.js";
 export { RawTransaction, type RawValue } from "./raw-query.js";
 import { loadNative } from "./internal/native.js";
-import type { QueryLimits } from "./runtime-projection.js";
-import type { NativeStagedTransaction, NativeQueryLimits } from "./internal/native.js";
+import type { QueryExecutionResourceLimits, QueryLimits } from "./runtime-projection.js";
+import type { NativeStagedTransaction, NativeQueryExecutionResources, NativeQueryLimits } from "./internal/native.js";
 import { stagedTransaction } from "./internal/staging.js";
 import { fireSteps, type Kind as StepKind, type Plan as StepPlan, type Results as StepResults, type Staged as StepStaged, type Tx as StepTx } from "./steps.js";
 import {
@@ -59,6 +59,7 @@ export interface NativeDatabase {
   resetDatabase(): void;
   transaction(transactionType?: TransactionType): NativeTransactionContext;
   stagedTransaction(kind?: string, timeoutMilliseconds?: bigint, collectPhaseTimestamps?: boolean): NativeStagedTransaction;
+  withAnswerLimits(limits: NativeQueryExecutionResources): NativeDatabase;
 }
 
 export interface NativeManagedDatabaseDeletionPlan {
@@ -746,6 +747,16 @@ export class Database {
 
   resetDatabase(): void {
     planNativeCall(() => this.#native.resetDatabase());
+  }
+
+  /**
+   * A handle over the same connection whose `read` and `write` run under
+   * `limits`. Limits only tighten: a dimension looser than this handle's own
+   * (the connection's policy, or the defaults) is clamped to it. Closing
+   * either handle closes the connection.
+   */
+  withLimits(limits: QueryExecutionResourceLimits): Database {
+    return createRustDatabaseFromNative(planNativeCall(() => this.#native.withAnswerLimits(limits.nativeHandle())));
   }
 
   /** Fire a read plan in its own read transaction. */

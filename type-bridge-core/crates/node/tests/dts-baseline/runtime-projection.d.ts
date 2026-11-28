@@ -130,6 +130,12 @@ export declare class ProxyConnection {
     get admissionWindowMilliseconds(): bigint;
     /** Open `endpoint` under `authority`, fetch or pin its advertisement, and verify it. */
     static connect(authority: PlanAuthority, endpoint: string, options?: ProxyConnectionOptions): Promise<ProxyConnection>;
+    /**
+     * A handle over the same proxy connection whose `read` and `write` run
+     * under `limits`. Limits only tighten: a dimension looser than this
+     * handle's own (the connection's `answerLimits`) is clamped to it.
+     */
+    withLimits(limits: QueryExecutionResourceLimits): ProxyConnection;
     /** Fire a read plan in its own read transaction. */
     read<T>(plan: StepPlan<T, "read">): Promise<T>;
     /** Stage read plans in one read transaction; resolves to the results the block returns. */

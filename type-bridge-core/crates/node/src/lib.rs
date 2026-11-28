@@ -546,7 +546,23 @@ impl NodeDatabase {
         )
         .with_origin(type_bridge_orm::ProjectedQueryOrigin::for_database(
             &self.db,
-        )))
+        ))
+        .with_limits(self.db.answer_limits().unwrap_or_default()))
+    }
+
+    /// A handle over the same connection whose plans run under `limits`.
+    /// Limits only tighten: a limit looser than this handle's own (the
+    /// connection's policy, or the defaults) is clamped to it.
+    #[napi(js_name = "withAnswerLimits")]
+    pub fn with_answer_limits(
+        &self,
+        limits: &match_runtime::NodeQueryExecutionResources,
+    ) -> NodeDatabase {
+        NodeDatabase {
+            db: Arc::new(self.db.with_answer_limits(limits.inner())),
+            runtime: Arc::clone(&self.runtime),
+            managed_scope_id: self.managed_scope_id.clone(),
+        }
     }
 }
 

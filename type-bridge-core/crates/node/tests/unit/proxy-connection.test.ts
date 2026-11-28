@@ -192,6 +192,22 @@ test("a staged proxy transaction refuses an unknown kind before any exchange", a
   );
 });
 
+test("a derived proxy handle only tightens the connection's answer limits", async () => {
+  const connection = await ProxyConnection.connect(authority(), await closedEndpoint(), {
+    advertisement: advertisement(),
+    answerLimits: new QueryExecutionResourceLimits({ items: 100n, timeoutMilliseconds: 5_000n }),
+  });
+  const narrow = connection.withLimits(new QueryExecutionResourceLimits({ items: 10n }));
+  assert.equal(narrow.answerLimits.items, 10n);
+  assert.equal(narrow.answerLimits.timeoutMilliseconds, 5_000n);
+  // Looser than the derived handle: clamped dimension by dimension, never widened.
+  const loose = narrow.withLimits(new QueryExecutionResourceLimits({ items: 1_000n, timeoutMilliseconds: 60_000n }));
+  assert.equal(loose.answerLimits.items, 10n);
+  assert.equal(loose.answerLimits.timeoutMilliseconds, 5_000n);
+  assert.equal(connection.answerLimits.items, 100n);
+  assert.equal(loose.admissionWindowMilliseconds, connection.admissionWindowMilliseconds);
+});
+
 test("admission window defaults and round-trips independently of execution", async () => {
   const endpoint = await closedEndpoint();
   const defaults = await ProxyConnection.connect(authority(), endpoint, { advertisement: advertisement() });

@@ -812,7 +812,7 @@ impl NodeStepProgram {
     pub fn stage(&self, transaction: &NodeStagedTransaction) -> napi::Result<NodeStagedStep> {
         let staged = self
             .inner
-            .stage(&mut *transaction.lock()?, Default::default())
+            .stage(&mut *transaction.lock()?, transaction.limits())
             .map_err(|error| crate::staged_transaction_runtime::pending_error(&error))?;
         Ok(NodeStagedStep {
             inner: staged,

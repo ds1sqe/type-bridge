@@ -2520,6 +2520,16 @@ test("generated step values read, write and stage directly and over the proxy", 
       assert.equal(await target.write(ours.set({ nickname: "seen" }).count()), 2n);
       const renamed = await target.read(ours.sort(Person.identifier));
       assert.deepEqual(renamed.map((model: any) => model.nickname.value), ["seen", "seen"]);
+
+      // A derived handle runs under limits tighter than the parent's, plan
+      // and block alike; a looser value is clamped, so it never widens.
+      const narrow = target.withLimits(new generated.QueryExecutionResourceLimits({ items: 1n }));
+      const itemLimit = (error: any) => error?.code === "processed_item_limit";
+      await assert.rejects(narrow.read(ours), itemLimit);
+      await assert.rejects(narrow.read((tx: any) => [tx.stage(ours)]), itemLimit);
+      const loose = narrow.withLimits(new generated.QueryExecutionResourceLimits({ items: 1_000_000n }));
+      await assert.rejects(loose.read(ours), itemLimit);
+      assert.equal((await target.read(ours)).length, 2, "the parent keeps its own limits");
     }
   } catch (error) {
     process.stderr.write(server?.stderr() ?? "");

@@ -297,6 +297,15 @@ export class ProxyConnection {
     return new ProxyConnection(native);
   }
 
+  /**
+   * A handle over the same proxy connection whose `read` and `write` run
+   * under `limits`. Limits only tighten: a dimension looser than this
+   * handle's own (the connection's `answerLimits`) is clamped to it.
+   */
+  withLimits(limits: QueryExecutionResourceLimits): ProxyConnection {
+    return new ProxyConnection(planNativeCall(() => this.#native.withAnswerLimits(limits.nativeHandle())));
+  }
+
   /** Fire a read plan in its own read transaction. */
   read<T>(plan: StepPlan<T, "read">): Promise<T>;
   /** Stage read plans in one read transaction; resolves to the results the block returns. */

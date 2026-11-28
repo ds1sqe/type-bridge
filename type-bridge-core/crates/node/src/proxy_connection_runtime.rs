@@ -32,6 +32,17 @@ use crate::runtime_projection::direct_tls_from_node;
 pub struct NodeProxyConnection {
     connection: Arc<ProxyQueryConnection>,
     runtime: Arc<ProviderRuntimeOwner>,
+    /// Limits tighter than the connection's, set by `withAnswerLimits`.
+    limits: Option<QueryExecutionResourceLimits>,
+}
+
+impl NodeProxyConnection {
+    /// The limits this handle's plans run under: the connection's, or the
+    /// tighter ones of `withAnswerLimits`.
+    fn limits(&self) -> QueryExecutionResourceLimits {
+        self.limits
+            .unwrap_or_else(|| self.connection.answer_limits())
+    }
 }
 
 #[napi]
@@ -140,6 +151,7 @@ impl NodeProxyConnection {
             Ok(Self {
                 connection: Arc::new(connection),
                 runtime: owner,
+                limits: None,
             })
         })
     }
@@ -155,8 +167,19 @@ impl NodeProxyConnection {
         kind: Option<String>,
         cancellation: Option<&NodeQueryCancellation>,
     ) -> napi::Result<Object<'static>> {
-        let options =
+        let mut options =
             crate::staged_transaction_runtime::staged_options(kind.as_deref(), None, None)?;
+        let limits = self.limits();
+        if self.limits.is_some() {
+            // The connection tightens these again when it stages them.
+            options.collect_phase_timestamps |= limits.collect_phase_timestamps;
+            options.timeout = Some(
+                options
+                    .timeout
+                    .unwrap_or(limits.timeout_milliseconds)
+                    .constrained_by(limits.timeout_milliseconds),
+            );
+        }
         let cancellation = cancellation
             .map(NodeQueryCancellation::inner)
             .unwrap_or_default();
@@ -167,8 +190,23 @@ impl NodeProxyConnection {
                 .staged_transaction(options, &cancellation)
                 .await
                 .map_err(napi_sdk_diagnostic)?;
-            Ok(crate::staged_transaction_runtime::NodeStagedTransaction::new(transaction, owner))
+            Ok(
+                crate::staged_transaction_runtime::NodeStagedTransaction::new(transaction, owner)
+                    .with_limits(limits),
+            )
         })
+    }
+
+    /// A handle over the same proxy connection whose plans and transactions
+    /// run under `limits`. Limits only tighten: a limit looser than this
+    /// handle's own (the connection's policy) is clamped to it.
+    #[napi(js_name = "withAnswerLimits")]
+    pub fn with_answer_limits(&self, limits: &NodeQueryExecutionResources) -> NodeProxyConnection {
+        NodeProxyConnection {
+            connection: Arc::clone(&self.connection),
+            runtime: Arc::clone(&self.runtime),
+            limits: Some(limits.inner().constrained_by(self.limits())),
+        }
     }
 
     /// Fetch the server's schema-authority fingerprint (64 hex) on demand.
@@ -215,7 +253,7 @@ impl NodeProxyConnection {
     /// The ceiling every terminal on this connection is constrained by.
     #[napi(getter)]
     pub fn answer_limits(&self) -> NodeQueryExecutionResources {
-        NodeQueryExecutionResources::from_inner(self.connection.answer_limits())
+        NodeQueryExecutionResources::from_inner(self.limits())
     }
 
     /// Query policy tightened by the currently pinned staged server ceiling.

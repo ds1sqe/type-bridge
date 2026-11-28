@@ -583,6 +583,7 @@ export interface NativeStepModule {
 
 /** Native proxy connection over the built-in HTTP route. */
 export interface NativeProxyConnection {
+  withAnswerLimits(limits: NativeQueryExecutionResources): NativeProxyConnection;
   rawTransaction(kind: import("../index.js").TransactionType): NativeRawTransaction;
   executeQuery(query: string, kind: import("../index.js").TransactionType): Promise<RawValue>;
   readonly admissionWindowMilliseconds: bigint;

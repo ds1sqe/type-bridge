@@ -265,6 +265,7 @@ pub struct NodeStagedTransaction {
     inner: Arc<tokio::sync::Mutex<Transaction>>,
     runtime: Arc<ProviderRuntimeOwner>,
     origin: type_bridge_orm::ProjectedQueryOrigin,
+    limits: type_bridge_orm::QueryExecutionResourceLimits,
 }
 
 impl NodeStagedTransaction {
@@ -273,7 +274,22 @@ impl NodeStagedTransaction {
             inner: Arc::new(tokio::sync::Mutex::new(transaction)),
             runtime,
             origin: type_bridge_orm::ProjectedQueryOrigin::remote_unbound(),
+            limits: type_bridge_orm::QueryExecutionResourceLimits::default(),
         }
+    }
+
+    /// Bound each staged step's answer by the opening handle's limits.
+    pub(crate) fn with_limits(
+        mut self,
+        limits: type_bridge_orm::QueryExecutionResourceLimits,
+    ) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// The limits each staged step's answer runs under.
+    pub(crate) fn limits(&self) -> type_bridge_orm::QueryExecutionResourceLimits {
+        self.limits
     }
 
     pub(crate) fn with_origin(mut self, origin: type_bridge_orm::ProjectedQueryOrigin) -> Self {
