@@ -2044,6 +2044,21 @@ impl AuthoredPlanProjection {
     }
 }
 impl NodeRuntimeProjection {
+    /// The installed projection and its shared model registry.
+    pub(crate) fn models(
+        &self,
+    ) -> napi::Result<(
+        Arc<InstalledRuntimeProjection>,
+        Arc<type_bridge_orm::_registry::DescriptorRegistry>,
+    )> {
+        let registry = self
+            .package
+            .projection
+            .shared_match_registry()
+            .map_err(orm_error)?;
+        Ok((Arc::clone(&self.package.projection), registry))
+    }
+
     pub(crate) fn prepare_authored_plan(
         &self,
         plans: type_bridge_contract::query_plan::BuiltPlans,

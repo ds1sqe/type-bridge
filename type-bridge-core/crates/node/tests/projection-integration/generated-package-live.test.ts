@@ -2220,6 +2220,195 @@ test("generated managers share direct and HTTP proxy terminals", { timeout: 360_
   }
 });
 
+// The native step layer under a generated projection (internal; the
+// TypeScript step surface is built on it).
+interface StepValue { compare(comparator: string, other: StepValue): object }
+interface StepThing {
+  and(condition: object): StepThing;
+  field(label: string): StepValue;
+  links(role: string, player: StepThing): object;
+  set(owns: string[], values: StepValue[]): StepNode;
+  step(): StepNode;
+}
+interface StepNode {
+  limit(rows: number): StepNode;
+  reduce(groups: StepValue[], reducers: string[], inputs: (StepValue | null)[]): StepNode;
+}
+interface StepProgram { explainJson(): string; resultJson(): string; stage(transaction: unknown): { outcomeJson(): string } }
+interface StepNative {
+  NodeStepThing: { get(type: string, key: string, value: StepValue): StepThing; exact(type: string): StepThing };
+  NodeStepValue: { literal(valueType: string, value: unknown): StepValue; arith(op: string, lhs: StepValue, rhs: StepValue): StepValue };
+  NodeStepProgram: { withProjection(projection: unknown, step: StepNode): StepProgram };
+  stepInsert(type: string, owns: string[], values: StepValue[], roles: string[], things: StepThing[]): { step: StepNode };
+  stepSelect(kinds: string[], things: (StepThing | null)[], values: (StepValue | null)[]): StepNode;
+  stepPlan(steps: StepNode[]): StepNode;
+}
+
+/** The generated package's projection, installed again for the native step layer. */
+async function stepProjection(generated: any, authorityJson: string): Promise<unknown> {
+  const { installRuntimeProjection } = await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/runtime-projection.js")).href);
+  const tokens = Object.values(generated).filter((value: any) =>
+    typeof value === "object" && value !== null && value.kind === "type" && typeof value.typeKey === "string");
+  return installRuntimeProjection({
+    projectionJson: generated.RUNTIME_PROJECTION_JSON,
+    semanticFingerprintJson: generated.SEMANTIC_SCHEMA_FINGERPRINT_JSON,
+    projectionFingerprintJson: generated.PROJECTION_FINGERPRINT_JSON,
+    schemaAuthorityJson: authorityJson,
+    bindings: tokens.map((token: any) => ({
+      typeKey: token.typeKey,
+      targetName: token.name,
+      create: typeof token.create === "function",
+      reference: typeof token.reference === "function",
+    })),
+  }).nativeHandle();
+}
+
+test("native steps under a generated projection answer models directly and over the proxy", { timeout: 360_000 }, async () => {
+  const stage = await mkdtemp(join(tmpdir(), "type-bridge-node-steps-"));
+  const generatedDirectory = resolve(stage, "generated_package");
+  let database;
+  let server: ChildProcess | undefined;
+  let serverStderr = "";
+  try {
+    run(resolve(ROOT, "scripts/ci/prepare_generated_live_fixture.sh"), ["node", stage], ROOT);
+    const packageScope = resolve(stage, "node_modules/@type-bridge");
+    await mkdir(packageScope, { recursive: true });
+    await symlink(NODE_RUNTIME_PACKAGE, resolve(packageScope, "node"), process.platform === "win32" ? "junction" : "dir");
+    run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["--project", resolve(generatedDirectory, "tsconfig.json")], generatedDirectory);
+    const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
+    requireProfileServerVersion(REMOTE_PROFILE, await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT));
+    database = connectIntegration();
+    database.resetDatabase();
+    await defineSchema(database, await readFile(PROVIDER_SCHEMA, "utf8"));
+    generated.Person.manager(database).insertMany(["P1", "P2"].map((id) => managerPersonInput(generated, id, `n-${id}`)));
+    const authority = await readFile(resolve(stage, "schema-authority.json"), "utf8");
+    const projection = await stepProjection(generated, authority);
+
+    const { loadNative } = await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/native.js")).href);
+    const { NodeStepThing: Thing, NodeStepValue: Value, NodeStepProgram: Program, ...native } = loadNative() as StepNative;
+    const PERSON = JSON.stringify({ kind: "entity", label: "person" });
+    const INTERACTION = JSON.stringify({ kind: "relation", label: "interaction" });
+    const owns = (owner: string, attribute: string) => JSON.stringify({ owner: JSON.parse(owner), attribute });
+    const role = (label: string) => JSON.stringify({ declaring_relation: "interaction", label });
+    const text = (value: string) => Value.literal("string", value);
+    const integer = (value: bigint) => Value.literal("integer", value);
+
+    // Take a point from P1 and record that P1 acted on P2: the interaction's models come back.
+    const purchase = (id: string) => {
+      let actor = Thing.get(PERSON, "identifier", text("P1"));
+      actor = actor.and(actor.field("score").compare("greater", integer(0n)));
+      const target = Thing.get(PERSON, "identifier", text("P2"));
+      const take = actor.set([owns(PERSON, "score")], [Value.arith("sub", actor.field("score"), integer(1n))]);
+      const record = native.stepInsert(INTERACTION, [owns(INTERACTION, "identifier")], [text(id)], [role("actor"), role("target")], [actor, target]);
+      return Program.withProjection(projection, native.stepPlan([take, record.step]));
+    };
+    // Each interaction with its target and the target's score.
+    const interactions = () => {
+      const interaction = Thing.exact(INTERACTION);
+      const target = Thing.exact(PERSON);
+      const linked = interaction.and(interaction.links(role("target"), target));
+      return Program.withProjection(projection,
+        native.stepSelect(["model", "model", "value"], [linked, target, null], [null, null, target.field("score")]).limit(10));
+    };
+    // An empty reduction: the count is 0 and the maximum is empty.
+    const none = () => {
+      let person = Thing.exact(PERSON);
+      person = person.and(person.field("score").compare("greater", integer(100n)));
+      return Program.withProjection(projection, person.step().reduce([], ["count", "max"], [null, person.field("score")]));
+    };
+
+    const model = (type: object) => ({ kind: "model", type, optional: false });
+    assert.deepEqual(JSON.parse(purchase("X0").resultJson()), { kind: "rows", columns: [model({ kind: "relation", label: "interaction" })] });
+    assert.deepEqual(JSON.parse(interactions().resultJson()), {
+      kind: "rows",
+      columns: [model({ kind: "relation", label: "interaction" }), model({ kind: "entity", label: "person" }), { kind: "value" }],
+    });
+    const explained = JSON.parse(purchase("X0").explainJson()) as { steps: unknown[] };
+    assert.ok(explained.steps.length >= 1, "explained without a connection");
+
+    const direct = database.stagedTransaction();
+    const directWrite = purchase("X1").stage(direct.nativeHandle());
+    await direct.commit();
+
+    const port = await freePort();
+    const suppliedServer = process.env.TYPE_BRIDGE_SMOKE_SERVER;
+    server = spawn(suppliedServer ?? "cargo", suppliedServer === undefined
+      ? ["run", "--quiet", "-p", "type-bridge-server", "--example", "staged_smoke_server"] : [], {
+      cwd: CORE,
+      env: {
+        ...process.env,
+        SMOKE_TYPEDB_ADDRESS: TYPEDB_ADDRESS, SMOKE_TYPEDB_HTTP_PORT: String(TYPEDB_HTTP_PORT),
+        SMOKE_TYPEDB_USERNAME: TYPEDB_USERNAME, SMOKE_TYPEDB_PASSWORD: TYPEDB_PASSWORD,
+        SMOKE_DATABASE: INTG_DATABASE, SMOKE_AUTHORITY_B64: Buffer.from(authority).toString("base64"),
+        SMOKE_PORT: String(port), SMOKE_ALLOW_STAGED_WRITES: "true",
+        ...(process.env.TYPEDB_TLS_ROOT_CA === undefined ? {} : {
+          SMOKE_TYPEDB_TLS: "true", SMOKE_TYPEDB_TLS_ROOT_CA: process.env.TYPEDB_TLS_ROOT_CA,
+        }),
+        SMOKE_TLS_CERT: undefined, SMOKE_TLS_KEY: undefined, SMOKE_TRACE_FILE: undefined,
+      },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    server.stderr?.on("data", (chunk: Buffer) => { serverStderr += chunk.toString(); });
+    await waitForPort(port, server, 300_000);
+    const proxy = await generated.connectProxy(`http://127.0.0.1:${port}`);
+    const remote = await proxy.transaction();
+    const remoteWrite = purchase("X2").stage(remote.nativeHandle());
+    await remote.commit();
+
+    const rows = (staged: { outcomeJson(): string }) => JSON.parse(staged.outcomeJson()) as { kind: string; rows: any[][] };
+    // A person's fields in complete-read order: aliases, foo__bar, identifier,
+    // nickname, score, score__gte, then the val_* fields.
+    const person = (id: string, score: string) => [[], null, id, `n-${id}`, score, null, true, "20",
+      "2026-07-29", "2026-07-29T12:34:56", "2026-07-29T12:34:56Z", "3.5", 3.5, "PT3S"];
+    const interaction = (cell: any[], id: string, actorScore: string) => {
+      const [label, iid, deleted, identifier, nickname, actor, target] = cell;
+      assert.deepEqual([label, deleted, identifier, nickname], ["interaction", false, id, null]);
+      assert.deepEqual(actor.slice(2), person("P1", actorScore), "the actor, a complete player");
+      assert.deepEqual(target.slice(2), person("P2", "7"), "the target, a complete player");
+      assert.deepEqual([actor[0], target[0]], ["person", "person"]);
+      return iid as string;
+    };
+    // Each write reads back what it wrote in its own transaction.
+    const written = [rows(directWrite), rows(remoteWrite)].map((outcome, index) => {
+      assert.equal(outcome.kind, "rows");
+      assert.equal(outcome.rows.length, 1);
+      return interaction(outcome.rows[0]![0], ["X1", "X2"][index]!, ["6", "5"][index]!);
+    });
+
+    const read = database.stagedTransaction("read");
+    const remoteRead = await proxy.transaction("read");
+    const staged = [read, remoteRead].map((transaction) =>
+      [interactions().stage(transaction.nativeHandle()), none().stage(transaction.nativeHandle())]);
+    await read.commit();
+    await remoteRead.commit();
+    const [directRows, remoteRows] = staged.map((pair) => pair.map(rows));
+    // The same answer on both targets, in the positional form.
+    assert.deepEqual(remoteRows, directRows);
+    assert.deepEqual(directRows![1], { kind: "rows", rows: [["0", null]] });
+    const answered = directRows![0]!.rows;
+    assert.deepEqual(answered.map(([cell, target, score]) => {
+      const iid = interaction(cell, cell[3], "5");
+      assert.deepEqual(target.slice(0, 1).concat(target.slice(2)), ["person", false, ...person("P2", "7")]);
+      return [iid, score];
+    }).sort(), written.map((iid) => [iid, "7"]).sort());
+    for (const transaction of [direct, remote, read, remoteRead]) transaction.close();
+  } catch (error) {
+    process.stderr.write(serverStderr);
+    throw error;
+  } finally {
+    if (server !== undefined && server.exitCode === null) {
+      const exited = new Promise((resolveExit) => server!.once("exit", resolveExit));
+      server.kill("SIGKILL");
+      await exited;
+    }
+    try {
+      database?.deleteDatabase();
+    } finally {
+      await rm(stage, { recursive: true, force: true });
+    }
+  }
+});
+
 test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, { timeout: 360_000 }, async () => {
   const suppliedStage = process.env.TYPE_BRIDGE_GENERATED_NODE_STAGE;
   const stage = suppliedStage === undefined

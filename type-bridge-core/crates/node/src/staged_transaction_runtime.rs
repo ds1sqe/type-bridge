@@ -281,6 +281,11 @@ impl NodeStagedTransaction {
         self
     }
 
+    /// The connection target its models come from.
+    pub(crate) fn origin(&self) -> type_bridge_orm::ProjectedQueryOrigin {
+        self.origin.clone()
+    }
+
     pub(crate) fn stage_query(
         &self,
         validated: type_bridge_orm::ValidatedMatchRequest,

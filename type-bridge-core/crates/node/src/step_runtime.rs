@@ -5,9 +5,11 @@
 //! refinements because the wrapper holds the core's `Arc`, not a copy.
 //! JavaScript passes identities as the canonical JSON the plan builder
 //! takes and vocabulary as its spellings. [`NodeStepProgram`] builds a step
-//! under a plan authority, explains it without a connection and stages it
-//! on a native staged transaction; the outcome is the core's JSON form.
-//! Internal: the TypeScript step surface is built on it.
+//! under a plan authority or a generated package's runtime projection,
+//! explains it without a connection and stages it on a native staged
+//! transaction; the outcome is the positional JSON of
+//! [`type_bridge_orm::step_rows`]. Internal: the TypeScript step surface is
+//! built on it.
 
 use napi::bindgen_prelude::{ClassInstance, Env, Unknown};
 use napi_derive::napi;
@@ -22,10 +24,14 @@ use type_bridge_contract::query_steps::{
     Column, Condition, ResultColumn, Step, StepResult, Thing, Value,
 };
 use type_bridge_contract::schema::OwnsFactId;
+use type_bridge_orm::_registry::DescriptorRegistry;
+use type_bridge_orm::InstalledRuntimeProjection;
 use type_bridge_orm::step_program::{StagedStep, StepError, StepProgram};
+use type_bridge_orm::step_rows::{RowModels, step_rows};
 
 use crate::plan_builder_runtime::{identity_error, invalid, spelling};
 use crate::plan_runtime::{NodePlanAuthority, napi_error};
+use crate::runtime_projection::NodeRuntimeProjection;
 use crate::staged_transaction_runtime::NodeStagedTransaction;
 
 fn check<T>(result: Result<T, Diagnostic>) -> napi::Result<T> {
@@ -643,11 +649,15 @@ fn result_json(result: &StepResult) -> serde_json::Value {
     }
 }
 
-/// A statement built under a plan authority: its plans, ready to explain
-/// and stage.
+/// The projection a program's models materialize through.
+type Models = Option<(Arc<InstalledRuntimeProjection>, Arc<DescriptorRegistry>)>;
+
+/// A statement built under a plan authority or a runtime projection: its
+/// plans, ready to explain and stage.
 #[napi]
 pub struct NodeStepProgram {
     inner: Arc<StepProgram>,
+    models: Models,
 }
 
 #[napi]
@@ -661,6 +671,22 @@ impl NodeStepProgram {
                 &authority.authority(),
                 recorded,
             ))?),
+            models: None,
+        })
+    }
+
+    /// Build `step` under a generated package's `projection`, whose model
+    /// registry fetches the models it answers.
+    #[napi(js_name = "withProjection")]
+    pub fn with_projection(
+        projection: &NodeRuntimeProjection,
+        step: &NodeStep,
+    ) -> napi::Result<Self> {
+        let recorded = check(step.inner.record())?;
+        let (installed, registry) = projection.models()?;
+        Ok(Self {
+            inner: Arc::new(check(StepProgram::new(Arc::clone(&registry), recorded))?),
+            models: Some((installed, registry)),
         })
     }
 
@@ -698,7 +724,12 @@ impl NodeStepProgram {
             .inner
             .stage(&mut *transaction.lock()?, Default::default())
             .map_err(|error| crate::staged_transaction_runtime::pending_error(&error))?;
-        Ok(NodeStagedStep { inner: staged })
+        Ok(NodeStagedStep {
+            inner: staged,
+            program: Arc::clone(&self.inner),
+            models: self.models.clone(),
+            origin: transaction.origin(),
+        })
     }
 }
 
@@ -706,15 +737,28 @@ impl NodeStepProgram {
 #[napi]
 pub struct NodeStagedStep {
     inner: StagedStep,
+    program: Arc<StepProgram>,
+    models: Models,
+    origin: type_bridge_orm::ProjectedQueryOrigin,
 }
 
 #[napi]
 impl NodeStagedStep {
-    /// The committed outcome as JSON (`{"kind": "count", "value": 1}`, ...).
+    /// The committed outcome as positional JSON (`{"kind": "count", "value":
+    /// 1}`, `{"kind": "rows", "rows": [..]}`).
     #[napi(js_name = "outcomeJson")]
     pub fn outcome_json(&self) -> napi::Result<String> {
         match self.inner.outcome() {
-            Ok(outcome) => Ok(outcome.to_json().to_string()),
+            Ok(outcome) => {
+                let models = self.models.as_ref().map(|(installed, registry)| RowModels {
+                    installed,
+                    registry,
+                    origin: self.origin.clone(),
+                });
+                step_rows(&self.program, &outcome, models)
+                    .map(|rows| rows.to_string())
+                    .map_err(crate::match_runtime::napi_sdk_diagnostic)
+            }
             Err(StepError::Pending(error)) => {
                 Err(crate::staged_transaction_runtime::pending_error(&error))
             }
