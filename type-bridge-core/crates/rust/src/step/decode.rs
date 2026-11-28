@@ -12,8 +12,8 @@ use type_bridge_orm::step_program::StepOutcome;
 use type_bridge_orm::{InstalledRuntimeProjection, ProjectedQuerySlotValue, ProjectedQueryValue};
 
 use crate::__codegen::{
-    CanonicalDouble, Date, DateTime, DateTimeTz, Decimal, Duration, HydrationCapability,
-    MaterializeModel,
+    CanonicalDouble, Date, DateTime, DateTimeTz, Decimal, Duration, HydratedRow,
+    HydrationCapability, MaterializeModel,
 };
 use crate::error::{Error, ModelValidationPhase};
 use crate::{ErrorCode, Result};
@@ -82,13 +82,13 @@ pub struct Decoding<'a> {
 }
 
 impl Decoding<'_> {
-    /// Model `slot` of proof row `row` in `models`.
-    fn model<M: MaterializeModel>(
+    /// The hydrated model `slot` of proof row `row` in `models`.
+    fn hydrated(
         &self,
         models: &ProjectedQueryValue,
         row: usize,
         slot: usize,
-    ) -> Result<M> {
+    ) -> Result<HydratedRow> {
         let ProjectedQueryValue::Rows { rows } = models else {
             return Err(result_shape());
         };
@@ -99,9 +99,14 @@ impl Decoding<'_> {
         let ProjectedQuerySlotValue::One(thing) = slot.value() else {
             return Err(result_shape());
         };
-        let row = crate::projected_codec::projected_to_hydrated_row(thing, self.installed)?;
-        M::materialize(&row, &HydrationCapability::new()).map_err(hydration)
+        crate::projected_codec::projected_to_hydrated_row(thing, self.installed)
     }
+}
+
+// The only part of a model cell that depends on the model type: the cell
+// readers above it are one copy for every model.
+fn materialize<M: MaterializeModel>(row: &HydratedRow) -> Result<M> {
+    M::materialize(row, &HydrationCapability::new()).map_err(hydration)
 }
 
 /// The cells of one result row.
@@ -149,6 +154,10 @@ impl RowCells<'_> {
     /// The model at column `at`, or `None` where its optional pattern did
     /// not match.
     fn model<M: MaterializeModel>(&self, at: usize) -> Result<Option<M>> {
+        self.model_row(at)?.as_ref().map(materialize).transpose()
+    }
+
+    fn model_row(&self, at: usize) -> Result<Option<HydratedRow>> {
         let Self::Models {
             proof,
             row,
@@ -167,14 +176,14 @@ impl RowCells<'_> {
             return match proof.optionals()[column].members(*row) {
                 [] => Ok(None),
                 [model] => decoding
-                    .model(&models.optional[column], *model, 0)
+                    .hydrated(&models.optional[column], *model, 0)
                     .map(Some),
                 _ => Err(result_shape()),
             };
         }
         match proof.cell(*row, binding) {
             Some(PlanFetchCell::Model { row, slot }) => {
-                decoding.model(&models.own, row, slot).map(Some)
+                decoding.hydrated(&models.own, row, slot).map(Some)
             }
             None => Ok(None),
             Some(PlanFetchCell::Scalar(_)) => Err(result_shape()),
@@ -183,6 +192,10 @@ impl RowCells<'_> {
 
     /// The members of collected column `at`, in IID order.
     fn collected<M: MaterializeModel>(&self, at: usize) -> Result<Vec<M>> {
+        self.collected_rows(at)?.iter().map(materialize).collect()
+    }
+
+    fn collected_rows(&self, at: usize) -> Result<Vec<HydratedRow>> {
         let Self::Models {
             proof,
             row,
@@ -203,7 +216,7 @@ impl RowCells<'_> {
         members
             .members(*row)
             .iter()
-            .map(|member| decoding.model(models, *member, 0))
+            .map(|member| decoding.hydrated(models, *member, 0))
             .collect()
     }
 }

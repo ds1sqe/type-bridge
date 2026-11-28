@@ -79,19 +79,27 @@ impl<S: PlanSchema, K> Transaction<S, K> {
         if !P::Out::__accepts(program.result()) {
             return Err(result_shape());
         }
+        self.stage_program(program).map(|committed| Staged {
+            committed,
+            marker: PhantomData,
+        })
+    }
+
+    // The plan's type is checked; the rest is one copy per schema, not per
+    // plan type, which keeps an application's build small.
+    fn stage_program(&mut self, program: StepProgram) -> Result<Committed> {
         let staged = program
             .stage(self.inner.inner_mut(), self.limits)
             .map_err(Error::from_pending)?;
-        let installed = P::Schema::package().verify_and_install()?;
+        let installed = S::package().verify_and_install()?;
         let registry = crate::session::build_match_registry(&installed)?;
-        Ok(Staged {
+        Ok(Committed {
             staged,
             program,
             origin: self.inner.origin().clone(),
             installed,
             registry,
             limits: self.limits,
-            marker: PhantomData,
         })
     }
 
@@ -127,13 +135,18 @@ impl<S: PlanSchema, K> Transaction<S, K> {
 
 /// A staged plan's result, available after its transaction commits.
 pub struct Staged<T> {
+    committed: Committed,
+    marker: PhantomData<fn() -> T>,
+}
+
+/// A staged plan apart from its result type.
+struct Committed {
     staged: StagedStep,
     program: StepProgram,
     origin: ProjectedQueryOrigin,
     installed: Arc<InstalledRuntimeProjection>,
     registry: Arc<DescriptorRegistry>,
     limits: QueryExecutionResourceLimits,
-    marker: PhantomData<fn() -> T>,
 }
 
 impl<T> std::fmt::Debug for Staged<T> {
@@ -151,6 +164,14 @@ impl<T: Decode> Staged<T> {
     /// `query_model_exactly_one` when a one-row result has none or several,
     /// or a model that fails hydration.
     pub fn result(&self) -> Result<T> {
+        let (outcome, decoding) = self.committed.decoding()?;
+        T::__decode(&outcome, &decoding)
+    }
+}
+
+impl Committed {
+    /// The committed outcome and what decoding it reads.
+    fn decoding(&self) -> Result<(StepOutcome, Decoding<'_>)> {
         let outcome = self.staged.outcome().map_err(step_error)?;
         let plan = self.program.plans().first().ok_or_else(result_shape)?;
         let materialize = |request: &ValidatedMatchRequest, result: &ValidatedMatchResult| {
@@ -183,15 +204,13 @@ impl<T: Decode> Staged<T> {
             }),
             _ => None,
         };
-        T::__decode(
-            &outcome,
-            &Decoding {
-                plan,
-                installed: &self.installed,
-                layout: layout(self.program.result()),
-                models,
-            },
-        )
+        let decoding = Decoding {
+            plan,
+            installed: &self.installed,
+            layout: layout(self.program.result()),
+            models,
+        };
+        Ok((outcome, decoding))
     }
 }
 
