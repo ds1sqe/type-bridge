@@ -40,6 +40,9 @@ pub struct PlanFetchStack {
     /// Collected columns, each with the plan of its members and their
     /// own model proof; the selection answers the rows of the others.
     pub(crate) collected: Vec<CollectedColumn>,
+    /// Model columns absent in rows where their `try` does not match;
+    /// each is proved on its own, beside the required columns.
+    pub(crate) optional: Vec<BindingId>,
     schema_proof: Option<(
         Vec<crate::_registry::DescriptorFingerprintRoot>,
         super::SchemaFingerprint,
@@ -364,6 +367,7 @@ pub(crate) fn build_under_authority(
                     manager_hydration: None,
                     rows: None,
                     collected: Vec::new(),
+                    optional: Vec::new(),
                     bulk: None,
                 });
             }
@@ -516,6 +520,7 @@ pub(crate) fn build_under_authority(
         manager_hydration: None,
         rows: None,
         collected: Vec::new(),
+        optional: Vec::new(),
         bulk: None,
     })
 }
@@ -937,8 +942,9 @@ pub(crate) struct CollectedColumn {
     partitions: Vec<super::plan_adapter::HydrationPartition>,
 }
 
-/// The members of one collected column, proved as models of their own.
-pub struct CollectedModels {
+/// The models of one column proved on their own: a collected column's
+/// members, or an optional column's model where the row has one.
+pub struct ColumnModels {
     binding: BindingId,
     request: super::ValidatedMatchRequest,
     result: super::ValidatedMatchResult,
@@ -946,20 +952,21 @@ pub struct CollectedModels {
     rows: Vec<Vec<usize>>,
 }
 
-impl CollectedModels {
-    /// The collected binding.
+impl ColumnModels {
+    /// The column's binding.
     pub fn binding(&self) -> BindingId {
         self.binding
     }
-    /// The members' request proof.
+    /// The models' request proof.
     pub fn request(&self) -> &super::ValidatedMatchRequest {
         &self.request
     }
-    /// The members' complete model result, one row per distinct member.
+    /// The complete model result, one row per distinct model.
     pub fn result(&self) -> &super::ValidatedMatchResult {
         &self.result
     }
-    /// The proof rows of one selection row's members, in IID order.
+    /// The proof rows of one selection row's models, in IID order: an
+    /// optional column has none where it is absent.
     pub fn members(&self, row: usize) -> &[usize] {
         self.rows.get(row).map_or(&[], Vec::as_slice)
     }
@@ -972,7 +979,8 @@ pub struct PlanFetchResult<'a> {
     result: super::ValidatedMatchResult,
     model_bindings: Vec<BindingId>,
     model_rows: Vec<usize>,
-    collections: Vec<CollectedModels>,
+    collections: Vec<ColumnModels>,
+    optionals: Vec<ColumnModels>,
     #[cfg(test)]
     validation_count: usize,
 }
@@ -998,12 +1006,18 @@ pub struct OwnedPlanFetchResult {
     result: super::ValidatedMatchResult,
     model_bindings: Vec<BindingId>,
     model_rows: Vec<usize>,
-    collections: Vec<CollectedModels>,
+    collections: Vec<ColumnModels>,
+    optionals: Vec<ColumnModels>,
 }
 impl OwnedPlanFetchResult {
     /// The collected columns' members, in authored column order.
-    pub fn collections(&self) -> &[CollectedModels] {
+    pub fn collections(&self) -> &[ColumnModels] {
         &self.collections
+    }
+    /// The optional model columns, in authored column order. Their cells
+    /// are absent from [`Self::cell`]; each row has none or one model.
+    pub fn optionals(&self) -> &[ColumnModels] {
+        &self.optionals
     }
     /// Original selection, preserving scalar values and duplicate rows.
     pub fn selection(&self) -> &crate::query_plan_exec::PlanAnswer {
@@ -1082,6 +1096,7 @@ impl PlanFetchResult<'_> {
             model_bindings: self.model_bindings,
             model_rows: self.model_rows,
             collections: self.collections,
+            optionals: self.optionals,
         }
     }
 }
@@ -1097,8 +1112,12 @@ impl AsRef<PlanFetchStack> for PlanFetchStack {
 }
 impl PlanFetchResult<'_> {
     /// The collected columns' members, in authored column order.
-    pub fn collections(&self) -> &[CollectedModels] {
+    pub fn collections(&self) -> &[ColumnModels] {
         &self.collections
+    }
+    /// The optional model columns, in authored column order.
+    pub fn optionals(&self) -> &[ColumnModels] {
+        &self.optionals
     }
     /// Original scalar selection, preserving order and duplicate occurrences.
     pub fn selection(&self) -> &crate::query_plan_exec::PlanAnswer {
@@ -1270,6 +1289,7 @@ impl PlanFetchStack {
             model_bindings: vec![self.model_slots[0].0],
             model_rows,
             collections: Vec::new(),
+            optionals: Vec::new(),
             #[cfg(test)]
             validation_count: 1,
         })
@@ -1376,7 +1396,7 @@ impl PlanFetchStack {
         selected: &[Vec<type_bridge_contract::query_remote::RemoteValue>],
         reply_limits: type_bridge_contract::query_model_limits::ModelReplyDecodeLimits,
         limits: crate::QueryExecutionResourceLimits,
-    ) -> Result<Vec<CollectedModels>, Diagnostic> {
+    ) -> Result<Vec<ColumnModels>, Diagnostic> {
         use super::plan_hydration::{
             GraphBuilder, HydrationAuthority, insert_hydration_partitions,
         };
@@ -1474,7 +1494,7 @@ impl PlanFetchStack {
                     Ok(members.iter().map(|iid| ordinal[iid]).collect())
                 })
                 .collect::<Result<Vec<Vec<usize>>, Diagnostic>>()?;
-            proofs.push(CollectedModels {
+            proofs.push(ColumnModels {
                 binding: column.binding,
                 request,
                 result,
@@ -1560,16 +1580,13 @@ impl PlanFetchStack {
             max_collection_members: limits.collection_members,
             max_role_players: limits.role_players,
         };
-        let mut graph = GraphBuilder::new(reply_limits);
-        for (binding, concrete, actual) in insert_hydration_partitions(
-            &mut graph,
-            &authority,
-            &self.partitions,
-            self.plans(),
-            answers,
-        )
-        .map_err(shared)?
-        {
+        let optional = &self.optional;
+        // The rows' IIDs of `binding`, checked against its partitions'
+        // documents; an optional column may be absent in a row.
+        let check = |binding: BindingId,
+                     concrete: &[TypeId],
+                     actual: Vec<String>|
+         -> Result<(), Diagnostic> {
             let expected = mapping
                 .iter()
                 .map(|row| {
@@ -1590,6 +1607,7 @@ impl PlanFetchStack {
                         {
                             Ok(None)
                         }
+                        Some(RemoteValue::Absent) if optional.contains(&binding) => Ok(None),
                         _ => Err(fail()),
                     }
                 })
@@ -1597,13 +1615,41 @@ impl PlanFetchStack {
                 .into_iter()
                 .flatten()
                 .collect::<BTreeSet<_>>();
-            let actual = actual.into_iter().collect::<BTreeSet<_>>();
-            if expected != actual {
+            if expected != actual.into_iter().collect::<BTreeSet<_>>() {
                 return Err(fail());
             }
+            Ok(())
+        };
+        let partitions_of = |optional_binding: Option<BindingId>| {
+            self.partitions
+                .iter()
+                .filter(|(_, binding, _)| match optional_binding {
+                    Some(column) => *binding == column,
+                    None => !optional.contains(binding),
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let mut graph = GraphBuilder::new(reply_limits);
+        let required_partitions = partitions_of(None);
+        for (binding, concrete, actual) in insert_hydration_partitions(
+            &mut graph,
+            &authority,
+            &required_partitions,
+            self.plans(),
+            answers,
+        )
+        .map_err(shared)?
+        {
+            check(binding, concrete, actual)?;
         }
-        let positions = self
+        let required: Vec<(BindingId, DescriptorId)> = self
             .model_slots
+            .iter()
+            .filter(|(binding, _)| !optional.contains(binding))
+            .cloned()
+            .collect();
+        let positions = required
             .iter()
             .map(|(binding, _)| {
                 columns
@@ -1617,7 +1663,7 @@ impl PlanFetchStack {
             .map(|row| {
                 positions
                     .iter()
-                    .zip(&self.model_slots)
+                    .zip(&required)
                     .map(|(position, (binding, _))| match row.get(*position) {
                         Some(RemoteValue::Thing { iid, type_id })
                             if authority
@@ -1636,12 +1682,76 @@ impl PlanFetchStack {
         let tuples = selected_tuples.iter().cloned().collect::<BTreeSet<_>>();
         let (request, result) = tuple_proof(
             registry,
-            &self.model_slots,
+            &required,
             graph,
             &tuples,
             self.selection_plan().limits(),
             limits,
         )?;
+        // Each optional column: its model per row, or none, proved alone.
+        let mut optionals = Vec::with_capacity(optional.len());
+        for (binding, descriptor) in self
+            .model_slots
+            .iter()
+            .filter(|(binding, _)| optional.contains(binding))
+        {
+            let position = columns
+                .iter()
+                .position(|candidate| candidate == binding)
+                .ok_or_else(fail)?;
+            let present = selected
+                .iter()
+                .map(|row| match row.get(position) {
+                    Some(RemoteValue::Thing { iid, type_id })
+                        if authority
+                            .binding(binding.get())
+                            .map_err(shared)?
+                            .concrete_descriptors()
+                            .contains(type_id) =>
+                    {
+                        Ok(Some(iid.clone()))
+                    }
+                    Some(RemoteValue::Absent) => Ok(None),
+                    _ => Err(fail()),
+                })
+                .collect::<Result<Vec<_>, Diagnostic>>()?;
+            let mut graph = GraphBuilder::new(reply_limits);
+            for (binding, concrete, actual) in insert_hydration_partitions(
+                &mut graph,
+                &authority,
+                &partitions_of(Some(*binding)),
+                self.plans(),
+                answers,
+            )
+            .map_err(shared)?
+            {
+                check(binding, concrete, actual)?;
+            }
+            let iids: BTreeSet<String> = present.iter().flatten().cloned().collect();
+            let tuples = iids.iter().map(|iid| vec![iid.clone()]).collect();
+            let (request, result) = tuple_proof(
+                registry,
+                &[(*binding, descriptor.clone())],
+                graph,
+                &tuples,
+                self.selection_plan().limits(),
+                limits,
+            )?;
+            let ordinal: BTreeMap<&String, usize> = iids
+                .iter()
+                .enumerate()
+                .map(|(index, iid)| (iid, index))
+                .collect();
+            optionals.push(ColumnModels {
+                binding: *binding,
+                request,
+                result,
+                rows: present
+                    .iter()
+                    .map(|iid| iid.iter().map(|iid| ordinal[iid]).collect())
+                    .collect(),
+            });
+        }
         let collections = self.collections(
             registry,
             answers,
@@ -1664,13 +1774,10 @@ impl PlanFetchStack {
             selection,
             request,
             result,
-            model_bindings: self
-                .model_slots
-                .iter()
-                .map(|(binding, _)| *binding)
-                .collect(),
+            model_bindings: required.iter().map(|(binding, _)| *binding).collect(),
             model_rows,
             collections,
+            optionals,
             #[cfg(test)]
             validation_count: normalized.len(),
         })
@@ -1890,6 +1997,7 @@ fn build_single_fetch(
         manager_hydration: None,
         rows: None,
         collected: Vec::new(),
+        optional: Vec::new(),
         bulk: None,
     })
 }

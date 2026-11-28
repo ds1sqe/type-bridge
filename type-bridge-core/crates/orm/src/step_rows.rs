@@ -106,33 +106,37 @@ pub fn step_rows(
             let ProjectedQueryValue::Rows { rows: models } = projected else {
                 return Err(invariant("a step's models materialize as rows"));
             };
-            // Each collected column's members, proved as models of their own.
+            // Each collected or optional column's models, proved on their own.
+            let own_models = |column: &crate::match_request::ColumnModels| {
+                let (projected, _) = origin.clone().materialize_borrowed_with_budget(
+                    installed,
+                    registry,
+                    column.request(),
+                    column.result(),
+                    Default::default(),
+                    &AnswerCancellation::default(),
+                    None,
+                )?;
+                let ProjectedQueryValue::Rows { rows } = projected else {
+                    return Err(invariant("a step's members materialize as rows"));
+                };
+                rows.iter()
+                    .map(|row| match row.slots().first().map(|slot| slot.value()) {
+                        Some(ProjectedQuerySlotValue::One(thing)) => model_cell(installed, thing),
+                        _ => Err(invariant("a member cell holds one model")),
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            };
             let members = proof
                 .collections()
                 .iter()
-                .map(|collected| {
-                    let (projected, _) = origin.clone().materialize_borrowed_with_budget(
-                        installed,
-                        registry,
-                        collected.request(),
-                        collected.result(),
-                        Default::default(),
-                        &AnswerCancellation::default(),
-                        None,
-                    )?;
-                    let ProjectedQueryValue::Rows { rows } = projected else {
-                        return Err(invariant("a step's members materialize as rows"));
-                    };
-                    rows.iter()
-                        .map(|row| match row.slots().first().map(|slot| slot.value()) {
-                            Some(ProjectedQuerySlotValue::One(thing)) => {
-                                model_cell(installed, thing)
-                            }
-                            _ => Err(invariant("a member cell holds one model")),
-                        })
-                        .collect::<Result<Vec<_>, _>>()
-                })
+                .map(own_models)
                 .collect::<Result<Vec<_>, _>>()?;
+            let optionals = proof
+                .optionals()
+                .iter()
+                .map(|column| Ok((column, own_models(column)?)))
+                .collect::<Result<Vec<_>, SdkExecutionDiagnostic>>()?;
             let shapes = result_columns(program.result());
             let rows = (0..proof.row_count())
                 .map(|row| {
@@ -158,6 +162,18 @@ pub fn step_rows(
                                     .map(Json::Array);
                             }
                             let binding = own.next().ok_or_else(answer_kind)?;
+                            if let Some((column, cells)) = optionals
+                                .iter()
+                                .find(|(column, _)| column.binding() == *binding)
+                            {
+                                return match column.members(row) {
+                                    [] => Ok(Json::Null),
+                                    [model] => cells.get(*model).cloned().ok_or_else(|| {
+                                        invariant("an optional cell is outside its proof")
+                                    }),
+                                    _ => Err(invariant("an optional cell holds one model")),
+                                };
+                            }
                             match proof.cell(row, *binding) {
                                 Some(PlanFetchCell::Scalar(value)) => Ok(scalar(value)),
                                 Some(PlanFetchCell::Model { row, slot }) => {

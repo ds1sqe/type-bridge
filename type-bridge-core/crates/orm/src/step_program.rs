@@ -135,6 +135,35 @@ impl StepProgram {
                     )?
                 };
                 stack.rows = rows;
+                // Optional model columns are proved on their own, as they
+                // may be absent in a row.
+                stack.optional = columns
+                    .iter()
+                    .zip(shapes)
+                    .filter(|(_, shape)| {
+                        matches!(shape, ResultColumn::Model { optional: true, .. })
+                    })
+                    .map(|(binding, _)| *binding)
+                    .collect();
+                // ponytail: rows of optional models alone have no required
+                // model to anchor the proof; supported once a proof can be
+                // empty of required columns.
+                if !stack.optional.is_empty()
+                    && !shapes.iter().any(|shape| {
+                        matches!(
+                            shape,
+                            ResultColumn::Model {
+                                optional: false,
+                                ..
+                            }
+                        )
+                    })
+                {
+                    return Err(Diagnostic::new(
+                        ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
+                        "a step's optional model columns need a required model column beside them",
+                    ));
+                }
                 Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry))
             }
             Models::Written { thing, type_id } => {

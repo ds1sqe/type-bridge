@@ -45,7 +45,7 @@ pub use ids::{
 pub use limits::*;
 pub use model::*;
 pub use plan_fetch_stack::{
-    OwnedPlanFetchResult, PlanFetchCell, PlanFetchResult, PlanFetchStack,
+    ColumnModels, OwnedPlanFetchResult, PlanFetchCell, PlanFetchResult, PlanFetchStack,
     build_bulk_plan_fetch_stack, build_collected_plan_fetch_stack, build_plan_fetch_stack,
 };
 pub use recording::{RecordingMatchExecutor, RecordingMatchResponse};

@@ -2803,6 +2803,15 @@ fn step_registry() -> (
     Arc<type_bridge_orm::_registry::DescriptorRegistry>,
     type_bridge_contract::schema::DeclaredSchema,
 ) {
+    let (installed, declared) = step_projection();
+    (installed.manager_registry().unwrap(), declared)
+}
+
+/// The purchase schema's installed projection, for positional step rows.
+fn step_projection() -> (
+    type_bridge_orm::InstalledRuntimeProjection,
+    type_bridge_contract::schema::DeclaredSchema,
+) {
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
     use type_bridge_contract::schema::DocumentId;
@@ -2826,11 +2835,10 @@ fn step_registry() -> (
         &[],
     )
     .unwrap();
-    let registry = type_bridge_orm::InstalledRuntimeProjection::try_new(projection)
-        .unwrap()
-        .manager_registry()
-        .unwrap();
-    (registry, declared)
+    (
+        type_bridge_orm::InstalledRuntimeProjection::try_new(projection).unwrap(),
+        declared,
+    )
 }
 
 /// The design's purchase as three steps: take the item, charge the buyer,
@@ -3468,4 +3476,138 @@ async fn step_write_row_ranges_hold_over_the_proxy_before_commit() {
     drop(proxy);
     drop_database(proxied).await;
     drop_database(direct).await;
+}
+
+/// A step read's optional column is absent in a row whose thing does not
+/// match, beside a collected column with no members there, alike
+/// directly, in a borrowed transaction and over the proxy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn step_optional_columns_answer_absent_rows_on_every_target() {
+    use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
+    use type_bridge_contract::query_plan::OrderDirection;
+    use type_bridge_contract::query_steps::{Column, Thing, select};
+    use type_bridge_orm::QueryExecutionResourceLimits;
+    use type_bridge_orm::step_program::{StepOutcome, StepProgram};
+    if !staged_live::given_rows_supported(
+        "step_optional_columns_answer_absent_rows_on_every_target",
+    )
+    .await
+    {
+        return;
+    }
+    let (installed, declared) = step_projection();
+    let registry = installed.manager_registry().unwrap();
+    let account = Thing::exact(TypeId::new(TypeKind::Entity, "account").unwrap());
+    let purchase_type = TypeId::new(TypeKind::Relation, "purchase").unwrap();
+    let buyer = RoleId::new("purchase", "buyer").unwrap();
+    let bought = Thing::exact(purchase_type.clone());
+    let bought = bought.and(bought.links(buyer.clone(), &account));
+    let listed = Thing::exact(purchase_type);
+    let listed = listed.and(listed.links(buyer, &account));
+    let program = |columns: Vec<Column>| {
+        let read = select(columns).sort(vec![(
+            account.field(AttributeId::new("account-id").unwrap()),
+            OrderDirection::Ascending,
+        )]);
+        StepProgram::new(Arc::clone(&registry), read.record().unwrap()).unwrap()
+    };
+    let optional = program(vec![
+        Column::Model(account.clone()),
+        Column::Optional(bought.clone()),
+    ]);
+    let both = program(vec![
+        Column::Model(account.clone()),
+        Column::Optional(bought),
+        Column::Collect(listed),
+    ]);
+    // Per row: whether the optional purchase is there, and the members.
+    let rows = |outcome: StepOutcome| match outcome {
+        StepOutcome::Models(models) => (0..models.row_count())
+            .map(|row| {
+                let present = models.optionals()[0].members(row).len();
+                let members = models
+                    .collections()
+                    .first()
+                    .map(|collected| collected.members(row).len());
+                (present, members)
+            })
+            .collect::<Vec<_>>(),
+        other => panic!("rows of models, not {other:?}"),
+    };
+    let (_, direct) = seeded("step-optional-direct").await;
+    let (_, borrowed) = seeded("step-optional-borrowed").await;
+    let (name, proxied) = seeded("step-optional-proxy").await;
+    for db in [&direct, &borrowed, &proxied] {
+        db.execute_raw(
+            r#"insert $a2 isa account, has account-id "A2", has balance 10;"#,
+            TxType::Write,
+        )
+        .await
+        .expect("account");
+        db.execute_raw(
+            r#"match $a1 isa account, has account-id "A1"; $i isa item, has item-id "I1";
+               insert (buyer: $a1, item: $i) isa purchase, has order-id "O1";"#,
+            TxType::Write,
+        )
+        .await
+        .expect("purchase");
+    }
+    let limits = QueryExecutionResourceLimits::default;
+    let alone = vec![(1, None), (0, None)];
+    let beside = vec![(1, Some(1)), (0, Some(0))];
+    // As positional rows, the absent optional cell is null.
+    let positional = |program: &StepProgram, outcome: &StepOutcome| {
+        type_bridge_orm::step_rows::step_rows(
+            program,
+            outcome,
+            Some(type_bridge_orm::step_rows::RowModels {
+                installed: &installed,
+                registry: &registry,
+                origin: type_bridge_orm::ProjectedQueryOrigin::for_database(&direct),
+            }),
+        )
+        .unwrap()["rows"]
+            .clone()
+    };
+    let outcome = direct.read_step(&optional, limits()).await.expect("direct");
+    let cells = positional(&optional, &outcome);
+    assert_eq!(cells[0][1][0], "purchase");
+    assert_eq!(cells[1][1], serde_json::Value::Null);
+    let outcome = direct.read_step(&both, limits()).await.expect("direct");
+    let cells = positional(&both, &outcome);
+    assert_eq!(cells[1][1], serde_json::Value::Null);
+    assert_eq!(cells[1][2], serde_json::json!([]));
+    assert_eq!(cells[0][2].as_array().unwrap().len(), 1);
+    for (program, expected) in [(&optional, &alone), (&both, &beside)] {
+        let outcome = direct.read_step(program, limits()).await.expect("direct");
+        assert_eq!(&rows(outcome), expected);
+        let mut tx = borrowed.transaction(TransactionOptions::default());
+        let staged = program.stage(&mut tx, limits()).expect("staged");
+        tx.commit().await.expect("borrowed commit");
+        assert_eq!(&rows(staged.outcome().expect("answer")), expected);
+    }
+    let proxy = staged_live::proxy_with(
+        &name,
+        LivePolicy {
+            vouch: true,
+            ..LivePolicy::default()
+        },
+        false,
+        declared.clone(),
+        STEP_SCOPE,
+    )
+    .await;
+    for (program, expected) in [(&optional, &alone), (&both, &beside)] {
+        let (mut remote, _) = sdk_transaction(&proxy, false);
+        let staged = program
+            .stage(&mut remote, limits())
+            .expect("staged over the proxy");
+        remote.commit().await.expect("proxy commit");
+        assert_eq!(&rows(staged.outcome().expect("answer")), expected);
+    }
+    drop(proxy);
+    drop_database(direct).await;
+    drop_database(borrowed).await;
+    drop_database(proxied).await;
 }
