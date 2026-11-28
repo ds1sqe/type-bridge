@@ -1180,22 +1180,6 @@ fn to_snake_case(name: &str) -> String {
     snake
 }
 
-fn to_pascal_case(name: &str) -> String {
-    let mut pascal = String::new();
-    let mut capitalize_next = true;
-    for ch in name.chars() {
-        if ch == '_' || ch == '-' {
-            capitalize_next = true;
-        } else if capitalize_next {
-            pascal.extend(ch.to_uppercase());
-            capitalize_next = false;
-        } else {
-            pascal.push(ch);
-        }
-    }
-    pascal
-}
-
 fn common_family_members(
     projection: &RuntimeProjection,
     descendants: &[&ModelProjection],
@@ -2327,8 +2311,8 @@ fn create_role_player_union<'a>(
     if ref_types.len() == 1 {
         return Ok((ref_types.remove(0).1, None));
     }
-    let pascal_role = to_pascal_case(role_name);
-    let union_name = format!("{model_name}{pascal_role}Ref");
+    let union_name =
+        type_bridge_contract::projection::rust_create_role_union_name(model_name, role_name);
     let mut code = format!(
         "// Variants preserve the generated model API without boxing.\n#[allow(clippy::large_enum_variant)]\n#[derive(Clone, Debug, PartialEq)]\npub enum {union_name} {{\n"
     );
@@ -3108,10 +3092,9 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
                     }
                 }
                 if variants.len() > 1 {
-                    let union_name = format!(
-                        "{}{}Ref",
+                    let union_name = type_bridge_contract::projection::rust_create_role_union_name(
                         model_name,
-                        to_pascal_case(token.target_name().as_str())
+                        token.target_name().as_str(),
                     );
                     reserve_rust_name(
                         &mut reservations,

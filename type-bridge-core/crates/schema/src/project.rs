@@ -1275,6 +1275,25 @@ fn project_with_known_stems(
             }
         }
     }
+    // Rust model and reference names never move, so a role's derived create
+    // union can avoid each of them whichever type is projected first.
+    let mut rust_roots = BTreeSet::new();
+    if target == BindingTarget::Rust {
+        for id in resolved.types().keys() {
+            let model = match config
+                .type_name_overrides()
+                .iter()
+                .find(|item| item.type_id() == id)
+            {
+                Some(item) => item.name().clone(),
+                None => namer.class_identifier(id.label().as_str())?,
+            };
+            if matches!(id.kind(), TypeKind::Entity | TypeKind::Relation) {
+                rust_roots.insert(namer.reference_identifier(&model)?.as_str().to_owned());
+            }
+            rust_roots.insert(model.as_str().to_owned());
+        }
+    }
     let mut models = BTreeMap::new();
     let mut playing_facts = BTreeMap::new();
 
@@ -1408,7 +1427,19 @@ fn project_with_known_stems(
         let mut direct_roles = BTreeMap::new();
         let mut create_roles = BTreeMap::new();
         let mut read_roles = BTreeMap::new();
-        let mut create_enabled = resolved_type.is_constructible() && !resolved_type.is_abstract();
+        // A required role that no model plays leaves the model without a create.
+        let create_enabled = resolved_type.is_constructible()
+            && !resolved_type.is_abstract()
+            && !resolved_type.relates().iter().any(|(role, relates)| {
+                !replaced.contains(role)
+                    && relates.accepts_players_at_effective_scope()
+                    && resolved
+                        .roles()
+                        .get(role)
+                        .is_some_and(|resolved| resolved.accepted_players().is_empty())
+                    && ProjectedMultiplicity::new(relates.cardinality(), relates.collection_mode())
+                        .required()
+            });
         let c_role_names = if target == BindingTarget::C {
             let players = resolved_type
                 .relates()
@@ -1460,13 +1491,33 @@ fn project_with_known_stems(
                 let label = role_id.label().as_str();
                 let notice_start = escapes.len();
                 let mut name = namer.model_member_identifier(&target_name, label, &mut escapes)?;
+                // A create role that two or more models play names a Rust
+                // reference union after its member, so the member moves with it.
+                let union = target == BindingTarget::Rust
+                    && create_enabled
+                    && relates.accepts_players_at_effective_scope()
+                    && resolved
+                        .roles()
+                        .get(role_id)
+                        .is_some_and(|role| role.accepted_players().len() > 1);
+                let union_name = |member: &TargetIdentifier| {
+                    type_bridge_contract::projection::rust_create_role_union_name(
+                        target_name.as_str(),
+                        member.as_str(),
+                    )
+                };
                 // Fields have priority. Effective roles arrive in canonical role ID order.
                 let base = name.clone();
                 for index in 2_u32.. {
-                    if !names
+                    let taken = names
                         .names
                         .contains_key(&(namespace.clone(), name.as_str().to_owned()))
-                    {
+                        || (union && {
+                            let union = union_name(&name);
+                            rust_roots.contains(&union)
+                                || names.names.contains_key(&("root".to_owned(), union))
+                        });
+                    if !taken {
                         break;
                     }
                     let candidate = format!("{}_{index}", base.as_str());
@@ -1491,7 +1542,15 @@ fn project_with_known_stems(
                         projected: name.as_str().to_owned(),
                     });
                 }
-                names.insert(namespace, name, format!("role:{role_id:?}"))?
+                let name = names.insert(namespace, name, format!("role:{role_id:?}"))?;
+                if union {
+                    names.insert(
+                        "root",
+                        rust_identifier(union_name(&name))?,
+                        format!("create-union:{id:?}:{role_id:?}"),
+                    )?;
+                }
+                name
             };
             let resolved_role = resolved.roles().get(role_id).ok_or_else(|| {
                 projection_error(
@@ -1543,16 +1602,12 @@ fn project_with_known_stems(
                     DeclaredRoleProjection::new(role_id.clone(), specializes),
                 );
             }
-            if relates.accepts_players_at_effective_scope() {
-                if create_players.is_empty() && multiplicity.required() {
-                    create_enabled = false;
-                } else if !create_players.is_empty() {
-                    create_roles.insert(
-                        role_id.clone(),
-                        CreateRoleProjection::new(role_id.clone(), create_players, multiplicity)
-                            .map_err(no_source)?,
-                    );
-                }
+            if relates.accepts_players_at_effective_scope() && !create_players.is_empty() {
+                create_roles.insert(
+                    role_id.clone(),
+                    CreateRoleProjection::new(role_id.clone(), create_players, multiplicity)
+                        .map_err(no_source)?,
+                );
             }
             read_roles.insert(
                 role_id.clone(),

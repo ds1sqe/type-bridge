@@ -1051,6 +1051,27 @@ pub const PYTHON_PUBLIC_SCHEMA_NAMES: &[&str] = &[
     "open_migration_catalog",
     "schema_authority",
 ];
+/// The Rust reference union of a create role that two or more player
+/// models play: `{model}{Member}Ref`, after the role's member name. The
+/// projection reserves it beside the member; the emitter writes it.
+#[doc(hidden)]
+pub fn rust_create_role_union_name(model: &str, member: &str) -> String {
+    let mut name = model.to_owned();
+    let mut capitalize = true;
+    for ch in member.chars() {
+        if ch == '_' || ch == '-' {
+            capitalize = true;
+        } else if capitalize {
+            name.extend(ch.to_uppercase());
+            capitalize = false;
+        } else {
+            name.push(ch);
+        }
+    }
+    name.push_str("Ref");
+    name
+}
+
 /// Generated Rust public namespace reservations shared with projection.
 #[doc(hidden)]
 pub const RUST_TYPE_RESERVED_NAMES: &[&str] = &[

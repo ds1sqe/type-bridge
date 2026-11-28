@@ -226,6 +226,74 @@ entities:
     ));
 }
 
+#[test]
+fn create_role_reference_unions_move_off_model_references_and_compile() {
+    use type_bridge_contract::id::{TypeId, TypeKind};
+    // A role two models play names a `{Relation}{Role}Ref` create union: here
+    // the reference of `gathering-manager`, then the model
+    // `mixed-link-participant-ref`. The member moves and the union follows.
+    let fixtures = [
+        (
+            r"format: typebridge.schema/v2
+attributes:
+  name: { value: string }
+entities:
+  person: { owns: { name: { key: true } } }
+  robot: { owns: { name: { key: true } } }
+  gathering-manager: { owns: { name: { key: true } } }
+relations:
+  gathering:
+    relates: { manager: {} }
+plays:
+  person: { gathering: { manager: {} } }
+  robot: { gathering: { manager: {} } }
+",
+            "gathering",
+            "manager_2",
+            "GatheringManager2Ref",
+        ),
+        (
+            r"format: typebridge.schema/v2
+entities:
+  mixed-link-participant-ref: {}
+  person: {}
+  robot: {}
+relations:
+  mixed-link:
+    relates:
+      participant: { card: 1 }
+plays:
+  person:
+    mixed-link:
+      participant: { card: 1 }
+  robot:
+    mixed-link:
+      participant: { card: 1 }
+",
+            "mixed-link",
+            "participant_2",
+            "MixedLinkParticipant2Ref",
+        ),
+    ];
+    for (source, relation, member, union) in fixtures {
+        let projection = project_from_source(source);
+        let model = &projection.models()[&TypeId::new(TypeKind::Relation, relation).unwrap()];
+        let moved = model
+            .query_tokens()
+            .roles()
+            .values()
+            .next()
+            .unwrap()
+            .target_name()
+            .as_str();
+        assert_eq!(moved, member);
+        let package = emit_from_source(source);
+        let create = std::str::from_utf8(package.get("src/create.rs").unwrap()).unwrap();
+        assert!(create.contains(&format!("pub enum {union} {{")), "{create}");
+        assert_pristine_consumer_clippy(&package);
+    }
+}
+
 fn assert_pristine_consumer_clippy(package: &GeneratedPackage) {
     let stage = Stage::new();
     let generated = stage.path().join("generated");
@@ -3371,27 +3439,6 @@ entities:
       from-key: { key: true }
 "#,
             ["reference key getter", "single-key constructor"],
-        ),
-        (
-            "relation create union versus public type",
-            r#"format: typebridge.schema/v2
-entities:
-  mixed-link-participant-ref: {}
-  person: {}
-  robot: {}
-relations:
-  mixed-link:
-    relates:
-      participant: { card: 1 }
-plays:
-  person:
-    mixed-link:
-      participant: { card: 1 }
-  robot:
-    mixed-link:
-      participant: { card: 1 }
-"#,
-            ["create reference union", "complete model"],
         ),
         (
             "materializer versus member",
