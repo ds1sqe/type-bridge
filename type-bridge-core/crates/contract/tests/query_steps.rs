@@ -944,3 +944,59 @@ fn an_insert_of_created_players_only_answers_one_model() {
     let shape = plan(&[account, item, order]).record().unwrap().result;
     assert!(matches!(shape, StepResult::One(_)), "{shape:?}");
 }
+
+#[test]
+fn a_window_after_a_write_keeps_only_what_the_write_reads() {
+    // The account's memberships only filter: a window after the write
+    // orders the account's rows without bringing them back.
+    let account = Thing::get(
+        entity("account"),
+        attribute("id"),
+        Value::literal(text("a1")),
+    );
+    let member = Thing::exact(relation());
+    let account = account.and(member.links(role(), &account));
+    let windowed = account
+        .set(vec![(owns(entity("account"), "score"), long(7))])
+        .limit(5)
+        .count();
+    let built = build(&windowed);
+    let memberships: Vec<_> = built
+        .bindings()
+        .iter()
+        .map(|binding| binding.id())
+        .filter(|id| {
+            built
+                .binding_types(*id)
+                .is_some_and(|types| types.contains(&relation()))
+        })
+        .collect();
+    let leaked: Vec<_> = built
+        .pipeline()
+        .iter()
+        .flat_map(|stage| match stage {
+            Stage::Match { patterns } => patterns.clone(),
+            _ => vec![],
+        })
+        .filter_map(|pattern| match pattern {
+            type_bridge_contract::query_plan::Pattern::Let {
+                binding,
+                expr: Expr::Iid { binding: of },
+            } if memberships.contains(&of) => Some(binding),
+            _ => None,
+        })
+        .collect();
+    let select = built
+        .pipeline()
+        .iter()
+        .find_map(|stage| match stage {
+            Stage::Select { bindings } => Some(bindings.clone()),
+            _ => None,
+        })
+        .expect("the write's select");
+    assert!(
+        leaked.iter().all(|binding| !select.contains(binding)),
+        "a membership's IID reached the write's select: {:?}",
+        built.pipeline()
+    );
+}

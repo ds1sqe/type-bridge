@@ -1051,10 +1051,9 @@ impl ReadPlan {
             return;
         }
         let things = self.root_things();
-        let select = self.stages[start..window]
+        let select = self.stages[..window]
             .iter()
-            .rposition(|stage| matches!(stage, Stage::Select { .. }))
-            .map(|offset| start + offset);
+            .rposition(|stage| matches!(stage, Stage::Select { .. }));
         // Only the final run reads the plan's output columns.
         let output = if last { self.output.clone() } else { vec![] };
         let values = {
