@@ -29,7 +29,7 @@ struct PreparedFilteredUpdateInput {
 impl ProjectedManagerFilter {
     fn require_exact_mutation(&self) -> Result<(), SdkExecutionDiagnostic> {
         if self.match_mode != MatchMode::Exact {
-            return Err(invalid_input(
+            return Err(diagnostic_at(
                 ErrorCode::MANAGER_FILTER_WRITE_REQUIRES_EXACT_MODEL,
                 "Filtered mutations require an exact model scope",
                 type_path(self.model()),
@@ -472,7 +472,7 @@ impl ProjectedManagerFilterExecutor<'_> {
         if let QueryTarget::Transaction(transaction) = target
             && transaction.tx_type() != TxType::Write
         {
-            return Err(invalid_input(
+            return Err(diagnostic_at(
                 ErrorCode::TRANSACTION_TYPE_MISMATCH,
                 "Filtered mutations require a borrowed write transaction",
                 type_path(filter.model()),
@@ -663,7 +663,7 @@ impl ProjectedManagerFilterExecutor<'_> {
                                 .iter()
                                 .any(|iid| item.iid().eq_ignore_ascii_case(iid.as_str()))
                             {
-                                return Err(crate::projected_batch_executor::integrity_at_row(
+                                return Err(crate::projected_batch_executor::stored_value_at_row(
                                     ErrorCode::PROJECTED_BATCH_UPDATE_IDENTITY_CHANGED,
                                     "A projected update returned a different exact target IID",
                                     filter.model(),

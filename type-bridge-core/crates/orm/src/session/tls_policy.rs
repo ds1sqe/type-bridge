@@ -45,9 +45,10 @@ impl TlsPolicy {
     pub fn custom_root(path: impl AsRef<Path>) -> Result<Self, SdkExecutionDiagnostic> {
         let path = path.as_ref();
         if path.as_os_str().is_empty() {
-            return Err(invalid_input(
+            return Err(SdkExecutionDiagnostic::new(
                 ErrorCode::DIRECT_TLS_CUSTOM_ROOT_PATH_EMPTY,
-                "Custom-root TLS requires a nonempty trust path",
+                SdkDiagnosticMessage::new("Custom-root TLS requires a nonempty trust path")
+                    .expect("static TLS policy diagnostic message is valid"),
             ));
         }
         Ok(Self {
@@ -66,11 +67,4 @@ impl fmt::Debug for TlsPolicy {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("TlsPolicy([REDACTED])")
     }
-}
-
-fn invalid_input(code: ErrorCode, message: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::new(
-        code,
-        SdkDiagnosticMessage::new(message).expect("static TLS policy diagnostic message is valid"),
-    )
 }

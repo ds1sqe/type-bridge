@@ -266,7 +266,7 @@ impl ProjectedAttributeValue {
     ) -> Result<Self, SdkExecutionDiagnostic> {
         let canonical =
             crate::runtime_projection::canonical_attribute_value(value).map_err(|code| {
-                integrity(
+                stored_value_at(
                     code,
                     "The provider scalar is outside its canonical domain",
                     type_path(&attribute_type),
@@ -452,7 +452,7 @@ impl ProjectedReference {
         refuse_deleted(database_origin.as_ref(), &type_id)?;
         let model = require_projected_thing_model(installed, &type_id)?;
         if model.reference_read().target_name().is_none() {
-            return Err(invalid_input(
+            return Err(diagnostic_at(
                 ErrorCode::REFERENCE_FACET_NOT_PROJECTED,
                 "The selected model has no generated reference facet",
                 type_path(&type_id),
@@ -470,7 +470,7 @@ impl ProjectedReference {
             .as_deref()
             .is_some_and(|value| !is_canonical_thing_iid(value))
         {
-            return Err(invalid_input(
+            return Err(diagnostic_at(
                 ErrorCode::NONCANONICAL_IID,
                 "The reference IID is not canonical TypeDB identity text",
                 argument_path(&type_id, "iid"),
@@ -498,7 +498,7 @@ impl ProjectedReference {
             budget.add(value.size, path.clone())?;
             value.brand.validate(installed, path.clone())?;
             if field_id.owner() != &type_id || !reference_keys.contains(&field_id) {
-                return Err(invalid_input(
+                return Err(diagnostic_at(
                     ErrorCode::REFERENCE_KEY_NOT_PROJECTED,
                     "The ownership token is not an exact projected reference key",
                     path,
@@ -506,7 +506,7 @@ impl ProjectedReference {
             }
             let expected_attribute = attribute_type_for_field(&field_id);
             if value.attribute_type != expected_attribute {
-                return Err(invalid_input(
+                return Err(diagnostic_at(
                     ErrorCode::FIELD_VALUE_ATTRIBUTE_MISMATCH,
                     "The branded scalar belongs to a different attribute type",
                     indexed_field_path(&type_id, "keys", index, &field_id),
@@ -514,7 +514,7 @@ impl ProjectedReference {
             }
             installed.validate_canonical_field_value(&type_id, &field_id, &value.value)?;
             if validated.insert(field_id.clone(), value).is_some() {
-                return Err(invalid_input(
+                return Err(diagnostic_at(
                     ErrorCode::DUPLICATE_REFERENCE_KEY,
                     "The same projected reference key appears more than once",
                     indexed_field_path(&type_id, "keys", index, &field_id),
@@ -522,14 +522,14 @@ impl ProjectedReference {
             }
         }
         if iid.is_none() && validated.is_empty() {
-            return Err(invalid_input(
+            return Err(diagnostic_at(
                 ErrorCode::MISSING_REFERENCE_IDENTITY,
                 "A projected reference requires a canonical IID or one projected key",
                 type_path(&type_id),
             ));
         }
         if iid.is_none() && validated.len() != 1 {
-            return Err(invalid_input(
+            return Err(diagnostic_at(
                 ErrorCode::AMBIGUOUS_REFERENCE_KEYS,
                 "A key-backed projected reference requires exactly one key",
                 argument_path(&type_id, "keys"),
@@ -641,7 +641,7 @@ impl ProjectedRolePlayer {
         reference.validate_for(installed)?;
         require_concrete_thing_model(installed, reference.type_id(), ValidationOrigin::Hydration)?;
         if reference.iid().is_none() {
-            return Err(integrity(
+            return Err(stored_value_at(
                 ErrorCode::HYDRATED_PLAYER_IID_MISSING,
                 "A hydrated role player requires a canonical provider IID",
                 type_path(reference.type_id()),
@@ -669,7 +669,7 @@ impl ProjectedRolePlayer {
             ValidationOrigin::Hydration,
         )?;
         if reference.iid().is_none() {
-            return Err(integrity(
+            return Err(stored_value_at(
                 ErrorCode::HYDRATED_PLAYER_IID_MISSING,
                 "A hydrated role player requires a canonical provider IID",
                 type_path(reference.type_id()),
@@ -677,7 +677,7 @@ impl ProjectedRolePlayer {
         }
         let selected = select_read_role_player_form(installed, read_role, reference.type_id())?;
         if selected != ProjectedModelForm::Reference {
-            return Err(integrity(
+            return Err(stored_value_at(
                 ErrorCode::HYDRATED_ROLE_PLAYER_FORM_MISMATCH,
                 "The hydrated role player form does not match its exact read-role projection",
                 read_role_player_path(read_role, reference.type_id()),
@@ -712,14 +712,14 @@ impl ProjectedRolePlayer {
             ValidationOrigin::Hydration,
         )?;
         if reference.iid().is_none() {
-            return Err(integrity(
+            return Err(stored_value_at(
                 ErrorCode::HYDRATED_PLAYER_IID_MISSING,
                 "A hydrated role player requires a canonical provider IID",
                 type_path(reference.type_id()),
             ));
         }
         if reference.type_id().kind() != TypeKind::Entity {
-            return Err(integrity(
+            return Err(stored_value_at(
                 ErrorCode::COMPLETE_RELATION_ROLE_PLAYER_UNSUPPORTED,
                 "A complete nonrecursive role player must be an entity",
                 read_role_player_path(read_role, reference.type_id()),
@@ -727,7 +727,7 @@ impl ProjectedRolePlayer {
         }
         let selected = select_read_role_player_form(installed, read_role, reference.type_id())?;
         if selected != ProjectedModelForm::Complete {
-            return Err(integrity(
+            return Err(stored_value_at(
                 ErrorCode::HYDRATED_ROLE_PLAYER_FORM_MISMATCH,
                 "The hydrated role player form does not match its exact read-role projection",
                 read_role_player_path(read_role, reference.type_id()),
@@ -753,21 +753,21 @@ impl ProjectedRolePlayer {
         validate_exact_hydrated_reference_keys(model, &reference)?;
         for field_id in model.reference_read().key_fields() {
             let Some(expected) = reference.keys().get(field_id) else {
-                return Err(integrity(
+                return Err(stored_value_at(
                     ErrorCode::HYDRATED_REFERENCE_KEY_MISMATCH,
                     "The complete role player does not retain its exact reference key",
                     field_path(reference.type_id(), field_id),
                 ));
             };
             let Some([actual]) = fields.get(field_id).map(Vec::as_slice) else {
-                return Err(integrity(
+                return Err(stored_value_at(
                     ErrorCode::HYDRATED_REFERENCE_KEY_MISMATCH,
                     "The complete role player does not retain its exact reference key",
                     field_path(reference.type_id(), field_id),
                 ));
             };
             if actual != expected {
-                return Err(integrity(
+                return Err(stored_value_at(
                     ErrorCode::HYDRATED_REFERENCE_KEY_MISMATCH,
                     "The complete role player does not retain its exact reference key",
                     field_path(reference.type_id(), field_id),
@@ -892,7 +892,7 @@ fn validate_exact_hydrated_reference_keys(
 ) -> Result<(), SdkExecutionDiagnostic> {
     for field_id in model.reference_read().key_fields() {
         if !reference.keys().contains_key(field_id) {
-            return Err(integrity(
+            return Err(stored_value_at(
                 ErrorCode::HYDRATED_REFERENCE_KEY_MISMATCH,
                 "The exact hydrated role player is missing a projected reference key",
                 field_path(reference.type_id(), field_id),
@@ -900,7 +900,7 @@ fn validate_exact_hydrated_reference_keys(
         }
     }
     if reference.keys().len() != model.reference_read().key_fields().len() {
-        return Err(integrity(
+        return Err(stored_value_at(
             ErrorCode::HYDRATED_REFERENCE_KEY_MISMATCH,
             "The exact hydrated role player carries a different projected reference key set",
             type_path(reference.type_id()),
@@ -975,7 +975,7 @@ impl ProjectedCreateBudget {
             .iter()
             .find(|field| field.token() == field_id)
             .ok_or_else(|| {
-                invalid_input(
+                diagnostic_at(
                     ErrorCode::FIELD_NOT_CREATABLE,
                     "The ownership token is outside the selected create facet",
                     field_path(&self.type_id, field_id),
@@ -996,7 +996,7 @@ impl ProjectedCreateBudget {
             let path = || indexed_value_path(&self.type_id, field_id, index);
             value.brand.validate(installed, path())?;
             if value.attribute_type != expected_attribute {
-                return Err(invalid_input(
+                return Err(diagnostic_at(
                     ErrorCode::FIELD_VALUE_ATTRIBUTE_MISMATCH,
                     "The branded scalar belongs to a different attribute type",
                     path(),
@@ -1032,14 +1032,14 @@ impl ProjectedCreateBudget {
     ) -> Result<(), SdkExecutionDiagnostic> {
         let model = require_creatable_thing_model(installed, &self.type_id)?;
         let role = model.create().roles().get(role_id).ok_or_else(|| {
-            invalid_input(
+            diagnostic_at(
                 ErrorCode::ROLE_NOT_CREATABLE,
                 "The role token is outside the selected create facet",
                 role_path(&self.type_id, role_id),
             )
         })?;
         let token = model.query_tokens().roles().get(role_id).ok_or_else(|| {
-            integrity(
+            stored_value_at(
                 ErrorCode::PROJECTED_ROLE_TOKEN_MISSING,
                 "The create facet refers to an absent projected role token",
                 role_path(&self.type_id, role_id),
@@ -1067,7 +1067,7 @@ impl ProjectedCreateBudget {
                 token.accepted_players(),
                 reference.type_id(),
             ) {
-                return Err(invalid_input(
+                return Err(diagnostic_at(
                     ErrorCode::ROLE_PLAYER_NOT_ACCEPTED,
                     "The referenced thing type is outside the projected role-player domain",
                     path(),
@@ -1111,7 +1111,7 @@ pub fn validate_projected_create_member_count(
             .iter()
             .find(|field| field.token() == field_id)
             .ok_or_else(|| {
-                invalid_input(
+                diagnostic_at(
                     ErrorCode::FIELD_NOT_CREATABLE,
                     "The ownership token is outside the selected create facet",
                     field_path(type_id, field_id),
@@ -1125,7 +1125,7 @@ pub fn validate_projected_create_member_count(
         .find(|(_, token)| token.target_name().as_str() == member)
     {
         let role = model.create().roles().get(role_id).ok_or_else(|| {
-            invalid_input(
+            diagnostic_at(
                 ErrorCode::ROLE_NOT_CREATABLE,
                 "The role token is outside the selected create facet",
                 role_path(type_id, role_id),
@@ -1133,7 +1133,7 @@ pub fn validate_projected_create_member_count(
         })?;
         return enforce_role_cardinality(type_id, role_id, role.multiplicity(), count, origin);
     }
-    Err(invalid_input(
+    Err(diagnostic_at(
         ErrorCode::PROJECTED_MEMBER_UNKNOWN,
         "The member is not a field or role of the projected model",
         type_path(type_id),
@@ -1171,7 +1171,7 @@ pub fn validate_projected_hydrated_member_count(
             .iter()
             .find(|field| field.token() == field_id)
             .ok_or_else(|| {
-                integrity(
+                stored_value_at(
                     ErrorCode::FIELD_NOT_READABLE,
                     "The ownership token is outside the selected complete-read facet",
                     field_path(type_id, field_id),
@@ -1185,7 +1185,7 @@ pub fn validate_projected_hydrated_member_count(
         .find(|(_, token)| token.target_name().as_str() == member)
     {
         let role = model.complete_read().roles().get(role_id).ok_or_else(|| {
-            integrity(
+            stored_value_at(
                 ErrorCode::ROLE_NOT_READABLE,
                 "The role token is outside the selected complete-read facet",
                 role_path(type_id, role_id),
@@ -1196,12 +1196,12 @@ pub fn validate_projected_hydrated_member_count(
     // A hydrated row naming an unknown member is a binding/projection
     // mismatch, not a stored value breaking an input rule.
     Err(match origin {
-        ValidationOrigin::Input => invalid_input(
+        ValidationOrigin::Input => diagnostic_at(
             ErrorCode::PROJECTED_MEMBER_UNKNOWN,
             "The member is not a field or role of the projected model",
             type_path(type_id),
         ),
-        ValidationOrigin::Hydration => integrity(
+        ValidationOrigin::Hydration => stored_value_at(
             ErrorCode::HYDRATED_MEMBER_UNKNOWN,
             "The hydrated member is not a field or role of the projected model",
             type_path(type_id),
@@ -1566,7 +1566,7 @@ impl ProjectedThing {
         let mut keys = Vec::new();
         for field_id in model.reference_read().key_fields() {
             let Some([value]) = self.fields.get(field_id).map(Vec::as_slice) else {
-                return Err(integrity(
+                return Err(stored_value_at(
                     ErrorCode::HYDRATED_REFERENCE_KEY_INVALID,
                     "The hydrated thing does not carry one exact projected reference key",
                     field_path(&self.type_id, field_id),
@@ -1705,7 +1705,7 @@ fn validate_create_fields(
         .map(|field| field.token())
         .collect::<BTreeSet<_>>();
     if let Some(field_id) = supplied.keys().find(|field_id| !allowed.contains(field_id)) {
-        return Err(invalid_input(
+        return Err(diagnostic_at(
             ErrorCode::FIELD_NOT_CREATABLE,
             "The ownership token is outside the selected create facet",
             field_path(type_id, field_id),
@@ -1716,7 +1716,7 @@ fn validate_create_fields(
     for field in model.create().fields() {
         let field_id = field.token();
         let token = model.query_tokens().fields().get(field_id).ok_or_else(|| {
-            integrity(
+            stored_value_at(
                 ErrorCode::PROJECTED_FIELD_TOKEN_MISSING,
                 "The create facet refers to an absent projected ownership token",
                 field_path(type_id, field_id),
@@ -1773,7 +1773,7 @@ fn validate_read_fields(
         .map(|field| field.token())
         .collect::<BTreeSet<_>>();
     if let Some(field_id) = supplied.keys().find(|field_id| !allowed.contains(field_id)) {
-        return Err(integrity(
+        return Err(stored_value_at(
             ErrorCode::FIELD_NOT_READABLE,
             "The ownership token is outside the selected complete-read facet",
             field_path(type_id, field_id),
@@ -1784,7 +1784,7 @@ fn validate_read_fields(
     for field in model.complete_read().fields() {
         let field_id = field.token();
         let token = model.query_tokens().fields().get(field_id).ok_or_else(|| {
-            integrity(
+            stored_value_at(
                 ErrorCode::PROJECTED_FIELD_TOKEN_MISSING,
                 "The complete-read facet refers to an absent projected ownership token",
                 field_path(type_id, field_id),
@@ -1895,7 +1895,7 @@ fn validate_create_roles(
 ) -> Result<PresentReferenceRoles, SdkExecutionDiagnostic> {
     let allowed = model.create().roles().keys().collect::<BTreeSet<_>>();
     if let Some(role_id) = supplied.keys().find(|role_id| !allowed.contains(role_id)) {
-        return Err(invalid_input(
+        return Err(diagnostic_at(
             ErrorCode::ROLE_NOT_CREATABLE,
             "The role token is outside the selected create facet",
             role_path(type_id, role_id),
@@ -1916,7 +1916,7 @@ fn validate_create_roles(
         }
         let mut references = present.unwrap_or_default();
         let token = model.query_tokens().roles().get(role_id).ok_or_else(|| {
-            integrity(
+            stored_value_at(
                 ErrorCode::PROJECTED_ROLE_TOKEN_MISSING,
                 "The create facet refers to an absent projected role token",
                 role_path(type_id, role_id),
@@ -1939,7 +1939,7 @@ fn validate_create_roles(
                 token.accepted_players(),
                 reference.type_id(),
             ) {
-                return Err(invalid_input(
+                return Err(diagnostic_at(
                     ErrorCode::ROLE_PLAYER_NOT_ACCEPTED,
                     "The referenced thing type is outside the projected role-player domain",
                     path,
@@ -1999,7 +1999,7 @@ fn validate_create_roles(
         output.insert(role_id.clone(), references);
     }
     if type_id.kind() == TypeKind::Relation && output.values().all(Vec::is_empty) {
-        return Err(invalid_input(
+        return Err(diagnostic_at(
             ErrorCode::RELATION_REQUIRES_PLAYER,
             "A relation requires at least one player to survive commit",
             type_path(type_id),
@@ -2022,7 +2022,7 @@ fn validate_read_roles(
         .keys()
         .collect::<BTreeSet<_>>();
     if let Some(role_id) = supplied.keys().find(|role_id| !allowed.contains(role_id)) {
-        return Err(integrity(
+        return Err(stored_value_at(
             ErrorCode::ROLE_NOT_READABLE,
             "The role token is outside the selected complete-read facet",
             role_path(type_id, role_id),
@@ -2050,7 +2050,7 @@ fn validate_read_roles(
             ValidationOrigin::Hydration,
         )?;
         let token = model.query_tokens().roles().get(role_id).ok_or_else(|| {
-            integrity(
+            stored_value_at(
                 ErrorCode::PROJECTED_ROLE_TOKEN_MISSING,
                 "The complete-read facet refers to an absent projected role token",
                 role_path(type_id, role_id),
@@ -2078,7 +2078,7 @@ fn validate_read_roles(
                 token.accepted_players(),
                 player.type_id(),
             ) {
-                return Err(integrity(
+                return Err(stored_value_at(
                     ErrorCode::HYDRATED_ROLE_PLAYER_NOT_ACCEPTED,
                     "The hydrated thing type is outside the projected role-player domain",
                     path,
@@ -2087,7 +2087,7 @@ fn validate_read_roles(
             if let Some(actual) = player.exact_form() {
                 let selected = select_read_role_player_form(installed, role, player.type_id())?;
                 if actual != selected {
-                    return Err(integrity(
+                    return Err(stored_value_at(
                         ErrorCode::HYDRATED_ROLE_PLAYER_FORM_MISMATCH,
                         "The hydrated role player form does not match its exact read-role projection",
                         path,
@@ -2125,17 +2125,17 @@ fn validate_role_player_database_origin(
 ) -> Result<(), SdkExecutionDiagnostic> {
     match (thing_origin, player_origin) {
         (Some(expected), Some(actual)) if expected.0.0 == actual.0.0 => Ok(()),
-        (Some(_), None) => Err(integrity(
+        (Some(_), None) => Err(stored_value_at(
             ErrorCode::HYDRATED_ROLE_PLAYER_DATABASE_ORIGIN_MISSING,
             "A database-bound hydrated role player is missing its opaque database origin",
             path,
         )),
-        (Some(_), Some(_)) => Err(integrity(
+        (Some(_), Some(_)) => Err(stored_value_at(
             ErrorCode::HYDRATED_ROLE_PLAYER_DATABASE_ORIGIN_MISMATCH,
             "A hydrated role player belongs to a different opaque database origin",
             path,
         )),
-        (None, Some(_)) => Err(integrity(
+        (None, Some(_)) => Err(stored_value_at(
             ErrorCode::PROVIDER_FREE_ROLE_PLAYER_DATABASE_ORIGIN_PRESENT,
             "A provider-free projected thing cannot contain a database-bound role player",
             path,
@@ -2149,7 +2149,7 @@ fn require_projected_thing_model<'a>(
     type_id: &TypeId,
 ) -> Result<&'a ModelProjection, SdkExecutionDiagnostic> {
     if !matches!(type_id.kind(), TypeKind::Entity | TypeKind::Relation) {
-        return Err(invalid_input(
+        return Err(diagnostic_at(
             ErrorCode::WRONG_THING_KIND,
             "Projected model values require an entity or relation type",
             type_path(type_id),
@@ -2160,7 +2160,7 @@ fn require_projected_thing_model<'a>(
         .models()
         .get(type_id)
         .ok_or_else(|| {
-            invalid_input(
+            diagnostic_at(
                 ErrorCode::MODEL_NOT_PROJECTED,
                 "The model type is absent from the installed runtime projection",
                 type_path(type_id),
@@ -2194,7 +2194,7 @@ fn validate_hydrated_thing_identity<'a>(
 ) -> Result<&'a ModelProjection, SdkExecutionDiagnostic> {
     let model = require_concrete_thing_model(installed, type_id, ValidationOrigin::Hydration)?;
     if !is_canonical_thing_iid(iid) {
-        return Err(integrity(
+        return Err(stored_value_at(
             ErrorCode::NONCANONICAL_HYDRATED_IID,
             "The hydrated thing IID is not canonical TypeDB identity text",
             argument_path(type_id, "iid"),
@@ -2209,7 +2209,7 @@ fn require_creatable_thing_model<'a>(
 ) -> Result<&'a ModelProjection, SdkExecutionDiagnostic> {
     let model = require_concrete_thing_model(installed, type_id, ValidationOrigin::Input)?;
     if !model.create().enabled() {
-        return Err(invalid_input(
+        return Err(diagnostic_at(
             ErrorCode::MODEL_NOT_CREATABLE,
             "The selected projected model has no generated create facet",
             type_path(type_id),
@@ -2290,14 +2290,14 @@ fn select_read_role_player_form(
     }
     let mut forms = nearest_forms.into_iter();
     let Some(form) = forms.next() else {
-        return Err(integrity(
+        return Err(stored_value_at(
             ErrorCode::HYDRATED_ROLE_PLAYER_NOT_ACCEPTED,
             "The hydrated thing type is outside the projected read-role domain",
             read_role_player_path(read_role, concrete_type),
         ));
     };
     if forms.next().is_some() {
-        return Err(integrity(
+        return Err(stored_value_at(
             ErrorCode::HYDRATED_ROLE_PLAYER_FORM_AMBIGUOUS,
             "The concrete hydrated role player selects more than one exact projected form",
             read_role_player_path(read_role, concrete_type),
@@ -2420,7 +2420,7 @@ fn merge_projected_player(
     if let (Some(left), Some(right)) = (&left.iid, &right.iid)
         && !left.eq_ignore_ascii_case(right)
     {
-        return Err(invalid_input(
+        return Err(diagnostic_at(
             ErrorCode::REFERENCE_IDENTITY_MISMATCH,
             "Equivalent player keys identify conflicting IIDs",
             path,
@@ -2431,7 +2431,7 @@ fn merge_projected_player(
     } else if is_same_or_subtype(installed, &right.type_id, &left.type_id) {
         right.type_id.clone()
     } else {
-        return Err(invalid_input(
+        return Err(diagnostic_at(
             ErrorCode::ROLE_PLAYER_NOT_ACCEPTED,
             "Repeated player references require compatible types",
             path,
@@ -2440,7 +2440,7 @@ fn merge_projected_player(
     if let (Some(left), Some(right)) = (&left.database_origin, &right.database_origin)
         && left.0 != right.0
     {
-        return Err(invalid_input(
+        return Err(diagnostic_at(
             ErrorCode::REFERENCE_DATABASE_MISMATCH,
             "Repeated player references belong to different databases",
             path,
@@ -2452,7 +2452,7 @@ fn merge_projected_player(
             OwnsFactId::new(type_id.clone(), field.attribute().clone()).expect("thing ownership");
         if let Some(previous) = keys.get(&field) {
             if !canonical_scalar_equal(previous.value(), value.value()) {
-                return Err(invalid_input(
+                return Err(diagnostic_at(
                     ErrorCode::DUPLICATE_REFERENCE_KEY,
                     "Repeated player references have conflicting key evidence",
                     path,
@@ -2653,7 +2653,7 @@ fn canonical_value_bytes(value: &CanonicalValue) -> Result<usize, SdkExecutionDi
     serde_json::to_vec(value)
         .map(|bytes| bytes.len())
         .map_err(|_| {
-            integrity(
+            stored_value_at(
                 ErrorCode::CANONICAL_VALUE_MEASUREMENT_FAILED,
                 "The validated canonical scalar could not be measured",
                 Vec::new(),
@@ -2733,7 +2733,7 @@ fn generated_token_package_mismatch(path: Vec<SdkDiagnosticPathSegment>) -> SdkE
 }
 
 fn member_limit(actual: usize, path: Vec<SdkDiagnosticPathSegment>) -> SdkExecutionDiagnostic {
-    resource_limit(
+    diagnostic_at(
         ErrorCode::PROJECTED_MODEL_MEMBER_LIMIT_EXCEEDED,
         "The projected model value exceeds its total member ceiling",
         path,
@@ -2753,7 +2753,7 @@ fn member_limit(actual: usize, path: Vec<SdkDiagnosticPathSegment>) -> SdkExecut
 }
 
 fn byte_limit(actual: usize, path: Vec<SdkDiagnosticPathSegment>) -> SdkExecutionDiagnostic {
-    resource_limit(
+    diagnostic_at(
         ErrorCode::PROJECTED_MODEL_BYTE_LIMIT_EXCEEDED,
         "The projected model value exceeds its total byte ceiling",
         path,
@@ -2779,8 +2779,8 @@ fn origin_error(
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     match origin {
-        ValidationOrigin::Input => invalid_input(code, message, path),
-        ValidationOrigin::Hydration => invalid_input(code, message, path).stored_value(),
+        ValidationOrigin::Input => diagnostic_at(code, message, path),
+        ValidationOrigin::Hydration => diagnostic_at(code, message, path).stored_value(),
     }
 }
 
@@ -2791,7 +2791,7 @@ fn refuse_deleted(
     type_id: &TypeId,
 ) -> Result<(), SdkExecutionDiagnostic> {
     if origin.is_some_and(ProjectedReferenceOrigin::is_deleted) {
-        return Err(invalid_input(
+        return Err(diagnostic_at(
             ErrorCode::THING_DELETED,
             "A deleted snapshot cannot be mutated",
             type_path(type_id),
@@ -2810,7 +2810,7 @@ fn diagnostic_for_origin(
     }
 }
 
-fn invalid_input(
+fn diagnostic_at(
     code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
@@ -2821,24 +2821,13 @@ fn invalid_input(
     )
 }
 
-fn integrity(
+fn stored_value_at(
     code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     with_path(
         SdkExecutionDiagnostic::new(code, sdk_message(message)).stored_value(),
-        path,
-    )
-}
-
-fn resource_limit(
-    code: ErrorCode,
-    message: &'static str,
-    path: Vec<SdkDiagnosticPathSegment>,
-) -> SdkExecutionDiagnostic {
-    with_path(
-        SdkExecutionDiagnostic::new(code, sdk_message(message)),
         path,
     )
 }

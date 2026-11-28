@@ -391,7 +391,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                     if stack.plans().len() == 1
                         && matches!(answers.first(), Some(PlanAnswer::Documents(documents)) if documents.len() > 1)
                     {
-                        return Err(integrity_at_type(
+                        return Err(stored_value_at_type(
                             ErrorCode::ENTITY_IID_CARDINALITY_INVALID,
                             "The provider returned multiple exact entities for one IID",
                             type_id,
@@ -416,7 +416,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                             ExecutionMode::default(),
                         )?),
                         _ => {
-                            return Err(integrity_at_type(
+                            return Err(stored_value_at_type(
                                 ErrorCode::ENTITY_IID_CARDINALITY_INVALID,
                                 "The provider returned multiple exact entities for one IID",
                                 type_id,
@@ -451,7 +451,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 control.check(type_id)?;
                 Ok(thing)
             }
-            _ => Err(invalid_input_at_type(
+            _ => Err(diagnostic_at_type(
                 ErrorCode::WRONG_MODEL_KIND,
                 "Exact CRUD requires an entity or relation",
                 type_id,
@@ -516,7 +516,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                     )
                     .await?;
                 let [answer] = answers.as_slice() else {
-                    return Err(integrity_at_type(
+                    return Err(stored_value_at_type(
                         ErrorCode::PROVIDER_COUNT_CARDINALITY_INVALID,
                         "The provider count query did not return exactly one answer",
                         type_id,
@@ -528,7 +528,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 control.check(type_id)?;
                 Ok(count)
             }
-            _ => Err(invalid_input_at_type(
+            _ => Err(diagnostic_at_type(
                 ErrorCode::WRONG_MODEL_KIND,
                 "Exact CRUD requires an entity or relation",
                 type_id,
@@ -555,7 +555,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
         {
             return Ok(());
         }
-        Err(invalid_input_at_type(
+        Err(diagnostic_at_type(
             ErrorCode::WRITE_PLAN_AUTHORITY_UNVERIFIED,
             "A remotely staged manager plan requires verified schema authority",
             type_id,
@@ -3205,7 +3205,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 ExecutionMode::default(),
             )?),
             _ => {
-                return Err(integrity_at_type(
+                return Err(stored_value_at_type(
                     ErrorCode::ENTITY_IID_CARDINALITY_INVALID,
                     "The provider returned multiple exact entities for one IID",
                     &prepared.type_id,
@@ -3342,7 +3342,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                     continue;
                 }
                 if ids.len() != 1 || ids[0].as_str() != iid {
-                    return Err(integrity_at_type(
+                    return Err(stored_value_at_type(
                         ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                         "The exact selection returned an unexpected root IID",
                         type_id,
@@ -3379,7 +3379,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 && stack.plans().len() == 1
                 && matches!(&answer, QueryResult::Documents(documents) if documents.len() > 1)
             {
-                return Err(integrity_at_type(
+                return Err(stored_value_at_type(
                     ErrorCode::ENTITY_IID_CARDINALITY_INVALID,
                     "The provider returned multiple exact entities for one IID",
                     type_id,
@@ -3419,7 +3419,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
             .map(|row| match row.slots() {
                 [crate::match_request::SlotValue::One(thing)] => map(registry, thing)
                     .map_err(|error| orm_at_type(error, SdkProviderOperation::Read, type_id)),
-                _ => Err(integrity_at_type(
+                _ => Err(stored_value_at_type(
                     ErrorCode::MANAGER_RESULT_SHAPE,
                     "An exact read requires one model slot",
                     type_id,
@@ -3461,7 +3461,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
             )
             .await?;
         if !matches!(&answer, QueryResult::Rows(rows) if rows.len() == 1) {
-            return Err(integrity_at_type(
+            return Err(stored_value_at_type(
                 ErrorCode::PROVIDER_COUNT_CARDINALITY_INVALID,
                 "The provider count query did not return exactly one row",
                 type_id,
@@ -3509,7 +3509,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
     ) -> Result<u64, SdkExecutionDiagnostic> {
         match answer {
             PlanAnswer::Count(count) => Ok(*count),
-            _ => Err(integrity_at_type(
+            _ => Err(stored_value_at_type(
                 ErrorCode::PROVIDER_COUNT_CARDINALITY_INVALID,
                 "The provider count query did not return one count",
                 type_id,
@@ -3737,7 +3737,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
         expected_kind: TypeKind,
     ) -> Result<&ModelProjection, SdkExecutionDiagnostic> {
         if type_id.kind() != expected_kind {
-            return Err(invalid_input_at_type(
+            return Err(diagnostic_at_type(
                 ErrorCode::WRONG_MODEL_KIND,
                 "The exact CRUD operation received a different projected model kind",
                 type_id,
@@ -3749,14 +3749,14 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
             .models()
             .get(type_id)
             .ok_or_else(|| {
-                invalid_input_at_type(
+                diagnostic_at_type(
                     ErrorCode::MODEL_NOT_PROJECTED,
                     "The model type is absent from the installed runtime projection",
                     type_id,
                 )
             })?;
         if model.declaration().is_abstract() || !model.declaration().is_constructible() {
-            return Err(invalid_input_at_type(
+            return Err(diagnostic_at_type(
                 ErrorCode::MODEL_NOT_CONSTRUCTIBLE,
                 "Exact CRUD requires a concrete constructible projected model",
                 type_id,
@@ -3779,7 +3779,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
         let mut fields = Vec::new();
         for (field_id, values) in input.fields() {
             let token = tokens.fields().get(field_id).ok_or_else(|| {
-                integrity_at_field(
+                stored_value_at_field(
                     ErrorCode::PROJECTED_FIELD_TOKEN_MISSING,
                     "The create facet refers to an absent projected ownership token",
                     input.type_id(),
@@ -3840,7 +3840,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
         };
         for (field_id, values) in input.fields() {
             let token = tokens.get(field_id).ok_or_else(|| {
-                integrity_at_field(
+                stored_value_at_field(
                     ErrorCode::PROJECTED_FIELD_TOKEN_MISSING,
                     "The create facet refers to an absent projected ownership token",
                     input.type_id(),
@@ -3899,7 +3899,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
         let mut output = Vec::new();
         for (role_id, references) in input.roles() {
             let token = model.query_tokens().roles().get(role_id).ok_or_else(|| {
-                integrity_at_role(
+                stored_value_at_role(
                     ErrorCode::PROJECTED_ROLE_TOKEN_MISSING,
                     "The create facet refers to an absent projected role token",
                     input.type_id(),
@@ -3907,7 +3907,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 )
             })?;
             let descriptor_role = unique_descriptor_role(descriptor, token).ok_or_else(|| {
-                integrity_at_role(
+                stored_value_at_role(
                     ErrorCode::PROJECTED_ROLE_DESCRIPTOR_MISMATCH,
                     "The projected role does not have one exact provider descriptor",
                     input.type_id(),
@@ -3915,7 +3915,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 )
             })?;
             let create_role = model.create().roles().get(role_id).ok_or_else(|| {
-                integrity_at_role(
+                stored_value_at_role(
                     ErrorCode::PROJECTED_CREATE_ROLE_MISSING,
                     "The create facet refers to an absent projected role",
                     input.type_id(),
@@ -3923,7 +3923,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 )
             })?;
             if !descriptor_role_matches_token(descriptor_role, token) {
-                return Err(integrity_at_role(
+                return Err(stored_value_at_role(
                     ErrorCode::PROJECTED_ROLE_DESCRIPTOR_MISMATCH,
                     "The projected role-player domain does not match its provider descriptor",
                     input.type_id(),
@@ -3938,7 +3938,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                     token,
                 );
                 if candidate_types.is_empty() {
-                    return Err(invalid_input_at_role(
+                    return Err(diagnostic_at_role(
                         ErrorCode::ROLE_PLAYER_NOT_ACCEPTED,
                         "The referenced thing domain is outside the projected role domain",
                         input.type_id(),
@@ -3950,7 +3950,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 } else {
                     let mut keys = reference.keys().iter();
                     let Some((field_id, value)) = keys.next() else {
-                        return Err(invalid_input_at_role(
+                        return Err(diagnostic_at_role(
                             ErrorCode::AMBIGUOUS_REFERENCE_KEYS,
                             "A key backed relation reference requires exactly one projected key",
                             input.type_id(),
@@ -3958,7 +3958,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                         ));
                     };
                     if keys.next().is_some() {
-                        return Err(invalid_input_at_role(
+                        return Err(diagnostic_at_role(
                             ErrorCode::AMBIGUOUS_REFERENCE_KEYS,
                             "A key backed relation reference requires exactly one projected key",
                             input.type_id(),
@@ -4015,7 +4015,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
             .models()
             .get(type_id)
             .ok_or_else(|| {
-                integrity_at_type(
+                stored_value_at_type(
                     ErrorCode::RUNTIME_PROJECTION_MISMATCH,
                     "The installed runtime projection omits the selected model",
                     type_id,
@@ -4483,7 +4483,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
         let mut items = Vec::new();
         for document in documents {
             let iid = document_iid(document, "_iid", type_id)?.ok_or_else(|| {
-                integrity_at_type(
+                stored_value_at_type(
                     ErrorCode::PROVIDER_IDENTITY_ANSWER_INVALID,
                     "The provider identity query omitted its canonical IID",
                     type_id,
@@ -4866,7 +4866,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             let [field_id] = candidates else {
-                return Err(integrity_at_type(
+                return Err(stored_value_at_type(
                     if candidates.is_empty() {
                         ErrorCode::UNEXPECTED_PROVIDER_ATTRIBUTE
                     } else {
@@ -4890,7 +4890,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
             let mut projected = Vec::new();
             for value in evidence.remove(&field_id).unwrap_or_default() {
                 let canonical = attribute_to_canonical(value).map_err(|()| {
-                    integrity_at_field(
+                    stored_value_at_field(
                         ErrorCode::PROVIDER_SCALAR_INVALID,
                         "The provider ownership value is outside its canonical scalar domain",
                         type_id,
@@ -4926,7 +4926,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
         let mut by_label = BTreeMap::<&str, Vec<&RoleId>>::new();
         for role_id in model.complete_read().roles().keys() {
             let token = model.query_tokens().roles().get(role_id).ok_or_else(|| {
-                integrity_at_role(
+                stored_value_at_role(
                     ErrorCode::PROJECTED_ROLE_TOKEN_MISSING,
                     "The complete read facet refers to an absent projected role token",
                     type_id,
@@ -4945,7 +4945,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             let [role_id] = candidates else {
-                return Err(integrity_at_type(
+                return Err(stored_value_at_type(
                     if candidates.is_empty() {
                         ErrorCode::UNEXPECTED_PROVIDER_ROLE
                     } else {
@@ -4964,7 +4964,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
 
         for (role_id, role_players) in &evidence {
             let token = model.query_tokens().roles().get(role_id).ok_or_else(|| {
-                integrity_at_role(
+                stored_value_at_role(
                     ErrorCode::PROJECTED_ROLE_TOKEN_MISSING,
                     "The complete read facet refers to an absent projected role token",
                     type_id,
@@ -4972,7 +4972,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 )
             })?;
             if token.multiplicity().collection_mode() == CollectionMode::OrderedList {
-                return Err(integrity_at_role(
+                return Err(stored_value_at_role(
                     ErrorCode::QUERY_PLAN_HYDRATION_ORDERED_ROLE,
                     "populated ordered roles require provider fetch ordinals",
                     type_id,
@@ -4998,7 +4998,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
         let mut roles = Vec::new();
         for (role_id, read_role) in model.complete_read().roles() {
             let token = model.query_tokens().roles().get(role_id).ok_or_else(|| {
-                integrity_at_role(
+                stored_value_at_role(
                     ErrorCode::PROJECTED_ROLE_TOKEN_MISSING,
                     "The complete read facet refers to an absent projected role token",
                     type_id,
@@ -5006,7 +5006,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 )
             })?;
             let descriptor_role = unique_descriptor_role(descriptor, token).ok_or_else(|| {
-                integrity_at_role(
+                stored_value_at_role(
                     ErrorCode::PROJECTED_ROLE_DESCRIPTOR_MISMATCH,
                     "The projected role does not have one exact provider descriptor",
                     type_id,
@@ -5014,7 +5014,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 )
             })?;
             if !descriptor_role_matches_token(descriptor_role, token) {
-                return Err(integrity_at_role(
+                return Err(stored_value_at_role(
                     ErrorCode::PROJECTED_ROLE_DESCRIPTOR_MISMATCH,
                     "The projected role-player domain does not match its provider descriptor",
                     type_id,
@@ -5057,7 +5057,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
         mode: ExecutionMode<'_>,
     ) -> Result<ProjectedRolePlayer, SdkExecutionDiagnostic> {
         let iid = player.player_iid.as_deref().ok_or_else(|| {
-            integrity_at_role(
+            stored_value_at_role(
                 ErrorCode::HYDRATED_PLAYER_IID_MISSING,
                 "A provider role player omitted its canonical IID",
                 relation_type,
@@ -5065,7 +5065,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
             )
         })?;
         if !is_canonical_thing_iid(iid) {
-            return Err(integrity_at_role(
+            return Err(stored_value_at_role(
                 ErrorCode::HYDRATED_PLAYER_IID_INVALID,
                 "A provider role player returned a noncanonical IID",
                 relation_type,
@@ -5073,7 +5073,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
             ));
         }
         let type_name = player.player_type_name.as_deref().ok_or_else(|| {
-            integrity_at_role(
+            stored_value_at_role(
                 ErrorCode::HYDRATED_PLAYER_TYPE_MISSING,
                 "A provider role player omitted its exact concrete type",
                 relation_type,
@@ -5100,7 +5100,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 .map(ModelProjection::id)
                 .collect::<Vec<_>>();
         let [player_type] = candidates.as_slice() else {
-            return Err(integrity_at_role(
+            return Err(stored_value_at_role(
                 if candidates.is_empty() {
                     ErrorCode::HYDRATED_ROLE_PLAYER_NOT_ACCEPTED
                 } else {
@@ -5194,7 +5194,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 [] => {}
                 [value] => {
                     let canonical = attribute_to_canonical(value).map_err(|()| {
-                        integrity_at_field(
+                        stored_value_at_field(
                             ErrorCode::PROVIDER_SCALAR_INVALID,
                             "The provider reference key is outside its canonical scalar domain",
                             player_type,
@@ -5568,7 +5568,7 @@ fn single_batch_write_result(
 }
 
 fn single_batch_result_invalid(type_id: &TypeId) -> SdkExecutionDiagnostic {
-    integrity_at_type(
+    stored_value_at_type(
         ErrorCode::PROJECTED_CRUD_BATCH_RESULT_INVALID,
         "The common batch executor returned an invalid single-CRUD result shape",
         type_id,
@@ -5837,7 +5837,7 @@ fn require_role_player_database_identity(
             .as_ref()
             .is_some_and(|identity| identity != expected)
         {
-            return Err(invalid_input_at_role(
+            return Err(diagnostic_at_role(
                 ErrorCode::REFERENCE_DATABASE_MISMATCH,
                 "The projected reference belongs to a different database execution identity",
                 &prepared.type_id,
@@ -5897,7 +5897,7 @@ fn require_transaction(
     if allowed {
         Ok(())
     } else {
-        Err(invalid_input_at_type(
+        Err(diagnostic_at_type(
             ErrorCode::TRANSACTION_TYPE_MISMATCH,
             "The borrowed transaction cannot execute the requested exact CRUD operation",
             type_id,
@@ -5909,7 +5909,7 @@ pub(crate) fn validate_iid(type_id: &TypeId, iid: &str) -> Result<(), SdkExecuti
     if is_canonical_thing_iid(iid) {
         Ok(())
     } else {
-        Err(invalid_input_at_type(
+        Err(diagnostic_at_type(
             ErrorCode::NONCANONICAL_IID,
             "Exact CRUD requires a canonical TypeDB thing IID",
             type_id,
@@ -5923,7 +5923,7 @@ pub(crate) fn validate_returned_iid(
     type_id: &TypeId,
 ) -> Result<(), SdkExecutionDiagnostic> {
     if iid != requested_iid || !is_canonical_thing_iid(iid) {
-        return Err(integrity_at_type(
+        return Err(stored_value_at_type(
             ErrorCode::HYDRATED_IID_MISMATCH,
             "The provider row returned a different or noncanonical IID",
             type_id,
@@ -5939,7 +5939,7 @@ fn exact_row_identity(
     requested_iid: &str,
 ) -> Result<String, SdkExecutionDiagnostic> {
     let iid = iid.ok_or_else(|| {
-        integrity_at_type(
+        stored_value_at_type(
             ErrorCode::HYDRATED_IID_MISSING,
             "The provider row omitted its canonical IID",
             type_id,
@@ -5947,7 +5947,7 @@ fn exact_row_identity(
     })?;
     validate_returned_iid(&iid, requested_iid, type_id)?;
     if concrete_type.as_deref() != Some(type_id.label().as_str()) {
-        return Err(integrity_at_type(
+        return Err(stored_value_at_type(
             ErrorCode::HYDRATED_TYPE_MISMATCH,
             "The provider row returned a different exact concrete type",
             type_id,
@@ -6035,7 +6035,7 @@ async fn plan_transport(
 /// provider and leave the transaction as it was; a failure after dispatch
 /// may follow writes, so it poisons a borrowed transaction.
 pub(crate) fn key_update_refused(type_id: &TypeId) -> SdkExecutionDiagnostic {
-    invalid_input_at_type(
+    diagnostic_at_type(
         ErrorCode::QUERY_PLAN_KEY_UPDATE,
         "Key ownerships cannot be updated",
         type_id,
@@ -6048,7 +6048,7 @@ pub(crate) fn key_update_refused_at_row(
     iid: &str,
     proxy: bool,
 ) -> SdkExecutionDiagnostic {
-    invalid_input_at_type(
+    diagnostic_at_type(
         ErrorCode::QUERY_PLAN_KEY_UPDATE,
         if proxy {
             "IID not found or key differs"
@@ -6131,7 +6131,7 @@ async fn execute_write_rows(
         .map_err(|error| mode.orm_at_type(error, SdkProviderOperation::Write, type_id))
         .and_then(|answer| match answer {
             PlanAnswer::Documents(rows) => Ok(rows),
-            _ => Err(integrity_at_type(
+            _ => Err(stored_value_at_type(
                 ErrorCode::PROVIDER_IDENTITY_ANSWER_INVALID,
                 "The provider identity query returned an unexpected answer kind",
                 type_id,
@@ -6160,7 +6160,7 @@ fn require_update_iid(
     if returned.eq_ignore_ascii_case(expected) {
         Ok(())
     } else {
-        Err(crate::projected_batch_executor::integrity_at_row(
+        Err(crate::projected_batch_executor::stored_value_at_row(
             ErrorCode::PROJECTED_BATCH_UPDATE_IDENTITY_CHANGED,
             "A projected update returned a different exact target IID",
             type_id,
@@ -6176,7 +6176,7 @@ fn document_iid(
     type_id: &TypeId,
 ) -> Result<Option<String>, SdkExecutionDiagnostic> {
     let invalid = || {
-        integrity_at_type(
+        stored_value_at_type(
             ErrorCode::PROVIDER_IDENTITY_ANSWER_INVALID,
             "The provider identity query omitted its canonical IID",
             type_id,
@@ -6191,7 +6191,7 @@ fn document_iid(
                 .as_str()
                 .ok_or_else(invalid)?;
             if !is_canonical_thing_iid(iid) {
-                return Err(integrity_at_type(
+                return Err(stored_value_at_type(
                     ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                     "The provider identity query returned a different or noncanonical IID",
                     type_id,
@@ -6224,7 +6224,7 @@ fn plan_build_failure(_diagnostic: &Diagnostic, type_id: &TypeId) -> SdkExecutio
 }
 
 fn write_plan_invalid(type_id: &TypeId) -> SdkExecutionDiagnostic {
-    integrity_at_type(
+    stored_value_at_type(
         ErrorCode::WRITE_PLAN_INVALID,
         "The projected write cannot be built as a validated plan",
         type_id,
@@ -6291,7 +6291,7 @@ fn attribute_type(field_id: &OwnsFactId) -> TypeId {
 }
 
 fn mutation_rehydration_missing(type_id: &TypeId) -> SdkExecutionDiagnostic {
-    integrity_at_type(
+    stored_value_at_type(
         ErrorCode::MUTATION_REHYDRATION_MISSING,
         "The exact mutation did not produce one rehydratable provider row",
         type_id,
@@ -6299,7 +6299,7 @@ fn mutation_rehydration_missing(type_id: &TypeId) -> SdkExecutionDiagnostic {
 }
 
 fn relation_ambiguity(type_id: &TypeId) -> SdkExecutionDiagnostic {
-    integrity_at_type(
+    stored_value_at_type(
         ErrorCode::RELATION_HYDRATION_AMBIGUOUS,
         "The exact relation IID resolved to more than one logical relation",
         type_id,
@@ -6372,7 +6372,7 @@ fn provider_integrity(diagnostic: SdkExecutionDiagnostic) -> SdkExecutionDiagnos
     diagnostic.stored_value()
 }
 
-fn invalid_input_at_type(
+fn diagnostic_at_type(
     code: ErrorCode,
     message: &'static str,
     type_id: &TypeId,
@@ -6383,7 +6383,7 @@ fn invalid_input_at_type(
     )
 }
 
-fn invalid_input_at_role(
+fn diagnostic_at_role(
     code: ErrorCode,
     message: &'static str,
     type_id: &TypeId,
@@ -6398,7 +6398,7 @@ fn invalid_input_at_role(
     )
 }
 
-fn integrity_at_type(
+fn stored_value_at_type(
     code: ErrorCode,
     message: &'static str,
     type_id: &TypeId,
@@ -6426,22 +6426,7 @@ fn stored_value_at_field(
     .stored_value()
 }
 
-fn integrity_at_field(
-    code: ErrorCode,
-    message: &'static str,
-    type_id: &TypeId,
-    field_id: &OwnsFactId,
-) -> SdkExecutionDiagnostic {
-    append_path(
-        SdkExecutionDiagnostic::new(code, sdk_message(message)).stored_value(),
-        [
-            SdkDiagnosticPathSegment::Type(type_id.clone()),
-            SdkDiagnosticPathSegment::Field(field_id.clone()),
-        ],
-    )
-}
-
-fn integrity_at_role(
+fn stored_value_at_role(
     code: ErrorCode,
     message: &'static str,
     type_id: &TypeId,
@@ -7503,7 +7488,7 @@ plays:
                 .execute_controlled_single_write(target, &batch, control, |result| {
                     assert_eq!(result.count(), 1);
                     assert_eq!(result.item().unwrap().iid(), "0x20");
-                    Err::<(), _>(integrity_at_type(
+                    Err::<(), _>(stored_value_at_type(
                         ErrorCode::MAPPED_RESULT_REFUSED,
                         "The binding cannot publish this result",
                         batch.model(),

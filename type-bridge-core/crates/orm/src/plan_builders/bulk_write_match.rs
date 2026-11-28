@@ -238,7 +238,7 @@ fn probe(
     // Given columns and concept bindings both become provider variables.
     // Apply the same canonical binding ceiling to their combined width.
     if draft.bindings.len() + draft.inputs.len() > authority.query_limits().structural.bindings {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_BINDING_LIMIT,
             "Match predicate variables exceed the canonical binding ceiling",
         ));
@@ -246,7 +246,7 @@ fn probe(
     let terms = authority.query_limits().structural.boolean_terms;
     // Split wide scalar conjunctions before they become one expensive provider join.
     if row.fields.len().saturating_mul(2).saturating_add(1) > terms {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_PATTERN_LIMIT,
             "Match scalar predicates exceed the configured Boolean-term ceiling",
         ));
@@ -296,7 +296,7 @@ pub(in crate::plan_builders::bulk_write) fn wide_match(
             }
         }
         if low == 0 {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::PROJECTED_BATCH_INPUT_UNIT_BYTE_LIMIT,
                 "One match predicate exceeds the canonical write-piece ceiling",
             ));
@@ -383,7 +383,7 @@ fn bounded_conjunction(
     terms: usize,
 ) -> Result<Vec<QueryPattern>, Diagnostic> {
     if terms < 2 && patterns.len() > terms {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_PATTERN_LIMIT,
             "A conjunction exceeds the configured Boolean ceiling",
         ));
@@ -508,7 +508,7 @@ fn predicate_probe(
     } else {
         let terms = authority.query_limits().structural.boolean_terms;
         if terms < 3 {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::QUERY_PLAN_PATTERN_LIMIT,
                 "Mixed scalar predicates require three Boolean terms",
             ));
@@ -784,7 +784,7 @@ fn predicate_probe(
         }
     };
     if draft.bindings.len() + draft.inputs.len() > authority.query_limits().structural.bindings {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_BINDING_LIMIT,
             "Match predicate variables exceed the configured binding ceiling",
         ));
@@ -834,13 +834,13 @@ fn fixed_probe(
         }),
     });
     if patterns.len() > authority.query_limits().structural.boolean_terms {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_PATTERN_LIMIT,
             "Fixed match predicates exceed the configured Boolean-term ceiling",
         ));
     }
     if draft.bindings.len() + draft.inputs.len() > authority.query_limits().structural.bindings {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_BINDING_LIMIT,
             "Fixed match predicates exceed the configured variable ceiling",
         ));

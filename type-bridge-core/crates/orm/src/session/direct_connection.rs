@@ -149,15 +149,15 @@ pub(super) fn prepare_direct_connection(
         "The provider endpoint is empty",
     )?;
     if !super::database::is_identity_safe_provider_address(&policy.endpoint) {
-        return Err(refusal(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::DIRECT_CONNECTION_ENDPOINT_INVALID,
-            "The provider endpoint is not one canonical credential-free host and port",
+            message("The provider endpoint is not one canonical credential-free host and port"),
         ));
     }
     if policy.endpoint.contains(',') {
-        return Err(refusal(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::DIRECT_CONNECTION_MULTI_ENDPOINT_UNSUPPORTED,
-            "Generated direct connections support exactly one provider endpoint",
+            message("Generated direct connections support exactly one provider endpoint"),
         ));
     }
     validate_noncredential_text(
@@ -169,9 +169,9 @@ pub(super) fn prepare_direct_connection(
         "The database name is empty",
     )?;
     if policy.http_port == 0 {
-        return Err(refusal(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::DIRECT_CONNECTION_HTTP_PORT_INVALID,
-            "The authoritative HTTP probe port is invalid",
+            message("The authoritative HTTP probe port is invalid"),
         ));
     }
 
@@ -254,9 +254,11 @@ fn require_exact_package_profile(
         .semantic_profile()
         .and_then(|profile| GeneratedPackageRelease::for_profile(profile.as_str()))
         .ok_or_else(|| {
-            refusal(
+            SdkExecutionDiagnostic::new(
                 ErrorCode::DIRECT_CONNECTION_SEMANTIC_PROFILE_UNSUPPORTED,
-                "The generated package semantic profile is unsupported for direct connection",
+                message(
+                    "The generated package semantic profile is unsupported for direct connection",
+                ),
             )
         })
 }
@@ -270,15 +272,21 @@ fn validate_noncredential_text(
     empty_message: &'static str,
 ) -> Result<(), SdkExecutionDiagnostic> {
     if value.len() > maximum {
-        return Err(refusal(limit_code, limit_message));
+        return Err(SdkExecutionDiagnostic::new(
+            limit_code,
+            message(limit_message),
+        ));
     }
     if value.is_empty() {
-        return Err(refusal(empty_code, empty_message));
+        return Err(SdkExecutionDiagnostic::new(
+            empty_code,
+            message(empty_message),
+        ));
     }
     if value.as_bytes().contains(&0) {
-        return Err(refusal(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::DIRECT_CONNECTION_TEXT_NUL_INVALID,
-            "A direct connection configuration value contains a NUL byte",
+            message("A direct connection configuration value contains a NUL byte"),
         ));
     }
     Ok(())
@@ -295,15 +303,21 @@ fn validate_credential(
     empty_message: &'static str,
 ) -> Result<(), SdkExecutionDiagnostic> {
     if value.len() > maximum {
-        return Err(refusal(limit_code, limit_message));
+        return Err(SdkExecutionDiagnostic::new(
+            limit_code,
+            message(limit_message),
+        ));
     }
     if value.is_empty() && !allow_empty {
-        return Err(refusal(empty_code, empty_message));
+        return Err(SdkExecutionDiagnostic::new(
+            empty_code,
+            message(empty_message),
+        ));
     }
     if value.as_bytes().contains(&0) {
-        return Err(refusal(
+        return Err(SdkExecutionDiagnostic::new(
             ErrorCode::DIRECT_CONNECTION_CREDENTIAL_NUL_INVALID,
-            "A direct connection credential contains a NUL byte",
+            message("A direct connection credential contains a NUL byte"),
         ));
     }
     Ok(())
@@ -324,11 +338,6 @@ fn check_control(
 
 fn lower_tls_configuration(error: SecureConnectError) -> SdkExecutionDiagnostic {
     lower_secure_connect_error(error)
-}
-
-/// A refusal under `code`, whose table category it takes.
-fn refusal(code: ErrorCode, text: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::new(code, message(text))
 }
 
 fn message(value: &'static str) -> SdkDiagnosticMessage {

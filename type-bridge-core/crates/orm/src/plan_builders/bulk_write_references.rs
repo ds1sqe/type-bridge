@@ -37,9 +37,9 @@ impl GuardContext {
         answers: &[(usize, String)],
         requested_reference: impl FnOnce(&RoleId, usize) -> Option<(usize, TypeId)>,
     ) -> Result<(), type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic> {
-        use crate::projected_batch_executor::{integrity_at_reference, integrity_at_row};
+        use crate::projected_batch_executor::{stored_value_at_reference, stored_value_at_row};
         let malformed = || {
-            integrity_at_row(
+            stored_value_at_row(
                 ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                 "Reference guard returned repeated or foreign identity evidence",
                 &self.relation,
@@ -69,7 +69,7 @@ impl GuardContext {
         {
             let (reference, requested_type) = requested_reference(role, *reference)
                 .unwrap_or_else(|| (*reference, player.clone()));
-            return Err(integrity_at_reference(
+            return Err(stored_value_at_reference(
                 ErrorCode::PROJECTED_BATCH_REFERENCE_MISSING,
                 "A projected role-player reference did not resolve exactly once",
                 &self.relation,
@@ -253,7 +253,7 @@ fn reference_tuple<'a>(
         columns.extend([ordinal, root]);
     }
     if draft.bindings.len() + draft.inputs.len() > authority.query_limits().structural.bindings {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_BINDING_LIMIT,
             "Reference proof variables exceed the configured binding ceiling",
         ));
@@ -891,7 +891,7 @@ pub(in crate::plan_builders::bulk_write) fn resolve_references(
     }
     let mut lookups = VecDeque::new();
     for (route, rows) in routes {
-        let chunks = crate::plan_builders::input::chunks(rows, 0, crate::plan_builders::input::canonical_upper_bound, |row| usize::try_from(crate::projected_batch_executor::given_rows_bytes(row)?).map_err(|_| type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic::internal_failure()), |_, _| false).map_err(|error| invalid(error.code(), error.message().as_str()))?;
+        let chunks = crate::plan_builders::input::chunks(rows, 0, crate::plan_builders::input::canonical_upper_bound, |row| usize::try_from(crate::projected_batch_executor::given_rows_bytes(row)?).map_err(|_| type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic::internal_failure()), |_, _| false).map_err(|error| Diagnostic::new(error.code(), error.message().as_str()))?;
         for rows in chunks {
             let ordinals = rows
                 .iter()
@@ -1202,7 +1202,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             error,
-            crate::projected_batch_executor::integrity_at_reference(
+            crate::projected_batch_executor::stored_value_at_reference(
                 ErrorCode::PROJECTED_BATCH_REFERENCE_MISSING,
                 "A projected role-player reference did not resolve exactly once",
                 &model,

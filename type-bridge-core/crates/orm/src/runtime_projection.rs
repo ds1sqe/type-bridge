@@ -403,28 +403,28 @@ impl InstalledRuntimeProjection {
     ) -> std::result::Result<(), SdkExecutionDiagnostic> {
         let path = vec![SdkDiagnosticPathSegment::Type(id.clone())];
         let model = self.projection.models().get(id).ok_or_else(|| {
-            invalid_input(
+            diagnostic_at(
                 ErrorCode::ATTRIBUTE_NOT_PROJECTED,
                 "The attribute type is absent from the installed runtime projection",
                 path.clone(),
             )
         })?;
         if id.kind() != TypeKind::Attribute {
-            return Err(invalid_input(
+            return Err(diagnostic_at(
                 ErrorCode::WRONG_ATTRIBUTE_KIND,
                 "Canonical scalar validation requires an attribute type",
                 path,
             ));
         }
         let expected = model.declaration().value_type().ok_or_else(|| {
-            integrity(
+            stored_value_at(
                 ErrorCode::PROJECTED_ATTRIBUTE_DOMAIN_MISSING,
                 "The projected attribute omits its canonical scalar domain",
                 vec![SdkDiagnosticPathSegment::Type(id.clone())],
             )
         })?;
         if value.value_type() != expected {
-            return Err(invalid_input(
+            return Err(diagnostic_at(
                 ErrorCode::WRONG_SCALAR_DOMAIN,
                 "The canonical scalar must have the same scalar value type as its attribute, including numeric types; for cross-numeric-type comparisons use the generic Plan builder or raw TypeQL with TypeDB semantics",
                 vec![SdkDiagnosticPathSegment::Type(id.clone())],
@@ -459,21 +459,21 @@ impl InstalledRuntimeProjection {
             SdkDiagnosticPathSegment::Field(field_id.clone()),
         ];
         if field_id.owner() != owner {
-            return Err(invalid_input(
+            return Err(diagnostic_at(
                 ErrorCode::FIELD_OWNER_MISMATCH,
                 "The ownership token belongs to a different projected model",
                 path,
             ));
         }
         let model = self.projection.models().get(owner).ok_or_else(|| {
-            invalid_input(
+            diagnostic_at(
                 ErrorCode::MODEL_NOT_PROJECTED,
                 "The model type is absent from the installed runtime projection",
                 path.clone(),
             )
         })?;
         let field = model.query_tokens().fields().get(field_id).ok_or_else(|| {
-            invalid_input(
+            diagnostic_at(
                 ErrorCode::FIELD_NOT_PROJECTED,
                 "The ownership token is absent from the selected projected model",
                 path.clone(),
@@ -482,7 +482,7 @@ impl InstalledRuntimeProjection {
         let attribute_id =
             TypeId::new(TypeKind::Attribute, field.id().attribute().label().as_str()).map_err(
                 |_| {
-                    integrity(
+                    stored_value_at(
                         ErrorCode::PROJECTED_ATTRIBUTE_IDENTITY_INVALID,
                         "The projected ownership has an invalid attribute identity",
                         path.clone(),
@@ -513,21 +513,21 @@ fn validate_canonical_annotations<'a>(
         match annotation.value() {
             SchemaAnnotationValue::Regex(pattern) => {
                 let CanonicalValue::String(text) = value else {
-                    return Err(integrity(
+                    return Err(stored_value_at(
                         ErrorCode::PROJECTED_REGEX_DOMAIN_MISMATCH,
                         "The installed regular-expression constraint has a different scalar domain",
                         path,
                     ));
                 };
                 let expression = regex::Regex::new(pattern.as_str()).map_err(|_| {
-                    integrity(
+                    stored_value_at(
                         ErrorCode::INVALID_PROJECTED_REGEX,
                         "The installed projection contains an invalid regular expression",
                         path.clone(),
                     )
                 })?;
                 if !expression.is_match(text.as_str()) {
-                    return Err(invalid_input(
+                    return Err(diagnostic_at(
                         ErrorCode::REGEX_CONSTRAINT_VIOLATION,
                         "The canonical scalar violates a projected regular expression",
                         path,
@@ -537,7 +537,7 @@ fn validate_canonical_annotations<'a>(
             SchemaAnnotationValue::Range(range) => {
                 if let Some(lower) = range.lower() {
                     let ordering = value.semantic_cmp_same_domain(lower).ok_or_else(|| {
-                        integrity(
+                        stored_value_at(
                             ErrorCode::PROJECTED_RANGE_DOMAIN_MISMATCH,
                             "The installed range constraint has a different scalar domain",
                             path.clone(),
@@ -549,7 +549,7 @@ fn validate_canonical_annotations<'a>(
                 }
                 if let Some(upper) = range.upper() {
                     let ordering = value.semantic_cmp_same_domain(upper).ok_or_else(|| {
-                        integrity(
+                        stored_value_at(
                             ErrorCode::PROJECTED_RANGE_DOMAIN_MISMATCH,
                             "The installed range constraint has a different scalar domain",
                             path.clone(),
@@ -565,7 +565,7 @@ fn validate_canonical_annotations<'a>(
                     .iter()
                     .any(|candidate| candidate.value_type() != value.value_type())
                 {
-                    return Err(integrity(
+                    return Err(stored_value_at(
                         ErrorCode::PROJECTED_VALUES_DOMAIN_MISMATCH,
                         "The installed allowed-values constraint has a different scalar domain",
                         path,
@@ -576,7 +576,7 @@ fn validate_canonical_annotations<'a>(
                         || value == candidate
                 });
                 if !accepted {
-                    return Err(invalid_input(
+                    return Err(diagnostic_at(
                         ErrorCode::VALUES_CONSTRAINT_VIOLATION,
                         "The canonical scalar is absent from the projected allowed values",
                         path,
@@ -598,7 +598,7 @@ fn range_violation(
     bound_name: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
-    let diagnostic = invalid_input(
+    let diagnostic = diagnostic_at(
         ErrorCode::RANGE_CONSTRAINT_VIOLATION,
         "The canonical scalar is outside a projected range",
         path,
@@ -619,7 +619,7 @@ fn range_violation(
         .expect("the static range details fit the contract")
 }
 
-fn invalid_input(
+fn diagnostic_at(
     code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
@@ -630,7 +630,7 @@ fn invalid_input(
     )
 }
 
-fn integrity(
+fn stored_value_at(
     code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,

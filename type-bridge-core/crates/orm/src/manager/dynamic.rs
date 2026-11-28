@@ -2407,7 +2407,7 @@ impl DynamicExecutionTarget<'_> {
                 remaining.bytes = remaining.bytes.saturating_sub(stats.response_bytes);
                 remaining.items = remaining.items.saturating_sub(stats.processed_items);
                 if matches!(answer, PlanAnswer::Exists(true)) {
-                    return Err(crate::plan_builders::manager::invalid(
+                    return Err(crate::plan_builders::manager::orm_error(
                         ErrorCode::QUERY_PLAN_KEY_UPDATE,
                         "Key ownerships cannot be updated",
                     ));
@@ -2654,7 +2654,7 @@ fn hydrated_attributes(
         let name = registry
             .provider_attribute_name(attribute.field())
             .ok_or_else(|| {
-                crate::plan_builders::manager::invalid(
+                crate::plan_builders::manager::orm_error(
                     ErrorCode::MANAGER_FIELD_UNKNOWN,
                     "Hydrated manager field has no registered provider name",
                 )
@@ -2736,7 +2736,7 @@ fn plan_fetch<T>(
         rows.iter()
             .map(|row| match row.slots() {
                 [SlotValue::One(thing)] => map(&plans.registry, thing),
-                _ => Err(crate::plan_builders::manager::invalid(
+                _ => Err(crate::plan_builders::manager::orm_error(
                     ErrorCode::MANAGER_RESULT_SHAPE,
                     "A manager fetch requires one model slot",
                 )),
@@ -2760,7 +2760,7 @@ fn filter_expressions(filters: &[Filter]) -> Result<Vec<DynamicExpr>> {
                 "contains" => Op::Contains,
                 "like" => Op::Like,
                 _ => {
-                    return Err(crate::plan_builders::manager::invalid(
+                    return Err(crate::plan_builders::manager::orm_error(
                         ErrorCode::MANAGER_FILTER_OPERATOR_INVALID,
                         "A manager filter operator is not a TypeQL comparator",
                     ));
@@ -3104,13 +3104,13 @@ pub(super) fn validate_delete_iids(iids: &[String]) -> Result<()> {
     let mut seen = std::collections::HashSet::new();
     for iid in iids {
         if !type_bridge_contract::id::is_canonical_thing_iid(iid) {
-            return Err(crate::plan_builders::manager::invalid(
+            return Err(crate::plan_builders::manager::orm_error(
                 ErrorCode::QUERY_PLAN_INVALID_IID,
                 "Deletion requires canonical IIDs",
             ));
         }
         if !seen.insert(iid.to_ascii_lowercase()) {
-            return Err(crate::plan_builders::manager::invalid(
+            return Err(crate::plan_builders::manager::orm_error(
                 ErrorCode::DUPLICATE_BATCH_TARGET,
                 "The same IID appears more than once in a deletion batch",
             ));

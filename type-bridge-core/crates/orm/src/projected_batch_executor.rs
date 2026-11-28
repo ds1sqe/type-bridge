@@ -94,7 +94,7 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
     ) -> std::result::Result<PreparedNativeBatch<'a>, SdkExecutionDiagnostic> {
         use crate::projected_crud::ProjectedWriteTarget as Target;
         if self.return_deleted && batch.operation() != ProjectedBatchOperation::Delete {
-            return Err(invalid_at_type(
+            return Err(diagnostic_at_type(
                 ErrorCode::DELETE_RETURNING_OPERATION,
                 "Deletion snapshots require a delete batch",
                 batch.model(),
@@ -118,7 +118,7 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
         if let Target::Transaction(transaction) = target
             && transaction.tx_type() != TxType::Write
         {
-            return Err(invalid_at_type(
+            return Err(diagnostic_at_type(
                 ErrorCode::TRANSACTION_TYPE_MISMATCH,
                 "Projected batch execution requires a borrowed write transaction",
                 batch.model(),
@@ -704,7 +704,7 @@ impl<'a> BatchPlan<'a> {
     ) -> std::result::Result<Self, SdkExecutionDiagnostic> {
         let batch = prepared.batch();
         if return_deleted && batch.operation() != ProjectedBatchOperation::Delete {
-            return Err(invalid_at_type(
+            return Err(diagnostic_at_type(
                 ErrorCode::DELETE_RETURNING_OPERATION,
                 "Deletion snapshots require a delete batch",
                 batch.model(),
@@ -715,7 +715,7 @@ impl<'a> BatchPlan<'a> {
             .models()
             .get(batch.model())
             .ok_or_else(|| {
-                integrity_at_type(
+                stored_value_at_type(
                     ErrorCode::RUNTIME_PROJECTION_MISMATCH,
                     "The projected batch model disappeared from the installed projection",
                     batch.model(),
@@ -1155,7 +1155,7 @@ fn concrete_role_candidates(
         .collect::<Vec<_>>();
     candidates.sort();
     if candidates.is_empty() {
-        return Err(integrity_at_reference(
+        return Err(stored_value_at_reference(
             ErrorCode::PROJECTED_ROLE_CANDIDATE_MISSING,
             "A validated projected role reference has no concrete provider candidate",
             relation.id(),
@@ -1186,7 +1186,7 @@ fn validate_provider_role_descriptor(
         .iter()
         .filter(|candidate| candidate.role_name == token.role().label().as_str());
     let Some(found) = matches.next() else {
-        return Err(integrity_at_role(
+        return Err(stored_value_at_role(
             ErrorCode::PROJECTED_ROLE_DESCRIPTOR_MISMATCH,
             "The projected role has no exact provider descriptor",
             model.id(),
@@ -1204,7 +1204,7 @@ fn validate_provider_role_descriptor(
                 == 1
         })
     {
-        return Err(integrity_at_role(
+        return Err(stored_value_at_role(
             ErrorCode::PROJECTED_ROLE_DESCRIPTOR_MISMATCH,
             "The projected role does not match one exact provider descriptor",
             model.id(),
@@ -1294,7 +1294,7 @@ impl DeleteIdentityConsumer {
                 let expected = row_iid(plan.rows[ordinal].1)
                     .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
                 if !is_canonical_thing_iid(returned) || !returned.eq_ignore_ascii_case(expected) {
-                    return Err(integrity_at_row(
+                    return Err(stored_value_at_row(
                         ErrorCode::PROJECTED_BATCH_DELETE_IDENTITY_CHANGED,
                         "A projected delete returned a different or malformed target IID",
                         plan.model.id(),
@@ -1318,7 +1318,7 @@ impl AnswerConsumer for DeleteIdentityConsumer {
         }
         let result = (|| {
             let AnswerItem::Document(document) = item else {
-                return Err(integrity(
+                return Err(stored_value_diagnostic(
                     ErrorCode::PROJECTED_BATCH_ANSWER_KIND_INVALID,
                     "A projected batch mutation returned rows instead of documents",
                 ));
@@ -1331,7 +1331,7 @@ impl AnswerConsumer for DeleteIdentityConsumer {
                     .as_str()
                     .map(str::to_owned)
                     .ok_or_else(|| {
-                        integrity(
+                        stored_value_diagnostic(
                             ErrorCode::PROJECTED_BATCH_MUTATION_IDENTITY_INVALID,
                             "A projected batch mutation returned a malformed IID field",
                         )
@@ -1339,7 +1339,7 @@ impl AnswerConsumer for DeleteIdentityConsumer {
             };
             value.make_ascii_lowercase();
             if self.slots[ordinal].replace(value).is_some() {
-                return Err(integrity(
+                return Err(stored_value_diagnostic(
                     ErrorCode::PROJECTED_BATCH_MUTATION_RESULT_DUPLICATE,
                     "A projected batch mutation repeated one input ordinal",
                 ));
@@ -1660,7 +1660,7 @@ impl<'executor, 'projection, 'plan> HydrationConsumer<'executor, 'projection, 'p
             .get("_iid")
             .and_then(Value::as_str)
             .ok_or_else(|| {
-                integrity_at_row(
+                stored_value_at_row(
                     ErrorCode::PROJECTED_BATCH_HYDRATION_TARGET_MISSING,
                     "Provider hydration omitted its mutation identity",
                     self.plan.model.id(),
@@ -1680,7 +1680,7 @@ impl<'executor, 'projection, 'plan> HydrationConsumer<'executor, 'projection, 'p
                         .any(|thing| thing.iid().eq_ignore_ascii_case(&returned_iid))
                 })
         {
-            return Err(integrity_at_row(
+            return Err(stored_value_at_row(
                 ErrorCode::PROJECTED_BATCH_HYDRATION_DUPLICATE,
                 "Provider hydration repeated one root within its input row",
                 self.plan.model.id(),
@@ -1692,7 +1692,7 @@ impl<'executor, 'projection, 'plan> HydrationConsumer<'executor, 'projection, 'p
                 .get(ordinal)
                 .map(String::as_str)
                 .ok_or_else(|| {
-                    integrity_at_row(
+                    stored_value_at_row(
                         ErrorCode::PROJECTED_BATCH_HYDRATION_TARGET_MISSING,
                         "Provider hydration arrived before its mutation identity",
                         self.plan.model.id(),
@@ -1705,7 +1705,7 @@ impl<'executor, 'projection, 'plan> HydrationConsumer<'executor, 'projection, 'p
         if self.plan.operation == ProjectedBatchOperation::Update
             && !returned_iid.eq_ignore_ascii_case(expected)
         {
-            return Err(integrity_at_row(
+            return Err(stored_value_at_row(
                 ErrorCode::PROJECTED_BATCH_UPDATE_IDENTITY_CHANGED,
                 "A projected update returned a different exact target IID",
                 self.plan.model.id(),
@@ -1835,7 +1835,7 @@ impl<'executor, 'projection, 'plan> HydrationConsumer<'executor, 'projection, 'p
                     .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
                 for thing in result.items() {
                     if !thing.iid().eq_ignore_ascii_case(expected) {
-                        return Err(integrity_at_row(
+                        return Err(stored_value_at_row(
                             ErrorCode::PROJECTED_BATCH_UPDATE_IDENTITY_CHANGED,
                             "A projected update returned a different exact target IID",
                             type_id,
@@ -1896,7 +1896,7 @@ fn document_reference_snapshots(
                 .as_str()
                 .filter(|iid| type_bridge_contract::id::is_canonical_thing_iid(iid))
                 .ok_or_else(|| {
-                    integrity_at_row(
+                    stored_value_at_row(
                         ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                         "Reference snapshot did not carry a canonical IID",
                         plan.model.id(),
@@ -1938,7 +1938,7 @@ fn validate_written_role_identities(
         let keyless_put = plan.operation == ProjectedBatchOperation::Put
             && plan.model.reference_read().key_fields().is_empty();
         if !plan.single_input && !keyless_put && requested.len() != returned.len() {
-            return Err(integrity_at_row(
+            return Err(stored_value_at_row(
                 ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                 "Returned role players differ from the write input",
                 plan.model.id(),
@@ -1962,7 +1962,7 @@ fn validate_written_role_identities(
                 resolved == &returned_iids
             };
             if !matches {
-                return Err(integrity_at_row(
+                return Err(stored_value_at_row(
                     ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                     "Returned role players differ from the invocation reference IIDs",
                     plan.model.id(),
@@ -1996,7 +1996,7 @@ fn validate_written_role_identities(
                         }))
             });
             if !found {
-                return Err(integrity_at_row(
+                return Err(stored_value_at_row(
                     ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                     "Returned role player contradicts its requested IID or key",
                     plan.model.id(),
@@ -2015,7 +2015,7 @@ impl AnswerConsumer for HydrationConsumer<'_, '_, '_> {
         }
         let result = match item {
             AnswerItem::Document(document) => self.accept_document(document),
-            AnswerItem::Row(_) => Err(integrity_at_type(
+            AnswerItem::Row(_) => Err(stored_value_at_type(
                 ErrorCode::PROJECTED_BATCH_ANSWER_KIND_INVALID,
                 "Projected batch hydration returned rows instead of documents",
                 self.plan.model.id(),
@@ -2091,7 +2091,7 @@ impl ProjectedBatchExecutor<'_> {
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             let [field] = candidates else {
-                return Err(integrity_at_type(
+                return Err(stored_value_at_type(
                     if candidates.is_empty() {
                         ErrorCode::UNEXPECTED_PROVIDER_ATTRIBUTE
                     } else {
@@ -2160,7 +2160,7 @@ impl ProjectedBatchExecutor<'_> {
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             let [role] = candidates else {
-                return Err(integrity_at_type(
+                return Err(stored_value_at_type(
                     if candidates.is_empty() {
                         ErrorCode::UNEXPECTED_PROVIDER_ROLE
                     } else {
@@ -2193,7 +2193,7 @@ impl ProjectedBatchExecutor<'_> {
                 .any(|annotation| annotation.kind() == &AnnotationKindId::Distinct)
                 && let Some((first, duplicate)) = first_player_duplicate(&players)
             {
-                return Err(integrity_at_role_with_indices(
+                return Err(stored_value_at_role_with_indices(
                     ErrorCode::ORDERED_DISTINCT_DUPLICATE,
                     "The provider repeated a player in a distinct projected role",
                     relation_type,
@@ -2234,7 +2234,7 @@ impl ProjectedBatchExecutor<'_> {
         identity: &DatabaseExecutionIdentity,
     ) -> std::result::Result<ProjectedRolePlayer, SdkExecutionDiagnostic> {
         let iid = player.player_iid.as_deref().ok_or_else(|| {
-            integrity_at_role(
+            stored_value_at_role(
                 ErrorCode::HYDRATED_PLAYER_IID_MISSING,
                 "A provider role player omitted its canonical IID",
                 relation_type,
@@ -2242,7 +2242,7 @@ impl ProjectedBatchExecutor<'_> {
             )
         })?;
         if !is_canonical_thing_iid(iid) {
-            return Err(integrity_at_role(
+            return Err(stored_value_at_role(
                 ErrorCode::HYDRATED_PLAYER_IID_INVALID,
                 "A provider role player returned a noncanonical IID",
                 relation_type,
@@ -2250,7 +2250,7 @@ impl ProjectedBatchExecutor<'_> {
             ));
         }
         let label = player.player_type_name.as_deref().ok_or_else(|| {
-            integrity_at_role(
+            stored_value_at_role(
                 ErrorCode::HYDRATED_PLAYER_TYPE_MISSING,
                 "A provider role player omitted its exact concrete type",
                 relation_type,
@@ -2277,7 +2277,7 @@ impl ProjectedBatchExecutor<'_> {
             .map(ModelProjection::id)
             .collect::<Vec<_>>();
         let [player_type] = candidates.as_slice() else {
-            return Err(integrity_at_role(
+            return Err(stored_value_at_role(
                 if candidates.is_empty() {
                     ErrorCode::HYDRATED_ROLE_PLAYER_NOT_ACCEPTED
                 } else {
@@ -2382,7 +2382,7 @@ impl ProjectedBatchExecutor<'_> {
                     .map_err(provider_integrity)?,
                 )),
                 [] => {
-                    return Err(integrity_at_field(
+                    return Err(stored_value_at_field(
                         ErrorCode::HYDRATED_REFERENCE_KEY_MISMATCH,
                         "The provider role player omitted a projected reference key",
                         player_type,
@@ -2390,7 +2390,7 @@ impl ProjectedBatchExecutor<'_> {
                     ));
                 }
                 _ => {
-                    return Err(integrity_at_field(
+                    return Err(stored_value_at_field(
                         ErrorCode::DUPLICATE_REFERENCE_KEY,
                         "The provider role player repeated a projected reference key",
                         player_type,
@@ -2411,7 +2411,7 @@ impl ProjectedBatchExecutor<'_> {
             .models()
             .get(type_id)
             .ok_or_else(|| {
-                integrity_at_type(
+                stored_value_at_type(
                     ErrorCode::RUNTIME_PROJECTION_MISMATCH,
                     "Provider hydration refers to a model outside the installed projection",
                     type_id,
@@ -2652,7 +2652,7 @@ fn field_typeql_type(
         .get(&attribute)
         .and_then(|model| model.declaration().value_type())
         .ok_or_else(|| {
-            integrity_at_field(
+            stored_value_at_field(
                 ErrorCode::PROJECTED_ATTRIBUTE_DOMAIN_MISSING,
                 "A projected ownership has no canonical scalar domain",
                 field.owner(),
@@ -2883,7 +2883,7 @@ fn document_integer(
         .map(unwrap_scalar)
         .and_then(Value::as_i64)
         .ok_or_else(|| {
-            integrity(
+            stored_value_diagnostic(
                 ErrorCode::PROJECTED_BATCH_ORDINAL_INVALID,
                 "Provider evidence omitted a required integer correlation value",
             )
@@ -2897,13 +2897,13 @@ fn document_index(
 ) -> std::result::Result<usize, SdkExecutionDiagnostic> {
     let value = document_integer(document, key)?;
     let value = usize::try_from(value).map_err(|_| {
-        integrity(
+        stored_value_diagnostic(
             ErrorCode::PROJECTED_BATCH_ORDINAL_INVALID,
             "Provider evidence returned an out-of-range correlation ordinal",
         )
     })?;
     if value >= ceiling {
-        return Err(integrity(
+        return Err(stored_value_diagnostic(
             ErrorCode::PROJECTED_BATCH_ORDINAL_INVALID,
             "Provider evidence returned an out-of-range correlation ordinal",
         ));
@@ -2922,7 +2922,7 @@ fn document_string(
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| {
-            integrity(
+            stored_value_diagnostic(
                 ErrorCode::PROJECTED_BATCH_PROVIDER_VALUE_INVALID,
                 "Provider evidence omitted a required scalar string",
             )
@@ -2936,21 +2936,21 @@ fn exact_row_identity(
     requested_iid: &str,
 ) -> std::result::Result<String, SdkExecutionDiagnostic> {
     let mut iid = iid.ok_or_else(|| {
-        integrity_at_type(
+        stored_value_at_type(
             ErrorCode::HYDRATED_IID_MISSING,
             "The provider row omitted its canonical IID",
             type_id,
         )
     })?;
     if !iid.eq_ignore_ascii_case(requested_iid) || !is_canonical_thing_iid(&iid) {
-        return Err(integrity_at_type(
+        return Err(stored_value_at_type(
             ErrorCode::HYDRATED_IID_MISMATCH,
             "The provider row returned a different or noncanonical IID",
             type_id,
         ));
     }
     if concrete_type.as_deref() != Some(type_id.label().as_str()) {
-        return Err(integrity_at_type(
+        return Err(stored_value_at_type(
             ErrorCode::HYDRATED_TYPE_MISMATCH,
             "The provider row returned a different exact concrete type",
             type_id,
@@ -3004,7 +3004,7 @@ fn normalize_scoped_role_labels(
             .filter(|candidate| candidate.role_name == local)
             .count();
         if projected_matches != 1 || descriptor_matches != 1 {
-            return Err(integrity_at_type(
+            return Err(stored_value_at_type(
                 ErrorCode::PROVIDER_HYDRATION_FAILED,
                 "Provider relation evidence returned an unknown scoped role",
                 model.id(),
@@ -3113,7 +3113,7 @@ fn at_type(diagnostic: SdkExecutionDiagnostic, type_id: &TypeId) -> SdkExecution
     )
 }
 
-pub(crate) fn invalid_at_type(
+pub(crate) fn diagnostic_at_type(
     code_value: ErrorCode,
     message_value: &'static str,
     type_id: &TypeId,
@@ -3124,26 +3124,29 @@ pub(crate) fn invalid_at_type(
     )
 }
 
-fn integrity(code_value: ErrorCode, message_value: &'static str) -> SdkExecutionDiagnostic {
+fn stored_value_diagnostic(
+    code_value: ErrorCode,
+    message_value: &'static str,
+) -> SdkExecutionDiagnostic {
     SdkExecutionDiagnostic::new(code_value, message(message_value)).stored_value()
 }
 
-fn integrity_at_type(
+fn stored_value_at_type(
     code_value: ErrorCode,
     message_value: &'static str,
     type_id: &TypeId,
 ) -> SdkExecutionDiagnostic {
-    at_type(integrity(code_value, message_value), type_id)
+    at_type(stored_value_diagnostic(code_value, message_value), type_id)
 }
 
-fn integrity_at_field(
+fn stored_value_at_field(
     code_value: ErrorCode,
     message_value: &'static str,
     type_id: &TypeId,
     field: &OwnsFactId,
 ) -> SdkExecutionDiagnostic {
     append_path(
-        integrity(code_value, message_value),
+        stored_value_diagnostic(code_value, message_value),
         [
             SdkDiagnosticPathSegment::Type(type_id.clone()),
             SdkDiagnosticPathSegment::Field(field.clone()),
@@ -3151,14 +3154,14 @@ fn integrity_at_field(
     )
 }
 
-fn integrity_at_role(
+fn stored_value_at_role(
     code_value: ErrorCode,
     message_value: &'static str,
     type_id: &TypeId,
     role: &RoleId,
 ) -> SdkExecutionDiagnostic {
     append_path(
-        integrity(code_value, message_value),
+        stored_value_diagnostic(code_value, message_value),
         [
             SdkDiagnosticPathSegment::Type(type_id.clone()),
             SdkDiagnosticPathSegment::Role(role.clone()),
@@ -3166,7 +3169,7 @@ fn integrity_at_role(
     )
 }
 
-fn integrity_at_role_with_indices(
+fn stored_value_at_role_with_indices(
     code_value: ErrorCode,
     message_value: &'static str,
     type_id: &TypeId,
@@ -3175,7 +3178,7 @@ fn integrity_at_role_with_indices(
     duplicate: usize,
 ) -> SdkExecutionDiagnostic {
     append_path(
-        integrity_at_role(code_value, message_value, type_id, role),
+        stored_value_at_role(code_value, message_value, type_id, role),
         [SdkDiagnosticPathSegment::Index(
             u64::try_from(duplicate).unwrap_or(u64::MAX),
         )],
@@ -3187,14 +3190,14 @@ fn integrity_at_role_with_indices(
     .unwrap_or_else(|_| SdkExecutionDiagnostic::internal_failure())
 }
 
-pub(crate) fn integrity_at_row(
+pub(crate) fn stored_value_at_row(
     code_value: ErrorCode,
     message_value: &'static str,
     type_id: &TypeId,
     ordinal: usize,
 ) -> SdkExecutionDiagnostic {
     append_path(
-        integrity(code_value, message_value),
+        stored_value_diagnostic(code_value, message_value),
         [
             SdkDiagnosticPathSegment::Argument(name("rows")),
             SdkDiagnosticPathSegment::Index(u64::try_from(ordinal).unwrap_or(u64::MAX)),
@@ -3204,7 +3207,7 @@ pub(crate) fn integrity_at_row(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn integrity_at_reference(
+pub(crate) fn stored_value_at_reference(
     code_value: ErrorCode,
     message_value: &'static str,
     relation_type: &TypeId,
@@ -3214,7 +3217,7 @@ pub(crate) fn integrity_at_reference(
     player_type: &TypeId,
 ) -> SdkExecutionDiagnostic {
     append_path(
-        integrity(code_value, message_value),
+        stored_value_diagnostic(code_value, message_value),
         [
             SdkDiagnosticPathSegment::Argument(name("rows")),
             SdkDiagnosticPathSegment::Index(u64::try_from(owner_ordinal).unwrap_or(u64::MAX)),

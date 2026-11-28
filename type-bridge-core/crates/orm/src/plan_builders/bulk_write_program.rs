@@ -552,7 +552,7 @@ impl WriteStep {
     }
 }
 fn identity_error() -> Diagnostic {
-    invalid(
+    Diagnostic::new(
         ErrorCode::PROVIDER_IDENTITY_MISMATCH,
         "A forced write piece returned a different or missing model identity",
     )
@@ -809,7 +809,7 @@ fn one(
     }
     let mut plans = build_many(authority, kind, shape, &events, complete, ordinal)?;
     if plans.len() != 1 {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_INPUT_LIMIT,
             "Write events require canonical input chunks",
         ));
@@ -1169,7 +1169,7 @@ fn split_with_guards(
                 output_ordinal,
             )?;
             if count == 0 && remaining.len() != 0 {
-                return Err(invalid(
+                return Err(Diagnostic::new(
                     ErrorCode::PROJECTED_BATCH_INPUT_UNIT_BYTE_LIMIT,
                     "One scalar exceeds the canonical write-piece ceiling",
                 ));

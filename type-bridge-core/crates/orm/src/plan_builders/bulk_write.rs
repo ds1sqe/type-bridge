@@ -101,13 +101,9 @@ pub(super) struct PlayerRoute {
     key: Option<AttributeId>,
 }
 
-fn invalid(code: ErrorCode, message: &str) -> Diagnostic {
-    Diagnostic::new(code, message)
-}
-
 pub(super) fn iid(value: &str) -> Result<CanonicalValue, Diagnostic> {
     if !type_bridge_contract::id::is_canonical_thing_iid(value) {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_INVALID_IID,
             "A manager write requires canonical IIDs",
         ));
@@ -289,13 +285,13 @@ fn build_many_shape(
     ordinal_offset: usize,
 ) -> Result<Vec<BuiltPlan>, Diagnostic> {
     if rows.len() > iid_rows_limit(authority, rows) {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_INPUT_LIMIT,
             "Indexed IID inputs require bounded statement chunks",
         ));
     }
     if rows.is_empty() {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::MANAGER_EMPTY_WRITE,
             "A write plan requires at least one row",
         ));
@@ -314,7 +310,7 @@ fn build_many_shape(
         ) && shape.type_id.kind() == TypeKind::Relation
             && row.players.is_empty()
         {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::QUERY_PLAN_INSERT_RELATION_PLAYERS,
                 "Every relation write row requires at least one player",
             ));
@@ -329,7 +325,7 @@ fn build_many_shape(
                 .iter()
                 .any(|key| fields.get(key).is_none_or(|values| values.len() != 1))
         {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::MANAGER_KEY_MISSING,
                 "Every keyed put row requires each scalar key",
             ));
@@ -341,7 +337,7 @@ fn build_many_shape(
             && !shape.keys.iter().any(|key| fields.contains_key(key))
             && row.players.is_empty()
         {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::MANAGER_IDENTITY_MISSING,
                 "Mutation requires an IID, key attributes, or role players",
             ));
@@ -389,7 +385,7 @@ fn build_many_shape(
     let ordinal_input = if constant_ordinal {
         QueryOperand::Literal {
             value: CanonicalValue::Long(i64::try_from(ordinal_offset).map_err(|_| {
-                invalid(
+                Diagnostic::new(
                     ErrorCode::MANAGER_BATCH_LIMIT,
                     "Batch ordinal exceeds its scalar domain",
                 )
@@ -976,7 +972,7 @@ fn build_many_shape(
                     index + ordinal_offset
                 })
                 .map_err(|_| {
-                    invalid(
+                    Diagnostic::new(
                         ErrorCode::MANAGER_BATCH_LIMIT,
                         "Batch ordinal exceeds its scalar domain",
                     )
@@ -985,7 +981,7 @@ fn build_many_shape(
         }
         if matches!(kind, WriteKind::Update | WriteKind::Attach) {
             cells.push(Some(iid(row.iid.ok_or_else(|| {
-                invalid(
+                Diagnostic::new(
                     ErrorCode::MANAGER_IDENTITY_MISSING,
                     "An update requires an IID",
                 )
@@ -1050,7 +1046,7 @@ fn build_many_shape(
         },
         |_, _| false,
     )
-    .map_err(|error| invalid(error.code(), error.message().as_str()))?;
+    .map_err(|error| Diagnostic::new(error.code(), error.message().as_str()))?;
     let mut chunks = chunks.into_iter();
     let first = chunks.next().expect("nonempty write inputs");
     let template = draft.finish_rows(

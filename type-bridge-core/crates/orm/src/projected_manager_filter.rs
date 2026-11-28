@@ -216,7 +216,7 @@ impl ProjectedManagerFilter {
             | ProjectedTokenIdentity::Role { .. }
             | ProjectedTokenIdentity::Function(_)
             | _ => {
-                return Err(invalid_input(
+                return Err(diagnostic_at(
                     ErrorCode::MANAGER_FILTER_REQUIRES_FIELD_TOKEN,
                     "A manager predicate requires one generated field token",
                     indexed_predicate_path(&self.model, index),
@@ -225,7 +225,7 @@ impl ProjectedManagerFilter {
         };
         let path = indexed_field_path(&self.model, index, field_id);
         if owner != &self.model || field_id.owner() != owner {
-            return Err(invalid_input(
+            return Err(diagnostic_at(
                 ErrorCode::FIELD_OWNER_MISMATCH,
                 "The generated field token belongs to a different exact model owner",
                 path,
@@ -236,7 +236,7 @@ impl ProjectedManagerFilter {
             .projected_token_ordinal(field)
             .is_none()
         {
-            return Err(invalid_input(
+            return Err(diagnostic_at(
                 ErrorCode::FIELD_NOT_PROJECTED,
                 "The generated field token is absent from the installed projection",
                 path,
@@ -248,7 +248,7 @@ impl ProjectedManagerFilter {
             .get(&self.model)
             .expect("the filter model was revalidated");
         let field_projection = model.query_tokens().fields().get(field_id).ok_or_else(|| {
-            invalid_input(
+            diagnostic_at(
                 ErrorCode::FIELD_NOT_PROJECTED,
                 "The generated field token is absent from the selected exact model",
                 indexed_field_path(&self.model, index, field_id),
@@ -270,14 +270,14 @@ impl ProjectedManagerFilter {
         )
         .map_err(|_| SdkExecutionDiagnostic::internal_failure())?;
         if value.attribute_type() != &expected_attribute {
-            return Err(invalid_input(
+            return Err(diagnostic_at(
                 ErrorCode::WRONG_SCALAR_DOMAIN,
                 "Manager filter literals require the field attribute and the same scalar value type, including numeric types; use the generic Plan builder or raw TypeQL for TypeDB cross-numeric-type semantics",
                 indexed_field_path(&self.model, index, field_id),
             ));
         }
         if !comparison.admits(value.value().value_type()) {
-            return Err(invalid_input(
+            return Err(diagnostic_at(
                 ErrorCode::INVALID_OPERATOR_FOR_TYPE,
                 "The manager comparison operator is invalid for this scalar domain",
                 indexed_field_path(&self.model, index, field_id),
@@ -328,7 +328,7 @@ impl ProjectedManagerFilter {
         predicates
             .try_reserve_exact(index.saturating_add(1))
             .map_err(|_| {
-                resource_exhausted(
+                diagnostic_at(
                     ErrorCode::MANAGER_FILTER_ALLOCATION_EXHAUSTED,
                     "The manager filter could not reserve bounded predicate storage",
                     predicate_collection_path(&self.model),
@@ -442,7 +442,7 @@ impl ProjectedManagerFilter {
         predicates
             .try_reserve_exact(self.predicates.len() + 1)
             .map_err(|_| {
-                resource_exhausted(
+                diagnostic_at(
                     ErrorCode::MANAGER_FILTER_ALLOCATION_EXHAUSTED,
                     "The manager filter could not reserve bounded predicate storage",
                     predicate_collection_path(&self.model),
@@ -522,14 +522,14 @@ impl ProjectedManagerFilter {
                 .projected_token_ordinal(&identity)
                 .is_none()
             {
-                return Err(invalid_input(
+                return Err(diagnostic_at(
                     ErrorCode::FIELD_NOT_PROJECTED,
                     "The manager filter contains a field absent from the installed projection",
                     indexed_field_path(&self.model, index, &predicate.field),
                 ));
             }
             if predicate.field.owner() != &self.model {
-                return Err(invalid_input(
+                return Err(diagnostic_at(
                     ErrorCode::FIELD_OWNER_MISMATCH,
                     "The manager filter contains a field owned by a different exact model",
                     indexed_field_path(&self.model, index, &predicate.field),
@@ -540,7 +540,7 @@ impl ProjectedManagerFilter {
                 .comparison
                 .admits(predicate.value.value().value_type())
             {
-                return Err(invalid_input(
+                return Err(diagnostic_at(
                     ErrorCode::INVALID_OPERATOR_FOR_TYPE,
                     "The manager comparison operator is invalid for this scalar domain",
                     indexed_field_path(&self.model, index, &predicate.field),
@@ -610,7 +610,7 @@ impl ProjectedManagerFilter {
             .expect("the filter model was validated");
         let keys = model.reference_read().key_fields();
         if keys.is_empty() {
-            return Err(invalid_input(
+            return Err(diagnostic_at(
                 ErrorCode::MANAGER_FIRST_REQUIRES_IDENTITY,
                 "Manager first requires equality evidence for every reference-key field",
                 type_path(&self.model),
@@ -628,7 +628,7 @@ impl ProjectedManagerFilter {
                 }
                 if let Some((value, _)) = selected {
                     if !manager_values_semantically_equal(value, predicate.value.value()) {
-                        return Err(invalid_input(
+                        return Err(diagnostic_at(
                             ErrorCode::MANAGER_FIRST_REQUIRES_IDENTITY,
                             "Manager first has conflicting equality values for one reference key",
                             indexed_field_path(&self.model, index, key),
@@ -639,7 +639,7 @@ impl ProjectedManagerFilter {
                 }
             }
             if selected.is_none() {
-                return Err(invalid_input(
+                return Err(diagnostic_at(
                     ErrorCode::MANAGER_FIRST_REQUIRES_IDENTITY,
                     "Manager first is missing equality evidence for one reference key",
                     vec![
@@ -1126,7 +1126,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
             )
             .await?;
         if values.len() > 1 {
-            return Err(integrity(
+            return Err(stored_value_at(
                 ErrorCode::MANAGER_IID_CARDINALITY_INVALID,
                 "A manager IID lookup returned multiple roots",
                 type_path(model),
@@ -1188,7 +1188,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
     ) -> Result<u64, crate::QueryTargetError> {
         match answer {
             crate::query_plan_exec::PlanAnswer::Count(count) => Ok(count),
-            _ => Err(integrity(
+            _ => Err(stored_value_at(
                 ErrorCode::PROVIDER_COUNT_CARDINALITY_INVALID,
                 "The provider count query did not return one nonnegative integer",
                 type_path(model),
@@ -1616,7 +1616,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
                     )
                     .await?;
                 if values.len() > 1 {
-                    return Err(integrity(
+                    return Err(stored_value_at(
                         ErrorCode::MANAGER_IID_CARDINALITY_INVALID,
                         "A manager IID lookup returned multiple roots",
                         type_path(filter.model()),
@@ -1990,7 +1990,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         predicates
             .try_reserve_exact(filter.predicates.len())
             .map_err(|_| {
-                resource_exhausted(
+                diagnostic_at(
                     ErrorCode::MANAGER_FILTER_ALLOCATION_EXHAUSTED,
                     "The manager terminal could not reserve bounded predicate storage",
                     predicate_collection_path(filter.model()),
@@ -2135,7 +2135,7 @@ fn lower_manager_first(error: crate::OrmError, model: &TypeId) -> SdkExecutionDi
     if let crate::OrmError::Match(match_error) = &error
         && match_error.code().as_str() == "row_window_exceeded"
     {
-        return integrity(
+        return stored_value_at(
             ErrorCode::MANAGER_FIRST_IDENTITY_NOT_UNIQUE,
             "Identity-proven manager first matched multiple exact-model IIDs",
             vec![
@@ -2174,14 +2174,14 @@ fn require_manager_model(
     model: &TypeId,
 ) -> Result<(), SdkExecutionDiagnostic> {
     if !matches!(model.kind(), TypeKind::Entity | TypeKind::Relation) {
-        return Err(invalid_input(
+        return Err(diagnostic_at(
             ErrorCode::WRONG_MODEL_KIND,
             "Generated managers require an entity or relation model",
             type_path(model),
         ));
     }
     if !installed.projection().models().contains_key(model) {
-        return Err(invalid_input(
+        return Err(diagnostic_at(
             ErrorCode::MODEL_NOT_PROJECTED,
             "The manager model is absent from the installed runtime projection",
             type_path(model),
@@ -2266,7 +2266,7 @@ fn indexed_field_path(
 }
 
 fn manager_query_shape_invalid() -> SdkExecutionDiagnostic {
-    invalid_input(
+    diagnostic_at(
         ErrorCode::MANAGER_FILTER_QUERY_SHAPE_INVALID,
         "Only one exact selected model and an authored conjunction of field literals can become a manager filter",
         vec![SdkDiagnosticPathSegment::Query(
@@ -2275,7 +2275,7 @@ fn manager_query_shape_invalid() -> SdkExecutionDiagnostic {
     )
 }
 
-fn invalid_input(
+fn diagnostic_at(
     code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
@@ -2286,24 +2286,13 @@ fn invalid_input(
     )
 }
 
-fn integrity(
+fn stored_value_at(
     code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     at_path(
         SdkExecutionDiagnostic::new(code, sdk_message(message)).stored_value(),
-        path,
-    )
-}
-
-fn resource_exhausted(
-    code: ErrorCode,
-    message: &'static str,
-    path: Vec<SdkDiagnosticPathSegment>,
-) -> SdkExecutionDiagnostic {
-    at_path(
-        SdkExecutionDiagnostic::new(code, sdk_message(message)),
         path,
     )
 }
@@ -2316,7 +2305,7 @@ fn resource_limit(
     maximum: u64,
     bytes: bool,
 ) -> SdkExecutionDiagnostic {
-    let diagnostic = resource_exhausted(code, message, path);
+    let diagnostic = diagnostic_at(code, message, path);
     if type_bridge_contract::execution_limits::message(diagnostic.code().as_str()).is_some() {
         return type_bridge_contract::execution_limits::with_measurement(
             diagnostic,

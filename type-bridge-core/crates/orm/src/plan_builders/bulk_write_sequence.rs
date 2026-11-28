@@ -350,7 +350,7 @@ fn one(
                     }
                 }
                 if lookup.len() == 1 {
-                    return Err(invalid(
+                    return Err(Diagnostic::new(
                         ErrorCode::MANAGER_IDENTITY_MISSING,
                         "Mutation requires an IID or key attributes",
                     ));
@@ -509,7 +509,7 @@ fn one(
     let returning_single = shape.single_input && shape.return_documents;
     if returning_single {
         let [root] = outputs.as_slice() else {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::MANAGER_PLAN_INVARIANT,
                 "A single write must retain one root binding",
             ));

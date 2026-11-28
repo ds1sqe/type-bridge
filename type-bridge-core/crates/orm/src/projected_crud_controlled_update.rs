@@ -129,7 +129,7 @@ impl ProjectedCrudExecutor<'_> {
         control: ProjectedBatchInvocationControl,
     ) -> Result<PreparedProjectedBatchInvocation<'a>, SdkExecutionDiagnostic> {
         if batch.len() != 1 {
-            return Err(crate::projected_batch_executor::invalid_at_type(
+            return Err(crate::projected_batch_executor::diagnostic_at_type(
                 ErrorCode::PROJECTED_CRUD_SINGLE_ROW_REQUIRED,
                 "Single-write execution requires exactly one input row",
                 batch.model(),
@@ -147,7 +147,7 @@ impl ProjectedCrudExecutor<'_> {
         if let WriteTarget::Transaction(transaction) = target
             && transaction.tx_type() != TxType::Write
         {
-            return Err(crate::projected_batch_executor::invalid_at_type(
+            return Err(crate::projected_batch_executor::diagnostic_at_type(
                 ErrorCode::TRANSACTION_TYPE_MISMATCH,
                 "Projected batch execution requires a borrowed write transaction",
                 batch.model(),
@@ -1072,7 +1072,7 @@ impl ProjectedCrudExecutor<'_> {
         if let WriteTarget::Transaction(transaction) = target
             && transaction.tx_type() != TxType::Write
         {
-            return Err(crate::projected_batch_executor::invalid_at_type(
+            return Err(crate::projected_batch_executor::diagnostic_at_type(
                 ErrorCode::TRANSACTION_TYPE_MISMATCH,
                 "Projected batch execution requires a borrowed write transaction",
                 batch.model(),
@@ -2128,7 +2128,7 @@ mod tests {
                 let crate::QueryTargetError::Commit(error) = result.unwrap_err() else {
                     panic!("signed refusal");
                 };
-                let expected = crate::projected_batch_executor::integrity_at_reference(
+                let expected = crate::projected_batch_executor::stored_value_at_reference(
                     ErrorCode::PROJECTED_BATCH_REFERENCE_MISSING,
                     "A projected role-player reference did not resolve exactly once",
                     &model,
@@ -2255,7 +2255,7 @@ mod tests {
                 let crate::QueryTargetError::Commit(error) = result.unwrap_err() else {
                     panic!("signed refusal");
                 };
-                let expected = crate::projected_batch_executor::integrity_at_reference(
+                let expected = crate::projected_batch_executor::stored_value_at_reference(
                     ErrorCode::PROJECTED_BATCH_REFERENCE_MISSING,
                     "A projected role-player reference did not resolve exactly once",
                     &model,
@@ -2412,7 +2412,7 @@ mod tests {
             };
             let error_text = format!("{error:?} {error}");
             assert!(!error_text.contains("prior-key") && !error_text.contains("second-key"));
-            let expected = crate::projected_batch_executor::integrity_at_reference(
+            let expected = crate::projected_batch_executor::stored_value_at_reference(
                 ErrorCode::PROJECTED_BATCH_REFERENCE_MISSING,
                 "A projected role-player reference did not resolve exactly once",
                 &model,
@@ -2489,7 +2489,7 @@ mod tests {
         let crate::QueryTargetError::Commit(error) = result.unwrap_err() else {
             panic!("signed refusal")
         };
-        let expected = crate::projected_batch_executor::integrity_at_reference(
+        let expected = crate::projected_batch_executor::stored_value_at_reference(
             ErrorCode::PROJECTED_BATCH_REFERENCE_MISSING,
             "A projected role-player reference did not resolve exactly once",
             &model,
@@ -2573,7 +2573,7 @@ mod tests {
         let crate::QueryTargetError::Commit(error) = error else {
             panic!("classified signed refusal");
         };
-        let expected = crate::projected_batch_executor::integrity_at_reference(
+        let expected = crate::projected_batch_executor::stored_value_at_reference(
             ErrorCode::PROJECTED_BATCH_REFERENCE_MISSING,
             "A projected role-player reference did not resolve exactly once",
             &model,

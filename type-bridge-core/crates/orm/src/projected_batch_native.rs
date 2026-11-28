@@ -460,7 +460,7 @@ impl ProjectedBatchExecutor<'_> {
         control: ProjectedBatchInvocationControl,
     ) -> Result<PreparedProjectedBatchInvocation<'a>, SdkExecutionDiagnostic> {
         if self.return_deleted && batch.operation() != ProjectedBatchOperation::Delete {
-            return Err(invalid_at_type(
+            return Err(diagnostic_at_type(
                 ErrorCode::DELETE_RETURNING_OPERATION,
                 "Deletion snapshots require a delete batch",
                 batch.model(),
@@ -638,7 +638,7 @@ impl ProjectedBatchExecutor<'_> {
             || batch.len() != 1
             || batch.operation() == ProjectedBatchOperation::Delete
         {
-            return Err(invalid_at_type(
+            return Err(diagnostic_at_type(
                 ErrorCode::PROJECTED_CRUD_SINGLE_ROW_REQUIRED,
                 "Single-write execution requires one create or update input",
                 batch.model(),
@@ -860,7 +860,7 @@ impl ProjectedBatchExecutor<'_> {
                             let mut references = plan.role_references.iter().collect::<Vec<_>>();
                             references.sort_by_key(|reference| reference.owner_ordinal);
                             let reference = references.get(*ordinal)?;
-                            Some(integrity_at_reference(
+                            Some(stored_value_at_reference(
                                 ErrorCode::PROJECTED_BATCH_REFERENCE_MISSING,
                                 "A projected role-player reference did not resolve exactly once",
                                 plan.model.id(),
@@ -1207,7 +1207,7 @@ impl ProjectedBatchExecutor<'_> {
                         let reference = order.references[ordinal];
                         if resolution.ordinals.binary_search(&ordinal).is_err() {
                             return Err(OrmError::ExecutionDiagnostic(Box::new(
-                                integrity_at_type(
+                                stored_value_at_type(
                                     ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                                     "Reference lookup returned an unexpected ordinal",
                                     plan.model.id(),
@@ -1216,7 +1216,7 @@ impl ProjectedBatchExecutor<'_> {
                         }
                         if !seen.insert(ordinal) {
                             return Err(OrmError::ExecutionDiagnostic(Box::new(
-                                integrity_at_reference(
+                                stored_value_at_reference(
                                     ErrorCode::PROJECTED_BATCH_REFERENCE_AMBIGUOUS,
                                     "A projected role-player reference resolved more than one exact thing",
                                     plan.model.id(),
@@ -1235,7 +1235,7 @@ impl ProjectedBatchExecutor<'_> {
                             .is_some_and(|expected| !expected.eq_ignore_ascii_case(&iid))
                         {
                             return Err(OrmError::ExecutionDiagnostic(Box::new(
-                                integrity_at_reference(
+                                stored_value_at_reference(
                                     ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                                     "The provider prerequisite returned a different requested IID",
                                     plan.model.id(),
@@ -1271,7 +1271,7 @@ impl ProjectedBatchExecutor<'_> {
                         .find(|ordinal| !seen.contains(ordinal))
                     {
                         let reference = order.references[*missing];
-                        return Err(integrity_at_reference(
+                        return Err(stored_value_at_reference(
                             ErrorCode::PROJECTED_BATCH_REFERENCE_MISSING,
                             "A projected role-player reference did not resolve exactly once",
                             plan.model.id(),
@@ -1306,12 +1306,14 @@ impl ProjectedBatchExecutor<'_> {
                                 })?)
                             };
                         if ordinal != step.ordinal || (returned.is_some() && !records_answers) {
-                            return Err(OrmError::ExecutionDiagnostic(Box::new(integrity_at_row(
-                                ErrorCode::PROVIDER_IDENTITY_MISMATCH,
-                                "A write piece repeated or changed its input ordinal",
-                                plan.model.id(),
-                                step.ordinal,
-                            ))));
+                            return Err(OrmError::ExecutionDiagnostic(Box::new(
+                                stored_value_at_row(
+                                    ErrorCode::PROVIDER_IDENTITY_MISMATCH,
+                                    "A write piece repeated or changed its input ordinal",
+                                    plan.model.id(),
+                                    step.ordinal,
+                                ),
+                            )));
                         }
                         if let Some(iid) = &iid {
                             step.check_identity(iid).map_err(evidence)?;
@@ -1340,7 +1342,7 @@ impl ProjectedBatchExecutor<'_> {
                         continue;
                     }
                     let iid = returned.ok_or_else(|| {
-                        integrity_at_row(
+                        stored_value_at_row(
                             ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                             "A write piece omitted its model identity",
                             plan.model.id(),
@@ -1562,7 +1564,7 @@ fn lower_deleted_rows(
                     .map(DeletedRow::Entity),
                 TypeKind::Relation => crate::_manager::dynamic::plan_relation_row(registry, thing)
                     .map(DeletedRow::Relation),
-                _ => Err(crate::plan_builders::manager::invalid(
+                _ => Err(crate::plan_builders::manager::orm_error(
                     ErrorCode::MANAGER_PLAN_INVARIANT,
                     "Deletion requires an entity or relation",
                 )),
@@ -1723,7 +1725,7 @@ impl<R: FnMut(&AnswerItem) + Send> Consumer<'_, R> {
                                     .is_some_and(|types| types.contains(&type_id))
                                 {
                                     return Err(OrmError::ExecutionDiagnostic(Box::new(
-                                        integrity_at_type(
+                                        stored_value_at_type(
                                             ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                                             "Reference lookup returned a type outside its declared candidates",
                                             &type_id,
@@ -1763,7 +1765,7 @@ impl<R: FnMut(&AnswerItem) + Send> Consumer<'_, R> {
                                     .is_some_and(|types| types.contains(&type_id))
                             {
                                 return Err(OrmError::ExecutionDiagnostic(Box::new(
-                                    integrity_at_type(
+                                    stored_value_at_type(
                                         ErrorCode::PROVIDER_IDENTITY_MISMATCH,
                                         "Reference lookup returned a type outside its declared candidates",
                                         &type_id,

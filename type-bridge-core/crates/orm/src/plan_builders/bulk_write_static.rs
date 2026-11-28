@@ -714,7 +714,7 @@ fn gate(
         });
     }
     if plan.bindings().len() + inputs.len() > authority.query_limits().structural.bindings {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_BINDING_LIMIT,
             "Guard dependencies exceed the configured binding ceiling",
         ));

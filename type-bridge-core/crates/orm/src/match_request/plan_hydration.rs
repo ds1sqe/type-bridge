@@ -1638,7 +1638,7 @@ pub(crate) fn validation_error(code: ErrorCode, message: &'static str) -> PlanEx
 }
 
 pub(crate) fn evidence_error(code: ErrorCode, message: &'static str) -> PlanExecutionError {
-    PlanExecutionError::Validation(evidence_failure(code, message))
+    PlanExecutionError::Validation(Diagnostic::new(code, message))
 }
 
 pub(crate) fn field_evidence_error(
@@ -1653,7 +1653,7 @@ pub(crate) fn field_evidence_error(
         type_bridge_contract::id::TypeKind::Struct => "struct",
     };
     PlanExecutionError::Validation(
-        evidence_failure(code, message)
+        Diagnostic::new(code, message)
             .with_detail(
                 "field_owner",
                 format!("{owner_kind}:{}", field.descriptor().label().as_str()),
@@ -1693,10 +1693,6 @@ pub(crate) fn compare_optional_field_values(
 
 pub(crate) fn resource_error(code: ErrorCode, message: &'static str) -> PlanExecutionError {
     PlanExecutionError::Validation(failure(code, message))
-}
-
-pub(crate) fn evidence_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    failure(code, message)
 }
 
 /// Issue graph references from documents already validated against the plan.

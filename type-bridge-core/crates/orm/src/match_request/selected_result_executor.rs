@@ -222,7 +222,7 @@ impl ExecutionBudget {
 
     fn check_before_await(&self) -> Result<(), OrmError> {
         if self.cancellation.is_cancelled() {
-            return Err(cancelled_error(
+            return Err(provider_evidence_error(
                 ErrorCode::PROVIDER_CANCELLED,
                 "provider answer processing was cancelled",
             ));
@@ -230,7 +230,7 @@ impl ExecutionBudget {
         if self.deadline.is_some_and(|deadline| {
             tokio::time::Instant::now() >= tokio::time::Instant::from_std(deadline)
         }) {
-            return Err(resource_error(
+            return Err(provider_evidence_error(
                 ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
                 "provider transaction deadline expired",
             ));
@@ -271,10 +271,10 @@ impl ExecutionBudget {
             tokio::select! {
                 biased;
                 result = &mut future => result,
-                () = &mut cancellation => Err(cancelled_error(
+                () = &mut cancellation => Err(provider_evidence_error(
                     ErrorCode::PROVIDER_CANCELLED,
                     "provider answer processing was cancelled")),
-                () = &mut deadline => Err(resource_error(
+                () = &mut deadline => Err(provider_evidence_error(
                     ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
                     "provider transaction deadline expired")),
             }
@@ -282,7 +282,7 @@ impl ExecutionBudget {
             tokio::select! {
                 biased;
                 result = &mut future => result,
-                () = &mut cancellation => Err(cancelled_error(
+                () = &mut cancellation => Err(provider_evidence_error(
                     ErrorCode::PROVIDER_CANCELLED,
                     "provider answer processing was cancelled")),
             }
@@ -508,7 +508,7 @@ impl<'a> SelectedResultExecutor<'a> {
 
     pub(crate) fn check_lifecycle_budget(&self) -> Result<(), OrmError> {
         if self.limits.cancellation.is_cancelled() {
-            return Err(cancelled_error(
+            return Err(provider_evidence_error(
                 ErrorCode::PROVIDER_CANCELLED,
                 "provider answer processing was cancelled",
             ));
@@ -518,7 +518,7 @@ impl<'a> SelectedResultExecutor<'a> {
             .absolute_deadline
             .is_some_and(QueryExecutionDeadline::is_expired)
         {
-            return Err(resource_error(
+            return Err(provider_evidence_error(
                 ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
                 "provider transaction deadline expired",
             ));
@@ -680,20 +680,14 @@ impl<'a> SelectedResultExecutor<'a> {
     }
 }
 
-fn resource_error(code: ErrorCode, message: &'static str) -> OrmError {
-    MatchError::new(code, message)
-        .at(MatchErrorPathSegment::ProviderEvidence)
-        .into()
-}
-
-fn cancelled_error(code: ErrorCode, message: &'static str) -> OrmError {
+fn provider_evidence_error(code: ErrorCode, message: &'static str) -> OrmError {
     MatchError::new(code, message)
         .at(MatchErrorPathSegment::ProviderEvidence)
         .into()
 }
 
 fn provider_transaction_open_error(_error: OrmError) -> OrmError {
-    canonical_provider_error(
+    provider_evidence_error(
         ErrorCode::PROVIDER_TRANSACTION_OPEN_FAILED,
         "provider transaction could not be opened for typed match execution",
     )
@@ -708,23 +702,17 @@ fn provider_statement_error(error: OrmError) -> OrmError {
     {
         return error;
     }
-    canonical_provider_error(
+    provider_evidence_error(
         ErrorCode::PROVIDER_STATEMENT_FAILED,
         "provider statement failed before complete typed match evidence was produced",
     )
 }
 
 fn provider_transaction_close_error(_error: OrmError) -> OrmError {
-    canonical_provider_error(
+    provider_evidence_error(
         ErrorCode::PROVIDER_TRANSACTION_CLOSE_FAILED,
         "provider transaction could not be closed after typed match execution",
     )
-}
-
-fn canonical_provider_error(code: ErrorCode, message: &'static str) -> OrmError {
-    MatchError::new(code, message)
-        .at(MatchErrorPathSegment::ProviderEvidence)
-        .into()
 }
 
 /// The target-independent request checks execution runs before adapting.

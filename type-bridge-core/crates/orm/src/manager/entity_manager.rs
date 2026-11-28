@@ -47,7 +47,7 @@ impl<'db, T: TypeBridgeEntity> EntityManager<'db, T> {
     /// Create a manager whose operations use native plans and installed registry authority.
     pub fn from_registry(db: &'db Database, registry: Arc<DescriptorRegistry>) -> Result<Self> {
         if registry.installed_schema_authority().is_none() {
-            return Err(crate::plan_builders::manager::invalid(
+            return Err(crate::plan_builders::manager::orm_error(
                 ErrorCode::MANAGER_PLAN_AUTHORITY_UNAVAILABLE,
                 "A registry-backed manager requires installed schema authority",
             ));

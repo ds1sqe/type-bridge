@@ -895,7 +895,7 @@ impl AnswerConsumer for NormalizingAnswerConsumer<'_> {
         let next_items = match self.processed_items.checked_add(1) {
             Some(next_items) => next_items,
             None => {
-                return Ok(self.reject(provider_resource_error(
+                return Ok(self.reject(provider_evidence_error(
                     ErrorCode::PROCESSED_ITEM_COUNTER_OVERFLOW,
                     "processed provider item counter overflowed",
                 )));
@@ -923,7 +923,7 @@ impl AnswerConsumer for NormalizingAnswerConsumer<'_> {
         let next_bytes = match self.response_bytes.checked_add(item_bytes) {
             Some(next_bytes) => next_bytes,
             None => {
-                return Ok(self.reject(provider_resource_error(
+                return Ok(self.reject(provider_evidence_error(
                     ErrorCode::ANSWER_BYTE_COUNTER_OVERFLOW,
                     "provider answer byte counter overflowed",
                 )));
@@ -961,7 +961,7 @@ impl AnswerConsumer for NormalizingAnswerConsumer<'_> {
     }
 }
 
-fn provider_resource_error(code: ErrorCode, message: &'static str) -> OrmError {
+fn provider_evidence_error(code: ErrorCode, message: &'static str) -> OrmError {
     MatchError::new(code, message)
         .at(MatchErrorPathSegment::ProviderEvidence)
         .into()

@@ -47,33 +47,33 @@ fn lower_orm_error_base(
             VersionError::Unsupported { .. }
             | VersionError::BandMismatch { .. }
             | VersionError::EmbeddedUnavailable { .. }
-            | VersionError::FeatureUnsupported { .. } => refusal(
+            | VersionError::FeatureUnsupported { .. } => SdkExecutionDiagnostic::new(
                 ErrorCode::PROVIDER_VERSION_UNSUPPORTED,
-                "The provider version is outside the supported execution window",
+                sdk_message("The provider version is outside the supported execution window"),
             ),
         },
         OrmError::Connection(_) | OrmError::QueryExecution(_) => {
             SdkExecutionDiagnostic::provider_failure(provider_operation)
         }
-        OrmError::Transaction(_) => refusal(
+        OrmError::Transaction(_) => SdkExecutionDiagnostic::new(
             ErrorCode::TRANSACTION_STATE_INVALID,
-            "The transaction state does not permit the requested operation",
+            sdk_message("The transaction state does not permit the requested operation"),
         ),
-        OrmError::Hydration { .. } => integrity(
+        OrmError::Hydration { .. } => stored_value_diagnostic(
             ErrorCode::PROVIDER_HYDRATION_FAILED,
             "Provider evidence could not be hydrated as the projected model",
         ),
-        OrmError::NotFound(_) => refusal(
+        OrmError::NotFound(_) => SdkExecutionDiagnostic::new(
             ErrorCode::THING_NOT_FOUND,
-            "No exact projected thing exists for the supplied identity",
+            sdk_message("No exact projected thing exists for the supplied identity"),
         ),
-        OrmError::InvalidFilter(_) => refusal(
+        OrmError::InvalidFilter(_) => SdkExecutionDiagnostic::new(
             ErrorCode::INVALID_OPERATION_INPUT,
-            "The operation input does not satisfy the projected model contract",
+            sdk_message("The operation input does not satisfy the projected model contract"),
         ),
         OrmError::DescriptorValidation { .. }
         | OrmError::DescriptorConflict { .. }
-        | OrmError::DescriptorNotFound(_) => integrity(
+        | OrmError::DescriptorNotFound(_) => stored_value_diagnostic(
             ErrorCode::RUNTIME_PROJECTION_MISMATCH,
             "Runtime descriptor state does not match the installed projection",
         ),
@@ -81,15 +81,17 @@ fn lower_orm_error_base(
             SdkExecutionDiagnostic::internal_failure()
         }
         OrmError::Schema(error) => match error {
-            SchemaError::Validation { .. } | SchemaError::Conflict { .. } => integrity(
-                ErrorCode::SCHEMA_AUTHORITY_MISMATCH,
-                "Schema authority does not match the installed runtime projection",
-            ),
+            SchemaError::Validation { .. } | SchemaError::Conflict { .. } => {
+                stored_value_diagnostic(
+                    ErrorCode::SCHEMA_AUTHORITY_MISMATCH,
+                    "Schema authority does not match the installed runtime projection",
+                )
+            }
         },
         OrmError::Hook(error) => match error {
-            HookError::Rejected { .. } => refusal(
+            HookError::Rejected { .. } => SdkExecutionDiagnostic::new(
                 ErrorCode::OPERATION_REJECTED,
-                "The operation was rejected before provider completion",
+                sdk_message("The operation was rejected before provider completion"),
             ),
             HookError::Internal { .. } => SdkExecutionDiagnostic::internal_failure(),
         },
@@ -105,9 +107,9 @@ fn lower_orm_error_base(
 #[doc(hidden)]
 #[must_use]
 pub fn query_resource_closed_diagnostic() -> SdkExecutionDiagnostic {
-    refusal(
+    SdkExecutionDiagnostic::new(
         ErrorCode::QUERY_RESOURCE_CLOSED,
-        "The generated query resource is closed",
+        sdk_message("The generated query resource is closed"),
     )
 }
 
@@ -465,9 +467,9 @@ fn is_admissible_query_identity_list_detail(key: &str) -> bool {
 
 /// A single-row put whose pattern matched several existing instances.
 pub(crate) fn put_ambiguous_match() -> SdkExecutionDiagnostic {
-    refusal(
+    SdkExecutionDiagnostic::new(
         ErrorCode::PUT_AMBIGUOUS_MATCH,
-        "The put pattern matched more than one existing instance",
+        sdk_message("The put pattern matched more than one existing instance"),
     )
 }
 
@@ -480,12 +482,7 @@ pub(crate) fn plan_answer_error(diagnostic: Diagnostic) -> OrmError {
     crate::match_request::MatchError::new(diagnostic.code(), diagnostic.message()).into()
 }
 
-/// A refusal under `code`, whose table category it takes.
-fn refusal(code: ErrorCode, text: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::new(code, sdk_message(text))
-}
-
-fn integrity(code: ErrorCode, message: &'static str) -> SdkExecutionDiagnostic {
+fn stored_value_diagnostic(code: ErrorCode, message: &'static str) -> SdkExecutionDiagnostic {
     SdkExecutionDiagnostic::new(code, sdk_message(message)).stored_value()
 }
 

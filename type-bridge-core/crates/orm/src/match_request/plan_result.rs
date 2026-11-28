@@ -24,14 +24,10 @@ use type_bridge_contract::value::CanonicalValue;
 
 type Types = BTreeMap<(u16, String), TypeId>;
 
-fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    crate::plan_lowering::failure(code, message)
-}
-
 fn shared(error: crate::error::PlanExecutionError) -> Diagnostic {
     match error {
         crate::error::PlanExecutionError::Validation(error) => error,
-        crate::error::PlanExecutionError::Provider(_) => failure(
+        crate::error::PlanExecutionError::Provider(_) => Diagnostic::new(
             ErrorCode::QUERY_PLAN_RESULT_STATE,
             "pure plan result validation returned a provider failure",
         ),
@@ -46,7 +42,7 @@ fn rows(
     witnesses: &mut PredicateWitnesses,
 ) -> Result<Vec<Solution>, Diagnostic> {
     let plan = stack.plans.get(index).ok_or_else(|| {
-        failure(
+        Diagnostic::new(
             ErrorCode::QUERY_PLAN_RESULT_STACK,
             "read answer has no corresponding plan",
         )
@@ -54,7 +50,7 @@ fn rows(
     let answer = answers
         .get(index)
         .ok_or_else(|| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::QUERY_PLAN_RESULT_STACK,
                 "read plan has no corresponding answer",
             )
@@ -63,7 +59,7 @@ fn rows(
     answer.validate_for(plan)?;
     let (StagedAnswer::Rows { rows }, QueryOutput::Rows { columns }) = (answer, plan.output())
     else {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_RESULT_ROWS,
             "selection did not return thing rows",
         ));
@@ -82,7 +78,7 @@ fn rows(
                     continue;
                 }
                 let RemoteValue::Thing { iid, type_id } = value else {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::QUERY_PLAN_RESULT_ROWS,
                         "selected binding is not a present thing",
                     ));
@@ -93,13 +89,13 @@ fn rows(
                     .iter()
                     .find(|expected| expected.binding() == *binding)
                     .ok_or_else(|| {
-                        failure(
+                        Diagnostic::new(
                             ErrorCode::QUERY_PLAN_RESULT_ROWS,
                             "selection references an unknown match binding",
                         )
                     })?;
                 if !expected.concrete_descriptors().contains(type_id) {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::QUERY_PLAN_RESULT_TYPE,
                         "selected thing is outside its declared type domain",
                     ));
@@ -108,7 +104,7 @@ fn rows(
                     .iter()
                     .any(|((_, existing), previous)| existing == iid && previous != type_id)
                 {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::QUERY_PLAN_RESULT_TYPE,
                         "one IID carries conflicting concrete types",
                     ));
@@ -116,7 +112,7 @@ fn rows(
                 if let Some(previous) = types.insert((binding.get(), iid.clone()), type_id.clone())
                     && previous != *type_id
                 {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::QUERY_PLAN_RESULT_TYPE,
                         "one selected IID carries conflicting concrete types",
                     ));
@@ -133,7 +129,7 @@ fn rows(
                         continue;
                     };
                     let iid = bindings.get(&field.binding().get()).ok_or_else(|| {
-                        failure(
+                        Diagnostic::new(
                             ErrorCode::QUERY_PLAN_RESULT_ROWS,
                             "predicate witness omits its thing",
                         )
@@ -154,7 +150,7 @@ fn rows(
                         }
                         Some(RemoteValue::Absent) => {}
                         _ => {
-                            return Err(failure(
+                            return Err(Diagnostic::new(
                                 ErrorCode::QUERY_MODEL_PREDICATE_EVIDENCE,
                                 "predicate witness is not a scalar or explicit absence",
                             ));
@@ -179,11 +175,11 @@ fn rows(
 fn count(answers: &[PlanAnswer], index: usize) -> Result<u64, Diagnostic> {
     match answers.get(index) {
         Some(PlanAnswer::Count(value)) => Ok(*value),
-        Some(_) => Err(failure(
+        Some(_) => Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_RESULT_COUNT,
             "count plan returned the wrong answer kind",
         )),
-        None => Err(failure(
+        None => Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_RESULT_STACK,
             "count answer is missing",
         )),
@@ -193,7 +189,7 @@ fn count(answers: &[PlanAnswer], index: usize) -> Result<u64, Diagnostic> {
 fn documents(answers: &[PlanAnswer], index: usize) -> Result<&[Value], Diagnostic> {
     match answers.get(index) {
         Some(PlanAnswer::Documents(documents)) => Ok(documents),
-        _ => Err(failure(
+        _ => Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_RESULT_DOCUMENTS,
             "hydration plan did not return documents",
         )),
@@ -207,7 +203,7 @@ pub(crate) fn resolve(
     limits: QueryExecutionResourceLimits,
 ) -> Result<ModelOutcome, Diagnostic> {
     if stack.plans.len() != answers.len() {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_RESULT_STACK,
             "read answer count differs from the static plan stack",
         ));
@@ -221,7 +217,7 @@ pub(crate) fn resolve(
         }
         Layout::Exists { root, answer } => {
             let Some(PlanAnswer::Exists(value)) = answers.get(*answer) else {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::QUERY_PLAN_RESULT_EXISTS,
                     "existence plan returned the wrong answer kind",
                 ));
@@ -232,7 +228,7 @@ pub(crate) fn resolve(
             });
         }
         Layout::WitnessReduction { .. } => {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::QUERY_PLAN_RESULT_REDUCTION,
                 "witness reduction requires the shared model validator",
             ));
@@ -282,7 +278,7 @@ pub(crate) fn resolve(
                 }
                 MatchOperation::FetchRows { .. } => None,
                 _ => {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::QUERY_PLAN_RESULT_STACK,
                         "mapping has no independent selection baseline",
                     ));
@@ -293,7 +289,7 @@ pub(crate) fn resolve(
         };
         if let Some(selection) = selection {
             let QueryOutput::Rows { columns } = stack.plans[*selection].output() else {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::QUERY_PLAN_RESULT_ROWS,
                     "selection output is not rows",
                 ));
@@ -307,7 +303,7 @@ pub(crate) fn resolve(
                             .get(&binding.get())
                             .cloned()
                             .ok_or_else(|| {
-                                failure(
+                                Diagnostic::new(
                                     ErrorCode::QUERY_PLAN_RESULT_WINDOW,
                                     "window mapping omits a selected binding",
                                 )
@@ -324,7 +320,7 @@ pub(crate) fn resolve(
                 .map(key)
                 .collect::<Result<BTreeSet<_>, _>>()?;
             if expected.len() != selected.len() || actual != expected {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::QUERY_PLAN_RESULT_WINDOW,
                     "mapping tuples differ from the distinct selected window",
                 ));
@@ -352,7 +348,7 @@ pub(crate) fn resolve(
                 })
                 .collect::<BTreeSet<_>>();
             if actual_set != expected {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::QUERY_PLAN_RESULT_WINDOW,
                     "hydration identities differ from the selected window",
                 ));
@@ -375,7 +371,7 @@ pub(crate) fn resolve(
             }
             let unique = roots.iter().cloned().collect::<BTreeSet<_>>();
             if unique.len() != roots.len() {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::QUERY_PLAN_RESULT_WINDOW,
                     "page hydration partitions overlap",
                 ));
@@ -402,7 +398,7 @@ pub(crate) fn resolve(
                     .map(|(binding, iid)| (*binding, iid.clone()))
                     .collect::<BTreeMap<_, _>>();
                 if bindings.len() != selected_bindings.len() {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::QUERY_PLAN_RESULT_WINDOW,
                         "mapping omits a selected tuple identity",
                     ));
@@ -417,7 +413,7 @@ pub(crate) fn resolve(
         (selected, solutions)
     } else {
         let Some((answer, binding, _)) = hydration.first() else {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::QUERY_PLAN_RESULT_STACK,
                 "single fetch has no document plan",
             ));
@@ -442,7 +438,7 @@ pub(crate) fn resolve(
     };
     for ((binding, iid, attribute), values) in &witnesses {
         let concrete = types.get(&(*binding, iid.clone())).ok_or_else(|| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::QUERY_MODEL_PREDICATE_EVIDENCE,
                 "predicate witness has no correlated identity",
             )
@@ -459,13 +455,13 @@ pub(crate) fn resolve(
                     .find(|field| field.attribute() == attribute)
             })
             .ok_or_else(|| {
-                failure(
+                Diagnostic::new(
                     ErrorCode::QUERY_MODEL_PREDICATE_EVIDENCE,
                     "predicate witness has no schema field",
                 )
             })?;
         if values.is_empty() && field.cardinality().min() > 0 {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::QUERY_MODEL_PREDICATE_EVIDENCE,
                 "required predicate operand is absent",
             ));
@@ -480,7 +476,7 @@ pub(crate) fn resolve(
             if values.is_empty() != actual.is_empty()
                 || values.iter().any(|value| !actual.contains(value))
             {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::QUERY_MODEL_PREDICATE_EVIDENCE,
                     "predicate witness contradicts the selected model",
                 ));
@@ -489,7 +485,7 @@ pub(crate) fn resolve(
     }
     for solution in &solutions {
         if solution.bindings.len() != stack.hydration.bindings().len() {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::QUERY_PLAN_RESULT_ROWS,
                 "mapping omits a matched binding",
             ));
@@ -503,7 +499,7 @@ pub(crate) fn resolve(
             )
             .map_err(shared)?
         {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::QUERY_MODEL_PREDICATE_EVIDENCE,
                 "hydrated solution does not satisfy the validated match predicate",
             ));
@@ -520,7 +516,7 @@ pub(crate) fn resolve(
             .iter()
             .map(|binding| {
                 solution.bindings.get(binding).cloned().ok_or_else(|| {
-                    failure(
+                    Diagnostic::new(
                         ErrorCode::QUERY_PLAN_RESULT_WINDOW,
                         "mapping lost a selected binding",
                     )
@@ -540,7 +536,7 @@ pub(crate) fn resolve(
                 .and_then(|solutions| solutions.first().copied())
                 .cloned()
                 .ok_or_else(|| {
-                    failure(
+                    Diagnostic::new(
                         ErrorCode::QUERY_PLAN_RESULT_WINDOW,
                         "selected tuple has no complete mapping witness",
                     )
@@ -554,7 +550,7 @@ pub(crate) fn resolve(
     let mut collection_members = 0_u64;
     for selected in &selected {
         let group = grouped.get(&key(selected)?).ok_or_else(|| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::QUERY_PLAN_RESULT_WINDOW,
                 "selected tuple has no mapping witness",
             )
@@ -568,7 +564,7 @@ pub(crate) fn resolve(
                         .iter()
                         .any(|solution| solution.bindings.get(&binding.get()) != Some(&iid))
                     {
-                        return Err(failure(
+                        return Err(Diagnostic::new(
                             ErrorCode::QUERY_PLAN_RESULT_WINDOW,
                             "singular slot has conflicting mapping witnesses",
                         ));
@@ -595,7 +591,7 @@ pub(crate) fn resolve(
                     try_sort_iids(&mut iids, order, &graph).map_err(shared)?;
                     collection_members = collection_members.saturating_add(iids.len() as u64);
                     if collection_members > limits.collection_members {
-                        return Err(crate::plan_lowering::failure(
+                        return Err(Diagnostic::new(
                             ErrorCode::QUERY_MODEL_COLLECTION_LIMIT,
                             "collected slots exceed the collection budget",
                         ));
@@ -616,7 +612,7 @@ pub(crate) fn resolve(
     } = &request.request().operation
         && selected.len() as u64 > window.limit
     {
-        return Err(crate::plan_lowering::failure(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_MODEL_COMPLETE_ROWS_EXCEEDED,
             "more distinct rows matched than the complete fetch accepts",
         ));
@@ -632,7 +628,7 @@ pub(crate) fn resolve(
             offset: window.offset,
             total: total.map(|index| count(answers, index)).transpose()?,
         }),
-        _ => Err(failure(
+        _ => Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_RESULT_OPERATION,
             "hydrated rows answer a different match operation",
         )),
@@ -645,7 +641,7 @@ fn scalar_rows(
     index: usize,
 ) -> Result<Vec<Vec<RemoteValue>>, Diagnostic> {
     let plan = stack.plans.get(index).ok_or_else(|| {
-        failure(
+        Diagnostic::new(
             ErrorCode::QUERY_PLAN_RESULT_STACK,
             "reduction plan is missing",
         )
@@ -653,7 +649,7 @@ fn scalar_rows(
     let answer = answers
         .get(index)
         .ok_or_else(|| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::QUERY_PLAN_RESULT_STACK,
                 "reduction answer is missing",
             )
@@ -672,7 +668,7 @@ fn scalar_rows(
                     .collect()
             })
             .collect()),
-        _ => Err(failure(
+        _ => Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_RESULT_REDUCTION,
             "reduction returned the wrong answer kind",
         )),
@@ -681,7 +677,7 @@ fn scalar_rows(
 
 fn reduction_key(values: &[RemoteValue]) -> Result<String, Diagnostic> {
     serde_json::to_string(values).map_err(|_| {
-        failure(
+        Diagnostic::new(
             ErrorCode::QUERY_PLAN_RESULT_REDUCTION,
             "reduction key cannot be encoded",
         )
@@ -726,7 +722,7 @@ fn reduced_cell(
         }) if double => Ok(Cell::DoubleBits {
             value: Some(value.get().to_bits()),
         }),
-        _ => Err(failure(
+        _ => Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_RESULT_REDUCTION,
             "reduction cell has the wrong numeric domain",
         )),
@@ -740,7 +736,7 @@ fn exact_long_total(
 ) -> Result<i128, Diagnostic> {
     use super::plan_adapter::{LONG_SUM_BASE, LONG_SUM_MAX_INPUTS};
     if count > LONG_SUM_MAX_INPUTS {
-        return Err(crate::plan_lowering::failure(
+        return Err(Diagnostic::new(
             ErrorCode::REDUCTION_INPUT_BOUND,
             "integer sum exceeds its exact native input bound",
         )
@@ -752,7 +748,7 @@ fn exact_long_total(
         Some(RemoteValue::Value {
             value: CanonicalValue::Long(value),
         }) => Ok(*value),
-        _ => Err(failure(
+        _ => Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_RESULT_REDUCTION,
             "integer sum partial is not a long",
         )),
@@ -766,7 +762,7 @@ fn checked_long_sum(
     count: u64,
 ) -> Result<type_bridge_contract::query_model_evidence::ModelReducedValue, Diagnostic> {
     let value = i64::try_from(exact_long_total(low, high, count)?).map_err(|_| {
-        crate::plan_lowering::failure(
+        Diagnostic::new(
             ErrorCode::REDUCTION_OVERFLOW,
             "integer sum left the canonical long domain",
         )
@@ -803,13 +799,13 @@ fn resolve_reduction(
             value: CanonicalValue::Long(count),
         }) = row.get(width)
         else {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::QUERY_PLAN_RESULT_REDUCTION,
                 "reduction anchor has no count",
             ));
         };
         let count = u64::try_from(*count).map_err(|_| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::QUERY_PLAN_RESULT_REDUCTION,
                 "reduction count is negative",
             )
@@ -821,7 +817,7 @@ fn resolve_reduction(
             )
             .is_some()
         {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::QUERY_PLAN_RESULT_REDUCTION,
                 "reduction group is duplicated",
             ));
@@ -840,7 +836,7 @@ fn resolve_reduction(
             .map(|row| {
                 let key = reduction_key(&row[..width])?;
                 if !seen.insert(key.clone()) {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::QUERY_PLAN_RESULT_REDUCTION,
                         "reduction group is duplicated",
                     ));
@@ -866,7 +862,7 @@ fn resolve_reduction(
         let mut observed = BTreeSet::new();
         for (key, row) in &inputs[&source.plan] {
             let Some((_, count, values)) = groups.get_mut(key) else {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::QUERY_PLAN_RESULT_WINDOW,
                     "reduction returned an unexpected group",
                 ));
@@ -875,25 +871,25 @@ fn resolve_reduction(
                 value: CanonicalValue::Long(size),
             }) = row.get(source.count)
             else {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::QUERY_PLAN_RESULT_REDUCTION,
                     "reduction input count is missing",
                 ));
             };
             let size = u64::try_from(*size).map_err(|_| {
-                failure(
+                Diagnostic::new(
                     ErrorCode::QUERY_PLAN_RESULT_REDUCTION,
                     "reduction input count is negative",
                 )
             })?;
             if size > *count {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::QUERY_PLAN_RESULT_WINDOW,
                     "reduction input count exceeds the root count",
                 ));
             }
             *values.last_mut().ok_or_else(|| {
-                failure(
+                Diagnostic::new(
                     ErrorCode::QUERY_PLAN_RESULT_REDUCTION,
                     "reduction cell is missing",
                 )
@@ -916,7 +912,7 @@ fn resolve_reduction(
                 .iter()
                 .any(|(key, (_, count, _))| *count > 0 && !observed.contains(key))
         {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::QUERY_PLAN_RESULT_WINDOW,
                 "reduction omitted a mandatory input group",
             ));
@@ -936,7 +932,7 @@ fn resolve_reduction(
     if matches!(group, Some(ModelReductionKey::Binding { .. })) {
         for (keys, _, _) in groups.values() {
             let [RemoteValue::Thing { iid, .. }] = keys.as_slice() else {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::QUERY_PLAN_RESULT_REDUCTION,
                     "group key is not a thing",
                 ));
@@ -961,7 +957,7 @@ fn resolve_reduction(
         observed.extend(iids);
     }
     if expected != observed {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_RESULT_WINDOW,
             "reduction group hydration differs from selected groups",
         ));
@@ -973,7 +969,7 @@ fn resolve_reduction(
             None => None,
             Some(ModelReductionKey::Binding { binding }) => {
                 let [RemoteValue::Thing { iid, .. }] = keys.as_slice() else {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::QUERY_PLAN_RESULT_REDUCTION,
                         "group key is not a thing",
                     ));
@@ -995,7 +991,7 @@ fn resolve_reduction(
                     .into_iter()
                     .map(|value| match value {
                         RemoteValue::Value { value } => Ok(ModelValue::from(value)),
-                        _ => Err(failure(
+                        _ => Err(Diagnostic::new(
                             ErrorCode::QUERY_PLAN_RESULT_REDUCTION,
                             "group key is not a scalar",
                         )),

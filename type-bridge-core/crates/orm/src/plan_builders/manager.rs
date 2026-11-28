@@ -45,7 +45,7 @@ pub(crate) enum ManagerSelection<'a> {
     Filter(&'a [DynamicExpr]),
 }
 
-pub(crate) fn invalid(code: ErrorCode, message: &'static str) -> OrmError {
+pub(crate) fn orm_error(code: ErrorCode, message: &'static str) -> OrmError {
     MatchError::new(code, message).into()
 }
 
@@ -60,14 +60,14 @@ pub(crate) fn canonical(value: &crate::AttributeValue) -> Result<CanonicalValue>
         return crate::match_request::result_validation::native_duration(spelling)
             .map(CanonicalValue::Duration)
             .ok_or_else(|| {
-                invalid(
+                orm_error(
                     ErrorCode::MANAGER_VALUE_INVALID,
                     "A manager value is outside its canonical scalar domain",
                 )
             });
     }
     crate::runtime_projection::canonical_attribute_value(value).map_err(|_| {
-        invalid(
+        orm_error(
             ErrorCode::MANAGER_VALUE_INVALID,
             "A manager value is outside its canonical scalar domain",
         )
@@ -105,7 +105,7 @@ impl ManagerPlans {
             return Ok(authority);
         }
         let installed = self.registry.installed_schema_authority().ok_or_else(|| {
-            invalid(
+            orm_error(
                 ErrorCode::MANAGER_PLAN_AUTHORITY_UNAVAILABLE,
                 "A registry-backed manager requires installed schema authority",
             )
@@ -142,7 +142,7 @@ impl ManagerPlans {
             TypeDescriptorRef::Relation(descriptor) => descriptor.attribute(name),
         }
         .ok_or_else(|| {
-            invalid(
+            orm_error(
                 ErrorCode::MANAGER_FIELD_UNKNOWN,
                 "The manager field is absent from its descriptor",
             )
@@ -162,14 +162,14 @@ impl ManagerPlans {
             .get(type_id)
             .and_then(|model| model.owns().get(&attribute))
             .ok_or_else(|| {
-                invalid(
+                orm_error(
                     ErrorCode::MANAGER_FIELD_AUTHORITY_MISMATCH,
                     "The manager field is absent from schema authority",
                 )
             })?;
         match effective.origin().declared() {
             SchemaFactId::Owns(id) => Ok(id.clone()),
-            _ => Err(invalid(
+            _ => Err(orm_error(
                 ErrorCode::MANAGER_FIELD_AUTHORITY_MISMATCH,
                 "The field has invalid declaring authority",
             )),
@@ -193,7 +193,7 @@ impl ManagerPlans {
             })
             .cloned()
             .ok_or_else(|| {
-                invalid(
+                orm_error(
                     ErrorCode::MANAGER_ROLE_UNKNOWN,
                     "The manager role is absent from schema authority",
                 )
@@ -206,7 +206,7 @@ impl ManagerPlans {
             .installed_schema_authority()
             .expect("authority checked");
         let model = installed.resolved().types().get(type_id).ok_or_else(|| {
-            invalid(
+            orm_error(
                 ErrorCode::MANAGER_TYPE_UNKNOWN,
                 "The manager type is absent from schema authority",
             )
@@ -336,7 +336,7 @@ impl ManagerPlans {
             }
             DynamicExpr::Iid { iid } => {
                 if !type_bridge_contract::id::is_canonical_thing_iid(iid) {
-                    return Err(invalid(
+                    return Err(orm_error(
                         ErrorCode::QUERY_PLAN_INVALID_IID,
                         "Manager IID filters require a canonical IID",
                     ));
@@ -391,7 +391,7 @@ impl ManagerPlans {
                     .installed_schema_authority()
                     .expect("authority checked");
                 let accepted = installed.resolved().roles().get(&role).ok_or_else(|| {
-                    invalid(
+                    orm_error(
                         ErrorCode::MANAGER_ROLE_UNKNOWN,
                         "The manager role has no player authority",
                     )
@@ -514,7 +514,7 @@ impl ManagerPlans {
                         .installed_schema_authority()
                         .expect("authority checked");
                     let accepted = installed.resolved().roles().get(&role).ok_or_else(|| {
-                        invalid(
+                        orm_error(
                             ErrorCode::MANAGER_ROLE_UNKNOWN,
                             "The manager role has no player authority",
                         )
@@ -545,7 +545,7 @@ impl ManagerPlans {
                         }
                     }
                     if branches.is_empty() {
-                        return Err(invalid(
+                        return Err(orm_error(
                             ErrorCode::MANAGER_FIELD_UNKNOWN,
                             "No role player owns the requested sort field",
                         ));
@@ -632,7 +632,7 @@ impl ManagerPlans {
             .map_err(diagnostic)?;
         if matches!(terminal, ReadTerminal::Fetch) {
             let descriptor = self.registry.descriptor_id(name).ok_or_else(|| {
-                invalid(
+                orm_error(
                     ErrorCode::MANAGER_TYPE_UNKNOWN,
                     "The manager descriptor is absent from its registry",
                 )
@@ -669,7 +669,7 @@ impl ManagerPlans {
                 .types()
                 .get(&candidate)
                 .ok_or_else(|| {
-                    invalid(
+                    orm_error(
                         ErrorCode::MANAGER_TYPE_UNKNOWN,
                         "Role-player type is absent from schema authority",
                     )
@@ -690,7 +690,7 @@ impl ManagerPlans {
                     value: canonical(value)?,
                 },
                 _ => {
-                    return Err(invalid(
+                    return Err(orm_error(
                         ErrorCode::MANAGER_PLAYER_IDENTITY_MISSING,
                         "A role player requires an IID or key",
                     ));
@@ -803,12 +803,12 @@ impl ManagerPlans {
                     true,
                 )?
                 .ok_or_else(|| {
-                    invalid(
+                    orm_error(
                         ErrorCode::MANAGER_PLAN_INVARIANT,
                         "Returning write requires a plan",
                     )
                 }),
-            _ => Err(invalid(
+            _ => Err(orm_error(
                 ErrorCode::MANAGER_WRITE_OPERATION,
                 "Single dynamic writes require insert, put or update",
             )),
@@ -947,7 +947,7 @@ impl ManagerPlans {
                         value: canonical(value)?,
                     },
                     _ => {
-                        return Err(invalid(
+                        return Err(orm_error(
                             ErrorCode::MANAGER_PLAYER_IDENTITY_MISSING,
                             "A role player requires an IID or key",
                         ));
@@ -1026,7 +1026,7 @@ impl ManagerPlans {
         let type_id = self.type_id(name)?;
         let keys = self.key_expressions(name, attributes)?;
         if keys.is_empty() && players.is_empty() {
-            return Err(invalid(
+            return Err(orm_error(
                 ErrorCode::MANAGER_IDENTITY_MISSING,
                 "Deletion requires an IID, key attributes, or role players",
             ));
@@ -1116,7 +1116,7 @@ impl ManagerPlans {
                 "median" => Reducer::Median,
                 "std" => Reducer::Std,
                 _ => {
-                    return Err(invalid(
+                    return Err(orm_error(
                         ErrorCode::MANAGER_REDUCER_UNKNOWN,
                         "The manager aggregate has an unknown reduction",
                     ));
@@ -1129,7 +1129,7 @@ impl ManagerPlans {
             } else if reducer == Reducer::Count {
                 None
             } else {
-                return Err(invalid(
+                return Err(orm_error(
                     ErrorCode::MANAGER_REDUCER_INPUT_MISSING,
                     "This manager reduction requires a field",
                 ));
@@ -1246,7 +1246,7 @@ impl ManagerPlans {
                 }
             }
             if keys == 0 {
-                return Err(invalid(
+                return Err(orm_error(
                     ErrorCode::MANAGER_IDENTITY_MISSING,
                     "Mutation requires an IID or key attributes",
                 ));
@@ -1503,7 +1503,7 @@ impl ManagerPlans {
             .expect("authority checked")
             .resolved();
         let model = resolved.types().get(type_id).ok_or_else(|| {
-            invalid(
+            orm_error(
                 ErrorCode::MANAGER_TYPE_UNKNOWN,
                 "The manager type is absent from schema authority",
             )
@@ -1677,7 +1677,7 @@ impl ManagerPlans {
                                 value: canonical(value)?,
                             },
                             _ => {
-                                return Err(invalid(
+                                return Err(orm_error(
                                     ErrorCode::MANAGER_PLAYER_IDENTITY_MISSING,
                                     "A role player requires an IID or key",
                                 ));
@@ -1794,7 +1794,7 @@ impl ManagerPlans {
             .iter()
             .map(|iid| {
                 if !type_bridge_contract::id::is_canonical_thing_iid(iid) {
-                    return Err(invalid(
+                    return Err(orm_error(
                         ErrorCode::QUERY_PLAN_INVALID_IID,
                         "Deletion requires canonical IIDs",
                     ));
@@ -1806,7 +1806,7 @@ impl ManagerPlans {
             .collect::<Result<Vec<_>>>()?;
         let input = draft
             .value(values.first().cloned().ok_or_else(|| {
-                invalid(
+                orm_error(
                     ErrorCode::MANAGER_EMPTY_DELETE,
                     "A deletion plan requires at least one IID",
                 )

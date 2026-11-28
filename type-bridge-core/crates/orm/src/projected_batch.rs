@@ -1068,7 +1068,7 @@ fn require_batch_model<'a>(
     operation: ProjectedBatchOperation,
 ) -> Result<&'a ModelProjection, SdkExecutionDiagnostic> {
     if !matches!(type_id.kind(), TypeKind::Entity | TypeKind::Relation) {
-        return Err(invalid(
+        return Err(diagnostic_at(
             ErrorCode::WRONG_MODEL_KIND,
             "Projected batches require an entity or relation model",
             type_path(type_id),
@@ -1079,21 +1079,21 @@ fn require_batch_model<'a>(
         .models()
         .get(type_id)
         .ok_or_else(|| {
-            invalid(
+            diagnostic_at(
                 ErrorCode::MODEL_NOT_PROJECTED,
                 "The batch model is absent from the installed runtime projection",
                 type_path(type_id),
             )
         })?;
     if model.declaration().is_abstract() || !model.declaration().is_constructible() {
-        return Err(invalid(
+        return Err(diagnostic_at(
             ErrorCode::MODEL_NOT_CONSTRUCTIBLE,
             "Projected batches require a concrete constructible model",
             type_path(type_id),
         ));
     }
     if !matches!(operation, ProjectedBatchOperation::Delete) && !model.create().enabled() {
-        return Err(invalid(
+        return Err(diagnostic_at(
             ErrorCode::MODEL_NOT_CREATABLE,
             "The projected batch operation requires an enabled create facet",
             type_path(type_id),
@@ -1123,7 +1123,7 @@ fn validate_row(
         )
     );
     if !form_matches {
-        return Err(invalid(
+        return Err(diagnostic_at(
             ErrorCode::BATCH_ROW_OPERATION_MISMATCH,
             "The batch row form does not match its operation",
             row_path(ordinal),
@@ -1135,7 +1135,7 @@ fn validate_row(
     if let Some(iid) = row_iid(row)
         && !is_canonical_thing_iid(iid)
     {
-        return Err(invalid(
+        return Err(diagnostic_at(
             ErrorCode::NONCANONICAL_IID,
             "The batch target IID is not canonical TypeDB identity text",
             iid_path(ordinal),
@@ -1155,7 +1155,7 @@ fn validate_create_input(
         .validate_for(installed)
         .map_err(|error| prefix_row(error, ordinal))?;
     if create.type_id() != model {
-        return Err(invalid(
+        return Err(diagnostic_at(
             ErrorCode::BATCH_ROW_MODEL_MISMATCH,
             "The batch row belongs to a different exact model",
             {
@@ -1171,7 +1171,7 @@ fn validate_create_input(
     {
         let mut path = row_path(ordinal);
         path.push(SdkDiagnosticPathSegment::Type(model.clone()));
-        return Err(invalid(
+        return Err(diagnostic_at(
             ErrorCode::RELATION_REQUIRES_ROLE_PLAYER,
             "Projected relation writes require at least one final role player",
             path,
@@ -1492,7 +1492,7 @@ fn type_path(type_id: &TypeId) -> Vec<SdkDiagnosticPathSegment> {
     vec![SdkDiagnosticPathSegment::Type(type_id.clone())]
 }
 
-fn invalid(
+fn diagnostic_at(
     code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
