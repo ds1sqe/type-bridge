@@ -70,6 +70,32 @@ impl PlanAnswer {
         &self,
         plan: &QueryPlan,
     ) -> Result<Vec<Vec<type_bridge_contract::value::CanonicalValue>>, Diagnostic> {
+        self.scalar_cells(plan, true)?
+            .into_iter()
+            .map(|row| {
+                row.into_iter()
+                    .map(|value| value.ok_or_else(staged_answer_shape))
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// As [`Self::scalar_rows`], with an empty column as `None` (a reduction
+    /// such as `max` over no rows answers nothing). A column whose value
+    /// type the plan does not declare, such as a `sum`, is admitted as
+    /// answered; the caller checks it against its own type.
+    pub fn optional_scalar_rows(
+        &self,
+        plan: &QueryPlan,
+    ) -> Result<Vec<Vec<Option<type_bridge_contract::value::CanonicalValue>>>, Diagnostic> {
+        self.scalar_cells(plan, false)
+    }
+
+    fn scalar_cells(
+        &self,
+        plan: &QueryPlan,
+        declared_only: bool,
+    ) -> Result<Vec<Vec<Option<type_bridge_contract::value::CanonicalValue>>>, Diagnostic> {
         let (Self::Rows(rows), QueryOutput::Rows { columns }) = (self, plan.output()) else {
             return Err(staged_answer_shape());
         };
@@ -85,15 +111,17 @@ impl PlanAnswer {
                     .map(|(name, binding)| {
                         let value = row_value(row, name, plan.limits().codec)?;
                         match value {
-                            RemoteValue::Value { value } | RemoteValue::Attribute { value, .. }
-                                if plan.scalar_value_type(*binding) == Some(value.value_type()) =>
-                            {
-                                Ok(value)
+                            RemoteValue::Value { value } | RemoteValue::Attribute { value, .. } => {
+                                match plan.scalar_value_type(*binding) {
+                                    Some(declared) if declared == value.value_type() => {
+                                        Ok(Some(value))
+                                    }
+                                    None if !declared_only => Ok(Some(value)),
+                                    _ => Err(staged_answer_shape()),
+                                }
                             }
-                            RemoteValue::Value { .. } | RemoteValue::Attribute { .. } => {
-                                Err(staged_answer_shape())
-                            }
-                            RemoteValue::Thing { .. } | RemoteValue::Absent => {
+                            RemoteValue::Absent if !declared_only => Ok(None),
+                            RemoteValue::Absent | RemoteValue::Thing { .. } => {
                                 Err(staged_answer_shape())
                             }
                         }
