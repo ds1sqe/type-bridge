@@ -1614,29 +1614,30 @@ where
 
 // ---- reductions -----------------------------------------------------------
 
-/// One reduction of a binding of `M`, answering `Out`.
-pub struct Reduction<M, Out> {
+/// One reduction of a field of `O`, answering `Out`: it reduces a
+/// binding of `O` or of one of its subtypes.
+pub struct Reduction<O, Out> {
     reducer: Reducer,
-    field: Option<(Option<OwnsFactId>, Fault)>,
-    marker: PhantomData<fn() -> (M, Out)>,
+    field: (Option<OwnsFactId>, Fault),
+    marker: PhantomData<fn() -> (O, Out)>,
 }
 
-fn reduction<M, O: Model, A, Out>(reducer: Reducer, field: FieldToken<O, A>) -> Reduction<M, Out> {
+fn reduction<O: Model, A, Out>(reducer: Reducer, field: FieldToken<O, A>) -> Reduction<O, Out> {
     Reduction {
         reducer,
-        field: Some(owns_of(field)),
+        field: owns_of(field),
         marker: PhantomData,
     }
 }
+
+/// The number of rows: a reduction of any binding.
+#[derive(Debug)]
+pub struct Counted;
 
 /// The number of rows.
 #[must_use]
-pub fn count<M>() -> Reduction<M, u64> {
-    Reduction {
-        reducer: Reducer::Count,
-        field: None,
-        marker: PhantomData,
-    }
+pub fn count() -> Counted {
+    Counted
 }
 
 /// A numeric domain's sum: the domain's own type, `0` over no rows.
@@ -1660,9 +1661,9 @@ impl Summed for Decimal {
 
 /// The sum of `field`; `0` over no rows.
 #[must_use]
-pub fn sum<M, O: Model, A: QueryValued>(
+pub fn sum<O: Model, A: QueryValued>(
     field: FieldToken<O, A>,
-) -> Reduction<M, <A::Domain as Summed>::Out>
+) -> Reduction<O, <A::Domain as Summed>::Out>
 where
     A::Domain: Summed,
 {
@@ -1671,23 +1672,23 @@ where
 
 /// The largest value of `field`; `None` over no rows.
 #[must_use]
-pub fn max<M, O: Model, A: QueryValued + OrderedValued>(
+pub fn max<O: Model, A: QueryValued + OrderedValued>(
     field: FieldToken<O, A>,
-) -> Reduction<M, Option<A::Domain>> {
+) -> Reduction<O, Option<A::Domain>> {
     reduction(Reducer::Max, field)
 }
 
 /// The smallest value of `field`; `None` over no rows.
 #[must_use]
-pub fn min<M, O: Model, A: QueryValued + OrderedValued>(
+pub fn min<O: Model, A: QueryValued + OrderedValued>(
     field: FieldToken<O, A>,
-) -> Reduction<M, Option<A::Domain>> {
+) -> Reduction<O, Option<A::Domain>> {
     reduction(Reducer::Min, field)
 }
 
 /// The mean of `field`; `None` over no rows.
 #[must_use]
-pub fn mean<M, O: Model, A: QueryValued>(field: FieldToken<O, A>) -> Reduction<M, Option<f64>>
+pub fn mean<O: Model, A: QueryValued>(field: FieldToken<O, A>) -> Reduction<O, Option<f64>>
 where
     A::Domain: Numeric,
 {
@@ -1696,7 +1697,7 @@ where
 
 /// The median of `field`; `None` over no rows.
 #[must_use]
-pub fn median<M, O: Model, A: QueryValued>(field: FieldToken<O, A>) -> Reduction<M, Option<f64>>
+pub fn median<O: Model, A: QueryValued>(field: FieldToken<O, A>) -> Reduction<O, Option<f64>>
 where
     A::Domain: Numeric,
 {
@@ -1705,11 +1706,41 @@ where
 
 /// The standard deviation of `field`; `None` over fewer than two rows.
 #[must_use]
-pub fn std<M, O: Model, A: QueryValued>(field: FieldToken<O, A>) -> Reduction<M, Option<f64>>
+pub fn std<O: Model, A: QueryValued>(field: FieldToken<O, A>) -> Reduction<O, Option<f64>>
 where
     A::Domain: Numeric,
 {
     reduction(Reducer::Std, field)
+}
+
+/// One reduction of a binding of `M`: `count()`, or a reduction of a
+/// field of `M` or of one of its supertypes.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` does not reduce a binding of `{M}`",
+    label = "a field of another model, or of another generated package"
+)]
+pub trait Reduces<M>: sealed::Sealed {
+    /// The reduced value.
+    type Out;
+    #[doc(hidden)]
+    fn __reducer(self, thing: &Thing, fault: &mut Fault) -> (Reducer, Option<Value>);
+}
+impl sealed::Sealed for Counted {}
+impl<M> Reduces<M> for Counted {
+    type Out = u64;
+    fn __reducer(self, _: &Thing, _: &mut Fault) -> (Reducer, Option<Value>) {
+        (Reducer::Count, None)
+    }
+}
+impl<O, Out> sealed::Sealed for Reduction<O, Out> {}
+impl<M: NominalUpcast<O>, O: Model, Out> Reduces<M> for Reduction<O, Out> {
+    type Out = Out;
+    fn __reducer(self, thing: &Thing, fault: &mut Fault) -> (Reducer, Option<Value>) {
+        let (owns, field_fault) = self.field;
+        *fault = fault.clone().and(&field_fault);
+        let value = owns.map_or_else(placeholder, |owns| thing.field(owns.attribute().clone()));
+        (self.reducer, Some(value))
+    }
 }
 
 /// A tuple of up to 8 reductions of a binding of `M`.
@@ -1720,25 +1751,13 @@ pub trait Reduce<M>: sealed::Sealed {
     fn __reducers(self, thing: &Thing) -> (Vec<(Reducer, Option<Value>)>, Fault);
 }
 
-fn reducer<M, Out>(
-    reduction: Reduction<M, Out>,
-    thing: &Thing,
-    fault: &mut Fault,
-) -> (Reducer, Option<Value>) {
-    let value = reduction.field.map(|(owns, field_fault)| {
-        *fault = fault.clone().and(&field_fault);
-        owns.map_or_else(placeholder, |owns| thing.field(owns.attribute().clone()))
-    });
-    (reduction.reducer, value)
-}
-
 macro_rules! reduce {
     ($($r:ident $i:tt),+) => {
-        impl<M, $($r),+> Reduce<M> for ($(Reduction<M, $r>,)+) {
-            type Out = ($($r,)+);
+        impl<M, $($r: Reduces<M>),+> Reduce<M> for ($($r,)+) {
+            type Out = ($($r::Out,)+);
             fn __reducers(self, thing: &Thing) -> (Vec<(Reducer, Option<Value>)>, Fault) {
                 let mut fault = Fault::default();
-                let reducers = vec![$(reducer(self.$i, thing, &mut fault)),+];
+                let reducers = vec![$(self.$i.__reducer(thing, &mut fault)),+];
                 (reducers, fault)
             }
         }

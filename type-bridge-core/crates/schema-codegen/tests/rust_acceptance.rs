@@ -4661,7 +4661,12 @@ fn refuses_abstract_attribute_ownership_with_a_source_diagnostic() {
 #[test]
 fn generated_step_layer_types_plans_and_refuses_misuse() {
     let stage = Stage::new();
-    write_package(&emit(), &stage.path().join("generated"));
+    let package = emit();
+    write_package(&package, &stage.path().join("generated"));
+    // A second package with the same models: the package fence.
+    let foreign = stage.path().join("foreign");
+    write_package(&package, &foreign);
+    rename_generated_package(&foreign, "type-bridge-generated-schema-foreign");
     let positive = stage.path().join("steps-positive");
     write_consumer(&positive, "rust-steps-positive", STEPS_POSITIVE);
     let output = cargo_with_env(
@@ -4830,6 +4835,16 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "a selection needs a column of a binding or an insert",
         ),
         (
+            "reduce-a-field-of-another-model",
+            "let _ = Person::all().reduce((sum(Counter::COUNTER_VALUE),));",
+            "or one of its subtypes",
+        ),
+        (
+            "reduce-a-field-of-another-package",
+            "let _ = Person::all().reduce((count(), sum(foreign::Person::SCORE)));",
+            "or one of its subtypes",
+        ),
+        (
             "a-step-outside-the-sdk",
             "struct Mine; impl type_bridge::step::Stage for Mine { type Schema = AppSchema; fn __step(&self) -> (type_bridge::__steps::Step, type_bridge::step::Fault) { unimplemented!() } }",
             "Sealed` is not satisfied",
@@ -4840,7 +4855,18 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
         let source = format!(
             "#![allow(unused)]\nuse generated::*;\nasync fn case(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {{\n    let person = Person::get(\"P1\");\n    let counter = Counter::all();\n    {body}\n    Ok(())\n}}\nfn main() {{}}\n"
         );
-        write_consumer_with_features(&consumer, &format!("steps-{name}"), &source, &[]);
+        let dependencies = if body.contains("foreign::") {
+            "foreign = { package = \"type-bridge-generated-schema-foreign\", path = \"../foreign\" }\n"
+        } else {
+            ""
+        };
+        write_consumer_with_features_and_dependencies(
+            &consumer,
+            &format!("steps-{name}"),
+            &source,
+            &[],
+            dependencies,
+        );
         let output = cargo_with_env(
             &[
                 "check",
