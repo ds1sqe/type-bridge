@@ -308,7 +308,7 @@ fn model_scalar_rows_share_core_bytes_ordinals_and_owner_with_checked_getters() 
                 type_bridge_rows_pending_result(scalar_pending, &mut scalar_rows, &mut diagnostics),
                 TypeBridgeStatus::Ok
             );
-            all_scalar_getters(Arc::clone(&(&*rows).state.source));
+            all_scalar_getters(Arc::clone(&(&*rows).state.package));
             type_bridge_pending_free(&mut mixed_pending);
             type_bridge_pending_free(&mut scalar_pending);
             let mut count = usize::MAX;
@@ -447,7 +447,7 @@ fn model_scalar_rows_share_core_bytes_ordinals_and_owner_with_checked_getters() 
     }
 }
 
-fn all_scalar_getters(source: Arc<CompiledSelection>) {
+fn all_scalar_getters(package: Arc<SchemaPackageState>) {
     use std::ffi::CStr;
     use std::str::FromStr;
     use type_bridge_contract::temporal::{CanonicalDate, CanonicalDateTime, CanonicalDuration};
@@ -468,8 +468,10 @@ fn all_scalar_getters(source: Arc<CompiledSelection>) {
     let result = TypeBridgeRowsResult {
         state: Arc::new(RowsResultState {
             retained_index: OnceLock::new(),
-            source,
+            package,
             models: None,
+            members: Vec::new(),
+            layout: Vec::new(),
             cells: vec![
                 values
                     .iter()

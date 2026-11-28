@@ -8,14 +8,105 @@ use type_bridge_orm::match_request::PlanFetchCell;
 
 /// Owned rows result. Model and scalar views borrow this owner.
 pub struct TypeBridgeRowsResult {
-    state: Arc<RowsResultState>,
+    pub(crate) state: Arc<RowsResultState>,
 }
 pub(crate) struct RowsResultState {
-    source: Arc<CompiledSelection>,
+    package: Arc<SchemaPackageState>,
     models: Option<Arc<ModelResultState>>,
+    /// The optional and collected model columns, each proved on its own.
+    members: Vec<MemberColumn>,
+    /// Where each column's cells come from.
+    layout: Vec<ColumnLayout>,
     cells: Vec<Vec<Option<TypedScalar>>>,
     columns: usize,
     retained_index: OnceLock<Result<RetainedRangeIndex, TypeBridgeStatus>>,
+}
+/// A column's cells: the row's own proof, or one of `members`.
+#[derive(Clone, Copy)]
+enum ColumnLayout {
+    Own(type_bridge_contract::migration_assertion::BindingId),
+    Optional(usize),
+    Collect(usize),
+}
+/// An optional or collected column: its models and, per row, theirs.
+struct MemberColumn {
+    models: ModelResultState,
+    rows: Vec<Vec<usize>>,
+}
+impl MemberColumn {
+    fn new(
+        source: &ModelSource<'_>,
+        proof: &Arc<type_bridge_orm::match_request::OwnedPlanFetchResult>,
+        column: &type_bridge_orm::match_request::ColumnModels,
+        declared: &TypeId,
+    ) -> Result<Self, SdkExecutionDiagnostic> {
+        let source = ModelSource {
+            package: source.package,
+            registry: source.registry,
+            view_layouts: source.view_layouts,
+            origin: source.origin.clone(),
+        };
+        Ok(Self {
+            models: ModelResultState::column(source, Arc::clone(proof), column, declared.clone())?,
+            rows: (0..proof.row_count())
+                .map(|row| column.members(row).to_vec())
+                .collect(),
+        })
+    }
+    /// The view of this column's `member`-th model of `row`.
+    ///
+    /// # Safety
+    /// `token` is null or a readable token.
+    unsafe fn view(
+        &self,
+        package: &Arc<SchemaPackageState>,
+        token: *const TypeBridgeProjectedTokenV1,
+        row: usize,
+        member: usize,
+    ) -> Result<*const c_void, SdkExecutionDiagnostic> {
+        let proved = *self
+            .rows
+            .get(row)
+            .and_then(|members| members.get(member))
+            .ok_or_else(|| {
+                invalid(
+                    ErrorCode::PLAN_ROW_OUT_OF_RANGE,
+                    "The requested member is outside this cell",
+                )
+            })?;
+        // SAFETY: forwarded token contract.
+        unsafe { model_view(&self.models, package, token, proved, 0) }
+    }
+}
+/// The view in `slot` of proof row `row`, if `token` is its declared model.
+///
+/// # Safety
+/// `token` is null or a readable token.
+unsafe fn model_view(
+    models: &ModelResultState,
+    package: &Arc<SchemaPackageState>,
+    token: *const TypeBridgeProjectedTokenV1,
+    row: usize,
+    slot: usize,
+) -> Result<*const c_void, SdkExecutionDiagnostic> {
+    // SAFETY: forwarded token contract.
+    let declared = unsafe { crate::projected_token::resolve_model_token(package, token) }?;
+    let views = models.views.as_ref().ok_or_else(|| {
+        invalid(
+            ErrorCode::PLAN_CONTEXT_MISSING,
+            "Borrowed model views require the generated package_plan_open constructor",
+        )
+    })?;
+    if views.slot_model(slot) != Some(&declared) {
+        return Err(invalid(
+            ErrorCode::PLAN_CELL_MODEL_MISMATCH,
+            "The selected model column has another declared model type",
+        ));
+    }
+    views
+        .row_slot(row, slot)
+        .map(|view| view.as_ptr().cast())
+        .ok_or_else(SdkExecutionDiagnostic::internal_failure)
 }
 struct TypedScalar {
     domain: ValueTypeTag,
@@ -37,6 +128,7 @@ fn cell_kind() -> SdkExecutionDiagnostic {
 }
 impl RowsResultState {
     fn build(pending: &AuthoredPending) -> Result<Self, SdkExecutionDiagnostic> {
+        let mut layout = Vec::new();
         let (models, cells, columns) = match &pending.answers {
             AuthoredAnswers::Models(_) => {
                 let models = pending.model_result()?;
@@ -57,6 +149,12 @@ impl RowsResultState {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 let columns = proof.columns().len();
+                layout = proof
+                    .columns()
+                    .iter()
+                    .copied()
+                    .map(ColumnLayout::Own)
+                    .collect();
                 (Some(models), cells, columns)
             }
             AuthoredAnswers::Raw(_) => {
@@ -87,17 +185,147 @@ impl RowsResultState {
             }
         };
         Ok(Self {
-            source: Arc::clone(&pending.source),
+            package: Arc::clone(&pending.source.package),
             models,
+            members: Vec::new(),
+            layout,
+            cells,
+            columns,
+            retained_index: OnceLock::new(),
+        })
+    }
+    /// The rows of a committed step outcome. A count or existence answer is
+    /// one row of one integer or boolean cell; values come from `plan`, the
+    /// statement's last plan; models carry their values in their row.
+    pub(crate) fn from_step(
+        source: ModelSource<'_>,
+        result: &type_bridge_contract::query_steps::StepResult,
+        plan: &type_bridge_contract::query_plan::QueryPlan,
+        outcome: type_bridge_orm::step_program::StepOutcome,
+    ) -> Result<Self, SdkExecutionDiagnostic> {
+        use type_bridge_contract::query_steps::{ResultColumn, StepResult};
+        use type_bridge_orm::step_program::StepOutcome;
+        let package = Arc::clone(source.package);
+        let (mut members, mut layout) = (Vec::new(), Vec::new());
+        let one = |value: CanonicalValue| -> Result<_, SdkExecutionDiagnostic> {
+            Ok((None, vec![vec![Some(TypedScalar::new(&value)?)]], 1))
+        };
+        let (models, cells, columns) = match outcome {
+            StepOutcome::Count(count) => one(CanonicalValue::Long(
+                i64::try_from(count).unwrap_or(i64::MAX),
+            ))?,
+            StepOutcome::Exists(exists) => one(CanonicalValue::Boolean(exists))?,
+            StepOutcome::Values(answer) => {
+                let type_bridge_contract::query_plan::QueryOutput::Rows { columns } = plan.output()
+                else {
+                    return Err(SdkExecutionDiagnostic::internal_failure());
+                };
+                let cells = answer
+                    .scalar_rows(plan)
+                    .map_err(|error| {
+                        crate::staged::contract_error(
+                            &error,
+                            "The scalar rows do not match the selected columns",
+                        )
+                    })?
+                    .iter()
+                    .map(|row| {
+                        row.iter()
+                            .map(|value| TypedScalar::new(value).map(Some))
+                            .collect::<Result<Vec<_>, _>>()
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                (None, cells, columns.len())
+            }
+            StepOutcome::Models(proof) => {
+                let shapes = match result {
+                    StepResult::Rows(shapes)
+                    | StepResult::Optional(shapes)
+                    | StepResult::One(shapes) => shapes,
+                    _ => return Err(SdkExecutionDiagnostic::internal_failure()),
+                };
+                // The proof's own columns, in order, then each optional and
+                // collected column from its own proof, as `step_rows` reads them.
+                let mut own = proof.columns().iter().copied();
+                let mut collections = proof.collections().iter();
+                let mut declared = Vec::new();
+                for shape in shapes {
+                    let column = match shape {
+                        ResultColumn::Collect { type_id } => {
+                            let column = collections
+                                .next()
+                                .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
+                            members.push(MemberColumn::new(&source, &proof, column, type_id)?);
+                            ColumnLayout::Collect(members.len() - 1)
+                        }
+                        ResultColumn::Model {
+                            type_id,
+                            optional: true,
+                        } => {
+                            let binding = own
+                                .next()
+                                .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
+                            let column = proof
+                                .optionals()
+                                .iter()
+                                .find(|column| column.binding() == binding)
+                                .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
+                            members.push(MemberColumn::new(&source, &proof, column, type_id)?);
+                            ColumnLayout::Optional(members.len() - 1)
+                        }
+                        ResultColumn::Model { type_id, .. } => {
+                            declared.push(type_id.clone());
+                            ColumnLayout::Own(
+                                own.next()
+                                    .ok_or_else(SdkExecutionDiagnostic::internal_failure)?,
+                            )
+                        }
+                        ResultColumn::Value { .. } => ColumnLayout::Own(
+                            own.next()
+                                .ok_or_else(SdkExecutionDiagnostic::internal_failure)?,
+                        ),
+                    };
+                    layout.push(column);
+                }
+                let cells = (0..proof.row_count())
+                    .map(|row| {
+                        layout
+                            .iter()
+                            .map(|column| match column {
+                                ColumnLayout::Own(binding) => match proof.cell(row, *binding) {
+                                    Some(PlanFetchCell::Scalar(value)) => {
+                                        TypedScalar::new(value).map(Some)
+                                    }
+                                    Some(PlanFetchCell::Model { .. }) => Ok(None),
+                                    None => Err(SdkExecutionDiagnostic::internal_failure()),
+                                },
+                                ColumnLayout::Optional(_) | ColumnLayout::Collect(_) => Ok(None),
+                            })
+                            .collect::<Result<Vec<_>, _>>()
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let columns = layout.len();
+                let models = ModelResultState::build(source, proof, &declared, None)?;
+                (Some(Arc::new(models)), cells, columns)
+            }
+        };
+        Ok(Self {
+            package,
+            models,
+            members,
+            layout,
             cells,
             columns,
             retained_index: OnceLock::new(),
         })
     }
     pub(crate) fn fence(&self, outputs: &DirectOutputPreflight) -> Result<(), TypeBridgeStatus> {
-        outputs.check_package_borrowed_ranges(&self.source.package)?;
+        outputs.check_package_borrowed_ranges(&self.package)?;
         if let Some(models) = &self.models {
             models.fence(outputs)?;
+        }
+        for member in &self.members {
+            member.models.fence(outputs)?;
         }
         self.retained_index
             .get_or_init(|| {
@@ -407,33 +635,89 @@ pub unsafe extern "C" fn type_bridge_rows_result_model_view(
             if state.cell(row, column)?.is_some() {
                 return Err(cell_kind());
             }
-            let models = state.models.as_ref().ok_or_else(cell_kind)?;
-            let binding = *models
-                .proof
-                .columns()
-                .get(column)
-                .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
-            let Some(PlanFetchCell::Model { row, slot }) = models.proof.cell(row, binding) else {
-                return Err(cell_kind());
-            };
-            let declared =
-                crate::projected_token::resolve_model_token(&state.source.package, token)?;
-            let views = models.views.as_ref().ok_or_else(|| {
-                invalid(
-                    ErrorCode::PLAN_CONTEXT_MISSING,
-                    "Borrowed model views require the generated package_plan_open constructor",
-                )
-            })?;
-            if views.slot_model(slot) != Some(&declared) {
-                return Err(invalid(
-                    ErrorCode::PLAN_CELL_MODEL_MISMATCH,
-                    "The selected model column has another declared model type",
-                ));
+            match state.layout.get(column).copied() {
+                // An optional model absent from this row is a null view.
+                Some(ColumnLayout::Optional(member)) => {
+                    let member = &state.members[member];
+                    match member.rows.get(row).map(Vec::len) {
+                        Some(0) => Ok(ptr::null()),
+                        _ => member.view(&state.package, token, row, 0),
+                    }
+                }
+                Some(ColumnLayout::Own(binding)) => {
+                    let models = state.models.as_ref().ok_or_else(cell_kind)?;
+                    let Some(PlanFetchCell::Model { row, slot }) = models.proof.cell(row, binding)
+                    else {
+                        return Err(cell_kind());
+                    };
+                    model_view(models, &state.package, token, row, slot)
+                }
+                Some(ColumnLayout::Collect(_)) | None => Err(cell_kind()),
             }
-            views
-                .row_slot(row, slot)
-                .map(|view| view.as_ptr().cast())
-                .ok_or_else(SdkExecutionDiagnostic::internal_failure)
+        })
+    }
+}
+
+impl RowsResultState {
+    /// The collected column `column` of `row`.
+    fn collected(
+        &self,
+        row: usize,
+        column: usize,
+    ) -> Result<(&MemberColumn, usize), SdkExecutionDiagnostic> {
+        self.cell(row, column)?;
+        let Some(ColumnLayout::Collect(member)) = self.layout.get(column).copied() else {
+            return Err(cell_kind());
+        };
+        let member = &self.members[member];
+        let count = member
+            .rows
+            .get(row)
+            .map(Vec::len)
+            .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
+        Ok((member, count))
+    }
+}
+
+/// The number of models a collected cell holds (zero when none matches
+/// the row).
+/// # Safety
+/// Result is live; output and diagnostics are writable and disjoint from inputs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_rows_result_member_count(
+    result: *const TypeBridgeRowsResult,
+    row: usize,
+    column: usize,
+    output: *mut usize,
+    diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: forwarded result/output contract.
+    unsafe {
+        read(result, ptr::null(), output, 0, diagnostics, |state| {
+            state.collected(row, column).map(|(_, count)| count)
+        })
+    }
+}
+
+/// Borrow the generated view of a collected cell's `index`-th model, in IID
+/// order, under this result owner.
+/// # Safety
+/// Result/token are live; output and diagnostics are writable and disjoint from inputs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_rows_result_member_view(
+    result: *const TypeBridgeRowsResult,
+    row: usize,
+    column: usize,
+    index: usize,
+    token: *const TypeBridgeProjectedTokenV1,
+    output: *mut *const c_void,
+    diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: forwarded result/token/output contract.
+    unsafe {
+        read(result, token, output, ptr::null(), diagnostics, |state| {
+            let (member, _) = state.collected(row, column)?;
+            member.view(&state.package, token, row, index)
         })
     }
 }

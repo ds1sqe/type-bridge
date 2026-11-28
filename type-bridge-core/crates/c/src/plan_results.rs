@@ -14,7 +14,7 @@ use crate::execution_diagnostic::{TypeBridgeExecutionDiagnostics, return_executi
 use crate::generated_preflight::{
     BorrowedRangeVisitor, DirectOutputPreflight, RetainedRangeIndex, direct_output_preflight,
 };
-use crate::plan_builder::selections::{AuthoredAnswers, AuthoredPending, CompiledSelection};
+use crate::plan_builder::selections::{AuthoredAnswers, AuthoredPending};
 use crate::projected_token::TypeBridgeProjectedTokenV1;
 use crate::staged::{TypeBridgePending, invalid, prepare_handle_outputs};
 use type_bridge_contract::id::{RoleId, TypeId};
@@ -33,7 +33,9 @@ pub struct TypeBridgePlanResult {
     state: Arc<ModelResultState>,
 }
 pub(crate) struct ModelResultState {
-    source: Arc<CompiledSelection>,
+    package: Arc<SchemaPackageState>,
+    /// The declared model of a single-model terminal (`plan_result_view`).
+    model: Option<TypeId>,
     proof: Arc<OwnedPlanFetchResult>,
     _projected: ProjectedQueryValue,
     models: Vec<Vec<ModelViewData>>,
@@ -161,20 +163,66 @@ impl ModelViewData {
         Ok(())
     }
 }
+/// Where a model answer's views come from: the package that proved it, its
+/// model registry and the generated view layouts admitted at `plan_open`.
+pub(crate) struct ModelSource<'a> {
+    pub(crate) package: &'a Arc<SchemaPackageState>,
+    pub(crate) registry: &'a type_bridge_orm::_registry::DescriptorRegistry,
+    pub(crate) view_layouts: Option<&'a type_bridge_contract::projection::c_view::CViewLayouts>,
+    pub(crate) origin: type_bridge_orm::ProjectedQueryOrigin,
+}
 impl ModelResultState {
-    fn build(
-        pending: &AuthoredPending,
+    /// Materialize `proof` once; `declared` names each proof slot's declared
+    /// model, in proof-slot order.
+    pub(crate) fn build(
+        source: ModelSource<'_>,
         proof: Arc<OwnedPlanFetchResult>,
+        declared: &[TypeId],
+        model: Option<TypeId>,
     ) -> Result<Self, SdkExecutionDiagnostic> {
-        let (projected, _) = pending.origin.clone().materialize_borrowed_with_budget(
-            &pending.source.package.installed_projection,
-            pending
-                .source
-                .registry
-                .as_ref()
-                .expect("model source retains registry"),
-            proof.request(),
-            proof.result(),
+        if declared.len() != proof.model_bindings().len() {
+            return Err(SdkExecutionDiagnostic::internal_failure());
+        }
+        let held = Arc::clone(&proof);
+        Self::materialize(
+            source,
+            proof,
+            held.request(),
+            held.result(),
+            declared,
+            model,
+        )
+    }
+    /// The models of `proof`'s optional or collected `column`, proved on
+    /// their own: one proof row per distinct model of `declared`.
+    pub(crate) fn column(
+        source: ModelSource<'_>,
+        proof: Arc<OwnedPlanFetchResult>,
+        column: &type_bridge_orm::match_request::ColumnModels,
+        declared: TypeId,
+    ) -> Result<Self, SdkExecutionDiagnostic> {
+        Self::materialize(
+            source,
+            proof,
+            column.request(),
+            column.result(),
+            &[declared],
+            None,
+        )
+    }
+    fn materialize(
+        source: ModelSource<'_>,
+        proof: Arc<OwnedPlanFetchResult>,
+        request: &type_bridge_orm::match_request::ValidatedMatchRequest,
+        result: &type_bridge_orm::match_request::ValidatedMatchResult,
+        declared: &[TypeId],
+        model: Option<TypeId>,
+    ) -> Result<Self, SdkExecutionDiagnostic> {
+        let (projected, _) = source.origin.materialize_borrowed_with_budget(
+            &source.package.installed_projection,
+            source.registry,
+            request,
+            result,
             Default::default(),
             &Default::default(),
             None,
@@ -191,34 +239,18 @@ impl ModelResultState {
                         let ProjectedQuerySlotValue::One(thing) = slot.value() else {
                             return Err(SdkExecutionDiagnostic::internal_failure());
                         };
-                        ModelViewData::root(&pending.source.package, thing)
+                        ModelViewData::root(source.package, thing)
                     })
                     .collect::<Result<Vec<_>, _>>()
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let views = pending
-            .source
+        let views = source
             .view_layouts
-            .as_ref()
-            .map(|layouts| {
-                let declarations = proof
-                    .model_bindings()
-                    .iter()
-                    .map(|binding| {
-                        pending
-                            .source
-                            .model_slots
-                            .iter()
-                            .find(|(model_binding, _)| model_binding == binding)
-                            .map(|(_, declared)| declared.clone())
-                            .ok_or_else(SdkExecutionDiagnostic::internal_failure)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                views::ViewStorage::build_columns(layouts, &declarations, &models)
-            })
+            .map(|layouts| views::ViewStorage::build_columns(layouts, declared, &models))
             .transpose()?;
         Ok(Self {
-            source: Arc::clone(&pending.source),
+            package: Arc::clone(source.package),
+            model,
             proof,
             _projected: projected,
             models,
@@ -227,7 +259,7 @@ impl ModelResultState {
         })
     }
     pub(crate) fn fence(&self, outputs: &DirectOutputPreflight) -> Result<(), TypeBridgeStatus> {
-        outputs.check_package_borrowed_ranges(&self.source.package)?;
+        outputs.check_package_borrowed_ranges(&self.package)?;
         if let Some(views) = &self.views {
             views.fence(outputs)?;
         }
@@ -259,7 +291,32 @@ impl AuthoredPending {
             .get()
             .map_err(|error| crate::staged::pending_diagnostic(&error))?;
         self.model_result
-            .get_or_init(|| ModelResultState::build(self, proof).map(Arc::new))
+            .get_or_init(|| {
+                let declared = proof
+                    .model_bindings()
+                    .iter()
+                    .map(|binding| {
+                        self.source
+                            .model_slots
+                            .iter()
+                            .find(|(model_binding, _)| model_binding == binding)
+                            .map(|(_, declared)| declared.clone())
+                            .ok_or_else(SdkExecutionDiagnostic::internal_failure)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let source = ModelSource {
+                    package: &self.source.package,
+                    registry: self
+                        .source
+                        .registry
+                        .as_deref()
+                        .ok_or_else(SdkExecutionDiagnostic::internal_failure)?,
+                    view_layouts: self.source.view_layouts.as_deref(),
+                    origin: self.origin.clone(),
+                };
+                ModelResultState::build(source, proof, &declared, self.source.model.clone())
+                    .map(Arc::new)
+            })
             .clone()
     }
 }
@@ -433,13 +490,12 @@ pub unsafe extern "C" fn type_bridge_plan_result_view(
         }
         // SAFETY: both live handles were fenced above.
         let state = &unsafe { &*result }.state;
-        let declared = match unsafe {
-            crate::projected_token::resolve_model_token(&state.source.package, token)
-        } {
-            Ok(declared) => declared,
-            Err(_) => return TypeBridgeStatus::InvalidArgument,
-        };
-        if state.source.model.as_ref() != Some(&declared) {
+        let declared =
+            match unsafe { crate::projected_token::resolve_model_token(&state.package, token) } {
+                Ok(declared) => declared,
+                Err(_) => return TypeBridgeStatus::InvalidArgument,
+            };
+        if state.model.as_ref() != Some(&declared) {
             return TypeBridgeStatus::InvalidArgument;
         }
         let Some(views) = &state.views else {

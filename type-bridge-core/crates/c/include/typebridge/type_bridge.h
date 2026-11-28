@@ -2147,9 +2147,17 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_rows_result_decimal(const type_bridge_rows_result_t *result, size_t row, size_t column, const char **out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_rows_result_duration(const type_bridge_rows_result_t *result, size_t row, size_t column, const char **out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
-/* The model pointer and every nested span borrow the rows result owner. */
+/* The model pointer and every nested span borrow the rows result owner. An
+ * optional model column absent from the row reads as a NULL view. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_rows_result_model_view(const type_bridge_rows_result_t *result, size_t row, size_t column, const type_bridge_projected_token_v1_t *model, const void **out_view, type_bridge_execution_diagnostics_t **out_diagnostics);
+/* A collected cell (TYPE_BRIDGE_PLAN_STEP_COLUMN_COLLECT) holds the models
+ * that match with its row, in IID order: member_count of them, zero when
+ * none does, each read by index like model_view. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_rows_result_member_count(const type_bridge_rows_result_t *result, size_t row, size_t column, size_t *out_count, type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_rows_result_member_view(const type_bridge_rows_result_t *result, size_t row, size_t column, size_t index, const type_bridge_projected_token_v1_t *model, const void **out_view, type_bridge_execution_diagnostics_t **out_diagnostics);
 
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_plan_require(type_bridge_plan_builder_t *builder, tb_cond_t condition);
 
@@ -4859,17 +4867,19 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_iid_text(
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_iid_close(
     type_bridge_iid_t **iid);
 
-/* Statements as steps on the plan object. The plan builder is also a step
- * list under construction: things, values, conditions and steps are
- * immutable step values named by dense ids. They reuse the builder's
- * identities and values (a step thing has a registered type, a field a
- * registered ownership, a literal a registered value). A thing's identity
- * is its root call (thing, thing_key, or the thing an insert creates);
- * thing_and refines it without changing that identity. join runs steps'
- * stages in order and its last step is the result. Calls never fail on
- * content: the first unknown id or constant surfaces at build_step.
- * Comparators are TYPE_BRIDGE_PLAN_COMPARE_*; operators TYPE_BRIDGE_PLAN_ARITH_*. */
-typedef struct type_bridge_step_program type_bridge_step_program_t;
+/* Statements as steps on the plan object. The plan object owns immutable
+ * step values named by dense ids: things (of registered types), values,
+ * conditions and steps. Values and conditions are written with the typed
+ * carriers (tb_integer_64_t, tb_cond_t, ...): a field of a step thing
+ * comes from a *_step_field call, arithmetic and comparisons over it stay
+ * step values and conditions, and *_step_value and
+ * type_bridge_plan_step_condition name a carrier as a step id (a literal is
+ * validated there). Carriers of the recording and of steps never mix.
+ * A thing's identity is its root call (thing, thing_key, or the thing an
+ * insert creates); thing_and refines it without changing that identity.
+ * Calls never fail on content: the first unknown id or constant surfaces
+ * when a statement is fired or explained.
+ * Comparators are TYPE_BRIDGE_PLAN_COMPARE_*. */
 typedef struct type_bridge_staged_step type_bridge_staged_step_t;
 
 #define TYPE_BRIDGE_PLAN_STEP_EXACT 1u
@@ -4880,6 +4890,10 @@ typedef struct type_bridge_staged_step type_bridge_staged_step_t;
 #define TYPE_BRIDGE_PLAN_STEP_COLUMN_VALUE 3u
 #define TYPE_BRIDGE_PLAN_STEP_COLUMN_COLLECT 4u
 
+/* How a fired statement answers: every row, at most one, exactly one, the
+ * number of rows (written rows after a write, read back nothing), or
+ * whether a read matches. */
+#define TYPE_BRIDGE_PLAN_STEP_ROWS 0u
 #define TYPE_BRIDGE_PLAN_STEP_FIRST 1u
 #define TYPE_BRIDGE_PLAN_STEP_ONE 2u
 #define TYPE_BRIDGE_PLAN_STEP_COUNT 3u
@@ -4889,6 +4903,14 @@ typedef struct type_bridge_staged_step type_bridge_staged_step_t;
 #define TYPE_BRIDGE_PLAN_STEP_DESCENDING 2u
 
 #define TYPE_BRIDGE_PLAN_STEP_NO_VALUE 0xFFFFFFFFu
+
+#define TYPE_BRIDGE_PLAN_STEP_REDUCE_COUNT 1u
+#define TYPE_BRIDGE_PLAN_STEP_REDUCE_SUM 2u
+#define TYPE_BRIDGE_PLAN_STEP_REDUCE_MIN 3u
+#define TYPE_BRIDGE_PLAN_STEP_REDUCE_MAX 4u
+#define TYPE_BRIDGE_PLAN_STEP_REDUCE_MEAN 5u
+#define TYPE_BRIDGE_PLAN_STEP_REDUCE_MEDIAN 6u
+#define TYPE_BRIDGE_PLAN_STEP_REDUCE_STD 7u
 
 /* Things: mode is TYPE_BRIDGE_PLAN_STEP_EXACT or _SUBTYPES; thing_key names
  * the thing whose key ownership `field` equals the step value `value`. */
@@ -4902,26 +4924,75 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_thing_and(type_bridge_plan_builder_t *builder, uint32_t thing,
                                 uint32_t condition, uint32_t *out_thing);
 
-/* Values: a field of a thing, a registered value (a parameter), an IID,
- * or arithmetic over values. */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
-                            uint32_t field, uint32_t *out_value);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_step_literal(type_bridge_plan_builder_t *builder, uint32_t value,
-                              uint32_t *out_value);
+/* Values. iid is a step thing's IID as a step value id. A *_step_field
+ * call gives a field of a step thing as a typed carrier; an unknown thing
+ * or field poisons. The *_step_value calls name a carrier of this plan, or
+ * a literal, as a step value id. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_iid(type_bridge_plan_builder_t *builder, uint32_t thing,
                           uint32_t *out_value);
+TYPE_BRIDGE_API tb_integer_64_t TYPE_BRIDGE_CALL
+type_bridge_plan_integer_64_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                       uint32_t field);
+TYPE_BRIDGE_API tb_double_64_t TYPE_BRIDGE_CALL
+type_bridge_plan_double_64_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                      uint32_t field);
+TYPE_BRIDGE_API tb_bool_t TYPE_BRIDGE_CALL
+type_bridge_plan_bool_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                 uint32_t field);
+TYPE_BRIDGE_API tb_string_t TYPE_BRIDGE_CALL
+type_bridge_plan_string_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                   uint32_t field);
+TYPE_BRIDGE_API tb_date_t TYPE_BRIDGE_CALL
+type_bridge_plan_date_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                 uint32_t field);
+TYPE_BRIDGE_API tb_datetime_t TYPE_BRIDGE_CALL
+type_bridge_plan_datetime_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                     uint32_t field);
+TYPE_BRIDGE_API tb_datetime_tz_t TYPE_BRIDGE_CALL
+type_bridge_plan_datetime_tz_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                        uint32_t field);
+TYPE_BRIDGE_API tb_decimal_t TYPE_BRIDGE_CALL
+type_bridge_plan_decimal_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                    uint32_t field);
+TYPE_BRIDGE_API tb_duration_t TYPE_BRIDGE_CALL
+type_bridge_plan_duration_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                     uint32_t field);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_step_arith(type_bridge_plan_builder_t *builder, uint32_t op,
-                            uint32_t left, uint32_t right, uint32_t *out_value);
+type_bridge_plan_step_condition(type_bridge_plan_builder_t *builder, tb_cond_t condition,
+                                uint32_t *out_condition);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_integer_64_step_value(type_bridge_plan_builder_t *builder,
+                                       tb_integer_64_t value, uint32_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_double_64_step_value(type_bridge_plan_builder_t *builder,
+                                      tb_double_64_t value, uint32_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_bool_step_value(type_bridge_plan_builder_t *builder, tb_bool_t value,
+                                 uint32_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_string_step_value(type_bridge_plan_builder_t *builder, tb_string_t value,
+                                   uint32_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_date_step_value(type_bridge_plan_builder_t *builder, tb_date_t value,
+                                 uint32_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_datetime_step_value(type_bridge_plan_builder_t *builder,
+                                     tb_datetime_t value, uint32_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_datetime_tz_step_value(type_bridge_plan_builder_t *builder,
+                                        tb_datetime_tz_t value, uint32_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_decimal_step_value(type_bridge_plan_builder_t *builder,
+                                    tb_decimal_t value, uint32_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_duration_step_value(type_bridge_plan_builder_t *builder,
+                                     tb_duration_t value, uint32_t *out_value);
 
-/* Conditions. has takes present 1 (owns a value) or 0 (owns none). */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_step_compare(type_bridge_plan_builder_t *builder, uint32_t left,
-                              uint32_t comparator, uint32_t right,
-                              uint32_t *out_condition);
+/* Conditions. has takes present 1 (owns a value) or 0 (owns none); is
+ * takes subtypes 1 (or a subtype) or 0 (exactly); reachable spans
+ * min_depth..=max_depth hops of the registered relation type, each from
+ * its `from` player to its `to` player. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_links(type_bridge_plan_builder_t *builder, uint32_t relation,
                             uint32_t role, uint32_t player, uint32_t *out_condition);
@@ -4929,18 +5000,32 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_has(type_bridge_plan_builder_t *builder, uint32_t thing,
                           uint32_t field, uint8_t present, uint32_t *out_condition);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_is(type_bridge_plan_builder_t *builder, uint32_t thing,
+                         uint32_t type, uint8_t subtypes, uint32_t *out_condition);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_not(type_bridge_plan_builder_t *builder, uint32_t condition,
                           uint32_t *out_condition);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_any(type_bridge_plan_builder_t *builder, const uint32_t *conditions,
                           size_t count, uint32_t *out_condition);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_all(type_bridge_plan_builder_t *builder, const uint32_t *conditions,
+                          size_t count, uint32_t *out_condition);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_reachable(type_bridge_plan_builder_t *builder, uint32_t source,
+                                uint32_t target, uint32_t relation, uint32_t from,
+                                uint32_t to, uint8_t min_depth, uint8_t max_depth,
+                                uint32_t *out_condition);
 
-/* Steps. of is a thing as a statement (rows of its model); set and delete
- * write once per matched row and answer the models they wrote; insert
- * (put 0) or put (put 1) returns its step and the thing it creates. A
- * select column is MODEL or OPTIONAL (a thing id) or VALUE (a value id).
- * result ends a step in FIRST, ONE, COUNT or EXISTS; join runs steps in
- * order, the last being the result. */
+/* Steps. of is a thing as a statement (rows of its model); set, delete and
+ * link (unlink 0) or unlink (unlink 1) write once per matched row and
+ * answer the models they wrote; insert (put 0) or put (put 1) returns its
+ * step and the thing it creates. A select column is MODEL, OPTIONAL or
+ * COLLECT (a thing id: its models matching with the row, read with
+ * rows_result_member_*) or VALUE (a value id); cross selects a pair nothing connects,
+ * or declares it for a later write. reduce takes group value ids and
+ * TYPE_BRIDGE_PLAN_STEP_REDUCE_* reducers over value ids (UINT32_MAX for
+ * COUNT); a row holds the groups, then the reductions. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_of(type_bridge_plan_builder_t *builder, uint32_t thing,
                          uint32_t *out_step);
@@ -4965,6 +5050,10 @@ type_bridge_plan_step_insert_rows(type_bridge_plan_builder_t *builder, uint32_t 
                                   const uint32_t *values, size_t row_count,
                                   uint32_t *out_step);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_link(type_bridge_plan_builder_t *builder, uint32_t relation,
+                           uint32_t role, uint32_t player, uint8_t unlink,
+                           uint32_t *out_step);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_insert(type_bridge_plan_builder_t *builder, uint32_t type,
                              uint8_t put, const uint32_t *fields, const uint32_t *values,
                              size_t field_count, const uint32_t *roles,
@@ -4973,6 +5062,9 @@ type_bridge_plan_step_insert(type_bridge_plan_builder_t *builder, uint32_t type,
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_select(type_bridge_plan_builder_t *builder, const uint32_t *kinds,
                              const uint32_t *columns, size_t count, uint32_t *out_step);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_cross(type_bridge_plan_builder_t *builder, uint32_t left,
+                            uint32_t right, uint32_t *out_step);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_sort(type_bridge_plan_builder_t *builder, uint32_t step,
                            const uint32_t *values, const uint32_t *directions,
@@ -4984,47 +5076,60 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_limit(type_bridge_plan_builder_t *builder, uint32_t step,
                             uint64_t rows, uint32_t *out_step);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_step_result(type_bridge_plan_builder_t *builder, uint32_t step,
-                             uint32_t result, uint32_t *out_step);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_step_join(type_bridge_plan_builder_t *builder, const uint32_t *steps,
-                           size_t count, uint32_t *out_step);
+type_bridge_plan_step_reduce(type_bridge_plan_builder_t *builder, uint32_t step,
+                             const uint32_t *groups, size_t group_count,
+                             const uint32_t *reducers, const uint32_t *values,
+                             size_t reducer_count, uint32_t *out_step);
 
-/* Record a step and build it under the package: its plan and, when it
- * answers models, the statements that fetch them. Every statement is fixed
- * here, so explain needs no connection and shows the program every target
- * runs. Staging works on direct and proxy transactions; models over the
- * answer limits refuse the commit. The outcome is owned canonical JSON:
- * {"kind":"count"|"exists","value":..}, {"kind":"values","rows":[..]} or
- * {"kind":"models","rows":n,"models":..}. Close byte buffers with
- * type_bridge_canonical_bytes_close. */
+/* Firing. A statement is `count` step ids joined in order (their stages
+ * run in order; the last step is the result), answering as `result`
+ * (TYPE_BRIDGE_PLAN_STEP_ROWS, _FIRST, _ONE, _COUNT or _EXISTS). It is
+ * built under the target's package, which must be the plan's. read and
+ * write run it in their own transaction (write commits); stage_step queues
+ * it on a staged transaction and staged_step_rows answers after commit.
+ * Firing does not consume the plan. Rows are owned: free them with
+ * type_bridge_rows_result_free; they outlive the plan and the transaction,
+ * and every view borrows them. COUNT and EXISTS answer one row of one
+ * integer_64 or bool cell. explain needs no connection: owned canonical
+ * typebridge.execution-program-explanation/v1 JSON of the program every
+ * target runs, closed with type_bridge_canonical_bytes_close. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_build_step(const type_bridge_plan_builder_t *builder,
-                                    uint32_t step,
-                                    const type_bridge_schema_package_t *package,
-                                    type_bridge_step_program_t **out_program,
-                                    type_bridge_execution_diagnostics_t **out_diagnostics);
+type_bridge_database_read(const type_bridge_database_t *database,
+                          type_bridge_plan_builder_t *plan, const uint32_t *steps,
+                          size_t count, uint32_t result, type_bridge_rows_result_t **out_rows,
+                          type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_step_program_explain(const type_bridge_step_program_t *program,
-                                 type_bridge_canonical_bytes_t **out_bytes,
-                                 type_bridge_execution_diagnostics_t **out_diagnostics);
-/* The program's provider statements as UTF-8 text, separated by a blank
- * line: the text every SDK prints. */
+type_bridge_database_write(const type_bridge_database_t *database,
+                           type_bridge_plan_builder_t *plan, const uint32_t *steps,
+                           size_t count, uint32_t result, type_bridge_rows_result_t **out_rows,
+                           type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_step_program_explain_text(const type_bridge_step_program_t *program,
-                                      type_bridge_canonical_bytes_t **out_bytes,
-                                      type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API void TYPE_BRIDGE_CALL
-type_bridge_step_program_free(type_bridge_step_program_t **program);
+type_bridge_proxy_connection_read(const type_bridge_proxy_connection_t *proxy,
+                                  type_bridge_plan_builder_t *plan, const uint32_t *steps,
+                                  size_t count, uint32_t result,
+                                  type_bridge_rows_result_t **out_rows,
+                                  type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_write(const type_bridge_proxy_connection_t *proxy,
+                                   type_bridge_plan_builder_t *plan, const uint32_t *steps,
+                                   size_t count, uint32_t result,
+                                   type_bridge_rows_result_t **out_rows,
+                                   type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_explain(type_bridge_plan_builder_t *plan, const uint32_t *steps,
+                              size_t count, uint32_t result,
+                              type_bridge_canonical_bytes_t **out_bytes,
+                              type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_staged_transaction_stage_step(
-    type_bridge_staged_transaction_t *transaction,
-    const type_bridge_step_program_t *program, type_bridge_staged_step_t **out_staged,
+    type_bridge_staged_transaction_t *transaction, type_bridge_plan_builder_t *plan,
+    const uint32_t *steps, size_t count, uint32_t result,
+    type_bridge_staged_step_t **out_staged,
     type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_staged_step_outcome(const type_bridge_staged_step_t *staged,
-                                type_bridge_canonical_bytes_t **out_bytes,
-                                type_bridge_execution_diagnostics_t **out_diagnostics);
+type_bridge_staged_step_rows(const type_bridge_staged_step_t *staged,
+                             type_bridge_rows_result_t **out_rows,
+                             type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API void TYPE_BRIDGE_CALL
 type_bridge_staged_step_free(type_bridge_staged_step_t **staged);
 

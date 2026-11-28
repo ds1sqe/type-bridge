@@ -184,15 +184,72 @@ impl TypeBridgeStagedTransaction {
 }
 
 impl TypeBridgeStagedTransaction {
-    /// Stage a step program under this transaction's debug listener.
-    /// The connection target this transaction's models come from.
-    pub(crate) fn projected_origin(&self) -> type_bridge_orm::ProjectedQueryOrigin {
-        match &self.owner {
-            StagedOwner::Database(guard) => guard.projected_origin(),
-            StagedOwner::Proxy(_) => type_bridge_orm::ProjectedQueryOrigin::remote_unbound(),
-        }
+    /// Open a deferred transaction on a direct database.
+    pub(crate) fn open_database(
+        database: &TypeBridgeDatabase,
+        options: TransactionOptions,
+    ) -> Result<Self, SdkExecutionDiagnostic> {
+        let (transaction, guard) = database.staged_transaction(options)?;
+        Ok(Self {
+            transaction,
+            poisoned: false,
+            owner: StagedOwner::Database(guard),
+            pending_views: Vec::new(),
+        })
     }
 
+    /// Open a deferred transaction on a proxy connection.
+    pub(crate) fn open_proxy(
+        proxy: &TypeBridgeProxyConnection,
+        options: TransactionOptions,
+    ) -> Result<Self, SdkExecutionDiagnostic> {
+        let (transaction, guard) = proxy.staged_transaction(options)?;
+        Ok(Self {
+            transaction,
+            poisoned: false,
+            owner: StagedOwner::Proxy(guard),
+            pending_views: Vec::new(),
+        })
+    }
+
+    /// The connection target this transaction's models come from.
+    pub(crate) fn projected_origin(&self) -> type_bridge_orm::ProjectedQueryOrigin {
+        self.owner.projected_origin()
+    }
+
+    /// Commit every staged statement. A commit that panics leaves the
+    /// transaction poisoned: only rollback and close admit it then.
+    pub(crate) fn commit_now(
+        &mut self,
+        span: &tracing::Span,
+    ) -> Result<(), SdkExecutionDiagnostic> {
+        if self.poisoned {
+            return Err(poisoned_transaction_diagnostic());
+        }
+        self.poisoned = true;
+        let outcome = self.owner.block_on(
+            self.transaction
+                .commit()
+                // The provider may poll on another thread; the span follows it.
+                .instrument(span.clone()),
+        );
+        self.poisoned = false;
+        for state in self
+            .pending_views
+            .drain(..)
+            .filter_map(|state| state.upgrade())
+        {
+            state.prepare();
+        }
+        outcome.map_err(|error| error.diagnostic())
+    }
+
+    /// Close (and roll back) the transaction.
+    pub(crate) fn close(mut self) {
+        let _ = self.transaction.close();
+    }
+
+    /// Stage a step program under this transaction's debug listener.
     pub(crate) fn stage_step(
         &mut self,
         program: &type_bridge_orm::step_program::StepProgram,
@@ -705,16 +762,11 @@ pub unsafe extern "C" fn type_bridge_database_transaction_with_options(
         }
         // SAFETY: a non-null database is a live handle by contract.
         let database = unsafe { &*database };
-        let (transaction, database) = match database.staged_transaction(options.with_kind(kind)) {
-            Ok(value) => value,
-            Err(diagnostic) => return return_execution_error(diagnostic, out_diagnostics),
-        };
-        let handle = Box::new(TypeBridgeStagedTransaction {
-            transaction,
-            poisoned: false,
-            owner: StagedOwner::Database(database),
-            pending_views: Vec::new(),
-        });
+        let handle =
+            match TypeBridgeStagedTransaction::open_database(database, options.with_kind(kind)) {
+                Ok(transaction) => Box::new(transaction),
+                Err(diagnostic) => return return_execution_error(diagnostic, out_diagnostics),
+            };
         // SAFETY: the output slot was fenced and initialized above.
         unsafe { out_transaction.write_unaligned(Box::into_raw(handle)) };
         TypeBridgeStatus::Ok
@@ -790,16 +842,10 @@ pub unsafe extern "C" fn type_bridge_proxy_connection_transaction_with_options(
         }
         // SAFETY: a non-null connection is a live handle by contract.
         let proxy = unsafe { &*proxy };
-        let (transaction, guard) = match proxy.staged_transaction(options.with_kind(kind)) {
-            Ok(value) => value,
+        let handle = match TypeBridgeStagedTransaction::open_proxy(proxy, options.with_kind(kind)) {
+            Ok(transaction) => Box::new(transaction),
             Err(diagnostic) => return return_execution_error(diagnostic, out_diagnostics),
         };
-        let handle = Box::new(TypeBridgeStagedTransaction {
-            transaction,
-            poisoned: false,
-            owner: StagedOwner::Proxy(guard),
-            pending_views: Vec::new(),
-        });
         // SAFETY: the output slot was fenced and initialized above.
         unsafe { out_transaction.write_unaligned(Box::into_raw(handle)) };
         TypeBridgeStatus::Ok
@@ -979,27 +1025,9 @@ unsafe fn finish_commit(
     guarded(|| {
         // SAFETY: a non-null handle is live and not shared across threads by contract.
         let handle = unsafe { &mut *transaction };
-        if handle.poisoned {
-            return return_execution_error(poisoned_transaction_diagnostic(), out_diagnostics);
-        }
-        handle.poisoned = true;
-        let tx = &mut handle.transaction;
-        let outcome = handle.owner.block_on(
-            tx.commit()
-                // The provider may poll on another thread; the span follows it.
-                .instrument(entry.clone()),
-        );
-        handle.poisoned = false;
-        for state in handle
-            .pending_views
-            .drain(..)
-            .filter_map(|state| state.upgrade())
-        {
-            state.prepare();
-        }
-        match outcome {
+        match handle.commit_now(&entry) {
             Ok(()) => TypeBridgeStatus::Ok,
-            Err(error) => return_execution_error(error.diagnostic(), out_diagnostics),
+            Err(diagnostic) => return_execution_error(diagnostic, out_diagnostics),
         }
     })
 }

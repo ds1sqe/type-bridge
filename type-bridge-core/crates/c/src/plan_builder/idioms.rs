@@ -1,8 +1,16 @@
-//! Typed C values over the existing core recorder.
+//! Typed C values over the existing core recorder, and over step values.
+//!
+//! A carrier is a recorded value (a field, binding or expression of the
+//! recording) or a step value of the plan object (from a `*_step_field`
+//! call). Literals join either; arithmetic and comparisons over a step value
+//! give step values and step conditions, and the `*_step_value` and
+//! `type_bridge_plan_step_condition` calls name them as step ids. The two
+//! kinds never mix.
 use super::*;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::query_plan::Site;
+use type_bridge_contract::query_steps::Value;
 
 const NULL: u32 = 0;
 const LITERAL: u32 = 1;
@@ -10,6 +18,8 @@ const BINDING: u32 = 2;
 const EXPRESSION: u32 = 3;
 const POISON: u32 = 4;
 const FIELD: u32 = 5;
+/// A step value (carrier) or a step condition (`tb_cond_t`) named by its id.
+const STEP: u32 = 6;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -347,6 +357,52 @@ impl TypeBridgePlanBuilder {
     }
 }
 
+impl TypeBridgePlanBuilder {
+    /// A step value from a step carrier or a literal; a recorded value is
+    /// refused, a poisoned one reports its constructor.
+    fn step_operand(&mut self, operand: &OperandValue) -> Option<Value> {
+        match operand.base.kind {
+            STEP => self.step_value(operand.base.id),
+            LITERAL => match operand.literal.clone().parse(self.core.limits().codec) {
+                Ok(value) => Some(Value::literal(value)),
+                Err(error) => {
+                    self.fail(error);
+                    None
+                }
+            },
+            POISON => {
+                self.fail(constructor_error(operand.base.id));
+                None
+            }
+            _ => {
+                self.fail(operand_invalid());
+                None
+            }
+        }
+    }
+
+    /// Name a carrier of this builder as a step value id.
+    fn lower_step_value(
+        &mut self,
+        pointer: *mut TypeBridgePlanBuilder,
+        value: OperandValue,
+    ) -> u32 {
+        let value = if !value.base.builder.is_null() && value.base.builder != pointer.cast() {
+            self.fail(id_unknown());
+            None
+        } else if value.base.kind == STEP {
+            // Keep the id: the identity of a value is its step value.
+            return match self.step_value(value.base.id) {
+                Some(_) => value.base.id,
+                None => self.push_value(None),
+            };
+        } else {
+            self.step_operand(&value)
+        };
+        self.push_value(value)
+    }
+}
+
 fn arithmetic(left: OperandValue, right: OperandValue, op: ArithOp, constructor: u32) -> ValueBase {
     let source = if !left.base.builder.is_null() {
         left.base
@@ -370,6 +426,17 @@ fn arithmetic(left: OperandValue, right: OperandValue, op: ArithOp, constructor:
                 "the operands belong to different builders",
             ));
             return ValueBase::poison(constructor);
+        }
+        if left.base.kind == STEP || right.base.kind == STEP {
+            let value = match (builder.step_operand(&left), builder.step_operand(&right)) {
+                (Some(lhs), Some(rhs)) => Value::arith(op, lhs, rhs),
+                _ => return ValueBase::poison(constructor),
+            };
+            return ValueBase {
+                kind: STEP,
+                id: builder.push_value(Some(value)),
+                ..source
+            };
         }
         for operand in [&left, &right] {
             if operand.base.kind == EXPRESSION
@@ -615,6 +682,17 @@ fn comparison(
             ));
             return TypeBridgePlanCondition::poison(constructor);
         }
+        if left.base.kind == STEP || right.base.kind == STEP {
+            let condition = match (builder.step_operand(&left), builder.step_operand(&right)) {
+                (Some(lhs), Some(rhs)) => lhs.compare(comparator, &rhs),
+                _ => return TypeBridgePlanCondition::poison(constructor),
+            };
+            return TypeBridgePlanCondition {
+                builder: source.builder,
+                kind: STEP,
+                id: builder.push_condition(Some(condition)),
+            };
+        }
         let Some(site) = builder.typed_site(source) else {
             return TypeBridgePlanCondition::poison(constructor);
         };
@@ -694,6 +772,105 @@ pub unsafe extern "C" fn type_bridge_plan_require(
         }
         statement_status(recorder)
     })
+}
+
+/// Name a typed condition over step values as a step condition id. A
+/// poisoned or recorded condition is kept on the plan and named by an id
+/// that fails when the statement is built.
+///
+/// # Safety
+/// `builder` is null or live and exclusively borrowed; `out_condition` is
+/// one writable, possibly unaligned, slot.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_plan_step_condition(
+    builder: *mut TypeBridgePlanBuilder,
+    condition: TypeBridgePlanCondition,
+    out_condition: *mut u32,
+) -> TypeBridgeStatus {
+    // SAFETY: forwarded pointer contract.
+    unsafe {
+        super::run(builder, Some(out_condition), &[], |b| {
+            if condition.kind == POISON {
+                b.fail(constructor_error(condition.id));
+            } else if condition.kind != STEP || condition.builder != builder.cast() {
+                b.fail(id_unknown());
+            } else if b.step_condition(condition.id).is_some() {
+                return condition.id;
+            }
+            b.push_condition(None)
+        })
+    }
+}
+
+/// The value of a step thing's registered field as a step carrier.
+fn step_field(builder: *mut TypeBridgePlanBuilder, thing: u32, field: u32) -> ValueBase {
+    if builder.is_null() {
+        return ValueBase::poison(9);
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: the caller lends its live, exclusively used builder.
+        let recorder = unsafe { &mut *builder };
+        let value = match (recorder.step_thing(thing), recorder.field_id(field)) {
+            (Some(thing), Some(field)) => thing.field(field.attribute().clone()),
+            _ => return ValueBase::poison(9),
+        };
+        ValueBase {
+            builder: builder.cast(),
+            kind: STEP,
+            id: recorder.push_value(Some(value)),
+            owner: 0,
+            field: 0,
+        }
+    }))
+    .unwrap_or_else(|_| ValueBase::poison(9))
+}
+
+macro_rules! step_field {
+    ($ty:ident, $function:ident, $empty:expr) => {
+        /// The value of a step thing's registered field, typed; an unknown
+        /// thing or field is kept on the plan and gives a poisoned value.
+        ///
+        /// # Safety
+        /// `builder` is null or live and exclusively borrowed for the call.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $function(
+            builder: *mut TypeBridgePlanBuilder,
+            thing: u32,
+            field: u32,
+        ) -> $ty {
+            $ty {
+                base: step_field(builder, thing, field),
+                literal: $empty,
+            }
+        }
+    };
+}
+
+macro_rules! step_value {
+    ($ty:ident, $function:ident) => {
+        /// Name a typed value of this plan object (a step value or a
+        /// literal) as a step value id. A literal is validated here; a
+        /// poisoned, recorded or foreign value is kept on the plan and named
+        /// by an id that fails when the statement is built.
+        ///
+        /// # Safety
+        /// `builder` is null or live and exclusively borrowed; a literal's
+        /// bytes are readable for the call; `out_value` is one writable,
+        /// possibly unaligned, slot.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $function(
+            builder: *mut TypeBridgePlanBuilder,
+            value: $ty,
+            out_value: *mut u32,
+        ) -> TypeBridgeStatus {
+            // SAFETY: forwarded pointer contract.
+            unsafe {
+                super::run(builder, Some(out_value), &[], |b| {
+                    b.lower_step_value(builder, value.operand())
+                })
+            }
+        }
+    };
 }
 
 #[derive(Clone, Copy)]
@@ -1450,3 +1627,82 @@ column!(
 );
 column!(TypeBridgePlanDecimal, type_bridge_plan_decimal_column, 8);
 column!(TypeBridgePlanDuration, type_bridge_plan_duration_column, 9);
+
+step_value!(
+    TypeBridgePlanInteger64,
+    type_bridge_plan_integer_64_step_value
+);
+step_value!(
+    TypeBridgePlanDouble64,
+    type_bridge_plan_double_64_step_value
+);
+step_value!(TypeBridgePlanBoolean, type_bridge_plan_bool_step_value);
+step_value!(TypeBridgePlanString, type_bridge_plan_string_step_value);
+step_value!(TypeBridgePlanDate, type_bridge_plan_date_step_value);
+step_value!(TypeBridgePlanDateTime, type_bridge_plan_datetime_step_value);
+step_value!(
+    TypeBridgePlanDateTimeTz,
+    type_bridge_plan_datetime_tz_step_value
+);
+step_value!(TypeBridgePlanDecimal, type_bridge_plan_decimal_step_value);
+step_value!(TypeBridgePlanDuration, type_bridge_plan_duration_step_value);
+
+step_field!(
+    TypeBridgePlanInteger64,
+    type_bridge_plan_integer_64_step_field,
+    0
+);
+step_field!(
+    TypeBridgePlanDouble64,
+    type_bridge_plan_double_64_step_field,
+    0.0
+);
+step_field!(TypeBridgePlanBoolean, type_bridge_plan_bool_step_field, 0);
+step_field!(
+    TypeBridgePlanString,
+    type_bridge_plan_string_step_field,
+    TypeBridgeByteView {
+        data: ptr::null(),
+        length: 0
+    }
+);
+step_field!(
+    TypeBridgePlanDate,
+    type_bridge_plan_date_step_field,
+    TypeBridgeByteView {
+        data: ptr::null(),
+        length: 0
+    }
+);
+step_field!(
+    TypeBridgePlanDateTime,
+    type_bridge_plan_datetime_step_field,
+    TypeBridgeByteView {
+        data: ptr::null(),
+        length: 0
+    }
+);
+step_field!(
+    TypeBridgePlanDateTimeTz,
+    type_bridge_plan_datetime_tz_step_field,
+    TypeBridgeByteView {
+        data: ptr::null(),
+        length: 0
+    }
+);
+step_field!(
+    TypeBridgePlanDecimal,
+    type_bridge_plan_decimal_step_field,
+    TypeBridgeByteView {
+        data: ptr::null(),
+        length: 0
+    }
+);
+step_field!(
+    TypeBridgePlanDuration,
+    type_bridge_plan_duration_step_field,
+    TypeBridgeByteView {
+        data: ptr::null(),
+        length: 0
+    }
+);

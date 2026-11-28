@@ -427,6 +427,22 @@ impl Drop for OpenPackage {
     }
 }
 
+/// The first diagnostic's code; closes the live handle.
+fn take_code(mut diagnostics: *mut TypeBridgeExecutionDiagnostics) -> String {
+    // SAFETY: the diagnostics handle is live; the view borrows it.
+    unsafe {
+        let mut item = std::mem::MaybeUninit::<TypeBridgeExecutionDiagnosticViewV1>::uninit();
+        assert_eq!(
+            type_bridge_execution_diagnostics_get_v1(diagnostics, 0, item.as_mut_ptr()),
+            TypeBridgeStatus::Ok
+        );
+        let item = item.assume_init();
+        let code = std::slice::from_raw_parts(item.code.data, item.code.length).to_vec();
+        type_bridge_execution_diagnostics_close(&mut diagnostics);
+        String::from_utf8(code).unwrap()
+    }
+}
+
 /// Owned builder whose calls must keep the pointer contract.
 struct B(*mut Builder);
 
@@ -466,20 +482,7 @@ impl B {
         };
         if status != TypeBridgeStatus::Ok {
             assert!(plan.is_null() && !diagnostics.is_null());
-            // SAFETY: the diagnostics handle is live; the view borrows it.
-            let code = unsafe {
-                let mut item =
-                    std::mem::MaybeUninit::<TypeBridgeExecutionDiagnosticViewV1>::uninit();
-                assert_eq!(
-                    type_bridge_execution_diagnostics_get_v1(diagnostics, 0, item.as_mut_ptr()),
-                    TypeBridgeStatus::Ok
-                );
-                let item = item.assume_init();
-                let code = std::slice::from_raw_parts(item.code.data, item.code.length).to_vec();
-                type_bridge_execution_diagnostics_close(&mut diagnostics);
-                String::from_utf8(code).unwrap()
-            };
-            return Err((status, code));
+            return Err((status, take_code(diagnostics)));
         }
         assert!(diagnostics.is_null());
         let mut length = 0;
@@ -2675,56 +2678,17 @@ int main(void) {{
     }
 }
 
-type StepProgram = c_void;
 type StagedStep = c_void;
 type CanonicalBytes = c_void;
 type Runtime = c_void;
 type Database = c_void;
 type StagedTransaction = c_void;
+type RowsResult = c_void;
 
+const STEP_ROWS: u32 = 0;
 const STEP_COUNT: u32 = 3;
-const STEP_EXACT: u32 = 1;
-const LESS_OR_EQUAL: u32 = 4;
-const STEP_COLUMN_MODEL: u32 = 1;
-const STEP_COLUMN_COLLECT: u32 = 4;
-const STEP_ASCENDING: u32 = 1;
 
 unsafe extern "C" {
-    fn type_bridge_plan_step_links(
-        b: *mut Builder,
-        relation: u32,
-        role: u32,
-        player: u32,
-        out: *mut u32,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_plan_step_select(
-        b: *mut Builder,
-        kinds: *const u32,
-        columns: *const u32,
-        count: usize,
-        out: *mut u32,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_plan_step_sort(
-        b: *mut Builder,
-        step: u32,
-        values: *const u32,
-        directions: *const u32,
-        count: usize,
-        out: *mut u32,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_plan_step_limit(
-        b: *mut Builder,
-        step: u32,
-        rows: u64,
-        out: *mut u32,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_plan_step_thing(
-        b: *mut Builder,
-        mode: u32,
-        ty: u32,
-        out: *mut u32,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_plan_step_of(b: *mut Builder, thing: u32, out: *mut u32) -> TypeBridgeStatus;
     fn type_bridge_plan_step_thing_key(
         b: *mut Builder,
         ty: u32,
@@ -2738,29 +2702,28 @@ unsafe extern "C" {
         condition: u32,
         out: *mut u32,
     ) -> TypeBridgeStatus;
-    fn type_bridge_plan_step_field(
+    fn type_bridge_plan_integer_64_step_field(
         b: *mut Builder,
         thing: u32,
         field: u32,
+    ) -> TypeBridgePlanInteger64;
+    fn type_bridge_plan_integer_64_step_value(
+        b: *mut Builder,
+        value: TypeBridgePlanInteger64,
         out: *mut u32,
     ) -> TypeBridgeStatus;
-    fn type_bridge_plan_step_literal(
+    fn type_bridge_plan_string_step_value(
         b: *mut Builder,
-        value: u32,
+        value: TypeBridgePlanString,
         out: *mut u32,
     ) -> TypeBridgeStatus;
-    fn type_bridge_plan_step_arith(
+    fn type_bridge_plan_integer_64_le(
+        left: TypeBridgePlanInteger64,
+        right: TypeBridgePlanInteger64,
+    ) -> TypeBridgePlanCondition;
+    fn type_bridge_plan_step_condition(
         b: *mut Builder,
-        op: u32,
-        left: u32,
-        right: u32,
-        out: *mut u32,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_plan_step_compare(
-        b: *mut Builder,
-        left: u32,
-        comparator: u32,
-        right: u32,
+        condition: TypeBridgePlanCondition,
         out: *mut u32,
     ) -> TypeBridgeStatus;
     fn type_bridge_plan_step_set(
@@ -2785,66 +2748,38 @@ unsafe extern "C" {
         out_step: *mut u32,
         out_thing: *mut u32,
     ) -> TypeBridgeStatus;
-    fn type_bridge_plan_step_join(
+    fn type_bridge_plan_step_explain(
         b: *mut Builder,
         steps: *const u32,
         count: usize,
-        out: *mut u32,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_plan_step_result(
-        b: *mut Builder,
-        step: u32,
         result: u32,
-        out: *mut u32,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_plan_builder_build_step(
-        b: *const Builder,
-        step: u32,
-        package: *const TypeBridgeSchemaPackage,
-        out: *mut *mut StepProgram,
-        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_step_program_explain(
-        program: *const StepProgram,
         out: *mut *mut CanonicalBytes,
         out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_step_program_free(program: *mut *mut StepProgram);
-    fn type_bridge_step_program_explain_text(
-        program: *const StepProgram,
-        out: *mut *mut CanonicalBytes,
-        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_plan_step_unset(
-        b: *mut Builder,
-        thing: u32,
-        fields: *const u32,
-        count: usize,
-        out: *mut u32,
     ) -> TypeBridgeStatus;
     #[allow(clippy::too_many_arguments)]
-    fn type_bridge_plan_step_insert_rows(
-        b: *mut Builder,
-        ty: u32,
-        put: u8,
-        fields: *const u32,
-        field_count: usize,
-        values: *const u32,
-        row_count: usize,
-        out: *mut u32,
-    ) -> TypeBridgeStatus;
     fn type_bridge_staged_transaction_stage_step(
         transaction: *mut StagedTransaction,
-        program: *const StepProgram,
+        b: *mut Builder,
+        steps: *const u32,
+        count: usize,
+        result: u32,
         out: *mut *mut StagedStep,
         out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     ) -> TypeBridgeStatus;
-    fn type_bridge_staged_step_outcome(
+    fn type_bridge_staged_step_rows(
         staged: *const StagedStep,
-        out: *mut *mut CanonicalBytes,
+        out: *mut *mut RowsResult,
         out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     ) -> TypeBridgeStatus;
     fn type_bridge_staged_step_free(staged: *mut *mut StagedStep);
+    fn type_bridge_rows_result_integer_64(
+        rows: *const RowsResult,
+        row: usize,
+        column: usize,
+        out: *mut i64,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_rows_result_free(rows: *mut *mut RowsResult);
     fn type_bridge_canonical_bytes_view(
         bytes: *const CanonicalBytes,
         out: *mut TypeBridgeByteView,
@@ -2905,10 +2840,23 @@ fn take_bytes(mut bytes: *mut CanonicalBytes) -> String {
     }
 }
 
-/// The design's purchase as native steps on the plan object: the item in
-/// stock, a buyer who can pay, take one, charge the price, record the
-/// purchase; counted when `counted`.
-fn step_purchase(p: &B, order: &str, counted: bool) -> u32 {
+/// A step plan captured under `package`.
+fn step_plan(package: &OpenPackage) -> B {
+    let mut pointer = ptr::null_mut();
+    // SAFETY: a live package and a writable owner output.
+    unsafe {
+        assert_eq!(
+            type_bridge_plan_builder_new_with_package(package.handle, ptr::null(), &mut pointer),
+            TypeBridgeStatus::Ok
+        );
+    }
+    B(pointer)
+}
+
+/// The design's purchase as native steps on the plan object, with typed
+/// values: the item in stock, a buyer who can pay, take one, charge the
+/// price, record the purchase.
+fn step_purchase(p: &B, order: &str) -> [u32; 3] {
     // SAFETY (every call below): a live builder, valid views and arrays,
     // and one writable output slot per id.
     unsafe {
@@ -2932,41 +2880,53 @@ fn step_purchase(p: &B, order: &str, counted: bool) -> u32 {
         };
         let (buyer_role, item_role) = (role("buyer"), role("item"));
         let text = |value: &str| {
-            let value = p.id(|b, out| type_bridge_plan_builder_value_string(b, p.text(value), out));
-            p.id(|b, out| type_bridge_plan_step_literal(b, value, out))
+            p.id(|b, out| {
+                type_bridge_plan_string_step_value(
+                    b,
+                    type_bridge_plan_string_literal(p.text(value)),
+                    out,
+                )
+            })
         };
-        let long = |value| {
-            let value = p.id(|b, out| type_bridge_plan_builder_value_integer_64(b, value, out));
-            p.id(|b, out| type_bridge_plan_step_literal(b, value, out))
-        };
-        let field = |thing, field| p.id(|b, out| type_bridge_plan_step_field(b, thing, field, out));
-        let compare = |left, comparator, right| {
-            p.id(|b, out| type_bridge_plan_step_compare(b, left, comparator, right, out))
-        };
+        let field = |thing, field| type_bridge_plan_integer_64_step_field(p.0, thing, field);
+        let value = |value| p.id(|b, out| type_bridge_plan_integer_64_step_value(b, value, out));
         let and = |thing, condition| {
+            let condition = p.id(|b, out| type_bridge_plan_step_condition(b, condition, out));
             p.id(|b, out| type_bridge_plan_step_thing_and(b, thing, condition, out))
         };
         let key = |ty, field, value| {
             p.id(|b, out| type_bridge_plan_step_thing_key(b, ty, field, value, out))
         };
-        let sub =
-            |left, right| p.id(|b, out| type_bridge_plan_step_arith(b, SUB, left, right, out));
+        let one = || type_bridge_plan_integer_64_literal(1);
 
         let item = key(item_type, item_key, text("I1"));
-        let item = and(item, compare(field(item, stock), GREATER, long(0)));
+        let item = and(
+            item,
+            type_bridge_plan_integer_64_gt(
+                field(item, stock),
+                type_bridge_plan_integer_64_literal(0),
+            ),
+        );
         let buyer = key(account_type, account_key, text("A1"));
         let buyer = and(
             buyer,
-            compare(field(item, price), LESS_OR_EQUAL, field(buyer, balance)),
+            type_bridge_plan_integer_64_le(field(item, price), field(buyer, balance)),
         );
         let set = |thing, field, value| {
             p.id(|b, out| type_bridge_plan_step_set(b, thing, &field, &value, 1, out))
         };
-        let take = set(item, stock, sub(field(item, stock), long(1)));
+        let take = set(
+            item,
+            stock,
+            value(type_bridge_plan_integer_64_sub(field(item, stock), one())),
+        );
         let charge = set(
             buyer,
             balance,
-            sub(field(buyer, balance), field(item, price)),
+            value(type_bridge_plan_integer_64_sub(
+                field(buyer, balance),
+                field(item, price),
+            )),
         );
         let (fields, values) = ([order_id], [text(order)]);
         let (roles, players) = ([buyer_role, item_role], [buyer, item]);
@@ -2988,53 +2948,38 @@ fn step_purchase(p: &B, order: &str, counted: bool) -> u32 {
             ),
             TypeBridgeStatus::Ok
         );
-        let steps = [take, charge, record];
-        let joined = p.id(|b, out| type_bridge_plan_step_join(b, steps.as_ptr(), 3, out));
-        if counted {
-            p.id(|b, out| type_bridge_plan_step_result(b, joined, STEP_COUNT, out))
-        } else {
-            joined
-        }
+        [take, charge, record]
     }
 }
 
-/// Build a recorded step under `package`; owned by the caller.
-fn build_step(p: &B, step: u32, package: &OpenPackage) -> *mut StepProgram {
-    let mut program = ptr::null_mut();
+fn explain_steps(p: &B, steps: &[u32], result: u32) -> String {
+    let mut bytes = ptr::null_mut();
     let mut diagnostics = ptr::null_mut();
-    // SAFETY: live handles and two distinct output slots.
+    // SAFETY: a live plan, a readable id array and two distinct output slots.
     let status = unsafe {
-        type_bridge_plan_builder_build_step(
+        type_bridge_plan_step_explain(
             p.0,
-            step,
-            package.handle,
-            &mut program,
+            steps.as_ptr(),
+            steps.len(),
+            result,
+            &mut bytes,
             &mut diagnostics,
         )
     };
-    assert_eq!(status, TypeBridgeStatus::Ok, "the step builds");
-    assert!(diagnostics.is_null() && !program.is_null());
-    program
-}
-
-fn explain_step(program: *const StepProgram) -> String {
-    let mut bytes = ptr::null_mut();
-    let mut diagnostics = ptr::null_mut();
-    // SAFETY: a live program and two distinct output slots.
-    let status = unsafe { type_bridge_step_program_explain(program, &mut bytes, &mut diagnostics) };
-    assert_eq!(status, TypeBridgeStatus::Ok);
+    assert_eq!(status, TypeBridgeStatus::Ok, "the statement explains");
+    assert!(diagnostics.is_null());
     take_bytes(bytes)
 }
 
 #[test]
-fn c_step_purchase_builds_the_recorded_purchase_and_explains_offline() {
+fn c_step_purchase_explains_the_recorded_purchase_offline() {
     let fixture = purchase_package();
     let package = OpenPackage::new(&fixture);
-    let p = B::new();
-    let counted = step_purchase(&p, "O1", true);
-    let mut program = build_step(&p, counted, &package);
-    // No connection: the program is the one the same calls record one by
-    // one, so their explanations (plan fingerprint and statements) match.
+    let p = step_plan(&package);
+    let steps = step_purchase(&p, "O1");
+    // No connection: the counted statement is the program the same calls
+    // record one by one, so their explanations (plan fingerprint and
+    // statements) match.
     let recorded = fixture.step_recording("O1", "I1", "A1");
     let expected = type_bridge_orm::execution_program::ExecutionProgram::Bound(
         std::slice::from_ref(&recorded),
@@ -3043,15 +2988,14 @@ fn c_step_purchase_builds_the_recorded_purchase_and_explains_offline() {
     .unwrap()
     .canonical_bytes()
     .unwrap();
-    assert_eq!(explain_step(program), String::from_utf8(expected).unwrap());
-    // SAFETY: the program handle is owned here.
-    unsafe { type_bridge_step_program_free(&mut program) };
-    assert!(program.is_null());
-
-    // Ending in its write, the purchase also fetches the purchase it wrote.
-    let modelled = step_purchase(&p, "O2", false);
-    let mut program = build_step(&p, modelled, &package);
-    let explained: serde_json::Value = serde_json::from_str(&explain_step(program)).unwrap();
+    assert_eq!(
+        explain_steps(&p, &steps, STEP_COUNT),
+        String::from_utf8(expected).unwrap()
+    );
+    // Answering rows, the purchase also fetches the purchase it wrote; the
+    // plan is not consumed by explaining.
+    let explained: serde_json::Value =
+        serde_json::from_str(&explain_steps(&p, &steps, STEP_ROWS)).unwrap();
     let statement = explained["steps"][0]["plan"]["statements"][0]
         .as_str()
         .unwrap();
@@ -3059,154 +3003,9 @@ fn c_step_purchase_builds_the_recorded_purchase_and_explains_offline() {
         statement.contains("insert") && statement.contains("fetch"),
         "{statement}"
     );
-    // SAFETY: as above.
-    unsafe { type_bridge_step_program_free(&mut program) };
 }
 
-#[test]
-fn c_step_rows_and_unset_build_and_explain_as_text() {
-    const NO_VALUE: u32 = u32::MAX;
-    let fixture = purchase_package();
-    let package = OpenPackage::new(&fixture);
-    let p = B::new();
-    // SAFETY (every call below): a live builder, valid views and arrays,
-    // and one writable output slot per id.
-    let (rows, unset) = unsafe {
-        let item_type =
-            p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("item"), out));
-        let owns = |attribute: &str| {
-            p.id(|b, out| type_bridge_plan_builder_owns(b, item_type, p.text(attribute), out))
-        };
-        let (item_key, price) = (owns("item-id"), owns("price"));
-        let literal = |value| p.id(|b, out| type_bridge_plan_step_literal(b, value, out));
-        let text = |value: &str| {
-            literal(p.id(|b, out| type_bridge_plan_builder_value_string(b, p.text(value), out)))
-        };
-        let long = |value| {
-            literal(p.id(|b, out| type_bridge_plan_builder_value_integer_64(b, value, out)))
-        };
-        // Two rows, the second without a price: two field shapes.
-        let fields = [item_key, price];
-        let values = [text("N1"), long(5), text("N2"), NO_VALUE];
-        let rows = p.id(|b, out| {
-            type_bridge_plan_step_insert_rows(
-                b,
-                item_type,
-                0,
-                fields.as_ptr(),
-                2,
-                values.as_ptr(),
-                2,
-                out,
-            )
-        });
-        let item = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, item_type, out));
-        let unset = p.id(|b, out| type_bridge_plan_step_unset(b, item, &price, 1, out));
-        (rows, unset)
-    };
-    for (step, statements) in [(rows, 2), (unset, 1)] {
-        let mut program = build_step(&p, step, &package);
-        let explained: serde_json::Value = serde_json::from_str(&explain_step(program)).unwrap();
-        let listed: Vec<String> = explained["steps"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .flat_map(|step| step["plan"]["statements"].as_array().unwrap().clone())
-            .map(|statement| statement.as_str().unwrap().to_owned())
-            .collect();
-        assert_eq!(listed.len(), statements, "{explained:#}");
-        let mut bytes = ptr::null_mut();
-        let mut diagnostics = ptr::null_mut();
-        // SAFETY: a live program and two distinct output slots.
-        let status =
-            unsafe { type_bridge_step_program_explain_text(program, &mut bytes, &mut diagnostics) };
-        assert_eq!(status, TypeBridgeStatus::Ok);
-        // The text is the explanation's statements, as every SDK prints it.
-        assert_eq!(take_bytes(bytes), listed.join("\n\n"));
-        // SAFETY: the program handle is owned here.
-        unsafe { type_bridge_step_program_free(&mut program) };
-    }
-}
-
-#[test]
-fn c_step_ids_unknown_to_the_plan_object_surface_when_built() {
-    let fixture = purchase_package();
-    let package = OpenPackage::new(&fixture);
-    let p = B::new();
-    // SAFETY: a live builder and one writable slot.
-    let step = p.id(|b, out| unsafe { type_bridge_plan_step_result(b, 7, STEP_COUNT, out) });
-    let mut program = ptr::null_mut();
-    let mut diagnostics = ptr::null_mut();
-    // SAFETY: live handles and two distinct output slots.
-    let status = unsafe {
-        type_bridge_plan_builder_build_step(
-            p.0,
-            step,
-            package.handle,
-            &mut program,
-            &mut diagnostics,
-        )
-    };
-    assert_ne!(status, TypeBridgeStatus::Ok);
-    assert!(program.is_null() && !diagnostics.is_null());
-    // SAFETY: the diagnostics handle is owned here; the view borrows it.
-    unsafe {
-        let mut item = std::mem::MaybeUninit::<TypeBridgeExecutionDiagnosticViewV1>::uninit();
-        assert_eq!(
-            type_bridge_execution_diagnostics_get_v1(diagnostics, 0, item.as_mut_ptr()),
-            TypeBridgeStatus::Ok
-        );
-        let item = item.assume_init();
-        let code = std::slice::from_raw_parts(item.code.data, item.code.length);
-        assert_eq!(code, b"c_plan_builder_id_unknown");
-        type_bridge_execution_diagnostics_close(&mut diagnostics);
-    }
-}
-
-#[test]
-fn c_step_get_requires_a_declared_key() {
-    let fixture = purchase_package();
-    let package = OpenPackage::new(&fixture);
-    let p = B::new();
-    // SAFETY: each handle is live and each output slot belongs to this call.
-    let step = unsafe {
-        let item = p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("item"), out));
-        let stock = p.id(|b, out| type_bridge_plan_builder_owns(b, item, p.text("stock"), out));
-        let one = p.id(|b, out| type_bridge_plan_builder_value_integer_64(b, 1, out));
-        let value = p.id(|b, out| type_bridge_plan_step_literal(b, one, out));
-        let thing = p.id(|b, out| type_bridge_plan_step_thing_key(b, item, stock, value, out));
-        let step = p.id(|b, out| type_bridge_plan_step_of(b, thing, out));
-        p.id(|b, out| type_bridge_plan_step_result(b, step, STEP_COUNT, out))
-    };
-    let mut program = ptr::null_mut();
-    let mut diagnostics = ptr::null_mut();
-    // SAFETY: live handles and two distinct output slots.
-    let status = unsafe {
-        type_bridge_plan_builder_build_step(
-            p.0,
-            step,
-            package.handle,
-            &mut program,
-            &mut diagnostics,
-        )
-    };
-    assert_ne!(status, TypeBridgeStatus::Ok);
-    assert!(program.is_null() && !diagnostics.is_null());
-    // SAFETY: the diagnostics handle is owned here; the view borrows it.
-    unsafe {
-        let mut item = std::mem::MaybeUninit::<TypeBridgeExecutionDiagnosticViewV1>::uninit();
-        assert_eq!(
-            type_bridge_execution_diagnostics_get_v1(diagnostics, 0, item.as_mut_ptr()),
-            TypeBridgeStatus::Ok
-        );
-        let item = item.assume_init();
-        let code = std::slice::from_raw_parts(item.code.data, item.code.length);
-        assert_eq!(code, b"query_plan_step_get_non_key");
-        type_bridge_execution_diagnostics_close(&mut diagnostics);
-    }
-}
-
-/// The counted step purchase stages on a direct C transaction and fires
+/// Two counted step purchases stage on one direct C transaction and fire
 /// with the walkthrough's answer: one purchase, then none for lack of
 /// stock; the database holds one purchase.
 #[test]
@@ -3221,17 +3020,134 @@ fn c_step_purchase_stages_and_fires_on_a_direct_transaction() {
         std::env::var("TB_STAGED_DATABASE_PREFIX").unwrap_or_else(|_| "type_bridge_".to_owned());
     let name = format!("{prefix}c_steps_{}", std::process::id());
     let setup = tokio::runtime::Runtime::new().unwrap();
-    let admin = setup.block_on(async {
-        let mut options = type_bridge_orm::ConnectOptions::default();
-        options.http_port = u16::try_from(http_port).unwrap();
-        let db = type_bridge_orm::Database::connect_with_options(
-            &address, &name, "admin", "password", options,
-        )
-        .await
-        .unwrap();
-        db.create_database().await.unwrap();
-        db.execute_raw(
-            "define
+    let admin = setup.block_on(live_purchase_database(&address, http_port, &name, 1));
+    let fired = std::panic::catch_unwind(|| {
+        let fixture = purchase_package();
+        let package = OpenPackage::new(&fixture);
+        let p = step_plan(&package);
+        let first = step_purchase(&p, "O1");
+        let second = step_purchase(&p, "O2");
+        let mut errors = ptr::null_mut();
+        let mut runtime = ptr::null_mut();
+        let mut database = ptr::null_mut();
+        let mut transaction = ptr::null_mut();
+        let counts;
+        // SAFETY: every handle is live for its calls and released here;
+        // each call gets distinct writable output slots.
+        unsafe {
+            let config = type_bridge_c::TypeBridgeRuntimeConfigV1 {
+                struct_size: u32::try_from(size_of::<type_bridge_c::TypeBridgeRuntimeConfigV1>())
+                    .unwrap(),
+                version: 1,
+                worker_threads: 1,
+                reserved0: 0,
+                reserved: [0; 4],
+            };
+            assert_eq!(
+                type_bridge_runtime_open_v1(&config, &mut runtime, &mut errors),
+                TypeBridgeStatus::Ok
+            );
+            let mut connection: type_bridge_c::TypeBridgeDatabaseConfig = std::mem::zeroed();
+            connection.struct_size =
+                u32::try_from(size_of::<type_bridge_c::TypeBridgeDatabaseConfig>()).unwrap();
+            connection.version = 2;
+            connection.address = view(address.as_bytes());
+            connection.database = view(name.as_bytes());
+            connection.username = view(b"admin");
+            connection.password = view(b"password");
+            connection.http_port = http_port;
+            assert_eq!(
+                type_bridge_database_open_with_query_limits(
+                    runtime,
+                    package.handle,
+                    &connection,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    &mut database,
+                    &mut errors,
+                ),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(
+                type_bridge_database_transaction(database, 2, &mut transaction, &mut errors),
+                TypeBridgeStatus::Ok
+            );
+            let stage = |steps: &[u32; 3]| {
+                let mut staged = ptr::null_mut();
+                let mut errors = ptr::null_mut();
+                assert_eq!(
+                    type_bridge_staged_transaction_stage_step(
+                        transaction,
+                        p.0,
+                        steps.as_ptr(),
+                        3,
+                        STEP_COUNT,
+                        &mut staged,
+                        &mut errors
+                    ),
+                    TypeBridgeStatus::Ok
+                );
+                staged
+            };
+            let mut staged = [stage(&first), stage(&second)];
+            assert_eq!(
+                type_bridge_staged_transaction_commit(transaction, &mut errors),
+                TypeBridgeStatus::Ok
+            );
+            counts = staged.map(|staged| {
+                let mut rows = ptr::null_mut();
+                let mut errors = ptr::null_mut();
+                let mut count = -1;
+                assert_eq!(
+                    type_bridge_staged_step_rows(staged, &mut rows, &mut errors),
+                    TypeBridgeStatus::Ok
+                );
+                assert_eq!(
+                    type_bridge_rows_result_integer_64(rows, 0, 0, &mut count, &mut errors),
+                    TypeBridgeStatus::Ok
+                );
+                type_bridge_rows_result_free(&mut rows);
+                count
+            });
+            for staged in &mut staged {
+                type_bridge_staged_step_free(staged);
+            }
+            type_bridge_staged_transaction_close(&mut transaction);
+            assert_eq!(
+                type_bridge_database_close(&mut database, &mut errors),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(
+                type_bridge_runtime_close(&mut runtime, &mut errors),
+                TypeBridgeStatus::Ok
+            );
+        }
+        counts
+    });
+    let purchases = setup.block_on(finish_purchase_database(admin));
+    assert_eq!(fired.expect("the purchase fires"), [1, 0]);
+    assert_eq!(purchases, 1);
+}
+
+/// A fresh purchase database holding item I1 (`stock`, price 40) and
+/// account A1 (balance 100).
+async fn live_purchase_database(
+    address: &str,
+    http_port: u32,
+    name: &str,
+    stock: i64,
+) -> type_bridge_orm::Database {
+    let mut options = type_bridge_orm::ConnectOptions::default();
+    options.http_port = u16::try_from(http_port).unwrap();
+    let db = type_bridge_orm::Database::connect_with_options(
+        address, name, "admin", "password", options,
+    )
+    .await
+    .unwrap();
+    db.create_database().await.unwrap();
+    db.execute_raw(
+        "define
 attribute item-id, value string; attribute stock, value integer; attribute price, value integer;
 attribute account-id, value string; attribute balance, value integer;
 attribute order-id, value string; attribute name, value string; attribute on-call, value boolean;
@@ -3239,74 +3155,316 @@ entity item, owns item-id @key, owns stock, owns price, plays purchase:item;
 entity account, owns account-id @key, owns balance, plays purchase:buyer;
 entity doctor, owns name, owns on-call;
 relation purchase, relates buyer, relates item, owns order-id;",
-            type_bridge_orm::TxType::Schema,
-        )
-        .await
-        .unwrap();
-        db.execute_raw(
-            r#"insert $i isa item, has item-id "I1", has stock 1, has price 40;
-               $a isa account, has account-id "A1", has balance 100;"#,
-            type_bridge_orm::TxType::Write,
-        )
-        .await
-        .unwrap();
-        db
-    });
-    let fired = std::panic::catch_unwind(|| {
-        let fixture = purchase_package();
-        let package = OpenPackage::new(&fixture);
-        let p = B::new();
-        let first = build_step(&p, step_purchase(&p, "O1", true), &package);
-        let second = build_step(&p, step_purchase(&p, "O2", true), &package);
-        // SAFETY: both programs are live and released by the call.
-        unsafe { fire_steps(&address, &name, http_port, &package, vec![first, second]) }
-    });
-    let purchases = setup.block_on(async {
-        let rows = match admin
-            .execute_raw(
-                "match $p isa purchase; select $p;",
-                type_bridge_orm::TxType::Read,
-            )
-            .await
-            .unwrap()
-        {
-            type_bridge_orm::session::backend::QueryResult::Rows(rows) => rows.len(),
-            other => panic!("expected rows, got {other:?}"),
-        };
-        admin.delete_database().await.unwrap();
-        rows
-    });
-    let outcomes = fired.expect("the purchase fires");
-    assert_eq!(
-        outcomes,
-        [
-            r#"{"kind":"count","value":1}"#.to_owned(),
-            r#"{"kind":"count","value":0}"#.to_owned()
-        ]
-    );
-    assert_eq!(purchases, 1);
+        type_bridge_orm::TxType::Schema,
+    )
+    .await
+    .unwrap();
+    db.execute_raw(
+        &format!(
+            r#"insert $i isa item, has item-id "I1", has stock {stock}, has price 40;
+               $a isa account, has account-id "A1", has balance 100;"#
+        ),
+        type_bridge_orm::TxType::Write,
+    )
+    .await
+    .unwrap();
+    db
 }
 
-/// Open a runtime, the database `name` under `package` and one write
-/// transaction, stage `programs` in order, commit, and answer each
-/// program's outcome JSON. The programs are freed.
-///
-/// # Safety
-///
-/// Every program must be live and owned by the caller.
-unsafe fn fire_steps(
+/// Count the database's purchases, then delete it.
+async fn finish_purchase_database(admin: type_bridge_orm::Database) -> usize {
+    let rows = match admin
+        .execute_raw(
+            "match $p isa purchase; select $p;",
+            type_bridge_orm::TxType::Read,
+        )
+        .await
+        .unwrap()
+    {
+        type_bridge_orm::session::backend::QueryResult::Rows(rows) => rows.len(),
+        other => panic!("expected rows, got {other:?}"),
+    };
+    admin.delete_database().await.unwrap();
+    rows
+}
+
+/// The purchase through the generic C step ABI, compiled as a C17 program
+/// against the shared library and the generated purchase package: explain
+/// offline, write it, stage two counted purchases, count with a read, and
+/// refuse a write in a read, directly (every sent statement is explained)
+/// and, with `TYPE_BRIDGE_SMOKE_SERVER`, over a proxy. With
+/// `TYPE_BRIDGE_C_SANITIZE=1` the program runs under ASan and UBSan, which
+/// fail it on any leak or undefined behaviour.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT) and the C shared library"]
+fn compiled_c_step_purchase_fires_direct_and_over_a_proxy() {
+    let library = native_library().expect("set TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1");
+    let address = std::env::var("TYPEDB_ADDRESS").expect("TYPEDB_ADDRESS");
+    let http_port: u32 = std::env::var("TYPEDB_HTTP_PORT")
+        .expect("TYPEDB_HTTP_PORT")
+        .parse()
+        .unwrap();
+    let prefix =
+        std::env::var("TB_STAGED_DATABASE_PREFIX").unwrap_or_else(|_| "type_bridge_".to_owned());
+    let sanitize = match std::env::var("TYPE_BRIDGE_C_SANITIZE").as_deref() {
+        Ok("1") => true,
+        Ok(other) => panic!("TYPE_BRIDGE_C_SANITIZE must be unset or exactly `1`, got {other:?}"),
+        Err(_) => false,
+    };
+    let fixture = purchase_package();
+    let stage = TempDirectory::new("step_purchase");
+    for (path, bytes) in fixture.package.files() {
+        let target = stage.path().join(path);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(target, bytes).unwrap();
+    }
+    let authority = stage.path().join("authority.bin");
+    fs::write(
+        &authority,
+        type_bridge_schema::encode_schema_authority(&fixture.authority),
+    )
+    .unwrap();
+    let support = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support");
+    let directory = library.parent().unwrap();
+    let executable = stage.path().join("step_purchase");
+    let mut compile = Command::new("cc");
+    compile.args([
+        "-std=c17",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-pedantic-errors",
+        "-g",
+    ]);
+    if sanitize {
+        compile.args([
+            "-fsanitize=address,undefined",
+            "-fno-sanitize-recover=undefined",
+            "-fno-omit-frame-pointer",
+        ]);
+    }
+    let compiled = compile
+        .arg("-I")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("include"))
+        .arg("-I")
+        .arg(stage.path().join("include"))
+        .arg(support.join("step_purchase.c"))
+        .arg(stage.path().join("src/models.c"))
+        .arg("-L")
+        .arg(directory)
+        .arg("-ltype_bridge_c")
+        .arg(format!("-Wl,-rpath,{}", directory.display()))
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .expect("a C compiler is required");
+    assert!(
+        compiled.status.success(),
+        "the C step purchase failed to build:\n{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let setup = tokio::runtime::Runtime::new().unwrap();
+    let server = std::env::var_os("TYPE_BRIDGE_SMOKE_SERVER");
+    let targets: &[&str] = if server.is_some() {
+        &["direct", "proxy"]
+    } else {
+        &["direct"]
+    };
+    for target in targets {
+        let name = format!("{prefix}c_step_{target}_{}", std::process::id());
+        let admin = setup.block_on(live_purchase_database(&address, http_port, &name, 2));
+        let mut proxy = None;
+        let mut endpoint = "-".to_owned();
+        if *target == "proxy" {
+            let port: u16 = std::env::var("SMOKE_PORT")
+                .ok()
+                .map(|port| port.parse().expect("SMOKE_PORT is a port"))
+                .unwrap_or_else(|| {
+                    std::net::TcpListener::bind("127.0.0.1:0")
+                        .unwrap()
+                        .local_addr()
+                        .unwrap()
+                        .port()
+                });
+            let log = fs::File::create(stage.path().join("smoke-server.log")).unwrap();
+            let child = Command::new(server.as_ref().unwrap())
+                .env("SMOKE_ALLOW_STAGED_WRITES", "true")
+                .env("SMOKE_TYPEDB_ADDRESS", &address)
+                .env("SMOKE_TYPEDB_HTTP_PORT", http_port.to_string())
+                .env("SMOKE_TYPEDB_USERNAME", "admin")
+                .env("SMOKE_TYPEDB_PASSWORD", "password")
+                .env("SMOKE_DATABASE", &name)
+                .env("SMOKE_AUTHORITY_FILE", &authority)
+                .env("SMOKE_PORT", port.to_string())
+                .stdout(std::process::Stdio::from(log.try_clone().unwrap()))
+                .stderr(std::process::Stdio::from(log))
+                .spawn()
+                .expect("the staged smoke server starts");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the staged smoke server did not become ready"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            endpoint = format!("http://127.0.0.1:{port}");
+            proxy = Some(child);
+        }
+        let run = Command::new(&executable)
+            .args([
+                target,
+                address.as_str(),
+                &http_port.to_string(),
+                &name,
+                &endpoint,
+            ])
+            // The provider statements reach the listener at TRACE.
+            .env("RUST_LOG", "type_bridge=trace")
+            .env("ASAN_OPTIONS", "detect_leaks=1:halt_on_error=1")
+            .env("UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1")
+            .output()
+            .expect("the C step purchase runs");
+        if let Some(mut child) = proxy {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let purchases = setup.block_on(finish_purchase_database(admin));
+        assert!(
+            run.status.success(),
+            "the C step purchase failed {target} with {}:\n{}",
+            run.status,
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(purchases, 2, "{target}");
+    }
+}
+
+const STEP_EXACT: u32 = 1;
+const STEP_COLUMN_MODEL: u32 = 1;
+const STEP_COLUMN_OPTIONAL: u32 = 2;
+const STEP_COLUMN_COLLECT: u32 = 4;
+const STEP_ASCENDING: u32 = 1;
+
+unsafe extern "C" {
+    fn type_bridge_plan_step_thing(
+        b: *mut Builder,
+        mode: u32,
+        ty: u32,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_links(
+        b: *mut Builder,
+        relation: u32,
+        role: u32,
+        player: u32,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_select(
+        b: *mut Builder,
+        kinds: *const u32,
+        columns: *const u32,
+        count: usize,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_sort(
+        b: *mut Builder,
+        step: u32,
+        values: *const u32,
+        directions: *const u32,
+        count: usize,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_limit(
+        b: *mut Builder,
+        step: u32,
+        rows: u64,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_string_step_field(
+        b: *mut Builder,
+        thing: u32,
+        field: u32,
+    ) -> TypeBridgePlanString;
+    fn type_bridge_rows_result_count(
+        rows: *const RowsResult,
+        out: *mut usize,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_rows_result_member_count(
+        rows: *const RowsResult,
+        row: usize,
+        column: usize,
+        out: *mut usize,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_rows_result_model_view(
+        rows: *const RowsResult,
+        row: usize,
+        column: usize,
+        token: *const c_void,
+        out: *mut *const c_void,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+}
+
+/// Each account once with its purchases (`kind` COLLECT), or once per
+/// purchase and alone without one (`kind` OPTIONAL), sorted by id, under
+/// `limit`.
+fn step_account_purchases(p: &B, kind: u32, limit: u64) -> u32 {
+    // SAFETY (every call below): a live builder, valid views and arrays,
+    // and one writable output slot per id.
+    unsafe {
+        let account_type =
+            p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("account"), out));
+        let purchase_type =
+            p.id(|b, out| type_bridge_plan_builder_type(b, RELATION, p.text("purchase"), out));
+        let account_key = p
+            .id(|b, out| type_bridge_plan_builder_owns(b, account_type, p.text("account-id"), out));
+        let buyer =
+            p.id(|b, out| type_bridge_plan_builder_role(b, purchase_type, p.text("buyer"), out));
+        let account = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, account_type, out));
+        let purchase =
+            p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, purchase_type, out));
+        let joined = p.id(|b, out| type_bridge_plan_step_links(b, purchase, buyer, account, out));
+        let purchase = p.id(|b, out| type_bridge_plan_step_thing_and(b, purchase, joined, out));
+        let kinds = [STEP_COLUMN_MODEL, kind];
+        let columns = [account, purchase];
+        let rows = p
+            .id(|b, out| type_bridge_plan_step_select(b, kinds.as_ptr(), columns.as_ptr(), 2, out));
+        let key = p.id(|b, out| {
+            type_bridge_plan_string_step_value(
+                b,
+                type_bridge_plan_string_step_field(b, account, account_key),
+                out,
+            )
+        });
+        let sorted = p.id(|b, out| {
+            type_bridge_plan_step_sort(b, rows, [key].as_ptr(), [STEP_ASCENDING].as_ptr(), 1, out)
+        });
+        p.id(|b, out| type_bridge_plan_step_limit(b, sorted, limit, out))
+    }
+}
+
+/// Stage `statements` as ROWS reads on one direct write transaction of
+/// `name`, commit, and answer each statement's rows owner (the caller frees).
+fn fire_rows(
     address: &str,
-    name: &str,
     http_port: u32,
+    name: &str,
     package: &OpenPackage,
-    mut programs: Vec<*mut StepProgram>,
-) -> Vec<String> {
-    let mut errors = ptr::null_mut();
-    let mut runtime = ptr::null_mut();
-    let mut database = ptr::null_mut();
-    let mut transaction = ptr::null_mut();
-    // SAFETY: every handle is live for its calls and released here;
-    // each call gets distinct writable output slots.
+    p: &B,
+    statements: &[u32],
+) -> Vec<*mut RowsResult> {
+    let (mut errors, mut runtime, mut database, mut transaction) = (
+        ptr::null_mut(),
+        ptr::null_mut(),
+        ptr::null_mut(),
+        ptr::null_mut(),
+    );
+    // SAFETY: every handle is live for its calls and released here; each
+    // call gets distinct writable output slots.
     unsafe {
         let config = type_bridge_c::TypeBridgeRuntimeConfigV1 {
             struct_size: u32::try_from(size_of::<type_bridge_c::TypeBridgeRuntimeConfigV1>())
@@ -3346,35 +3504,38 @@ unsafe fn fire_steps(
             type_bridge_database_transaction(database, 2, &mut transaction, &mut errors),
             TypeBridgeStatus::Ok
         );
-        let stage = |program| {
-            let mut staged = ptr::null_mut();
-            let mut errors = ptr::null_mut();
-            assert_eq!(
-                type_bridge_staged_transaction_stage_step(
-                    transaction,
-                    program,
-                    &mut staged,
-                    &mut errors
-                ),
-                TypeBridgeStatus::Ok
-            );
-            staged
-        };
-        let mut staged: Vec<_> = programs.iter().map(|program| stage(*program)).collect();
+        let mut staged = statements
+            .iter()
+            .map(|statement| {
+                let mut staged = ptr::null_mut();
+                assert_eq!(
+                    type_bridge_staged_transaction_stage_step(
+                        transaction,
+                        p.0,
+                        statement,
+                        1,
+                        STEP_ROWS,
+                        &mut staged,
+                        &mut errors
+                    ),
+                    TypeBridgeStatus::Ok
+                );
+                staged
+            })
+            .collect::<Vec<_>>();
         assert_eq!(
             type_bridge_staged_transaction_commit(transaction, &mut errors),
             TypeBridgeStatus::Ok
         );
-        let outcomes: Vec<String> = staged
+        let rows = staged
             .iter()
             .map(|staged| {
-                let mut bytes = ptr::null_mut();
-                let mut errors = ptr::null_mut();
+                let mut rows = ptr::null_mut();
                 assert_eq!(
-                    type_bridge_staged_step_outcome(*staged, &mut bytes, &mut errors),
+                    type_bridge_staged_step_rows(*staged, &mut rows, &mut errors),
                     TypeBridgeStatus::Ok
                 );
-                take_bytes(bytes)
+                rows
             })
             .collect();
         for staged in &mut staged {
@@ -3389,106 +3550,17 @@ unsafe fn fire_steps(
             type_bridge_runtime_close(&mut runtime, &mut errors),
             TypeBridgeStatus::Ok
         );
-        for program in &mut programs {
-            type_bridge_step_program_free(program);
-        }
-        outcomes
+        rows
     }
 }
 
-#[test]
-fn c_step_build_refuses_a_package_other_than_the_captured_one() {
-    let fixture = purchase_package();
-    let package = OpenPackage::new(&fixture);
-    let foreign_source = purchase_package::keyed_source()
-        .replace("attributes:\n", "attributes:\n  extra: {value: string}\n");
-    let foreign_fixture = purchase_package::package_from_source(&foreign_source, PREFIX);
-    let foreign = OpenPackage::new(&foreign_fixture);
-    let mut pointer = ptr::null_mut();
-    // SAFETY: a live package and a writable owner output.
-    unsafe {
-        assert_eq!(
-            type_bridge_plan_builder_new_with_package(package.handle, ptr::null(), &mut pointer),
-            TypeBridgeStatus::Ok
-        );
-    }
-    let p = B(pointer);
-    // SAFETY: a live builder, valid views and one writable output per id.
-    let step = unsafe {
-        let item = p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("item"), out));
-        let thing = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, item, out));
-        let rows = p.id(|b, out| type_bridge_plan_step_of(b, thing, out));
-        p.id(|b, out| type_bridge_plan_step_result(b, rows, STEP_COUNT, out))
-    };
-    let mut program = ptr::null_mut();
-    let mut diagnostics = ptr::null_mut();
-    // SAFETY: live handles and two distinct output slots.
-    let status = unsafe {
-        type_bridge_plan_builder_build_step(
-            p.0,
-            step,
-            foreign.handle,
-            &mut program,
-            &mut diagnostics,
-        )
-    };
-    assert_ne!(status, TypeBridgeStatus::Ok);
-    assert!(program.is_null() && !diagnostics.is_null());
-    // SAFETY: the diagnostics handle is live; the view borrows it.
-    let code = unsafe {
-        let mut item = std::mem::MaybeUninit::<TypeBridgeExecutionDiagnosticViewV1>::uninit();
-        assert_eq!(
-            type_bridge_execution_diagnostics_get_v1(diagnostics, 0, item.as_mut_ptr()),
-            TypeBridgeStatus::Ok
-        );
-        let item = item.assume_init();
-        let code = std::slice::from_raw_parts(item.code.data, item.code.length).to_vec();
-        type_bridge_execution_diagnostics_close(&mut diagnostics);
-        String::from_utf8(code).unwrap()
-    };
-    assert_eq!(code, "generated_token_package_mismatch");
-    // The captured package still builds it.
-    let mut program = build_step(&p, step, &package);
-    // SAFETY: the program handle is owned here.
-    unsafe { type_bridge_step_program_free(&mut program) };
-}
-
-/// Each account once with its purchases, sorted by id, under `limit`.
-fn step_collected_purchases(p: &B, limit: u64) -> u32 {
-    // SAFETY (every call below): a live builder, valid views and arrays,
-    // and one writable output slot per id.
-    unsafe {
-        let account_type =
-            p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("account"), out));
-        let purchase_type =
-            p.id(|b, out| type_bridge_plan_builder_type(b, RELATION, p.text("purchase"), out));
-        let account_key = p
-            .id(|b, out| type_bridge_plan_builder_owns(b, account_type, p.text("account-id"), out));
-        let buyer =
-            p.id(|b, out| type_bridge_plan_builder_role(b, purchase_type, p.text("buyer"), out));
-        let account = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, account_type, out));
-        let purchase =
-            p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, purchase_type, out));
-        let joined = p.id(|b, out| type_bridge_plan_step_links(b, purchase, buyer, account, out));
-        let purchase = p.id(|b, out| type_bridge_plan_step_thing_and(b, purchase, joined, out));
-        let kinds = [STEP_COLUMN_MODEL, STEP_COLUMN_COLLECT];
-        let columns = [account, purchase];
-        let rows = p
-            .id(|b, out| type_bridge_plan_step_select(b, kinds.as_ptr(), columns.as_ptr(), 2, out));
-        let key = p.id(|b, out| type_bridge_plan_step_field(b, account, account_key, out));
-        let sorted = p.id(|b, out| {
-            type_bridge_plan_step_sort(b, rows, [key].as_ptr(), [STEP_ASCENDING].as_ptr(), 1, out)
-        });
-        p.id(|b, out| type_bridge_plan_step_limit(b, sorted, limit, out))
-    }
-}
-
-/// A C step read with a collected column answers each account once with
-/// its purchases, an account without one with none; its window counts
-/// accounts.
+/// C step reads over accounts with 3, 2 and 0 purchases: a collected
+/// column answers each account once with its purchases (none for the
+/// third) and the window counts accounts; an optional column answers a
+/// row per purchase and the third account with an absent cell.
 #[test]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
-fn c_step_collected_purchases_window_their_accounts() {
+fn c_step_collected_and_optional_purchases_read_as_typed_cells() {
     let address = std::env::var("TYPEDB_ADDRESS").expect("TYPEDB_ADDRESS");
     let http_port: u32 = std::env::var("TYPEDB_HTTP_PORT")
         .expect("TYPEDB_HTTP_PORT")
@@ -3539,32 +3611,95 @@ relation purchase, relates buyer, relates item, owns order-id;",
     let fired = std::panic::catch_unwind(|| {
         let fixture = purchase_package();
         let package = OpenPackage::new(&fixture);
-        let p = B::new();
-        let two = build_step(&p, step_collected_purchases(&p, 2), &package);
-        let three = build_step(&p, step_collected_purchases(&p, 3), &package);
-        // SAFETY: both programs are live and released by the call.
-        unsafe { fire_steps(&address, &name, http_port, &package, vec![two, three]) }
+        let p = step_plan(&package);
+        let statements = [
+            step_account_purchases(&p, STEP_COLUMN_COLLECT, 2),
+            step_account_purchases(&p, STEP_COLUMN_COLLECT, 3),
+            step_account_purchases(&p, STEP_COLUMN_OPTIONAL, 10),
+        ];
+        let mut rows = fire_rows(&address, http_port, &name, &package, &p, &statements);
+        let mut errors = ptr::null_mut();
+        // SAFETY: live rows owners, freed here, and distinct output slots.
+        unsafe {
+            let count = |rows| {
+                let mut count = usize::MAX;
+                assert_eq!(
+                    type_bridge_rows_result_count(rows, &mut count, &mut ptr::null_mut()),
+                    TypeBridgeStatus::Ok
+                );
+                count
+            };
+            let members = |rows| {
+                (0..count(rows))
+                    .map(|row| {
+                        let mut members = usize::MAX;
+                        assert_eq!(
+                            type_bridge_rows_result_member_count(
+                                rows,
+                                row,
+                                1,
+                                &mut members,
+                                &mut ptr::null_mut()
+                            ),
+                            TypeBridgeStatus::Ok
+                        );
+                        members
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let collected = [members(rows[0]), members(rows[1])];
+            // The optional column: a model cell where a purchase matches (no
+            // view layouts on this plan), a null view where none does.
+            let optional = (0..count(rows[2]))
+                .map(|row| {
+                    let mut view = ptr::null();
+                    let status = type_bridge_rows_result_model_view(
+                        rows[2],
+                        row,
+                        1,
+                        ptr::null(),
+                        &mut view,
+                        &mut errors,
+                    );
+                    if status == TypeBridgeStatus::Ok {
+                        assert!(view.is_null());
+                        false
+                    } else {
+                        assert_eq!(take_code(errors), "c_projected_token_layout_invalid");
+                        errors = ptr::null_mut();
+                        true
+                    }
+                })
+                .collect::<Vec<_>>();
+            // A collected cell is not one model, and a model cell has no members.
+            let mut view = ptr::null();
+            assert_ne!(
+                type_bridge_rows_result_model_view(
+                    rows[0],
+                    0,
+                    1,
+                    ptr::null(),
+                    &mut view,
+                    &mut errors
+                ),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(take_code(errors), "plan_cell_kind_mismatch");
+            errors = ptr::null_mut();
+            let mut members = 0;
+            assert_ne!(
+                type_bridge_rows_result_member_count(rows[0], 0, 0, &mut members, &mut errors),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(take_code(errors), "plan_cell_kind_mismatch");
+            for rows in &mut rows {
+                type_bridge_rows_result_free(rows);
+            }
+            (collected, optional)
+        }
     });
     setup.block_on(async { admin.delete_database().await.unwrap() });
-    let members: Vec<Vec<usize>> = fired
-        .expect("the reads fire")
-        .iter()
-        .map(|outcome| {
-            // Positional rows: the account's cell, then its purchases'.
-            let outcome: serde_json::Value = serde_json::from_str(outcome).unwrap();
-            assert_eq!(outcome["kind"], "rows");
-            outcome["rows"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|row| {
-                    assert_eq!(row[0][0], "account");
-                    let members = row[1].as_array().unwrap();
-                    assert!(members.iter().all(|member| member[0] == "purchase"));
-                    members.len()
-                })
-                .collect()
-        })
-        .collect();
-    assert_eq!(members, [vec![3, 2], vec![3, 2, 0]]);
+    let (collected, optional) = fired.expect("the reads fire");
+    assert_eq!(collected, [vec![3, 2], vec![3, 2, 0]]);
+    assert_eq!(optional, [true, true, true, true, true, false]);
 }
