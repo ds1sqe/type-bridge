@@ -731,7 +731,11 @@ pub fn merge_plan_answers(
         }
         return Ok(Arc::new(PlanAnswer::Matched(total)));
     }
-    let count = chunks.clone().map(|chunk| chunk.positions.len()).sum();
+    let count = chunks
+        .clone()
+        .map(|chunk| chunk.positions.len())
+        .sum::<usize>()
+        + plans.bulk_aliases().len();
     let mut ordered = vec![None; count];
     for (index, ((_plan, chunk), answer)) in
         plans.plans().iter().zip(chunks).zip(answers).enumerate()
@@ -752,6 +756,13 @@ pub fn merge_plan_answers(
                 return Err(bad());
             }
             *target = Some(documents.get(*source).ok_or_else(bad)?.clone());
+        }
+    }
+    for (position, first) in plans.bulk_aliases() {
+        let document = ordered.get(*first).cloned().flatten().ok_or_else(bad)?;
+        let target = ordered.get_mut(*position).ok_or_else(bad)?;
+        if target.replace(document).is_some() {
+            return Err(bad());
         }
     }
     let documents = ordered

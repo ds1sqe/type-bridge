@@ -1474,7 +1474,24 @@ impl PlanFetchStack {
         let super::MatchResult::Rows { rows } = result.for_request(&request)? else {
             unreachable!("single fetch model result")
         };
-        let model_rows = (0..rows.len()).collect();
+        // A document per input row; equal rows of a put share one model,
+        // the result's rows following the documents' first IIDs.
+        let mut first = BTreeMap::new();
+        let model_rows = documents
+            .iter()
+            .map(|document| {
+                let next = first.len();
+                *first
+                    .entry(document["_iid"].as_str().unwrap_or_default())
+                    .or_insert(next)
+            })
+            .collect();
+        if first.len() != rows.len() {
+            return Err(super::MatchError::new(
+                ErrorCode::QUERY_PLAN_RESULT_DOCUMENTS,
+                "single model fetch documents do not match their models",
+            ));
+        }
         Ok(PlanFetchResult {
             selection: answer,
             request,

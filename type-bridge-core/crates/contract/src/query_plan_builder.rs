@@ -1499,6 +1499,13 @@ impl PlanBuilder {
                 "generated bulk writes require scalar ownerships",
             ));
         }
+        // Equal rows of a put put one thing: each repeat shares its answer.
+        let (groups, aliases) = if matches!(&self.stages[0], Stage::Put { .. }) {
+            let (groups, aliases) = super::bulk::distinct_bulk_rows(groups);
+            (Arc::new(groups), aliases)
+        } else {
+            (Arc::clone(groups), vec![])
+        };
         let mut plans = Vec::new();
         let mut chunks = Vec::new();
         for (group_index, group) in groups.iter().enumerate() {
@@ -1583,7 +1590,7 @@ impl PlanBuilder {
                 });
             }
         }
-        Ok(BuiltPlans::bulk(plans, Arc::clone(groups), chunks, empty))
+        Ok(BuiltPlans::bulk(plans, groups, chunks, empty, aliases))
     }
 }
 

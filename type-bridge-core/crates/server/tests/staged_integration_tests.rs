@@ -3712,7 +3712,7 @@ async fn step_rows_insert_and_put_one_model_per_row_on_every_target() {
             .iter()
             .map(|row| {
                 let cells = row[0].as_array().unwrap();
-                ["N1", "N2", "N3"]
+                ["N1", "N2", "N3", "D1"]
                     .into_iter()
                     .find(|id| cells.contains(&serde_json::json!(id)))
                     .unwrap_or("?")
@@ -3764,6 +3764,45 @@ async fn step_rows_insert_and_put_one_model_per_row_on_every_target() {
         for db in [&direct, &borrowed, &proxied] {
             assert_eq!(row_count(db, new_items).await, 3);
         }
+    }
+    // Equal rows of a put put one thing, answered at each of its rows.
+    let repeated = program(put_many(
+        item.clone(),
+        vec![row("D1", None), row("D1", None), row("N1", Some(5))],
+    ));
+    let d1 = r#"match $i isa item, has item-id "D1"; select $i;"#;
+    let outcome = direct
+        .write_step(&repeated, limits())
+        .await
+        .expect("direct");
+    assert_eq!(ids(&direct, &repeated, &outcome), ["D1", "D1", "N1"]);
+    let mut tx = borrowed.transaction(TransactionOptions::default());
+    let staged = repeated.stage(&mut tx, limits()).expect("staged");
+    tx.commit().await.expect("borrowed commit");
+    assert_eq!(
+        ids(&borrowed, &repeated, &staged.outcome().expect("answer")),
+        ["D1", "D1", "N1"]
+    );
+    let (mut remote, _) = sdk_transaction(&proxy, false);
+    let staged = repeated
+        .stage(&mut remote, limits())
+        .expect("staged over the proxy");
+    remote.commit().await.expect("proxy commit");
+    let cells = type_bridge_orm::step_rows::step_rows(
+        &repeated,
+        &staged.outcome().expect("answer"),
+        Some(type_bridge_orm::step_rows::RowModels {
+            installed: &installed,
+            registry: &registry,
+            origin: type_bridge_orm::ProjectedQueryOrigin::for_database(&proxied),
+        }),
+    )
+    .unwrap()["rows"]
+        .clone();
+    // Rows 0 and 1 are the one D1.
+    assert_eq!(cells[0][0][1], cells[1][0][1], "{cells:#}");
+    for db in [&direct, &borrowed, &proxied] {
+        assert_eq!(row_count(db, d1).await, 1);
     }
     for db in [direct, borrowed, proxied] {
         drop_database(db).await;

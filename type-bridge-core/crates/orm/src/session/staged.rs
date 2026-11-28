@@ -4494,6 +4494,83 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bulk_put_of_equal_rows_puts_one_thing_and_answers_it_at_each_row() {
+        use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
+        use type_bridge_contract::query_plan::PlanBuilder;
+        use type_bridge_contract::schema::OwnsFactId;
+        use type_bridge_contract::value::{CanonicalString, CanonicalValue};
+        let (registry, _) = crate::plan_adapter_tests::generic_model_selection(&[0, 1], false);
+        let authority =
+            crate::match_request::descriptor_plan::MatchRequestAdapterAuthority::from_registry(
+                &registry,
+            )
+            .unwrap();
+        let mut builder = PlanBuilder::new();
+        let type_id = TypeId::new(TypeKind::Entity, "person").unwrap();
+        let thing = builder.put(type_id.clone());
+        let field = OwnsFactId::new(type_id, AttributeId::new("person-name").unwrap()).unwrap();
+        let names = ["Alice", "Alice", "Bob"];
+        builder.bind_model_rows(
+            thing,
+            names
+                .iter()
+                .map(|name| {
+                    vec![(
+                        field.clone(),
+                        CanonicalValue::String(CanonicalString::new(*name).unwrap()),
+                    )]
+                })
+                .collect(),
+        );
+        builder.fetch_held(thing, vec![]);
+        let built = builder
+            .build_plans(
+                authority.declared(),
+                authority
+                    .context()
+                    .managed_state()
+                    .managed_semantic_schema()
+                    .clone(),
+                false,
+                type_bridge_contract::split::SplitLimits::new(2, usize::MAX),
+            )
+            .unwrap();
+        // The repeated Alice is put once: one chunk of two rows.
+        assert_eq!(built.plans().len(), 1);
+        assert_eq!(built.bulk_aliases(), &[(1, 0)]);
+        let source = Arc::new(
+            crate::match_request::build_bulk_plan_fetch_stack(
+                &registry,
+                built,
+                (
+                    thing,
+                    crate::match_request::DescriptorId::new("entity:person"),
+                ),
+            )
+            .unwrap(),
+        );
+        let (mut tx, state) = fixture(Default::default());
+        state.lock().unwrap().given = true;
+        let document = |iid, name| serde_json::json!({"_iid":iid,"_type":"person","attributes":{"person-name":name}});
+        state.lock().unwrap().snapshot_batches =
+            [vec![document("0x02", "Bob"), document("0x01", "Alice")]].into();
+        let pending = tx
+            .stage_plan_fetch(source, registry, Default::default())
+            .unwrap();
+        tx.commit().await.unwrap();
+        let result = pending.get().unwrap();
+        let PlanAnswer::Documents(documents) = result.selection() else {
+            panic!("model documents")
+        };
+        let iids: Vec<_> = documents
+            .iter()
+            .map(|document| document["_iid"].clone())
+            .collect();
+        assert_eq!(iids, ["0x01", "0x01", "0x02"]);
+        assert_eq!(result.model_rows(), &[0, 0, 1]);
+    }
+
+    #[tokio::test]
     async fn authored_ordered_model_fetch_refuses_population_before_commit_and_rolls_back_all_writes()
      {
         use crate::_descriptor::{OwnedAttributeDescriptor, RoleDescriptor, TypeDescriptor};

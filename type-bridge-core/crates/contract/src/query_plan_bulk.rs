@@ -77,6 +77,7 @@ pub struct BuiltPlans {
     chunks: Vec<BulkChunk>,
     documents: bool,
     projection: Option<QueryPlan>,
+    aliases: Vec<(usize, usize)>,
 }
 
 impl AsRef<[QueryPlan]> for BuiltPlans {
@@ -96,6 +97,7 @@ impl BuiltPlans {
             chunks: vec![],
             documents,
             projection: None,
+            aliases: vec![],
         }
     }
 
@@ -104,6 +106,7 @@ impl BuiltPlans {
         rows: Arc<Vec<BulkRows>>,
         chunks: Vec<BulkChunk>,
         projection: QueryPlan,
+        aliases: Vec<(usize, usize)>,
     ) -> Self {
         Self {
             plans,
@@ -111,7 +114,15 @@ impl BuiltPlans {
             chunks,
             documents: projection.fetch_document_shape().is_some(),
             projection: Some(projection),
+            aliases,
         }
+    }
+
+    /// The input positions a put repeats, each with the position of the
+    /// first equal row, whose answer it shares: equal rows put one thing.
+    #[must_use]
+    pub fn bulk_aliases(&self) -> &[(usize, usize)] {
+        &self.aliases
     }
 
     /// Plans in first-seen shape and then chunk order; empty bulk has none.
@@ -600,6 +611,35 @@ impl BulkRowSlice<'_> {
             .collect::<Result<Vec<_>, Diagnostic>>()?;
         Ok(BulkCorrelation { indices })
     }
+}
+
+/// Each group without the rows that repeat an earlier row of it, and each
+/// repeated row's input position with the position of the row it repeats.
+pub(super) fn distinct_bulk_rows(groups: &[BulkRows]) -> (Vec<BulkRows>, Vec<(usize, usize)>) {
+    let mut aliases = Vec::new();
+    let groups = groups
+        .iter()
+        .map(|group| {
+            let mut seen: BTreeMap<Vec<ScalarKey<'_>>, usize> = BTreeMap::new();
+            let mut distinct = BulkRows {
+                fields: group.fields.clone(),
+                values: vec![],
+                positions: vec![],
+            };
+            for (row, position) in group.values.iter().zip(&group.positions) {
+                let key = row.iter().map(ScalarKey).collect();
+                if let Some(first) = seen.get(&key) {
+                    aliases.push((*position, *first));
+                } else {
+                    seen.insert(key, *position);
+                    distinct.values.push(row.clone());
+                    distinct.positions.push(*position);
+                }
+            }
+            distinct
+        })
+        .collect();
+    (groups, aliases)
 }
 
 /// Group bulk rows by present fields, preserving first-seen group order and
