@@ -1023,10 +1023,17 @@ impl<M, C, V> Insert<M, C, V> {
     /// unset.
     fn fault(&self) -> Fault {
         match self.missing.first() {
-            Some((_, name)) => self.fault.clone().and(&Fault::of(Diagnostic::new(
-                ErrorCode::MISSING_REQUIRED_MEMBER,
-                format!("the insert does not set its required member `{name}`"),
-            ))),
+            Some((_, name)) => self.fault.clone().and(&Fault::of(
+                Diagnostic::new(
+                    ErrorCode::MISSING_REQUIRED_MEMBER,
+                    format!("the insert does not set its required member `{name}`"),
+                )
+                .at(
+                    type_bridge_contract::diagnostic::DiagnosticPathSegment::Field(
+                        (*name).to_owned(),
+                    ),
+                ),
+            )),
             None => self.fault.clone(),
         }
     }
@@ -1078,8 +1085,7 @@ impl<M: ThingModel, C, V: Verb> Insert<M, C, V> {
         }
     }
 
-    /// Also write `field`; generated field setters. A multi-valued field
-    /// takes one value per call.
+    /// Also write `field`; generated setters of single-valued fields.
     #[doc(hidden)]
     pub fn __field<O: Model, A: QueryValued, X: Arg<A::Domain>>(
         mut self,
@@ -1098,6 +1104,37 @@ impl<M: ThingModel, C, V: Verb> Insert<M, C, V> {
             self.fields.push((owns, value));
         }
         self.missing.retain(|(member, _)| *member != identity);
+        Insert::build(self.fields, self.players, fault, self.missing)
+    }
+
+    /// Also write each of `values` to the multi-valued `field`; generated
+    /// setters of multi-valued fields. A required field stays missing until
+    /// it has a value.
+    #[doc(hidden)]
+    pub fn __fields<O: Model, A: QueryValued, X: Arg<A::Domain>>(
+        mut self,
+        field: FieldToken<O, A>,
+        values: impl IntoIterator<Item = X>,
+    ) -> Insert<M, <C as Card>::Join<X::Card>, V>
+    where
+        C: Card,
+        M: NominalUpcast<O>,
+    {
+        let identity = field.evidence_json().0;
+        let (owns, token_fault) = owns_of(field);
+        let mut fault = self.fault.and(&token_fault);
+        let mut written = false;
+        for value in values {
+            let (value, value_fault) = value.__value();
+            fault = fault.and(&value_fault);
+            if let Some(owns) = &owns {
+                self.fields.push((owns.clone(), value));
+            }
+            written = true;
+        }
+        if written {
+            self.missing.retain(|(member, _)| *member != identity);
+        }
         Insert::build(self.fields, self.players, fault, self.missing)
     }
 

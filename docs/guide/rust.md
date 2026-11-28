@@ -94,8 +94,9 @@ A plan is a typed value built from the generated models: what to match,
 what to write, and what to answer. Building one performs no I/O; `db.read`
 and `db.write` fire it, each in its own transaction. The examples use a shop
 schema: `item` (key `item-id`, `stock`, `price`), `account` (key
-`account-id`, `balance`) and a `purchase` relation of a `buyer` and an
-`item` that owns `order-id`.
+`account-id`, `balance`), a `purchase` relation of a `buyer` and an
+`item` that owns `order-id`, and a `person` (key `name`) with a
+multi-valued `aliases`.
 
 ```rust
 use models::*; // models, tokens and the step functions
@@ -134,6 +135,8 @@ Writes answer what they wrote:
 // the others setters; put inserts unless an equal one exists.
 let item: Item = db.write(Item::insert("I2").price(30).stock(5)).await?;
 let account: Account = db.write(Account::put("A2")).await?;
+// A multi-valued field takes its values as a list.
+let person: Person = db.write(Person::insert("ada").aliases(["Ada", "Countess"])).await?;
 
 // set and delete answer the models they changed; `.count()` the number.
 let item = Item::get("I1");
@@ -228,9 +231,10 @@ fired by `read`"). A setter takes only a value of its field's type, and a
 role only a binding of a model that can play it. Models of one generated
 package cannot be mixed with another's, in a plan or on a database.
 
-These are not available yet: clearing an optional field, a bulk
-`insert_many` / `put_many`, and an `insert` for a model with a
-multi-valued create field. A write whose answer is a selection of several
+A required member left unset, or a required list given no values, is
+refused with `missing_required_member` at that member before any I/O.
+These are not available yet: clearing an optional field and a bulk
+`insert_many` / `put_many`. A write whose answer is a selection of several
 models is refused with `plan_returning_models_after_write`.
 
 ## Transactions

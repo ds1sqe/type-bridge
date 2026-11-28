@@ -122,7 +122,7 @@ fn render_model(
             "/// Every `{name}` and every thing of a subtype, read as [`{family}`].\npub fn subtypes() -> type_bridge::step::Binding<{family}> {{ type_bridge::step::Binding::__subtypes() }}"
         );
     }
-    let setters = if concrete && crate::supports_scalar_plan_writes(model) {
+    let setters = if concrete && crate::supports_step_inserts(model) {
         let (constructors, setters) = render_creates(projection, model)?;
         output.push_str(&constructors);
         setters
@@ -279,14 +279,34 @@ fn render_creates(
                 let _ = write!(body, ".__requires(&[{}])", required.join(", "));
             }
         } else {
+            // A required list argument may be empty: it stays missing until
+            // it has a value.
+            let lists = members
+                .iter()
+                .filter(|member| member.required && member.sequence)
+                .filter(|member| matches!(member.kind, MemberKind::Field(_)))
+                .map(|member| format!("(Self::{}.owns_id_json(), {:?})", member.token, member.name))
+                .collect::<Vec<_>>();
+            if !lists.is_empty() {
+                let _ = write!(body, ".__requires(&[{}])", lists.join(", "));
+            }
             for (index, member) in members.iter().filter(|member| member.required).enumerate() {
                 let parameter = &member.name;
                 match &member.kind {
                     MemberKind::Field(domain) => {
                         generics.push(format!("A{index}: type_bridge::step::Arg<{domain}>"));
-                        params.push(format!("{parameter}: A{index}"));
+                        if member.sequence {
+                            params.push(format!("{parameter}: impl IntoIterator<Item = A{index}>"));
+                        } else {
+                            params.push(format!("{parameter}: A{index}"));
+                        }
                         card = format!("<{card} as type_bridge::step::Card>::Join<A{index}::Card>");
-                        let _ = write!(body, ".__field(Self::{}, {parameter})", member.token);
+                        let write = if member.sequence {
+                            "__fields"
+                        } else {
+                            "__field"
+                        };
+                        let _ = write!(body, ".{write}(Self::{}, {parameter})", member.token);
                     }
                     MemberKind::Role(players) => {
                         generics.push(format!(
@@ -350,11 +370,25 @@ fn render_creates(
             ""
         };
         match &member.kind {
+            MemberKind::Field(domain) if member.sequence => {
+                let signature = format!(
+                    "fn {setter}<A: type_bridge::step::Arg<{domain}>>(self, values: impl IntoIterator<Item = A>) -> type_bridge::step::Insert<{name}, C::Join<A::Card>, V>"
+                );
+                let _ = writeln!(
+                    declarations,
+                    "  /// Set the values of `{setter}`.\n  {signature};"
+                );
+                let _ = writeln!(
+                    bodies,
+                    "  {signature} {{ self.__fields({name}::{}, values) }}",
+                    member.token
+                );
+            }
             MemberKind::Field(domain) => {
                 let signature = format!(
                     "fn {setter}<A: type_bridge::step::Arg<{domain}>>(self, value: A) -> type_bridge::step::Insert<{name}, C::Join<A::Card>, V>"
                 );
-                let _ = writeln!(declarations, "  /// Set `{setter}`.{each}\n  {signature};");
+                let _ = writeln!(declarations, "  /// Set `{setter}`.\n  {signature};");
                 let _ = writeln!(
                     bodies,
                     "  {signature} {{ self.__field({name}::{}, value) }}",

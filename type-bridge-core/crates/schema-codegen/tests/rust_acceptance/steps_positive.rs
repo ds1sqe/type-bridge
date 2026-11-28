@@ -69,6 +69,22 @@ fn main() {
         "missing_required_member"
     );
 
+    // A multi-valued field takes its values as a list.
+    let aliased = Person::insert()
+        .identifier("P9")
+        .aliases(["first", "second"])
+        .score(42)
+        .val_bool(true)
+        .val_constrained(50)
+        .val_date(Date::try_new("2026-07-28").expect("date"))
+        .val_datetime(DateTime::try_new("2026-07-28T03:55:00").expect("datetime"))
+        .val_datetime_tz(DateTimeTz::try_new("2026-07-28T03:55:00Z").expect("datetime-tz"))
+        .val_decimal(Decimal::try_new("123.45").expect("decimal"))
+        .val_double(3.14)
+        .val_duration(Duration::try_new("P1D").expect("duration"));
+    let _: PhantomData<Person> = out(&aliased);
+    explained(&aliased);
+
     let lines = Interaction::where_(Interaction::TARGET.eq(&person));
     let rows = select((&person, optional(&lines))).limit(10);
     let _: PhantomData<Vec<(Person, Option<Interaction>)>> = out(&rows);
