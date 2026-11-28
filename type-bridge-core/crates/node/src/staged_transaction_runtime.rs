@@ -266,6 +266,28 @@ impl NodePendingPlanAnswer {
     }
 }
 
+/// The answer policy of `limits` for the plans a transaction stages itself
+/// (a step program's counts, reductions and group rows); its model fetches
+/// take `limits` directly. The deadline stays the transaction's timeout.
+pub(crate) fn staged_answer_limits(
+    limits: type_bridge_orm::QueryExecutionResourceLimits,
+) -> type_bridge_orm::session::backend::AnswerLimits {
+    use type_bridge_orm::session::backend::{AnswerLimits, BoundedAnswerLimits};
+    let limits = limits.effective();
+    AnswerLimits {
+        answer: BoundedAnswerLimits {
+            max_items: limits.items,
+            max_bytes: limits.bytes,
+            deadline: None,
+            cancellation: Default::default(),
+        },
+        max_graph_nodes: limits.graph_nodes,
+        max_attribute_values: limits.attribute_values,
+        max_collection_members: limits.collection_members,
+        max_role_players: limits.role_players,
+    }
+}
+
 /// A logical transaction: nothing opens until commit, and each commit is one
 /// atomic provider transaction (one signed `query-remote/v3` exchange over
 /// the proxy).

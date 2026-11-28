@@ -178,7 +178,11 @@ impl NodeProxyConnection {
             crate::staged_transaction_runtime::staged_options(kind.as_deref(), None, None)?;
         let limits = self.limits();
         if self.limits.is_some() {
-            // The connection tightens these again when it stages them.
+            // A derived handle's limits bound every staged answer, value
+            // plans included; the connection tightens them again.
+            options = options.with_answer_limits(
+                crate::staged_transaction_runtime::staged_answer_limits(limits),
+            );
             options.collect_phase_timestamps |= limits.collect_phase_timestamps;
             options.timeout = Some(
                 options

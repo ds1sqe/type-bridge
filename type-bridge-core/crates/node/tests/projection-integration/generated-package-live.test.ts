@@ -2453,7 +2453,7 @@ test("generated step values read, write and stage directly and over the proxy", 
     await symlink(NODE_RUNTIME_PACKAGE, resolve(packageScope, "node"), process.platform === "win32" ? "junction" : "dir");
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["--project", resolve(generatedDirectory, "tsconfig.json")], generatedDirectory);
     const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
-    const { Person, Interaction, plan, cross, select } = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
+    const { Person, Interaction, plan, cross, select, count } = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
     requireProfileServerVersion(REMOTE_PROFILE, await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT));
     database = connectIntegration();
     database.resetDatabase();
@@ -2535,6 +2535,15 @@ test("generated step values read, write and stage directly and over the proxy", 
       const itemLimit = (error: any) => error?.code === "processed_item_limit";
       await assert.rejects(narrow.read(ours), itemLimit);
       await assert.rejects(narrow.read((tx: any) => [tx.stage(ours)]), itemLimit);
+      // Value plans run under the same limits: two group rows exceed one
+      // item, and a count's single row exceeds none. Over the proxy the
+      // staged value answers are not metered against them yet (core gap).
+      if (target === database) {
+        await assert.rejects(narrow.read(ours.groupBy(Person.identifier).reduce(count())), itemLimit);
+        const none = target.withLimits(new generated.QueryExecutionResourceLimits({ items: 0n }));
+        await assert.rejects(none.read(ours.count()), itemLimit);
+        await assert.rejects(none.write(ours.set({ nickname: "unseen" }).count()), itemLimit);
+      }
       const loose = narrow.withLimits(new generated.QueryExecutionResourceLimits({ items: 1_000_000n }));
       await assert.rejects(loose.read(ours), itemLimit);
       assert.equal((await target.read(ours)).length, 2, "the parent keeps its own limits");

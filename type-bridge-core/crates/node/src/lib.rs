@@ -544,11 +544,17 @@ impl NodeDatabase {
         timeout_milliseconds: Option<napi::bindgen_prelude::BigInt>,
         collect_phase_timestamps: Option<bool>,
     ) -> Result<staged_transaction_runtime::NodeStagedTransaction> {
-        let options = staged_transaction_runtime::staged_options(
+        let mut options = staged_transaction_runtime::staged_options(
             kind.as_deref(),
             timeout_milliseconds,
             collect_phase_timestamps,
         )?;
+        // A connection ceiling, or a derived handle's tighter limits, bound
+        // every staged answer, value plans included.
+        if let Some(ceiling) = self.db.answer_limits() {
+            options = options
+                .with_answer_limits(staged_transaction_runtime::staged_answer_limits(ceiling));
+        }
         Ok(staged_transaction_runtime::NodeStagedTransaction::new(
             self.db.transaction(options),
             Arc::clone(&self.runtime),
