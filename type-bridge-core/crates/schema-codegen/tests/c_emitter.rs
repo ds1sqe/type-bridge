@@ -2325,6 +2325,131 @@ fn emitted_symbols_belong_to_the_allocated_model_families() {
     );
 }
 
+/// Roles whose member names collide: `manager` with the model's own
+/// `manager` family (so the member moves to `manager_2`), and `member` with
+/// the field `member-player`, whose getter is the role's player-union name.
+const ROLE_COLLISION_SOURCE: &str = "format: typebridge.schema/v2
+attributes:
+  name: { value: string }
+  member-player: { value: string }
+entities:
+  person:
+    owns:
+      name: { key: true }
+relations:
+  gathering:
+    owns:
+      member-player: { card: { min: 0, max: 1 } }
+    relates:
+      manager: {}
+      member: {}
+plays:
+  person:
+    gathering:
+      manager: {}
+      member: {}
+";
+
+#[test]
+fn renamed_role_members_carry_their_player_unions_and_compile() {
+    let emitter = CEmitter::new();
+    let (projection, authority) = projected_source(
+        ROLE_COLLISION_SOURCE,
+        &emitter.code_resources().expect("C resources hash"),
+    );
+    let gathering = &projection.models()[&TypeId::new(TypeKind::Relation, "gathering").unwrap()];
+    let roles = gathering
+        .query_tokens()
+        .roles()
+        .iter()
+        .map(|(role, token)| {
+            (
+                role.label().as_str().to_owned(),
+                token.target_name().as_str().to_owned(),
+                token
+                    .player_union_target_name()
+                    .unwrap()
+                    .as_str()
+                    .to_owned(),
+            )
+        })
+        .collect::<Vec<_>>();
+    // Each player union is named after the member it belongs to.
+    for (_, member, union) in &roles {
+        let raw = member.strip_prefix("acme_").unwrap();
+        assert_eq!(union, &format!("acme_gathering_{raw}_player"), "{roles:?}");
+    }
+    assert!(
+        roles
+            .iter()
+            .all(|(label, member, _)| member != &format!("acme_{label}")),
+        "both members move off their colliding names: {roles:?}"
+    );
+
+    let mut reserved = type_bridge_schema::c_reserved_symbols(
+        authority.resolved_schema(),
+        projection.config(),
+        projection.generator_handlers(),
+        projection.code_resources(),
+    )
+    .unwrap();
+    reserved.extend(emitter.allocated_token_symbols(&projection).unwrap());
+    let package = emitter
+        .emit(&projection, &authority)
+        .expect("role-collision C package emits");
+    let mut unreserved = BTreeSet::new();
+    for (path, content) in package.files() {
+        if path.ends_with(".h") || path.ends_with(".c") {
+            for name in std::str::from_utf8(content)
+                .unwrap()
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            {
+                if name.strip_prefix("acme_").is_some_and(|suffix| {
+                    !type_bridge_contract::projection::c_embedded_resource_suffix(suffix)
+                }) && !reserved.contains(name)
+                {
+                    unreserved.insert(name.to_owned());
+                }
+            }
+        }
+    }
+    assert!(
+        unreserved.is_empty(),
+        "unreserved C symbols: {unreserved:?}"
+    );
+
+    let stage = TempDirectory::new();
+    write_package(&package, stage.path());
+    let mut compilers = 0usize;
+    for compiler in ["cc", "clang"] {
+        if !command_exists(compiler) {
+            continue;
+        }
+        compilers += 1;
+        let output = Command::new(compiler)
+            .args(["-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic"])
+            .arg("-I")
+            .arg(stage.path().join("include"))
+            .arg("-I")
+            .arg(runtime_include())
+            .arg("-c")
+            .arg(stage.path().join("src/models.c"))
+            .arg("-o")
+            .arg(stage.path().join(format!("models-{compiler}.o")))
+            .output()
+            .expect("role-collision C compiler launches");
+        assert!(
+            output.status.success(),
+            "{compiler} rejected the role-collision package:\n{}",
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
+    assert!(
+        compilers > 0,
+        "a C compiler checks the role-collision package"
+    );
+}
+
 #[test]
 fn generated_exported_names_are_unique_and_bounded_after_derived_suffixes() {
     let long_entity = "a".repeat(240);

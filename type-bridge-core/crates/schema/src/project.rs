@@ -407,6 +407,7 @@ impl<'a> ProjectionNamer<'a> {
         &self,
         model_name: &TargetIdentifier,
         role_label: &str,
+        member: &TargetIdentifier,
     ) -> Result<Option<TargetIdentifier>, SchemaDiagnostics> {
         if self.target == BindingTarget::Rust {
             rust_identifier(format!(
@@ -416,12 +417,13 @@ impl<'a> ProjectionNamer<'a> {
             ))
             .map(Some)
         } else if self.target == BindingTarget::C {
-            c_identifier(format!(
-                "{}_{}_player",
-                model_name.as_str(),
-                c_label_stem(role_label),
-            ))
-            .map(Some)
+            // The member's reserved family names the union after the member,
+            // which an escape or a collision may have renamed.
+            let member = member
+                .as_str()
+                .strip_prefix(&format!("{}_", self.c_symbol_prefix()))
+                .expect("prefixed C member");
+            c_identifier(format!("{}_{member}_player", model_name.as_str())).map(Some)
         } else {
             Ok(None)
         }
@@ -667,6 +669,7 @@ impl NameRegistry {
                             .map(|op| format!("{}_plan_{raw}_player_{op}", owner.as_str())),
                     );
 
+                    family.push(format!("{}_{raw}_player", owner.as_str()));
                     family
                         .extend(["player_binding_v1_t", "links"].map(|op| format!("{query}_{op}")));
                     family.extend(
@@ -1500,7 +1503,7 @@ fn project_with_known_stems(
             let multiplicity =
                 ProjectedMultiplicity::new(relates.cardinality(), relates.collection_mode());
             let player_union_name = if let Some(name) =
-                namer.player_union_identifier(&target_name, role_id.label().as_str())?
+                namer.player_union_identifier(&target_name, role_id.label().as_str(), &name)?
             {
                 let name =
                     names.insert("root", name, format!("player-union:{id:?}:{role_id:?}"))?;
