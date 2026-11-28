@@ -648,6 +648,27 @@ ordering, grouping, and reduction methods instead of `ComparisonExpr`,
 Read the generated query error’s structured diagnostics instead of catching
 the removed `TypedQueryError`.
 
+## Node host-exchange connections
+
+`ExchangeConnection` is removed, so a TypeScript program no longer carries
+its own transport to the query route. Connect with your generated package's
+`connectProxy(endpoint, options)` instead. Put credentials and routing
+headers in `headers`, and pass a provisioned advertisement as
+`advertisement`. The proxy connection reads and writes plans like a direct
+`Database`.
+
+```ts
+// before
+const session = new QuerySession(new ExchangeConnection(advertisement, exchange));
+
+// after
+const proxy = await connectProxy("https://bridge.example", {
+  headers: [["Authorization", `Bearer ${token}`]],
+  advertisement,
+});
+const people = await proxy.read(Person.all().limit(10));
+```
+
 ## Python canonical filter mutations
 
 Replace a filtered update with `db.write(Employee.where(predicate).set(n=3))`.
