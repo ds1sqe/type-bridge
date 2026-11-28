@@ -1880,6 +1880,7 @@ codes! {
     QUERY_PLAN_STEP_OPTIONAL_VALUE = "query_plan_step_optional_value", InvalidPlan, "a value reads the things of two optional columns";
     QUERY_PLAN_STEP_REFINEMENT_SCOPE = "query_plan_step_refinement_scope", InvalidPlan, "a refinement of a thing matched in an enclosing not or any must be read in that scope";
     QUERY_PLAN_STEP_RESULT_EARLY = "query_plan_step_result_early", InvalidPlan, "a count, exists, reduce or select decides the result only as the last step of a plan";
+    QUERY_PLAN_STEP_THING_VALUE = "query_plan_step_thing_value", InvalidPlan, "a thing is a value only as a schema function's argument";
     QUERY_PLAN_STEP_VALUE_UNBOUND = "query_plan_step_value_unbound", InvalidPlan, "a sorted, selected, grouped, reduced or computed value must read a thing";
     // Several sites use this code with different texts.
     QUERY_PLAN_TRY_BINDING_SHARED = "query_plan_try_binding_shared", InvalidPlan, "Query plan try binding shared";

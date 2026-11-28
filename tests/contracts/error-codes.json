@@ -8242,6 +8242,11 @@
     },
     {
       "category": "invalid_plan",
+      "code": "query_plan_step_thing_value",
+      "message": "a thing is a value only as a schema function's argument"
+    },
+    {
+      "category": "invalid_plan",
       "code": "query_plan_step_value_unbound",
       "message": "a sorted, selected, grouped, reduced or computed value must read a thing"
     },

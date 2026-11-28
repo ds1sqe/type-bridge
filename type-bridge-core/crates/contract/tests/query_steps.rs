@@ -1436,3 +1436,30 @@ fn an_iid_equal_to_a_literal_is_the_things_iid_pattern() {
         "query_plan_invalid_iid"
     );
 }
+
+#[test]
+fn a_thing_is_a_value_only_as_a_schema_functions_argument() {
+    let account = Thing::exact(entity("account"));
+    // Its operand is the thing's binding; the function must be declared.
+    let call = Value::function(
+        type_bridge_contract::id::FunctionId::new("rank").unwrap(),
+        vec![Value::thing(&account)],
+    );
+    assert_eq!(
+        refusal(&select(vec![
+            Column::Model(account.clone()),
+            Column::Value(call)
+        ])),
+        "query_plan_unknown_function"
+    );
+    // Anywhere else it is refused.
+    assert_eq!(
+        refusal(&select(vec![Column::Value(Value::thing(&account))])),
+        "query_plan_step_thing_value"
+    );
+    let compared = account.and(Value::thing(&account).compare(ValueComparator::Equal, &long(1)));
+    assert_eq!(
+        refusal(&select(vec![Column::Model(compared)])),
+        "query_plan_step_thing_value"
+    );
+}

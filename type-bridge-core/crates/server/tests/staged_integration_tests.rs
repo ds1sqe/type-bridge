@@ -3534,6 +3534,164 @@ async fn step_write_row_ranges_hold_over_the_proxy_before_commit() {
     drop_database(direct).await;
 }
 
+/// A schema function taking a thing reads the step's thing as its
+/// argument (`let $v = f($account);`), directly and over the proxy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn step_function_of_a_thing_reads_its_binding_on_every_target() {
+    use type_bridge_contract::fingerprint::SemanticProfileId;
+    use type_bridge_contract::id::{FunctionId, TypeId, TypeKind};
+    use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
+    use type_bridge_contract::query_steps::{Column, Thing, Value, select};
+    use type_bridge_contract::schema::DocumentId;
+    use type_bridge_orm::QueryExecutionResourceLimits;
+    use type_bridge_orm::step_program::StepProgram;
+    use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
+    const SOURCE: &str = "format: typebridge.schema/v2
+attributes:
+  account-id: { value: string }
+  balance: { value: integer }
+entities:
+  account:
+    owns: { account-id: {}, balance: {} }
+functions:
+  doubled-balance:
+    parameters:
+      - { name: account, type: account }
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          $account has balance $balance;
+          let $doubled = $balance * 2;
+        return first $doubled;
+";
+    const DEFINE: &str = "define
+attribute account-id, value string;
+attribute balance, value integer;
+entity account, owns account-id, owns balance;
+fun doubled-balance($account: account) -> integer:
+match
+  $account has balance $balance;
+  let $doubled = $balance * 2;
+return first $doubled;";
+    if !staged_live::given_rows_supported(
+        "step_function_of_a_thing_reads_its_binding_on_every_target",
+    )
+    .await
+    {
+        return;
+    }
+    let documents =
+        SchemaDocumentSet::parse([(DocumentId::new("function.yaml").unwrap(), SOURCE)]).unwrap();
+    let declared = normalize_documents(&documents).unwrap();
+    let resolved = resolve(
+        &declared,
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+    )
+    .unwrap();
+    let installed = type_bridge_orm::InstalledRuntimeProjection::try_new(
+        project(
+            &resolved,
+            BindingTarget::Python,
+            &ProjectionConfig::python(),
+            &[ProjectionHandler::python_v1()],
+            &[],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    // The declared schema, functions included, is the plan authority.
+    let verified = type_bridge_schema::build_schema_authority(
+        &declared,
+        declared.required_capabilities(),
+        &type_bridge_schema::ManagedDeltaContext::new(
+            type_bridge_contract::managed_scope::ManagedScopeId::new(STEP_SCOPE).unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+            type_bridge_schema::schema_authority_capability_vocabulary(),
+        ),
+    )
+    .unwrap();
+    let installed = installed.with_schema_authority(&verified);
+    let registry = installed.manager_registry().unwrap();
+    let account = Thing::exact(TypeId::new(TypeKind::Entity, "account").unwrap());
+    let doubled = Value::function(
+        FunctionId::new("doubled-balance").unwrap(),
+        vec![Value::thing(&account)],
+    );
+    let program = StepProgram::new(
+        Arc::clone(&registry),
+        select(vec![Column::Model(account), Column::Value(doubled)])
+            .record()
+            .unwrap(),
+    )
+    .unwrap();
+    let explanation: serde_json::Value =
+        serde_json::from_slice(&program.explain().unwrap().canonical_bytes().unwrap()).unwrap();
+    let selection = explanation["steps"][0]["plan"]["statements"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        selection.contains("doubled-balance($account)"),
+        "{selection}"
+    );
+
+    let name = match std::env::var("TB_STAGED_DATABASE_PREFIX") {
+        Ok(prefix) => format!(
+            "{prefix}step-function_{}_{}",
+            std::process::id(),
+            SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ),
+        Err(_) => staged_live::live_database::name("server_staged_step-function"),
+    };
+    let db = staged_live::connect(&name).await;
+    db.create_database().await.expect("database created");
+    db.execute_raw(DEFINE, TxType::Schema)
+        .await
+        .expect("schema");
+    db.execute_raw(
+        r#"insert $a isa account, has account-id "A1", has balance 100;"#,
+        TxType::Write,
+    )
+    .await
+    .expect("account");
+    let doubled_of = |outcome: &type_bridge_orm::step_program::StepOutcome| {
+        type_bridge_orm::step_rows::step_rows(
+            &program,
+            outcome,
+            Some(type_bridge_orm::step_rows::RowModels {
+                installed: &installed,
+                registry: &registry,
+                origin: type_bridge_orm::ProjectedQueryOrigin::for_database(&db),
+            }),
+        )
+        .unwrap()["rows"][0][1]
+            .clone()
+    };
+    let limits = QueryExecutionResourceLimits::default;
+    let outcome = db.read_step(&program, limits()).await.expect("direct");
+    assert_eq!(doubled_of(&outcome), "200");
+    let proxy = staged_live::proxy_with(
+        &name,
+        LivePolicy {
+            vouch: true,
+            ..LivePolicy::default()
+        },
+        false,
+        declared.clone(),
+        STEP_SCOPE,
+    )
+    .await;
+    let (mut remote, _) = sdk_transaction(&proxy, false);
+    let staged = program
+        .stage(&mut remote, limits())
+        .expect("staged over the proxy");
+    remote.commit().await.expect("proxy commit");
+    assert_eq!(doubled_of(&staged.outcome().expect("answer")), "200");
+    drop_database(db).await;
+}
+
 /// A step's IID equality is the thing's IID pattern: its statement looks
 /// the thing up by the literal IID and answers it, directly and over the
 /// proxy.

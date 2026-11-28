@@ -199,6 +199,8 @@ enum ValueNode {
     },
     Literal(CanonicalValue),
     Iid(Thing),
+    /// A thing itself, as a schema function's argument.
+    Thing(Thing),
     Arith {
         op: ArithOp,
         lhs: Value,
@@ -236,6 +238,14 @@ impl Value {
     #[must_use]
     pub fn call(func: Builtin, args: Vec<Value>) -> Self {
         Self(Arc::new(ValueNode::Call { func, args }))
+    }
+
+    /// `thing` itself, for a schema function that takes a thing: valid
+    /// only among [`Value::function`]'s arguments
+    /// (`query_plan_step_thing_value` elsewhere).
+    #[must_use]
+    pub fn thing(thing: &Thing) -> Self {
+        Self(Arc::new(ValueNode::Thing(thing.clone())))
     }
 
     /// The scalar a schema function returns for `args`.
@@ -883,7 +893,9 @@ fn condition_identity(condition: &Condition) -> usize {
 /// The things a value reads.
 fn owners(value: &Value, out: &mut Vec<Thing>) {
     match value.0.as_ref() {
-        ValueNode::Field { thing, .. } | ValueNode::Iid(thing) => out.push(thing.clone()),
+        ValueNode::Field { thing, .. } | ValueNode::Iid(thing) | ValueNode::Thing(thing) => {
+            out.push(thing.clone())
+        }
         ValueNode::Literal(_) => {}
         ValueNode::Arith { lhs, rhs, .. } => {
             owners(lhs, out);
@@ -1187,11 +1199,22 @@ impl Flatten {
             ValueNode::Function { function, args } => {
                 let args = args
                     .iter()
-                    .map(|arg| self.operand(arg))
+                    .map(|arg| match arg.0.as_ref() {
+                        ValueNode::Thing(thing) => Ok(QueryOperand::Binding {
+                            binding: self.thing(thing)?,
+                        }),
+                        _ => self.operand(arg),
+                    })
                     .collect::<Result<Vec<_>, _>>()?;
                 QueryOperand::Binding {
                     binding: self.builder.function_call(function.clone(), args),
                 }
+            }
+            ValueNode::Thing(_) => {
+                return Err(Diagnostic::new(
+                    ErrorCode::QUERY_PLAN_STEP_THING_VALUE,
+                    "a thing is a value only as a schema function's argument",
+                ));
             }
             ValueNode::Iid(_) | ValueNode::Arith { .. } | ValueNode::Call { .. } => {
                 let site = self.site(value)?;
@@ -1236,7 +1259,9 @@ impl Flatten {
                 ValueNode::Field { thing, attribute } => {
                     Some((thing.clone(), attribute.label().as_str().to_owned()))
                 }
-                ValueNode::Iid(thing) => Some((thing.clone(), "iid".to_owned())),
+                ValueNode::Iid(thing) | ValueNode::Thing(thing) => {
+                    Some((thing.clone(), "iid".to_owned()))
+                }
                 ValueNode::Arith { lhs, rhs, .. } => first(lhs).or_else(|| first(rhs)),
                 ValueNode::Call { args, .. } | ValueNode::Function { args, .. } => {
                     args.iter().find_map(first)
