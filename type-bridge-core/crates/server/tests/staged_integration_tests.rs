@@ -3165,3 +3165,116 @@ async fn step_write_of_one_model_matching_two_is_refused_before_commit() {
         drop_database(db).await;
     }
 }
+
+/// A read with a collected column answers each account once with its
+/// purchases, and an account without one with none: its window counts
+/// accounts, not purchases, alike directly, in a borrowed transaction and
+/// over the proxy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn step_collected_purchases_window_their_accounts_on_every_target() {
+    use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
+    use type_bridge_contract::query_plan::OrderDirection;
+    use type_bridge_contract::query_steps::{Column, Thing, select};
+    use type_bridge_orm::QueryExecutionResourceLimits;
+    use type_bridge_orm::step_program::{StepOutcome, StepProgram};
+    if !staged_live::given_rows_supported(
+        "step_collected_purchases_window_their_accounts_on_every_target",
+    )
+    .await
+    {
+        return;
+    }
+    let (registry, declared) = step_registry();
+    let account = Thing::exact(TypeId::new(TypeKind::Entity, "account").unwrap());
+    let purchase = Thing::exact(TypeId::new(TypeKind::Relation, "purchase").unwrap());
+    let purchase =
+        purchase.and(purchase.links(RoleId::new("purchase", "buyer").unwrap(), &account));
+    let read = |limit: u64| {
+        let read = select(vec![
+            Column::Model(account.clone()),
+            Column::Collect(purchase.clone()),
+        ])
+        .sort(vec![(
+            account.field(AttributeId::new("account-id").unwrap()),
+            OrderDirection::Ascending,
+        )])
+        .limit(limit);
+        StepProgram::new(Arc::clone(&registry), read.record().unwrap()).unwrap()
+    };
+    // Each row's members, in row order.
+    let members = |outcome: StepOutcome| match outcome {
+        StepOutcome::Models(models) => {
+            let collected = &models.collections()[0];
+            (0..models.row_count())
+                .map(|row| collected.members(row).len())
+                .collect::<Vec<_>>()
+        }
+        other => panic!("rows of models, not {other:?}"),
+    };
+    let purchases = r#"match $a1 isa account, has account-id "A1"; $a2 isa account, has account-id "A2";
+        $i isa item, has item-id "I1";
+        insert (buyer: $a1, item: $i) isa purchase, has order-id "O1";
+        (buyer: $a1, item: $i) isa purchase, has order-id "O2";
+        (buyer: $a1, item: $i) isa purchase, has order-id "O3";
+        (buyer: $a2, item: $i) isa purchase, has order-id "O4";
+        (buyer: $a2, item: $i) isa purchase, has order-id "O5";"#;
+    let (_, direct) = seeded("step-collect-direct").await;
+    let (_, borrowed) = seeded("step-collect-borrowed").await;
+    let (name, proxied) = seeded("step-collect-proxy").await;
+    for db in [&direct, &borrowed, &proxied] {
+        db.execute_raw(
+            r#"insert $a2 isa account, has account-id "A2", has balance 10;
+               $a3 isa account, has account-id "A3", has balance 10;"#,
+            TxType::Write,
+        )
+        .await
+        .expect("accounts");
+        db.execute_raw(purchases, TxType::Write)
+            .await
+            .expect("purchases");
+    }
+    let limits = QueryExecutionResourceLimits::default;
+    for (limit, expected) in [(2, vec![3, 2]), (3, vec![3, 2, 0]), (1, vec![3])] {
+        let program = read(limit);
+        let outcome = direct.read_step(&program, limits()).await.expect("direct");
+        assert_eq!(members(outcome), expected, "direct limit {limit}");
+        let mut tx = borrowed.transaction(TransactionOptions::default());
+        let staged = program.stage(&mut tx, limits()).expect("staged");
+        tx.commit().await.expect("borrowed commit");
+        assert_eq!(
+            members(staged.outcome().expect("answer")),
+            expected,
+            "borrowed limit {limit}"
+        );
+    }
+    let proxy = staged_live::proxy_with(
+        &name,
+        LivePolicy {
+            vouch: true,
+            ..LivePolicy::default()
+        },
+        false,
+        declared.clone(),
+        STEP_SCOPE,
+    )
+    .await;
+    for (limit, expected) in [(2, vec![3, 2]), (3, vec![3, 2, 0])] {
+        let (mut remote, _) = sdk_transaction(&proxy, false);
+        let staged = read(limit)
+            .stage(&mut remote, limits())
+            .expect("staged over the proxy");
+        remote.commit().await.expect("proxy commit");
+        let outcome = staged.outcome().expect("answer");
+        let json = outcome.to_json();
+        assert_eq!(
+            json["collected"][0]["rows"].as_array().unwrap().len(),
+            expected.len()
+        );
+        assert_eq!(members(outcome), expected, "proxy limit {limit}");
+    }
+    drop(proxy);
+    drop_database(direct).await;
+    drop_database(borrowed).await;
+    drop_database(proxied).await;
+}

@@ -327,7 +327,7 @@ impl Condition {
     }
 }
 
-/// One column of a selected row. A collected list is not a column yet.
+/// One column of a selected row.
 #[derive(Clone, Debug)]
 pub enum Column {
     /// The model of a thing.
@@ -336,6 +336,12 @@ pub enum Column {
     Optional(Thing),
     /// A value.
     Value(Value),
+    /// The distinct models of a thing that match with each row, in IID
+    /// order; empty when none does. It neither filters nor multiplies
+    /// rows: a window, `first`, `one` and `count` count the rows of the
+    /// other columns. The thing, and what only its conditions reach, is
+    /// read by this column alone.
+    Collect(Thing),
 }
 
 #[derive(Clone, Debug)]
@@ -411,7 +417,7 @@ fn shape_things(shape: &Shape) -> Vec<Thing> {
                 match column {
                     Column::Model(thing) => things.push(thing.clone()),
                     Column::Value(value) => owners(value, &mut things),
-                    Column::Optional(_) => {}
+                    Column::Optional(_) | Column::Collect(_) => {}
                 }
             }
         }
@@ -735,6 +741,12 @@ pub enum ResultColumn {
     },
     /// A value.
     Value,
+    /// The models of this declared type that match with the row, in IID
+    /// order.
+    Collect {
+        /// Declared type.
+        type_id: TypeId,
+    },
 }
 
 /// How the recorded plan returns its models.
@@ -805,6 +817,8 @@ struct Flatten {
     /// Refinements placed in a scope's pending list, and those emitted.
     planned: BTreeSet<(usize, usize)>,
     refined: BTreeSet<(usize, usize)>,
+    /// The bindings the window keeps: a collected thing joins only these.
+    kept: Vec<BindingId>,
 }
 
 fn refinement(thing: &Thing) -> (usize, usize) {
@@ -864,6 +878,7 @@ impl Flatten {
             nested: Vec::new(),
             planned: BTreeSet::new(),
             refined: BTreeSet::new(),
+            kept: Vec::new(),
         }
     }
 
@@ -1068,8 +1083,8 @@ impl Flatten {
             match column {
                 Column::Model(thing) => self.mention(thing, pending),
                 Column::Value(value) => self.mention_value(value, pending),
-                // Matched in its `try`.
-                Column::Optional(_) => {}
+                // Matched in its `try`, after the window for a collect.
+                Column::Optional(_) | Column::Collect(_) => {}
             }
         }
     }
@@ -1349,6 +1364,7 @@ impl Flatten {
                             things.push(thing.clone())
                         }
                         Column::Value(value) => values.push(value.clone()),
+                        Column::Collect(_) => {}
                     }
                 }
             }
@@ -1365,6 +1381,7 @@ impl Flatten {
                             things.push(thing.clone())
                         }
                         Column::Value(value) => values.push(value.clone()),
+                        Column::Collect(_) => {}
                     }
                 }
                 values.extend(groups.iter().cloned());
@@ -1466,9 +1483,73 @@ impl Flatten {
                     bindings.push(binding_of(operand, "a selected value must read a thing")?);
                     shapes.push(ResultColumn::Value);
                 }
+                // Bound after the window, by `collect`.
+                Column::Collect(thing) => {
+                    bindings.push(BindingId::new(0).expect("zero is a valid binding"));
+                    shapes.push(ResultColumn::Collect {
+                        type_id: thing.type_id().clone(),
+                    });
+                }
             }
         }
         Ok((bindings, shapes))
+    }
+
+    /// Match each collected column's thing after the window, in a `try`
+    /// of its own, with what only its conditions reach, then keep the
+    /// row's columns with its members. Fills the collected `bindings`.
+    fn collect(
+        &mut self,
+        columns: &[Column],
+        bindings: &mut [BindingId],
+    ) -> Result<(), Diagnostic> {
+        if !columns
+            .iter()
+            .any(|column| matches!(column, Column::Collect(_)))
+        {
+            return Ok(());
+        }
+        let scope = || {
+            Diagnostic::new(
+                ErrorCode::QUERY_PLAN_STEP_COLLECT_SCOPE,
+                "a collected thing is read only by its own column and joins only things its row keeps",
+            )
+        };
+        let kept: BTreeSet<BindingId> = self.kept.iter().copied().collect();
+        let outside = self.things.clone();
+        self.builder.rematch();
+        for (index, column) in columns.iter().enumerate() {
+            let Column::Collect(thing) = column else {
+                continue;
+            };
+            let mut inner = Vec::new();
+            self.mention(thing, &mut inner);
+            self.settle(&mut inner, &|flatten, thing| {
+                flatten.things.contains_key(&thing)
+            });
+            // A thing of the leading match the window drops would be a new
+            // variable here, not the row's own.
+            if inner.iter().any(|other| {
+                outside
+                    .get(&identity(other))
+                    .is_some_and(|binding| !kept.contains(binding))
+            }) {
+                return Err(scope());
+            }
+            self.nested(PlanBuilder::optional, false);
+            for other in &inner {
+                if matches!(other.root.as_ref(), Root::Matched { .. }) {
+                    self.emit_conditions(other)?;
+                }
+            }
+            self.end();
+            bindings[index] = self.thing(thing)?;
+        }
+        let mut selected = bindings.to_vec();
+        selected.sort();
+        selected.dedup();
+        self.builder.select(selected).distinct();
+        Ok(())
     }
 }
 
@@ -1543,6 +1624,15 @@ impl Step {
                     flatten.mention(player, &mut pending);
                 }
             }
+        }
+        if writes
+            && matches!(&node.shape, Shape::Rows(columns)
+                if columns.iter().any(|column| matches!(column, Column::Collect(_))))
+        {
+            return Err(Diagnostic::new(
+                ErrorCode::QUERY_PLAN_STEP_COLLECT_WRITE,
+                "a collected column is read only by a plan that does not write",
+            ));
         }
         let mut optional: Vec<Thing> = Vec::new();
         match &node.shape {
@@ -1627,7 +1717,20 @@ impl Step {
             let (left, right) = (flatten.thing(left)?, flatten.thing(right)?);
             flatten.builder.cross(left, right);
         }
+        // A collected thing matched outside its column is read elsewhere.
+        if let Shape::Rows(columns) = &node.shape
+            && columns.iter().any(|column| {
+                matches!(column, Column::Collect(thing)
+                    if flatten.things.contains_key(&identity(thing)))
+            })
+        {
+            return Err(Diagnostic::new(
+                ErrorCode::QUERY_PLAN_STEP_COLLECT_SCOPE,
+                "a collected thing is read only by its own column and joins only things its row keeps",
+            ));
+        }
         let kept = flatten.kept(node)?;
+        flatten.kept.clone_from(&kept);
         if !kept.is_empty() {
             flatten.builder.select(kept).distinct();
         }
@@ -1661,7 +1764,9 @@ impl Step {
             Shape::Created(_) => false,
             Shape::Rows(columns) | Shape::Count(columns) | Shape::Exists(columns) => {
                 columns.iter().any(|column| match column {
-                    Column::Model(thing) | Column::Optional(thing) => matched(thing),
+                    Column::Model(thing) | Column::Optional(thing) | Column::Collect(thing) => {
+                        matched(thing)
+                    }
                     Column::Value(value) => value_matched(value),
                 })
             }
@@ -1796,11 +1901,15 @@ impl Flatten {
                     }
                     None => {}
                 }
+                let mut bindings = bindings;
+                self.collect(columns, &mut bindings)?;
                 self.builder.returning(bindings);
-                let models = if shapes
-                    .iter()
-                    .any(|shape| matches!(shape, ResultColumn::Model { .. }))
-                {
+                let models = if shapes.iter().any(|shape| {
+                    matches!(
+                        shape,
+                        ResultColumn::Model { .. } | ResultColumn::Collect { .. }
+                    )
+                }) {
                     Models::Columns
                 } else {
                     Models::None

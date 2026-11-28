@@ -8,6 +8,9 @@
 //!   plan's single leading `match`, in call order. `not`, `optional` and
 //!   `or` open a nested conjunction that later patterns join until `end`;
 //!   `let_` always joins the leading match, since a `let` cannot nest.
+//!   After [`PlanBuilder::rematch`] they join a match stage after the
+//!   stages so far instead; a read keeps that stage's patterns in call
+//!   order.
 //! - Write and read-stage calls (`select`, `distinct`, `reduce`, `sort`,
 //!   `limit`, ...) append to one stage list in call order. Consecutive
 //!   calls of the same write kind (`update`, `insert`, `put`, `delete`)
@@ -108,6 +111,9 @@ pub struct PlanBuilder {
     crosses: BTreeSet<(BindingId, BindingId)>,
     scopes: Vec<Scope>,
     stages: Vec<Stage>,
+    /// The stage index of the match `rematch` opened, which later
+    /// patterns join instead of the leading match.
+    rematch: Option<usize>,
     output: Vec<BindingId>,
     read: Option<Operation>,
     returning_called: bool,
@@ -196,7 +202,15 @@ impl PlanBuilder {
     fn push_read(&mut self, pattern: QueryPattern) {
         match self.scopes.last_mut() {
             Some(scope) => scope.patterns.push(pattern),
-            None => self.patterns.push(pattern.into()),
+            None => self.push_root(pattern.into()),
+        }
+    }
+
+    /// Add an unnested pattern to the open match stage.
+    fn push_root(&mut self, pattern: Pattern) {
+        match self.rematch.and_then(|index| self.stages.get_mut(index)) {
+            Some(Stage::Match { patterns }) => patterns.push(pattern),
+            _ => self.patterns.push(pattern),
         }
     }
 
@@ -276,7 +290,7 @@ impl PlanBuilder {
     /// Restrict a matched thing to a canonical provider IID.
     pub fn by_iid(&mut self, binding: BindingId, iid: &str) -> &mut Self {
         if self.scopes.is_empty() {
-            self.patterns.push(Pattern::Iid {
+            self.push_root(Pattern::Iid {
                 binding,
                 iid: iid.to_owned(),
             });
@@ -727,7 +741,7 @@ impl PlanBuilder {
             return Self::placeholder();
         }
         let binding = self.declare(name.to_owned(), Origin::Named);
-        self.patterns.push(Pattern::Let { binding, expr });
+        self.push_root(Pattern::Let { binding, expr });
         binding
     }
 
@@ -746,6 +760,26 @@ impl PlanBuilder {
             };
         }
         binding
+    }
+
+    /// Open a match stage after the stages so far: later pattern calls
+    /// join it instead of the leading match. A read's window followed by
+    /// such a match reads, for each windowed row, what the new patterns
+    /// add (a collected list). Field bindings of the leading match are
+    /// not reused there, since the window's `select` may drop them. Plan
+    /// validation decides where the stage is valid.
+    pub fn rematch(&mut self) -> &mut Self {
+        if !self.scopes.is_empty() {
+            self.fail(builder_error(
+                ErrorCode::QUERY_PLAN_BUILDER_SCOPE,
+                "rematch requires every nested pattern to be closed",
+            ));
+            return self;
+        }
+        self.rematch = Some(self.stages.len());
+        self.stages.push(Stage::Match { patterns: vec![] });
+        self.field_values.clear();
+        self
     }
 
     /// Keep only the rows' `bindings`, in ascending order.

@@ -1659,6 +1659,8 @@ type ErrorCode = Literal[
     "query_plan_stage_set_not_canonical",
     "query_plan_stage_unknown_binding",
     "query_plan_stage_unsupported",
+    "query_plan_step_collect_scope",
+    "query_plan_step_collect_write",
     "query_plan_step_narrowed_early",
     "query_plan_step_not_created",
     "query_plan_step_refinement_scope",

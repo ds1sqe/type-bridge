@@ -37,6 +37,9 @@ pub struct PlanFetchStack {
     /// provider commits on a direct target, so a write answering too few
     /// or too many rows is rolled back.
     pub(crate) rows: Option<std::ops::RangeInclusive<usize>>,
+    /// Collected columns, each with the plan of its members and their
+    /// own model proof; the selection answers the rows of the others.
+    pub(crate) collected: Vec<CollectedColumn>,
     schema_proof: Option<(
         Vec<crate::_registry::DescriptorFingerprintRoot>,
         super::SchemaFingerprint,
@@ -262,62 +265,29 @@ pub(crate) fn build_under_authority(
     {
         return Err(refusal());
     }
+    if let Some(later) = plan
+        .pipeline()
+        .iter()
+        .skip(1)
+        .position(|stage| matches!(stage, Stage::Match { .. }))
+    {
+        return build_collected(
+            registry,
+            plan,
+            model_slots,
+            authority,
+            unique_selection,
+            witness_columns,
+            proof,
+            later + 1,
+        );
+    }
     let mut slots = model_slots.to_vec();
     slots.sort_by_key(|(binding, _)| *binding);
     if slots.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err(refusal());
     }
-    let mut bindings = Vec::new();
-    for (binding, descriptor) in &slots {
-        let declared = descriptor_id_type(descriptor.as_str())?;
-        let mode = match plan.binding_types(*binding) {
-            Some(types) if types.len() == 1 && types.contains(&declared) => MatchMode::Exact,
-            Some(types) if !types.is_empty() => MatchMode::Subtypes,
-            _ => return Err(refusal()),
-        };
-        bindings.push(MatchBinding {
-            id: super::BindingId::new(binding.get()),
-            descriptor: descriptor.clone(),
-            thing_kind: match declared.kind() {
-                TypeKind::Entity => ThingKind::Entity,
-                TypeKind::Relation => ThingKind::Relation,
-                _ => return Err(refusal()),
-            },
-            match_mode: mode,
-        });
-    }
-    let metadata = MatchRequest::v1(
-        MatchPlan {
-            bindings,
-            predicate: None,
-            allowed_cross_joins: BTreeSet::new(),
-        },
-        MatchOperation::FetchRows {
-            output: FetchShape::Positional { slots: vec![] },
-            order: vec![],
-            window: Window {
-                offset: 0,
-                limit: 1,
-            },
-            cardinality: RowCardinality::Complete,
-        },
-    );
-    let hydration = build_hydration(&metadata, registry, authority.context().resolved_schema())?;
-    for binding in hydration.bindings() {
-        if plan.binding_types(binding.binding()).is_none_or(|types| {
-            !types.iter().all(|id| {
-                binding.concrete_descriptors().contains(id)
-                    || authority
-                        .context()
-                        .resolved_schema()
-                        .types()
-                        .get(id)
-                        .is_some_and(|model| model.is_abstract())
-            })
-        }) {
-            return Err(refusal());
-        }
-    }
+    let hydration = slot_hydration(registry, plan, &slots, authority)?;
     let descriptor = |id: &TypeId| {
         hydration
             .descriptors()
@@ -388,6 +358,7 @@ pub(crate) fn build_under_authority(
                     schema_proof: None,
                     manager_hydration: None,
                     rows: None,
+                    collected: Vec::new(),
                     bulk: None,
                 });
             }
@@ -539,8 +510,206 @@ pub(crate) fn build_under_authority(
         schema_proof: None,
         manager_hydration: None,
         rows: None,
+        collected: Vec::new(),
         bulk: None,
     })
+}
+
+/// Split a read whose window is followed by one match of `try` blocks,
+/// each binding one output column: the collected columns. The selection
+/// answers the window's rows over the other columns, as any authored
+/// read; each collected column adds the plan of its members beside each
+/// row and their hydration, re-matched positively after the window.
+#[allow(clippy::too_many_arguments)]
+fn build_collected(
+    registry: &DescriptorRegistry,
+    plan: &QueryPlan,
+    model_slots: &[(BindingId, DescriptorId)],
+    authority: &MatchRequestAdapterAuthority,
+    unique_selection: bool,
+    witness_columns: &[BindingId],
+    proof: FetchProof,
+    later: usize,
+) -> Result<PlanFetchStack, Diagnostic> {
+    let refusal = || {
+        integrity(
+            ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
+            "the authored plan cannot be split into a complete static model projection",
+        )
+    };
+    let pipeline = plan.pipeline();
+    let QueryOutput::Rows { columns } = plan.output() else {
+        return Err(refusal());
+    };
+    let Some(Stage::Match { patterns }) = pipeline.get(later) else {
+        return Err(refusal());
+    };
+    if !matches!(
+        &pipeline[later + 1..],
+        [Stage::Select { .. }, Stage::Distinct]
+    ) {
+        return Err(refusal());
+    }
+    let mut members = Vec::with_capacity(patterns.len());
+    for pattern in patterns {
+        let Pattern::Read(QueryPattern::Try { patterns: inner }) = pattern else {
+            return Err(refusal());
+        };
+        let bound: Vec<BindingId> = columns
+            .iter()
+            .filter(|column| {
+                inner.iter().any(|pattern| {
+                    matches!(pattern, QueryPattern::Isa { binding, .. } if binding == *column)
+                })
+            })
+            .copied()
+            .collect();
+        let [member] = bound.as_slice() else {
+            return Err(refusal());
+        };
+        let descriptor = model_slots
+            .iter()
+            .find(|(binding, _)| binding == member)
+            .map(|(_, descriptor)| descriptor.clone())
+            .ok_or_else(refusal)?;
+        members.push((*member, descriptor, inner.clone(), pattern.clone()));
+    }
+    let outer: Vec<BindingId> = columns
+        .iter()
+        .filter(|column| !members.iter().any(|(member, ..)| member == *column))
+        .copied()
+        .collect();
+    let outer_slots: Vec<_> = model_slots
+        .iter()
+        .filter(|(binding, _)| outer.contains(binding))
+        .cloned()
+        .collect();
+    // ponytail: a row of values only has no model proof to anchor its
+    // members; supported once a selection without models can carry them.
+    if outer_slots.is_empty() {
+        return Err(refusal());
+    }
+    let window = &pipeline[..later];
+    let selection = rebuild(plan, window.to_vec(), outer.clone(), authority, None)?;
+    let mut stack = build_under_authority(
+        registry,
+        &selection,
+        &outer_slots,
+        authority,
+        unique_selection,
+        witness_columns,
+        proof,
+    )?;
+    for (member, descriptor, inner, pattern) in members {
+        let mut row = outer.clone();
+        row.push(member);
+        let mut selected = row.clone();
+        selected.sort();
+        let mut stages = window.to_vec();
+        stages.extend([
+            Stage::Match {
+                patterns: vec![pattern],
+            },
+            Stage::Select { bindings: selected },
+            Stage::Distinct,
+        ]);
+        let index = stack.plans.len();
+        stack
+            .plans
+            .push(rebuild(plan, stages, row, authority, None)?);
+        let hydration = slot_hydration(registry, plan, &[(member, descriptor.clone())], authority)?;
+        let rematch: Vec<Pattern> = inner.into_iter().map(Pattern::Read).collect();
+        let partitions = append_hydration_partitions(
+            FetchPrefix {
+                source: plan,
+                stages: window,
+                rematch: &rematch,
+                origins: &[],
+                baseline: None,
+            },
+            hydration.bindings(),
+            &hydration,
+            authority,
+            &mut stack.plans,
+        )?;
+        stack.collected.push(CollectedColumn {
+            binding: member,
+            descriptor,
+            members: index,
+            hydration,
+            partitions,
+        });
+    }
+    Ok(stack)
+}
+
+/// The complete-model hydration of `slots` (sorted by binding), refused
+/// when a slot's matched types fall outside its descriptor's concrete
+/// types.
+fn slot_hydration(
+    registry: &DescriptorRegistry,
+    plan: &QueryPlan,
+    slots: &[(BindingId, DescriptorId)],
+    authority: &MatchRequestAdapterAuthority,
+) -> Result<HydrationProjection, Diagnostic> {
+    let refusal = || {
+        integrity(
+            ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
+            "the authored plan cannot be split into a complete static model projection",
+        )
+    };
+    let mut bindings = Vec::new();
+    for (binding, descriptor) in slots {
+        let declared = descriptor_id_type(descriptor.as_str())?;
+        let mode = match plan.binding_types(*binding) {
+            Some(types) if types.len() == 1 && types.contains(&declared) => MatchMode::Exact,
+            Some(types) if !types.is_empty() => MatchMode::Subtypes,
+            _ => return Err(refusal()),
+        };
+        bindings.push(MatchBinding {
+            id: super::BindingId::new(binding.get()),
+            descriptor: descriptor.clone(),
+            thing_kind: match declared.kind() {
+                TypeKind::Entity => ThingKind::Entity,
+                TypeKind::Relation => ThingKind::Relation,
+                _ => return Err(refusal()),
+            },
+            match_mode: mode,
+        });
+    }
+    let metadata = MatchRequest::v1(
+        MatchPlan {
+            bindings,
+            predicate: None,
+            allowed_cross_joins: BTreeSet::new(),
+        },
+        MatchOperation::FetchRows {
+            output: FetchShape::Positional { slots: vec![] },
+            order: vec![],
+            window: Window {
+                offset: 0,
+                limit: 1,
+            },
+            cardinality: RowCardinality::Complete,
+        },
+    );
+    let hydration = build_hydration(&metadata, registry, authority.context().resolved_schema())?;
+    for binding in hydration.bindings() {
+        if plan.binding_types(binding.binding()).is_none_or(|types| {
+            !types.iter().all(|id| {
+                binding.concrete_descriptors().contains(id)
+                    || authority
+                        .context()
+                        .resolved_schema()
+                        .types()
+                        .get(id)
+                        .is_some_and(|model| model.is_abstract())
+            })
+        }) {
+            return Err(refusal());
+        }
+    }
+    Ok(hydration)
 }
 
 /// Drop rematch conjuncts the window already proved for every selected row.
@@ -736,6 +905,46 @@ fn retain_inputs(
     )
 }
 
+/// A collected column of an authored selection: the plan answering its
+/// members beside each row, and their model hydration.
+pub(crate) struct CollectedColumn {
+    /// The collected binding, an output column of the authored plan.
+    binding: BindingId,
+    descriptor: DescriptorId,
+    /// The plan answering the row's columns with each member.
+    members: usize,
+    hydration: HydrationProjection,
+    partitions: Vec<super::plan_adapter::HydrationPartition>,
+}
+
+/// The members of one collected column, proved as models of their own.
+pub struct CollectedModels {
+    binding: BindingId,
+    request: super::ValidatedMatchRequest,
+    result: super::ValidatedMatchResult,
+    /// Per selection row, the proof rows of its members, in IID order.
+    rows: Vec<Vec<usize>>,
+}
+
+impl CollectedModels {
+    /// The collected binding.
+    pub fn binding(&self) -> BindingId {
+        self.binding
+    }
+    /// The members' request proof.
+    pub fn request(&self) -> &super::ValidatedMatchRequest {
+        &self.request
+    }
+    /// The members' complete model result, one row per distinct member.
+    pub fn result(&self) -> &super::ValidatedMatchResult {
+        &self.result
+    }
+    /// The proof rows of one selection row's members, in IID order.
+    pub fn members(&self, row: usize) -> &[usize] {
+        self.rows.get(row).map_or(&[], Vec::as_slice)
+    }
+}
+
 /// One sealed model-tuple proof and core-produced references for selection rows.
 pub struct PlanFetchResult<'a> {
     selection: &'a crate::query_plan_exec::PlanAnswer,
@@ -743,6 +952,7 @@ pub struct PlanFetchResult<'a> {
     result: super::ValidatedMatchResult,
     model_bindings: Vec<BindingId>,
     model_rows: Vec<usize>,
+    collections: Vec<CollectedModels>,
     #[cfg(test)]
     validation_count: usize,
 }
@@ -768,8 +978,13 @@ pub struct OwnedPlanFetchResult {
     result: super::ValidatedMatchResult,
     model_bindings: Vec<BindingId>,
     model_rows: Vec<usize>,
+    collections: Vec<CollectedModels>,
 }
 impl OwnedPlanFetchResult {
+    /// The collected columns' members, in authored column order.
+    pub fn collections(&self) -> &[CollectedModels] {
+        &self.collections
+    }
     /// Original selection, preserving scalar values and duplicate rows.
     pub fn selection(&self) -> &crate::query_plan_exec::PlanAnswer {
         &self.selection
@@ -846,6 +1061,7 @@ impl PlanFetchResult<'_> {
             result: self.result,
             model_bindings: self.model_bindings,
             model_rows: self.model_rows,
+            collections: self.collections,
         }
     }
 }
@@ -1029,6 +1245,7 @@ impl PlanFetchStack {
             result,
             model_bindings: vec![self.model_slots[0].0],
             model_rows,
+            collections: Vec::new(),
             #[cfg(test)]
             validation_count: 1,
         })
@@ -1122,6 +1339,134 @@ impl PlanFetchStack {
         Ok(())
     }
 
+    /// The members of each collected column beside each selection row,
+    /// proved as models of their own; at most `collection_members` in all.
+    #[allow(clippy::too_many_arguments)]
+    fn collections(
+        &self,
+        registry: &DescriptorRegistry,
+        answers: &[&crate::query_plan_exec::PlanAnswer],
+        normalized: &[&type_bridge_contract::query_remote::StagedAnswer],
+        columns: &[BindingId],
+        selected: &[Vec<type_bridge_contract::query_remote::RemoteValue>],
+        reply_limits: type_bridge_contract::query_model_limits::ModelReplyDecodeLimits,
+        limits: crate::QueryExecutionResourceLimits,
+    ) -> Result<Vec<CollectedModels>, Diagnostic> {
+        use super::plan_hydration::{
+            GraphBuilder, HydrationAuthority, insert_hydration_partitions,
+        };
+        use type_bridge_contract::query_remote::{RemoteValue, StagedAnswer};
+        let fail = || {
+            integrity(
+                ErrorCode::QUERY_PLAN_RESULT_WINDOW,
+                "model projection evidence does not match its authored selection",
+            )
+        };
+        let shared = |error| match error {
+            crate::error::PlanExecutionError::Validation(error) => error,
+            crate::error::PlanExecutionError::Provider(_) => fail(),
+        };
+        let key = |values: &[RemoteValue]| serde_json::to_string(values).map_err(|_| fail());
+        let mut collected = 0u64;
+        let mut proofs = Vec::with_capacity(self.collected.len());
+        for column in &self.collected {
+            let StagedAnswer::Rows { rows } = normalized[column.members] else {
+                return Err(fail());
+            };
+            let authority = HydrationAuthority::new(&column.hydration).map_err(shared)?;
+            let concrete = authority
+                .binding(column.binding.get())
+                .map_err(shared)?
+                .concrete_descriptors()
+                .to_vec();
+            // Each row's distinct members, by the row's own cells; a row
+            // without members is there once, its member absent.
+            let mut by_row: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+            for row in rows {
+                let (member, cells) = row.split_last().ok_or_else(fail)?;
+                if cells.len() != columns.len() {
+                    return Err(fail());
+                }
+                let members = by_row.entry(key(cells)?).or_default();
+                match member {
+                    RemoteValue::Thing { iid, type_id } if concrete.contains(type_id) => {
+                        members.insert(iid.clone());
+                    }
+                    RemoteValue::Absent => {}
+                    _ => return Err(fail()),
+                }
+            }
+            let expected = selected
+                .iter()
+                .map(|row| key(row))
+                .collect::<Result<BTreeSet<_>, _>>()?;
+            if by_row.keys().cloned().collect::<BTreeSet<_>>() != expected {
+                return Err(fail());
+            }
+            let iids: BTreeSet<String> = by_row.values().flatten().cloned().collect();
+            let mut graph = GraphBuilder::new(reply_limits);
+            for (_, concrete, actual) in insert_hydration_partitions(
+                &mut graph,
+                &authority,
+                &column.partitions,
+                self.plans(),
+                answers,
+            )
+            .map_err(shared)?
+            {
+                let actual = actual.into_iter().collect::<BTreeSet<_>>();
+                let fetched = iids
+                    .iter()
+                    .filter(|iid| {
+                        rows.iter().any(|row| {
+                            matches!(row.last(), Some(RemoteValue::Thing { iid: member, type_id })
+                                if member == *iid && concrete.contains(type_id))
+                        })
+                    })
+                    .cloned()
+                    .collect::<BTreeSet<_>>();
+                if actual != fetched {
+                    return Err(fail());
+                }
+            }
+            let tuples = iids.iter().map(|iid| vec![iid.clone()]).collect();
+            let (request, result) = tuple_proof(
+                registry,
+                &[(column.binding, column.descriptor.clone())],
+                graph,
+                &tuples,
+                self.selection_plan().limits(),
+                limits,
+            )?;
+            let ordinal: BTreeMap<&String, usize> = iids
+                .iter()
+                .enumerate()
+                .map(|(index, iid)| (iid, index))
+                .collect();
+            let rows = selected
+                .iter()
+                .map(|row| {
+                    let members = by_row.get(&key(row)?).ok_or_else(fail)?;
+                    collected = collected.saturating_add(members.len() as u64);
+                    Ok(members.iter().map(|iid| ordinal[iid]).collect())
+                })
+                .collect::<Result<Vec<Vec<usize>>, Diagnostic>>()?;
+            if collected > limits.collection_members {
+                return Err(crate::plan_lowering::failure(
+                    ErrorCode::QUERY_MODEL_COLLECTION_LIMIT,
+                    "collected slots exceed the collection budget",
+                ));
+            }
+            proofs.push(CollectedModels {
+                binding: column.binding,
+                request,
+                result,
+                rows,
+            });
+        }
+        Ok(proofs)
+    }
+
     fn resolve_inner<'a>(
         &self,
         registry: &DescriptorRegistry,
@@ -1132,8 +1477,6 @@ impl PlanFetchStack {
         use super::plan_hydration::{
             GraphBuilder, HydrationAuthority, insert_hydration_partitions,
         };
-        use type_bridge_contract::query_model_evidence::ModelOutcome;
-        use type_bridge_contract::query_model_evidence::{HydratedRow, HydrationSlot};
         use type_bridge_contract::query_model_limits::ModelReplyDecodeLimits;
         use type_bridge_contract::query_remote::RemoteValue;
         use type_bridge_contract::query_remote::StagedAnswer;
@@ -1274,90 +1617,23 @@ impl PlanFetchStack {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let tuples = selected_tuples.iter().cloned().collect::<BTreeSet<_>>();
-        let roots = tuples.iter().flatten().cloned().collect::<BTreeSet<_>>();
-        let finished = graph.finish(&roots).map_err(shared)?;
-        let declared = self
-            .model_slots
-            .iter()
-            .map(|(_, descriptor)| descriptor_id_type(descriptor.as_str()))
-            .collect::<Result<Vec<_>, _>>()?;
-        let rows = tuples
-            .iter()
-            .map(|tuple| {
-                tuple
-                    .iter()
-                    .zip(&declared)
-                    .map(|(iid, declared)| {
-                        finished
-                            .reference(declared, iid)
-                            .map(|value| HydrationSlot::Singular { value })
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-                    .map(HydratedRow::new)
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(shared)?;
-        let dense = |index| {
-            super::BindingId::new(u16::try_from(index).expect("validated model slot range"))
-        };
-        let mut cross_joins = BTreeSet::new();
-        for left in 0..self.model_slots.len() {
-            for right in left + 1..self.model_slots.len() {
-                cross_joins.insert(super::BindingPair::new(dense(left), dense(right)));
-            }
-        }
-        let bindings = self
-            .model_slots
-            .iter()
-            .zip(&declared)
-            .enumerate()
-            .map(|(index, ((_, descriptor), declared))| MatchBinding {
-                id: dense(index),
-                descriptor: descriptor.clone(),
-                thing_kind: if declared.kind() == TypeKind::Entity {
-                    ThingKind::Entity
-                } else {
-                    ThingKind::Relation
-                },
-                match_mode: MatchMode::Subtypes,
-            })
-            .collect();
-        let request = super::validate_match_request_with_limits(
+        let (request, result) = tuple_proof(
             registry,
-            MatchRequest::v1(
-                MatchPlan {
-                    bindings,
-                    predicate: None,
-                    allowed_cross_joins: cross_joins,
-                },
-                MatchOperation::FetchRows {
-                    output: FetchShape::Positional {
-                        slots: (0..self.model_slots.len())
-                            .map(|index| super::FetchSlot::One {
-                                binding: dense(index),
-                            })
-                            .collect(),
-                    },
-                    order: vec![],
-                    window: Window {
-                        offset: 0,
-                        limit: limits.items.max(1),
-                    },
-                    cardinality: RowCardinality::Complete,
-                },
-            ),
+            &self.model_slots,
+            graph,
+            &tuples,
             self.selection_plan().limits(),
-        )
-        .map_err(|_| fail())?;
-        let result = super::result_validation::validated_match_result_from_outcome(
+            limits,
+        )?;
+        let collections = self.collections(
             registry,
-            &request,
-            ModelOutcome::HydratedRows {
-                graph: finished.graph,
-                rows,
-            },
-        )
-        .map_err(|_| fail())?;
+            answers,
+            normalized,
+            columns,
+            selected,
+            reply_limits,
+            limits,
+        )?;
         let ordinals = tuples
             .into_iter()
             .enumerate()
@@ -1377,10 +1653,117 @@ impl PlanFetchStack {
                 .map(|(binding, _)| *binding)
                 .collect(),
             model_rows,
+            collections,
             #[cfg(test)]
             validation_count: normalized.len(),
         })
     }
+}
+
+/// The shared model proof of distinct IID `tuples` over `model_slots`,
+/// hydrated from `graph`.
+fn tuple_proof(
+    registry: &DescriptorRegistry,
+    model_slots: &[(BindingId, DescriptorId)],
+    graph: super::plan_hydration::GraphBuilder,
+    tuples: &BTreeSet<Vec<String>>,
+    plan_limits: type_bridge_contract::limits::QueryLimits,
+    limits: crate::QueryExecutionResourceLimits,
+) -> Result<(super::ValidatedMatchRequest, super::ValidatedMatchResult), Diagnostic> {
+    use type_bridge_contract::query_model_evidence::ModelOutcome;
+    use type_bridge_contract::query_model_evidence::{HydratedRow, HydrationSlot};
+    let fail = || {
+        integrity(
+            ErrorCode::QUERY_PLAN_RESULT_WINDOW,
+            "model projection evidence does not match its authored selection",
+        )
+    };
+    let shared = |error| match error {
+        crate::error::PlanExecutionError::Validation(error) => error,
+        crate::error::PlanExecutionError::Provider(_) => fail(),
+    };
+    let roots = tuples.iter().flatten().cloned().collect::<BTreeSet<_>>();
+    let finished = graph.finish(&roots).map_err(shared)?;
+    let declared = model_slots
+        .iter()
+        .map(|(_, descriptor)| descriptor_id_type(descriptor.as_str()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let rows = tuples
+        .iter()
+        .map(|tuple| {
+            tuple
+                .iter()
+                .zip(&declared)
+                .map(|(iid, declared)| {
+                    finished
+                        .reference(declared, iid)
+                        .map(|value| HydrationSlot::Singular { value })
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map(HydratedRow::new)
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(shared)?;
+    let dense =
+        |index| super::BindingId::new(u16::try_from(index).expect("validated model slot range"));
+    let mut cross_joins = BTreeSet::new();
+    for left in 0..model_slots.len() {
+        for right in left + 1..model_slots.len() {
+            cross_joins.insert(super::BindingPair::new(dense(left), dense(right)));
+        }
+    }
+    let bindings = model_slots
+        .iter()
+        .zip(&declared)
+        .enumerate()
+        .map(|(index, ((_, descriptor), declared))| MatchBinding {
+            id: dense(index),
+            descriptor: descriptor.clone(),
+            thing_kind: if declared.kind() == TypeKind::Entity {
+                ThingKind::Entity
+            } else {
+                ThingKind::Relation
+            },
+            match_mode: MatchMode::Subtypes,
+        })
+        .collect();
+    let request = super::validate_match_request_with_limits(
+        registry,
+        MatchRequest::v1(
+            MatchPlan {
+                bindings,
+                predicate: None,
+                allowed_cross_joins: cross_joins,
+            },
+            MatchOperation::FetchRows {
+                output: FetchShape::Positional {
+                    slots: (0..model_slots.len())
+                        .map(|index| super::FetchSlot::One {
+                            binding: dense(index),
+                        })
+                        .collect(),
+                },
+                order: vec![],
+                window: Window {
+                    offset: 0,
+                    limit: limits.items.max(1),
+                },
+                cardinality: RowCardinality::Complete,
+            },
+        ),
+        plan_limits,
+    )
+    .map_err(|_| fail())?;
+    let result = super::result_validation::validated_match_result_from_outcome(
+        registry,
+        &request,
+        ModelOutcome::HydratedRows {
+            graph: finished.graph,
+            rows,
+        },
+    )
+    .map_err(|_| fail())?;
+    Ok((request, result))
 }
 
 fn build_single_fetch(
@@ -1489,6 +1872,7 @@ fn build_single_fetch(
         schema_proof: None,
         manager_hydration: None,
         rows: None,
+        collected: Vec::new(),
         bulk: None,
     })
 }

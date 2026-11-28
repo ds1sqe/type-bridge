@@ -1175,6 +1175,11 @@ impl ReadPlan {
             operands(pattern, &mut |operand, _| literal(operand));
         }
         for stage in &mut self.stages {
+            if let Stage::Match { patterns } = stage {
+                for pattern in patterns {
+                    operands(pattern, &mut |operand, _| literal(operand));
+                }
+            }
             stage_operands(stage, &mut |operand, _| literal(operand));
         }
         self.inputs.clear();
@@ -1483,6 +1488,17 @@ impl ReadPlan {
                     let_parameters(expr, &stem, &stem_of, &mut parameter);
                 }
                 _ => {}
+            }
+        }
+        // A later match (a read's collected list) parameterizes its
+        // comparisons like the leading one.
+        for stage in &mut self.stages {
+            if let Stage::Match { patterns } = stage {
+                for pattern in patterns {
+                    if let Pattern::Read(pattern) = pattern {
+                        parameterize(pattern, &mut parameter, &stem_of);
+                    }
+                }
             }
         }
         if writes {

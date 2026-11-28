@@ -1871,6 +1871,8 @@ codes! {
     QUERY_PLAN_STAGE_UNKNOWN_BINDING = "query_plan_stage_unknown_binding", InvalidPlan, "Query plan stage unknown binding";
     // Several sites use this code with different texts.
     QUERY_PLAN_STAGE_UNSUPPORTED = "query_plan_stage_unsupported", UnsupportedCapability, "Query plan stage unsupported";
+    QUERY_PLAN_STEP_COLLECT_SCOPE = "query_plan_step_collect_scope", InvalidPlan, "a collected thing is read only by its own column and joins only things its row keeps";
+    QUERY_PLAN_STEP_COLLECT_WRITE = "query_plan_step_collect_write", InvalidPlan, "a collected column is read only by a plan that does not write";
     QUERY_PLAN_STEP_NARROWED_EARLY = "query_plan_step_narrowed_early", InvalidPlan, "first and one narrow only the last step of a plan; use limit to narrow before another step";
     QUERY_PLAN_STEP_NOT_CREATED = "query_plan_step_not_created", InvalidPlan, "a step uses a thing before the step that inserts or puts it";
     QUERY_PLAN_STEP_REFINEMENT_SCOPE = "query_plan_step_refinement_scope", InvalidPlan, "a refinement of a thing matched in an enclosing not or any must be read in that scope";

@@ -8197,6 +8197,16 @@
     },
     {
       "category": "invalid_plan",
+      "code": "query_plan_step_collect_scope",
+      "message": "a collected thing is read only by its own column and joins only things its row keeps"
+    },
+    {
+      "category": "invalid_plan",
+      "code": "query_plan_step_collect_write",
+      "message": "a collected column is read only by a plan that does not write"
+    },
+    {
+      "category": "invalid_plan",
       "code": "query_plan_step_narrowed_early",
       "message": "first and one narrow only the last step of a plan; use limit to narrow before another step"
     },

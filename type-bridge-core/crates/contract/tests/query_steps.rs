@@ -1036,3 +1036,139 @@ fn a_window_after_a_write_keeps_only_what_the_write_reads() {
         built.pipeline()
     );
 }
+
+/// Each account with the purchases it made.
+fn account_purchases() -> (Thing, Thing) {
+    let account = Thing::exact(entity("account"));
+    let purchase = Thing::exact(purchase_type());
+    let purchase = purchase.and(purchase.links(buyer_role(), &account));
+    (account, purchase)
+}
+
+fn stage_bindings(stage: &Stage) -> Vec<type_bridge_contract::migration_assertion::BindingId> {
+    match stage {
+        Stage::Select { bindings } => bindings.clone(),
+        _ => vec![],
+    }
+}
+
+#[test]
+fn a_collected_column_is_matched_after_the_window_of_its_rows() {
+    let (account, purchase) = account_purchases();
+    let read = select(vec![Column::Model(account), Column::Collect(purchase)]).limit(2);
+    let recorded = read.record().unwrap();
+    assert!(
+        matches!(&recorded.result, StepResult::Rows(columns) if matches!(
+            columns.as_slice(),
+            [ResultColumn::Model { .. }, ResultColumn::Collect { type_id }] if type_id == &purchase_type()
+        )),
+        "{:?}",
+        recorded.result
+    );
+    assert_eq!(recorded.models, Models::Columns);
+    let built = recorded.builder.build(&schema(), semantics()).unwrap();
+    let pipeline = built.pipeline();
+    let purchases: Vec<_> = built
+        .bindings()
+        .iter()
+        .map(|binding| binding.id())
+        .filter(|id| {
+            built
+                .binding_types(*id)
+                .is_some_and(|types| types.contains(&purchase_type()))
+        })
+        .collect();
+    let limit = pipeline
+        .iter()
+        .position(|stage| matches!(stage, Stage::Limit { rows: 2 }))
+        .expect("the window's limit");
+    // The window selects no purchase, so its limit counts accounts.
+    assert!(
+        pipeline[..limit].iter().all(|stage| stage_bindings(stage)
+            .iter()
+            .all(|binding| !purchases.contains(binding))),
+        "{pipeline:?}"
+    );
+    let Stage::Match { patterns } = &pipeline[0] else {
+        panic!("{pipeline:?}")
+    };
+    assert!(
+        !format!("{patterns:?}").contains("purchase"),
+        "{pipeline:?}"
+    );
+    // The purchases are matched after the window, each row keeping its
+    // account when it has none.
+    let Stage::Match { patterns } = &pipeline[limit + 1] else {
+        panic!("{pipeline:?}")
+    };
+    assert!(
+        matches!(
+            patterns.as_slice(),
+            [type_bridge_contract::query_plan::Pattern::Read(
+                QueryPattern::Try { .. }
+            )]
+        ),
+        "{patterns:?}"
+    );
+    assert!(matches!(
+        &pipeline[limit + 2..],
+        [Stage::Select { .. }, Stage::Distinct]
+    ));
+    let type_bridge_contract::query_plan::QueryOutput::Rows { columns } = built.output() else {
+        panic!()
+    };
+    assert_eq!(columns.len(), 2);
+    assert!(purchases.contains(&columns[1]));
+}
+
+#[test]
+fn a_collected_columns_conditions_travel_as_parameters() {
+    let (account, purchase) = account_purchases();
+    let purchase = purchase.and(
+        purchase
+            .field(attribute("purchase-id"))
+            .compare(ValueComparator::NotEqual, &Value::literal(text("p-0"))),
+    );
+    let built = build(&select(vec![
+        Column::Model(account),
+        Column::Collect(purchase),
+    ]));
+    assert!(
+        !format!("{:?}", built.pipeline()).contains("p-0"),
+        "{:?}",
+        built.pipeline()
+    );
+    assert!(
+        built
+            .inputs()
+            .iter()
+            .any(|input| input.public_name().as_str() == "purchase_id")
+    );
+}
+
+#[test]
+fn a_collected_thing_is_read_only_by_its_column() {
+    let (account, purchase) = account_purchases();
+    // Also a column of its own.
+    let twice = select(vec![
+        Column::Model(account.clone()),
+        Column::Model(purchase.clone()),
+        Column::Collect(purchase.clone()),
+    ]);
+    assert_eq!(refusal(&twice), "query_plan_step_collect_scope");
+    // Joined to a thing the window drops.
+    let item = Thing::exact(entity("item"));
+    let bought = Thing::exact(purchase_type());
+    let bought = bought.and(bought.links(item_role(), &item));
+    let account = account.and(bought.links(buyer_role(), &account));
+    let other = Thing::exact(purchase_type());
+    let other = other.and(other.links(item_role(), &item));
+    let dropped = select(vec![Column::Model(account.clone()), Column::Collect(other)]);
+    assert_eq!(refusal(&dropped), "query_plan_step_collect_scope");
+    // In a plan that writes.
+    let written = plan(&[
+        account.set(vec![(owns(entity("account"), "balance"), long(0))]),
+        select(vec![Column::Model(account), Column::Collect(purchase)]),
+    ]);
+    assert_eq!(refusal(&written), "query_plan_step_collect_write");
+}
