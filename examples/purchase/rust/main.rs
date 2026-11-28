@@ -485,7 +485,10 @@ async fn main() -> Result<()> {
         // Only a plan without caller values has one spelling: an explicit
         // column keeps the caller's name, while a bound value is a parameter
         // named after its attribute. The other explicit oracles only build.
-        if let Some((_, plan)) = plans.iter().find(|(key, _)| *key == name && name == "touch") {
+        if let Some((_, plan)) = plans
+            .iter()
+            .find(|(key, _)| *key == name && name == "touch")
+        {
             assert_eq!(plan.canonical_bytes()?, oracle.canonical_bytes()?, "{name}");
         }
     }
