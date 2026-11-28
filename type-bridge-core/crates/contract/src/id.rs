@@ -27,6 +27,20 @@ pub fn is_canonical_thing_iid(value: &str) -> bool {
     })
 }
 
+/// Hexadecimal digits of an entity or relation IID as TypeDB 3 writes it: a
+/// prefix byte, two type bytes and eight object bytes.
+pub const ENTITY_OR_RELATION_IID_HEX_DIGITS: usize = 22;
+
+/// Whether `value` is an entity or relation IID exactly as TypeDB 3 writes
+/// it: a canonical thing IID of [`ENTITY_OR_RELATION_IID_HEX_DIGITS`]
+/// lower-case digits.
+#[must_use]
+pub fn is_entity_or_relation_iid(value: &str) -> bool {
+    is_canonical_thing_iid(value)
+        && value.len() == 2 + ENTITY_OR_RELATION_IID_HEX_DIGITS
+        && !value.bytes().any(|byte| byte.is_ascii_uppercase())
+}
+
 /// A nominal provider Thing IID, validated before query construction or I/O.
 ///
 /// Serialization preserves the provider spelling and the existing string wire
