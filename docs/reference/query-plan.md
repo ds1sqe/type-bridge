@@ -706,6 +706,7 @@ The last step decides what the statement answers (`StepResult`):
 | `insert`/`put` in a plan that matches nothing | the write and its fetch | `One` model |
 | `insert`/`put` reading no matched thing, in a plan that matches things | `limit 1`, the write and its fetch | `Optional` model |
 | `insert`/`put` reading matched things | the write and its fetch, once per distinct match of what it reads | `Rows` of its model |
+| a write, then `select` of several models | the write answering their columns as rows, then each column's models by literal IID | `Rows` of the columns |
 
 `first` and `one` narrow only the last step of a plan; before another
 step they are refused (`query_plan_step_narrowed_early`), and `limit`
@@ -721,12 +722,24 @@ whose staged entry carries the row range (`answer_rows`). After a `delete` they 
 narrow the match before the delete. A window after a write gets the IID
 tie-break.
 
+A write's `select` of one model is that model fetched in place, as its
+own answer is. Of several, the write answers their columns as rows and
+each column's models are read back by literal IID after it, in the same
+transaction, so they are what was written. None may be a thing the write
+deletes (`query_plan_fetch_not_last`), and over a proxy the executor must
+advertise `query.stage.hydration-v1` (`staged_proxy_unsupported`).
+
 A column is a model, an optional model (TypeQL `try`, absent in rows
 where it does not match), a value or a collected list. An optional
 column's refinements of required things stay outside its `try`, and a
-thing the plan also requires is reported as required. A value column
-cannot read an optional column's thing: it would make the thing required
-and drop the rows without one (`query_plan_step_optional_value`).
+thing the plan also requires is reported as required. A value column or
+a sort reading an optional column's thing reads it inside that `try`, so
+the value is absent with the thing (`Value { optional: true }`, `null` in
+positional rows). A sort orders the absent value as TypeDB does: first
+ascending, last descending. A value reading the things of two optional
+columns has no one `try` (`query_plan_step_optional_value`). Rows of
+optional models alone answer too: each optional column's models are
+proved on their own.
 
 A collected column (`Column::Collect(thing)`) gives each row of the other
 columns the distinct models of `thing` that match with it, in IID order,
@@ -768,7 +781,11 @@ condition once.
 The ORM builds a recorded statement into a `StepProgram`: under a model
 registry (`StepProgram::new`), its plan and, when it answers models, the
 statements that fetch them; under a plan authority alone
-(`StepProgram::without_models`), a statement that answers no models.
+(`StepProgram::without_models`), a statement that answers no models. A
+read matches its selection once, as a typed read does: each model column
+then hydrates by literal IID from its column of the selection (a
+collected column's members from their own plan), and a proxy without
+`query.stage.hydration-v1` gets the static fetch stack instead.
 Every statement is fixed when the program is built, so the program is the
 same on every target: `explain()` needs no connection, and staging emits
 the same program as its `type_bridge.plan.program` TRACE event.
