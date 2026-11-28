@@ -3534,6 +3534,91 @@ async fn step_write_row_ranges_hold_over_the_proxy_before_commit() {
     drop_database(direct).await;
 }
 
+/// A step's IID equality is the thing's IID pattern: its statement looks
+/// the thing up by the literal IID and answers it, directly and over the
+/// proxy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn step_iid_equality_looks_the_thing_up_on_every_target() {
+    use type_bridge_contract::id::{TypeId, TypeKind};
+    use type_bridge_contract::migration_assertion::ValueComparator;
+    use type_bridge_contract::query_steps::{Column, Thing, Value, select};
+    use type_bridge_orm::QueryExecutionResourceLimits;
+    use type_bridge_orm::step_program::{StepOutcome, StepProgram};
+    if !staged_live::given_rows_supported("step_iid_equality_looks_the_thing_up_on_every_target")
+        .await
+    {
+        return;
+    }
+    let (installed, declared) = step_projection();
+    let registry = installed.manager_registry().unwrap();
+    let account = Thing::exact(TypeId::new(TypeKind::Entity, "account").unwrap());
+    let limits = QueryExecutionResourceLimits::default;
+    let (name, db) = seeded("step-iid-lookup").await;
+    // The seeded account's IID, from a plain read's positional row.
+    let all = StepProgram::new(
+        Arc::clone(&registry),
+        select(vec![Column::Model(account.clone())])
+            .record()
+            .unwrap(),
+    )
+    .unwrap();
+    let rows = type_bridge_orm::step_rows::step_rows(
+        &all,
+        &db.read_step(&all, limits()).await.expect("read"),
+        Some(type_bridge_orm::step_rows::RowModels {
+            installed: &installed,
+            registry: &registry,
+            origin: type_bridge_orm::ProjectedQueryOrigin::for_database(&db),
+        }),
+    )
+    .unwrap();
+    let iid = rows["rows"][0][0][1].as_str().unwrap().to_owned();
+    let pinned = account.and(
+        account
+            .iid()
+            .compare(ValueComparator::Equal, &Value::literal(text(&iid).unwrap())),
+    );
+    let program = StepProgram::new(
+        Arc::clone(&registry),
+        select(vec![Column::Model(pinned)]).record().unwrap(),
+    )
+    .unwrap();
+    let explanation: serde_json::Value =
+        serde_json::from_slice(&program.explain().unwrap().canonical_bytes().unwrap()).unwrap();
+    let selection = explanation["steps"][0]["plan"]["statements"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(selection.contains(&format!("iid {iid}")), "{selection}");
+    let found = |outcome: StepOutcome| match outcome {
+        StepOutcome::Models(models) => models.row_count(),
+        other => panic!("the account's model, not {other:?}"),
+    };
+    assert_eq!(
+        found(db.read_step(&program, limits()).await.expect("direct")),
+        1
+    );
+    let proxy = staged_live::proxy_with(
+        &name,
+        LivePolicy {
+            vouch: true,
+            ..LivePolicy::default()
+        },
+        false,
+        declared.clone(),
+        STEP_SCOPE,
+    )
+    .await;
+    let (mut remote, _) = sdk_transaction(&proxy, false);
+    let staged = program
+        .stage(&mut remote, limits())
+        .expect("staged over the proxy");
+    remote.commit().await.expect("proxy commit");
+    assert_eq!(found(staged.outcome().expect("answer")), 1);
+    drop_database(db).await;
+}
+
 /// `unset` removes a field and keeps the thing, beside a `set` in one
 /// statement; an item already without the field is kept and answered,
 /// alike directly, borrowed and over the proxy.

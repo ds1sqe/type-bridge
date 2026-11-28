@@ -1381,3 +1381,58 @@ fn unset_removes_fields_and_keeps_the_thing() {
         .build(&schema(), semantics())
         .unwrap();
 }
+
+#[test]
+fn an_iid_equal_to_a_literal_is_the_things_iid_pattern() {
+    use type_bridge_contract::query_plan::Pattern;
+    let iid =
+        |text: &str| Value::literal(CanonicalValue::String(CanonicalString::new(text).unwrap()));
+    let account = Thing::exact(entity("account"));
+    let pinned = account.and(
+        account
+            .iid()
+            .compare(ValueComparator::Equal, &iid("0x1e00000000000000000000")),
+    );
+    let built = build(&select(vec![Column::Model(pinned)]));
+    let Some(Stage::Match { patterns }) = built.pipeline().first() else {
+        panic!("a leading match");
+    };
+    assert!(
+        patterns
+            .iter()
+            .any(|pattern| matches!(pattern, Pattern::Iid { iid, .. } if iid == "0x1e00000000000000000000")),
+        "{patterns:#?}"
+    );
+    let compares = |patterns: &[Pattern]| {
+        patterns
+            .iter()
+            .filter(|pattern| matches!(pattern, Pattern::Read(QueryPattern::Value { .. })))
+            .count()
+    };
+    assert_eq!(
+        compares(patterns),
+        0,
+        "a lookup compares no iid() value: {patterns:#?}"
+    );
+    // Another comparison keeps comparing the iid() value.
+    let other = account.and(
+        account
+            .iid()
+            .compare(ValueComparator::NotEqual, &iid("0x1e00000000000000000000")),
+    );
+    let built = build(&select(vec![Column::Model(other)]));
+    let Some(Stage::Match { patterns }) = built.pipeline().first() else {
+        panic!("a leading match");
+    };
+    assert_eq!(compares(patterns), 1, "{patterns:#?}");
+    // Text that is not an IID is refused as the IID pattern refuses it.
+    let bad = account.and(
+        account
+            .iid()
+            .compare(ValueComparator::Equal, &iid("not-an-iid")),
+    );
+    assert_eq!(
+        refusal(&select(vec![Column::Model(bad)])),
+        "query_plan_invalid_iid"
+    );
+}

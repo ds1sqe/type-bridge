@@ -897,6 +897,16 @@ fn owners(value: &Value, out: &mut Vec<Thing>) {
     }
 }
 
+/// The thing and IID text of `iid` compared to the literal `other`.
+fn iid_literal<'a>(iid: &'a Value, other: &'a Value) -> Option<(&'a Thing, &'a str)> {
+    match (iid.0.as_ref(), other.0.as_ref()) {
+        (ValueNode::Iid(thing), ValueNode::Literal(CanonicalValue::String(text))) => {
+            Some((thing, text.as_str()))
+        }
+        _ => None,
+    }
+}
+
 /// A value's identity, as the operand cache keys it.
 fn value_key(value: &Value) -> usize {
     Arc::as_ptr(&value.0) as *const () as usize
@@ -1282,6 +1292,16 @@ impl Flatten {
                 comparator,
                 right,
             } => {
+                // An IID equal to a literal is the thing's IID pattern: a
+                // lookup, not a scan of its type.
+                if *comparator == ValueComparator::Equal
+                    && let Some((thing, iid)) =
+                        iid_literal(left, right).or(iid_literal(right, left))
+                {
+                    let binding = self.thing(thing)?;
+                    self.builder.by_iid(binding, iid);
+                    return Ok(());
+                }
                 let left = self.operand(left)?;
                 let right = self.operand(right)?;
                 self.builder.compare(left, *comparator, right);
