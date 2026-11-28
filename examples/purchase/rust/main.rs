@@ -59,10 +59,8 @@ fn purchase() -> Result<Built> {
     let p = Recording::new(type_bridge::QueryLimits::CANONICAL);
     // Handles share the recording, so they must drop before `build`.
     {
-        let item = Item::matching_by(&p)
-            .item_id("I1".to_owned())
-            .handle()
-            .where_(Item::STOCK.gt(0_i64));
+        let item = Item::matching_by(&p).item_id("I1".to_owned()).handle();
+        let item = item.clone().where_(item.stock().gt(0_i64));
         let buyer = Account::matching_by(&p)
             .account_id("A1".to_owned())
             .handle();

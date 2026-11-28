@@ -21,9 +21,9 @@ use type_bridge_contract::query_plan::{
 use type_bridge_contract::value::{CanonicalValue, ValueTypeTag};
 
 use crate::__codegen::{
-    CanonicalDouble, Date, DateTime, DateTimeTz, Decimal, Duration, EncodedScalar, FieldToken,
-    IntoEncodedScalar, Model, NominalUpcast, QueryValued, RelationModel, RolePlayerBinding,
-    RoleToken, RoleTokenCompatible, ThingModel, ValidationPath,
+    CanonicalDouble, Date, DateTime, DateTimeTz, Decimal, Duration, EncodedScalar,
+    IntoEncodedScalar, Model, RelationModel, RolePlayerBinding, RoleToken, RoleTokenCompatible,
+    ThingModel, ValidationPath,
 };
 use crate::Result;
 use crate::error::{Error, ModelValidationPhase};
@@ -991,14 +991,6 @@ impl Value<String> {
     }
 }
 
-/// A class token condition resolved against the handle being filtered.
-pub struct FieldCondition<Owner: Model, T: Scalar> {
-    owns: &'static str,
-    comparator: ValueComparator,
-    right: Comparable<T>,
-    marker: PhantomData<fn() -> Owner>,
-}
-
 /// Admission of a condition to a nominal generated handle.
 #[doc(hidden)]
 pub trait FilterFor<M: ThingModel, Mode: SelectionMode = Exact> {
@@ -1015,47 +1007,6 @@ impl<M: ThingModel, Mode: SelectionMode> FilterFor<M, Mode> for Condition {
             }
         }
     }
-}
-impl<M, Owner, T, Mode> FilterFor<M, Mode> for FieldCondition<Owner, T>
-where
-    M: ThingModel + NominalUpcast<Owner>,
-    Owner: Model<Schema = M::Schema>,
-    T: Scalar,
-    Mode: SelectionMode,
-{
-    fn apply(self, handle: &Handle<'_, M, Mode>) {
-        let value = handle.value::<T>(self.owns);
-        value.compare(self.comparator, self.right).apply(handle);
-    }
-}
-
-macro_rules! token_comparisons {
-    ($($name:ident => $op:ident),* $(,)?) => {$(
-        #[doc = concat!("Construct a plan condition using `", stringify!($name), "` on this generated field.")]
-        pub fn $name(self, right: impl Into<Comparable<<V::Domain as Domain>::Scalar>>) -> FieldCondition<Owner, <V::Domain as Domain>::Scalar> {
-            FieldCondition { owns: self.owns_id_json(), comparator: ValueComparator::$op, right: right.into(), marker: PhantomData }
-        }
-    )*};
-}
-impl<Owner: Model, V: QueryValued> FieldToken<Owner, V>
-where
-    V::Domain: Domain,
-{
-    token_comparisons!(eq => Equal, ne => NotEqual);
-}
-
-impl<Owner: Model, V: QueryValued + crate::__codegen::OrderedValued> FieldToken<Owner, V>
-where
-    V::Domain: Domain,
-{
-    token_comparisons!(lt => Less, le => LessOrEqual, gt => Greater, ge => GreaterOrEqual);
-}
-
-impl<Owner: Model, V: QueryValued + crate::__codegen::TextValued> FieldToken<Owner, V>
-where
-    V::Domain: Domain<Scalar = String>,
-{
-    token_comparisons!(contains => Contains, starts_with => StartsWith, ends_with => EndsWith, like => Like);
 }
 
 /// A typed arithmetic expression in a recording.

@@ -92,7 +92,8 @@ Plan.build(() => {
 <!-- walkthrough:purchase:call:rust -->
 ```rust
 Plan::build(|p| {
-    let item = Item::matching(p, "I1").where_(Item::STOCK.gt(0_i64));
+    let item = Item::matching(p, "I1");
+    let item = item.clone().where_(item.stock().gt(0_i64));
     let buyer = Account::matching(p, "A1");
     let buyer = buyer.clone().where_(buyer.balance().ge(item.price()));
     item.set().stock(item.stock() - 1_i64);
@@ -645,7 +646,8 @@ Plan.build(() => Document.subtypes().where(Document.status.eq("archived")).delet
 <!-- walkthrough:delete_subtypes:call:rust -->
 ```rust
 Plan::build(|p| {
-    Document::subtypes(p).where_(Document::STATUS.eq("archived")).delete_returning()
+    let documents = Document::subtypes(p);
+    documents.clone().where_(documents.status().eq("archived")).delete_returning()
 })
 ```
 

@@ -49,13 +49,14 @@ fn generated_field_cache_and_implicit_inputs_equal_the_explicit_builder() {
 }
 
 #[test]
-fn typed_recording_operators_and_class_tokens_equal_the_raw_builder() {
+fn typed_recording_operators_equal_the_raw_builder() {
     use super::recording::Recording;
     use type_bridge_contract::limits::QueryLimits;
     let recording = Recording::<Shop>::new(QueryLimits::CANONICAL);
-    let item = recording
-        .matching::<Item>(false, None)
-        .where_(ItemType::stock.gt(0_i64));
+    let item = recording.matching::<Item>(false, None);
+    let item = item
+        .clone()
+        .where_(item.value::<i64>(ItemType::stock.owns_id_json()).gt(0_i64));
     let stock = item.value::<i64>(ItemType::stock.owns_id_json());
     item.set(ItemType::stock.owns_id_json(), stock - 1_i64);
     let built = recording.build(&package()).unwrap();
@@ -979,12 +980,14 @@ fn bulk_introspection_uses_one_real_chunk_and_refuses_ambiguous_programs() {
 fn authored_string_conditions_equal_the_raw_core_comparisons() {
     use super::recording::Recording;
     let recording = Recording::<Shop>::new(Default::default());
-    let item = recording
-        .matching::<Item>(false, None)
-        .where_(ItemType::item_id.contains("I"))
-        .where_(ItemType::item_id.starts_with("I"))
-        .where_(ItemType::item_id.ends_with("I"))
-        .where_(ItemType::item_id.like("I"));
+    let item = recording.matching::<Item>(false, None);
+    let id = || item.value::<String>(ItemType::item_id.owns_id_json());
+    let item = item
+        .clone()
+        .where_(id().contains("I"))
+        .where_(id().starts_with("I"))
+        .where_(id().ends_with("I"))
+        .where_(id().like("I"));
     let value = item.value::<String>(ItemType::item_id.owns_id_json());
     item.where_(value.contains("I"))
         .where_(value.starts_with("I"))

@@ -176,7 +176,7 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
             let token = field.to_ascii_uppercase();
             let _ = writeln!(
                 output,
-                "pub fn {field}(mut self, value: impl Into<recording::Comparable<{ty}>>) -> Self {{ if self.__tb_seen[{index}] {{ self.__tb_handle.__tb_handle.duplicate_match_field(); return self; }} self.__tb_seen[{index}] = true; self.__tb_handle = self.__tb_handle.where_({token_type}::{token}.eq(value)); self }}"
+                "pub fn {field}(mut self, value: impl Into<recording::Comparable<{ty}>>) -> Self {{ if self.__tb_seen[{index}] {{ self.__tb_handle.__tb_handle.duplicate_match_field(); return self; }} self.__tb_seen[{index}] = true; let condition = self.__tb_handle.__tb_handle.value::<{ty}>({token_type}::{token}.owns_id_json()).eq(value); self.__tb_handle = self.__tb_handle.where_(condition); self }}"
             );
         }
         output.push_str("}\n");

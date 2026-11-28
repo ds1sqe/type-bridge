@@ -221,7 +221,8 @@ fn item(key: &str, price: i64, stock: i64) -> Result<Plan<Vec<Item>>> {
 }
 fn purchase() -> Result<Plan<Vec<OrderLine>>> {
     Ok(Plan::build(|p| {
-        let item = Item::matching(p, "I1").where_(Item::STOCK.gt(0_i64));
+        let item = Item::matching(p, "I1");
+        let item = item.clone().where_(item.stock().gt(0_i64));
         let buyer = Account::matching(p, "A1");
         let buyer = buyer.clone().where_(buyer.balance().ge(item.price()));
         item.set().stock(item.stock() - 1_i64);
@@ -233,7 +234,8 @@ fn purchase() -> Result<Plan<Vec<OrderLine>>> {
     })?)
 }
 const PURCHASE_CALL: &str = r#"Plan::build(|p| {
-    let item = Item::matching(p, "I1").where_(Item::STOCK.gt(0_i64));
+    let item = Item::matching(p, "I1");
+    let item = item.clone().where_(item.stock().gt(0_i64));
     let buyer = Account::matching(p, "A1");
     let buyer = buyer.clone().where_(buyer.balance().ge(item.price()));
     item.set().stock(item.stock() - 1_i64);
@@ -278,14 +280,16 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
     assert_eq!(*bought[0].buyer().unwrap().balance().unwrap().value(), 7);
     assert_eq!(*bought[0].item().unwrap().stock().unwrap().value(), 4);
     let deletion: Plan<Vec<DocumentFamily>> = Plan::build(|p| {
-        Document::subtypes(p).where_(Document::STATUS.eq("archived")).delete_returning()
+        let documents = Document::subtypes(p);
+        documents.clone().where_(documents.status().eq("archived")).delete_returning()
     })?;
     let removed = show(
         db,
         capture,
         "delete_subtypes",
         r#"Plan::build(|p| {
-    Document::subtypes(p).where_(Document::STATUS.eq("archived")).delete_returning()
+    let documents = Document::subtypes(p);
+    documents.clone().where_(documents.status().eq("archived")).delete_returning()
 })"#,
         deletion,
         2,

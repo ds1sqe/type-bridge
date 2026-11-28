@@ -206,8 +206,10 @@ fn authoring_helpers_compile_and_record_typed_purchase() {
 use models::*;
 fn main() {
     let plan: Plan<Vec<Purchase>> = Plan::build(|p| {
-        let item = Item::matching(p, "I1").where_(Item::STOCK.gt(0_i64));
-        let buyer = Account::matching(p, "A1").where_(Account::BALANCE.ge(item.price()));
+        let item = Item::matching(p, "I1");
+        let item = item.clone().where_(item.stock().gt(0_i64));
+        let buyer = Account::matching(p, "A1");
+        let buyer = buyer.clone().where_(buyer.balance().ge(item.price()));
         item.set().stock(item.stock() - 1_i64);
         buyer.set().balance(buyer.balance() - item.price());
         Purchase::insert(p, Purchase::new("O1", &buyer, &item))
@@ -218,7 +220,8 @@ fn main() {
     }).unwrap();
     assert!(!copied.canonical_bytes().unwrap().is_empty());
     let strings: Plan<i64> = Plan::build(|p| {
-        let item = Item::matching(p, "I1").where_(Item::ITEM_ID.contains("I")).where_(Item::ITEM_ID.starts_with("I"));
+        let item = Item::matching(p, "I1");
+        let item = item.clone().where_(item.item_id().contains("I")).where_(item.item_id().starts_with("I"));
         let text = item.item_id();
         item.where_(text.ends_with("1")).where_(text.like("I.*"));
         p.count()

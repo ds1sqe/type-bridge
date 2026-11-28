@@ -377,8 +377,8 @@ For the equivalent Python steps see [an atomic purchase](models.md#an-atomic-pur
 
     ```rust
     let order: Plan<Vec<Purchase>> = Plan::build(|p| {
-        let item = Item::matching_by(p).item_id("I1").handle()
-            .where_(Item::STOCK.gt(0_i64)); // ItemHandle
+        let item = Item::matching_by(p).item_id("I1").handle(); // ItemHandle
+        let item = item.clone().where_(item.stock().gt(0_i64));
         let buyer = Account::matching_by(p).account_id("A1").handle(); // AccountHandle
         let buyer = buyer.clone().where_(item.price().le(buyer.balance()));
         item.set().stock(item.stock() - 1_i64);
