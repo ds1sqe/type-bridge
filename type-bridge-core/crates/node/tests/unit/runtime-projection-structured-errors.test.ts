@@ -1,25 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-  createRustDatabaseFromNative,
-  TypeBridgeError,
-  type NativeDatabase,
-  type NativeTransactionContext,
-  type Database,
-  type TransactionContext,
-} from "../../typescript/index.js";
-import {
-  InstalledRuntimeProjection,
-  projectedManagerNativeCall,
-  type RuntimeProjectionConnection,
-} from "../../typescript/runtime-projection.js";
+import { createRustDatabaseFromNative, TypeBridgeError, type NativeDatabase, type NativeTransactionContext, type Database } from "../../typescript/index.js";
+import { type TransactionContext } from "../../typescript/internal/index.js";
+import { InstalledRuntimeProjection, projectedManagerNativeCall, type RuntimeProjectionConnection } from "../../typescript/internal/index.js";
 import {
   isRegisteredConnection,
   registerDatabaseHandle,
   registerTransactionHandle,
   rustDatabaseHandle,
-} from "../../typescript/runtime-handles.js";
+} from "../../typescript/internal/runtime-handles.js";
 
 test("package-owned native databases are registered and retain idempotent close", () => {
   let closed = false;

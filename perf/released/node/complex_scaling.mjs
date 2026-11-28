@@ -7,7 +7,9 @@ import { pathToFileURL } from "node:url";
 const config = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 const require = createRequire(path.join(config.nodeModels, "package.json"));
 const mod = require("@type-bridge/node");
-const m = await import(pathToFileURL(path.join(config.nodeModels, "dist/index.js")).href);
+// 3.0 keeps the query session behind the generated package's legacy entry.
+const legacyEntry = path.join(config.nodeModels, "dist/legacy.js");
+const m = await import(pathToFileURL(fs.existsSync(legacyEntry) ? legacyEntry : path.join(config.nodeModels, "dist/index.js")).href);
 const { queries } = await import(pathToFileURL(path.join(config.nodeModels, "dist/queries.js")).href);
 // The root-rows read as step values instead of the query session (head only).
 const steps = config.version === "head-steps" || (process.env.TYPE_BRIDGE_PERF_SURFACE === "steps" && config.version !== "2.3.3")

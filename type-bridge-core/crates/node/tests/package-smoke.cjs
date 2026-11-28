@@ -14,30 +14,39 @@ const retainedFunctions = [
   "CommitOutcomeUnknown",
   "RawQueryError",
   "Database",
-  "TransactionContext",
-  "boolean",
-  "date",
-  "datetime",
-  "datetimetz",
-  "decimal",
-  "double64",
-  "duration",
+  "count",
+  "cross",
   "ensureDatabase",
-  "integer64",
-  "integer64FromNumberUnsafe",
-  "string",
+  "max",
+  "mean",
+  "median",
+  "min",
+  "optional",
+  "plan",
+  "select",
+  "std",
+  "sum",
 ];
 for (const name of retainedFunctions) {
   assert.equal(typeof typeBridge[name], "function", `${name} must remain public`);
 }
 
-assert.deepEqual(typeBridge.integer64(9223372036854775807n), {
-  value_type: "long",
-  value: "9223372036854775807",
-});
-assert.throws(() => typeBridge.integer64(1), /bigint/);
 for (const name of ["double", "long", "longFromNumberUnsafe"]) {
   assert.equal(Object.hasOwn(typeBridge, name), false, `${name} was renamed`);
+}
+// 3.0 plans are step values; recording, staged transactions and their
+// literals stay behind the non-public internal entry.
+for (const name of [
+  "Condition", "Expr", "Handle", "Matched", "Pending", "Plan", "PlanBuilder", "PlanCondition",
+  "PlanExpr", "PlanInput", "PlanRecording", "PlanTemplate", "PlanValue", "StagedTransaction",
+  "TransactionContext", "Value", "boolean", "date", "datetime", "datetimetz", "decimal",
+  "double64", "duration", "integer64", "integer64FromNumberUnsafe", "planFieldToken",
+  "planInsert", "planInsertMany", "planMatch", "string",
+]) {
+  assert.equal(Object.hasOwn(typeBridge, name), false, `${name} must be absent from the package root`);
+}
+for (const name of ["stagedTransaction", "transaction"]) {
+  assert.equal(Object.hasOwn(typeBridge.Database.prototype, name), false, `Database.${name} was removed`);
 }
 
 const removedAuthoringNames = [
@@ -94,7 +103,7 @@ for (const name of removedAuthoringNames) {
   );
 }
 
-const native = require("../dist/native.js").loadNative();
+const native = require("../dist/internal/native.js").loadNative();
 for (const name of [
   "NodeDescriptorRegistry",
   "NodeDynamicEntityManager",
@@ -178,16 +187,6 @@ assert.equal(
   false,
   "Database must not construct descriptor-driven relation managers",
 );
-assert.equal(
-  Object.hasOwn(typeBridge.TransactionContext.prototype, "entityManager"),
-  false,
-  "TransactionContext must not construct descriptor-driven entity managers",
-);
-assert.equal(
-  Object.hasOwn(typeBridge.TransactionContext.prototype, "relationManager"),
-  false,
-  "TransactionContext must not construct descriptor-driven relation managers",
-);
 
 assert.equal(packageJson.main, "dist/public.js");
 assert.equal(packageJson.types, "dist/public.d.ts");
@@ -198,6 +197,12 @@ assert.deepEqual(packageJson.exports["./runtime-projection"], {
   require: "./dist/runtime-projection.js",
   default: "./dist/runtime-projection.js",
 });
+assert.deepEqual(packageJson.exports["./internal"], {
+  types: "./dist/internal/index.d.ts",
+  require: "./dist/internal/index.js",
+  default: "./dist/internal/index.js",
+});
+assert.deepEqual(Object.keys(packageJson.exports).sort(), [".", "./internal", "./runtime-projection"]);
 for (const forbiddenSubpath of [
   "./attribute",
   "./flags",
@@ -209,6 +214,7 @@ for (const forbiddenSubpath of [
   "./parser",
   "./typed",
   "./query-v2",
+  "./steps",
 ]) {
   assert.equal(
     Object.hasOwn(packageJson.exports, forbiddenSubpath),
@@ -219,22 +225,24 @@ for (const forbiddenSubpath of [
 
 const runtimeProjection = require("@type-bridge/node/runtime-projection");
 assert.deepEqual(Object.keys(runtimeProjection).sort(), [
-  "InstalledRuntimeProjection",
   "ProxyConnection",
   "QueryCancellation",
   "QueryExecutionResourceLimits",
   "QueryLimits",
-  "installGeneratedSchemaAuthority",
-  "installRuntimeProjection",
-  "projectedBatchDeleted",
-  "projectedManagerNativeCall",
-  "tableError",
-  "writeResult",
 ]);
+for (const name of ["explainer", "rows", "transaction"]) {
+  assert.equal(
+    Object.hasOwn(runtimeProjection.ProxyConnection.prototype, name),
+    false,
+    `ProxyConnection.${name} was removed`,
+  );
+}
+const internal = require("@type-bridge/node/internal");
+assert.equal(internal.ProxyConnection, runtimeProjection.ProxyConnection);
 // Query execution enters through one connection-bound executor per kind.
 for (const name of ["direct", "remote"]) {
   assert.equal(
-    typeof runtimeProjection.InstalledRuntimeProjection.prototype[name],
+    typeof internal.InstalledRuntimeProjection.prototype[name],
     "function",
     `InstalledRuntimeProjection.${name} must exist`,
   );
@@ -249,7 +257,7 @@ for (const name of [
   "executeRows",
 ]) {
   assert.equal(
-    Object.hasOwn(runtimeProjection.InstalledRuntimeProjection.prototype, name),
+    Object.hasOwn(internal.InstalledRuntimeProjection.prototype, name),
     false,
     `InstalledRuntimeProjection.${name} must be absent; use direct(connection)`,
   );
@@ -264,6 +272,8 @@ for (const required of [
   "dist/public.d.ts",
   "dist/runtime-projection.js",
   "dist/runtime-projection.d.ts",
+  "dist/internal/index.js",
+  "dist/internal/index.d.ts",
   "THIRD_PARTY_NOTICES.md",
 ]) {
   assert.ok(packedFiles.includes(required), `tarball must include ${required}`);

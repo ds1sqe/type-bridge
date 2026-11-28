@@ -10,7 +10,9 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 const config = workerData?.config ?? JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 const require = createRequire(path.join(config.nodeModels, "package.json"));
 const mod = require("@type-bridge/node");
-const m = await import(pathToFileURL(path.join(config.nodeModels, "dist/index.js")).href);
+// 3.0 keeps the manager surface behind the generated package's legacy entry.
+const legacyEntry = path.join(config.nodeModels, "dist/legacy.js");
+const m = await import(pathToFileURL(fs.existsSync(legacyEntry) ? legacyEntry : path.join(config.nodeModels, "dist/index.js")).href);
 const Database = mod.Database ?? mod.RustDatabase;
 const db = Database.connect(config.address, config.database, { httpPort: config.http_port });
 const connection = config.mode === "proxy" ? await m.connectProxy(`http://127.0.0.1:${config.proxy_port}`) : db;

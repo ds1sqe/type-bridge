@@ -1,4 +1,4 @@
-import { nativeError } from "./errors.js";
+import { nativeError } from "../errors.js";
 import { loadNative } from "./native.js";
 import type { NativeQueryLimits } from "./native.js";
 /** Shared, package-private machinery for plan facades. */

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MigrationCatalog, MigrationTransaction } from "../../typescript/index.js";
-import { isRegisteredConnection, rustTransactionHandle } from "../../typescript/runtime-handles.js";
+import { isRegisteredConnection, rustTransactionHandle } from "../../typescript/internal/runtime-handles.js";
 
 test("migration registration wraps the same native transaction without lifecycle methods", async () => {
   type NativeCatalog = ConstructorParameters<typeof MigrationCatalog>[0];

@@ -1188,10 +1188,10 @@ export function __testOrderedBatchMaterialize(
         stage.path().join("hydrate.mjs"),
         r#"import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import * as Plain from "./plain/dist/index.js";
+import * as Plain from "./plain/dist/legacy.js";
 import * as PlainRuntime from "./plain/dist/runtime.js";
-import * as Local from "./generated/dist/index.js";
-import * as Foreign from "./foreign/dist/index.js";
+import * as Local from "./generated/dist/legacy.js";
+import * as Foreign from "./foreign/dist/legacy.js";
 import * as Runtime from "./generated/dist/runtime.js";
 import * as ForeignRuntime from "./foreign/dist/runtime.js";
 
@@ -1202,7 +1202,7 @@ const iidValue = (value) => {
   return value.toString();
 };
 const Native = require("./node_modules/@type-bridge/node/type_bridge_node.node");
-const Handles = require("./node_modules/@type-bridge/node/dist/runtime-handles.js");
+const Handles = require("./node_modules/@type-bridge/node/dist/internal/runtime-handles.js");
 
 assert.equal("NodeProjectedFacadeProof" in Native, false);
 assert.equal(

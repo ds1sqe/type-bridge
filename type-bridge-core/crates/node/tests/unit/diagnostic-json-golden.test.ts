@@ -3,7 +3,7 @@ import fs = require("node:fs");
 import path = require("node:path");
 import test = require("node:test");
 
-import { loadNative } from "../../typescript/native.js";
+import { loadNative } from "../../typescript/internal/native.js";
 
 // Node half of tests/contracts/diagnostic-json.json: a native error's
 // message is the core's error form (each case's `error`), the form Python

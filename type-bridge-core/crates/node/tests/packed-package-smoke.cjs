@@ -31,9 +31,9 @@ function verifyInstalledPackage(installedRoot) {
     "Iid",
     "PlanAuthority",
     "Database",
-    "TransactionContext",
     "ensureDatabase",
-    "integer64",
+    "plan",
+    "select",
   ]) {
     assert.equal(typeof typeBridge[name], "function", `${name} must remain public`);
   }
@@ -58,13 +58,14 @@ function verifyInstalledPackage(installedRoot) {
     "generateModels",
     "parseSchema",
     "role",
+    "Plan",
+    "PlanBuilder",
+    "StagedTransaction",
+    "TransactionContext",
+    "integer64",
   ]) {
     assert.equal(Object.hasOwn(typeBridge, name), false, `${name} must be absent`);
   }
-  assert.deepEqual(typeBridge.integer64(9223372036854775807n), {
-    value_type: "long",
-    value: "9223372036854775807",
-  });
 
   assert.throws(
     () => requirePackage("@type-bridge/node/typed"),
@@ -74,19 +75,21 @@ function verifyInstalledPackage(installedRoot) {
     () => requirePackage("@type-bridge/node/query-v2"),
     (error) => error?.code === "ERR_PACKAGE_PATH_NOT_EXPORTED",
   );
+  assert.throws(
+    () => requirePackage("@type-bridge/node/steps"),
+    (error) => error?.code === "ERR_PACKAGE_PATH_NOT_EXPORTED",
+  );
   const runtimeProjection = requirePackage("@type-bridge/node/runtime-projection");
   assert.deepEqual(Object.keys(runtimeProjection).sort(), [
-    "InstalledRuntimeProjection",
     "ProxyConnection",
     "QueryCancellation",
     "QueryExecutionResourceLimits",
     "QueryLimits",
-    "installGeneratedSchemaAuthority",
-    "installRuntimeProjection",
-    "projectedBatchDeleted",
-    "projectedManagerNativeCall",
-    "writeResult",
   ]);
+  const internal = requirePackage("@type-bridge/node/internal");
+  for (const name of ["installRuntimeProjection", "installGeneratedSchemaAuthority", "defineModel", "PlanBuilder"]) {
+    assert.equal(typeof internal[name], "function", `${name} must serve generated packages`);
+  }
 
   assert.equal(packageJson.main, "dist/public.js");
   assert.equal(packageJson.types, "dist/public.d.ts");
@@ -97,7 +100,7 @@ function verifyInstalledPackage(installedRoot) {
   });
   assert.equal(Object.hasOwn(packageJson.exports, "./typed"), false);
 
-  const native = require(path.join(installedRoot, "dist", "native.js")).loadNative();
+  const native = require(path.join(installedRoot, "dist", "internal", "native.js")).loadNative();
   assert.equal(typeof native.NodeRuntimeProjection, "function");
   assert.equal(typeof native.planAuthority, "function");
   for (const name of [

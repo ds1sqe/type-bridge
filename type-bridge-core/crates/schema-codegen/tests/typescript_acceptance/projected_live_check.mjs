@@ -43,7 +43,7 @@ export const SEMANTIC_SCHEMA_FINGERPRINT = Object.freeze({
 export const PROJECTION_FINGERPRINT = Object.freeze({
   algorithm: "sha256",
   canonicalization: "typebridge.binding-projection/v1",
-  digest: "e30bb986c6b9d083841c4e99465dc8ce1687c21e04a9e0aef807ead61a1a1d1d",
+  digest: "9ab49a223cd5363ccd34ddc713231ba2f64f30995272c3d809460ac77ca540b8",
   domain: "typebridge.binding.projection",
   semantic_profile: SEMANTIC_PROFILE,
 });
@@ -380,7 +380,7 @@ function regularPackagePath(path, label, directory) {
 export async function loadGeneratedPackage(packageRoot, identity = catalogIdentity()) {
   const generatedRoot = resolve(packageRoot, "generated_projected");
   const manifest = resolve(generatedRoot, "package.json");
-  const entry = resolve(generatedRoot, "dist/index.js");
+  const entry = resolve(generatedRoot, "dist/legacy.js");
   regularPackagePath(generatedRoot, "generated package", true);
   regularPackagePath(manifest, "generated package manifest", false);
   regularPackagePath(entry, "generated package entry", false);

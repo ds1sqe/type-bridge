@@ -3,8 +3,8 @@ import fs = require("node:fs");
 import path = require("node:path");
 import test = require("node:test");
 
-import { Handle, Plan, PlanRecording, planFieldToken, planMatch, type FieldToken, type PlanFieldToken, type PlanModelAuthoring } from "../../typescript/plan.js";
-import type { Value } from "../../typescript/plan-values.js";
+import { Handle, Plan, PlanRecording, planFieldToken, planMatch, type FieldToken, type PlanFieldToken, type PlanModelAuthoring } from "../../typescript/internal/plan.js";
+import type { Value } from "../../typescript/internal/plan-values.js";
 import { PlanAuthority } from "../../typescript/public.js";
 import { QueryLimits } from "../../typescript/runtime-projection.js";
 

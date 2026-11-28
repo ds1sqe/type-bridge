@@ -1,6 +1,6 @@
 import { Assignment, Blocked, Company, CompanyOffice, Department, Done, Employment,
   Identifier, Note, Located, Membership, Office, Person, Priority, Project,
-  ProjectTask, QuerySession, Score, Site, Tag, Task } from "./index.js";
+  ProjectTask, QuerySession, Score, Site, Tag, Task } from "./legacy.js";
 
 // Shared by the live correctness fixture and the scaling runner.
 export function queries(s: QuerySession, width: number, separateTags = false) {

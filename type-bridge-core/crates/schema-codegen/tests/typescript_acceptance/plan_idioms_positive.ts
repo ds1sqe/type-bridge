@@ -1,7 +1,7 @@
 import { Iid } from "@type-bridge/node";
-import { Account, AccountHandle, Item, ItemHandle, Purchase } from "./generated_plan_idioms/src/index.js";
-import { Plan, type Expr, type Pending, type PlanCondition, type StagedTransaction, type Value } from "@type-bridge/node";
-import { Named } from "./generated_plan_names/src/index.js";
+import { Account, AccountHandle, Item, ItemHandle, Purchase } from "./generated_plan_idioms/src/legacy.js";
+import { Plan, type Expr, type Pending, type PlanCondition, type StagedTransaction, type Value } from "@type-bridge/node/internal";
+import { Named } from "./generated_plan_names/src/legacy.js";
 
 function expectType<T>(_value: T): void {}
 

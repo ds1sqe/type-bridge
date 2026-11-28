@@ -2,9 +2,9 @@ import type {
   NativeDatabase,
   NativeTransactionContext,
   Database,
-  TransactionContext,
   MigrationTransaction,
-} from "./index.js";
+} from "../index.js";
+import type { TransactionContext } from "./eager.js";
 
 const databaseHandles = new WeakMap<object, NativeDatabase>();
 const transactionHandles = new WeakMap<object, NativeTransactionContext>();
@@ -50,4 +50,16 @@ export function rustTransactionHandle(
   connection: Database | TransactionContext | MigrationTransaction,
 ): NativeTransactionContext | undefined {
   return transactionHandles.get(connection);
+}
+
+const proxyHandles = new WeakMap<object, import("./native.js").NativeProxyConnection>();
+
+/** @internal Retain a proxy connection's native handle. */
+export function registerProxyHandle(proxy: object, native: import("./native.js").NativeProxyConnection): void {
+  proxyHandles.set(proxy, native);
+}
+
+/** @internal A proxy connection's native handle, if `proxy` is one. */
+export function proxyHandle(proxy: unknown): import("./native.js").NativeProxyConnection | undefined {
+  return typeof proxy === "object" && proxy !== null ? proxyHandles.get(proxy) : undefined;
 }

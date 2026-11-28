@@ -7,10 +7,6 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    },
-    "./steps": {
-      "types": "./dist/steps.d.ts",
-      "import": "./dist/steps.js"
     }
   },
   "peerDependencies": {

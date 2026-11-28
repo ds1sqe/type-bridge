@@ -1,10 +1,11 @@
 import { queries } from "./queries.js";
 import assert from "node:assert/strict";
-import { Database, Plan, TypeBridgeError, debug, setDebugListener } from "@type-bridge/node";
+import { Database, TypeBridgeError, debug, setDebugListener } from "@type-bridge/node";
+import { Plan, stagedTransaction } from "@type-bridge/node/internal";
 import {
   Association, Friendship, Relay, Employment, Identifier, Party, Person,
   QueryExecutionResourceLimits, query as openQuery, Tag, schemaAuthority, count,
-} from "./index.js";
+} from "./legacy.js";
 
 // Debug records arrive asynchronously, in emission order; `debug.flush()`
 // waits until every earlier record has reached this listener.
@@ -67,7 +68,7 @@ async function main(): Promise<void> {
     assert.throws(() => abstractExact.build(schemaAuthority()), /query_plan_abstract_exact_read/);
     const abstractSubtypes = Plan.builder();
     abstractSubtypes.subtypes(Party); abstractSubtypes.count();
-    const abstractTransaction = db.stagedTransaction("read");
+    const abstractTransaction = stagedTransaction(db, "read");
     try {
       const pending = abstractTransaction.stage(abstractSubtypes.build(schemaAuthority()));
       await abstractTransaction.commit();

@@ -11,16 +11,19 @@ import type { AttributeInput } from "../../typescript/public.js";
 // @ts-expect-error Removed 2.x runtime-row DTO.
 import type { RuntimeAttributeValue } from "../../typescript/public.js";
 
+// @ts-expect-error Removed 3.0 recording builder; plans are step values.
+import type { PlanBuilder } from "../../typescript/public.js";
+// @ts-expect-error Removed 3.0 staged transaction; stage in a read or write block.
+import type { StagedTransaction } from "../../typescript/public.js";
+
 test("the Node package root has an exact generated-only runtime surface", () => {
   assert.deepEqual(Object.keys(sdk).filter(key => key !== "default").sort(), [
     "CommitConflict", "CommitOutcomeUnknown", "CommitRejected",
-    "Condition", "Database", "Expr", "Handle", "Iid", "Matched", "MigrationApprovalBuilder",
+    "Database", "Iid", "MigrationApprovalBuilder",
     "MigrationApprovalSet", "MigrationCancellation", "MigrationCatalog", "MigrationExecutionResources",
-    "MigrationPlan", "MigrationPreview", "MigrationTransaction", "Pending", "Plan", "PlanAuthority",
-    "PlanBuilder", "PlanCondition", "PlanExpr", "PlanInput", "PlanInputValue", "PlanNewThing",
-    "PlanRecording", "PlanTemplate", "PlanThing", "PlanValue", "RawQueryError", "RawTransaction",
-    "StagedTransaction", "TransactionContext", "TypeBridgeError", "Value", "boolean", "date", "datetime", "datetimetz",
-    "debug", "decimal", "double64", "duration", "ensureDatabase", "integer64", "integer64FromNumberUnsafe", "openMigrationCatalog",
-    "planFieldToken", "planInsert", "planInsertMany", "planMatch", "setDebugListener", "string",
+    "MigrationPlan", "MigrationPreview", "MigrationTransaction", "PlanAuthority",
+    "RawQueryError", "RawTransaction", "TypeBridgeError",
+    "count", "cross", "debug", "ensureDatabase", "max", "mean", "median", "min",
+    "openMigrationCatalog", "optional", "plan", "select", "setDebugListener", "std", "sum",
   ]);
 });

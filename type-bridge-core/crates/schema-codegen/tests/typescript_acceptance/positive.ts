@@ -53,8 +53,9 @@ import {
   schemaAuthority,
   SEMANTIC_SCHEMA_FINGERPRINT,
   PROJECTION_FINGERPRINT,
-} from "./generated_package/src/index.js";
-import { Plan, type ExecutionProgramExplanation, type Pending, type Database, type StagedTransaction } from "@type-bridge/node";
+} from "./generated_package/src/legacy.js";
+import { type ExecutionProgramExplanation, type Database } from "@type-bridge/node";
+import { Plan, stagedTransaction as openStaged, type Pending, type StagedTransaction } from "@type-bridge/node/internal";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
@@ -466,7 +467,7 @@ async function stagedScore(db: Database): Promise<Pending> {
   const planScore = plan.field(planPerson, Person.score);
   plan.links(planEmployment, Employment.employee, planPerson).where(planScore.lt(10n));
   plan.update(planPerson, Person.score, plan.let("next_score", planScore.add(1n)));
-  const tx = db.stagedTransaction();
+  const tx = openStaged(db);
   try {
     const answer = tx.stage(plan.build(schemaAuthority()));
     await tx.commit();

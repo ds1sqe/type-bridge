@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { TypeBridgeError } from "@type-bridge/node";
 
-import { ExchangeConnection, QuerySession, Sample, Shared } from "./generated_reserved/dist/index.js";
+import { ExchangeConnection, QuerySession, Sample, Shared } from "./generated_reserved/dist/legacy.js";
 
 const capabilities = [
   "query.execution.batch-identity-rebind",

@@ -13,7 +13,7 @@ import {
   type ProjectedManagerComparison,
   type ProjectedModelFilter,
   type ProjectedModelManager,
-} from "./generated_ordered/src/index.js";
+} from "./generated_ordered/src/legacy.js";
 import type { Database } from "@type-bridge/node";
 
 declare const database: Database;

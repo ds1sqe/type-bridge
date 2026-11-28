@@ -16,10 +16,11 @@ test("connection, administration and transaction failures use TypeBridgeError", 
     raw["ensureRustDatabase"] = originalEnsure;
   });
   const { Database, TypeBridgeError, ensureDatabase, createRustDatabaseFromNative } = await import("../../typescript/index.js");
+  const { eagerTransaction, stagedTransaction } = await import("../../typescript/internal/index.js");
   let rejecting = false;
   const native = new Proxy({}, { get: () => () => rejecting ? fail() : native });
   const db = createRustDatabaseFromNative(native as Parameters<typeof createRustDatabaseFromNative>[0]);
-  const tx = db.transaction();
+  const tx = eagerTransaction(db);
   const deletion = db.planDatabaseDelete();
   rejecting = true;
   const calls = [
@@ -33,7 +34,7 @@ test("connection, administration and transaction failures use TypeBridgeError", 
     () => db.deleteDatabase(), () => db.deleteDatabaseOutcome(),
     () => db.inspectDatabasePair(), () => db.inspectDatabasePairControlled(),
     () => db.planDatabaseDelete(), () => db.planDatabaseDeleteControlled(),
-    () => db.resetDatabase(), () => db.transaction(), () => db.stagedTransaction(),
+    () => db.resetDatabase(), () => eagerTransaction(db), () => stagedTransaction(db),
     () => tx.commit(), () => tx.rollback(), () => tx.close(), () => tx.transactionType(),
     () => deletion.inspectedState(), () => deletion.execute(), () => deletion.executeControlled(), () => deletion.close(),
   ];

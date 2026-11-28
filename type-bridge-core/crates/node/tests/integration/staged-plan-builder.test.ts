@@ -3,18 +3,17 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createRequire } from "node:module";
 import { test } from "node:test";
-import type {
-  PlanFieldToken,
-  PlanModelToken,
-  PlanRoleToken,
-} from "../../typescript/public.js";
+import type { PlanFieldToken, PlanModelToken, PlanRoleToken } from "../../typescript/internal/index.js";
 
 // Load the built package like the shared helpers do, so classes are shared.
 const packageRoot = process.env["TYPE_BRIDGE_NODE_PACKAGE_ROOT"] ?? process.cwd();
 const requirePackage = createRequire(import.meta.url);
-const { Plan, PlanAuthority, TypeBridgeError, Database } = requirePackage(packageRoot) as typeof import(
+const { PlanAuthority, TypeBridgeError, Database } = requirePackage(packageRoot) as typeof import(
   "../../typescript/public.js"
 );
+const { Plan, proxyTransaction, stagedTransaction } = requirePackage(
+  path.join(packageRoot, "dist/internal/index.js"),
+) as typeof import("../../typescript/internal/index.js");
 const { ProxyConnection } = requirePackage(
   path.join(packageRoot, "dist/runtime-projection.js"),
 ) as typeof import("../../typescript/runtime-projection.js");
@@ -113,12 +112,12 @@ test("the TypeScript purchase commits directly and over the proxy with the same 
   const plans = [purchase(authority, "O1"), purchase(authority, "O2")];
 
   const db = connect(live.direct_database);
-  const direct = db.stagedTransaction();
+  const direct = stagedTransaction(db);
   const directAnswers = plans.map((plan) => direct.stage(plan));
   await direct.commit();
 
   const connection = await ProxyConnection.connect(authority, live.proxies.purchase.endpoint);
-  const remote = await connection.transaction();
+  const remote = await proxyTransaction(connection);
   const remoteAnswers = plans.map((plan) => remote.stage(plan));
   assert.throws(() => remoteAnswers[0]?.result(), /transaction_not_committed/);
   await remote.commit();
@@ -140,12 +139,12 @@ test("await using closes without committing", { skip }, async () => {
   const db = connect(live.proxies.lost_reply.database);
   const plan = purchase(authorityFor(live), "O-disposed");
   {
-    await using tx = db.stagedTransaction();
+    await using tx = stagedTransaction(db);
     const answer = tx.stage(plan);
     assert.throws(() => answer.result(), /transaction_not_committed/);
   }
   // Nothing was bought: the next purchase still finds the stock.
-  const tx = db.stagedTransaction("write");
+  const tx = stagedTransaction(db, "write");
   const answer = tx.stage(purchase(authorityFor(live), "O-after"));
   await tx.commit();
   assert.deepEqual(answer.result(), { kind: "matched", value: 1 });
@@ -156,7 +155,7 @@ test("await using closes without committing", { skip }, async () => {
 test("a read transaction refuses a write plan", { skip }, () => {
   const live = fixture();
   const db = connect(live.direct_database);
-  const tx = db.stagedTransaction("read");
+  const tx = stagedTransaction(db, "read");
   // Lifecycle refusals are plain errors, as in the Rust SDK.
   assert.throws(() => tx.stage(purchase(authorityFor(live), "O-read")), /transaction_read_only/);
   tx.close();
@@ -169,7 +168,7 @@ test("two TypeScript transactions race for the last item and never oversell", { 
   // The refused proxy's database is seeded, and no test here writes to it.
   const db = connect(live.proxies.refused.database);
   const racer = async (order: string) => {
-    const tx = db.stagedTransaction();
+    const tx = stagedTransaction(db);
     const answer = tx.stage(purchase(authority, order));
     try {
       await tx.commit();
@@ -224,10 +223,10 @@ interface StepNative {
   ): { step: StepPlan };
   stepPlan(steps: StepPlan[]): StepPlan;
 }
-const { loadNative } = requirePackage(path.join(packageRoot, "dist/native.js")) as {
+const { loadNative } = requirePackage(path.join(packageRoot, "dist/internal/native.js")) as {
   loadNative(): unknown;
 };
-const { planAuthorityHandle } = requirePackage(path.join(packageRoot, "dist/plan-internals.js")) as {
+const { planAuthorityHandle } = requirePackage(path.join(packageRoot, "dist/internal/plan-internals.js")) as {
   planAuthorityHandle(authority: object): unknown;
 };
 
@@ -281,14 +280,14 @@ test("the purchase as native steps explains, stages and fires directly and over 
 
   const db = connect(live.direct_database);
   await db.executeQuery(seed, "write");
-  const direct = db.stagedTransaction();
+  const direct = stagedTransaction(db);
   const directOutcomes = programs.map((program) => program.stage(direct.nativeHandle()));
   await direct.commit();
 
   const proxied = connect(live.proxies.purchase.database);
   await proxied.executeQuery(seed, "write");
   const connection = await ProxyConnection.connect(authority, live.proxies.purchase.endpoint);
-  const remote = await connection.transaction();
+  const remote = await proxyTransaction(connection);
   const remoteOutcomes = programs.map((program) => program.stage(remote.nativeHandle()));
   assert.throws(() => remoteOutcomes[0]?.outcomeJson(), /transaction_not_committed/);
   await remote.commit();
@@ -298,8 +297,8 @@ test("the purchase as native steps explains, stages and fires directly and over 
   assert.deepEqual(outcomes(directOutcomes), expected);
   assert.deepEqual(outcomes(remoteOutcomes), expected);
   // The item is sold out on both targets.
-  const read = db.stagedTransaction("read");
-  const remoteRead = await connection.transaction("read");
+  const read = stagedTransaction(db, "read");
+  const remoteRead = await proxyTransaction(connection, "read");
   const checks = [soldOut(authority).stage(read.nativeHandle()), soldOut(authority).stage(remoteRead.nativeHandle())];
   await read.commit();
   await remoteRead.commit();

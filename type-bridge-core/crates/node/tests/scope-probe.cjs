@@ -76,7 +76,7 @@ function constantString(node) {
 // Restrict exemptions to the existing facade owners and exact forwarding body.
 const RAW_TYPESCRIPT_OWNERS = new Map([
   ["typescript/index.ts", new Set(["Database", "MigrationTransaction", "NativeDatabase", "NativeTransactionContext"])],
-  ["typescript/native.ts", new Set(["NativeProxyConnection"])],
+  ["typescript/internal/native.ts", new Set(["NativeProxyConnection"])],
   ["typescript/raw-query.ts", new Set(["RawTransaction", "NativeRawTransaction"])],
   ["typescript/runtime-projection.ts", new Set(["ProxyConnection"])],
 ]);

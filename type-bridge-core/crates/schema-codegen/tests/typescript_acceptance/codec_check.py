@@ -38,10 +38,10 @@ def install_runtime(stage: Path) -> None:
 def run_producer(stage: Path, output: Path, operational: Path) -> None:
     environment = os.environ.copy()
     environment["TYPE_BRIDGE_GENERATED_NODE_PACKAGE"] = str(
-        stage / "generated_ordered/dist/index.js"
+        stage / "generated_ordered/dist/legacy.js"
     )
     environment["TYPE_BRIDGE_GENERATED_NODE_FOREIGN_PACKAGE"] = str(
-        stage / "generated_ordered_foreign/dist/index.js"
+        stage / "generated_ordered_foreign/dist/legacy.js"
     )
     environment["TYPE_BRIDGE_SDK_SERIALIZATION_CORPUS"] = str(output)
     environment["TYPE_BRIDGE_SDK_SERIALIZATION_OPERATIONAL_EVIDENCE"] = str(operational)

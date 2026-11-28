@@ -1,6 +1,7 @@
 /** Core-builder equality oracles for generated authoring. */
-import { Plan, type PlanAuthority } from "@type-bridge/node";
-import { Account, Doctor, Item, Purchase } from "./index.js";
+import { type PlanAuthority } from "@type-bridge/node";
+import { Plan } from "@type-bridge/node/internal";
+import { Account, Doctor, Item, Purchase } from "./legacy.js";
 
 export function purchaseExplicit(authority: PlanAuthority): Plan {
   const p = Plan.builder();

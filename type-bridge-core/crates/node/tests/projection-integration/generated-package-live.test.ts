@@ -15,6 +15,9 @@ import type { Iid as IidValue, TypeBridgeError } from "../../typescript/index.js
 import {
   connectIntegration,
   defineSchema,
+  eagerTransaction,
+  proxyTransaction,
+  stagedTransaction,
   INTG_DATABASE,
   TYPEDB_ADDRESS,
   TYPEDB_HTTP_PORT,
@@ -995,7 +998,7 @@ async function sdkModelsCounterPlanLifecycle(generated: any, database: any): Pro
   modelPlanMark("unkeyed_entity_iid_lifecycle.count");
   assert.equal(manager.count(), before + 2n);
   modelPlanMark();
-  const transaction = database.stagedTransaction("read");
+  const transaction = stagedTransaction(database, "read");
   const session = new generated.QuerySession(transaction);
   const root = session.exact(generated.Counter);
   const pending = await session.select(root).countBy(root);
@@ -2153,7 +2156,7 @@ test("generated managers share direct and HTTP proxy terminals", { timeout: 360_
     await mkdir(packageScope, { recursive: true });
     await symlink(NODE_RUNTIME_PACKAGE, resolve(packageScope, "node"), process.platform === "win32" ? "junction" : "dir");
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["--project", resolve(generatedDirectory, "tsconfig.json")], generatedDirectory);
-    const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
+    const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/legacy.js")).href);
     requireProfileServerVersion(REMOTE_PROFILE, await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT));
     database = connectIntegration();
     database.resetDatabase();
@@ -2246,7 +2249,7 @@ interface StepNative {
 
 /** The generated package's projection, installed again for the native step layer. */
 async function stepProjection(generated: any, authorityJson: string): Promise<unknown> {
-  const { installRuntimeProjection } = await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/runtime-projection.js")).href);
+  const { installRuntimeProjection } = await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/internal/index.js")).href);
   const tokens = Object.values(generated).filter((value: any) =>
     typeof value === "object" && value !== null && value.kind === "type" && typeof value.typeKey === "string");
   return installRuntimeProjection({
@@ -2313,7 +2316,7 @@ test("native steps under a generated projection answer models directly and over 
     await mkdir(packageScope, { recursive: true });
     await symlink(NODE_RUNTIME_PACKAGE, resolve(packageScope, "node"), process.platform === "win32" ? "junction" : "dir");
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["--project", resolve(generatedDirectory, "tsconfig.json")], generatedDirectory);
-    const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
+    const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/legacy.js")).href);
     requireProfileServerVersion(REMOTE_PROFILE, await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT));
     database = connectIntegration();
     database.resetDatabase();
@@ -2322,7 +2325,7 @@ test("native steps under a generated projection answer models directly and over 
     const authority = await readFile(resolve(stage, "schema-authority.json"), "utf8");
     const projection = await stepProjection(generated, authority);
 
-    const { loadNative } = await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/native.js")).href);
+    const { loadNative } = await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/internal/native.js")).href);
     const { NodeStepThing: Thing, NodeStepValue: Value, NodeStepProgram: Program, ...native } = loadNative() as StepNative;
     const PERSON = JSON.stringify({ kind: "entity", label: "person" });
     const INTERACTION = JSON.stringify({ kind: "relation", label: "interaction" });
@@ -2364,13 +2367,13 @@ test("native steps under a generated projection answer models directly and over 
     const explained = JSON.parse(purchase("X0").explainJson()) as { steps: unknown[] };
     assert.ok(explained.steps.length >= 1, "explained without a connection");
 
-    const direct = database.stagedTransaction();
+    const direct = stagedTransaction(database);
     const directWrite = purchase("X1").stage(direct.nativeHandle());
     await direct.commit();
 
     server = await smokeServer(authority);
     const proxy = await generated.connectProxy(`http://127.0.0.1:${server.port}`);
-    const remote = await proxy.transaction();
+    const remote = await proxyTransaction(proxy);
     const remoteWrite = purchase("X2").stage(remote.nativeHandle());
     await remote.commit();
 
@@ -2394,8 +2397,8 @@ test("native steps under a generated projection answer models directly and over 
       return interaction(outcome.rows[0]![0], ["X1", "X2"][index]!, ["6", "5"][index]!);
     });
 
-    const read = database.stagedTransaction("read");
-    const remoteRead = await proxy.transaction("read");
+    const read = stagedTransaction(database, "read");
+    const remoteRead = await proxyTransaction(proxy, "read");
     const staged = [read, remoteRead].map((transaction) =>
       [interactions().stage(transaction.nativeHandle()), none().stage(transaction.nativeHandle())]);
     await read.commit();
@@ -2450,7 +2453,7 @@ test("generated step values read, write and stage directly and over the proxy", 
     await symlink(NODE_RUNTIME_PACKAGE, resolve(packageScope, "node"), process.platform === "win32" ? "junction" : "dir");
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["--project", resolve(generatedDirectory, "tsconfig.json")], generatedDirectory);
     const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
-    const { Person, Interaction, plan, cross } = await import(pathToFileURL(resolve(generatedDirectory, "dist/steps.js")).href);
+    const { Person, Interaction, plan, cross } = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
     requireProfileServerVersion(REMOTE_PROFILE, await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT));
     database = connectIntegration();
     database.resetDatabase();
@@ -2473,7 +2476,7 @@ test("generated step values read, write and stage directly and over the proxy", 
       // One write block: both inserts in one transaction, each answering its model.
       const [p1, p2] = await target.write((tx: any) => [tx.stage(person(first)), tx.stage(person(second))]);
       for (const [model, identifier] of [[p1, first], [p2, second]]) {
-        assert.equal(model.__typebridgeModel, generated.Person.typeKey);
+        assert.equal(model.__typebridgeModel, JSON.stringify({ kind: "entity", label: "person" }));
         assert.equal(model.identifier.value, identifier);
         assert.equal(model.score.value, 7n);
         assert.deepEqual(model.aliases.map((alias: any) => alias.value).sort(), [`${identifier}-a`, `${identifier}-b`]);
@@ -2579,8 +2582,8 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
       );
     }
 
-    const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
-    const foreign = await import(pathToFileURL(resolve(foreignDirectory, "dist/index.js")).href);
+    const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/legacy.js")).href);
+    const foreign = await import(pathToFileURL(resolve(foreignDirectory, "dist/legacy.js")).href);
     const {
       Actor,
       Aliases,
@@ -2791,7 +2794,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
     assert.deepEqual([emptyUpdate.count, emptyUpdate.items, emptyUpdate.item], [0, [], null]);
     assert.throws(() => filterCounters.filter({ counterValue__in: [CounterValue.create(31n)] }).update(counterReplacement(99n)),
       (error: any) => error.code === "unsupported_manager_filter");
-    const filterTransaction = database.transaction("write");
+    const filterTransaction = eagerTransaction(database, "write");
     try {
       const borrowedCounters = Counter.manager(filterTransaction);
       assert.equal(borrowedCounters.filter({ iid__in: counterProbeIids }).update(counterReplacement(40n)).count, 2);
@@ -2959,7 +2962,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
     assertIid(insertedEmployee.iid);
     assertIid(insertedManager.iid);
 
-    const writeTransaction = database.transaction("write");
+    const writeTransaction = eagerTransaction(database, "write");
     const transactionPerson = generatedPerson("person-4", 9n);
     let transactionPersonIid: IidValue | null = null;
     try {
@@ -2973,7 +2976,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
     }
     assertIid(transactionPersonIid);
 
-    const rollbackTransaction = database.transaction("write");
+    const rollbackTransaction = eagerTransaction(database, "write");
     const rollbackPerson = generatedPerson("person-rollback", 11n);
     const rollbackManager = Person.manager(rollbackTransaction);
     const rollbackIid = oneWritten(rollbackManager.insert(rollbackPerson)).iid;
@@ -2991,7 +2994,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
     personManager.delete(reusedAfterRollback.iid);
     rollbackTransaction.close();
 
-    const readTransaction = database.transaction("read");
+    const readTransaction = eagerTransaction(database, "read");
     try {
       const transactionSession = new QuerySession(readTransaction);
       const transactionPersonVar = transactionSession.var(Person);
@@ -3645,10 +3648,10 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         proxySession.close();
       }
 
-      const { Plan, Pending } = await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/public.js")).href);
+      const { Plan, Pending } = await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/internal/index.js")).href);
       for (const [key, transaction] of [
-        [27004601n, database.stagedTransaction()],
-        [27004602n, await proxy.transaction()],
+        [27004601n, stagedTransaction(database)],
+        [27004602n, await proxyTransaction(proxy)],
       ] as const) {
         transaction.stage(Plan.build(() => Robot.insert({ robotId: key, valConstrained: 7n })));
         const session = new QuerySession(transaction, {
@@ -4016,7 +4019,7 @@ test(
       }
 
       const generated = await import(
-        pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href
+        pathToFileURL(resolve(generatedDirectory, "dist/legacy.js")).href
       );
       const {
         Counter,
@@ -4254,7 +4257,7 @@ test(
         `ordered-transaction-person-b-${nonce}`,
       ] as const;
       const transactionNetworkKey = `ordered-transaction-network-${nonce}`;
-      const transaction = database.transaction("write");
+      const transaction = eagerTransaction(database, "write");
       let transactionPeople: readonly any[] = [];
       let transactionNetworks: readonly any[] = [];
       try {
@@ -4403,7 +4406,7 @@ test(
         );
       }
       const generated = await import(
-        pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href
+        pathToFileURL(resolve(generatedDirectory, "dist/legacy.js")).href
       );
       const {
         Employment, ExchangeConnection, Identifier, Person, QueryExecutionResourceLimits,
@@ -4635,7 +4638,7 @@ print(json.dumps(normalize(docs)))`;
     await symlink(NODE_RUNTIME_PACKAGE, resolve(packageScope, "node"), process.platform === "win32" ? "junction" : "dir");
     const generatedDirectory = resolve(stage, "generated_package");
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["--project", resolve(generatedDirectory, "tsconfig.json")], generatedDirectory);
-    const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
+    const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/legacy.js")).href);
     database = connectIntegration();
     database.resetDatabase();
     await defineSchema(database, await readFile(PROVIDER_SCHEMA, "utf8"));
@@ -4745,7 +4748,7 @@ test("debug listener delivers a manager statement after synchronous bulk hydrati
       run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"),
         ["--project", resolve(stage, "generated_ordered/tsconfig.json")], stage);
     }
-    const generated = await import(pathToFileURL(resolve(stage, "generated_ordered/dist/index.js")).href);
+    const generated = await import(pathToFileURL(resolve(stage, "generated_ordered/dist/legacy.js")).href);
     database = runtime.Database.connect(TYPEDB_ADDRESS, `${INTG_DATABASE}_debug_${randomUUID().replaceAll("-", "")}`, {
       username: TYPEDB_USERNAME, password: TYPEDB_PASSWORD, httpPort: TYPEDB_HTTP_PORT,
     });
@@ -4791,7 +4794,7 @@ test("generated temporal values and staged integers remain exact", { timeout: 36
     await rm(resolve(packageScope, "node"), { recursive: true, force: true });
     await symlink(NODE_RUNTIME_PACKAGE, resolve(packageScope, "node"), process.platform === "win32" ? "junction" : "dir");
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["--project", resolve(generatedDirectory, "tsconfig.json")], generatedDirectory);
-    const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
+    const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/legacy.js")).href);
     const { Person, Identifier, Score, ValBool, ValConstrained, ValDate, ValDatetime, ValDatetimeTz, ValDecimal, ValDouble, ValDuration } = generated;
     database = connectIntegration();
     database.resetDatabase();
@@ -4853,11 +4856,11 @@ test("generated temporal values and staged integers remain exact", { timeout: 36
     assert.deepEqual(await database.executeQuery(temporalQuery, "read"), temporalBefore);
     personManager.put(temporalReplacement);
     assert.deepEqual(await database.executeQuery(temporalQuery, "read"), temporalBefore);
-    const integerPlan = (await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/public.js")).href)).Plan.builder();
+    const integerPlan = (await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/internal/index.js")).href)).Plan.builder();
     const integerPerson = integerPlan.exact(Person);
     integerPlan.where(integerPlan.field(integerPerson, Person.identifier).eq("temporal-fidelity"));
     integerPlan.returning([integerPlan.field(integerPerson, Person.score)]);
-    const integerTransaction = database.stagedTransaction();
+    const integerTransaction = stagedTransaction(database);
     try {
       const answer = integerTransaction.stage(integerPlan.build(generated.schemaAuthority()));
       await integerTransaction.commit();
@@ -4901,7 +4904,7 @@ test("generated temporal values and staged integers remain exact", { timeout: 36
       assert.equal(personManager.getByIid(inserted.iid), null);
     }
 
-    const publicRuntime = await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/public.js")).href);
+    const publicRuntime = await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/internal/index.js")).href);
     const expanded = (score: bigint) => Person.create({
       identifier: Identifier.create("expanded-native-years"), score: Score.create(score),
       valBool: ValBool.create(true), valConstrained: ValConstrained.create(20n),
@@ -4965,7 +4968,7 @@ test("generated temporal values and staged integers remain exact", { timeout: 36
       nestedPlan.links(nested, generated.Membership.member, player);
       nestedPlan.where(nestedPlan.field(player, Person.identifier).eq(person.identifier.value));
       nestedPlan.fetch(nested, [generated.Membership.member]);
-      const transaction = database.stagedTransaction();
+      const transaction = stagedTransaction(database);
       try {
         const rows = transaction.stage(rowsPlan.build(generated.schemaAuthority()));
         const direct = transaction.stage(fetchPlan.build(generated.schemaAuthority()));

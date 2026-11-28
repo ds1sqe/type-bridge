@@ -55,7 +55,9 @@ const packageRoot = process.env.TYPE_BRIDGE_NODE_PACKAGE_ROOT;
 if (!packageRoot) {
   throw new Error("set TYPE_BRIDGE_NODE_PACKAGE_ROOT to the built @type-bridge/node package");
 }
-const { Plan, PlanAuthority, Database } = require(packageRoot);
+const { PlanAuthority, Database } = require(packageRoot);
+// The recorded plans and staged transactions live behind the internal entry.
+const { Plan, stagedTransaction } = require(path.join(packageRoot, "dist/internal/index.js"));
 const native = require(process.env.TYPE_BRIDGE_NODE_NATIVE_PATH);
 if (typeof native._perfStages !== "function") {
   throw new Error("the native module has no _perfStages(); build it with --features perf-stages");
@@ -207,7 +209,7 @@ function orders(authority, prefix, rows) {
 
 /** Stage `plans` in one transaction, commit, and decode their answers. */
 async function commit(db, kind, plans) {
-  const tx = db.stagedTransaction(kind);
+  const tx = stagedTransaction(db, kind);
   try {
     const pending = plans.map((plan) => tx.stage(plan));
     await tx.commit();

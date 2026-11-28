@@ -24,9 +24,10 @@ import {
   mean,
   qualifyingScore,
   sum,
-} from "./generated_package/src/index.js";
-import { Person as ForeignPerson } from "./generated_foreign/src/index.js";
-import { type StagedTransaction, Plan, type Database } from "@type-bridge/node";
+} from "./generated_package/src/legacy.js";
+import { Person as ForeignPerson } from "./generated_foreign/src/legacy.js";
+import { type Database } from "@type-bridge/node";
+import { type StagedTransaction, Plan } from "@type-bridge/node/internal";
 
 const identifier = Identifier.create("person-1");
 const person = (value: Identifier): Person => Person.create({

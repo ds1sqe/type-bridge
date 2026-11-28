@@ -7,7 +7,7 @@
  * holds a connection.
  */
 import { tableError } from "./errors.js";
-import { loadNative } from "./native.js";
+import { loadNative } from "./internal/native.js";
 import type {
   NativeStep,
   NativeStepCondition,
@@ -15,11 +15,11 @@ import type {
   NativeStepProgram,
   NativeStepThing,
   NativeStepValue,
-} from "./native.js";
-import type { ExecutionProgramExplanation } from "./plan.js";
-import { planNativeCall } from "./plan-internals.js";
-import type { NativeProjectionHandle } from "./runtime-projection.js";
-import type { StagedTransaction } from "./staged-transaction.js";
+} from "./internal/native.js";
+import type { ExecutionProgramExplanation } from "./explanation.js";
+import { planNativeCall } from "./internal/plan-internals.js";
+import type { NativeProjectionHandle } from "./internal/projection.js";
+import type { StagedTransaction } from "./internal/staged-transaction.js";
 
 declare const selfOf: unique symbol;
 declare const valueOf: unique symbol;

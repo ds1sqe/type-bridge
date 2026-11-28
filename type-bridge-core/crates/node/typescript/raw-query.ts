@@ -1,4 +1,4 @@
-import { planNativeCall, planNativePromise } from "./plan-internals.js";
+import { planNativeCall, planNativePromise } from "./internal/plan-internals.js";
 
 /** Provider JSON in native JavaScript types, preserving large integer tokens. */
 export type RawValue = null | boolean | string | number | bigint | RawValue[] | { [key: string]: RawValue };

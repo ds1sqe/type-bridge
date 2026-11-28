@@ -1,5 +1,5 @@
 import { Iid } from "@type-bridge/node";
-import { Archive, Marker, Name, NameValue, type MarkerRef } from "./generated_blockers/src/index.js";
+import { Archive, Marker, Name, NameValue, type MarkerRef } from "./generated_blockers/src/legacy.js";
 
 const name = Name.create("marker");
 const marker: Marker = Marker.create({
@@ -21,7 +21,7 @@ void key;
 // @ts-expect-error Physical labels do not replace canonical projected member names.
 Marker.create({ name, nameValue: NameValue.create("label"), aliases: [], revision: null });
 
-import { Powertrain, PowertrainReferenceValue, type PowertrainRef } from "./generated_blockers/src/index.js";
+import { Powertrain, PowertrainReferenceValue, type PowertrainRef } from "./generated_blockers/src/legacy.js";
 const engineValue: PowertrainReferenceValue = PowertrainReferenceValue.create("engine-1");
 const engine: Powertrain = Powertrain.create({ powertrainRef: engineValue });
 const engineRef: PowertrainRef = Powertrain.reference(new Iid("0x501"), { powertrainRef: engineValue });

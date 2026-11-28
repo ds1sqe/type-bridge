@@ -4,8 +4,8 @@ import path = require("node:path");
 import test = require("node:test");
 
 import { PlanAuthority } from "../../typescript/public.js";
-import { loadNative } from "../../typescript/native.js";
-import { planAuthorityHandle } from "../../typescript/plan-internals.js";
+import { loadNative } from "../../typescript/internal/native.js";
+import { planAuthorityHandle } from "../../typescript/internal/plan-internals.js";
 
 // The native step layer the TypeScript step surface builds on; it is not
 // part of the package's typed native module yet.

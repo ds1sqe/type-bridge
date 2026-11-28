@@ -10,16 +10,12 @@
  * report. It compiles as part of the generated package (`./index.js`); see
  * tests/contracts/sdk_conformance/writes/purchase.
  */
-import { Matched, Plan, TypeBridgeError, Database } from "@type-bridge/node";
-import type {
-  Pending,
-  PlanAnswer,
-  Failure,
-  PlanAuthority,
-  StagedTransaction,
-} from "@type-bridge/node";
+import { TypeBridgeError, Database } from "@type-bridge/node";
+import { Matched, Plan, proxyTransaction, stagedTransaction } from "@type-bridge/node/internal";
+import type { Failure, PlanAuthority } from "@type-bridge/node";
+import type { Pending, PlanAnswer, StagedTransaction } from "@type-bridge/node/internal";
 import { ProxyConnection } from "@type-bridge/node/runtime-projection";
-import { Account, Doctor, Item, Purchase, schemaAuthority } from "./index.js";
+import { Account, Doctor, Item, Purchase, schemaAuthority } from "./legacy.js";
 
 // The generated package carries no Node typings; this is all the program uses.
 declare const process: {
@@ -437,7 +433,7 @@ async function main(): Promise<void> {
     });
     try {
       snapshots["direct"] = {};
-      results["direct"] = await program((kind) => db.stagedTransaction(kind), plans, snapshots["direct"]);
+      results["direct"] = await program((kind) => stagedTransaction(db, kind), plans, snapshots["direct"]);
     } finally {
       db.close();
     }
@@ -445,7 +441,7 @@ async function main(): Promise<void> {
   if (endpoint) {
     const proxy = await ProxyConnection.connect(authority, endpoint);
     snapshots["proxy"] = {};
-    results["proxy"] = await program((kind) => proxy.transaction(kind), plans, snapshots["proxy"]);
+    results["proxy"] = await program((kind) => proxyTransaction(proxy, kind), plans, snapshots["proxy"]);
   }
   const report = {
     binding: "node",

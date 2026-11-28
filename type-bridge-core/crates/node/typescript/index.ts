@@ -3,27 +3,23 @@ export type { TimeoutMilliseconds } from "./timeouts.js";
 import { normalizeTimeoutMilliseconds, type TimeoutMilliseconds } from "./timeouts.js";
 import { RawTransaction, type NativeRawTransaction, type RawValue } from "./raw-query.js";
 export { RawTransaction, type RawValue } from "./raw-query.js";
-import { loadNative } from "./native.js";
+import { loadNative } from "./internal/native.js";
 import type { QueryLimits } from "./runtime-projection.js";
-import type { NativeStagedTransaction, NativeQueryLimits } from "./native.js";
+import type { NativeStagedTransaction, NativeQueryLimits } from "./internal/native.js";
+import { stagedTransaction } from "./internal/staging.js";
 import { fireSteps, type Kind as StepKind, type Plan as StepPlan, type Results as StepResults, type Staged as StepStaged, type Tx as StepTx } from "./steps.js";
-import {
-  StagedTransaction,
-  type StagedTransactionKind,
-  type StagedTransactionOptions,
-} from "./staged-transaction.js";
 import {
   planAuthorityHandle,
   planNativeCall,
   planNativePromise,
   registerPlanAuthorityHandle,
   type NativePlanAuthority,
-} from "./plan-internals.js";
+} from "./internal/plan-internals.js";
 import {
   registerDatabaseHandle,
   registerTransactionHandle,
   rustDatabaseHandle,
-} from "./runtime-handles.js";
+} from "./internal/runtime-handles.js";
 
 export {
   CommitConflict,
@@ -40,80 +36,7 @@ export type {
   Failure,
 } from "./errors.js";
 
-export type ValueType =
-  | "string"
-  | "long"
-  | "double"
-  | "boolean"
-  | "date"
-  | "datetime"
-  | "datetime-tz"
-  | "decimal"
-  | "duration";
-
 export type TransactionType = "read" | "write" | "schema";
-
-export type AttributeValue =
-  | { value_type: "string"; value: string }
-  | { value_type: "long"; value: string }
-  | { value_type: "double"; value: number }
-  | { value_type: "boolean"; value: boolean }
-  | { value_type: "date"; value: string }
-  | { value_type: "datetime"; value: string }
-  | { value_type: "datetime-tz"; value: string }
-  | { value_type: "decimal"; value: string }
-  | { value_type: "duration"; value: string };
-
-export function string(value: string): AttributeValue {
-  return { value_type: "string", value };
-}
-
-export function integer64(value: bigint): AttributeValue {
-  if (typeof value !== "bigint") {
-    throw new TypeError(
-      "integer64 requires a bigint; use integer64FromNumberUnsafe for explicit number conversion",
-    );
-  }
-  return { value_type: "long", value: value.toString() };
-}
-
-export function integer64FromNumberUnsafe(value: number): AttributeValue {
-  if (!Number.isFinite(value) || !Number.isInteger(value)) {
-    throw new TypeError("integer64FromNumberUnsafe requires a finite integer number");
-  }
-  return { value_type: "long", value: value.toString() };
-}
-
-export function double64(value: number): AttributeValue {
-  if (!Number.isFinite(value)) {
-    throw new TypeError("double64 requires a finite number");
-  }
-  return { value_type: "double", value };
-}
-
-export function boolean(value: boolean): AttributeValue {
-  return { value_type: "boolean", value };
-}
-
-export function date(value: string): AttributeValue {
-  return { value_type: "date", value };
-}
-
-export function datetime(value: string): AttributeValue {
-  return { value_type: "datetime", value };
-}
-
-export function datetimetz(value: string): AttributeValue {
-  return { value_type: "datetime-tz", value };
-}
-
-export function decimal(value: string): AttributeValue {
-  return { value_type: "decimal", value };
-}
-
-export function duration(value: string): AttributeValue {
-  return { value_type: "duration", value };
-}
 
 export interface NativeDatabase {
   rawTransaction(kind: TransactionType): Promise<NativeRawTransaction>;
@@ -825,20 +748,12 @@ export class Database {
     planNativeCall(() => this.#native.resetDatabase());
   }
 
-  transaction(
-    transactionType: TransactionType = "read",
-  ): TransactionContext {
-    return createRustTransactionContext(
-      planNativeCall(() => this.#native.transaction(transactionType)),
-    );
-  }
-
   /** Fire a read plan in its own read transaction. */
   read<T>(plan: StepPlan<T, "read">): Promise<T>;
   /** Stage read plans in one read transaction; resolves to the results the block returns. */
   read<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<"read">) => S): Promise<StepResults<S>>;
   read(target: unknown): Promise<unknown> {
-    return fireSteps((kind) => this.stagedTransaction(kind), "read", target);
+    return fireSteps((kind) => stagedTransaction(this, kind), "read", target);
   }
 
   /** Fire a plan in its own write transaction and commit it. */
@@ -846,19 +761,9 @@ export class Database {
   /** Stage plans in one write transaction and commit; resolves to the results the block returns. */
   write<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<StepKind>) => S): Promise<StepResults<S>>;
   write(target: unknown): Promise<unknown> {
-    return fireSteps((kind) => this.stagedTransaction(kind), "write", target);
+    return fireSteps((kind) => stagedTransaction(this, kind), "write", target);
   }
 
-  /**
-   * Create a deferred staged transaction; nothing opens until commit. An
-   * omitted kind is inferred from the staged writes. Stage plans from
-   * `PlanBuilder`; TypeScript never commits implicitly.
-   */
-  stagedTransaction(kind?: StagedTransactionKind, options: import("./staged-transaction.js").StagedTransactionOptions = {}): StagedTransaction {
-    return new StagedTransaction(
-      planNativeCall(() => this.#native.stagedTransaction(kind, normalizeTimeoutMilliseconds(options.timeoutMilliseconds), options.collectPhaseTimestamps)),
-    );
-  }
 }
 
 export class ManagedDatabaseDeletionPlan {
@@ -923,52 +828,6 @@ function createMigrationTransaction(native: NativeTransactionContext): Migration
   return new Constructor(native, MIGRATION_TRANSACTION_CONSTRUCTOR);
 }
 
-const TRANSACTION_CONSTRUCTOR = Symbol("TransactionContext");
-
-export class TransactionContext {
-  readonly #native: NativeTransactionContext;
-
-  private constructor(
-    native: NativeTransactionContext,
-    token: typeof TRANSACTION_CONSTRUCTOR,
-  ) {
-    if (token !== TRANSACTION_CONSTRUCTOR) {
-      throw new TypeError(
-        "TransactionContext values are created by Database.transaction()",
-      );
-    }
-    this.#native = native;
-    registerTransactionHandle(this, native);
-  }
-
-  commit(): void {
-    planNativeCall(() => this.#native.commit());
-  }
-
-  /** Roll back writes and keep this transaction usable. */
-  rollback(): void {
-    planNativeCall(() => this.#native.rollback());
-  }
-
-  close(): void {
-    planNativeCall(() => this.#native.close());
-  }
-
-  transactionType(): TransactionType {
-    return planNativeCall(() => this.#native.transactionType());
-  }
-}
-
-function createRustTransactionContext(
-  native: NativeTransactionContext,
-): TransactionContext {
-  const Constructor = TransactionContext as unknown as new (
-    native: NativeTransactionContext,
-    token: typeof TRANSACTION_CONSTRUCTOR,
-  ) => TransactionContext;
-  return new Constructor(native, TRANSACTION_CONSTRUCTOR);
-}
-
 function parseJson<T>(value: string): T {
   return JSON.parse(value) as T;
 }
@@ -1009,49 +868,13 @@ function validateConnectionTransport(
   }
 }
 
-export {
-  Pending,
-  StagedTransaction,
-  type PlanAnswer,
-  type StagedTransactionKind,
-  type StagedTransactionOptions,
-} from "./staged-transaction.js";
-export {
-  Plan,
-  PlanBuilder,
-  PlanCondition,
-  PlanCondition as Condition,
-  PlanExpr,
-  PlanInput,
-  PlanInputValue,
-  PlanNewThing,
-  PlanRecording,
-  PlanTemplate,
-  Handle,
-  planFieldToken,
-  planMatch,
-  planInsert,
-  planInsertMany,
-  PlanThing,
-  PlanValue,
-  type PlanExplanation,
-  type ExecutionProgramExplanation,
-  type ExplainedJson,
-  type ExplainedStep,
-  type StatementCountRange,
-  type PlanFieldToken,
-  type PlanLiteral,
-  type PlanModelToken,
-  type PlanOperand,
-  type PlanRoleToken,
-  type PlanValueType,
-  Matched,
-  type FieldToken,
-  type PlanModelAuthoring,
-  type PlanOptions,
-  StagedPlan,
-  type StagedResultRef,
-} from "./plan.js";
+export type {
+  ExecutionProgramExplanation,
+  ExplainedJson,
+  ExplainedStep,
+  PlanExplanation,
+  StatementCountRange,
+} from "./explanation.js";
 
 /** Metadata from Rust plan execution; transported input values are omitted. */
 export interface DebugEvent {
@@ -1081,6 +904,4 @@ export const debug = {
     return loadNative().flushDebug();
   },
 };
-export { Expr, Value } from "./plan-values.js";
 
-export type { BatchWriteResult, WriteResult } from "./runtime-projection.js";

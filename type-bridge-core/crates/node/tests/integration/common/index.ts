@@ -1,6 +1,7 @@
 /** Shared connection and raw-TypeQL helpers for retained and generated tests. */
 
 import { createRequire } from "node:module";
+import * as path from "node:path";
 
 const packageRoot = process.env.TYPE_BRIDGE_NODE_PACKAGE_ROOT ?? process.cwd();
 const requirePackage = createRequire(import.meta.url);
@@ -17,6 +18,13 @@ export const {
   Database,
   ensureDatabase,
 } = packageFacade;
+
+// Staged and eager transactions left the public surface; tests open them
+// through the built internal entry, whose handle registries match the
+// package's.
+export const { eagerTransaction, proxyTransaction, stagedTransaction } = requirePackage(
+  path.join(packageRoot, "dist/internal/index.js"),
+) as typeof import("../../../typescript/internal/index.js");
 
 export const TYPEDB_ADDRESS =
   process.env.TYPEDB_ADDRESS ?? "localhost:1730";

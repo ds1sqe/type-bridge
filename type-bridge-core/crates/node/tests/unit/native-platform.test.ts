@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadNative } from "../../typescript/native.js";
+import { loadNative } from "../../typescript/internal/native.js";
 
 test("musl is refused explicitly and installed packages do not promise a source build", (context) => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform")!;

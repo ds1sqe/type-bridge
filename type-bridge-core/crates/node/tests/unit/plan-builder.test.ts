@@ -6,24 +6,11 @@ import path = require("node:path");
 import test = require("node:test");
 import { Worker } from "node:worker_threads";
 
-import {
-  debug,
-  setDebugListener,
-  type DebugEvent,
-  Iid,
-  Plan,
-  PlanBuilder,
-  PlanExpr,
-  PlanAuthority,
-  TypeBridgeError,
-  decimal,
-  type PlanFieldToken,
-  type PlanModelToken,
-  type PlanRoleToken,
-} from "../../typescript/public.js";
+import { debug, setDebugListener, type DebugEvent, Iid, PlanAuthority, TypeBridgeError } from "../../typescript/public.js";
+import { Plan, PlanBuilder, PlanExpr, decimal, type PlanFieldToken, type PlanModelToken, type PlanRoleToken } from "../../typescript/internal/index.js";
 
-import { loadNative } from "../../typescript/native.js";
-import { planAuthorityHandle } from "../../typescript/plan-internals.js";
+import { loadNative } from "../../typescript/internal/native.js";
+import { planAuthorityHandle } from "../../typescript/internal/plan-internals.js";
 
 // Written and checked by the Rust test
 // `typescript_purchase_fixture_is_the_rust_hand_built_purchase`: the Rust
@@ -285,12 +272,13 @@ test("a pending debug.flush keeps Node running until the records arrive", () => 
   // The record queue does not keep Node alive; the flush's own promise must.
   const script = `
     const sdk = require('./dist/public.js');
+    const { Plan } = require('./dist/internal/index.js');
     const fixture = require('./tests/fixtures/plan-builder-purchase.json');
     const authority = new sdk.PlanAuthority(Buffer.from(fixture.declared_hex, 'hex'), fixture.scope, fixture.profile);
     let builds = 0;
     sdk.setDebugListener((event) => { if (event.name === 'type_bridge.plan.build') builds++; });
     for (let index = 0; index < 10; index++) {
-      const builder = sdk.Plan.builder();
+      const builder = Plan.builder();
       builder.exact({typeKey: JSON.stringify({kind: 'entity', label: 'item'})});
       builder.count();
       builder.build(authority);
@@ -339,9 +327,10 @@ test("a listener left by an exited worker does not hold debug.flush", { timeout:
 test("RUST_LOG fallback emits plan records on stderr", () => {
   const script = `
     const sdk = require('./dist/public.js');
+    const { Plan } = require('./dist/internal/index.js');
     const fixture = require('./tests/fixtures/plan-builder-purchase.json');
     const authority = new sdk.PlanAuthority(Buffer.from(fixture.declared_hex, 'hex'), fixture.scope, fixture.profile);
-    const builder = sdk.Plan.builder();
+    const builder = Plan.builder();
     builder.exact({typeKey: JSON.stringify({kind: 'entity', label: 'item'})});
     builder.count();
     builder.build(authority).canonicalBytes();

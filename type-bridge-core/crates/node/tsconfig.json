@@ -10,6 +10,7 @@
   },
   "files": [
     "typescript/public.ts",
-    "typescript/runtime-projection.ts"
+    "typescript/runtime-projection.ts",
+    "typescript/internal/index.ts"
   ]
 }

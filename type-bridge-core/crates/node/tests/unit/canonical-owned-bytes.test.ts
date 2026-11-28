@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { InstalledRuntimeProjection } from "../../typescript/runtime-projection.js";
+import { InstalledRuntimeProjection } from "../../typescript/internal/index.js";
 
 test("every canonical record and archive input takes an owned snapshot", () => {
   let captured: unknown[] = [];

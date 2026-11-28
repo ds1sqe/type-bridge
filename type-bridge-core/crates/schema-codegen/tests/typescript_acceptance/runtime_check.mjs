@@ -12,9 +12,10 @@ import {
   writeSync,
 } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { Plan, TypeBridgeError } from "@type-bridge/node";
-import { installRuntimeProjection } from "@type-bridge/node/runtime-projection";
-const { loadNative } = await import(new URL("native.js", import.meta.resolve("@type-bridge/node")));
+import { TypeBridgeError } from "@type-bridge/node";
+import { Plan } from "@type-bridge/node/internal";
+import { installRuntimeProjection } from "@type-bridge/node/internal";
+const { loadNative } = await import(new URL("internal/native.js", import.meta.resolve("@type-bridge/node")));
 
 import {
   Actor,
@@ -52,8 +53,8 @@ import {
   integerInput,
   qualifyingScore,
   schemaAuthority,
-} from "./generated_package/dist/index.js";
-import * as Foreign from "./generated_foreign/dist/index.js";
+} from "./generated_package/dist/legacy.js";
+import * as Foreign from "./generated_foreign/dist/legacy.js";
 import {
   DirectConnectionPolicy as OrderedDirectConnectionPolicy,
   Identifier as OrderedIdentifier,
@@ -66,7 +67,7 @@ import {
   ValDatetimeTz as OrderedValDatetimeTz,
   ValDouble as OrderedValDouble,
   connect as orderedConnect,
-} from "./generated_ordered/dist/index.js";
+} from "./generated_ordered/dist/legacy.js";
 
 const directPolicy = new OrderedDirectConnectionPolicy(
   "hostile-endpoint:1729",

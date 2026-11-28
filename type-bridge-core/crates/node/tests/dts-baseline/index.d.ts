@@ -3,52 +3,12 @@ import { type TimeoutMilliseconds } from "./timeouts.js";
 import { RawTransaction, type NativeRawTransaction, type RawValue } from "./raw-query.js";
 export { RawTransaction, type RawValue } from "./raw-query.js";
 import type { QueryLimits } from "./runtime-projection.js";
-import type { NativeStagedTransaction, NativeQueryLimits } from "./native.js";
+import type { NativeStagedTransaction, NativeQueryLimits } from "./internal/native.js";
 import { type Kind as StepKind, type Plan as StepPlan, type Results as StepResults, type Staged as StepStaged, type Tx as StepTx } from "./steps.js";
-import { StagedTransaction, type StagedTransactionKind } from "./staged-transaction.js";
-import { type NativePlanAuthority } from "./plan-internals.js";
+import { type NativePlanAuthority } from "./internal/plan-internals.js";
 export { CommitConflict, CommitOutcomeUnknown, CommitRejected, RawQueryError, TypeBridgeError, } from "./errors.js";
 export type { ErrorCategory, ErrorCode, ErrorDetail, ErrorPathSegment, Failure, } from "./errors.js";
-export type ValueType = "string" | "long" | "double" | "boolean" | "date" | "datetime" | "datetime-tz" | "decimal" | "duration";
 export type TransactionType = "read" | "write" | "schema";
-export type AttributeValue = {
-    value_type: "string";
-    value: string;
-} | {
-    value_type: "long";
-    value: string;
-} | {
-    value_type: "double";
-    value: number;
-} | {
-    value_type: "boolean";
-    value: boolean;
-} | {
-    value_type: "date";
-    value: string;
-} | {
-    value_type: "datetime";
-    value: string;
-} | {
-    value_type: "datetime-tz";
-    value: string;
-} | {
-    value_type: "decimal";
-    value: string;
-} | {
-    value_type: "duration";
-    value: string;
-};
-export declare function string(value: string): AttributeValue;
-export declare function integer64(value: bigint): AttributeValue;
-export declare function integer64FromNumberUnsafe(value: number): AttributeValue;
-export declare function double64(value: number): AttributeValue;
-export declare function boolean(value: boolean): AttributeValue;
-export declare function date(value: string): AttributeValue;
-export declare function datetime(value: string): AttributeValue;
-export declare function datetimetz(value: string): AttributeValue;
-export declare function decimal(value: string): AttributeValue;
-export declare function duration(value: string): AttributeValue;
 export interface NativeDatabase {
     rawTransaction(kind: TransactionType): Promise<NativeRawTransaction>;
     executeQuery(query: string, kind: TransactionType): Promise<RawValue>;
@@ -355,7 +315,6 @@ export declare class Database {
     planDatabaseDelete(): ManagedDatabaseDeletionPlan;
     planDatabaseDeleteControlled(options?: AdministrationExecutionOptions): ManagedDatabaseDeletionPlan;
     resetDatabase(): void;
-    transaction(transactionType?: TransactionType): TransactionContext;
     /** Fire a read plan in its own read transaction. */
     read<T>(plan: StepPlan<T, "read">): Promise<T>;
     /** Stage read plans in one read transaction; resolves to the results the block returns. */
@@ -364,12 +323,6 @@ export declare class Database {
     write<T>(plan: StepPlan<T, StepKind>): Promise<T>;
     /** Stage plans in one write transaction and commit; resolves to the results the block returns. */
     write<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<StepKind>) => S): Promise<StepResults<S>>;
-    /**
-     * Create a deferred staged transaction; nothing opens until commit. An
-     * omitted kind is inferred from the staged writes. Stage plans from
-     * `PlanBuilder`; TypeScript never commits implicitly.
-     */
-    stagedTransaction(kind?: StagedTransactionKind, options?: import("./staged-transaction.js").StagedTransactionOptions): StagedTransaction;
 }
 export declare class ManagedDatabaseDeletionPlan {
     #private;
@@ -388,17 +341,7 @@ export declare class MigrationTransaction {
     private constructor();
     executeQuery(query: string): Promise<RawValue>;
 }
-export declare class TransactionContext {
-    #private;
-    private constructor();
-    commit(): void;
-    /** Roll back writes and keep this transaction usable. */
-    rollback(): void;
-    close(): void;
-    transactionType(): TransactionType;
-}
-export { Pending, StagedTransaction, type PlanAnswer, type StagedTransactionKind, type StagedTransactionOptions, } from "./staged-transaction.js";
-export { Plan, PlanBuilder, PlanCondition, PlanCondition as Condition, PlanExpr, PlanInput, PlanInputValue, PlanNewThing, PlanRecording, PlanTemplate, Handle, planFieldToken, planMatch, planInsert, planInsertMany, PlanThing, PlanValue, type PlanExplanation, type ExecutionProgramExplanation, type ExplainedJson, type ExplainedStep, type StatementCountRange, type PlanFieldToken, type PlanLiteral, type PlanModelToken, type PlanOperand, type PlanRoleToken, type PlanValueType, Matched, type FieldToken, type PlanModelAuthoring, type PlanOptions, StagedPlan, type StagedResultRef, } from "./plan.js";
+export type { ExecutionProgramExplanation, ExplainedJson, ExplainedStep, PlanExplanation, StatementCountRange, } from "./explanation.js";
 /** Metadata from Rust plan execution; transported input values are omitted. */
 export interface DebugEvent {
     readonly name: string;
@@ -421,5 +364,3 @@ export declare const debug: {
      */
     flush(): Promise<void>;
 };
-export { Expr, Value } from "./plan-values.js";
-export type { BatchWriteResult, WriteResult } from "./runtime-projection.js";

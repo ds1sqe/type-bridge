@@ -159,7 +159,9 @@ async function defineSchema(db) {
 
 async function main() {
   const options = parse(process.argv.slice(2));
-  const models = await import(pathToFileURL(path.join(options.models, "dist", "index.js")).href);
+  // 3.0 keeps the manager surface behind the generated package's legacy entry.
+  const legacy = path.join(options.models, "dist", "legacy.js");
+  const models = await import(pathToFileURL(fs.existsSync(legacy) ? legacy : path.join(options.models, "dist", "index.js")).href);
   const require = createRequire(path.join(options.models, "package.json"));
   const nodePackage = require.resolve("@type-bridge/node");
   const mod = require(nodePackage);

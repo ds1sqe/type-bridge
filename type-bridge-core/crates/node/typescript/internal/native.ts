@@ -1,12 +1,12 @@
-import type { NativeRawTransaction, RawValue } from "./raw-query.js";
+import type { NativeRawTransaction, RawValue } from "../raw-query.js";
 import * as fs from "fs";
 import * as path from "path";
 import type {
   NativeModule,
   NativeDatabase,
   NativeTransactionContext,
-} from "./index.js";
-import { ownedByteSnapshot } from "./owned-bytes.js";
+} from "../index.js";
+import { ownedByteSnapshot } from "../owned-bytes.js";
 import type { NativePlanAuthority } from "./plan-internals.js";
 import type {
   NativeProjectedFacadeProof,
@@ -15,7 +15,7 @@ import type {
   NativeProjectionHandle,
   NativeAuthoredPlanResult,
   RuntimeProjectionInstall,
-} from "./runtime-projection.js";
+} from "./projection.js";
 
 type NativeProjectedBatchAuthority = Parameters<
   NonNullable<RuntimeProjectionInstall["projectedBatchMaterializer"]>
@@ -583,8 +583,8 @@ export interface NativeStepModule {
 
 /** Native proxy connection over the built-in HTTP route. */
 export interface NativeProxyConnection {
-  rawTransaction(kind: import("./index.js").TransactionType): NativeRawTransaction;
-  executeQuery(query: string, kind: import("./index.js").TransactionType): Promise<RawValue>;
+  rawTransaction(kind: import("../index.js").TransactionType): NativeRawTransaction;
+  executeQuery(query: string, kind: import("../index.js").TransactionType): Promise<RawValue>;
   readonly admissionWindowMilliseconds: bigint;
   readonly queryLimits: NativeQueryLimits;
   readonly answerLimits: NativeQueryExecutionResources;
@@ -953,9 +953,9 @@ type LoadedNativePendingRemoteModelQuery = ReturnType<
   LoadedNativeModule["planPrepareRemoteModelRows"]
 >;
 
-// This module compiles to dist/native.js (CommonJS). __dirname is therefore
-// the dist/ directory. The .node artifacts are placed at the package root
-// (one level up, i.e. dist/..) by build-native.js, which writes
+// This module compiles to dist/internal/native.js (CommonJS). __dirname is
+// therefore dist/internal. The .node artifacts are placed at the package root
+// (two levels up, i.e. dist/../..) by build-native.js, which writes
 // type_bridge_node.<triple>.node beside package.json. The candidates list
 // probes the package root first (primary), then dist/ itself as a robustness
 // fallback for atypical build layouts.
@@ -1202,15 +1202,16 @@ function nativeCandidates(): string[] {
     "index.node",
   );
 
-  // Primary: package root (dist/..) — where build-native.js places the artifact.
+  // Primary: package root (dist/../..) — where build-native.js places the artifact.
   // Secondary: dist/ itself — robustness fallback for atypical build layouts.
-  const packageRoot = path.join(__dirname, "..");
+  const dist = path.join(__dirname, "..");
+  const packageRoot = path.join(dist, "..");
   const candidates: string[] = [];
   for (const name of names) {
     candidates.push(path.join(packageRoot, name));
   }
   for (const name of names) {
-    candidates.push(path.join(__dirname, name));
+    candidates.push(path.join(dist, name));
   }
   return candidates;
 }

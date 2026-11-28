@@ -16,10 +16,10 @@
       "require": "./dist/runtime-projection.js",
       "default": "./dist/runtime-projection.js"
     },
-    "./steps": {
-      "types": "./dist/steps.d.ts",
-      "require": "./dist/steps.js",
-      "default": "./dist/steps.js"
+    "./internal": {
+      "types": "./dist/internal/index.d.ts",
+      "require": "./dist/internal/index.js",
+      "default": "./dist/internal/index.js"
     }
   },
   "files": [

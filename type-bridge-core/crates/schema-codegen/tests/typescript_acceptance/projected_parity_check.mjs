@@ -1753,8 +1753,8 @@ async function buildReport(root, package_, foreign, semanticProfile = selectedPr
 export async function main() {
   try {
     const [package_, foreign] = await Promise.all([
-      import("./generated_projected/dist/index.js"),
-      import("./generated_projected_foreign/dist/index.js"),
+      import("./generated_projected/dist/legacy.js"),
+      import("./generated_projected_foreign/dist/legacy.js"),
     ]);
     const root = repositoryRoot();
     const report = await buildReport(root, package_, foreign, selectedProfile(root, process.env));

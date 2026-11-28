@@ -2,8 +2,9 @@
 // equality, and every wrong call rejected (`@ts-expect-error`). Type-checked
 // only; the live suite runs the same shapes.
 import type { Database } from "@type-bridge/node";
-import { Employee, Interaction, Membership, Person, count, cross, max, optional, plan, select, sum } from "./generated_package/src/steps.js";
-import type * as Models from "./generated_package/src/models.js";
+import { Employee, Interaction, Membership, Person, count, cross, max, optional, plan, select, sum } from "./generated_package/src/index.js";
+// The package root names every row type, attribute wrappers included.
+import type * as Models from "./generated_package/src/index.js";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 declare function is<A, B>(ok: Equal<A, B>): void;
@@ -103,4 +104,17 @@ export async function steps(): Promise<void> {
   actor.set({ score: 0n }).exists();
   // @ts-expect-error startsWith compares strings
   Person.score.startsWith("1");
+}
+
+// The package root carries no 2.x surface (managers, the query session,
+// recording, host exchanges); only the producers' legacy entry does.
+// @ts-expect-error the query session is not public
+import type { QuerySession } from "./generated_package/src/index.js";
+// @ts-expect-error host-exchange connections are removed; use connectProxy
+import type { ExchangeConnection } from "./generated_package/src/index.js";
+// @ts-expect-error recording handles are not public
+import type { PersonHandle } from "./generated_package/src/index.js";
+export function rootHasNoManagers(): void {
+  // @ts-expect-error a step model has no manager
+  Person.manager;
 }

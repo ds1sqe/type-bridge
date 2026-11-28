@@ -38,7 +38,7 @@ test("query-remote fixtures and Rust embedded plans", () => {
   }
 });
 
-import { Pending } from "../../typescript/staged-transaction.js";
+import { Pending } from "../../typescript/internal/staged-transaction.js";
 
 test("pending fetch documents retain nested attributes", () => {
   const documents = [{ _iid: "0x01", _type: "person", attributes: { name: ["Ada"] } }];

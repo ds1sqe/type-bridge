@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { Account, Item, ManyItem, Purchase, schemaAuthority } from "./generated_plan_idioms/dist/index.js";
-import { Plan, StagedTransaction } from "@type-bridge/node";
-import { Named } from "./generated_plan_names/dist/index.js";
+import { Account, Item, ManyItem, Purchase, schemaAuthority } from "./generated_plan_idioms/dist/legacy.js";
+import { Plan, StagedTransaction } from "@type-bridge/node/internal";
+import { Named } from "./generated_plan_names/dist/legacy.js";
 
 const named = Plan.build(() => {
   assert.equal(typeof Named.byIid, "function");
@@ -80,7 +80,7 @@ assert.throws(() => adjusted.bind([[foreign.value("I2")]]), /does not belong/);
 
 // The native frame owns metadata once, and bulk values bypass the reusable literal registry.
 const entry = createRequire(import.meta.url).resolve("@type-bridge/node");
-const { loadNative } = await import(new URL("./native.js", pathToFileURL(entry)));
+const { loadNative } = await import(new URL("./internal/native.js", pathToFileURL(entry)));
 const prototype = loadNative().NodePlanBuilder.prototype;
 const modelRows = prototype.modelRows;
 const literal = prototype.literal;

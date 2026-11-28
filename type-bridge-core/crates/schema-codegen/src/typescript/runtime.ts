@@ -33,10 +33,9 @@ import {
   QueryExecutionResourceLimits,
   QueryLimits,
   projectedBatchDeleted,
-} from "@type-bridge/node/runtime-projection";
+} from "@type-bridge/node/internal";
+export type { BatchWriteResult, WriteResult } from "@type-bridge/node/internal";
 export {
-  type BatchWriteResult,
-  type WriteResult,
   ProxyConnection,
   QueryCancellation,
   QueryExecutionResourceLimits,
@@ -45,10 +44,11 @@ export {
   type ProxyTlsMode,
 } from "@type-bridge/node/runtime-projection";
 import type { ExecutionProgramExplanation, PlanAuthority } from "@type-bridge/node";
-import { defineModel as defineStepModel, type Model as StepModel, type StepFieldSpec, type StepPackage, type StepRoleSpec } from "@type-bridge/node/steps";
-import type { Database } from "@type-bridge/node";
-import { Iid, Pending, StagedTransaction } from "@type-bridge/node";
-import { Plan, Handle as PlanHandle, Value as PlanValue, Expr as PlanExpr, PlanInput, planFieldToken, planMatch, planInsert, planInsertMany, type FieldToken as AuthoringFieldToken, type PlanModelAuthoring } from "@type-bridge/node";
+import type { Database, Model as StepModel } from "@type-bridge/node";
+import { Iid } from "@type-bridge/node";
+import { defineModel as defineStepModel, type StepFieldSpec, type StepPackage, type StepRoleSpec } from "@type-bridge/node/internal";
+import { Pending, StagedTransaction } from "@type-bridge/node/internal";
+import { Plan, Handle as PlanHandle, Value as PlanValue, Expr as PlanExpr, PlanInput, planFieldToken, planMatch, planInsert, planInsertMany, type FieldToken as AuthoringFieldToken, type PlanModelAuthoring } from "@type-bridge/node/internal";
 export { Iid, Plan, PlanHandle, PlanValue, PlanExpr, PlanInput, planMatch, planInsertMany };
 
 const attributeScalars = new WeakMap<object, ScalarWire>();
@@ -3822,9 +3822,6 @@ function queryExecutor(
       cancellation,
       connection.answerLimits,
     );
-  }
-  if (connection instanceof ProxyConnection) {
-    return connection;
   }
   if (typeof connection !== "object" || connection === null) {
     throw new TypeError(

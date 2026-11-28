@@ -1,6 +1,6 @@
 import { Iid } from "@type-bridge/node";
 import assert from "node:assert/strict";
-import { Aliases, Archive, Marker, Name, NameValue, TemporalStats } from "./generated_blockers/dist/index.js";
+import { Aliases, Archive, Marker, Name, NameValue, TemporalStats } from "./generated_blockers/dist/legacy.js";
 
 const temporalStruct = TemporalStats({ occurred: "2024-01-01T00:00:00.123456789" });
 assert.throws(() => TemporalStats.decode(TemporalStats.encode(temporalStruct)), {
@@ -45,7 +45,7 @@ assert.equal(hydratedArchive.name_[0].name_, name);
 assert(Object.isFrozen(hydratedArchive));
 console.log("TypeScript generation blocker regressions passed");
 
-const { Powertrain, PowertrainReferenceValue } = await import("./generated_blockers/dist/index.js");
+const { Powertrain, PowertrainReferenceValue } = await import("./generated_blockers/dist/legacy.js");
 const engineValue = PowertrainReferenceValue.create("engine-1");
 const engine = Powertrain.create({ powertrainRef: engineValue });
 const engineReference = Powertrain.reference(new Iid("0x501"), { powertrainRef: engineValue });

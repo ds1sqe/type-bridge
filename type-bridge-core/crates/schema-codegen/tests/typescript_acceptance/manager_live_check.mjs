@@ -269,7 +269,7 @@ function regularPackagePath(path, label, directory) {
 async function importGenerated(packageRoot, name) {
   const generatedRoot = resolve(packageRoot, name);
   const manifest = resolve(generatedRoot, "package.json");
-  const entry = resolve(generatedRoot, "dist/index.js");
+  const entry = resolve(generatedRoot, "dist/legacy.js");
   regularPackagePath(generatedRoot, `${name} package`, true);
   regularPackagePath(manifest, `${name} manifest`, false);
   regularPackagePath(entry, `${name} entry`, false);
@@ -292,7 +292,9 @@ export async function loadGeneratedPackages(packageRoot, identity = catalogIdent
   const foreign = await importGenerated(packageRoot, FOREIGN_PACKAGE);
   let runtime;
   try {
-    runtime = createRequire(local.manifest)("@type-bridge/node");
+    const require = createRequire(local.manifest);
+    // Managers borrow an eager transaction, which only the internal entry opens.
+    runtime = { ...require("@type-bridge/node"), eagerTransaction: require("@type-bridge/node/internal").eagerTransaction };
   } catch (error) {
     throw new ProducerError(
       "generated_package_import",
@@ -868,8 +870,8 @@ function planMark(name = "") {
   if (path !== undefined) writeFileSync(path, name);
 }
 
-async function runManagerJourney(package_, database) {
-  const transaction = database.transaction("read");
+async function runManagerJourney(package_, database, runtime) {
+  const transaction = runtime.eagerTransaction(database, "read");
   try {
     const manager = package_.Person.manager(transaction);
     const root = manager.where();
@@ -1077,7 +1079,7 @@ async function runOwnedDatabase({
     );
     explanations = explainManagerTerminals(local, manager, inserted, personValue(local, records[0]));
     exerciseProviderFreeManagerSurfaceChecks(local, providerFreeFilters);
-    observation = await runManagerJourney(local, database);
+    observation = await runManagerJourney(local, database, runtime);
     observation.rejections = hostile.rejections;
     observation.first.nonsingular_rejection = hostile.nonsingular;
     for (const value of inserted.reverse()) manager.delete(value);

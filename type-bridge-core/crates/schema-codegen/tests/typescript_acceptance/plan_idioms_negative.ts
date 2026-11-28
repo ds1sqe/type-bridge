@@ -1,5 +1,5 @@
-import { Account, Item, Many, ManyItem, Purchase } from "./generated_plan_idioms/src/index.js";
-import { Plan } from "@type-bridge/node";
+import { Account, Item, Many, ManyItem, Purchase } from "./generated_plan_idioms/src/legacy.js";
+import { Plan } from "@type-bridge/node/internal";
 
 Plan.build(() => {
   const item = Item.match("I1");

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CommitOutcomeUnknown, RawQueryError } from "../../typescript/errors.js";
-import { planNativeCall, planNativePromise } from "../../typescript/plan-internals.js";
+import { planNativeCall, planNativePromise } from "../../typescript/internal/plan-internals.js";
 import { RawTransaction } from "../../typescript/raw-query.js";
 
 const unknownCommit = {
@@ -55,7 +55,7 @@ test("raw facade preserves native answers and delegates explicit completion", as
 
 
 test("legacy manager transaction exposes no raw query method", async () => {
-  const { TransactionContext } = await import("../../typescript/index.js");
+  const { TransactionContext } = await import("../../typescript/internal/index.js");
   assert.equal("query" in TransactionContext.prototype, false);
   assert.equal(typeof RawTransaction.prototype.executeQuery, "function");
 });

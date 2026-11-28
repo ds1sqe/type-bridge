@@ -3,9 +3,9 @@ import fs = require("node:fs");
 import path = require("node:path");
 import test = require("node:test");
 
-import { loadNative } from "../../typescript/native.js";
+import { loadNative } from "../../typescript/internal/native.js";
 import { TypeBridgeError } from "../../typescript/errors.js";
-import { planNativeCall } from "../../typescript/plan-internals.js";
+import { planNativeCall } from "../../typescript/internal/plan-internals.js";
 
 // Node half of the enum-spelling parity corpus: the same cases, codes, and
 // details as Python and Rust, from the core's one parser per enum.

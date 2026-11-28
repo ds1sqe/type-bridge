@@ -6,12 +6,9 @@ import path = require("node:path");
 import test = require("node:test");
 
 import { PlanAuthority, TypeBridgeError } from "../../typescript/index.js";
-import { loadNative } from "../../typescript/native.js";
-import {
-  InstalledRuntimeProjection,
-  ProxyConnection,
-  QueryExecutionResourceLimits,
-} from "../../typescript/runtime-projection.js";
+import { loadNative } from "../../typescript/internal/native.js";
+import { ProxyConnection, QueryExecutionResourceLimits } from "../../typescript/runtime-projection.js";
+import { InstalledRuntimeProjection, proxyTransaction } from "../../typescript/internal/index.js";
 
 interface Corpus {
   readonly declared_b64: string;
@@ -177,7 +174,7 @@ test("a staged proxy transaction fetches the staged advertisement at open", asyn
   });
   // The empty bootstrap advertisement does not cover `/v3/capabilities`, so an
   // unreachable server fails the open as a redacted provider operation.
-  const failure = await connection.transaction("write").then(
+  const failure = await proxyTransaction(connection, "write").then(
     () => assert.fail("staged transaction unexpectedly opened"),
     (error: unknown) => error,
   );
@@ -190,7 +187,7 @@ test("a staged proxy transaction refuses an unknown kind before any exchange", a
     advertisement: advertisement(),
   });
   await assert.rejects(
-    connection.transaction("bogus" as "read"),
+    proxyTransaction(connection, "bogus" as "read"),
     (error: unknown) => error instanceof TypeBridgeError && error.code === "unknown_enum_value",
   );
 });
@@ -257,7 +254,9 @@ test("generated managers select the registered proxy without exposing its native
   } as never);
   assert.equal(projection.manager("entity:person", connection), manager);
   assert.equal(calls, 1);
-  assert.equal(projection.direct(connection), connection);
+  // The proxy answers the query session through an internal executor, not itself.
+  assert.notEqual(projection.direct(connection), connection);
+  assert.equal(typeof projection.direct(connection).explainer, "function");
   assert.doesNotThrow(() => projection.assertConnection(connection));
   const forged = Object.create(ProxyConnection.prototype) as ProxyConnection;
   assert.throws(() => projection.manager("entity:person", forged), TypeError);

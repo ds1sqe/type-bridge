@@ -1,7 +1,7 @@
 import assert = require("node:assert/strict");
 import test = require("node:test");
 import { CommitConflict, CommitRejected, TypeBridgeError } from "../../typescript/errors.js";
-import { planNativeCall } from "../../typescript/plan-internals.js";
+import { planNativeCall } from "../../typescript/internal/plan-internals.js";
 
 test("a native commit conflict is a CommitConflict with an immutable typed failure", () => {
   const failure = { phase: "commit", reason: "conflict", lock_kind: "exclusive",

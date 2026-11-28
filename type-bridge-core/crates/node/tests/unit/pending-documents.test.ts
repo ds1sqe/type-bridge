@@ -1,7 +1,7 @@
 import assert = require("node:assert/strict");
 import test = require("node:test");
-import { Pending } from "../../typescript/staged-transaction.js";
-import type { NativePendingPlanAnswer } from "../../typescript/native.js";
+import { Pending } from "../../typescript/internal/staged-transaction.js";
+import type { NativePendingPlanAnswer } from "../../typescript/internal/native.js";
 
 test("documents observes the same answer without invoking its typed decoder", () => {
   let committed = false;

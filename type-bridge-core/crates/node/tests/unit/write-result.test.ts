@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { writeResult } from "../../typescript/runtime-projection.js";
+import { writeResult } from "../../typescript/internal/index.js";
 
 test("single writes retain every root and expose item only for one root", () => {
   for (const items of [[], [{ iid: "second" }], [{ iid: "second" }, { iid: "first" }]]) {

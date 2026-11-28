@@ -17,10 +17,12 @@
  * generated package (`./index.js`); see
  * tests/contracts/sdk_conformance/writes/shop.
  */
-import { Plan, TypeBridgeError, Database } from "@type-bridge/node";
-import type { Pending, PlanAuthority, StagedTransaction } from "@type-bridge/node";
+import { TypeBridgeError, Database } from "@type-bridge/node";
+import { Plan, proxyTransaction, stagedTransaction } from "@type-bridge/node/internal";
+import type { PlanAuthority } from "@type-bridge/node";
+import type { Pending, StagedTransaction } from "@type-bridge/node/internal";
 import { ProxyConnection } from "@type-bridge/node/runtime-projection";
-import { Account, Item, OrderLine, schemaAuthority } from "./index.js";
+import { Account, Item, OrderLine, schemaAuthority } from "./legacy.js";
 
 // The generated package carries no Node typings; this is all the program uses.
 declare const process: {
@@ -331,14 +333,14 @@ async function main(): Promise<void> {
       password: process.env["TYPEDB_PASSWORD"] ?? null,
     });
     try {
-      results["direct"] = await program((kind) => db.stagedTransaction(kind), plans);
+      results["direct"] = await program((kind) => stagedTransaction(db, kind), plans);
     } finally {
       db.close();
     }
   }
   if (endpoint) {
     const proxy = await ProxyConnection.connect(authority, endpoint);
-    results["proxy"] = await program((kind) => proxy.transaction(kind), plans);
+    results["proxy"] = await program((kind) => proxyTransaction(proxy, kind), plans);
   }
   const report = {
     binding: "node",

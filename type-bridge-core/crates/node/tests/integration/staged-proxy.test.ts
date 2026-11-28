@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
-import { PlanAuthority, Database } from "./common/index.js";
-import type { PlanAnswer, StagedTransaction } from "../../typescript/index.js";
+import { PlanAuthority, Database, proxyTransaction as openProxyTransaction, stagedTransaction } from "./common/index.js";
+import type { PlanAnswer, StagedTransaction } from "../../typescript/internal/index.js";
 import { createRequire } from "node:module";
 
 // Load the built package like the shared helpers do, so classes are shared.
@@ -13,8 +13,8 @@ const { ProxyConnection } = requirePackage(
   path.join(packageRoot, "dist/runtime-projection.js"),
 ) as typeof import("../../typescript/runtime-projection.js");
 const { loadNative } = requirePackage(
-  path.join(packageRoot, "dist/native.js"),
-) as typeof import("../../typescript/native.js");
+  path.join(packageRoot, "dist/internal/native.js"),
+) as typeof import("../../typescript/internal/native.js");
 
 // The live fixture is `sdk_staged_fixture_serves_until_stopped` in
 // crates/server/tests/staged_integration_tests.rs; it writes
@@ -52,7 +52,7 @@ async function proxyTransaction(
   const proxy = live.proxies[role];
   const authority = new PlanAuthority(bytes(live.declared_hex), proxy.scope, live.profile);
   const connection = await ProxyConnection.connect(authority, proxy.endpoint, { headers });
-  return connection.transaction();
+  return openProxyTransaction(connection);
 }
 
 function stagePurchaseProgram(live: Fixture, tx: StagedTransaction): (() => PlanAnswer)[] {
@@ -81,7 +81,7 @@ test("a staged purchase over the proxy answers exactly as direct", { skip }, asy
   const db = Database.connect(process.env["TYPEDB_ADDRESS"] ?? "localhost:1730", live.direct_database, {
     httpPort: Number(process.env["TYPEDB_HTTP_PORT"] ?? "8000"),
   });
-  const direct = db.stagedTransaction();
+  const direct = stagedTransaction(db);
   const directAnswers = stagePurchaseProgram(live, direct);
   await direct.commit();
   const remote = await proxyTransaction(live, "purchase");
@@ -153,7 +153,7 @@ test("the schema authority is fetched only on demand and verifies without a pack
 
   // The same plan answers alike under the declared and the downloaded authority.
   const count = async (authority: InstanceType<typeof PlanAuthority>): Promise<PlanAnswer> => {
-    const tx = await (await ProxyConnection.connect(authority, proxy.endpoint)).transaction();
+    const tx = await openProxyTransaction(await ProxyConnection.connect(authority, proxy.endpoint));
     const pending = tx.stagePlan(bytes(live.plans_hex.count), bytes(live.declared_hex));
     await tx.commit();
     return pending.result();

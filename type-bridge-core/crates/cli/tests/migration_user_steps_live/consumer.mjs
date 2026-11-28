@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { MigrationCancellation } from "@type-bridge/node";
 import {
   Person, Gender, QuerySession, DirectConnectionPolicy, connect, openMigrationCatalog,
-} from "./dist/index.js";
+} from "./dist/legacy.js";
 
 const db = connect(new DirectConnectionPolicy(
   process.env.TYPEDB_ADDRESS,

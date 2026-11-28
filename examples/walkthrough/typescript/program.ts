@@ -1,8 +1,9 @@
 /** Typed shop walkthrough; the runner owns schema setup and database cleanup. */
-import { Database, Plan, debug, setDebugListener } from "@type-bridge/node";
+import { Database, debug, setDebugListener } from "@type-bridge/node";
+import { Plan, stagedTransaction } from "@type-bridge/node/internal";
 import type { DebugEvent, ExecutionProgramExplanation } from "@type-bridge/node";
-import { Account, Document, Item, Memo, OrderLine, OrderId, Price, Quantity, Report, Sku, Stock } from "./index.js";
-import type { CompleteFacet } from "./index.js";
+import { Account, Document, Item, Memo, OrderLine, OrderId, Price, Quantity, Report, Sku, Stock } from "./legacy.js";
+import type { CompleteFacet } from "./legacy.js";
 
 declare const process: {
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -72,7 +73,7 @@ async function show<R extends CompleteFacet<string>>(db: Database, name: string,
     emit(name, "plan", { source: "canonical_bytes", plan: shape });
     emit(name, "explain", { source: "explain", ...explanation });
   }
-  const tx = db.stagedTransaction();
+  const tx = stagedTransaction(db);
   try {
     const pending = tx.stage(plan);
     await tx.commit();
@@ -140,7 +141,7 @@ async function main(): Promise<void> {
     httpPort: Number(process.env.TYPEDB_HTTP_PORT),
   });
   try {
-    const seed = db.stagedTransaction();
+    const seed = stagedTransaction(db);
     seed.stage(Plan.build(() => Account.insert({ accountId: "A1", balance: 10n })));
     seed.stage(Plan.build(() => Item.insert({ sku: "I1", price: 3n, stock: 5n })));
     seed.stage(Plan.build(() => Report.insert({ docId: "R1", status: "archived" })));
@@ -206,7 +207,7 @@ await tx.commit();`);
     const explanations = plans.map(plan => plan.explain());
     emit("staged_transaction", "plan", { source: "canonical_bytes", plans: shapes });
     emit("staged_transaction", "explain", { source: "explain", plans: explanations });
-    const tx = db.stagedTransaction();
+    const tx = stagedTransaction(db);
     try {
       const pending = [tx.stage(newAccount), tx.stage(newItem), tx.stage(newOrder)];
       await tx.commit();

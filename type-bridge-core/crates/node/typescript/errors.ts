@@ -1,5 +1,5 @@
 import type { ErrorCategory, ErrorCode } from "./error-codes.js";
-import { loadNative } from "./native.js";
+import { loadNative } from "./internal/native.js";
 
 export type { ErrorCategory, ErrorCode } from "./error-codes.js";
 

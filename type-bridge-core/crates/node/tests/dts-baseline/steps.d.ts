@@ -1,6 +1,6 @@
-import type { ExecutionProgramExplanation } from "./plan.js";
-import type { NativeProjectionHandle } from "./runtime-projection.js";
-import type { StagedTransaction } from "./staged-transaction.js";
+import type { ExecutionProgramExplanation } from "./explanation.js";
+import type { NativeProjectionHandle } from "./internal/projection.js";
+import type { StagedTransaction } from "./internal/staged-transaction.js";
 declare const selfOf: unique symbol;
 declare const valueOf: unique symbol;
 declare const kindOf: unique symbol;

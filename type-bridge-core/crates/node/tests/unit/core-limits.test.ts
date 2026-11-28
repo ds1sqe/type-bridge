@@ -1,7 +1,7 @@
 import assert = require("node:assert/strict");
 import test = require("node:test");
 
-import { loadNative } from "../../typescript/native.js";
+import { loadNative } from "../../typescript/internal/native.js";
 import { QueryExecutionResourceLimits } from "../../typescript/runtime-projection.js";
 
 // The expected values are the addon's exports of the orm constants, never

@@ -1226,7 +1226,7 @@ def test_npm_publication_uses_the_accepted_tarball() -> None:
     assert package["scripts"]["clean:types"] == "node scripts/clean-types.js"
     assert package["scripts"]["build:types"] == ("npm run clean:types && tsc -p tsconfig.json")
     assert package["scripts"]["smoke:packed-package"] == ("node tests/packed-package-smoke.cjs")
-    assert 'require("../dist/native.js").loadNative()' in package_smoke
+    assert 'require("../dist/internal/native.js").loadNative()' in package_smoke
     assert "readdirSync" not in package_smoke
     assert ".sort()[0]" not in package_smoke
     assert "const npmExecPath = process.env.npm_execpath;" in packed_package_smoke

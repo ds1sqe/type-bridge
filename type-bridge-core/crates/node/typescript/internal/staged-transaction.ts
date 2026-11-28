@@ -1,10 +1,10 @@
-import { normalizeTimeoutMilliseconds, type TimeoutMilliseconds } from "./timeouts.js";
+import { normalizeTimeoutMilliseconds, type TimeoutMilliseconds } from "../timeouts.js";
 import type {
   NativePendingPlanAnswer,
   NativeStagedTransaction,
 } from "./native.js";
-import type { NativeAuthoredPlanResult, RuntimeProjectionMatchResult } from "./runtime-projection.js";
-import { ownedByteSnapshot } from "./owned-bytes.js";
+import type { NativeAuthoredPlanResult, RuntimeProjectionMatchResult } from "./projection.js";
+import { ownedByteSnapshot } from "../owned-bytes.js";
 import { decodePlan, nativePlan, type Plan, type StagedPlan } from "./plan.js";
 import { decodePlanAnswer, planNativeCall, planNativePromise } from "./plan-internals.js";
 

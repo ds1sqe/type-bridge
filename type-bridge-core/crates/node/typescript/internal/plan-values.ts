@@ -83,3 +83,77 @@ export class Value<T, Domain extends string = HostQueryDomain<T>> {
     });
   }
 }
+
+/** A typed recording literal. */
+export type ValueType =
+  | "string"
+  | "long"
+  | "double"
+  | "boolean"
+  | "date"
+  | "datetime"
+  | "datetime-tz"
+  | "decimal"
+  | "duration";
+
+export type AttributeValue =
+  | { value_type: "string"; value: string }
+  | { value_type: "long"; value: string }
+  | { value_type: "double"; value: number }
+  | { value_type: "boolean"; value: boolean }
+  | { value_type: "date"; value: string }
+  | { value_type: "datetime"; value: string }
+  | { value_type: "datetime-tz"; value: string }
+  | { value_type: "decimal"; value: string }
+  | { value_type: "duration"; value: string };
+
+export function string(value: string): AttributeValue {
+  return { value_type: "string", value };
+}
+
+export function integer64(value: bigint): AttributeValue {
+  if (typeof value !== "bigint") {
+    throw new TypeError(
+      "integer64 requires a bigint; use integer64FromNumberUnsafe for explicit number conversion",
+    );
+  }
+  return { value_type: "long", value: value.toString() };
+}
+
+export function integer64FromNumberUnsafe(value: number): AttributeValue {
+  if (!Number.isFinite(value) || !Number.isInteger(value)) {
+    throw new TypeError("integer64FromNumberUnsafe requires a finite integer number");
+  }
+  return { value_type: "long", value: value.toString() };
+}
+
+export function double64(value: number): AttributeValue {
+  if (!Number.isFinite(value)) {
+    throw new TypeError("double64 requires a finite number");
+  }
+  return { value_type: "double", value };
+}
+
+export function boolean(value: boolean): AttributeValue {
+  return { value_type: "boolean", value };
+}
+
+export function date(value: string): AttributeValue {
+  return { value_type: "date", value };
+}
+
+export function datetime(value: string): AttributeValue {
+  return { value_type: "datetime", value };
+}
+
+export function datetimetz(value: string): AttributeValue {
+  return { value_type: "datetime-tz", value };
+}
+
+export function decimal(value: string): AttributeValue {
+  return { value_type: "decimal", value };
+}
+
+export function duration(value: string): AttributeValue {
+  return { value_type: "duration", value };
+}

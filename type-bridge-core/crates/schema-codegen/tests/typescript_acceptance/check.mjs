@@ -255,7 +255,7 @@ for (const fixture of [
   copyFileSync(resolve(HERE, fixture), resolve(STAGE, fixture));
 }
 for (const name of ["positive.ts", "negative.ts"]) {
-  appendFileSync(resolve(STAGE, name), '\ndeclare const parityHandle: import("./generated_package/src/index.js").PersonHandle;\n');
+  appendFileSync(resolve(STAGE, name), '\ndeclare const parityHandle: import("./generated_package/src/legacy.js").PersonHandle;\n');
 }
 for (const probe of JSON.parse(readFileSync(resolve(HERE, "../operator_parity.json"), "utf8"))) {
   const file = resolve(STAGE, probe.accept ? "positive.ts" : "negative.ts");
@@ -267,7 +267,19 @@ for (const probe of JSON.parse(readFileSync(resolve(HERE, "../operator_parity.js
     }
   }
 }
-copyFileSync(DOCUMENTED_EXAMPLES, resolve(STAGE, "documented_examples.ts"));
+// The documented 2.x examples mirror docs/development/typed-query-contract.md
+// byte for byte, so the stage points them at the producers' legacy entry.
+let documented = readFileSync(DOCUMENTED_EXAMPLES, "utf8");
+for (const [from, to] of [
+  ['"./generated_package/src/index.js"', '"./generated_package/src/legacy.js"'],
+  ['import {\n  Database,\n  type TransactionContext,\n} from "@type-bridge/node";',
+    'import { Database } from "@type-bridge/node";\nimport { eagerTransaction, type TransactionContext } from "@type-bridge/node/internal";'],
+  ['db.transaction("read")', 'eagerTransaction(db, "read")'],
+]) {
+  if (!documented.includes(from)) throw new Error(`documented examples no longer contain ${from}`);
+  documented = documented.replace(from, to);
+}
+writeFileSync(resolve(STAGE, "documented_examples.ts"), documented);
 writeFileSync(resolve(STAGE, "package.json"), "{\"type\":\"module\"}\n");
 writeFileSync(
   resolve(STAGE, "tsconfig.json"),

@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 import { createRequire } from "node:module";
-import { PlanAuthority, Database } from "./common/index.js";
+import { PlanAuthority, Database, proxyTransaction, stagedTransaction } from "./common/index.js";
 
 const requirePackage = createRequire(import.meta.url);
 const { ProxyConnection, QueryExecutionResourceLimits } = requirePackage(
@@ -24,11 +24,11 @@ for (const transport of ["direct", "proxy"] as const) {
     for (const [timeout, delay] of [[1_000n, 2_000], [0n, 61_000]] as const) {
       const db = transport === "direct"
         ? Database.connect(entry.address, entry.database, { httpPort: 43131 }) : undefined;
-      const tx = db ? db.stagedTransaction(undefined, {
+      const tx = db ? stagedTransaction(db, undefined, {
         timeoutMilliseconds: timeout, collectPhaseTimestamps: true,
-      }) : await (await ProxyConnection.connect(authority, entry.endpoint, {
+      }) : await proxyTransaction((await ProxyConnection.connect(authority, entry.endpoint, {
         answerLimits: new QueryExecutionResourceLimits({ timeoutMilliseconds: timeout, collectPhaseTimestamps: true }),
-      })).transaction();
+      })));
       try {
         const pending = tx.stagePlan(plan, declared);
         fs.writeFileSync(entry.arm, String(delay));

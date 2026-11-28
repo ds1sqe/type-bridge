@@ -1,7 +1,7 @@
 import assert = require("node:assert/strict");
 import test = require("node:test");
 
-import { loadNative } from "../../typescript/native.js";
+import { loadNative } from "../../typescript/internal/native.js";
 
 type UnknownCall = (...args: unknown[]) => unknown;
 
