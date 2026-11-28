@@ -24,9 +24,11 @@ use models::{Account, AppSchema, Item, OrderLine};
 use serde_json::{Map, Value as Json, json};
 use tokio::sync::Barrier;
 use tokio::task::JoinSet;
-use type_bridge::failure::{Failure, Reason};
 use type_bridge::__legacy::plan::{PlanBuilder, PlanExpr};
-use type_bridge::__legacy::staged::{Pending, PlanAnswer, Transaction, TransactionKind, TransactionOptions};
+use type_bridge::__legacy::staged::{
+    Pending, PlanAnswer, Transaction, TransactionKind, TransactionOptions,
+};
+use type_bridge::failure::{Failure, Reason};
 use type_bridge::{
     ConnectionOptions, Database, ProxyConnectionPolicy, ProxyDatabase, ProxyEndpoint, Result,
 };
