@@ -8436,6 +8436,11 @@
       "message": "advertised answer limits are invalid"
     },
     {
+      "category": "invalid_contract",
+      "code": "query_remote_answer_rows",
+      "message": "an answer row range applies to a plan answering rows or documents, with min at most max"
+    },
+    {
       "category": "integrity",
       "code": "query_remote_authority_mismatch",
       "message": "the published schema authority is not the executor's authority"

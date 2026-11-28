@@ -154,6 +154,7 @@ impl StagedPlan {
                 rows,
                 result_refs,
                 hydration: None,
+                answer_rows: None,
             },
             schema,
             plan.limits(),

@@ -2170,3 +2170,40 @@ fn sdk_upgrade_table_covers_every_execution_budget_dimension() {
     ];
     assert_eq!(documented, expected.into_iter().collect());
 }
+
+#[test]
+fn a_staged_answer_row_range_travels_with_its_plan_and_is_checked() {
+    use type_bridge_contract::query_remote::StagedAnswerRows;
+    let one = StagedAnswerRows { min: 1, max: 1 };
+    let ranged = entry(examples::purchase()).with_answer_rows(one).unwrap();
+    assert_eq!(ranged.answer_rows(), Some(one));
+    let mut ranged_spec = spec();
+    ranged_spec.plans[0] = ranged;
+    let bytes = StagedRequest::new(ranged_spec, &support::schema(), &advertisement())
+        .unwrap()
+        .encode()
+        .unwrap();
+    let decoded = StagedRequest::decode(&bytes, &support::schema(), &advertisement()).unwrap();
+    assert_eq!(decoded.plans()[0].answer_rows(), Some(one));
+    // A plan without a range sends no field, so its bytes do not move.
+    assert!(
+        !String::from_utf8(request().encode().unwrap())
+            .unwrap()
+            .contains("answer_rows")
+    );
+    // A range below its minimum, or on a plan answering a count, is refused
+    // when staged and when decoded.
+    let count = spec().plans[2].plan().clone();
+    for (plan, rows) in [
+        (examples::purchase(), StagedAnswerRows { min: 2, max: 1 }),
+        (count, one),
+    ] {
+        let error = entry(plan).with_answer_rows(rows).unwrap_err();
+        assert_eq!(error.code().as_str(), "query_remote_answer_rows");
+    }
+    let error = mutate_request(|value| {
+        value["plans"][2]["answer_rows"] = serde_json::json!({"min": 1, "max": 1});
+    })
+    .unwrap_err();
+    assert_eq!(error.code().as_str(), "query_remote_answer_rows");
+}

@@ -56,6 +56,18 @@ pub struct StagedHydration {
     pub provider_bytes: Option<u64>,
 }
 
+/// The number of rows a staged plan's answer must have, checked by the
+/// executor before it commits: rows, or documents for a fetch. Client
+/// and server run one release, so no capability announces it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StagedAnswerRows {
+    /// The fewest rows accepted.
+    pub min: u32,
+    /// The most rows accepted.
+    pub max: u32,
+}
+
 /// Exact request discriminator and fingerprint canonicalization.
 pub const QUERY_REMOTE_REQUEST_FORMAT: &str = "typebridge.query-remote-request/v3";
 /// Exact staged reply payload discriminator.
@@ -244,6 +256,8 @@ struct PlanWire {
     result_refs: Vec<StagedResultRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hydration: Option<StagedHydration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    answer_rows: Option<StagedAnswerRows>,
 }
 impl<'de> Deserialize<'de> for PlanWire {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -256,6 +270,8 @@ impl<'de> Deserialize<'de> for PlanWire {
             result_refs: Vec<StagedResultRef>,
             #[serde(default)]
             hydration: Option<StagedHydration>,
+            #[serde(default)]
+            answer_rows: Option<StagedAnswerRows>,
         }
         let raw = Raw::deserialize(d)?;
         Ok(Self {
@@ -263,6 +279,7 @@ impl<'de> Deserialize<'de> for PlanWire {
             rows: raw.rows.into_iter().map(InputRow::new).collect(),
             result_refs: raw.result_refs,
             hydration: raw.hydration,
+            answer_rows: raw.answer_rows,
         })
     }
 }
@@ -275,6 +292,8 @@ struct RawPlanWire {
     result_refs: Vec<StagedResultRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hydration: Option<StagedHydration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    answer_rows: Option<StagedAnswerRows>,
 }
 impl RawPlanWire {
     fn rebuild(self, limits: crate::limits::CodecLimits) -> Result<PlanWire, Diagnostic> {
@@ -282,6 +301,7 @@ impl RawPlanWire {
             plan_bytes: self.plan_bytes,
             result_refs: self.result_refs,
             hydration: self.hydration,
+            answer_rows: self.answer_rows,
             rows: self
                 .rows
                 .into_iter()
@@ -317,6 +337,27 @@ fn is_hydration_partition(plan: &QueryPlan) -> bool {
     }
 }
 
+fn validate_answer_rows(wire: &PlanWire, plan: &QueryPlan) -> Result<(), Diagnostic> {
+    let Some(rows) = wire.answer_rows else {
+        return Ok(());
+    };
+    let answers_rows = plan.fetch_document_shape().is_some()
+        || matches!(
+            plan.operation(),
+            crate::query_plan::Operation::Rows
+                | crate::query_plan::Operation::Write {
+                    returns: crate::query_plan::WriteReturns::Rows
+                }
+        );
+    if rows.min > rows.max || !answers_rows {
+        return Err(invalid(
+            ErrorCode::QUERY_REMOTE_ANSWER_ROWS,
+            "an answer row range applies to a plan answering rows or documents, with min at most max",
+        ));
+    }
+    Ok(())
+}
+
 impl std::fmt::Debug for StagedPlan {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StagedPlan")
@@ -339,6 +380,7 @@ impl StagedPlan {
                 rows,
                 result_refs: Vec::new(),
                 hydration: None,
+                answer_rows: None,
             },
             schema,
             plan.limits(),
@@ -357,6 +399,7 @@ impl StagedPlan {
                 rows: Vec::new(),
                 result_refs: Vec::new(),
                 hydration: Some(hydration),
+                answer_rows: None,
             },
             schema,
             plan.limits(),
@@ -367,6 +410,24 @@ impl StagedPlan {
     /// The earlier row selection used by this document fetch.
     pub fn hydration(&self) -> Option<StagedHydration> {
         self.wire.hydration
+    }
+
+    /// The rows this plan's answer must have, checked before commit.
+    pub fn answer_rows(&self) -> Option<StagedAnswerRows> {
+        self.wire.answer_rows
+    }
+
+    /// Require this plan's answer to have `rows` rows before the executor
+    /// commits.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a range whose `min` exceeds its `max`, or a plan answering
+    /// neither rows nor documents (`query_remote_answer_rows`).
+    pub fn with_answer_rows(mut self, rows: StagedAnswerRows) -> Result<Self, Diagnostic> {
+        self.wire.answer_rows = Some(rows);
+        validate_answer_rows(&self.wire, &self.plan)?;
+        Ok(self)
     }
 
     /// Tighten a hydration dependency after all enclosing budgets are known.
@@ -404,6 +465,7 @@ impl StagedPlan {
         if let Some(source) = source {
             plan.inherit_inspection(source);
         }
+        validate_answer_rows(&wire, &plan)?;
         if wire.hydration.is_some()
             && (plan.fetch_document_shape().is_none()
                 || plan.writes()

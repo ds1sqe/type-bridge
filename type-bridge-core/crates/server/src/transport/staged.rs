@@ -909,11 +909,13 @@ async fn execute_staged(
                 .min(u64::from(u32::MAX)) as u32,
         ),
     );
-    let pending = if staged
-        .plans()
-        .iter()
-        .any(|entry| !entry.result_refs().is_empty() || entry.hydration().is_some())
-    {
+    // Entries that read earlier answers, or whose answer must have a
+    // number of rows before commit, stage as one stack.
+    let pending = if staged.plans().iter().any(|entry| {
+        !entry.result_refs().is_empty()
+            || entry.hydration().is_some()
+            || entry.answer_rows().is_some()
+    }) {
         transaction
             .stage_plan_stack(staged.plans().to_vec(), Arc::clone(&state.query.declared))
             .map_err(pending_diagnostic)?

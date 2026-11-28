@@ -1122,6 +1122,8 @@ struct Item {
     /// The validated plan a proxy commit sends instead of `query`.
     remote: Option<StagedPlan>,
     deferred: Option<Box<DeferredPlan>>,
+    /// The rows a staged entry's answer must have, proved before commit.
+    answer_rows: Option<type_bridge_contract::query_remote::StagedAnswerRows>,
     slot: Slot,
 }
 struct DeferredPlan {
@@ -1584,6 +1586,7 @@ impl Transaction {
             query: Some(query),
             remote: None,
             deferred: None,
+            answer_rows: None,
             slot: Slot::Query(Arc::clone(&state)),
         });
         Ok(Pending { state })
@@ -1682,6 +1685,24 @@ impl Transaction {
                 return Err(error);
             }
         }
+        // Over a proxy the server proves a write's one-row result before it
+        // commits. At most one row needs no check: the write's window, a
+        // `limit 1`, already bounds it.
+        if stack.writes() && stack.rows == Some(1..=1) {
+            let row_plan = start + stack.selection.unwrap_or(0);
+            if let Some(entry) = self.stack.0[row_plan].remote.take() {
+                match entry.with_answer_rows(type_bridge_contract::query_remote::StagedAnswerRows {
+                    min: 1,
+                    max: 1,
+                }) {
+                    Ok(entry) => self.stack.0[row_plan].remote = Some(entry),
+                    Err(error) => {
+                        self.stack.0.truncate(start);
+                        return Err(PendingError::InvalidPlan(Box::new(error)));
+                    }
+                }
+            }
+        }
         let state = Arc::new(PendingState::new());
         self.stack.1.push(FetchGroup {
             source,
@@ -1724,6 +1745,7 @@ impl Transaction {
         self.admit(plan.writes())?;
         self.admit_typed()?;
         let invalid = |diagnostic| PendingError::InvalidPlan(Box::new(diagnostic));
+        let answer_rows = remote_entry.as_ref().and_then(StagedPlan::answer_rows);
         let (query, remote) = match &self.backend {
             Backend::Local(backend) => {
                 crate::query_plan_exec::check_provider(plan, backend.server_version())
@@ -1757,6 +1779,7 @@ impl Transaction {
             query,
             remote,
             deferred: None,
+            answer_rows,
             slot: Slot::Plan {
                 state: Arc::clone(&state),
                 plan: source,
@@ -1825,6 +1848,7 @@ impl Transaction {
         let plan = PlanSource::Owned(Arc::new(entry.plan().clone()));
         self.stack.0.push(Item {
             query: None,
+            answer_rows: entry.answer_rows(),
             remote: Some(entry),
             deferred: Some(Box::new(DeferredPlan {
                 schema,
@@ -1929,6 +1953,7 @@ impl Transaction {
             query: None,
             remote: None,
             deferred: None,
+            answer_rows: None,
             slot: Slot::Program(Box::new(MatchProgram {
                 state: Arc::clone(&state),
                 input: Some((registry.owned_registry_snapshot(), validated)),
@@ -1955,6 +1980,7 @@ impl Transaction {
             query: None,
             remote: None,
             deferred: None,
+            answer_rows: None,
             slot: Slot::Program(Box::new(ProgramSlot {
                 state: Arc::clone(&state),
                 program: Mutex::new(Some(program)),
@@ -2221,6 +2247,31 @@ impl Transaction {
                     }
                 }}
                 };
+                // A staged entry's answer has the rows its result accepts,
+                // or the write rolls back here, before the provider commits.
+                let resolved = resolved.and_then(|resolved| {
+                    let (Some(range), Resolved::Plan { wire, .. }) = (item.answer_rows, &resolved)
+                    else {
+                        return Ok(resolved);
+                    };
+                    let actual = match wire.as_ref() {
+                        type_bridge_contract::query_remote::StagedAnswer::Rows { rows } => rows.len(),
+                        type_bridge_contract::query_remote::StagedAnswer::Documents { documents } => {
+                            documents.len()
+                        }
+                        _ => return Ok(resolved),
+                    };
+                    if (range.min as usize..=range.max as usize).contains(&actual) {
+                        Ok(resolved)
+                    } else {
+                        Err(MatchError::new(
+                            ErrorCode::QUERY_MODEL_EXACTLY_ONE,
+                            "The query did not select exactly one result",
+                        )
+                        .with_detail("actual", actual as u64)
+                        .into())
+                    }
+                });
                 match resolved {
                     Ok(answer) => answers.push(answer),
                     Err(error) => {

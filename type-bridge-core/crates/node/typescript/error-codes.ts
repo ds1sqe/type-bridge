@@ -1701,6 +1701,7 @@ export type ErrorCode =
   | "query_remote_answer_invalid"
   | "query_remote_answer_kind"
   | "query_remote_answer_limits"
+  | "query_remote_answer_rows"
   | "query_remote_authority_mismatch"
   | "query_remote_authority_unpublished"
   | "query_remote_binding_mismatch"

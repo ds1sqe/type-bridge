@@ -3278,3 +3278,115 @@ async fn step_collected_purchases_window_their_accounts_on_every_target() {
     drop_database(borrowed).await;
     drop_database(proxied).await;
 }
+
+/// Over the proxy a write whose result is exactly one model is refused
+/// before the server commits when it matches two, as directly: the staged
+/// entry carries its row range. `first` updates every match and answers
+/// one model, and `one` over one item commits, on both targets.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn step_write_row_ranges_hold_over_the_proxy_before_commit() {
+    use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
+    use type_bridge_contract::query_steps::{Step, Thing, Value};
+    use type_bridge_contract::schema::OwnsFactId;
+    use type_bridge_orm::QueryExecutionResourceLimits;
+    use type_bridge_orm::step_program::{StepError, StepOutcome, StepProgram};
+    if !staged_live::given_rows_supported("step_write_row_ranges_hold_over_the_proxy_before_commit")
+        .await
+    {
+        return;
+    }
+    let (registry, declared) = step_registry();
+    let item = TypeId::new(TypeKind::Entity, "item").unwrap();
+    let restock = |stock: i64| {
+        Thing::exact(item.clone()).set(vec![(
+            OwnsFactId::new(item.clone(), AttributeId::new("stock").unwrap()).unwrap(),
+            Value::literal(CanonicalValue::Long(stock)),
+        )])
+    };
+    let program =
+        |step: Step| StepProgram::new(Arc::clone(&registry), step.record().unwrap()).unwrap();
+    let models = |outcome: StepOutcome| match outcome {
+        StepOutcome::Models(models) => models.row_count(),
+        other => panic!("models, not {other:?}"),
+    };
+    let limits = QueryExecutionResourceLimits::default;
+    let stocked = |stock: i64| format!("match $i isa item, has stock {stock}; select $i;");
+    let (name, proxied) = seeded("step-ranges-proxy").await;
+    let (_, direct) = seeded("step-ranges-direct").await;
+    let proxy = staged_live::proxy_with(
+        &name,
+        LivePolicy {
+            vouch: true,
+            ..LivePolicy::default()
+        },
+        false,
+        declared.clone(),
+        STEP_SCOPE,
+    )
+    .await;
+    // `one` over two items: refused, and neither item changes.
+    seed(&proxied, "I2", "A2").await;
+    seed(&direct, "I2", "A2").await;
+    let one = program(restock(5).one());
+    let (mut remote, _) = sdk_transaction(&proxy, false);
+    let staged = one
+        .stage(&mut remote, limits())
+        .expect("staged over the proxy");
+    let error = remote.commit().await.expect_err("refused before commit");
+    assert_eq!(
+        error.diagnostic().code().as_str(),
+        "query_model_exactly_one"
+    );
+    assert!(staged.outcome().is_err());
+    assert_eq!(row_count(&proxied, &stocked(5)).await, 0);
+    match direct.write_step(&one, limits()).await {
+        Err(StepError::Commit(error)) => {
+            assert_eq!(
+                error.diagnostic().code().as_str(),
+                "query_model_exactly_one"
+            )
+        }
+        other => panic!("expected a refused commit, got {other:?}"),
+    }
+    assert_eq!(row_count(&direct, &stocked(5)).await, 0);
+    // `first` over two items: both change, one model answers.
+    let first = program(restock(7).first());
+    let (mut remote, _) = sdk_transaction(&proxy, false);
+    let staged = first
+        .stage(&mut remote, limits())
+        .expect("staged over the proxy");
+    remote.commit().await.expect("proxy commit");
+    assert_eq!(models(staged.outcome().expect("answer")), 1);
+    assert_eq!(row_count(&proxied, &stocked(7)).await, 2);
+    let outcome = direct.write_step(&first, limits()).await.expect("direct");
+    assert_eq!(models(outcome), 1);
+    assert_eq!(row_count(&direct, &stocked(7)).await, 2);
+    // `one` over one item commits.
+    let single = Thing::get(
+        item.clone(),
+        AttributeId::new("item-id").unwrap(),
+        Value::literal(text("I2").unwrap()),
+    );
+    let single = program(
+        single
+            .set(vec![(
+                OwnsFactId::new(item.clone(), AttributeId::new("stock").unwrap()).unwrap(),
+                Value::literal(CanonicalValue::Long(9)),
+            )])
+            .one(),
+    );
+    let (mut remote, _) = sdk_transaction(&proxy, false);
+    let staged = single
+        .stage(&mut remote, limits())
+        .expect("staged over the proxy");
+    remote.commit().await.expect("proxy commit");
+    assert_eq!(models(staged.outcome().expect("answer")), 1);
+    assert_eq!(row_count(&proxied, &stocked(9)).await, 1);
+    let outcome = direct.write_step(&single, limits()).await.expect("direct");
+    assert_eq!(models(outcome), 1);
+    assert_eq!(row_count(&direct, &stocked(9)).await, 1);
+    drop(proxy);
+    drop_database(proxied).await;
+    drop_database(direct).await;
+}

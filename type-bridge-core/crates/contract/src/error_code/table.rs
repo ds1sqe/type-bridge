@@ -1927,6 +1927,7 @@ codes! {
     // Several sites use this code with different texts.
     QUERY_REMOTE_ANSWER_KIND = "query_remote_answer_kind", ResultDecode, "Query remote answer kind";
     QUERY_REMOTE_ANSWER_LIMITS = "query_remote_answer_limits", InvalidContract, "advertised answer limits are invalid";
+    QUERY_REMOTE_ANSWER_ROWS = "query_remote_answer_rows", InvalidContract, "an answer row range applies to a plan answering rows or documents, with min at most max";
     QUERY_REMOTE_AUTHORITY_MISMATCH = "query_remote_authority_mismatch", Integrity, "the published schema authority is not the executor's authority";
     QUERY_REMOTE_AUTHORITY_UNPUBLISHED = "query_remote_authority_unpublished", Integrity, "the executor does not publish its schema authority";
     QUERY_REMOTE_BINDING_MISMATCH = "query_remote_binding_mismatch", Integrity, "staged reply does not bind the expected request";
