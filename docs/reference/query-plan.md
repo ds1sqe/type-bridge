@@ -663,7 +663,8 @@ plan like any other:
   step, narrowed or counted they are `query_plan_step_rows_alone`, and a
   field that is not a literal is `query_plan_step_rows_literal`. Equal
   rows of a `put_many` (and of a typed bulk put) put one thing, answered
-  at each of their rows. No rows answer no models without provider work.
+  at each of their rows; rows equal only as instants in two zones, or as
+  `0.0` and `-0.0`, are two rows, as TypeDB keeps them. No rows answer no models without provider work.
 
 `Step::record` declares every matched thing the statement mentions once,
 in the leading match, just before its own conditions, in the order the
@@ -695,6 +696,14 @@ no matched thing runs at most once, when the match is non-empty: a
 `limit 1` comes before it, and it answers at most one model (`One` when
 the plan matches nothing). No later step may read the match then
 (`query_plan_stage_order`).
+
+One distinct tuple serves every write stage, so a writing statement's
+sorts, groups, reductions and counts read only things its steps write,
+read or create, and each write step reads every matched thing another
+write step reads, unless that thing is pinned to one by its key or an IID
+literal. Otherwise a write would run once per match of what it does not
+read, and the statement is refused (`query_plan_step_write_multiplies`):
+split it into statements whose steps read the same things.
 
 Only the last step decides the result: a count, exists, reduce or select
 before another step is refused (`query_plan_step_result_early`). A
@@ -751,7 +760,9 @@ the executor must advertise `query.stage.hydration-v1`
 A column is a model, an optional model (TypeQL `try`, absent in rows
 where it does not match), a value or a collected list. An optional
 column's refinements of required things stay outside its `try`, and a
-thing the plan also requires is reported as required. A value column or
+thing the plan also requires is reported as required. A created thing is
+there, not matched: an optional column of one is
+`query_plan_step_optional_created`. A value column or
 a sort reading an optional column's thing reads it in a `try` of its own
 inside that thing's, so the value is absent with the thing or without it,
 and the thing's presence depends on neither (`Value { optional: true }`,
