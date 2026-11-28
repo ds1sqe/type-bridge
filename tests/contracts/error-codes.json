@@ -8207,6 +8207,11 @@
     },
     {
       "category": "invalid_plan",
+      "code": "query_plan_step_refinement_scope",
+      "message": "a refinement of a thing matched in an enclosing not or any must be read in that scope"
+    },
+    {
+      "category": "invalid_plan",
       "code": "query_plan_step_value_unbound",
       "message": "a sorted, selected, grouped, reduced or computed value must read a thing"
     },

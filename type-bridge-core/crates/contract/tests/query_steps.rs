@@ -13,7 +13,8 @@ use type_bridge_contract::query_plan::{
     Stage, WriteReturns,
 };
 use type_bridge_contract::query_steps::{
-    Column, Models, ResultColumn, Step, StepResult, Thing, Value, cross, insert, plan, select,
+    Column, Condition, Models, ResultColumn, Step, StepResult, Thing, Value, cross, insert, plan,
+    select,
 };
 use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
@@ -740,6 +741,76 @@ fn a_thing_read_only_inside_not_is_matched_there() {
 fn a_value_that_reads_no_thing_is_refused() {
     let constant = select(vec![Column::Value(long(1))]);
     assert_eq!(refusal(&constant), "query_plan_step_value_unbound");
+}
+
+fn has_attribute(plan: &QueryPlan, name: &str) -> bool {
+    patterns(plan).into_iter().any(|(_, pattern)| {
+        matches!(pattern, QueryPattern::Has { attribute_id, .. } if attribute_id.label().as_str() == name)
+    })
+}
+
+fn links_role(plan: &QueryPlan, name: &str) -> bool {
+    patterns(plan)
+        .into_iter()
+        .any(|(_, pattern)| match pattern {
+            QueryPattern::Links { players, .. } => players
+                .iter()
+                .any(|player| player.role().label().as_str() == name),
+            _ => false,
+        })
+}
+
+#[test]
+fn a_refinement_reached_only_inside_not_any_or_an_optional_keeps_its_conditions() {
+    let item = Thing::exact(entity("item"));
+    let bought = Thing::exact(purchase_type());
+    // A refinement of the item, read only inside a `not`.
+    let stocked = item.and(
+        item.field(attribute("stock"))
+            .compare(ValueComparator::Greater, &long(5)),
+    );
+    let unsold = item.and(bought.links(item_role(), &stocked).not());
+    assert!(
+        has_attribute(&build(&unsold.step()), "stock"),
+        "stock > 5 was dropped"
+    );
+    // ... read only inside an `any` branch.
+    let cheap = item.and(
+        item.field(attribute("price"))
+            .compare(ValueComparator::Less, &long(3)),
+    );
+    let either = item.and(Condition::any(vec![
+        bought.links(item_role(), &cheap),
+        item.field(attribute("stock"))
+            .compare(ValueComparator::Equal, &long(0)),
+    ]));
+    assert!(
+        has_attribute(&build(&either.step()), "price"),
+        "price < 3 was dropped"
+    );
+    // An optional column that refines a thing the plan requires.
+    let account = Thing::exact(entity("account"));
+    let paid = Thing::exact(purchase_type());
+    let paid = paid.and(paid.links(buyer_role(), &account));
+    let with_item = paid.and(paid.links(item_role(), &item));
+    let rows = plan(&[
+        paid.step(),
+        select(vec![
+            Column::Model(account.clone()),
+            Column::Optional(with_item),
+        ]),
+    ]);
+    let recorded = rows.record().unwrap();
+    assert!(
+        matches!(
+            &recorded.result,
+            StepResult::Rows(columns) if columns[1] == ResultColumn::Model { type_id: purchase_type(), optional: false }
+        ),
+        "{:?}",
+        recorded.result
+    );
+    let built = recorded.builder.build(&schema(), semantics()).unwrap();
+    assert!(links_role(&built, "item"), "links item was dropped");
 }
 
 fn selected(plan: &QueryPlan) -> Vec<TypeId> {

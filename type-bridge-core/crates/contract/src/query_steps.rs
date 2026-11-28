@@ -770,6 +770,19 @@ struct Flatten {
     matched: bool,
     /// Optional columns' things matched inside their `try`.
     in_try: BTreeSet<usize>,
+    /// Things read inside a `not` or `any`, for refinements of matched
+    /// things to join the scope that matches them.
+    nested: Vec<Thing>,
+    /// Refinements placed in a scope's pending list, and those emitted.
+    planned: BTreeSet<(usize, usize)>,
+    refined: BTreeSet<(usize, usize)>,
+}
+
+fn refinement(thing: &Thing) -> (usize, usize) {
+    (
+        identity(thing),
+        Arc::as_ptr(&thing.conditions) as *const () as usize,
+    )
 }
 
 fn identity(thing: &Thing) -> usize {
@@ -819,6 +832,9 @@ impl Flatten {
             fresh: false,
             matched: false,
             in_try: BTreeSet::new(),
+            nested: Vec::new(),
+            planned: BTreeSet::new(),
+            refined: BTreeSet::new(),
         }
     }
 
@@ -843,8 +859,27 @@ impl Flatten {
     /// so declaring each just before its own conditions gives the bytes of
     /// the same statement recorded call by call.
     fn thing(&mut self, thing: &Thing) -> Result<BindingId, Diagnostic> {
-        if let Some(binding) = self.things.get(&identity(thing)) {
-            return Ok(*binding);
+        if let Some(binding) = self.things.get(&identity(thing)).copied() {
+            // A refinement first read here: its conditions join the scope
+            // that matches the thing, or this one when it is that scope.
+            let key = refinement(thing);
+            if !thing.conditions.is_empty()
+                && !self.refined.contains(&key)
+                && !self.planned.contains(&key)
+            {
+                let here = self
+                    .scopes
+                    .last()
+                    .is_some_and(|scope| scope.things.contains(&key.0));
+                if !here {
+                    return Err(Diagnostic::new(
+                        ErrorCode::QUERY_PLAN_STEP_REFINEMENT_SCOPE,
+                        "a refinement of a thing matched in an enclosing not or any must be read in that scope",
+                    ));
+                }
+                self.emit_conditions(thing)?;
+            }
+            return Ok(binding);
         }
         let Root::Matched {
             type_id, subtypes, ..
@@ -906,7 +941,77 @@ impl Flatten {
                     self.mention_condition(condition, pending);
                 }
             }
-            ConditionNode::Any(_) | ConditionNode::Not(_) => {}
+            ConditionNode::Any(conditions) => {
+                for condition in conditions {
+                    self.mention_nested(condition);
+                }
+            }
+            ConditionNode::Not(condition) => self.mention_nested(condition),
+        }
+    }
+
+    /// Note every thing a nested condition reads, at any depth.
+    fn mention_nested(&mut self, condition: &Condition) {
+        let mut things = Vec::new();
+        let mut inner = Vec::new();
+        match condition.0.as_ref() {
+            ConditionNode::Any(conditions) | ConditionNode::All(conditions) => {
+                for condition in conditions {
+                    self.mention_nested(condition);
+                }
+            }
+            ConditionNode::Not(condition) => self.mention_nested(condition),
+            _ => self.mention_condition(condition, &mut inner),
+        }
+        things.extend(inner);
+        for thing in things {
+            if !self
+                .nested
+                .iter()
+                .any(|seen| refinement(seen) == refinement(&thing))
+            {
+                for condition in thing.conditions.iter() {
+                    self.mention_nested(condition);
+                }
+                if let Root::Matched {
+                    key: Some((_, value)),
+                    ..
+                } = thing.root.as_ref()
+                {
+                    let mut keyed = Vec::new();
+                    self.mention_value(value, &mut keyed);
+                    self.nested.extend(keyed);
+                }
+                self.nested.push(thing);
+            }
+        }
+    }
+
+    /// Close `pending` and add every refinement read inside a `not` or
+    /// `any` whose thing `pending` matches, until nothing is new: the union
+    /// rule puts all of a thing's conditions where it is matched.
+    fn settle(&mut self, pending: &mut Vec<Thing>, also: &dyn Fn(&Self, usize) -> bool) {
+        loop {
+            self.close(pending);
+            let matched: BTreeSet<usize> = pending.iter().map(identity).collect();
+            let joining: Vec<Thing> = self
+                .nested
+                .iter()
+                .filter(|thing| {
+                    (matched.contains(&identity(thing)) || also(self, identity(thing)))
+                        && !pending
+                            .iter()
+                            .any(|seen| refinement(seen) == refinement(thing))
+                })
+                .cloned()
+                .collect();
+            if joining.is_empty() {
+                break;
+            }
+            pending.extend(joining);
+        }
+        for thing in pending.iter() {
+            self.planned.insert(refinement(thing));
         }
     }
 
@@ -1176,6 +1281,7 @@ impl Flatten {
 
     /// A thing's key and conditions, each once.
     fn emit_conditions(&mut self, thing: &Thing) -> Result<(), Diagnostic> {
+        self.refined.insert(refinement(thing));
         let owner = self.thing(thing)?;
         if let Root::Matched {
             key: Some((attribute, value)),
@@ -1377,7 +1483,18 @@ impl Step {
             flatten.mention(left, &mut pending);
             flatten.mention(right, &mut pending);
         }
-        flatten.close(&mut pending);
+        flatten.settle(&mut pending, &|_, _| false);
+        // An optional column refining a thing the plan matches is that
+        // thing, required, with its conditions.
+        let joining: Vec<Thing> = optional
+            .iter()
+            .filter(|thing| pending.iter().any(|seen| seen.same(thing)))
+            .cloned()
+            .collect();
+        if !joining.is_empty() {
+            pending.extend(joining);
+            flatten.settle(&mut pending, &|_, _| false);
+        }
         for thing in &pending {
             // A created thing is declared by its step and is not matched.
             if matches!(thing.root.as_ref(), Root::Matched { .. }) {
@@ -1397,7 +1514,9 @@ impl Step {
         for thing in &optional {
             let mut inner = Vec::new();
             flatten.mention(thing, &mut inner);
-            flatten.close(&mut inner);
+            flatten.settle(&mut inner, &|flatten, thing| {
+                flatten.things.contains_key(&thing)
+            });
             for other in &inner {
                 if !other.same(thing) && flatten.things.contains_key(&identity(other)) {
                     flatten.emit_conditions(other)?;
