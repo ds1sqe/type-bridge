@@ -257,6 +257,25 @@ pub fn prepare_administration_native_workspace_for(destination: &Path, requested
             *generated
         };
         assert_eq!(generated.manifest().id(), committed.id());
+        // Planning verifies each review preview against its manifest, and a
+        // backfill preview carries the profile's managed semantics, so the
+        // rebuilt manifest's preview is rendered beside it.
+        let preview = path.with_file_name(
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_suffix(".tbmigration.json"))
+                .map(|stem| format!("{stem}.typeql"))
+                .expect("manifest name"),
+        );
+        fs::write(
+            preview,
+            type_bridge_schema_migration::render_migration_preview(
+                generated.manifest(),
+                &requested_context,
+            )
+            .expect("native preview renders"),
+        )
+        .expect("native preview writes");
         fs::write(path, generated.canonical_bytes()).expect("native manifest writes");
         rebuilt.push(generated.manifest().clone());
         source = committed.target_schema().clone();
