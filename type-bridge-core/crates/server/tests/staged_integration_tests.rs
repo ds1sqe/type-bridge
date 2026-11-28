@@ -3777,6 +3777,15 @@ async fn step_programs_execute_in_the_callers_transaction_context() {
         .await
         .unwrap_err();
     assert!(broken.to_string().contains("exactly one"), "{broken}");
+    // The refusal is the context's rollback cause, taken in its lease.
+    assert_eq!(
+        context
+            .rollback_only_cause()
+            .await
+            .map(|cause| cause.code().as_str().to_owned())
+            .as_deref(),
+        Some("query_model_exactly_one")
+    );
     assert!(
         context.commit().await.is_err(),
         "the restock must not commit"

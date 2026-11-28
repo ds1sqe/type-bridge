@@ -284,16 +284,20 @@ impl StepProgram {
         deadline: crate::QueryExecutionDeadline,
     ) -> Result<StepOutcome, crate::OrmError> {
         let failure = crate::execution_diagnostic::plan_answer_error;
-        let answers = match &self.body {
+        // Proved inside the writing stack's lease: a refused answer leaves
+        // the caller's context rollback-only before it can commit.
+        let resolve = |answers| self.resolved(answers, limits);
+        match &self.body {
             Body::Plan(plan) => {
                 transaction
-                    .execute_plan_stack(
+                    .execute_plan_stack_checked(
                         ExecutionProgram::Bound(std::slice::from_ref(plan.as_ref())),
                         &limits,
                         cancellation,
                         deadline,
+                        resolve,
                     )
-                    .await?
+                    .await
             }
             Body::Models(models, _) => {
                 let stack = &models.0;
@@ -304,29 +308,16 @@ impl StepProgram {
                     )));
                 }
                 transaction
-                    .execute_plan_stack(
+                    .execute_plan_stack_checked(
                         stack.execution_program(),
                         &stack.execution_limits(limits),
                         cancellation,
                         deadline,
+                        resolve,
                     )
-                    .await?
+                    .await
             }
-        };
-        let outcome = self.resolved(answers, limits);
-        // The writes ran in the caller's transaction: an answer that fails
-        // its proof or its rows must not commit them.
-        if let Err(error) = &outcome
-            && self.writes()
-        {
-            transaction
-                .latch_rollback_only(&crate::execution_diagnostic::lower_orm_error(
-                    error,
-                    type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write,
-                ))
-                .await;
         }
-        outcome
     }
 
     /// The executed `answers`, proved and checked against the result.

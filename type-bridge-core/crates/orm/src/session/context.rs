@@ -808,6 +808,21 @@ impl TransactionContext {
         cancellation: &super::backend::AnswerCancellation,
         deadline: crate::QueryExecutionDeadline,
     ) -> impl std::future::Future<Output = Result<Vec<crate::session::staged::PlanAnswer>>> {
+        self.execute_plan_stack_checked(stack, limits, cancellation, deadline, Ok)
+    }
+
+    /// [`Self::execute_plan_stack`], with `check` judging the answers while
+    /// a writing stack still holds its mutation lease: a refused answer
+    /// leaves the context rollback-only before any other use of it can
+    /// commit.
+    pub(crate) fn execute_plan_stack_checked<T>(
+        &self,
+        stack: crate::execution_program::ExecutionProgram<'_>,
+        limits: &QueryExecutionResourceLimits,
+        cancellation: &super::backend::AnswerCancellation,
+        deadline: crate::QueryExecutionDeadline,
+        check: impl FnOnce(Vec<crate::session::staged::PlanAnswer>) -> Result<T> + Send,
+    ) -> impl std::future::Future<Output = Result<T>> {
         use tracing::Instrument;
         let collect = limits.collect_phase_timestamps
             || self
@@ -817,7 +832,7 @@ impl TransactionContext {
         crate::execution_phases::observe_orm(
             deadline.started(),
             collect,
-            self.execute_plan_stack_inner(stack, limits, cancellation, deadline),
+            self.execute_plan_stack_inner(stack, limits, cancellation, deadline, check),
         )
         .instrument(span)
     }
@@ -826,13 +841,14 @@ impl TransactionContext {
         clippy::manual_async_fn,
         reason = "avoid duplicate async argument captures in manager futures"
     )]
-    fn execute_plan_stack_inner(
+    fn execute_plan_stack_inner<T>(
         &self,
         stack: crate::execution_program::ExecutionProgram<'_>,
         limits: &QueryExecutionResourceLimits,
         cancellation: &super::backend::AnswerCancellation,
         deadline: crate::QueryExecutionDeadline,
-    ) -> impl std::future::Future<Output = Result<Vec<crate::session::staged::PlanAnswer>>> {
+        check: impl FnOnce(Vec<crate::session::staged::PlanAnswer>) -> Result<T> + Send,
+    ) -> impl std::future::Future<Output = Result<T>> {
         async move {
             let writes = stack
                 .plans()
@@ -895,13 +911,13 @@ impl TransactionContext {
                         Some(prepared),
                     )
                     .await;
-                    match result {
-                        Ok((answers, _)) => {
+                    match result.and_then(|(answers, _)| check(answers)) {
+                        Ok(checked) => {
                             crate::execution_phases::record(
                             type_bridge_contract::execution_timeline::ExecutionPhase::BeforeCommit,
                         );
                             lease.complete_success();
-                            Ok(answers)
+                            Ok(checked)
                         }
                         Err(error) => {
                             lease.record_failure(&crate::execution_diagnostic::lower_orm_error(
@@ -935,7 +951,7 @@ impl TransactionContext {
                 None,
             )
             .await
-            .map(|(answers, _)| answers);
+            .and_then(|(answers, _)| check(answers));
             if result.is_ok() {
                 crate::execution_phases::record(
                     type_bridge_contract::execution_timeline::ExecutionPhase::BeforeCommit,
