@@ -1132,6 +1132,7 @@ pub const RUST_TYPE_RESERVED_NAMES: &[&str] = &[
     "GroupedQueryValue",
     "TypeToken",
     "FieldToken",
+    "FieldKind",
     "RoleToken",
     "PlaysToken",
     "FunctionToken",

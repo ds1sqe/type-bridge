@@ -46,6 +46,7 @@ pub mod schema;
 mod sdk_profile_matrix;
 pub mod session;
 pub mod staged;
+pub mod step;
 mod transaction;
 pub mod value;
 

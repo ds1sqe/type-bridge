@@ -664,7 +664,20 @@ impl TextValued for String {}
 
 /// Marker for generated attribute values whose canonical domain admits
 /// canonical ordering for range comparisons.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` values have no order",
+    label = "`lt`, `le`, `gt`, `ge`, `max` and `min` need an ordered value type"
+)]
 pub trait OrderedValued {}
+
+/// The kind of field a generated attribute value is on `Owner`:
+/// [`crate::step::Key`], [`crate::step::Required`] or
+/// [`crate::step::Optional`]. Generated per owned field.
+#[doc(hidden)]
+pub trait FieldKind<Owner: Model> {
+    /// The field's kind.
+    type Kind;
+}
 
 /// Marker for generated attribute values whose canonical domain admits
 /// numeric reduction, carrying the canonical reduced scalar domain.
@@ -1658,6 +1671,10 @@ impl DecodedStruct {
 }
 
 /// A resolver-proven nominal upcast relation.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not `{Target}` or one of its subtypes",
+    label = "a field or condition of `{Target}` does not apply to `{Self}`"
+)]
 pub trait NominalUpcast<Target: Model>: Model {}
 
 /// A resolver-proven specialized-role upcast relation.

@@ -1,0 +1,222 @@
+//! Plans as typed step values against a live TypeDB (TYPEDB_ADDRESS /
+//! TYPEDB_HTTP_PORT), directly and through an in-process
+//! `type-bridge-server` proxy; run it explicitly with `-- --ignored`.
+
+#[path = "../../server/tests/support/staged_live.rs"]
+mod staged_live;
+
+#[path = "support/purchase_models.rs"]
+mod purchase_models;
+
+#[path = "support/step_models.rs"]
+mod step_models;
+
+#[path = "support/router_exchange.rs"]
+mod router_exchange;
+
+use purchase_models::Shop;
+use router_exchange::RouterExchange;
+use staged_live::{LivePolicy, connect_options, drop_database, proxy_with, seeded, state};
+use step_models::*;
+use type_bridge::step::{
+    IntoPlan, RowStage, Rows, Write, count, cross, max, mean, optional, plan, select, sum,
+};
+
+/// The design's purchase: take the item, charge the buyer, record it.
+fn purchase(order: &str) -> Rows<Purchase, Write, Shop> {
+    let item = Item::get("I1").where_(Item::STOCK.gt(0));
+    let buyer = Account::get("A1").where_(Account::BALANCE.ge(item.price()));
+    plan((
+        item.set(Item::STOCK, item.stock() - 1),
+        buyer.set(Account::BALANCE, buyer.balance() - item.price()),
+        Purchase::insert().order_id(order).buyer(&buyer).item(&item),
+    ))
+}
+
+async fn database(name: String) -> type_bridge::Database<Shop> {
+    let options = type_bridge::ConnectionOptions::new(
+        std::env::var("TYPEDB_ADDRESS").unwrap_or_else(|_| "localhost:1730".into()),
+        name,
+    )
+    .http_port(connect_options().http_port);
+    type_bridge::Database::connect(options)
+        .await
+        .expect("sdk connect")
+        .with_schema(purchase_models::package())
+        .expect("schema bound")
+}
+
+/// The typed purchase explains without a connection, buys once directly
+/// and then finds nothing to buy, and over the proxy stages a purchase and
+/// a counted purchase in one transaction: the 12.2 native test's answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn sdk_typed_purchase_commits_directly_and_over_the_proxy() {
+    if !staged_live::given_rows_supported("sdk_typed_purchase_commits_directly_and_over_the_proxy")
+        .await
+    {
+        return;
+    }
+    let explained = purchase("O1").count().explain().expect("explained");
+    assert_eq!(explained.steps.len(), 1, "one statement");
+
+    let (direct_name, direct) = seeded("sdk-typed-direct").await;
+    let (proxy_name, proxied) = seeded("sdk-typed-proxy").await;
+    let db = database(direct_name).await;
+    let bought: u64 = db.write(purchase("O1").count()).await.expect("bought");
+    assert_eq!(bought, 1);
+    let again: Vec<Purchase> = db.write(purchase("O2")).await.expect("nothing left");
+    assert!(again.is_empty());
+
+    let (declared, _) = purchase_models::authority();
+    let policy = LivePolicy {
+        vouch: true,
+        ..LivePolicy::default()
+    };
+    let proxy = proxy_with(&proxy_name, policy, false, declared, purchase_models::SCOPE).await;
+    let remote = type_bridge::ProxyDatabase::connect(
+        type_bridge::ProxyConnectionPolicy::with_exchange(RouterExchange(proxy.router.clone())),
+    )
+    .await
+    .expect("proxy connect")
+    .with_schema(purchase_models::package())
+    .expect("proxy schema bound");
+    let mut tx = remote.write_transaction().await.expect("proxy transaction");
+    let bought = tx.stage(purchase("O2")).expect("staged");
+    let unsold = tx.stage(purchase("O3").count()).expect("staged");
+    tx.commit().await.expect("proxy commit");
+    let bought: Vec<Purchase> = bought.result().expect("models");
+    assert_eq!(bought.len(), 1);
+    assert_eq!(bought[0].order_id.as_deref(), Some("O2"));
+    assert_eq!(unsold.result().expect("count"), 0);
+
+    assert_eq!(state(&direct).await, (1, 1, 1, 1));
+    assert_eq!(state(&direct).await, state(&proxied).await);
+    drop(proxy);
+    drop_database(direct).await;
+    drop_database(proxied).await;
+}
+
+/// Reads, reductions, selections and writes answer the types the plans
+/// promise, including empty columns and a reduction over no rows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn sdk_typed_reads_and_writes_answer_their_types() {
+    if !staged_live::given_rows_supported("sdk_typed_reads_and_writes_answer_their_types").await {
+        return;
+    }
+    let (name, raw) = seeded("sdk-typed-reads").await;
+    let db = database(name).await;
+
+    let item: Option<Item> = db.read(Item::get("I1")).await.expect("get");
+    let item = item.expect("seeded");
+    assert_eq!((item.stock, item.price), (Some(1), Some(40)));
+    let missing: Option<Item> = db.read(Item::get("none")).await.expect("get");
+    assert!(missing.is_none());
+    let priced: Vec<Item> = db
+        .read(Item::where_(Item::PRICE.ge(10)).limit(10))
+        .await
+        .expect("where");
+    assert_eq!(priced.len(), 1);
+    let items: u64 = db.read(Item::all().count()).await.expect("count");
+    assert_eq!(items, 1);
+    assert!(db.read(Item::all().exists()).await.expect("exists"));
+    let reduced: (u64, i64, Option<i64>, Option<f64>) = db
+        .read(Item::all().reduce((
+            count(),
+            sum(Item::PRICE),
+            max(Item::STOCK),
+            mean(Item::PRICE),
+        )))
+        .await
+        .expect("reduce");
+    assert_eq!(reduced, (1, 40, Some(1), Some(40.0)));
+    let empty: (u64, Option<i64>) = db
+        .read(Item::where_(Item::PRICE.gt(1000)).reduce((count(), max(Item::PRICE))))
+        .await
+        .expect("reduce over no rows");
+    assert_eq!(empty, (0, None));
+
+    let second: Account = db
+        .write(Account::insert().account_id("A2").balance(5))
+        .await
+        .expect("insert of literals is one model");
+    assert_eq!(second.balance, Some(5));
+    let bought: Vec<Purchase> = db.write(purchase("O1")).await.expect("purchase");
+    assert_eq!(bought.len(), 1);
+
+    // An optional column that matches. An empty one is refused by the
+    // core's fetch today (`tmp/deferral-draft-step-optional-absent.md`).
+    let buyer = Account::get("A1");
+    let lines = Purchase::where_(Purchase::BUYER.eq(&buyer));
+    let rows: Vec<(Account, Option<Purchase>)> = db
+        .read(select((&buyer, optional(&lines))))
+        .await
+        .expect("optional column");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0.account_id.as_deref(), Some("A1"));
+    assert_eq!(
+        rows[0].1.as_ref().and_then(|line| line.order_id.as_deref()),
+        Some("O1")
+    );
+    let pairs: Vec<(Account, Item)> = db
+        .read(cross((&Account::all(), &Item::all())).limit(10))
+        .await
+        .expect("cross");
+    assert_eq!(pairs.len(), 2);
+    let mut groups: Vec<(i64, (u64,))> = db
+        .read(Account::all().group_by(Account::BALANCE).reduce((count(),)))
+        .await
+        .expect("group_by");
+    groups.sort_unstable();
+    assert_eq!(groups, vec![(5, (1,)), (60, (1,))]);
+
+    let mut read = db.read_transaction().await.expect("read block");
+    let page = read
+        .stage(Account::all().sort(Account::ACCOUNT_ID).offset(1).limit(1))
+        .expect("page");
+    let total = read.stage(Account::all().count()).expect("total");
+    let first = read
+        .stage(Account::all().sort(Account::ACCOUNT_ID).first())
+        .expect("first");
+    read.commit().await.expect("read commit");
+    let page: Vec<Account> = page.result().expect("page");
+    assert_eq!(page[0].account_id.as_deref(), Some("A2"));
+    assert_eq!(total.result().expect("total"), 2);
+    let first: Option<Account> = first.result().expect("first");
+    assert_eq!(
+        first.and_then(|account| account.account_id).as_deref(),
+        Some("A1")
+    );
+
+    let charged: Vec<Account> = db
+        .write(Account::get("A2").set(Account::BALANCE, 7))
+        .await
+        .expect("set answers the models it wrote");
+    assert_eq!(charged[0].balance, Some(7));
+    let put: Account = db
+        .write(Account::put().account_id("A3"))
+        .await
+        .expect("put");
+    let again: Account = db
+        .write(Account::put().account_id("A3"))
+        .await
+        .expect("put again");
+    assert_eq!(put.iid, again.iid, "a put of an existing thing answers it");
+    let deleted: Vec<Account> = db
+        .write(Account::get("A3").delete())
+        .await
+        .expect("delete answers the models it deleted");
+    assert_eq!(deleted.len(), 1);
+    let none_deleted: u64 = db
+        .write(Account::get("A3").delete().count())
+        .await
+        .expect("delete count");
+    assert_eq!(none_deleted, 0);
+    let refused = db
+        .read(Account::get("A3").one())
+        .await
+        .expect_err("one of no rows");
+    assert_eq!(refused.code().as_str(), "query_model_exactly_one");
+    drop_database(raw).await;
+}

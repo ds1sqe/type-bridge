@@ -1,0 +1,1527 @@
+//! Plans as typed step values.
+//!
+//! A plan is a plain immutable value built from a generated package's
+//! models: a [`Binding`] is a TypeQL variable of one model
+//! (`Item::get(..)`, `Item::where_(..)`), a [`Cond`] a condition on it, an
+//! [`Expr`] a value read from it, and [`Binding::set`], [`Binding::delete`]
+//! and the generated inserts are write steps. [`plan`] joins steps into one
+//! statement whose last step is the result; [`select`] and [`cross`] return
+//! several bindings per row. Nothing is sent until the plan is fired with
+//! `read` or `write` on a connection, or staged in a [`Transaction`]; the
+//! plan's type says what comes back. [`IntoPlan::explain`] shows the program
+//! without a connection.
+//!
+//! The values are recorded through the core's step list
+//! (`type_bridge_contract::query_steps`); every literal travels as a plan
+//! parameter. An invalid literal or token does not fail where it is
+//! written: it is reported when the plan is explained or staged.
+
+mod decode;
+mod fire;
+
+use std::marker::PhantomData;
+use std::ops::{Add, Sub};
+use std::sync::Arc;
+
+use type_bridge_contract::codec::from_canonical_json;
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
+use type_bridge_contract::migration_assertion::ValueComparator;
+use type_bridge_contract::query_plan::{ArithOp, OrderDirection, Reducer};
+use type_bridge_contract::query_steps::{
+    self as core_steps, Column, Condition, Step, Thing, Value,
+};
+use type_bridge_contract::schema::OwnsFactId;
+use type_bridge_contract::value::{CanonicalDouble as CoreDouble, CanonicalString, CanonicalValue};
+
+pub use decode::Decode;
+pub use fire::{Staged, Transaction};
+
+use crate::__codegen::{
+    CanonicalDouble, Date, DateTime, DateTimeTz, Decimal, Duration, EncodedScalar, FieldKind,
+    FieldToken, Model, NominalUpcast, OrderedValued, QueryValued, RolePlayerBinding, RoleToken,
+    TextValued, ThingModel, ValidationPath,
+};
+use crate::ErrorCode;
+use crate::plan::PlanSchema;
+use crate::plan::recording::{Scalar, ScalarInput};
+use crate::query::Exact;
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+// ---- faults ---------------------------------------------------------------
+
+/// The first invalid literal or token a value was built from; reported
+/// when the plan is explained or staged.
+#[doc(hidden)]
+#[derive(Clone, Default)]
+pub struct Fault(Option<Arc<Diagnostic>>);
+
+impl Fault {
+    fn of(diagnostic: Diagnostic) -> Self {
+        Self(Some(Arc::new(diagnostic)))
+    }
+
+    /// The earlier fault, or `other`'s.
+    fn and(self, other: &Self) -> Self {
+        if self.0.is_some() {
+            self
+        } else {
+            other.clone()
+        }
+    }
+
+    fn check(&self) -> crate::Result<()> {
+        match &self.0 {
+            Some(diagnostic) => Err(crate::Error::from_contract_diagnostic(
+                diagnostic.as_ref().clone(),
+            )),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A value whose fault is already recorded; it is never lowered.
+fn placeholder() -> Value {
+    Value::literal(CanonicalValue::Boolean(false))
+}
+
+fn placeholder_type() -> TypeId {
+    TypeId::new(TypeKind::Entity, "thing").expect("a valid label")
+}
+
+fn type_of<M: Model>() -> (TypeId, Fault) {
+    match from_canonical_json::<TypeId>(M::TYPE_ID_JSON.as_bytes()) {
+        Ok(type_id) => (type_id, Fault::default()),
+        Err(diagnostic) => (placeholder_type(), Fault::of(diagnostic)),
+    }
+}
+
+fn owns_fact(owns_id_json: &str) -> Result<OwnsFactId, Diagnostic> {
+    let invalid = || {
+        Diagnostic::new(
+            ErrorCode::INVALID_FIELD_IDENTITY,
+            "the field token's identity is not a generated ownership",
+        )
+    };
+    let value: serde_json::Value = serde_json::from_str(owns_id_json).map_err(|_| invalid())?;
+    let owner: TypeId = value
+        .get("owner")
+        .cloned()
+        .and_then(|owner| serde_json::from_value(owner).ok())
+        .ok_or_else(invalid)?;
+    let attribute = value
+        .get("attribute")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|attribute| AttributeId::new(attribute).ok())
+        .ok_or_else(invalid)?;
+    OwnsFactId::new(owner, attribute).map_err(|_| invalid())
+}
+
+/// A field token's ownership, or the fault that it is not one.
+fn owns_of<O: Model, A>(token: FieldToken<O, A>) -> (Option<OwnsFactId>, Fault) {
+    match owns_fact(token.owns_id_json()) {
+        Ok(owns) => (Some(owns), Fault::default()),
+        Err(diagnostic) => (None, Fault::of(diagnostic)),
+    }
+}
+
+/// `thing`'s value of `token`'s field.
+fn field_of<O: Model, A>(thing: &Thing, token: FieldToken<O, A>) -> (Value, Fault) {
+    match owns_of(token) {
+        (Some(owns), fault) => (thing.field(owns.attribute().clone()), fault),
+        (None, fault) => (placeholder(), fault),
+    }
+}
+
+fn role_of<O: Model, P>(token: RoleToken<O, P>) -> (Option<RoleId>, Fault) {
+    match from_canonical_json::<RoleId>(token.role_id_json().as_bytes()) {
+        Ok(role) => (Some(role), Fault::default()),
+        Err(diagnostic) => (None, Fault::of(diagnostic)),
+    }
+}
+
+// ---- kinds ----------------------------------------------------------------
+
+/// A plan that only reads: `read` and `write` fire it.
+#[derive(Debug)]
+pub struct Read;
+/// A plan that writes: only `write` fires it.
+#[derive(Debug)]
+pub struct Write;
+impl sealed::Sealed for Read {}
+impl sealed::Sealed for Write {}
+
+/// A plan kind `read` accepts.
+#[diagnostic::on_unimplemented(
+    message = "a write plan cannot be fired by `read`",
+    label = "this plan writes",
+    note = "fire it with `write`; `plan(..)` and write steps always write"
+)]
+pub trait ReadOnly: AllowedIn<Read> {}
+impl ReadOnly for Read {}
+
+/// A plan kind a transaction of kind `Tx` stages.
+#[diagnostic::on_unimplemented(
+    message = "a write plan cannot be staged in a read transaction",
+    label = "this plan writes",
+    note = "stage it in `write_transaction()`"
+)]
+pub trait AllowedIn<Tx>: sealed::Sealed {}
+impl AllowedIn<Read> for Read {}
+impl AllowedIn<Write> for Read {}
+impl AllowedIn<Write> for Write {}
+
+/// The kind of a plan that reads `Self` and `O`: `Read` only if both read.
+pub trait PlanKind: sealed::Sealed {
+    /// The joined kind.
+    type Max<O>;
+}
+impl PlanKind for Read {
+    type Max<O> = O;
+}
+impl PlanKind for Write {
+    type Max<O> = Write;
+}
+type Max<A, B> = <A as PlanKind>::Max<B>;
+
+/// `Self` is the generated package `S`.
+#[diagnostic::on_unimplemented(
+    message = "a plan of package `{Self}` cannot run on a database of package `{S}`",
+    label = "built from another generated package"
+)]
+pub trait OfSchema<S>: crate::schema::Schema {}
+impl<S: crate::schema::Schema> OfSchema<S> for S {}
+
+/// `Self` is the generated package `S` of the other steps of a plan.
+#[diagnostic::on_unimplemented(
+    message = "`plan(..)` joins steps of one generated package: `{Self}` is not `{S}`",
+    label = "a step from another generated package"
+)]
+pub trait OnePackage<S>: crate::schema::Schema {}
+impl<S: crate::schema::Schema> OnePackage<S> for S {}
+
+// ---- cardinality ----------------------------------------------------------
+
+/// Any number of rows.
+#[derive(Debug)]
+pub struct Many;
+/// At most one row: a key lookup.
+#[derive(Debug)]
+pub struct AtMostOne;
+/// Exactly one row: an insert of literals.
+#[derive(Debug)]
+pub struct One;
+impl sealed::Sealed for Many {}
+impl sealed::Sealed for AtMostOne {}
+impl sealed::Sealed for One {}
+
+/// How many rows a step yields on its own.
+pub trait Card: sealed::Sealed {
+    /// The result of a step of model `M` with this cardinality.
+    type Of<M>;
+    /// The cardinality after also reading something of cardinality `O`.
+    type Join<O: Card>: Card;
+}
+impl Card for One {
+    type Of<M> = M;
+    type Join<O: Card> = O;
+}
+impl Card for AtMostOne {
+    type Of<M> = Option<M>;
+    type Join<O: Card> = Many;
+}
+impl Card for Many {
+    type Of<M> = Vec<M>;
+    type Join<O: Card> = Many;
+}
+
+// ---- field kinds ----------------------------------------------------------
+
+/// A key field: matched and compared, never set.
+#[derive(Debug)]
+pub struct Key;
+/// A required field: set, never cleared.
+#[derive(Debug)]
+pub struct Required;
+/// An optional field: set or cleared.
+#[derive(Debug)]
+pub struct Optional;
+
+/// A field kind `set` writes.
+#[diagnostic::on_unimplemented(
+    message = "a `{Self}` field cannot be set",
+    label = "keys are matched, never written"
+)]
+pub trait Settable {}
+impl Settable for Required {}
+impl Settable for Optional {}
+
+// ---- values ---------------------------------------------------------------
+
+/// A value inside a plan: a binding's field, a literal or arithmetic over
+/// them. `D` is the value's canonical domain (`i64`, `String`, ...).
+pub struct Expr<D> {
+    value: Value,
+    fault: Fault,
+    marker: PhantomData<fn() -> D>,
+}
+
+impl<D> Expr<D> {
+    fn new(value: Value, fault: Fault) -> Self {
+        Self {
+            value,
+            fault,
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<D> Clone for Expr<D> {
+    fn clone(&self) -> Self {
+        Self::new(self.value.clone(), self.fault.clone())
+    }
+}
+
+/// A literal or an expression where a value of domain `D` is expected.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a value of type `{D}`",
+    label = "expected a `{D}`, or an expression of a `{D}` field"
+)]
+pub trait Arg<D>: sealed::Sealed {
+    /// [`One`] for a literal; [`Many`] for a value read from a binding.
+    type Card: Card;
+    #[doc(hidden)]
+    fn __value(self) -> (Value, Fault);
+}
+
+impl<D> sealed::Sealed for Expr<D> {}
+impl<D> Arg<D> for Expr<D> {
+    type Card = Many;
+    fn __value(self) -> (Value, Fault) {
+        (self.value, self.fault)
+    }
+}
+
+fn literal(input: ScalarInput) -> (Value, Fault) {
+    let canonical =
+        match input {
+            ScalarInput::Encoded(EncodedScalar::String(value)) => {
+                CanonicalString::new(value).map(CanonicalValue::String)
+            }
+            ScalarInput::Encoded(value) => value
+                .to_canonical_value(&ValidationPath::root())
+                .map_err(|_| {
+                    Diagnostic::new(
+                        ErrorCode::INVALID_CANONICAL_SCALAR,
+                        "scalar value is outside its canonical domain",
+                    )
+                }),
+            ScalarInput::Double(value) => CoreDouble::new(value).map(CanonicalValue::Double),
+        };
+    match canonical {
+        Ok(value) => (Value::literal(value), Fault::default()),
+        Err(diagnostic) => (placeholder(), Fault::of(diagnostic)),
+    }
+}
+
+macro_rules! literals {
+    ($($ty:ty => $domain:ty),* $(,)?) => {$(
+        impl sealed::Sealed for $ty {}
+        impl Arg<$domain> for $ty {
+            type Card = One;
+            fn __value(self) -> (Value, Fault) {
+                literal(Scalar::into_plan_scalar(self))
+            }
+        }
+    )*};
+}
+literals!(i64 => i64, bool => bool, f64 => CanonicalDouble, CanonicalDouble => CanonicalDouble,
+    String => String, Decimal => Decimal, Date => Date, DateTime => DateTime,
+    DateTimeTz => DateTimeTz, Duration => Duration);
+impl sealed::Sealed for &str {}
+impl Arg<String> for &str {
+    type Card = One;
+    fn __value(self) -> (Value, Fault) {
+        literal(Scalar::into_plan_scalar(self.to_owned()))
+    }
+}
+
+/// A numeric domain: `-` and `+` apply.
+pub trait Numeric: sealed::Sealed {}
+impl Numeric for i64 {}
+impl Numeric for CanonicalDouble {}
+impl Numeric for Decimal {}
+
+impl<D: Numeric, R: Arg<D>> Sub<R> for Expr<D> {
+    type Output = Expr<D>;
+    fn sub(self, rhs: R) -> Expr<D> {
+        let (rhs, fault) = rhs.__value();
+        Expr::new(
+            Value::arith(ArithOp::Sub, self.value, rhs),
+            self.fault.and(&fault),
+        )
+    }
+}
+
+impl<D: Numeric, R: Arg<D>> Add<R> for Expr<D> {
+    type Output = Expr<D>;
+    fn add(self, rhs: R) -> Expr<D> {
+        let (rhs, fault) = rhs.__value();
+        Expr::new(
+            Value::arith(ArithOp::Add, self.value, rhs),
+            self.fault.and(&fault),
+        )
+    }
+}
+
+/// What `set` writes into a field of domain `D` and kind `W`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be written to a `{W}` field of type `{D}`",
+    label = "expected a `{D}`, or an expression of a `{D}` field"
+)]
+pub trait SetValue<D, W>: sealed::Sealed {
+    #[doc(hidden)]
+    fn __assigned(self) -> (Value, Fault);
+}
+impl<D, W: Settable, T: Arg<D>> SetValue<D, W> for T {
+    fn __assigned(self) -> (Value, Fault) {
+        self.__value()
+    }
+}
+
+// ---- conditions -----------------------------------------------------------
+
+type MakeCondition = dyn Fn(&Thing) -> Condition + Send + Sync;
+
+/// A condition on the binding of model `M` it is applied to ("this
+/// binding"); it may read other bindings' values.
+pub struct Cond<M> {
+    make: Arc<MakeCondition>,
+    fault: Fault,
+    marker: PhantomData<fn() -> M>,
+}
+
+impl<M> Clone for Cond<M> {
+    fn clone(&self) -> Self {
+        Self {
+            make: Arc::clone(&self.make),
+            fault: self.fault.clone(),
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<M> Cond<M> {
+    fn new(make: impl Fn(&Thing) -> Condition + Send + Sync + 'static, fault: Fault) -> Self {
+        Self {
+            make: Arc::new(make),
+            fault,
+            marker: PhantomData,
+        }
+    }
+
+    /// Both conditions hold.
+    #[must_use]
+    pub fn and(self, other: Cond<M>) -> Cond<M> {
+        let fault = self.fault.clone().and(&other.fault);
+        Cond::new(
+            move |thing| Condition::all(vec![(self.make)(thing), (other.make)(thing)]),
+            fault,
+        )
+    }
+
+    /// At least one condition holds.
+    #[must_use]
+    pub fn or(self, other: Cond<M>) -> Cond<M> {
+        let fault = self.fault.clone().and(&other.fault);
+        Cond::new(
+            move |thing| Condition::any(vec![(self.make)(thing), (other.make)(thing)]),
+            fault,
+        )
+    }
+}
+
+impl<M> std::ops::Not for Cond<M> {
+    type Output = Cond<M>;
+    /// The condition does not hold.
+    fn not(self) -> Cond<M> {
+        let fault = self.fault.clone();
+        Cond::new(move |thing| (self.make)(thing).not(), fault)
+    }
+}
+
+fn compare<O: Model, A>(
+    token: FieldToken<O, A>,
+    comparator: ValueComparator,
+    (right, fault): (Value, Fault),
+) -> Cond<O> {
+    let (owns, token_fault) = owns_of(token);
+    let fault = token_fault.and(&fault);
+    Cond::new(
+        move |thing| match &owns {
+            Some(owns) => thing
+                .field(owns.attribute().clone())
+                .compare(comparator, &right),
+            None => placeholder().compare(comparator, &right),
+        },
+        fault,
+    )
+}
+
+macro_rules! comparisons {
+    ($($(#[$doc:meta])* $name:ident => $op:ident),* $(,)?) => {$(
+        $(#[$doc])*
+        #[must_use]
+        pub fn $name(self, value: impl Arg<A::Domain>) -> Cond<Owner> {
+            compare(self, ValueComparator::$op, value.__value())
+        }
+    )*};
+}
+
+impl<Owner: Model, A: QueryValued> FieldToken<Owner, A> {
+    comparisons!(
+        /// The field equals `value`.
+        eq => Equal,
+        /// The field differs from `value`.
+        ne => NotEqual,
+    );
+
+    /// Sort by this field, largest first.
+    #[must_use]
+    pub fn desc(self) -> SortKey<Owner> {
+        SortKey {
+            owns: owns_of(self),
+            direction: OrderDirection::Descending,
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<Owner: Model, A: QueryValued + OrderedValued> FieldToken<Owner, A> {
+    comparisons!(
+        /// The field is less than `value`.
+        lt => Less,
+        /// The field is at most `value`.
+        le => LessOrEqual,
+        /// The field is greater than `value`.
+        gt => Greater,
+        /// The field is at least `value`.
+        ge => GreaterOrEqual,
+    );
+}
+
+impl<Owner: Model, A: QueryValued + TextValued> FieldToken<Owner, A> {
+    comparisons!(
+        /// The field contains `value`.
+        contains => Contains,
+        /// The field starts with `value`.
+        starts_with => StartsWith,
+        /// The field ends with `value`.
+        ends_with => EndsWith,
+        /// The field matches the regular expression `value`.
+        like => Like,
+    );
+}
+
+impl<Owner: Model, Players> RoleToken<Owner, Players> {
+    /// This relation links `player` in the role.
+    #[must_use]
+    pub fn eq<P: ThingModel, C>(self, player: &Binding<P, C>) -> Cond<Owner>
+    where
+        Players: RolePlayerBinding<P, Exact>,
+    {
+        let (role, fault) = role_of(self);
+        let player_thing = player.thing.clone();
+        Cond::new(
+            move |thing| match &role {
+                Some(role) => thing.links(role.clone(), &player_thing),
+                None => thing.is(placeholder_type(), false),
+            },
+            fault.and(&player.fault),
+        )
+    }
+}
+
+/// One sort key on a binding's field.
+pub struct SortKey<M> {
+    owns: (Option<OwnsFactId>, Fault),
+    direction: OrderDirection,
+    marker: PhantomData<fn() -> M>,
+}
+
+impl<M: Model, A: QueryValued> From<FieldToken<M, A>> for SortKey<M> {
+    fn from(token: FieldToken<M, A>) -> Self {
+        SortKey {
+            owns: owns_of(token),
+            direction: OrderDirection::Ascending,
+            marker: PhantomData,
+        }
+    }
+}
+
+/// Sort keys: one key, or a tuple of up to four, the first sorting first.
+pub trait SortKeys<M> {
+    #[doc(hidden)]
+    fn __keys(self) -> Vec<SortKey<M>>;
+}
+impl<M, K: Into<SortKey<M>>> SortKeys<M> for K {
+    fn __keys(self) -> Vec<SortKey<M>> {
+        vec![self.into()]
+    }
+}
+macro_rules! sort_keys {
+    ($($k:ident $i:tt),+) => {
+        impl<M, $($k: Into<SortKey<M>>),+> SortKeys<M> for ($($k,)+) {
+            fn __keys(self) -> Vec<SortKey<M>> { vec![$(self.$i.into()),+] }
+        }
+    };
+}
+sort_keys!(A 0, B 1);
+sort_keys!(A 0, B 1, C 2);
+sort_keys!(A 0, B 1, C 2, D 3);
+
+// ---- bindings -------------------------------------------------------------
+
+/// A TypeQL variable of model `M`; `C` is [`AtMostOne`] for a key lookup.
+pub struct Binding<M, C = Many> {
+    thing: Thing,
+    fault: Fault,
+    marker: PhantomData<fn() -> (M, C)>,
+}
+
+impl<M, C> Clone for Binding<M, C> {
+    fn clone(&self) -> Self {
+        Self {
+            thing: self.thing.clone(),
+            fault: self.fault.clone(),
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<M, C> Binding<M, C> {
+    fn from_thing(thing: Thing, fault: Fault) -> Self {
+        Self {
+            thing,
+            fault,
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<M: ThingModel> Binding<M, AtMostOne> {
+    /// The thing whose key field `key` equals `value`; generated `get`.
+    #[doc(hidden)]
+    pub fn __get<A: QueryValued>(key: FieldToken<M, A>, value: impl Arg<A::Domain>) -> Self {
+        let (type_id, fault) = type_of::<M>();
+        let (owns, token_fault) = owns_of(key);
+        let (value, value_fault) = value.__value();
+        let fault = fault.and(&token_fault).and(&value_fault);
+        let thing = match owns {
+            Some(owns) => Thing::get(type_id, owns.attribute().clone(), value),
+            None => Thing::exact(type_id),
+        };
+        Self::from_thing(thing, fault)
+    }
+}
+
+impl<M: ThingModel> Binding<M, Many> {
+    /// Every thing of exactly `M`; generated `all`.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __all() -> Self {
+        let (type_id, fault) = type_of::<M>();
+        Self::from_thing(Thing::exact(type_id), fault)
+    }
+}
+
+impl<M: ThingModel, C> Binding<M, C> {
+    /// The same binding, also satisfying `condition`.
+    #[must_use]
+    pub fn where_<O: Model>(self, condition: Cond<O>) -> Self
+    where
+        M: NominalUpcast<O>,
+    {
+        let thing = self.thing.and((condition.make)(&self.thing));
+        Self::from_thing(thing, self.fault.and(&condition.fault))
+    }
+
+    /// This binding's value of `field`; generated field accessors.
+    #[doc(hidden)]
+    pub fn __field<O: Model, A: QueryValued>(&self, field: FieldToken<O, A>) -> Expr<A::Domain>
+    where
+        M: NominalUpcast<O>,
+    {
+        let (value, fault) = field_of(&self.thing, field);
+        Expr::new(value, self.fault.clone().and(&fault))
+    }
+
+    /// Write `field` on every matched thing; the plan answers the models
+    /// it wrote.
+    pub fn set<O: Model, A: QueryValued + FieldKind<O>>(
+        &self,
+        field: FieldToken<O, A>,
+        value: impl SetValue<A::Domain, A::Kind>,
+    ) -> Set<M>
+    where
+        M: NominalUpcast<O>,
+        A::Kind: Settable,
+    {
+        Set {
+            thing: self.thing.clone(),
+            fields: Vec::new(),
+            fault: self.fault.clone(),
+            marker: PhantomData,
+        }
+        .set(field, value)
+    }
+
+    /// Delete every matched thing; the plan answers the deleted models.
+    #[must_use]
+    pub fn delete(&self) -> Rows<M, Write, M::Schema> {
+        Rows::new(self.thing.delete(), self.fault.clone())
+    }
+
+    /// Order the rows by `keys`.
+    #[must_use]
+    pub fn sort<O: Model>(self, keys: impl SortKeys<O>) -> Rows<M, Read, M::Schema>
+    where
+        M: NominalUpcast<O>,
+    {
+        let mut fault = self.fault.clone();
+        let terms = keys
+            .__keys()
+            .into_iter()
+            .map(|key| {
+                let (owns, key_fault) = key.owns;
+                fault = fault.clone().and(&key_fault);
+                let value = owns.map_or_else(placeholder, |owns| {
+                    self.thing.field(owns.attribute().clone())
+                });
+                (value, key.direction)
+            })
+            .collect();
+        Rows::new(self.thing.step().sort(terms), fault)
+    }
+
+    /// Reduce the matched rows to one row of values.
+    #[must_use]
+    pub fn reduce<R: Reduce<M>>(self, reducers: R) -> Plan<R::Out, Read, M::Schema> {
+        let (reducers, fault) = reducers.__reducers(&self.thing);
+        Plan::new(
+            self.thing.step().reduce(vec![], reducers),
+            self.fault.and(&fault),
+        )
+    }
+
+    /// Group the matched rows by `key` and reduce each group to one row.
+    #[must_use]
+    pub fn group_by<O: Model, A: QueryValued>(self, key: FieldToken<O, A>) -> Grouped<M, A::Domain>
+    where
+        M: NominalUpcast<O>,
+    {
+        let (value, fault) = field_of(&self.thing, key);
+        Grouped {
+            key: value,
+            fault: self.fault.clone().and(&fault),
+            thing: self.thing,
+            marker: PhantomData,
+        }
+    }
+}
+
+/// Rows of `M` grouped by a value of domain `D`; finish with
+/// [`Grouped::reduce`].
+pub struct Grouped<M, D> {
+    thing: Thing,
+    key: Value,
+    fault: Fault,
+    marker: PhantomData<fn() -> (M, D)>,
+}
+
+impl<M: ThingModel, D> Grouped<M, D> {
+    /// One row per group: its key and its reduced values.
+    #[must_use]
+    pub fn reduce<R: Reduce<M>>(self, reducers: R) -> Rows<(D, R::Out), Read, M::Schema> {
+        let (reducers, fault) = reducers.__reducers(&self.thing);
+        Rows::new(
+            self.thing.step().reduce(vec![self.key], reducers),
+            self.fault.and(&fault),
+        )
+    }
+}
+
+// ---- steps ----------------------------------------------------------------
+
+/// Anything that can stand in [`plan`].
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a step",
+    label = "not a step",
+    note = "steps are bindings, `set`, `delete`, inserts, `select(..)` and nested `plan(..)`"
+)]
+pub trait Stage {
+    /// The generated package of the models the step mentions.
+    type Schema: crate::schema::Schema;
+    #[doc(hidden)]
+    fn __step(&self) -> (Step, Fault);
+}
+
+/// A step that can end a plan: its rows are the plan's result.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot end a plan",
+    label = "the last step decides the result and must yield rows",
+    note = "end with a binding, a write step, an insert or `select(..)`; narrow with `.first()` after `plan(..)`"
+)]
+pub trait RowStage: Stage + Sized {
+    /// One row of the result.
+    type Row;
+    /// [`Read`] or [`Write`].
+    type Kind;
+
+    /// At most one row.
+    #[must_use]
+    fn first(self) -> Plan<Option<Self::Row>, Self::Kind, Self::Schema> {
+        let (step, fault) = self.__step();
+        Plan::new(step.first(), fault)
+    }
+
+    /// Exactly one row; anything else is refused when the plan runs.
+    #[must_use]
+    fn one(self) -> Plan<Self::Row, Self::Kind, Self::Schema> {
+        let (step, fault) = self.__step();
+        Plan::new(step.one(), fault)
+    }
+
+    /// The number of rows: matched by a read, or written by a write, which
+    /// then reads nothing back.
+    #[must_use]
+    fn count(self) -> Plan<u64, Self::Kind, Self::Schema> {
+        let (step, fault) = self.__step();
+        Plan::new(step.count(), fault)
+    }
+
+    /// Whether a read matches any row.
+    #[must_use]
+    fn exists(self) -> Plan<bool, Read, Self::Schema>
+    where
+        Self: RowStage<Kind = Read>,
+    {
+        let (step, fault) = self.__step();
+        Plan::new(step.exists(), fault)
+    }
+
+    /// Keep at most `rows` rows.
+    #[must_use]
+    fn limit(self, rows: u64) -> Rows<Self::Row, Self::Kind, Self::Schema> {
+        let (step, fault) = self.__step();
+        Rows::new(step.limit(rows), fault)
+    }
+
+    /// Skip `rows` rows.
+    #[must_use]
+    fn offset(self, rows: u64) -> Rows<Self::Row, Self::Kind, Self::Schema> {
+        let (step, fault) = self.__step();
+        Rows::new(step.offset(rows), fault)
+    }
+}
+
+impl<M: ThingModel, C> Stage for Binding<M, C> {
+    type Schema = M::Schema;
+    fn __step(&self) -> (Step, Fault) {
+        (self.thing.step(), self.fault.clone())
+    }
+}
+impl<M: ThingModel, C> RowStage for Binding<M, C> {
+    type Row = M;
+    type Kind = Read;
+}
+
+/// Rows of `R` from a plan of kind `K` and package `S`.
+pub struct Rows<R, K, S> {
+    step: Step,
+    fault: Fault,
+    #[allow(clippy::type_complexity)]
+    marker: PhantomData<fn() -> (R, K, S)>,
+}
+
+impl<R, K, S> Rows<R, K, S> {
+    fn new(step: Step, fault: Fault) -> Self {
+        Self {
+            step,
+            fault,
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<R, K, S> Clone for Rows<R, K, S> {
+    fn clone(&self) -> Self {
+        Self::new(self.step.clone(), self.fault.clone())
+    }
+}
+
+impl<R, K, S: crate::schema::Schema> Stage for Rows<R, K, S> {
+    type Schema = S;
+    fn __step(&self) -> (Step, Fault) {
+        (self.step.clone(), self.fault.clone())
+    }
+}
+impl<R, K, S: crate::schema::Schema> RowStage for Rows<R, K, S> {
+    type Row = R;
+    type Kind = K;
+}
+
+/// A finished plan: fired, it gives `T`. Not a step, so a narrowed result
+/// cannot be followed by another step.
+pub struct Plan<T, K, S> {
+    step: Step,
+    fault: Fault,
+    #[allow(clippy::type_complexity)]
+    marker: PhantomData<fn() -> (T, K, S)>,
+}
+
+impl<T, K, S> Plan<T, K, S> {
+    fn new(step: Step, fault: Fault) -> Self {
+        Self {
+            step,
+            fault,
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<T, K, S> Clone for Plan<T, K, S> {
+    fn clone(&self) -> Self {
+        Self::new(self.step.clone(), self.fault.clone())
+    }
+}
+
+/// One update stage: `binding.set(F, v).set(G, w)`.
+pub struct Set<M> {
+    thing: Thing,
+    fields: Vec<(OwnsFactId, Value)>,
+    fault: Fault,
+    marker: PhantomData<fn() -> M>,
+}
+
+impl<M> Clone for Set<M> {
+    fn clone(&self) -> Self {
+        Self {
+            thing: self.thing.clone(),
+            fields: self.fields.clone(),
+            fault: self.fault.clone(),
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<M: ThingModel> Set<M> {
+    /// Also write `field` in the same update stage.
+    #[must_use]
+    pub fn set<O: Model, A: QueryValued + FieldKind<O>>(
+        mut self,
+        field: FieldToken<O, A>,
+        value: impl SetValue<A::Domain, A::Kind>,
+    ) -> Self
+    where
+        M: NominalUpcast<O>,
+        A::Kind: Settable,
+    {
+        let (owns, token_fault) = owns_of(field);
+        let (value, value_fault) = value.__assigned();
+        self.fault = self.fault.and(&token_fault).and(&value_fault);
+        if let Some(owns) = owns {
+            self.fields.push((owns, value));
+        }
+        self
+    }
+}
+
+impl<M: ThingModel> Stage for Set<M> {
+    type Schema = M::Schema;
+    fn __step(&self) -> (Step, Fault) {
+        (self.thing.set(self.fields.clone()), self.fault.clone())
+    }
+}
+impl<M: ThingModel> RowStage for Set<M> {
+    type Row = M;
+    type Kind = Write;
+}
+
+/// An insert, TypeQL `insert`.
+#[derive(Debug)]
+pub struct New;
+/// An insert unless an equal thing exists, TypeQL `put`.
+#[derive(Debug)]
+pub struct Put;
+
+/// The verb of an [`Insert`].
+pub trait Verb: sealed::Sealed {
+    #[doc(hidden)]
+    const PUT: bool;
+}
+impl sealed::Sealed for New {}
+impl sealed::Sealed for Put {}
+impl Verb for New {
+    const PUT: bool = false;
+}
+impl Verb for Put {
+    const PUT: bool = true;
+}
+
+/// An insert of `M`. `C` is [`One`] until it reads a matched binding;
+/// `V` is [`New`] or [`Put`]. Generated traits add a setter per field and
+/// role.
+pub struct Insert<M, C = One, V = New> {
+    fields: Vec<(OwnsFactId, Value)>,
+    players: Vec<(RoleId, Thing)>,
+    created: (Step, Thing),
+    fault: Fault,
+    #[allow(clippy::type_complexity)]
+    marker: PhantomData<fn() -> (M, C, V)>,
+}
+
+impl<M, C, V> Clone for Insert<M, C, V> {
+    fn clone(&self) -> Self {
+        Self {
+            fields: self.fields.clone(),
+            players: self.players.clone(),
+            created: self.created.clone(),
+            fault: self.fault.clone(),
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<M: ThingModel, V: Verb> Insert<M, One, V> {
+    /// An insert with no values yet; generated `insert` and `put`.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __new() -> Self {
+        let (_, fault) = type_of::<M>();
+        Self::build(Vec::new(), Vec::new(), fault)
+    }
+}
+
+impl<M: ThingModel, C, V: Verb> Insert<M, C, V> {
+    fn build(
+        fields: Vec<(OwnsFactId, Value)>,
+        players: Vec<(RoleId, Thing)>,
+        fault: Fault,
+    ) -> Self {
+        // The created thing is fixed per value, so `select((&order, ..))`
+        // names the thing this insert creates.
+        let (type_id, _) = type_of::<M>();
+        let create = if V::PUT {
+            core_steps::put
+        } else {
+            core_steps::insert
+        };
+        let created = create(type_id, fields.clone(), players.clone());
+        Self {
+            fields,
+            players,
+            created,
+            fault,
+            marker: PhantomData,
+        }
+    }
+
+    /// Also write `field`; generated field setters.
+    #[doc(hidden)]
+    pub fn __field<O: Model, A: QueryValued, X: Arg<A::Domain>>(
+        mut self,
+        field: FieldToken<O, A>,
+        value: X,
+    ) -> Insert<M, <C as Card>::Join<X::Card>, V>
+    where
+        C: Card,
+        M: NominalUpcast<O>,
+    {
+        let (owns, token_fault) = owns_of(field);
+        let (value, value_fault) = value.__value();
+        let fault = self.fault.and(&token_fault).and(&value_fault);
+        if let Some(owns) = owns {
+            self.fields.push((owns, value));
+        }
+        Insert::build(self.fields, self.players, fault)
+    }
+
+    /// Also link `player` in `role`; generated role setters.
+    #[doc(hidden)]
+    pub fn __player<O: Model, Players, P: ThingModel, PC>(
+        mut self,
+        role: RoleToken<O, Players>,
+        player: &Binding<P, PC>,
+    ) -> Insert<M, Many, V>
+    where
+        Players: RolePlayerBinding<P, Exact>,
+    {
+        let (role, role_fault) = role_of(role);
+        let fault = self.fault.and(&role_fault).and(&player.fault);
+        if let Some(role) = role {
+            self.players.push((role, player.thing.clone()));
+        }
+        Insert::build(self.fields, self.players, fault)
+    }
+}
+
+impl<M: ThingModel, C, V> Stage for Insert<M, C, V> {
+    type Schema = M::Schema;
+    fn __step(&self) -> (Step, Fault) {
+        (self.created.0.clone(), self.fault.clone())
+    }
+}
+impl<M: ThingModel, C, V> RowStage for Insert<M, C, V> {
+    type Row = M;
+    type Kind = Write;
+}
+
+impl<T: Stage> Stage for &T {
+    type Schema = T::Schema;
+    fn __step(&self) -> (Step, Fault) {
+        (**self).__step()
+    }
+}
+
+// ---- plan(..), select(..), cross(..) --------------------------------------
+
+/// A tuple of up to 8 steps of one generated package; the last decides the
+/// result.
+#[diagnostic::on_unimplemented(
+    message = "`plan(..)` takes a tuple of up to 8 steps ending in a step with rows",
+    label = "not a tuple of steps"
+)]
+pub trait Stages {
+    /// One row of the result.
+    type Row;
+    /// The package of the steps.
+    type Schema;
+    #[doc(hidden)]
+    fn __steps(&self) -> (Vec<Step>, Fault);
+}
+
+macro_rules! stages {
+    ($($s:ident $i:tt),*; $last:ident $l:tt) => {
+        impl<$($s: Stage,)* $last: RowStage> Stages for ($($s,)* $last,)
+        where
+            $($s::Schema: OnePackage<$last::Schema>,)*
+        {
+            type Row = $last::Row;
+            type Schema = $last::Schema;
+            #[allow(unused_mut)]
+            fn __steps(&self) -> (Vec<Step>, Fault) {
+                let mut fault = Fault::default();
+                let mut steps = Vec::new();
+                $(
+                    let (step, step_fault) = self.$i.__step();
+                    fault = fault.and(&step_fault);
+                    steps.push(step);
+                )*
+                let (step, step_fault) = self.$l.__step();
+                steps.push(step);
+                (steps, fault.and(&step_fault))
+            }
+        }
+    };
+}
+stages!(; L 0);
+stages!(A 0; L 1);
+stages!(A 0, B 1; L 2);
+stages!(A 0, B 1, C 2; L 3);
+stages!(A 0, B 1, C 2, D 3; L 4);
+stages!(A 0, B 1, C 2, D 3, E 4; L 5);
+stages!(A 0, B 1, C 2, D 3, E 4, F 5; L 6);
+stages!(A 0, B 1, C 2, D 3, E 4, F 5, G 6; L 7);
+
+/// Join steps into one statement: their stages run in order and the last
+/// step's rows are the result. A joined plan always writes; nest `plan(..)`
+/// for more than 8 steps.
+#[must_use]
+pub fn plan<S: Stages>(steps: S) -> Rows<S::Row, Write, S::Schema> {
+    let (steps, fault) = steps.__steps();
+    Rows::new(core_steps::plan(&steps), fault)
+}
+
+/// One column of [`select`].
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a selected column",
+    label = "select `&binding`, `&insert` or `optional(&binding)`"
+)]
+pub trait Col {
+    /// The column's value in a row.
+    type Out;
+    /// [`Read`], or [`Write`] for a thing the plan creates.
+    type Kind;
+    /// The column's package.
+    type Schema;
+    #[doc(hidden)]
+    fn __column(&self) -> (Column, Fault);
+}
+
+impl<M: ThingModel, C> Col for &Binding<M, C> {
+    type Out = M;
+    type Kind = Read;
+    type Schema = M::Schema;
+    fn __column(&self) -> (Column, Fault) {
+        (Column::Model(self.thing.clone()), self.fault.clone())
+    }
+}
+
+impl<M: ThingModel, C, V> Col for &Insert<M, C, V> {
+    type Out = M;
+    type Kind = Write;
+    type Schema = M::Schema;
+    fn __column(&self) -> (Column, Fault) {
+        (Column::Model(self.created.1.clone()), self.fault.clone())
+    }
+}
+
+/// A column that may be absent in a row (TypeQL `try`); see [`optional`].
+pub struct OptionalColumn<M> {
+    thing: Thing,
+    fault: Fault,
+    marker: PhantomData<fn() -> M>,
+}
+
+/// Select `binding` where it matches, or nothing in rows where it does
+/// not: the column is `Option<M>`.
+#[must_use]
+pub fn optional<M: ThingModel, C>(binding: &Binding<M, C>) -> OptionalColumn<M> {
+    OptionalColumn {
+        thing: binding.thing.clone(),
+        fault: binding.fault.clone(),
+        marker: PhantomData,
+    }
+}
+
+impl<M: ThingModel> Col for OptionalColumn<M> {
+    type Out = Option<M>;
+    type Kind = Read;
+    type Schema = M::Schema;
+    fn __column(&self) -> (Column, Fault) {
+        (Column::Optional(self.thing.clone()), self.fault.clone())
+    }
+}
+
+/// A tuple of 2 to 16 columns of one generated package.
+#[diagnostic::on_unimplemented(
+    message = "`select(..)` takes a tuple of 2 to 16 columns of one generated package",
+    label = "not a tuple of selected columns"
+)]
+pub trait Selection {
+    /// One row.
+    type Row;
+    /// [`Read`] when every column reads.
+    type Kind;
+    /// The columns' package.
+    type Schema;
+    #[doc(hidden)]
+    fn __columns(&self) -> (Vec<Column>, Fault);
+}
+
+macro_rules! max_kind {
+    ($last:ident) => { $last::Kind };
+    ($first:ident, $($rest:ident),+) => { Max<$first::Kind, max_kind!($($rest),+)> };
+}
+
+macro_rules! selection {
+    ($first:ident 0 $(, $c:ident $i:tt)+) => {
+        impl<$first: Col $(, $c: Col)+> Selection for ($first, $($c,)+)
+        where
+            $first::Kind: PlanKind,
+            $($c::Kind: PlanKind, $c::Schema: OnePackage<$first::Schema>,)+
+        {
+            type Row = ($first::Out, $($c::Out,)+);
+            type Kind = max_kind!($first $(, $c)+);
+            type Schema = $first::Schema;
+            fn __columns(&self) -> (Vec<Column>, Fault) {
+                let (column, mut fault) = self.0.__column();
+                let mut columns = vec![column];
+                $(
+                    let (column, column_fault) = self.$i.__column();
+                    fault = fault.and(&column_fault);
+                    columns.push(column);
+                )+
+                (columns, fault)
+            }
+        }
+    };
+}
+selection!(A 0, B 1);
+selection!(A 0, B 1, C 2);
+selection!(A 0, B 1, C 2, D 3);
+selection!(A 0, B 1, C 2, D 3, E 4);
+selection!(A 0, B 1, C 2, D 3, E 4, F 5);
+selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6);
+selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7);
+selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8);
+selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9);
+selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10);
+selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11);
+selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, N 12);
+selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, N 12, O 13);
+selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, N 12, O 13, P 14);
+selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, N 12, O 13, P 14, Q 15);
+
+/// The last step: one tuple per row. A read plan when every column reads.
+#[must_use]
+pub fn select<S: Selection>(columns: S) -> Rows<S::Row, S::Kind, S::Schema> {
+    let (columns, fault) = columns.__columns();
+    Rows::new(core_steps::select(columns), fault)
+}
+
+/// As [`select`], for two bindings nothing connects: every pair of their
+/// matches is a row.
+#[must_use]
+pub fn cross<A: ThingModel, CA, B: ThingModel, CB>(
+    pair: (&Binding<A, CA>, &Binding<B, CB>),
+) -> Rows<(A, B), Read, A::Schema>
+where
+    B::Schema: OnePackage<A::Schema>,
+{
+    let (left, right) = pair;
+    Rows::new(
+        core_steps::cross(&left.thing, &right.thing),
+        left.fault.clone().and(&right.fault),
+    )
+}
+
+// ---- reductions -----------------------------------------------------------
+
+/// One reduction of a binding of `M`, answering `Out`.
+pub struct Reduction<M, Out> {
+    reducer: Reducer,
+    field: Option<(Option<OwnsFactId>, Fault)>,
+    marker: PhantomData<fn() -> (M, Out)>,
+}
+
+fn reduction<M, O: Model, A, Out>(reducer: Reducer, field: FieldToken<O, A>) -> Reduction<M, Out> {
+    Reduction {
+        reducer,
+        field: Some(owns_of(field)),
+        marker: PhantomData,
+    }
+}
+
+/// The number of rows.
+#[must_use]
+pub fn count<M>() -> Reduction<M, u64> {
+    Reduction {
+        reducer: Reducer::Count,
+        field: None,
+        marker: PhantomData,
+    }
+}
+
+/// A numeric domain's sum: the domain's own type, `0` over no rows.
+pub trait Summed: Numeric {
+    /// The sum's Rust type.
+    type Out;
+}
+impl Summed for i64 {
+    type Out = i64;
+}
+impl Summed for CanonicalDouble {
+    type Out = f64;
+}
+impl Summed for Decimal {
+    type Out = Decimal;
+}
+
+/// The sum of `field`; `0` over no rows.
+#[must_use]
+pub fn sum<M, O: Model, A: QueryValued>(
+    field: FieldToken<O, A>,
+) -> Reduction<M, <A::Domain as Summed>::Out>
+where
+    A::Domain: Summed,
+{
+    reduction(Reducer::Sum, field)
+}
+
+/// The largest value of `field`; `None` over no rows.
+#[must_use]
+pub fn max<M, O: Model, A: QueryValued + OrderedValued>(
+    field: FieldToken<O, A>,
+) -> Reduction<M, Option<A::Domain>> {
+    reduction(Reducer::Max, field)
+}
+
+/// The smallest value of `field`; `None` over no rows.
+#[must_use]
+pub fn min<M, O: Model, A: QueryValued + OrderedValued>(
+    field: FieldToken<O, A>,
+) -> Reduction<M, Option<A::Domain>> {
+    reduction(Reducer::Min, field)
+}
+
+/// The mean of `field`; `None` over no rows.
+#[must_use]
+pub fn mean<M, O: Model, A: QueryValued>(field: FieldToken<O, A>) -> Reduction<M, Option<f64>>
+where
+    A::Domain: Numeric,
+{
+    reduction(Reducer::Mean, field)
+}
+
+/// The median of `field`; `None` over no rows.
+#[must_use]
+pub fn median<M, O: Model, A: QueryValued>(field: FieldToken<O, A>) -> Reduction<M, Option<f64>>
+where
+    A::Domain: Numeric,
+{
+    reduction(Reducer::Median, field)
+}
+
+/// The standard deviation of `field`; `None` over fewer than two rows.
+#[must_use]
+pub fn std<M, O: Model, A: QueryValued>(field: FieldToken<O, A>) -> Reduction<M, Option<f64>>
+where
+    A::Domain: Numeric,
+{
+    reduction(Reducer::Std, field)
+}
+
+/// A tuple of up to 8 reductions of a binding of `M`.
+pub trait Reduce<M> {
+    /// The reduced values, in order.
+    type Out;
+    #[doc(hidden)]
+    fn __reducers(self, thing: &Thing) -> (Vec<(Reducer, Option<Value>)>, Fault);
+}
+
+fn reducer<M, Out>(
+    reduction: Reduction<M, Out>,
+    thing: &Thing,
+    fault: &mut Fault,
+) -> (Reducer, Option<Value>) {
+    let value = reduction.field.map(|(owns, field_fault)| {
+        *fault = fault.clone().and(&field_fault);
+        owns.map_or_else(placeholder, |owns| thing.field(owns.attribute().clone()))
+    });
+    (reduction.reducer, value)
+}
+
+macro_rules! reduce {
+    ($($r:ident $i:tt),+) => {
+        impl<M, $($r),+> Reduce<M> for ($(Reduction<M, $r>,)+) {
+            type Out = ($($r,)+);
+            fn __reducers(self, thing: &Thing) -> (Vec<(Reducer, Option<Value>)>, Fault) {
+                let mut fault = Fault::default();
+                let reducers = vec![$(reducer(self.$i, thing, &mut fault)),+];
+                (reducers, fault)
+            }
+        }
+    };
+}
+reduce!(A 0);
+reduce!(A 0, B 1);
+reduce!(A 0, B 1, C 2);
+reduce!(A 0, B 1, C 2, D 3);
+reduce!(A 0, B 1, C 2, D 3, E 4);
+reduce!(A 0, B 1, C 2, D 3, E 4, F 5);
+reduce!(A 0, B 1, C 2, D 3, E 4, F 5, G 6);
+reduce!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7);
+
+// ---- plans ----------------------------------------------------------------
+
+/// What can be fired or staged, and what it gives.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a plan",
+    label = "not a plan",
+    note = "plans are bindings, write steps, inserts, `plan(..)`, `select(..)` and narrowed results such as `.first()`"
+)]
+pub trait IntoPlan: sealed::Sealed {
+    /// The fired plan's result.
+    type Out: Decode;
+    /// [`Read`] or [`Write`].
+    type Kind: AllowedIn<Write>;
+    /// The generated package the plan runs under.
+    type Schema: PlanSchema;
+    #[doc(hidden)]
+    fn __statement(&self) -> (Step, Fault);
+
+    /// The program this plan runs as, without a connection: usually one
+    /// statement, more when it also fetches models. The program actually
+    /// sent is the `type_bridge.plan.program` TRACE event of the fired
+    /// call.
+    ///
+    /// # Errors
+    ///
+    /// Returns an invalid literal or token the plan was built from, or the
+    /// plan's validation and lowering failures.
+    fn explain(&self) -> crate::Result<crate::plan::ExecutionProgramExplanation> {
+        fire::program::<Self>(self)?
+            .explain()
+            .map_err(crate::Error::from_contract_diagnostic)
+    }
+}
+
+impl<T, K, S> sealed::Sealed for Plan<T, K, S> {}
+impl<T: Decode, K: AllowedIn<Write>, S: PlanSchema> IntoPlan for Plan<T, K, S> {
+    type Out = T;
+    type Kind = K;
+    type Schema = S;
+    fn __statement(&self) -> (Step, Fault) {
+        (self.step.clone(), self.fault.clone())
+    }
+}
+
+impl<R, K, S> sealed::Sealed for Rows<R, K, S> {}
+impl<R, K: AllowedIn<Write>, S: PlanSchema> IntoPlan for Rows<R, K, S>
+where
+    Vec<R>: Decode,
+{
+    type Out = Vec<R>;
+    type Kind = K;
+    type Schema = S;
+    fn __statement(&self) -> (Step, Fault) {
+        (self.step.clone(), self.fault.clone())
+    }
+}
+
+impl<M, C> sealed::Sealed for Binding<M, C> {}
+impl<M: ThingModel, C: Card> IntoPlan for Binding<M, C>
+where
+    M::Schema: PlanSchema,
+    C::Of<M>: Decode,
+{
+    type Out = C::Of<M>;
+    type Kind = Read;
+    type Schema = M::Schema;
+    fn __statement(&self) -> (Step, Fault) {
+        (self.thing.step(), self.fault.clone())
+    }
+}
+
+impl<M> sealed::Sealed for Set<M> {}
+impl<M: ThingModel> IntoPlan for Set<M>
+where
+    M::Schema: PlanSchema,
+    Vec<M>: Decode,
+{
+    type Out = Vec<M>;
+    type Kind = Write;
+    type Schema = M::Schema;
+    fn __statement(&self) -> (Step, Fault) {
+        self.__step()
+    }
+}
+
+impl<M, C, V> sealed::Sealed for Insert<M, C, V> {}
+impl<M: ThingModel, C: Card, V> IntoPlan for Insert<M, C, V>
+where
+    M::Schema: PlanSchema,
+    C::Of<M>: Decode,
+{
+    type Out = C::Of<M>;
+    type Kind = Write;
+    type Schema = M::Schema;
+    fn __statement(&self) -> (Step, Fault) {
+        self.__step()
+    }
+}

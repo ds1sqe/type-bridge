@@ -60,6 +60,11 @@ impl<S: Schema> Transaction<S> {
         self
     }
 
+    /// The projection origin models of this transaction are read through.
+    pub(crate) fn origin(&self) -> &type_bridge_orm::ProjectedQueryOrigin {
+        &self.origin
+    }
+
     /// The ORM transaction the native step layer stages on.
     pub(crate) fn inner_mut(&mut self) -> &mut type_bridge_orm::session::staged::Transaction {
         &mut self.inner

@@ -131,23 +131,20 @@ instance, and a row matching several instances refuses the call with
 `put_ambiguous_match`. Distinct rows of one shape share one put statement. See
 [Keyless put](upgrade-3.0.md#keyless-put).
 
-For several operations that must commit together, borrow managers from one
-write transaction:
+For several writes that must commit together, stage their plans in one
+write transaction (`type_bridge::step`). Nothing is sent until `commit`, which
+runs the plans in order as one TypeDB transaction:
 
 ```rust
-let write = db.write().await?;
-let person = write.entities::<Person>().put(create).await?;
-// Other entity/relation operations borrow the same open context.
+let mut write = db.write_transaction().await?;
+let first = write.stage(first_plan)?;
+let second = write.stage(second_plan)?;
 write.commit().await?;
+let (first, second) = (first.result()?, second.result()?);
 ```
 
-Single writes materialize their generated models while the mutation lease is
-held. A materialization failure leaves a borrowed write transaction rollback-only;
-roll it back before continuing.
-
-Dropping an open write transaction never commits it; `commit` and `rollback`
-consume the transaction. Use `rollback_keep(&mut self)` to discard writes and
-continue using the same transaction before an explicit commit.
+Dropping a write transaction never commits it; `rollback` discards the staged
+plans and keeps it usable.
 
 ## Exact manager filters
 
@@ -216,21 +213,15 @@ family type. Subtype filters are read-only; use an exact manager for mutations.
 
 `first` requires a singleton IID predicate or equality evidence for every
 effective reference-key field and proves that at most one exact IID matched.
-Use an explicit read transaction when several manager terminals and typed
-queries must share one snapshot:
+Stage several reads in one read transaction when they must share one
+snapshot, such as a page and its total:
 
 ```rust
-let read = db.read().await?;
-let adults = read.entities::<Person>().where_(
-    Person::AGE,
-    ProjectedManagerComparison::Ge,
-    &Age::new(18)?,
-)?;
-let count = adults.count().await?;
-let exists = adults.exists().await?;
-assert_eq!(exists, count != 0);
-drop(adults);
-read.close().await?;
+let mut read = db.read_transaction().await?;
+let page = read.stage(Person::all().sort(Person::NAME).offset(20).limit(10))?;
+let total = read.stage(Person::all().count())?;
+read.commit().await?;
+let (page, total) = (page.result()?, total.result()?);
 ```
 
 Generated token types provide the package fence for ordinary Rust code, and
@@ -297,26 +288,8 @@ binding, a field, or a tuple of fields.
 
 ## Reuse one read transaction
 
-Database-owned query terminals may open their own read context. To preserve
-one snapshot across several terminals, borrow a session from an explicit read
-transaction:
-
-```rust
-let read = db.read().await?;
-let mut session = read.query();
-let person = session.exact::<Person>();
-let query = session.select(person);
-
-let before = query.count().await?;
-let any = query.exists().await?;
-let after = query.count().await?;
-assert_eq!(before, after);
-assert_eq!(any, before != 0);
-
-drop(query);
-drop(session);
-read.close().await?;
-```
+Database-owned query terminals open their own read context. To read several
+plans from one snapshot, stage them in one read transaction, as shown above.
 
 ## Staged transactions and plans
 
@@ -378,9 +351,10 @@ async fn buy(db: &Database<AppSchema>) -> type_bridge::Result<bool> {
 ```
 <!-- rust-plan-example:end -->
 
-Generated models also expose a closure recorder. Class conditions use the
-existing token namespace (`Item::STOCK.gt(0)`), while a matched handle's
-`stock()` returns a typed plan value. A named match finishes explicitly:
+Generated models also expose a closure recorder. A matched handle's
+`stock()` returns a typed plan value that conditions compare
+(`item.stock().gt(0)`); the token namespace (`Item::STOCK.gt(0)`) builds
+step conditions (`type_bridge::step`). A named match finishes explicitly:
 
 ```rust
 let count: models::Plan<i64> = models::Plan::build(|p| {

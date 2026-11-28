@@ -1,0 +1,263 @@
+//! The purchase package's step layer, written by hand in the shape the
+//! generator emits: read models that decode, field tokens and kinds,
+//! `get`/`all`/`where_`/`insert`/`put`, and the per-model binding and
+//! insert traits. It runs under [`super::purchase_models::Shop`].
+#![allow(dead_code)]
+
+use type_bridge::__codegen::{
+    FieldKind, FieldToken, HydratedRow, HydrationCapability, MaterializeModel, Model,
+    NominalUpcast, RolePlayer, RoleToken, ThingKind, ThingModel, ValidationError, ValidationPath,
+};
+use type_bridge::schema::sealed;
+use type_bridge::step::{
+    Arg, AtMostOne, Binding, Card, Cond, Expr, Insert, Many, One, Optional, Put, Verb,
+};
+use type_bridge::{ErrorCode, Iid};
+
+use super::purchase_models::Shop;
+
+fn owned<'a>(
+    row: &'a HydratedRow,
+    owns_id_json: &str,
+) -> Option<&'a type_bridge::__codegen::EncodedScalar> {
+    row.fields()
+        .iter()
+        .find(|(token, _)| token.as_str() == owns_id_json)
+        .and_then(|(_, values)| values.first())
+}
+
+fn iid(row: &HydratedRow) -> Result<Iid, ValidationError> {
+    Iid::new(row.iid())
+        .map_err(|_| ValidationError::new(ValidationPath::root().path(), ErrorCode::INVALID_IID))
+}
+
+macro_rules! read_model {
+    ($name:ident, $kind:ident, $json:literal, { $($field:ident: $ty:ty = $token:ident via $read:ident),* $(,)? }) => {
+        #[derive(Clone, Debug, PartialEq)]
+        pub struct $name {
+            pub iid: Iid,
+            $(pub $field: Option<$ty>,)*
+        }
+        impl sealed::Sealed for $name {}
+        impl Model for $name {
+            type Schema = Shop;
+            const TYPE_ID_JSON: &'static str = $json;
+        }
+        impl ThingModel for $name {
+            fn thing_kind() -> ThingKind {
+                ThingKind::$kind
+            }
+        }
+        impl NominalUpcast<$name> for $name {}
+        impl MaterializeModel for $name {
+            fn materialize(row: &HydratedRow, _: &HydrationCapability) -> Result<Self, ValidationError> {
+                if row.type_id_json() != Self::TYPE_ID_JSON {
+                    return Err(ValidationError::new(
+                        ValidationPath::root().path(),
+                        ErrorCode::WRONG_CONCRETE_MODEL_TYPE,
+                    ));
+                }
+                Ok(Self {
+                    iid: iid(row)?,
+                    $($field: owned(row, $name::$token.owns_id_json()).and_then(|value| value.$read().map(Into::into)),)*
+                })
+            }
+        }
+    };
+}
+
+read_model!(Item, Entity, r#"{"kind":"entity","label":"item"}"#, {
+    item_id: String = ITEM_ID via as_string,
+    stock: i64 = STOCK via as_long,
+    price: i64 = PRICE via as_long,
+});
+read_model!(Account, Entity, r#"{"kind":"entity","label":"account"}"#, {
+    account_id: String = ACCOUNT_ID via as_string,
+    balance: i64 = BALANCE via as_long,
+});
+read_model!(Purchase, Relation, r#"{"kind":"relation","label":"purchase"}"#, {
+    order_id: String = ORDER_ID via as_string,
+});
+
+// Every field of the race schema is optional: no keys, no cardinalities.
+impl FieldKind<Item> for String {
+    type Kind = Optional;
+}
+impl FieldKind<Item> for i64 {
+    type Kind = Optional;
+}
+impl FieldKind<Account> for String {
+    type Kind = Optional;
+}
+impl FieldKind<Account> for i64 {
+    type Kind = Optional;
+}
+impl FieldKind<Purchase> for String {
+    type Kind = Optional;
+}
+
+/// The players of `purchase:buyer`.
+pub struct PurchaseBuyer;
+impl RolePlayer<Account> for PurchaseBuyer {}
+/// The players of `purchase:item`.
+pub struct PurchaseItem;
+impl RolePlayer<Item> for PurchaseItem {}
+
+impl Item {
+    pub const ITEM_ID: FieldToken<Item, String> = FieldToken::new(
+        r#"{"attribute":"item-id","owner":{"kind":"entity","label":"item"}}"#,
+        "{}",
+    );
+    pub const STOCK: FieldToken<Item, i64> = FieldToken::new(
+        r#"{"attribute":"stock","owner":{"kind":"entity","label":"item"}}"#,
+        "{}",
+    );
+    pub const PRICE: FieldToken<Item, i64> = FieldToken::new(
+        r#"{"attribute":"price","owner":{"kind":"entity","label":"item"}}"#,
+        "{}",
+    );
+    /// The item with this id (the generator emits `get` for an `@key`).
+    pub fn get(item_id: impl Arg<String>) -> Binding<Item, AtMostOne> {
+        Binding::__get(Self::ITEM_ID, item_id)
+    }
+    pub fn all() -> Binding<Item> {
+        Binding::__all()
+    }
+    pub fn where_(condition: Cond<Item>) -> Binding<Item> {
+        Self::all().where_(condition)
+    }
+    pub fn insert() -> Insert<Item> {
+        Insert::__new()
+    }
+    pub fn put() -> Insert<Item, One, Put> {
+        Insert::__new()
+    }
+}
+pub trait ItemFields {
+    fn item_id(&self) -> Expr<String>;
+    fn stock(&self) -> Expr<i64>;
+    fn price(&self) -> Expr<i64>;
+}
+impl<C> ItemFields for Binding<Item, C> {
+    fn item_id(&self) -> Expr<String> {
+        self.__field(Item::ITEM_ID)
+    }
+    fn stock(&self) -> Expr<i64> {
+        self.__field(Item::STOCK)
+    }
+    fn price(&self) -> Expr<i64> {
+        self.__field(Item::PRICE)
+    }
+}
+pub trait ItemInsert<C: Card, V> {
+    fn item_id<A: Arg<String>>(self, value: A) -> Insert<Item, C::Join<A::Card>, V>;
+    fn stock<A: Arg<i64>>(self, value: A) -> Insert<Item, C::Join<A::Card>, V>;
+    fn price<A: Arg<i64>>(self, value: A) -> Insert<Item, C::Join<A::Card>, V>;
+}
+impl<C: Card, V: Verb> ItemInsert<C, V> for Insert<Item, C, V> {
+    fn item_id<A: Arg<String>>(self, value: A) -> Insert<Item, C::Join<A::Card>, V> {
+        self.__field(Item::ITEM_ID, value)
+    }
+    fn stock<A: Arg<i64>>(self, value: A) -> Insert<Item, C::Join<A::Card>, V> {
+        self.__field(Item::STOCK, value)
+    }
+    fn price<A: Arg<i64>>(self, value: A) -> Insert<Item, C::Join<A::Card>, V> {
+        self.__field(Item::PRICE, value)
+    }
+}
+
+impl Account {
+    pub const ACCOUNT_ID: FieldToken<Account, String> = FieldToken::new(
+        r#"{"attribute":"account-id","owner":{"kind":"entity","label":"account"}}"#,
+        "{}",
+    );
+    pub const BALANCE: FieldToken<Account, i64> = FieldToken::new(
+        r#"{"attribute":"balance","owner":{"kind":"entity","label":"account"}}"#,
+        "{}",
+    );
+    pub fn get(account_id: impl Arg<String>) -> Binding<Account, AtMostOne> {
+        Binding::__get(Self::ACCOUNT_ID, account_id)
+    }
+    pub fn all() -> Binding<Account> {
+        Binding::__all()
+    }
+    pub fn where_(condition: Cond<Account>) -> Binding<Account> {
+        Self::all().where_(condition)
+    }
+    pub fn insert() -> Insert<Account> {
+        Insert::__new()
+    }
+    pub fn put() -> Insert<Account, One, Put> {
+        Insert::__new()
+    }
+}
+pub trait AccountFields {
+    fn account_id(&self) -> Expr<String>;
+    fn balance(&self) -> Expr<i64>;
+}
+impl<C> AccountFields for Binding<Account, C> {
+    fn account_id(&self) -> Expr<String> {
+        self.__field(Account::ACCOUNT_ID)
+    }
+    fn balance(&self) -> Expr<i64> {
+        self.__field(Account::BALANCE)
+    }
+}
+pub trait AccountInsert<C: Card, V> {
+    fn account_id<A: Arg<String>>(self, value: A) -> Insert<Account, C::Join<A::Card>, V>;
+    fn balance<A: Arg<i64>>(self, value: A) -> Insert<Account, C::Join<A::Card>, V>;
+}
+impl<C: Card, V: Verb> AccountInsert<C, V> for Insert<Account, C, V> {
+    fn account_id<A: Arg<String>>(self, value: A) -> Insert<Account, C::Join<A::Card>, V> {
+        self.__field(Account::ACCOUNT_ID, value)
+    }
+    fn balance<A: Arg<i64>>(self, value: A) -> Insert<Account, C::Join<A::Card>, V> {
+        self.__field(Account::BALANCE, value)
+    }
+}
+
+impl Purchase {
+    pub const ORDER_ID: FieldToken<Purchase, String> = FieldToken::new(
+        r#"{"attribute":"order-id","owner":{"kind":"relation","label":"purchase"}}"#,
+        "{}",
+    );
+    pub const BUYER: RoleToken<Purchase, PurchaseBuyer> =
+        RoleToken::new(r#"{"declaring_relation":"purchase","label":"buyer"}"#, "{}");
+    pub const ITEM: RoleToken<Purchase, PurchaseItem> =
+        RoleToken::new(r#"{"declaring_relation":"purchase","label":"item"}"#, "{}");
+    pub fn all() -> Binding<Purchase> {
+        Binding::__all()
+    }
+    pub fn where_(condition: Cond<Purchase>) -> Binding<Purchase> {
+        Self::all().where_(condition)
+    }
+    pub fn insert() -> Insert<Purchase> {
+        Insert::__new()
+    }
+}
+pub trait PurchaseInsert<C: Card, V> {
+    fn order_id<A: Arg<String>>(self, value: A) -> Insert<Purchase, C::Join<A::Card>, V>;
+    fn buyer<P: ThingModel, PC>(self, player: &Binding<P, PC>) -> Insert<Purchase, Many, V>
+    where
+        PurchaseBuyer: RolePlayer<P>;
+    fn item<P: ThingModel, PC>(self, player: &Binding<P, PC>) -> Insert<Purchase, Many, V>
+    where
+        PurchaseItem: RolePlayer<P>;
+}
+impl<C: Card, V: Verb> PurchaseInsert<C, V> for Insert<Purchase, C, V> {
+    fn order_id<A: Arg<String>>(self, value: A) -> Insert<Purchase, C::Join<A::Card>, V> {
+        self.__field(Purchase::ORDER_ID, value)
+    }
+    fn buyer<P: ThingModel, PC>(self, player: &Binding<P, PC>) -> Insert<Purchase, Many, V>
+    where
+        PurchaseBuyer: RolePlayer<P>,
+    {
+        self.__player(Purchase::BUYER, player)
+    }
+    fn item<P: ThingModel, PC>(self, player: &Binding<P, PC>) -> Insert<Purchase, Many, V>
+    where
+        PurchaseItem: RolePlayer<P>,
+    {
+        self.__player(Purchase::ITEM, player)
+    }
+}

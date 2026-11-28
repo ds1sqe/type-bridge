@@ -1,0 +1,343 @@
+//! Firing and staging plans: `read`, `write`, and typed transactions.
+
+use std::marker::PhantomData;
+use std::sync::Arc;
+
+use type_bridge_orm::step_program::{StagedStep, StepError, StepOutcome, StepProgram};
+use type_bridge_orm::{AnswerCancellation, InstalledRuntimeProjection, ProjectedQueryOrigin};
+
+use super::decode::{Decoding, result_shape};
+use super::{AllowedIn, Decode, IntoPlan, OfSchema, Read, ReadOnly, Write};
+use crate::plan::PlanSchema;
+use crate::staged::{TransactionKind, TransactionOptions};
+use crate::{Connection, Database, Error, ProxyDatabase, Result};
+use type_bridge_orm::_registry::DescriptorRegistry;
+
+/// Build `plan` under its package.
+pub(super) fn program<P: IntoPlan + ?Sized>(plan: &P) -> Result<StepProgram> {
+    let (step, fault) = plan.__statement();
+    fault.check()?;
+    crate::__steps::program::<P::Schema>(&step)
+}
+
+fn step_error(error: StepError) -> Error {
+    match error {
+        StepError::Pending(error) => Error::from_pending(error),
+        StepError::Commit(error) => Error::from_commit(*error),
+        StepError::Answer(diagnostic) => Error::from_contract_diagnostic(diagnostic),
+    }
+}
+
+fn options(kind: TransactionKind) -> TransactionOptions {
+    TransactionOptions::default().with_kind(kind)
+}
+
+/// A transaction of kind `K` ([`Read`] or [`Write`]) over plans of package
+/// `S`: [`Self::stage`] queues plans, [`Self::commit`] runs them in order as
+/// one provider transaction, and each [`Staged`] result resolves after it.
+/// A read transaction refuses write plans at compile time.
+pub struct Transaction<S: crate::schema::Schema, K> {
+    inner: crate::staged::Transaction<S>,
+    marker: PhantomData<fn() -> K>,
+}
+
+impl<S: crate::schema::Schema, K> std::fmt::Debug for Transaction<S, K> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.inner.fmt(formatter)
+    }
+}
+
+impl<S: PlanSchema, K> Transaction<S, K> {
+    fn new(inner: crate::staged::Transaction<S>) -> Self {
+        Self {
+            inner,
+            marker: PhantomData,
+        }
+    }
+
+    /// Queue `plan`; nothing is sent until [`Self::commit`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an invalid literal or token the plan was built from, its
+    /// validation failures, `plan_result_shape` when its result does not fit
+    /// its type, or the transaction's refusal (`transaction_closed`).
+    pub fn stage<P: IntoPlan>(&mut self, plan: P) -> Result<Staged<P::Out>>
+    where
+        P::Kind: AllowedIn<K>,
+        P::Schema: OfSchema<S>,
+    {
+        let program = program(&plan)?;
+        if !P::Out::__accepts(program.result()) {
+            return Err(result_shape());
+        }
+        let staged =
+            crate::__steps::stage(&program, &mut self.inner).map_err(Error::from_pending)?;
+        let installed = P::Schema::package().verify_and_install()?;
+        let registry = crate::session::build_match_registry(&installed)?;
+        Ok(Staged {
+            staged,
+            program,
+            origin: self.inner.origin().clone(),
+            installed,
+            registry,
+            marker: PhantomData,
+        })
+    }
+
+    /// Run every staged plan in order as one provider transaction and
+    /// resolve their results; a read transaction is closed instead.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failing plan's typed failure; nothing was stored unless
+    /// the failure says the outcome is unknown.
+    pub async fn commit(&mut self) -> Result<()> {
+        self.inner.commit().await
+    }
+
+    /// Discard the staged plans and keep the transaction usable.
+    ///
+    /// # Errors
+    ///
+    /// Returns `transaction_closed` after [`Self::close`].
+    pub fn rollback(&mut self) -> Result<()> {
+        self.inner.rollback()
+    }
+
+    /// Discard the staged plans and end the transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns `transaction_closed` when already closed.
+    pub fn close(&mut self) -> Result<()> {
+        self.inner.close()
+    }
+}
+
+/// A staged plan's result, available after its transaction commits.
+pub struct Staged<T> {
+    staged: StagedStep,
+    program: StepProgram,
+    origin: ProjectedQueryOrigin,
+    installed: Arc<InstalledRuntimeProjection>,
+    registry: Arc<DescriptorRegistry>,
+    marker: PhantomData<fn() -> T>,
+}
+
+impl<T> std::fmt::Debug for Staged<T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Staged").finish_non_exhaustive()
+    }
+}
+
+impl<T: Decode> Staged<T> {
+    /// The committed result.
+    ///
+    /// # Errors
+    ///
+    /// Returns the transaction's failure, an error before it committed,
+    /// `query_model_exactly_one` when a one-row result has none or several,
+    /// or a model that fails hydration.
+    pub fn result(&self) -> Result<T> {
+        let outcome = self.staged.outcome().map_err(step_error)?;
+        let plan = self.program.plans().first().ok_or_else(result_shape)?;
+        let companion = match &outcome {
+            StepOutcome::Models(proof) => Some(
+                self.origin
+                    .clone()
+                    .materialize_borrowed_with_budget(
+                        &self.installed,
+                        &self.registry,
+                        proof.request(),
+                        proof.result(),
+                        Default::default(),
+                        &AnswerCancellation::default(),
+                        None,
+                    )
+                    .map(|(value, _)| value)
+                    .map_err(Error::from_sdk)?,
+            ),
+            _ => None,
+        };
+        T::__decode(
+            &outcome,
+            &Decoding {
+                plan,
+                models: companion
+                    .as_ref()
+                    .map(|value| (value, self.installed.as_ref())),
+            },
+        )
+    }
+}
+
+impl<S: PlanSchema> Database<S> {
+    /// Fire a read plan in its own read transaction.
+    ///
+    /// # Errors
+    ///
+    /// As [`Transaction::stage`], [`Transaction::commit`] and
+    /// [`Staged::result`].
+    pub async fn read<P: IntoPlan>(&self, plan: P) -> Result<P::Out>
+    where
+        P::Kind: ReadOnly,
+        P::Schema: OfSchema<S>,
+    {
+        let mut transaction = self.read_transaction().await?;
+        let staged = transaction.stage(plan)?;
+        transaction.commit().await?;
+        staged.result()
+    }
+
+    /// Fire a plan in its own write transaction and commit it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Transaction::stage`], [`Transaction::commit`] and
+    /// [`Staged::result`].
+    pub async fn write<P: IntoPlan>(&self, plan: P) -> Result<P::Out>
+    where
+        P::Schema: OfSchema<S>,
+    {
+        let mut transaction = self.write_transaction().await?;
+        let staged = transaction.stage(plan)?;
+        transaction.commit().await?;
+        staged.result()
+    }
+
+    /// Begin a read transaction; nothing opens until it commits.
+    ///
+    /// # Errors
+    ///
+    /// None on a direct database; the signature matches the proxy's.
+    pub async fn read_transaction(&self) -> Result<Transaction<S, Read>> {
+        Ok(Transaction::new(
+            self.transaction(options(TransactionKind::Read)),
+        ))
+    }
+
+    /// Begin a write transaction; nothing opens until it commits.
+    ///
+    /// # Errors
+    ///
+    /// None on a direct database; the signature matches the proxy's.
+    pub async fn write_transaction(&self) -> Result<Transaction<S, Write>> {
+        Ok(Transaction::new(
+            self.transaction(options(TransactionKind::Write)),
+        ))
+    }
+}
+
+impl<S: PlanSchema> ProxyDatabase<S> {
+    /// Fire a read plan in its own read transaction over the proxy.
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::read`], and the proxy's transport failures.
+    pub async fn read<P: IntoPlan>(&self, plan: P) -> Result<P::Out>
+    where
+        P::Kind: ReadOnly,
+        P::Schema: OfSchema<S>,
+    {
+        let mut transaction = self.read_transaction().await?;
+        let staged = transaction.stage(plan)?;
+        transaction.commit().await?;
+        staged.result()
+    }
+
+    /// Fire a plan in its own write transaction over the proxy.
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::write`], and the proxy's transport failures.
+    pub async fn write<P: IntoPlan>(&self, plan: P) -> Result<P::Out>
+    where
+        P::Schema: OfSchema<S>,
+    {
+        let mut transaction = self.write_transaction().await?;
+        let staged = transaction.stage(plan)?;
+        transaction.commit().await?;
+        staged.result()
+    }
+
+    /// Begin a read transaction over the proxy.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error before `with_schema`, or when the staged
+    /// advertisement cannot be fetched or decoded.
+    pub async fn read_transaction(&self) -> Result<Transaction<S, Read>> {
+        self.transaction(options(TransactionKind::Read))
+            .await
+            .map(Transaction::new)
+    }
+
+    /// Begin a write transaction over the proxy.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::read_transaction`].
+    pub async fn write_transaction(&self) -> Result<Transaction<S, Write>> {
+        self.transaction(options(TransactionKind::Write))
+            .await
+            .map(Transaction::new)
+    }
+}
+
+impl<S: PlanSchema> Connection<S> {
+    /// Fire a read plan on the configured route.
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::read`] or [`ProxyDatabase::read`].
+    pub async fn read<P: IntoPlan>(&self, plan: P) -> Result<P::Out>
+    where
+        P::Kind: ReadOnly,
+        P::Schema: OfSchema<S>,
+    {
+        match self {
+            Self::Direct(database) => database.read(plan).await,
+            Self::Proxy(proxy) => proxy.read(plan).await,
+        }
+    }
+
+    /// Fire a plan on the configured route and commit it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::write`] or [`ProxyDatabase::write`].
+    pub async fn write<P: IntoPlan>(&self, plan: P) -> Result<P::Out>
+    where
+        P::Schema: OfSchema<S>,
+    {
+        match self {
+            Self::Direct(database) => database.write(plan).await,
+            Self::Proxy(proxy) => proxy.write(plan).await,
+        }
+    }
+
+    /// Begin a read transaction on the configured route.
+    ///
+    /// # Errors
+    ///
+    /// As [`ProxyDatabase::read_transaction`].
+    pub async fn read_transaction(&self) -> Result<Transaction<S, Read>> {
+        match self {
+            Self::Direct(database) => database.read_transaction().await,
+            Self::Proxy(proxy) => proxy.read_transaction().await,
+        }
+    }
+
+    /// Begin a write transaction on the configured route.
+    ///
+    /// # Errors
+    ///
+    /// As [`ProxyDatabase::write_transaction`].
+    pub async fn write_transaction(&self) -> Result<Transaction<S, Write>> {
+        match self {
+            Self::Direct(database) => database.write_transaction().await,
+            Self::Proxy(proxy) => proxy.write_transaction().await,
+        }
+    }
+}

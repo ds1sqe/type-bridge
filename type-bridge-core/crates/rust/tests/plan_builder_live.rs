@@ -11,44 +11,13 @@ mod staged_live;
 #[path = "support/purchase_models.rs"]
 mod purchase_models;
 
-use std::future::Future;
-use std::pin::Pin;
+#[path = "support/router_exchange.rs"]
+mod router_exchange;
 
-use axum::Router;
-
+use router_exchange::RouterExchange;
 use staged_live::{
-    LivePolicy, call, connect_options, drop_database, proxy_with, row_count, seeded, state,
+    LivePolicy, connect_options, drop_database, proxy_with, row_count, seeded, state,
 };
-
-/// The SDK's proxy route: every exchange goes to the in-process router.
-struct RouterExchange(Router);
-
-impl type_bridge::ProxyExchange for RouterExchange {
-    fn capabilities(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = type_bridge::Result<Vec<u8>>> + Send + '_>> {
-        Box::pin(async { Ok(call(&self.0, "GET", "/v3/capabilities", Vec::new()).await) })
-    }
-
-    fn exchange<'a>(
-        &'a self,
-        request: &'a [u8],
-    ) -> Pin<Box<dyn Future<Output = type_bridge::Result<Vec<u8>>> + Send + 'a>> {
-        Box::pin(async { Ok(call(&self.0, "POST", "/v3/staged", request.to_vec()).await) })
-    }
-
-    fn authority_fingerprint(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = type_bridge::Result<Vec<u8>>> + Send + '_>> {
-        Box::pin(async { Ok(call(&self.0, "GET", "/v3/authority/fingerprint", Vec::new()).await) })
-    }
-
-    fn schema_authority(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = type_bridge::Result<Vec<u8>>> + Send + '_>> {
-        Box::pin(async { Ok(call(&self.0, "GET", "/v3/authority", Vec::new()).await) })
-    }
-}
 
 /// Authority on demand: the proxy's fingerprint names the purchase
 /// package's authority, the downloaded bytes verify without the package,
