@@ -3578,7 +3578,8 @@ async fn step_writes_run_once_per_tuple_of_what_their_steps_read() {
             .err()
             .map(|error| error.code().as_str().to_owned())
     };
-    // A sort by another purchase of the buyer would multiply the write.
+    // A sort by another purchase of the buyer, and steps reading different
+    // things, would each multiply a write.
     let (sorted, created) = order(
         "O8",
         vec![
@@ -3597,6 +3598,17 @@ async fn step_writes_run_once_per_tuple_of_what_their_steps_read() {
         multiplied.as_deref(),
         Some("query_plan_step_write_multiplies")
     );
+    let (by_account, _) = order("O9", vec![(role("buyer"), account.clone())]);
+    let split = refused(plan(&[
+        cross(&account, &item),
+        item.set(vec![(
+            owns(entity("item"), "stock"),
+            Value::literal(CanonicalValue::Long(1)),
+        )]),
+        by_account,
+    ]));
+    assert_eq!(split.as_deref(), Some("query_plan_step_write_multiplies"));
+
     // Read by its one step: one purchase per account and item.
     let (_, db) = seeded("step-write-tuples").await;
     db.execute_raw(

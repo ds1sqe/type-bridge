@@ -403,8 +403,8 @@ async fn step_columns_of_a_subtyped_relation_answer_its_subtypes() {
         let db = Arc::clone(&db);
         async move {
             db.execute_raw(
-                "define attribute name, value string; entity account, owns name @key, plays purchase:buyer; \
-                 relation purchase, relates buyer; relation rush sub purchase;",
+                "define attribute name, value string; entity account, owns name @key, plays purchase:buyer, \
+                 plays purchase:seller; relation purchase, relates buyer, relates seller; relation rush sub purchase;",
                 TxType::Schema,
             )
             .await
@@ -421,8 +421,8 @@ async fn step_columns_of_a_subtyped_relation_answer_its_subtypes() {
                 DocumentId::new("subtyped-columns.yaml").unwrap(),
                 "format: typebridge.schema/v2\nattributes:\n  name: { value: string }\n\
                  entities:\n  account:\n    owns:\n      name: { key: true }\n\
-                 relations:\n  purchase:\n    relates: { buyer: {} }\n  rush: { sub: purchase }\n\
-                 plays:\n  account:\n    purchase:\n      buyer: {}\n",
+                 relations:\n  purchase:\n    relates: { buyer: {}, seller: {} }\n  rush: { sub: purchase }\n\
+                 plays:\n  account:\n    purchase:\n      buyer: {}\n      seller: {}\n",
             )])
             .unwrap();
             let resolved = resolve(
@@ -488,10 +488,9 @@ async fn step_columns_of_a_subtyped_relation_answer_its_subtypes() {
                 read(vec![Column::Model(account.clone()), Column::Collect(listed)]).await,
                 [(None, Some(1)), (None, Some(1)), (None, Some(0))]
             );
-            // Read back after a write: moving every purchase to a3 answers
-            // the rush as a rush beside the purchase.
+            // Read back after a write: making a3 every purchase's seller
+            // answers the rush as a rush beside the purchase.
             let any = Thing::subtypes(TypeId::new(TypeKind::Relation, "purchase").unwrap());
-            let any = any.and(any.links(RoleId::new("purchase", "buyer").unwrap(), &account));
             let a3 = Thing::get(
                 TypeId::new(TypeKind::Entity, "account").unwrap(),
                 AttributeId::new("name").unwrap(),
@@ -501,10 +500,8 @@ async fn step_columns_of_a_subtyped_relation_answer_its_subtypes() {
                     ),
                 ),
             );
-            let role = || RoleId::new("purchase", "buyer").unwrap();
             let linked = type_bridge_contract::query_steps::plan(&[
-                any.step().link(&any, role(), &account, true),
-                any.step().link(&any, role(), &a3, false),
+                any.step().link(&any, RoleId::new("purchase", "seller").unwrap(), &a3, false),
                 select(vec![Column::Model(any.clone()), Column::Model(a3)]),
             ]);
             let program = StepProgram::new(Arc::clone(&registry), linked.record().unwrap()).unwrap();

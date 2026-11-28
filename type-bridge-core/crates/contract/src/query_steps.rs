@@ -1095,8 +1095,9 @@ fn matched_reads(things: &[Thing], values: &[&Value]) -> BTreeSet<usize> {
 /// A writing statement keeps distinct, before its first write, one tuple
 /// of the matched things its steps read, and each write runs once per
 /// tuple. So its sorts, groups, reductions and counts read only things its
-/// steps write, read or create: else a write would run once per match of
-/// what it does not read.
+/// steps write, read or create, and every write step reads each matched
+/// thing another reads, unless it is pinned to one by key or IID: else a
+/// write would run once per match of what it does not read.
 fn check_write_reads(node: &StepNode) -> Result<(), Diagnostic> {
     let multiplies =
         |message| Diagnostic::new(ErrorCode::QUERY_PLAN_STEP_WRITE_MULTIPLIES, message);
@@ -1147,6 +1148,42 @@ fn check_write_reads(node: &StepNode) -> Result<(), Diagnostic> {
     if outside(&shape_things, &read) {
         return Err(multiplies(
             "a writing statement sorts, groups, reduces and counts only things its steps write, read or create",
+        ));
+    }
+    let stages: Vec<BTreeSet<usize>> = node
+        .stages
+        .iter()
+        .filter_map(|stage| match stage {
+            Stage::Set(thing, fields) => Some(matched_reads(
+                std::slice::from_ref(thing),
+                &fields.iter().map(|(_, value)| value).collect::<Vec<_>>(),
+            )),
+            Stage::Unset(thing, _) | Stage::Delete(thing) => {
+                Some(matched_reads(std::slice::from_ref(thing), &[]))
+            }
+            Stage::Create {
+                fields, players, ..
+            } => Some(matched_reads(
+                &players
+                    .iter()
+                    .map(|(_, player)| player.clone())
+                    .collect::<Vec<_>>(),
+                &fields.iter().map(|(_, value)| value).collect::<Vec<_>>(),
+            )),
+            Stage::Link {
+                relation, player, ..
+            } => Some(matched_reads(&[relation.clone(), player.clone()], &[])),
+            Stage::Sort(_) | Stage::Offset(_) | Stage::Limit(_) | Stage::CreateRows { .. } => None,
+        })
+        .collect();
+    let every: BTreeSet<usize> = stages.iter().flatten().copied().collect();
+    // A write reading no matched thing runs at most once (`limit 1`).
+    if stages
+        .iter()
+        .any(|reads| !reads.is_empty() && *reads != every)
+    {
+        return Err(multiplies(
+            "each write step must read every matched thing another write step reads, or run once per match of it: split the plan",
         ));
     }
     Ok(())

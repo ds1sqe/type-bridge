@@ -1635,3 +1635,44 @@ fn a_writing_statement_sorts_groups_and_counts_only_what_it_writes_or_reads() {
         )]),
     ]));
 }
+
+#[test]
+fn every_write_step_reads_each_matched_thing_another_reads() {
+    // The restock reads only items and the insert only accounts: one
+    // combined tuple per item and account would restock each item once per
+    // account and give each account one purchase per item.
+    let account = Thing::exact(entity("account"));
+    let item = Thing::exact(entity("item"));
+    let (order, _) = insert(
+        purchase_type(),
+        vec![],
+        vec![(buyer_role(), account.clone())],
+    );
+    let split = plan(&[
+        cross(&account, &item),
+        item.set(vec![(owns(entity("item"), "stock"), long(1))]),
+        order,
+    ]);
+    assert_eq!(refusal(&split), "query_plan_step_write_multiplies");
+    // Each step reading both runs once per pair, as it should.
+    let (both, _) = insert(
+        purchase_type(),
+        vec![],
+        vec![(buyer_role(), account.clone()), (item_role(), item.clone())],
+    );
+    build(&plan(&[
+        cross(&account, &item),
+        item.set(vec![(
+            owns(entity("item"), "stock"),
+            Value::arith(
+                ArithOp::Sub,
+                item.field(attribute("stock")),
+                account.field(attribute("balance")),
+            ),
+        )]),
+        both,
+    ]));
+    // Things pinned by key match at most one: the design's purchase reads
+    // its item in one step and both in another.
+    build(&plan(&purchase_steps()));
+}
