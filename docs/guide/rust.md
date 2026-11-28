@@ -234,8 +234,10 @@ Each plan's Rust type is its answer, and mistakes are compile errors:
 
 `db.read` takes only plans that write nothing ("a write plan cannot be
 fired by `read`"). A setter takes only a value of its field's type, and a
-role only a binding of a model that can play it. Models of one generated
-package cannot be mixed with another's, in a plan or on a database.
+role only a binding of a model that can play it. Nothing of one generated
+package mixes with another's: a value read from another package's binding
+is refused in a condition, a `set` or an insert, as are its fields in a
+reduction, its steps in a plan and its plans on a database.
 
 A required member left unset, or a required list given no values, is
 refused with `missing_required_member` at that member before any I/O.

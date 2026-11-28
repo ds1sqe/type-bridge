@@ -290,14 +290,15 @@ impl Settable for Optional {}
 // ---- values ---------------------------------------------------------------
 
 /// A value inside a plan: a binding's field, a literal or arithmetic over
-/// them. `D` is the value's canonical domain (`i64`, `String`, ...).
-pub struct Expr<D> {
+/// them. `D` is the value's canonical domain (`i64`, `String`, ...) and `S`
+/// the generated package of the binding it is read from.
+pub struct Expr<D, S> {
     value: Value,
     fault: Fault,
-    marker: PhantomData<fn() -> D>,
+    marker: PhantomData<fn() -> (D, S)>,
 }
 
-impl<D> Expr<D> {
+impl<D, S> Expr<D, S> {
     fn new(value: Value, fault: Fault) -> Self {
         Self {
             value,
@@ -307,26 +308,27 @@ impl<D> Expr<D> {
     }
 }
 
-impl<D> Clone for Expr<D> {
+impl<D, S> Clone for Expr<D, S> {
     fn clone(&self) -> Self {
         Self::new(self.value.clone(), self.fault.clone())
     }
 }
 
-/// A literal or an expression where a value of domain `D` is expected.
+/// A literal, or an expression of package `S`, where a value of domain `D`
+/// is expected.
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` is not a value of type `{D}`",
-    label = "expected a `{D}`, or an expression of a `{D}` field"
+    message = "`{Self}` is not a value of type `{D}` of package `{S}`",
+    label = "expected a `{D}`, or an expression of a `{D}` field of the same package"
 )]
-pub trait Arg<D>: sealed::Sealed {
+pub trait Arg<D, S>: sealed::Sealed {
     /// [`One`] for a literal; [`Many`] for a value read from a binding.
     type Card: Card;
     #[doc(hidden)]
     fn __value(self) -> (Value, Fault);
 }
 
-impl<D> sealed::Sealed for Expr<D> {}
-impl<D> Arg<D> for Expr<D> {
+impl<D, S> sealed::Sealed for Expr<D, S> {}
+impl<D, S> Arg<D, S> for Expr<D, S> {
     type Card = Many;
     fn __value(self) -> (Value, Fault) {
         (self.value, self.fault)
@@ -358,7 +360,7 @@ fn literal(input: ScalarInput) -> (Value, Fault) {
 macro_rules! literals {
     ($($ty:ty => $domain:ty),* $(,)?) => {$(
         impl sealed::Sealed for $ty {}
-        impl Arg<$domain> for $ty {
+        impl<S> Arg<$domain, S> for $ty {
             type Card = One;
             fn __value(self) -> (Value, Fault) {
                 literal(Scalar::into_plan_scalar(self))
@@ -370,7 +372,7 @@ literals!(i64 => i64, bool => bool, f64 => CanonicalDouble, CanonicalDouble => C
     String => String, Decimal => Decimal, Date => Date, DateTime => DateTime,
     DateTimeTz => DateTimeTz, Duration => Duration);
 impl sealed::Sealed for str {}
-impl Arg<String> for &str {
+impl<S> Arg<String, S> for &str {
     type Card = One;
     fn __value(self) -> (Value, Fault) {
         literal(Scalar::into_plan_scalar(self.to_owned()))
@@ -383,9 +385,9 @@ impl Numeric for i64 {}
 impl Numeric for CanonicalDouble {}
 impl Numeric for Decimal {}
 
-impl<D: Numeric, R: Arg<D>> Sub<R> for Expr<D> {
-    type Output = Expr<D>;
-    fn sub(self, rhs: R) -> Expr<D> {
+impl<D: Numeric, S, R: Arg<D, S>> Sub<R> for Expr<D, S> {
+    type Output = Expr<D, S>;
+    fn sub(self, rhs: R) -> Expr<D, S> {
         let (rhs, fault) = rhs.__value();
         Expr::new(
             Value::arith(ArithOp::Sub, self.value, rhs),
@@ -394,9 +396,9 @@ impl<D: Numeric, R: Arg<D>> Sub<R> for Expr<D> {
     }
 }
 
-impl<D: Numeric, R: Arg<D>> Add<R> for Expr<D> {
-    type Output = Expr<D>;
-    fn add(self, rhs: R) -> Expr<D> {
+impl<D: Numeric, S, R: Arg<D, S>> Add<R> for Expr<D, S> {
+    type Output = Expr<D, S>;
+    fn add(self, rhs: R) -> Expr<D, S> {
         let (rhs, fault) = rhs.__value();
         Expr::new(
             Value::arith(ArithOp::Add, self.value, rhs),
@@ -405,16 +407,17 @@ impl<D: Numeric, R: Arg<D>> Add<R> for Expr<D> {
     }
 }
 
-/// What `set` writes into a field of domain `D` and kind `W`.
+/// What `set` writes into a field of domain `D` and kind `W` of package
+/// `S`.
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` cannot be written to a `{W}` field of type `{D}`",
-    label = "expected a `{D}`, or an expression of a `{D}` field"
+    message = "`{Self}` cannot be written to a `{W}` field of type `{D}` of package `{S}`",
+    label = "expected a `{D}`, or an expression of a `{D}` field of the same package"
 )]
-pub trait SetValue<D, W>: sealed::Sealed {
+pub trait SetValue<D, W, S>: sealed::Sealed {
     #[doc(hidden)]
     fn __assigned(self) -> (Value, Fault);
 }
-impl<D, W: Settable, T: Arg<D>> SetValue<D, W> for T {
+impl<D, W: Settable, S, T: Arg<D, S>> SetValue<D, W, S> for T {
     fn __assigned(self) -> (Value, Fault) {
         self.__value()
     }
@@ -503,7 +506,7 @@ macro_rules! comparisons {
     ($($(#[$doc:meta])* $name:ident => $op:ident),* $(,)?) => {$(
         $(#[$doc])*
         #[must_use]
-        pub fn $name(self, value: impl Arg<A::Domain>) -> Cond<Owner> {
+        pub fn $name(self, value: impl Arg<A::Domain, Owner::Schema>) -> Cond<Owner> {
             compare(self, ValueComparator::$op, value.__value())
         }
     )*};
@@ -643,7 +646,10 @@ impl<M, C> Binding<M, C> {
 impl<M: ThingModel> Binding<M, AtMostOne> {
     /// The thing whose key field `key` equals `value`; generated `get`.
     #[doc(hidden)]
-    pub fn __get<A: QueryValued>(key: FieldToken<M, A>, value: impl Arg<A::Domain>) -> Self {
+    pub fn __get<A: QueryValued>(
+        key: FieldToken<M, A>,
+        value: impl Arg<A::Domain, M::Schema>,
+    ) -> Self {
         let (type_id, fault) = type_of::<M>();
         let (owns, token_fault) = owns_of(key);
         let (value, value_fault) = value.__value();
@@ -690,7 +696,10 @@ impl<M: Model, C> Binding<M, C> {
 
     /// This binding's value of `field`; generated field accessors.
     #[doc(hidden)]
-    pub fn __field<O: Model, A: QueryValued>(&self, field: FieldToken<O, A>) -> Expr<A::Domain>
+    pub fn __field<O: Model, A: QueryValued>(
+        &self,
+        field: FieldToken<O, A>,
+    ) -> Expr<A::Domain, M::Schema>
     where
         M: NominalUpcast<O>,
     {
@@ -703,7 +712,7 @@ impl<M: Model, C> Binding<M, C> {
     pub fn set<O: Model, A: QueryValued + FieldKind<O>>(
         &self,
         field: FieldToken<O, A>,
-        value: impl SetValue<A::Domain, A::Kind>,
+        value: impl SetValue<A::Domain, A::Kind, M::Schema>,
     ) -> Set<M>
     where
         M: NominalUpcast<O>,
@@ -1038,7 +1047,7 @@ impl<M: Model> Set<M> {
     pub fn set<O: Model, A: QueryValued + FieldKind<O>>(
         mut self,
         field: FieldToken<O, A>,
-        value: impl SetValue<A::Domain, A::Kind>,
+        value: impl SetValue<A::Domain, A::Kind, M::Schema>,
     ) -> Self
     where
         M: NominalUpcast<O>,
@@ -1183,7 +1192,7 @@ impl<M: ThingModel, C, V: Verb> Insert<M, C, V> {
 
     /// Also write `field`; generated setters of single-valued fields.
     #[doc(hidden)]
-    pub fn __field<O: Model, A: QueryValued, X: Arg<A::Domain>>(
+    pub fn __field<O: Model, A: QueryValued, X: Arg<A::Domain, M::Schema>>(
         mut self,
         field: FieldToken<O, A>,
         value: X,
@@ -1207,7 +1216,7 @@ impl<M: ThingModel, C, V: Verb> Insert<M, C, V> {
     /// setters of multi-valued fields. A required field stays missing until
     /// it has a value.
     #[doc(hidden)]
-    pub fn __fields<O: Model, A: QueryValued, X: Arg<A::Domain>>(
+    pub fn __fields<O: Model, A: QueryValued, X: Arg<A::Domain, M::Schema>>(
         mut self,
         field: FieldToken<O, A>,
         values: impl IntoIterator<Item = X>,

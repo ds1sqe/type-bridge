@@ -121,7 +121,7 @@ impl Item {
         "{}",
     );
     /// The item with this id (the generator emits `get` for an `@key`).
-    pub fn get(item_id: impl Arg<String>) -> Binding<Item, AtMostOne> {
+    pub fn get(item_id: impl Arg<String, Shop>) -> Binding<Item, AtMostOne> {
         Binding::__get(Self::ITEM_ID, item_id)
     }
     pub fn all() -> Binding<Item> {
@@ -138,34 +138,34 @@ impl Item {
     }
 }
 pub trait ItemFields {
-    fn item_id(&self) -> Expr<String>;
-    fn stock(&self) -> Expr<i64>;
-    fn price(&self) -> Expr<i64>;
+    fn item_id(&self) -> Expr<String, Shop>;
+    fn stock(&self) -> Expr<i64, Shop>;
+    fn price(&self) -> Expr<i64, Shop>;
 }
 impl<C> ItemFields for Binding<Item, C> {
-    fn item_id(&self) -> Expr<String> {
+    fn item_id(&self) -> Expr<String, Shop> {
         self.__field(Item::ITEM_ID)
     }
-    fn stock(&self) -> Expr<i64> {
+    fn stock(&self) -> Expr<i64, Shop> {
         self.__field(Item::STOCK)
     }
-    fn price(&self) -> Expr<i64> {
+    fn price(&self) -> Expr<i64, Shop> {
         self.__field(Item::PRICE)
     }
 }
 pub trait ItemInsert<C: Card, V> {
-    fn item_id<A: Arg<String>>(self, value: A) -> Insert<Item, C::Join<A::Card>, V>;
-    fn stock<A: Arg<i64>>(self, value: A) -> Insert<Item, C::Join<A::Card>, V>;
-    fn price<A: Arg<i64>>(self, value: A) -> Insert<Item, C::Join<A::Card>, V>;
+    fn item_id<A: Arg<String, Shop>>(self, value: A) -> Insert<Item, C::Join<A::Card>, V>;
+    fn stock<A: Arg<i64, Shop>>(self, value: A) -> Insert<Item, C::Join<A::Card>, V>;
+    fn price<A: Arg<i64, Shop>>(self, value: A) -> Insert<Item, C::Join<A::Card>, V>;
 }
 impl<C: Card, V: Verb> ItemInsert<C, V> for Insert<Item, C, V> {
-    fn item_id<A: Arg<String>>(self, value: A) -> Insert<Item, C::Join<A::Card>, V> {
+    fn item_id<A: Arg<String, Shop>>(self, value: A) -> Insert<Item, C::Join<A::Card>, V> {
         self.__field(Item::ITEM_ID, value)
     }
-    fn stock<A: Arg<i64>>(self, value: A) -> Insert<Item, C::Join<A::Card>, V> {
+    fn stock<A: Arg<i64, Shop>>(self, value: A) -> Insert<Item, C::Join<A::Card>, V> {
         self.__field(Item::STOCK, value)
     }
-    fn price<A: Arg<i64>>(self, value: A) -> Insert<Item, C::Join<A::Card>, V> {
+    fn price<A: Arg<i64, Shop>>(self, value: A) -> Insert<Item, C::Join<A::Card>, V> {
         self.__field(Item::PRICE, value)
     }
 }
@@ -179,7 +179,7 @@ impl Account {
         r#"{"attribute":"balance","owner":{"kind":"entity","label":"account"}}"#,
         "{}",
     );
-    pub fn get(account_id: impl Arg<String>) -> Binding<Account, AtMostOne> {
+    pub fn get(account_id: impl Arg<String, Shop>) -> Binding<Account, AtMostOne> {
         Binding::__get(Self::ACCOUNT_ID, account_id)
     }
     pub fn all() -> Binding<Account> {
@@ -196,26 +196,26 @@ impl Account {
     }
 }
 pub trait AccountFields {
-    fn account_id(&self) -> Expr<String>;
-    fn balance(&self) -> Expr<i64>;
+    fn account_id(&self) -> Expr<String, Shop>;
+    fn balance(&self) -> Expr<i64, Shop>;
 }
 impl<C> AccountFields for Binding<Account, C> {
-    fn account_id(&self) -> Expr<String> {
+    fn account_id(&self) -> Expr<String, Shop> {
         self.__field(Account::ACCOUNT_ID)
     }
-    fn balance(&self) -> Expr<i64> {
+    fn balance(&self) -> Expr<i64, Shop> {
         self.__field(Account::BALANCE)
     }
 }
 pub trait AccountInsert<C: Card, V> {
-    fn account_id<A: Arg<String>>(self, value: A) -> Insert<Account, C::Join<A::Card>, V>;
-    fn balance<A: Arg<i64>>(self, value: A) -> Insert<Account, C::Join<A::Card>, V>;
+    fn account_id<A: Arg<String, Shop>>(self, value: A) -> Insert<Account, C::Join<A::Card>, V>;
+    fn balance<A: Arg<i64, Shop>>(self, value: A) -> Insert<Account, C::Join<A::Card>, V>;
 }
 impl<C: Card, V: Verb> AccountInsert<C, V> for Insert<Account, C, V> {
-    fn account_id<A: Arg<String>>(self, value: A) -> Insert<Account, C::Join<A::Card>, V> {
+    fn account_id<A: Arg<String, Shop>>(self, value: A) -> Insert<Account, C::Join<A::Card>, V> {
         self.__field(Account::ACCOUNT_ID, value)
     }
-    fn balance<A: Arg<i64>>(self, value: A) -> Insert<Account, C::Join<A::Card>, V> {
+    fn balance<A: Arg<i64, Shop>>(self, value: A) -> Insert<Account, C::Join<A::Card>, V> {
         self.__field(Account::BALANCE, value)
     }
 }
@@ -240,7 +240,7 @@ impl Purchase {
     }
 }
 pub trait PurchaseInsert<C: Card, V> {
-    fn order_id<A: Arg<String>>(self, value: A) -> Insert<Purchase, C::Join<A::Card>, V>;
+    fn order_id<A: Arg<String, Shop>>(self, value: A) -> Insert<Purchase, C::Join<A::Card>, V>;
     fn buyer<P: type_bridge::__codegen::Playing, PC>(
         self,
         player: &Binding<P, PC>,
@@ -255,7 +255,7 @@ pub trait PurchaseInsert<C: Card, V> {
         PurchaseItem: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>;
 }
 impl<C: Card, V: Verb> PurchaseInsert<C, V> for Insert<Purchase, C, V> {
-    fn order_id<A: Arg<String>>(self, value: A) -> Insert<Purchase, C::Join<A::Card>, V> {
+    fn order_id<A: Arg<String, Shop>>(self, value: A) -> Insert<Purchase, C::Join<A::Card>, V> {
         self.__field(Purchase::ORDER_ID, value)
     }
     fn buyer<P: type_bridge::__codegen::Playing, PC>(

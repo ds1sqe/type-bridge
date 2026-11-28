@@ -122,7 +122,7 @@ fn render_model(
             let ty = domain(projection, key_id)?;
             let _ = writeln!(
                 output,
-                "/// The `{name}` whose key `{key_name}` equals `{key_name}`: at most one.\npub fn get({key_name}: impl type_bridge::step::Arg<{ty}>) -> type_bridge::step::Binding<{name}, type_bridge::step::AtMostOne> {{ type_bridge::step::Binding::__get(Self::{token}, {key_name}) }}"
+                "/// The `{name}` whose key `{key_name}` equals `{key_name}`: at most one.\npub fn get({key_name}: impl type_bridge::step::Arg<{ty}, crate::AppSchema>) -> type_bridge::step::Binding<{name}, type_bridge::step::AtMostOne> {{ type_bridge::step::Binding::__get(Self::{token}, {key_name}) }}"
             );
         }
         let _ = writeln!(
@@ -177,11 +177,11 @@ fn render_model(
             let ty = domain(projection, id)?;
             let _ = writeln!(
                 declarations,
-                "  /// The binding's `{field_name}`.\n  fn {field_name}(&self) -> type_bridge::step::Expr<{ty}>;"
+                "  /// The binding's `{field_name}`.\n  fn {field_name}(&self) -> type_bridge::step::Expr<{ty}, crate::AppSchema>;"
             );
             let _ = writeln!(
                 bodies,
-                "  fn {field_name}(&self) -> type_bridge::step::Expr<{ty}> {{ self.__field({name}::{token}) }}"
+                "  fn {field_name}(&self) -> type_bridge::step::Expr<{ty}, crate::AppSchema> {{ self.__field({name}::{token}) }}"
             );
         }
         let _ = writeln!(
@@ -308,7 +308,9 @@ fn render_creates(
                 let parameter = &member.name;
                 match &member.kind {
                     MemberKind::Field(domain) => {
-                        generics.push(format!("A{index}: type_bridge::step::Arg<{domain}>"));
+                        generics.push(format!(
+                            "A{index}: type_bridge::step::Arg<{domain}, crate::AppSchema>"
+                        ));
                         if member.sequence {
                             params.push(format!("{parameter}: impl IntoIterator<Item = A{index}>"));
                         } else {
@@ -386,7 +388,7 @@ fn render_creates(
         match &member.kind {
             MemberKind::Field(domain) if member.sequence => {
                 let signature = format!(
-                    "fn {setter}<A: type_bridge::step::Arg<{domain}>>(self, values: impl IntoIterator<Item = A>) -> type_bridge::step::Insert<{name}, C::Join<A::Card>, V>"
+                    "fn {setter}<A: type_bridge::step::Arg<{domain}, crate::AppSchema>>(self, values: impl IntoIterator<Item = A>) -> type_bridge::step::Insert<{name}, C::Join<A::Card>, V>"
                 );
                 let _ = writeln!(
                     declarations,
@@ -400,7 +402,7 @@ fn render_creates(
             }
             MemberKind::Field(domain) => {
                 let signature = format!(
-                    "fn {setter}<A: type_bridge::step::Arg<{domain}>>(self, value: A) -> type_bridge::step::Insert<{name}, C::Join<A::Card>, V>"
+                    "fn {setter}<A: type_bridge::step::Arg<{domain}, crate::AppSchema>>(self, value: A) -> type_bridge::step::Insert<{name}, C::Join<A::Card>, V>"
                 );
                 let _ = writeln!(declarations, "  /// Set `{setter}`.\n  {signature};");
                 let _ = writeln!(

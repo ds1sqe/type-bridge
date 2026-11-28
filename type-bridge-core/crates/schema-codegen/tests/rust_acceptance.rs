@@ -4850,6 +4850,31 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "cannot be written in this role",
         ),
         (
+            "join-steps-of-two-packages",
+            "let _ = plan((foreign::Counter::all().delete(), counter.delete()));",
+            "joins steps of one generated package",
+        ),
+        (
+            "fire-on-another-packages-database",
+            "db.read(foreign::Counter::all()).await?;",
+            "cannot run on a database of package",
+        ),
+        (
+            "compare-with-another-packages-value",
+            "use foreign::CounterFields as _; let other = foreign::Counter::all(); let _ = Counter::where_(Counter::COUNTER_VALUE.eq(other.counter_value()));",
+            "of the same package",
+        ),
+        (
+            "set-another-packages-value",
+            "use foreign::CounterFields as _; let other = foreign::Counter::all(); let _ = counter.set(Counter::COUNTER_VALUE, other.counter_value());",
+            "of the same package",
+        ),
+        (
+            "insert-another-packages-value",
+            "use foreign::PersonFields as _; let other = foreign::Person::get(\"P2\"); let _ = Interaction::insert(other.identifier(), &person);",
+            "of the same package",
+        ),
+        (
             "a-step-outside-the-sdk",
             "struct Mine; impl type_bridge::step::Stage for Mine { type Schema = AppSchema; fn __step(&self) -> (type_bridge::__steps::Step, type_bridge::step::Fault) { unimplemented!() } }",
             "Sealed` is not satisfied",
