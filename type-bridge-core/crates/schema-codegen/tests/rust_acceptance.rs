@@ -4875,6 +4875,11 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "of the same package",
         ),
         (
+            "get-with-a-read-value",
+            "let _ = Interaction::get(person.identifier());",
+            "E0271",
+        ),
+        (
             "a-step-outside-the-sdk",
             "struct Mine; impl type_bridge::step::Stage for Mine { type Schema = AppSchema; fn __step(&self) -> (type_bridge::__steps::Step, type_bridge::step::Fault) { unimplemented!() } }",
             "Sealed` is not satisfied",

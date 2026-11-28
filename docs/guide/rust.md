@@ -124,6 +124,8 @@ Field tokens compare with `eq` and `ne`; ordered fields also with `lt`,
 `ends_with` and `like`. A comparison takes a literal or another binding's
 field (`Account::BALANCE.ge(item.price())`), and numbers take `+` and `-`.
 `sort` takes a token (ascending), `token.desc()`, or a tuple of them.
+`get` takes a literal key: a key read from another binding is a join,
+which may match several, and is spelled `Item::where_(Item::ITEM_ID.eq(..))`.
 `first()` answers `Option<M>`; `one()` answers `M` and refuses no row or
 several with `query_model_exactly_one`. An abstract root reads its concrete
 models through `Party::subtypes()`, typed as the generated family enum.

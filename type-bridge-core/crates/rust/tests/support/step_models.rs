@@ -121,7 +121,7 @@ impl Item {
         "{}",
     );
     /// The item with this id (the generator emits `get` for an `@key`).
-    pub fn get(item_id: impl Arg<String, Shop>) -> Binding<Item, AtMostOne> {
+    pub fn get(item_id: impl Arg<String, Shop, Card = One>) -> Binding<Item, AtMostOne> {
         Binding::__get(Self::ITEM_ID, item_id)
     }
     pub fn all() -> Binding<Item> {
@@ -179,7 +179,7 @@ impl Account {
         r#"{"attribute":"balance","owner":{"kind":"entity","label":"account"}}"#,
         "{}",
     );
-    pub fn get(account_id: impl Arg<String, Shop>) -> Binding<Account, AtMostOne> {
+    pub fn get(account_id: impl Arg<String, Shop, Card = One>) -> Binding<Account, AtMostOne> {
         Binding::__get(Self::ACCOUNT_ID, account_id)
     }
     pub fn all() -> Binding<Account> {

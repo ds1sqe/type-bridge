@@ -644,11 +644,13 @@ impl<M, C> Binding<M, C> {
 }
 
 impl<M: ThingModel> Binding<M, AtMostOne> {
-    /// The thing whose key field `key` equals `value`; generated `get`.
+    /// The thing whose key field `key` equals the literal `value`;
+    /// generated `get`. A key read from another binding is a join, which
+    /// may match several: `where_(KEY.eq(..))`.
     #[doc(hidden)]
     pub fn __get<A: QueryValued>(
         key: FieldToken<M, A>,
-        value: impl Arg<A::Domain, M::Schema>,
+        value: impl Arg<A::Domain, M::Schema, Card = One>,
     ) -> Self {
         let (type_id, fault) = type_of::<M>();
         let (owns, token_fault) = owns_of(key);
