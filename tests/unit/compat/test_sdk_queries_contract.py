@@ -124,8 +124,8 @@ def test_sdk_queries_proof_fragment_is_same_run_source_bound_and_closed() -> Non
                 "sources": [
                     "type-bridge-core/crates/node/src/match_runtime.rs",
                     "type-bridge-core/crates/node/src/plan_model_remote_runtime.rs",
-                    "type-bridge-core/crates/node/typescript/native.ts",
-                    "type-bridge-core/crates/node/typescript/runtime-projection.ts",
+                    "type-bridge-core/crates/node/typescript/internal/native.ts",
+                    "type-bridge-core/crates/node/typescript/internal/projection.ts",
                     "type-bridge-core/crates/schema-codegen/src/typescript/runtime.ts",
                     "type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/runtime_check.mjs",
                 ],
