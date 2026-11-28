@@ -391,6 +391,112 @@ async fn a_subtyped_relation_reached_through_links_matches_its_subtypes() {
 
 #[tokio::test]
 #[ignore = "requires TYPE_BRIDGE_OWNERSHIP_LIVE_DATABASE and TYPEDB_ADDRESS"]
+async fn step_columns_of_a_subtyped_relation_answer_its_subtypes() {
+    use type_bridge_contract::id::RoleId;
+    use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
+    use type_bridge_contract::query_plan::OrderDirection;
+    use type_bridge_contract::query_steps::{Column, Thing, select};
+    use type_bridge_orm::step_program::{StepOutcome, StepProgram};
+    use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
+    let db = database("_subtyped_columns").await;
+    let result = tokio::spawn({
+        let db = Arc::clone(&db);
+        async move {
+            db.execute_raw(
+                "define attribute name, value string; entity account, owns name @key, plays purchase:buyer; \
+                 relation purchase, relates buyer; relation rush sub purchase;",
+                TxType::Schema,
+            )
+            .await
+            .unwrap();
+            // a1 bought a purchase, a2 a rush, a3 nothing.
+            db.execute_raw(
+                "insert $a1 isa account, has name \"a1\"; $a2 isa account, has name \"a2\"; $a3 isa account, has name \"a3\"; \
+                 (buyer: $a1) isa purchase; (buyer: $a2) isa rush;",
+                TxType::Write,
+            )
+            .await
+            .unwrap();
+            let documents = SchemaDocumentSet::parse([(
+                DocumentId::new("subtyped-columns.yaml").unwrap(),
+                "format: typebridge.schema/v2\nattributes:\n  name: { value: string }\n\
+                 entities:\n  account:\n    owns:\n      name: { key: true }\n\
+                 relations:\n  purchase:\n    relates: { buyer: {} }\n  rush: { sub: purchase }\n\
+                 plays:\n  account:\n    purchase:\n      buyer: {}\n",
+            )])
+            .unwrap();
+            let resolved = resolve(
+                &normalize_documents(&documents).unwrap(),
+                &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+            )
+            .unwrap();
+            let installed = type_bridge_orm::InstalledRuntimeProjection::try_new(
+                project(
+                    &resolved,
+                    BindingTarget::Python,
+                    &ProjectionConfig::python(),
+                    &[ProjectionHandler::python_v1()],
+                    &[],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let registry = installed.manager_registry().unwrap();
+            let account = Thing::exact(TypeId::new(TypeKind::Entity, "account").unwrap());
+            let purchase_t = TypeId::new(TypeKind::Relation, "purchase").unwrap();
+            let buyer = RoleId::new("purchase", "buyer").unwrap();
+            let bought = Thing::subtypes(purchase_t.clone());
+            let bought = bought.and(bought.links(buyer.clone(), &account));
+            let listed = Thing::subtypes(purchase_t);
+            let listed = listed.and(listed.links(buyer, &account));
+            let read = |columns: Vec<Column>| {
+                let registry = Arc::clone(&registry);
+                let db = Arc::clone(&db);
+                let read = select(columns).sort(vec![(
+                    account.field(AttributeId::new("name").unwrap()),
+                    OrderDirection::Ascending,
+                )]);
+                async move {
+                    let program = StepProgram::new(registry, read.record().unwrap()).unwrap();
+                    let outcome = db.read_step(&program, Default::default()).await.unwrap();
+                    let StepOutcome::Models(models) = outcome else {
+                        panic!("rows of models, not {outcome:?}");
+                    };
+                    // Per row: the optional and the collected members.
+                    (0..models.row_count())
+                        .map(|row| {
+                            (
+                                models.optionals().first().map(|column| column.members(row).len()),
+                                models.collections().first().map(|column| column.members(row).len()),
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                }
+            };
+            // Required: a2's rush keeps its row.
+            assert_eq!(
+                read(vec![Column::Model(account.clone()), Column::Model(bought.clone())]).await,
+                [(None, None), (None, None)]
+            );
+            // Optional: a2's rush is present; only a3 has none.
+            assert_eq!(
+                read(vec![Column::Model(account.clone()), Column::Optional(bought)]).await,
+                [(Some(1), None), (Some(1), None), (Some(0), None)]
+            );
+            // Collected: a2 collects its rush; only a3 collects none.
+            assert_eq!(
+                read(vec![Column::Model(account.clone()), Column::Collect(listed)]).await,
+                [(None, Some(1)), (None, Some(1)), (None, Some(0))]
+            );
+        }
+    })
+    .await;
+    db.delete_database().await.unwrap();
+    result.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires TYPE_BRIDGE_OWNERSHIP_LIVE_DATABASE and TYPEDB_ADDRESS"]
 async fn a_count_over_several_input_rows_counts_each_row() {
     use type_bridge_contract::value::{CanonicalString, ValueTypeTag};
     let db = database("_rows").await;
