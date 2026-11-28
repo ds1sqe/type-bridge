@@ -32,7 +32,6 @@ function verifyInstalledPackage(installedRoot) {
     "PlanAuthority",
     "Database",
     "ensureDatabase",
-    "integer64",
     "plan",
     "select",
   ]) {
@@ -63,13 +62,10 @@ function verifyInstalledPackage(installedRoot) {
     "PlanBuilder",
     "StagedTransaction",
     "TransactionContext",
+    "integer64",
   ]) {
     assert.equal(Object.hasOwn(typeBridge, name), false, `${name} must be absent`);
   }
-  assert.deepEqual(typeBridge.integer64(9223372036854775807n), {
-    value_type: "long",
-    value: "9223372036854775807",
-  });
 
   assert.throws(
     () => requirePackage("@type-bridge/node/typed"),

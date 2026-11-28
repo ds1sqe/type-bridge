@@ -8,46 +8,7 @@ import { type Kind as StepKind, type Plan as StepPlan, type Results as StepResul
 import { type NativePlanAuthority } from "./internal/plan-internals.js";
 export { CommitConflict, CommitOutcomeUnknown, CommitRejected, RawQueryError, TypeBridgeError, } from "./errors.js";
 export type { ErrorCategory, ErrorCode, ErrorDetail, ErrorPathSegment, Failure, } from "./errors.js";
-export type ValueType = "string" | "long" | "double" | "boolean" | "date" | "datetime" | "datetime-tz" | "decimal" | "duration";
 export type TransactionType = "read" | "write" | "schema";
-export type AttributeValue = {
-    value_type: "string";
-    value: string;
-} | {
-    value_type: "long";
-    value: string;
-} | {
-    value_type: "double";
-    value: number;
-} | {
-    value_type: "boolean";
-    value: boolean;
-} | {
-    value_type: "date";
-    value: string;
-} | {
-    value_type: "datetime";
-    value: string;
-} | {
-    value_type: "datetime-tz";
-    value: string;
-} | {
-    value_type: "decimal";
-    value: string;
-} | {
-    value_type: "duration";
-    value: string;
-};
-export declare function string(value: string): AttributeValue;
-export declare function integer64(value: bigint): AttributeValue;
-export declare function integer64FromNumberUnsafe(value: number): AttributeValue;
-export declare function double64(value: number): AttributeValue;
-export declare function boolean(value: boolean): AttributeValue;
-export declare function date(value: string): AttributeValue;
-export declare function datetime(value: string): AttributeValue;
-export declare function datetimetz(value: string): AttributeValue;
-export declare function decimal(value: string): AttributeValue;
-export declare function duration(value: string): AttributeValue;
 export interface NativeDatabase {
     rawTransaction(kind: TransactionType): Promise<NativeRawTransaction>;
     executeQuery(query: string, kind: TransactionType): Promise<RawValue>;

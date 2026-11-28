@@ -23,9 +23,7 @@ test("the Node package root has an exact generated-only runtime surface", () => 
     "MigrationApprovalSet", "MigrationCancellation", "MigrationCatalog", "MigrationExecutionResources",
     "MigrationPlan", "MigrationPreview", "MigrationTransaction", "PlanAuthority",
     "RawQueryError", "RawTransaction", "TypeBridgeError",
-    "boolean", "count", "cross", "date", "datetime", "datetimetz", "debug", "decimal", "double64",
-    "duration", "ensureDatabase", "integer64", "integer64FromNumberUnsafe", "max", "mean", "median",
-    "min", "openMigrationCatalog", "optional", "plan", "select", "setDebugListener", "std", "string",
-    "sum",
+    "count", "cross", "debug", "ensureDatabase", "max", "mean", "median", "min",
+    "openMigrationCatalog", "optional", "plan", "select", "setDebugListener", "std", "sum",
   ]);
 });
