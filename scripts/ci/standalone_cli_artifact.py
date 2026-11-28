@@ -29,7 +29,11 @@ LICENSE_PATH = ROOT / "LICENSE"
 NOTICE_PATH = CORE / "crates/cli/THIRD_PARTY_NOTICES.md"
 CLI_MANIFEST = CORE / "crates/cli/Cargo.toml"
 TOOLCHAIN_INVENTORY = ROOT / "scripts/ci/cargo_release_inventory.toml"
-SDK = ROOT / "tests/contracts/sdk_conformance/administration/workspace"
+# The committed administration workspace stays on the retired
+# typedb-3.12.1/v1 profile, which this release refuses; the clean CLI runs its
+# committed native 3.13.6 copy, which the CLI tests keep equal to the native
+# per-run move.
+SDK = ROOT / "tests/contracts/sdk_conformance/administration/native-workspace"
 # The committed workspace keeps its historical format-1 backfill, which cannot
 # execute as new work; the connected smoke applies the regenerated format-2
 # history whose fingerprint is pinned here.

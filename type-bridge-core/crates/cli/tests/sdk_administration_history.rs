@@ -301,6 +301,34 @@ fn write_format2_administration_workspace() {
     support::prepare_administration_native_workspace_for(&destination, "typedb-3.13.6/v1");
 }
 
+/// The committed native workspace the standalone CLI artifact smokes copy is
+/// exactly what the native move to typedb-3.13.6/v1 writes.
+#[test]
+fn committed_native_workspace_is_the_native_move() {
+    fn tree(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let mut files = std::collections::BTreeMap::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(directory) = pending.pop() {
+            for entry in fs::read_dir(&directory).expect("workspace directory reads") {
+                let path = entry.expect("workspace entry reads").path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    let relative = path.strip_prefix(root).unwrap().to_path_buf();
+                    files.insert(relative, fs::read(&path).expect("workspace file reads"));
+                }
+            }
+        }
+        files
+    }
+    let temporary = tempfile::tempdir().expect("isolated workspace creates");
+    let written = temporary.path().join("workspace");
+    support::prepare_administration_native_workspace_for(&written, "typedb-3.13.6/v1");
+    let committed = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../tests/contracts/sdk_conformance/administration/native-workspace");
+    assert_eq!(tree(&written), tree(&committed));
+}
+
 /// The merged history every SDK producer opens beside its package history
 /// plans, offline, exactly what `merged-history-oracle.json` freezes.
 #[test]

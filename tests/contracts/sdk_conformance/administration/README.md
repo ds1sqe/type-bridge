@@ -27,7 +27,9 @@ release refuses the committed workspace as is. Each per-run copy moves to
 with the existing engine (native) or adds the bridge 2.3.x
 `migration upgrade-profile` authors. `profiles.json` pins the native history
 fingerprint; base history files stay unchanged, and profile-bridge replay has
-its own test.
+its own test. `native-workspace/` is the native copy, committed for the
+standalone CLI artifact smokes, which run without a Rust toolchain; a CLI test
+keeps it equal to what the native move writes.
 
 `workspace/` is the canonical administration source workspace and immutable migration
 fixture. Its four manifests were produced in order through the source-tree CLI:
