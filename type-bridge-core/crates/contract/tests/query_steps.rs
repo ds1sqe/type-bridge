@@ -9,8 +9,8 @@ use support::*;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::ValueComparator;
 use type_bridge_contract::query_plan::{
-    ArithOp, Expr, Operation, PlanBuilder, QueryOperand, QueryPattern, QueryPlan, Reducer, Site,
-    Stage, WriteReturns,
+    ArithOp, Expr, Operation, OrderDirection, PlanBuilder, QueryOperand, QueryPattern, QueryPlan,
+    Reducer, Site, Stage, WriteReturns,
 };
 use type_bridge_contract::query_steps::{
     Column, Condition, Models, ResultColumn, Step, StepResult, Thing, Value, cross, insert, plan,
@@ -1593,4 +1593,45 @@ fn a_write_answers_read_back_models_and_no_value() {
         ])),
         "query_plan_step_write_value"
     );
+}
+
+#[test]
+fn a_writing_statement_sorts_groups_and_counts_only_what_it_writes_or_reads() {
+    // The buyer's other purchases would make each write run once per
+    // purchase.
+    let buyer = Thing::exact(entity("account"));
+    let item = Thing::exact(entity("item"));
+    let other = Thing::exact(purchase_type());
+    let other = other.and(other.links(buyer_role(), &buyer));
+    let (order, created) = insert(
+        purchase_type(),
+        vec![],
+        vec![(buyer_role(), buyer.clone()), (item_role(), item.clone())],
+    );
+    let other_id = other.field(attribute("purchase-id"));
+    let restock = item.set(vec![(owns(entity("item"), "stock"), long(1))]);
+    for statement in [
+        plan(&[
+            order.clone(),
+            select(vec![Column::Model(created.clone())])
+                .sort(vec![(other_id.clone(), OrderDirection::Ascending)]),
+        ]),
+        restock.sort(vec![(other_id.clone(), OrderDirection::Ascending)]),
+        restock.reduce(vec![other_id.clone()], vec![(Reducer::Count, None)]),
+        plan(&[restock.clone(), cross(&buyer, &item).count()]),
+    ] {
+        assert_eq!(refusal(&statement), "query_plan_step_write_multiplies");
+    }
+    // What the write reads orders it.
+    build(&restock.sort(vec![(
+        item.field(attribute("price")),
+        OrderDirection::Ascending,
+    )]));
+    build(&plan(&[
+        order,
+        select(vec![Column::Model(created)]).sort(vec![(
+            buyer.field(attribute("balance")),
+            OrderDirection::Ascending,
+        )]),
+    ]));
 }

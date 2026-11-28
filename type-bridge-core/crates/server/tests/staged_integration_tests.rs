@@ -3534,6 +3534,109 @@ async fn step_write_row_ranges_hold_over_the_proxy_before_commit() {
     drop_database(direct).await;
 }
 
+/// A write runs once per tuple of what its steps read: a statement whose
+/// sort or count reads another thing, or whose steps read different
+/// matched things, is refused; read by every step, each pair is written
+/// once, live on 3.14.0.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn step_writes_run_once_per_tuple_of_what_their_steps_read() {
+    use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
+    use type_bridge_contract::query_plan::OrderDirection;
+    use type_bridge_contract::query_steps::{Column, Thing, Value, cross, insert, plan, select};
+    use type_bridge_contract::schema::OwnsFactId;
+    use type_bridge_orm::step_program::StepProgram;
+    if !staged_live::given_rows_supported("step_writes_run_once_per_tuple_of_what_their_steps_read")
+        .await
+    {
+        return;
+    }
+    let (registry, _) = step_registry();
+    let entity = |label| TypeId::new(TypeKind::Entity, label).unwrap();
+    let purchase = TypeId::new(TypeKind::Relation, "purchase").unwrap();
+    let role = |label| RoleId::new("purchase", label).unwrap();
+    let owns =
+        |owner: TypeId, name| OwnsFactId::new(owner, AttributeId::new(name).unwrap()).unwrap();
+    let account = Thing::exact(entity("account"));
+    let item = Thing::exact(entity("item"));
+    let other = Thing::exact(purchase.clone());
+    let other = other.and(other.links(role("buyer"), &account));
+    let order = |id: &str, players: Vec<(RoleId, Thing)>| {
+        insert(
+            purchase.clone(),
+            vec![(
+                owns(purchase.clone(), "order-id"),
+                Value::literal(text(id).unwrap()),
+            )],
+            players,
+        )
+    };
+    let refused = |statement: type_bridge_contract::query_steps::Step| {
+        statement
+            .record()
+            .and_then(|recorded| StepProgram::new(Arc::clone(&registry), recorded))
+            .err()
+            .map(|error| error.code().as_str().to_owned())
+    };
+    // A sort by another purchase of the buyer would multiply the write.
+    let (sorted, created) = order(
+        "O8",
+        vec![
+            (role("buyer"), account.clone()),
+            (role("item"), item.clone()),
+        ],
+    );
+    let multiplied = refused(plan(&[
+        sorted,
+        select(vec![Column::Model(created)]).sort(vec![(
+            other.field(AttributeId::new("order-id").unwrap()),
+            OrderDirection::Ascending,
+        )]),
+    ]));
+    assert_eq!(
+        multiplied.as_deref(),
+        Some("query_plan_step_write_multiplies")
+    );
+    // Read by its one step: one purchase per account and item.
+    let (_, db) = seeded("step-write-tuples").await;
+    db.execute_raw(
+        r#"insert $a2 isa account, has account-id "A2", has balance 10;"#,
+        TxType::Write,
+    )
+    .await
+    .expect("second account");
+    let (both, _) = order(
+        "P1",
+        vec![
+            (role("buyer"), account.clone()),
+            (role("item"), item.clone()),
+        ],
+    );
+    let program = StepProgram::new(
+        Arc::clone(&registry),
+        plan(&[cross(&account, &item), both])
+            .count()
+            .record()
+            .unwrap(),
+    )
+    .unwrap();
+    db.write_step(
+        &program,
+        type_bridge_orm::QueryExecutionResourceLimits::default(),
+    )
+    .await
+    .expect("purchases");
+    assert_eq!(
+        row_count(
+            &db,
+            r#"match $p isa purchase, has order-id "P1"; select $p;"#
+        )
+        .await,
+        2
+    );
+    drop_database(db).await;
+}
+
 /// A program runs in a transaction context its caller owns and commits,
 /// as a migration callback's: the purchase joins the caller's transaction,
 /// a read there sees it before the commit, and the caller's rollback

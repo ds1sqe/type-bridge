@@ -8262,6 +8262,11 @@
     },
     {
       "category": "invalid_plan",
+      "code": "query_plan_step_write_multiplies",
+      "message": "a write would run once per match of a thing it does not read"
+    },
+    {
+      "category": "invalid_plan",
       "code": "query_plan_step_write_value",
       "message": "a write answers models read back after it; a value comes from a read"
     },

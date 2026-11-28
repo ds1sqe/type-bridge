@@ -1065,6 +1065,93 @@ fn is_thing_iid_text(text: &str) -> bool {
     })
 }
 
+/// A thing that matches at most one: by its key, or by an IID literal.
+fn pinned(thing: &Thing) -> bool {
+    matches!(thing.root.as_ref(), Root::Matched { key: Some(_), .. })
+        || thing.conditions.iter().any(|condition| {
+            matches!(condition.0.as_ref(), ConditionNode::Compare {
+                left,
+                comparator: ValueComparator::Equal,
+                right,
+            } if iid_literal(left, right)
+                .or(iid_literal(right, left))
+                .is_some_and(|(iid, _)| iid.same(thing)))
+        })
+}
+
+/// The matched things `things` and `values` read that are not pinned, by
+/// identity.
+fn matched_reads(things: &[Thing], values: &[&Value]) -> BTreeSet<usize> {
+    let mut read = things.to_vec();
+    for value in values {
+        owners(value, &mut read);
+    }
+    read.iter()
+        .filter(|thing| matches!(thing.root.as_ref(), Root::Matched { .. }) && !pinned(thing))
+        .map(identity)
+        .collect()
+}
+
+/// A writing statement keeps distinct, before its first write, one tuple
+/// of the matched things its steps read, and each write runs once per
+/// tuple. So its sorts, groups, reductions and counts read only things its
+/// steps write, read or create: else a write would run once per match of
+/// what it does not read.
+fn check_write_reads(node: &StepNode) -> Result<(), Diagnostic> {
+    let multiplies =
+        |message| Diagnostic::new(ErrorCode::QUERY_PLAN_STEP_WRITE_MULTIPLIES, message);
+    let written = written_things(node);
+    let outside = |things: &[Thing], values: &[&Value]| {
+        matched_reads(things, values)
+            .iter()
+            .any(|thing| !written.contains(thing))
+    };
+    let columns = |columns: &[Column]| {
+        let mut things = Vec::new();
+        let mut values = Vec::new();
+        for column in columns {
+            match column {
+                Column::Model(thing) | Column::Optional(thing) | Column::Collect(thing) => {
+                    things.push(thing.clone());
+                }
+                Column::Value(value) => values.push(value.clone()),
+            }
+        }
+        (things, values)
+    };
+    let sorted: Vec<&Value> = node
+        .stages
+        .iter()
+        .filter_map(|stage| match stage {
+            Stage::Sort(terms) => Some(terms.iter().map(|(value, _)| value)),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let (shape_things, shape_values) = match &node.shape {
+        Shape::Count(selected) | Shape::Exists(selected) => columns(selected),
+        Shape::Reduce {
+            columns: selected,
+            groups,
+            reducers,
+        } => {
+            let (things, mut values) = columns(selected);
+            values.extend(groups.iter().cloned());
+            values.extend(reducers.iter().filter_map(|(_, value)| value.clone()));
+            (things, values)
+        }
+        Shape::Rows(_) | Shape::Written(_) | Shape::Created(_) => (vec![], vec![]),
+    };
+    let mut read: Vec<&Value> = sorted;
+    read.extend(shape_values.iter());
+    if outside(&shape_things, &read) {
+        return Err(multiplies(
+            "a writing statement sorts, groups, reduces and counts only things its steps write, read or create",
+        ));
+    }
+    Ok(())
+}
+
 /// The thing and IID text of `iid` compared to the literal `other`.
 fn iid_literal<'a>(iid: &'a Value, other: &'a Value) -> Option<(&'a Thing, &'a str)> {
     match (iid.0.as_ref(), other.0.as_ref()) {
@@ -1920,6 +2007,9 @@ impl Step {
                 ErrorCode::QUERY_PLAN_STEP_COLLECT_WRITE,
                 "a collected column is read only by a plan that does not write",
             ));
+        }
+        if writes {
+            check_write_reads(node)?;
         }
         // Selected and sorted values: one reading an optional column's
         // thing is read inside its `try`, absent with it.

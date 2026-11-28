@@ -1884,6 +1884,7 @@ codes! {
     QUERY_PLAN_STEP_ROWS_LITERAL = "query_plan_step_rows_literal", InvalidPlan, "insert_many and put_many rows hold literal fields only";
     QUERY_PLAN_STEP_THING_VALUE = "query_plan_step_thing_value", InvalidPlan, "a thing is a value only as a schema function's argument";
     QUERY_PLAN_STEP_VALUE_UNBOUND = "query_plan_step_value_unbound", InvalidPlan, "a sorted, selected, grouped, reduced or computed value must read a thing";
+    QUERY_PLAN_STEP_WRITE_MULTIPLIES = "query_plan_step_write_multiplies", InvalidPlan, "a write would run once per match of a thing it does not read";
     QUERY_PLAN_STEP_WRITE_VALUE = "query_plan_step_write_value", InvalidPlan, "a write answers models read back after it; a value comes from a read";
     // Several sites use this code with different texts.
     QUERY_PLAN_TRY_BINDING_SHARED = "query_plan_try_binding_shared", InvalidPlan, "Query plan try binding shared";
