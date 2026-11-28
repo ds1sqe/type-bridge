@@ -741,3 +741,38 @@ fn a_value_that_reads_no_thing_is_refused() {
     let constant = select(vec![Column::Value(long(1))]);
     assert_eq!(refusal(&constant), "query_plan_step_value_unbound");
 }
+
+fn selected(plan: &QueryPlan) -> Vec<TypeId> {
+    plan.pipeline()
+        .iter()
+        .find_map(|stage| match stage {
+            Stage::Select { bindings } => Some(bindings.clone()),
+            _ => None,
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|binding| {
+            plan.binding_types(binding)
+                .and_then(|types| types.iter().next().cloned())
+        })
+        .collect()
+}
+
+#[test]
+fn a_reduce_counts_the_rows_of_the_step_it_reduces() {
+    let account = Thing::exact(entity("account"));
+    let paid = Thing::exact(purchase_type());
+    let paid = paid.and(paid.links(buyer_role(), &account));
+    // Purchases per account keep each purchase distinct.
+    let per_account = paid.step().reduce(
+        vec![account.field(attribute("id"))],
+        vec![(Reducer::Count, None)],
+    );
+    assert!(selected(&build(&per_account)).contains(&purchase_type()));
+    // A count and a count reduce of one step keep the same rows.
+    let buyers = plan(&[paid.step(), account.step()]);
+    assert_eq!(
+        selected(&build(&buyers.count())),
+        selected(&build(&buyers.reduce(vec![], vec![(Reducer::Count, None)])))
+    );
+}

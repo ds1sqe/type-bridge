@@ -367,6 +367,8 @@ enum Shape {
     Count(Vec<Column>),
     Exists(Vec<Column>),
     Reduce {
+        /// What the reduced step returned: each of its rows is counted.
+        columns: Vec<Column>,
         groups: Vec<Value>,
         reducers: Vec<(Reducer, Option<Value>)>,
     },
@@ -409,7 +411,12 @@ fn shape_things(shape: &Shape) -> Vec<Thing> {
             }
         }
         Shape::Written(thing) | Shape::Created(thing, _) => things.push(thing.clone()),
-        Shape::Reduce { groups, reducers } => {
+        Shape::Reduce {
+            columns,
+            groups,
+            reducers,
+        } => {
+            things.extend(shape_things(&Shape::Rows(columns.clone())));
             for value in groups
                 .iter()
                 .chain(reducers.iter().filter_map(|(_, value)| value.as_ref()))
@@ -538,7 +545,14 @@ impl Step {
     /// Reduce the rows: one row without `groups`, one per group with them.
     #[must_use]
     pub fn reduce(&self, groups: Vec<Value>, reducers: Vec<(Reducer, Option<Value>)>) -> Self {
-        self.then(None, Shape::Reduce { groups, reducers })
+        self.then(
+            None,
+            Shape::Reduce {
+                columns: self.columns(),
+                groups,
+                reducers,
+            },
+        )
     }
 
     fn columns(&self) -> Vec<Column> {
@@ -1201,7 +1215,21 @@ impl Flatten {
                     }
                 }
             }
-            Shape::Reduce { groups, reducers } => {
+            Shape::Reduce {
+                columns,
+                groups,
+                reducers,
+            } => {
+                // Each row of the reduced step counts, as a typed reduction
+                // keeps its root: not each distinct group.
+                for column in columns {
+                    match column {
+                        Column::Model(thing) | Column::Optional(thing) => {
+                            things.push(thing.clone())
+                        }
+                        Column::Value(value) => values.push(value.clone()),
+                    }
+                }
                 values.extend(groups.iter().cloned());
                 values.extend(reducers.iter().filter_map(|(_, value)| value.clone()));
             }
@@ -1331,7 +1359,12 @@ impl Step {
             Shape::Written(thing) | Shape::Created(thing, _) => {
                 flatten.mention(thing, &mut pending);
             }
-            Shape::Reduce { groups, reducers } => {
+            Shape::Reduce {
+                columns,
+                groups,
+                reducers,
+            } => {
+                flatten.mention_columns(columns, &mut pending);
                 for value in groups {
                     flatten.mention_value(value, &mut pending);
                 }
@@ -1558,7 +1591,9 @@ impl Flatten {
                 self.builder.exists();
                 (StepResult::Exists, Models::None)
             }
-            Shape::Reduce { groups, reducers } => {
+            Shape::Reduce {
+                groups, reducers, ..
+            } => {
                 let groups = groups
                     .iter()
                     .map(|value| {
