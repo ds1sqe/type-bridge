@@ -38,6 +38,7 @@ def _report() -> dict[str, Any]:
                 "relocation": True,
             },
             "canonical-live-sources-compile": {"c17": True, "cpp17": True},
+            "canonical-live-sources-legacy-v2": JOURNEY.legacy_evidence(),
             "cli-smoke": {"commands": 5, "four-binding-generation": True, "relocation": True},
             "compile-negative": [
                 "gcc-c17",
@@ -67,6 +68,10 @@ def _live_report() -> dict[str, Any]:
             },
             "format": "typebridge.c-artifact-connected-observation/v1",
             "full-c17-marker-count": 63,
+            "legacy-v2-canonical-sources": {
+                **JOURNEY.legacy_evidence(),
+                "runtime-sha256": "d" * 64,
+            },
             "model-codec": {
                 "direct-remote-equal": True,
                 "files": {
@@ -245,6 +250,11 @@ def test_query_assembler_resolves_exactly_fourteen_steps(
             ("data-query-remote", "query", "stdout-sha256", "cpp17"),
             "b" * 64,
             "outcomes disagree",
+        ),
+        (
+            ("data-query-remote", "legacy-v2-canonical-sources", "until"),
+            "13.0",
+            "legacy-v2 source evidence",
         ),
         (("migration", "history-length"), 3, "migration journey"),
         (
