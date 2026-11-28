@@ -1346,3 +1346,38 @@ fn a_write_selecting_its_models_answers_them_as_rows() {
     ]);
     assert_eq!(refusal(&deleted), "query_plan_fetch_not_last");
 }
+
+#[test]
+fn unset_removes_fields_and_keeps_the_thing() {
+    use type_bridge_contract::query_plan::DeleteItem;
+    let (item, _) = purchase_things();
+    let price = owns(entity("item"), "price");
+    let cleared = item.unset(vec![price.clone()]);
+    let recorded = cleared.record().unwrap();
+    assert!(matches!(recorded.models, Models::Written { .. }));
+    let built = recorded.builder.build(&schema(), semantics()).unwrap();
+    let deletes: Vec<&DeleteItem> = built
+        .pipeline()
+        .iter()
+        .filter_map(|stage| match stage {
+            Stage::Delete { items } => Some(items),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert!(
+        matches!(deletes.as_slice(), [DeleteItem::Has { field, .. }] if *field == price),
+        "{:#?}",
+        built.pipeline()
+    );
+    // Beside a set in one statement.
+    let both = plan(&[
+        item.unset(vec![price]),
+        item.set(vec![(owns(entity("item"), "stock"), long(0))]),
+    ]);
+    both.record()
+        .unwrap()
+        .builder
+        .build(&schema(), semantics())
+        .unwrap();
+}

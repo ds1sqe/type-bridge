@@ -181,6 +181,14 @@ impl Thing {
     pub fn delete(&self) -> Step {
         self.step().delete(self)
     }
+
+    /// Remove `fields` from every matched thing, keeping a thing without
+    /// them; the plan answers the models it wrote. The SDKs spell this
+    /// `set(field=None)`.
+    #[must_use]
+    pub fn unset(&self, fields: Vec<OwnsFactId>) -> Step {
+        self.step().unset(self, fields)
+    }
 }
 
 #[derive(Debug)]
@@ -350,6 +358,7 @@ enum Stage {
     Offset(u64),
     Limit(u64),
     Set(Thing, Vec<(OwnsFactId, Value)>),
+    Unset(Thing, Vec<OwnsFactId>),
     Delete(Thing),
     Create {
         thing: Thing,
@@ -527,6 +536,17 @@ impl Step {
     pub fn set(&self, thing: &Thing, fields: Vec<(OwnsFactId, Value)>) -> Self {
         self.replaced(
             Some(Stage::Set(thing.clone(), fields)),
+            Shape::Written(thing.clone()),
+            false,
+        )
+    }
+
+    /// Remove `fields` from `thing` once per row; the plan answers the
+    /// models it wrote.
+    #[must_use]
+    pub fn unset(&self, thing: &Thing, fields: Vec<OwnsFactId>) -> Self {
+        self.replaced(
+            Some(Stage::Unset(thing.clone(), fields)),
             Shape::Written(thing.clone()),
             false,
         )
@@ -1443,7 +1463,7 @@ impl Flatten {
                         literals.push((Some(thing.clone()), field, value));
                     }
                 }
-                Stage::Delete(thing) => things.push(thing.clone()),
+                Stage::Unset(thing, _) | Stage::Delete(thing) => things.push(thing.clone()),
                 Stage::Create {
                     fields, players, ..
                 } => {
@@ -1656,7 +1676,7 @@ impl Step {
                         flatten.mention_value(value, &mut pending);
                     }
                 }
-                Stage::Delete(thing) => {
+                Stage::Unset(thing, _) | Stage::Delete(thing) => {
                     writes = true;
                     flatten.mention(thing, &mut pending);
                 }
@@ -1839,7 +1859,7 @@ impl Step {
         let reads_matched = |stage: &Stage| match stage {
             Stage::Sort(terms) => terms.iter().any(|(value, _)| value_matched(value)),
             Stage::Offset(_) | Stage::Limit(_) => false,
-            Stage::Set(thing, _) | Stage::Delete(thing) => matched(thing),
+            Stage::Set(thing, _) | Stage::Unset(thing, _) | Stage::Delete(thing) => matched(thing),
             Stage::Create {
                 fields, players, ..
             } => {
@@ -1903,6 +1923,12 @@ impl Step {
                     for (field, value) in fields {
                         let operand = flatten.operand(value)?;
                         flatten.builder.update(owner, field.clone(), operand);
+                    }
+                }
+                Stage::Unset(thing, fields) => {
+                    let owner = flatten.thing(thing)?;
+                    for field in fields {
+                        flatten.builder.delete_field(owner, field.clone());
                     }
                 }
                 Stage::Delete(thing) => {

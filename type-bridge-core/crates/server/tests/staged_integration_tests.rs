@@ -3534,6 +3534,89 @@ async fn step_write_row_ranges_hold_over_the_proxy_before_commit() {
     drop_database(direct).await;
 }
 
+/// `unset` removes a field and keeps the thing, beside a `set` in one
+/// statement; an item already without the field is kept and answered,
+/// alike directly, borrowed and over the proxy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn step_unset_removes_a_field_and_keeps_the_thing_on_every_target() {
+    use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
+    use type_bridge_contract::query_steps::{Thing, Value, plan};
+    use type_bridge_contract::schema::OwnsFactId;
+    use type_bridge_orm::QueryExecutionResourceLimits;
+    use type_bridge_orm::step_program::{StepOutcome, StepProgram};
+    if !staged_live::given_rows_supported(
+        "step_unset_removes_a_field_and_keeps_the_thing_on_every_target",
+    )
+    .await
+    {
+        return;
+    }
+    let (registry, declared) = step_registry();
+    let item_type = TypeId::new(TypeKind::Entity, "item").unwrap();
+    let owns = |name| OwnsFactId::new(item_type.clone(), AttributeId::new(name).unwrap()).unwrap();
+    let item = Thing::get(
+        item_type.clone(),
+        AttributeId::new("item-id").unwrap(),
+        Value::literal(text("I1").unwrap()),
+    );
+    let program = StepProgram::new(
+        Arc::clone(&registry),
+        plan(&[
+            item.unset(vec![owns("price")]),
+            item.set(vec![(
+                owns("stock"),
+                Value::literal(CanonicalValue::Long(5)),
+            )]),
+        ])
+        .record()
+        .unwrap(),
+    )
+    .unwrap();
+    let written = |outcome: StepOutcome| match outcome {
+        StepOutcome::Models(models) => models.row_count(),
+        other => panic!("the item's model, not {other:?}"),
+    };
+    let cleared =
+        r#"match $i isa item, has item-id "I1", has stock 5; not { $i has price $p; }; select $i;"#;
+    let limits = QueryExecutionResourceLimits::default;
+    let (_, direct) = seeded("step-unset-direct").await;
+    let (_, borrowed) = seeded("step-unset-borrowed").await;
+    let (name, proxied) = seeded("step-unset-proxy").await;
+    let proxy = staged_live::proxy_with(
+        &name,
+        LivePolicy {
+            vouch: true,
+            ..LivePolicy::default()
+        },
+        false,
+        declared.clone(),
+        STEP_SCOPE,
+    )
+    .await;
+    // Twice: the second time the price is already absent.
+    for _ in 0..2 {
+        let outcome = direct.write_step(&program, limits()).await.expect("direct");
+        assert_eq!(written(outcome), 1);
+        let mut tx = borrowed.transaction(TransactionOptions::default());
+        let staged = program.stage(&mut tx, limits()).expect("staged");
+        tx.commit().await.expect("borrowed commit");
+        assert_eq!(written(staged.outcome().expect("answer")), 1);
+        let (mut remote, _) = sdk_transaction(&proxy, false);
+        let staged = program
+            .stage(&mut remote, limits())
+            .expect("staged over the proxy");
+        remote.commit().await.expect("proxy commit");
+        assert_eq!(written(staged.outcome().expect("answer")), 1);
+        for db in [&direct, &borrowed, &proxied] {
+            assert_eq!(row_count(db, cleared).await, 1);
+        }
+    }
+    for db in [direct, borrowed, proxied] {
+        drop_database(db).await;
+    }
+}
+
 /// A value reading an optional column's thing is absent with it, rows of
 /// optional models alone answer, and a sort over the absent value keeps
 /// TypeDB's order (absent first ascending, last descending), alike
