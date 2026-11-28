@@ -444,3 +444,38 @@ fn authorities_refuse_profiles_no_generated_package_connects_with() {
     QueryAuthority::from_declared_bytes(&bytes, "current", "typedb-3.13.6/v1")
         .expect("the selectable profile builds");
 }
+
+#[test]
+fn a_malformed_control_answer_is_invalid_and_a_refused_read_unavailable() {
+    use crate::match_request::MatchError;
+    for (error, expected) in [
+        (
+            crate::OrmError::Match(MatchError::new(
+                ErrorCode::QUERY_REMOTE_DOCUMENT_VALUE,
+                "malformed control document",
+            )),
+            ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
+        ),
+        (
+            crate::OrmError::Match(MatchError::new(
+                ErrorCode::QUERY_REMOTE_ANSWER_KIND,
+                "wrong answer kind",
+            )),
+            ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
+        ),
+        (
+            crate::OrmError::Match(MatchError::new(ErrorCode::PROCESSED_ITEM_LIMIT, "limit")),
+            ErrorCode::QUERY_PREPARED_CONTROL_UNAVAILABLE,
+        ),
+        (
+            crate::OrmError::Match(MatchError::new(ErrorCode::PROVIDER_CANCELLED, "cancelled")),
+            ErrorCode::QUERY_PREPARED_CONTROL_UNAVAILABLE,
+        ),
+        (
+            crate::OrmError::Connection("provider unavailable".into()),
+            ErrorCode::QUERY_PREPARED_CONTROL_UNAVAILABLE,
+        ),
+    ] {
+        assert_eq!(control_read_failure(&error).code(), expected, "{error}");
+    }
+}

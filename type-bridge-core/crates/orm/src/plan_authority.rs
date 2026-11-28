@@ -626,21 +626,36 @@ async fn managed_control_answer(
     );
     let result = await_authority_stage(query, deadline, cancellation)
         .await?
-        .map_err(|error| {
-            if matches!(&error, crate::OrmError::Match(error) if matches!(error.category(), ErrorCategory::ResultDecode)) {
-                return failure(ErrorCode::QUERY_PREPARED_CONTROL_INVALID, "the executor managed control row is malformed");
-            }
-            failure(
-                ErrorCode::QUERY_PREPARED_CONTROL_UNAVAILABLE,
-                "the executor could not read managed control authority",
-            )
-        })?;
+        .map_err(|error| control_read_failure(&error))?;
     result.into_iter().next().ok_or_else(|| {
         failure(
             ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
             "the executor managed control returned no answer",
         )
     })
+}
+
+/// A managed control answer the executor could decode into no valid row is
+/// malformed; a limit, a cancellation or a provider failure leaves the
+/// control unreadable.
+fn control_read_failure(error: &crate::OrmError) -> Diagnostic {
+    match error {
+        crate::OrmError::Match(error)
+            if !matches!(
+                error.category(),
+                ErrorCategory::ResourceLimit | ErrorCategory::Cancelled | ErrorCategory::Provider
+            ) =>
+        {
+            failure(
+                ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
+                "the executor managed control row is malformed",
+            )
+        }
+        _ => failure(
+            ErrorCode::QUERY_PREPARED_CONTROL_UNAVAILABLE,
+            "the executor could not read managed control authority",
+        ),
+    }
 }
 
 fn managed_control_documents(

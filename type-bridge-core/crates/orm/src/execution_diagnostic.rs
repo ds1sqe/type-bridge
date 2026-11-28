@@ -472,7 +472,7 @@ pub(crate) fn put_ambiguous_match() -> SdkExecutionDiagnostic {
 }
 
 /// Map a plan-answer diagnostic to its ORM error; an ambiguous put is
-/// invalid input, every other answer failure is a result-decode error.
+/// invalid input, every other answer failure a match error under its code.
 pub(crate) fn plan_answer_error(diagnostic: Diagnostic) -> OrmError {
     if diagnostic.code().as_str() == "put_ambiguous_match" {
         return OrmError::ExecutionDiagnostic(Box::new(put_ambiguous_match()));
