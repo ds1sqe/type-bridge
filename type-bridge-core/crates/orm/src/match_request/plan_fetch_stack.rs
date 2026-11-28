@@ -139,7 +139,24 @@ pub fn build_plan_fetch_stack(
     plan: &QueryPlan,
     model_slots: &[(BindingId, DescriptorId)],
 ) -> Result<PlanFetchStack, Diagnostic> {
-    build_fetch_stack(registry, plan, model_slots, false)
+    build_fetch_stack(registry, plan, model_slots, false, &[])
+}
+
+/// As [`build_plan_fetch_stack`], for a read whose `collected` output
+/// columns are collected lists: its window is followed by one match of
+/// `try` blocks, each binding one of them. Each row answers the members
+/// of each collected column beside it, proved as models of their own.
+///
+/// # Errors
+///
+/// Refuses a plan of another shape (`plan_returning_models_shape`).
+pub fn build_collected_plan_fetch_stack(
+    registry: &DescriptorRegistry,
+    plan: &QueryPlan,
+    model_slots: &[(BindingId, DescriptorId)],
+    collected: &[BindingId],
+) -> Result<PlanFetchStack, Diagnostic> {
+    build_fetch_stack(registry, plan, model_slots, false, collected)
 }
 
 /// Manager selections already collapse roots before sorting and windowing.
@@ -148,7 +165,7 @@ pub(crate) fn build_unique_plan_fetch_stack(
     plan: &QueryPlan,
     model_slots: &[(BindingId, DescriptorId)],
 ) -> Result<PlanFetchStack, Diagnostic> {
-    build_fetch_stack(registry, plan, model_slots, true)
+    build_fetch_stack(registry, plan, model_slots, true, &[])
 }
 
 fn build_fetch_stack(
@@ -156,6 +173,7 @@ fn build_fetch_stack(
     plan: &QueryPlan,
     model_slots: &[(BindingId, DescriptorId)],
     unique: bool,
+    collected: &[BindingId],
 ) -> Result<PlanFetchStack, Diagnostic> {
     if model_slots.len() > type_bridge_contract::limits::MAX_SELECTED_SLOTS {
         return Err(integrity(
@@ -164,15 +182,19 @@ fn build_fetch_stack(
         ));
     }
     let authority = MatchRequestAdapterAuthority::from_registry(registry)?;
-    let mut stack = build_under_authority(
-        registry,
-        plan,
-        model_slots,
-        &authority,
-        unique,
-        &[],
-        FetchProof::CompleteModel,
-    )?;
+    let mut stack = if collected.is_empty() {
+        build_under_authority(
+            registry,
+            plan,
+            model_slots,
+            &authority,
+            unique,
+            &[],
+            FetchProof::CompleteModel,
+        )?
+    } else {
+        build_collected(registry, plan, model_slots, &authority, unique, collected)?
+    };
     let roots = model_slots
         .iter()
         .map(|(binding, descriptor)| {
@@ -264,23 +286,6 @@ pub(crate) fn build_under_authority(
         .any(|stage| matches!(stage, Stage::Fetch(_) | Stage::Reduce { .. }))
     {
         return Err(refusal());
-    }
-    if let Some(later) = plan
-        .pipeline()
-        .iter()
-        .skip(1)
-        .position(|stage| matches!(stage, Stage::Match { .. }))
-    {
-        return build_collected(
-            registry,
-            plan,
-            model_slots,
-            authority,
-            unique_selection,
-            witness_columns,
-            proof,
-            later + 1,
-        );
     }
     let mut slots = model_slots.to_vec();
     slots.sort_by_key(|(binding, _)| *binding);
@@ -520,16 +525,13 @@ pub(crate) fn build_under_authority(
 /// answers the window's rows over the other columns, as any authored
 /// read; each collected column adds the plan of its members beside each
 /// row and their hydration, re-matched positively after the window.
-#[allow(clippy::too_many_arguments)]
 fn build_collected(
     registry: &DescriptorRegistry,
     plan: &QueryPlan,
     model_slots: &[(BindingId, DescriptorId)],
     authority: &MatchRequestAdapterAuthority,
     unique_selection: bool,
-    witness_columns: &[BindingId],
-    proof: FetchProof,
-    later: usize,
+    collected: &[BindingId],
 ) -> Result<PlanFetchStack, Diagnostic> {
     let refusal = || {
         integrity(
@@ -537,7 +539,16 @@ fn build_collected(
             "the authored plan cannot be split into a complete static model projection",
         )
     };
+    if plan.writes() || plan.operation() != Operation::Rows {
+        return Err(refusal());
+    }
     let pipeline = plan.pipeline();
+    let later = pipeline
+        .iter()
+        .skip(1)
+        .position(|stage| matches!(stage, Stage::Match { .. }))
+        .map(|offset| offset + 1)
+        .ok_or_else(refusal)?;
     let QueryOutput::Rows { columns } = plan.output() else {
         return Err(refusal());
     };
@@ -555,12 +566,13 @@ fn build_collected(
         let Pattern::Read(QueryPattern::Try { patterns: inner }) = pattern else {
             return Err(refusal());
         };
-        let bound: Vec<BindingId> = columns
+        let bound: Vec<BindingId> = collected
             .iter()
             .filter(|column| {
-                inner.iter().any(|pattern| {
-                    matches!(pattern, QueryPattern::Isa { binding, .. } if binding == *column)
-                })
+                columns.contains(column)
+                    && inner.iter().any(|pattern| {
+                        matches!(pattern, QueryPattern::Isa { binding, .. } if binding == *column)
+                    })
             })
             .copied()
             .collect();
@@ -573,6 +585,14 @@ fn build_collected(
             .map(|(_, descriptor)| descriptor.clone())
             .ok_or_else(refusal)?;
         members.push((*member, descriptor, inner.clone(), pattern.clone()));
+    }
+    // Every collected column is one `try` block's, and nothing else is.
+    if members.len() != collected.len()
+        || collected
+            .iter()
+            .any(|column| !members.iter().any(|(member, ..)| member == column))
+    {
+        return Err(refusal());
     }
     let outer: Vec<BindingId> = columns
         .iter()
@@ -597,8 +617,8 @@ fn build_collected(
         &outer_slots,
         authority,
         unique_selection,
-        witness_columns,
-        proof,
+        &[],
+        FetchProof::CompleteModel,
     )?;
     for (member, descriptor, inner, pattern) in members {
         let mut row = outer.clone();
@@ -1076,6 +1096,10 @@ impl AsRef<PlanFetchStack> for PlanFetchStack {
     }
 }
 impl PlanFetchResult<'_> {
+    /// The collected columns' members, in authored column order.
+    pub fn collections(&self) -> &[CollectedModels] {
+        &self.collections
+    }
     /// Original scalar selection, preserving order and duplicate occurrences.
     pub fn selection(&self) -> &crate::query_plan_exec::PlanAnswer {
         self.selection

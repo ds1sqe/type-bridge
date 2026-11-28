@@ -120,8 +120,20 @@ impl StepProgram {
                         ResultColumn::Value => None,
                     })
                     .collect();
-                let mut stack =
-                    crate::match_request::build_plan_fetch_stack(&registry, &plan, &slots)?;
+                // Collected columns are named, not inferred from the plan.
+                let collected: Vec<_> = columns
+                    .iter()
+                    .zip(shapes)
+                    .filter(|(_, shape)| matches!(shape, ResultColumn::Collect { .. }))
+                    .map(|(binding, _)| *binding)
+                    .collect();
+                let mut stack = if collected.is_empty() {
+                    crate::match_request::build_plan_fetch_stack(&registry, &plan, &slots)?
+                } else {
+                    crate::match_request::build_collected_plan_fetch_stack(
+                        &registry, &plan, &slots, &collected,
+                    )?
+                };
                 stack.rows = rows;
                 Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry))
             }

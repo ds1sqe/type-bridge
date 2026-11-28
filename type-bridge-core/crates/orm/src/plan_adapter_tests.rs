@@ -2051,3 +2051,139 @@ fn a_role_edge_to_a_relation_with_no_concrete_type_still_connects() {
         crate::match_request::plan_adapter::adapt_match_request(&registry, &request).unwrap();
     assert!(!stack.plans.is_empty());
 }
+
+/// Two people with three and two jobs: the collected stack answers each
+/// person once with their jobs, and only when the collected binding is
+/// named; inferred from the plan's shape alone it is refused.
+#[test]
+fn collected_members_resolve_beside_each_row_only_when_named() {
+    use crate::query_plan_exec::PlanAnswer;
+    use type_bridge_contract::id::RoleId;
+    use type_bridge_contract::query_plan::Stage;
+    use type_bridge_contract::query_remote::RemoteValue;
+    use type_bridge_contract::query_steps::{Column, Thing, select};
+    let registry = registry();
+    let authority = MatchRequestAdapterAuthority::from_registry(&registry).unwrap();
+    let person_type = TypeId::new(TypeKind::Entity, "person").unwrap();
+    let job_type = TypeId::new(TypeKind::Relation, "employment").unwrap();
+    let person = Thing::exact(person_type.clone());
+    let job = Thing::exact(job_type.clone());
+    let job = job.and(job.links(RoleId::new("employment", "worker").unwrap(), &person));
+    let plan = select(vec![Column::Model(person), Column::Collect(job)])
+        .limit(2)
+        .record()
+        .unwrap()
+        .builder
+        .build(
+            authority.declared(),
+            authority
+                .context()
+                .managed_state()
+                .managed_semantic_schema()
+                .clone(),
+        )
+        .unwrap();
+    let QueryOutput::Rows { columns } = plan.output() else {
+        panic!("rows")
+    };
+    let (person_column, job_column) = (columns[0], columns[1]);
+    let slots = [
+        (person_column, DescriptorId::new("entity:person")),
+        (job_column, DescriptorId::new("relation:employment")),
+    ];
+    assert!(crate::match_request::build_plan_fetch_stack(&registry, &plan, &slots).is_err());
+    let stack = crate::match_request::build_collected_plan_fetch_stack(
+        &registry,
+        &plan,
+        &slots,
+        &[job_column],
+    )
+    .unwrap();
+    let people = [("0x01", "Ann"), ("0x02", "Bo")];
+    let jobs = [
+        ("0x11", "0x01"),
+        ("0x12", "0x01"),
+        ("0x13", "0x01"),
+        ("0x14", "0x02"),
+        ("0x15", "0x02"),
+    ];
+    let name_of = |iid: &str| people.iter().find(|(person, _)| *person == iid).unwrap().1;
+    let thing = |iid: &str, type_id: &TypeId| {
+        serde_json::to_value(RemoteValue::Thing {
+            iid: iid.into(),
+            type_id: type_id.clone(),
+        })
+        .unwrap()
+    };
+    let answers = stack
+        .plans()
+        .iter()
+        .map(|plan| {
+            if let Some(Stage::Fetch(document)) = plan.pipeline().last() {
+                let fetches_jobs = plan
+                    .binding_types(document.thing)
+                    .is_some_and(|types| types.contains(&job_type));
+                return PlanAnswer::Documents(if fetches_jobs {
+                    jobs.iter()
+                        .map(|(job, worker)| {
+                            serde_json::json!({"_iid": job, "_type": "employment", "attributes": {},
+                                "_role_0_iid": worker, "_role_0_type": "person",
+                                "_role_0_attributes": {"person-name": name_of(worker)}})
+                        })
+                        .collect()
+                } else {
+                    people
+                        .iter()
+                        .map(|(iid, name)| {
+                            serde_json::json!({"_iid": iid, "_type": "person",
+                                "attributes": {"person-name": name}})
+                        })
+                        .collect()
+                });
+            }
+            let QueryOutput::Rows { columns } = plan.output() else {
+                panic!("rows")
+            };
+            let name =
+                |binding| crate::plan_lowering::local_variable(plan.bindings(), binding).unwrap();
+            let row = |cells: Vec<(
+                type_bridge_contract::migration_assertion::BindingId,
+                serde_json::Value,
+            )>| {
+                serde_json::to_value(
+                    cells
+                        .into_iter()
+                        .map(|(binding, value)| (name(binding), value))
+                        .collect::<BTreeMap<_, _>>(),
+                )
+                .unwrap()
+            };
+            PlanAnswer::Rows(if columns.contains(&job_column) {
+                jobs.iter()
+                    .map(|(job, worker)| {
+                        row(vec![
+                            (person_column, thing(worker, &person_type)),
+                            (job_column, thing(job, &job_type)),
+                        ])
+                    })
+                    .collect()
+            } else {
+                people
+                    .iter()
+                    .map(|(iid, _)| row(vec![(person_column, thing(iid, &person_type))]))
+                    .collect()
+            })
+        })
+        .collect::<Vec<_>>();
+    let result = stack
+        .resolve(
+            &registry,
+            &answers,
+            crate::QueryExecutionResourceLimits::default(),
+        )
+        .unwrap();
+    let selected: Vec<usize> = (0..result.model_rows().len())
+        .map(|row| result.collections()[0].members(row).len())
+        .collect();
+    assert_eq!(selected, [3, 2]);
+}
