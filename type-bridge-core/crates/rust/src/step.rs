@@ -40,11 +40,10 @@ pub use fire::{Staged, Transaction};
 /// The ordered program a plan lowers to, returned by [`IntoPlan::explain`].
 pub use type_bridge_orm::execution_program::ExecutionProgramExplanation;
 
-use crate::__codegen::Exact;
 use crate::__codegen::{
     CanonicalDouble, Date, DateTime, DateTimeTz, Decimal, Duration, EncodedScalar, FieldKind,
-    FieldToken, Model, ModelFamily, NominalUpcast, OrderedValued, QueryValued, RolePlayerBinding,
-    RoleToken, TextValued, ThingModel, ValidationPath,
+    FieldToken, Model, ModelFamily, NominalUpcast, OrderedValued, Playing, QueryValued,
+    RolePlayerBinding, RoleToken, RoleWritePlayer, TextValued, ThingModel, ValidationPath,
 };
 use crate::ErrorCode;
 use crate::plan::recording::{Scalar, ScalarInput};
@@ -558,9 +557,9 @@ impl<Owner: Model, A: QueryValued + TextValued> FieldToken<Owner, A> {
 impl<Owner: Model, Players> RoleToken<Owner, Players> {
     /// This relation links `player` in the role.
     #[must_use]
-    pub fn eq<P: ThingModel, C>(self, player: &Binding<P, C>) -> Cond<Owner>
+    pub fn eq<P: Playing, C>(self, player: &Binding<P, C>) -> Cond<Owner>
     where
-        Players: RolePlayerBinding<P, Exact>,
+        Players: RolePlayerBinding<P::Root, P::Mode>,
     {
         let (role, fault) = role_of(self);
         let player_thing = player.thing.clone();
@@ -1238,13 +1237,13 @@ impl<M: ThingModel, C, V: Verb> Insert<M, C, V> {
     /// Also link `player` in `role`; generated role setters. A role with
     /// several players takes one per call.
     #[doc(hidden)]
-    pub fn __player<O: Model, Players, P: ThingModel, PC>(
+    pub fn __player<O: Model, Players, P: Playing, PC>(
         mut self,
         role: RoleToken<O, Players>,
         player: &Binding<P, PC>,
     ) -> Insert<M, Many, V>
     where
-        Players: RolePlayerBinding<P, Exact>,
+        Players: RoleWritePlayer<P::Root, P::Mode>,
     {
         let identity = role.role_json();
         let (role, role_fault) = role_of(role);

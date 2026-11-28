@@ -4730,12 +4730,12 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
         (
             "wrong-role-player",
             "let _ = Interaction::insert(\"I1\", &counter);",
-            "mismatched types",
+            "RoleWritePlayer<type_bridge_generated_schema::Counter",
         ),
         (
             "wrong-role-condition",
             "let _ = Interaction::where_(Interaction::TARGET.eq(&counter));",
-            "mismatched types",
+            "RolePlayerBinding<type_bridge_generated_schema::Counter",
         ),
         (
             "write-in-read-transaction",
@@ -4843,6 +4843,11 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "reduce-a-field-of-another-package",
             "let _ = Person::all().reduce((count(), sum(foreign::Person::SCORE)));",
             "or one of its subtypes",
+        ),
+        (
+            "write-a-family-whose-root-does-not-play",
+            "let _ = Membership::insert(&Actor::subtypes());",
+            "cannot be written in this role",
         ),
         (
             "a-step-outside-the-sdk",

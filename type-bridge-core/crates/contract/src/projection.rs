@@ -1146,6 +1146,8 @@ pub const RUST_TYPE_RESERVED_NAMES: &[&str] = &[
     "TypeToken",
     "FieldToken",
     "FieldKind",
+    "Playing",
+    "RoleWritePlayer",
     "Exact",
     "SelectionMode",
     "Subtypes",

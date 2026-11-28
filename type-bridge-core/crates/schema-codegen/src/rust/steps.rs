@@ -94,6 +94,20 @@ fn render_model(
         );
     }
 
+    // How its bindings play roles.
+    if concrete {
+        let _ = writeln!(
+            output,
+            "impl type_bridge::__codegen::Playing for {name} {{ type Root = {name}; type Mode = type_bridge::__codegen::Exact; }}"
+        );
+    }
+    if let Some(family) = &family {
+        let _ = writeln!(
+            output,
+            "impl type_bridge::__codegen::Playing for {family} {{ type Root = {name}; type Mode = type_bridge::__codegen::Subtypes; }}"
+        );
+    }
+
     // Class-level bindings.
     let _ = writeln!(output, "impl {name} {{");
     if concrete {
@@ -310,13 +324,13 @@ fn render_creates(
                     }
                     MemberKind::Role(players) => {
                         generics.push(format!(
-                            "P{index}: type_bridge::__codegen::ThingModel, C{index}"
+                            "P{index}: type_bridge::__codegen::Playing, C{index}"
                         ));
                         params.push(format!(
                             "{parameter}: &type_bridge::step::Binding<P{index}, C{index}>"
                         ));
                         bounds.push(format!(
-                            "{players}: type_bridge::__codegen::RolePlayer<P{index}>"
+                            "{players}: type_bridge::__codegen::RoleWritePlayer<P{index}::Root, P{index}::Mode>"
                         ));
                         card = "type_bridge::step::Many".to_owned();
                         let _ = write!(body, ".__player(Self::{}, {parameter})", member.token);
@@ -397,7 +411,7 @@ fn render_creates(
             }
             MemberKind::Role(players) => {
                 let signature = format!(
-                    "fn {setter}<P: type_bridge::__codegen::ThingModel, PC>(self, player: &type_bridge::step::Binding<P, PC>) -> type_bridge::step::Insert<{name}, type_bridge::step::Many, V> where {players}: type_bridge::__codegen::RolePlayer<P>"
+                    "fn {setter}<P: type_bridge::__codegen::Playing, PC>(self, player: &type_bridge::step::Binding<P, PC>) -> type_bridge::step::Insert<{name}, type_bridge::step::Many, V> where {players}: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>"
                 );
                 let _ = writeln!(
                     declarations,

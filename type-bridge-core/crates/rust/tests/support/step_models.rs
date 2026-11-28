@@ -49,6 +49,10 @@ macro_rules! read_model {
             }
         }
         impl NominalUpcast<$name> for $name {}
+        impl type_bridge::__codegen::Playing for $name {
+            type Root = $name;
+            type Mode = type_bridge::__codegen::Exact;
+        }
         impl MaterializeModel for $name {
             fn materialize(row: &HydratedRow, _: &HydrationCapability) -> Result<Self, ValidationError> {
                 if row.type_id_json() != Self::TYPE_ID_JSON {
@@ -237,26 +241,38 @@ impl Purchase {
 }
 pub trait PurchaseInsert<C: Card, V> {
     fn order_id<A: Arg<String>>(self, value: A) -> Insert<Purchase, C::Join<A::Card>, V>;
-    fn buyer<P: ThingModel, PC>(self, player: &Binding<P, PC>) -> Insert<Purchase, Many, V>
+    fn buyer<P: type_bridge::__codegen::Playing, PC>(
+        self,
+        player: &Binding<P, PC>,
+    ) -> Insert<Purchase, Many, V>
     where
-        PurchaseBuyer: RolePlayer<P>;
-    fn item<P: ThingModel, PC>(self, player: &Binding<P, PC>) -> Insert<Purchase, Many, V>
+        PurchaseBuyer: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>;
+    fn item<P: type_bridge::__codegen::Playing, PC>(
+        self,
+        player: &Binding<P, PC>,
+    ) -> Insert<Purchase, Many, V>
     where
-        PurchaseItem: RolePlayer<P>;
+        PurchaseItem: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>;
 }
 impl<C: Card, V: Verb> PurchaseInsert<C, V> for Insert<Purchase, C, V> {
     fn order_id<A: Arg<String>>(self, value: A) -> Insert<Purchase, C::Join<A::Card>, V> {
         self.__field(Purchase::ORDER_ID, value)
     }
-    fn buyer<P: ThingModel, PC>(self, player: &Binding<P, PC>) -> Insert<Purchase, Many, V>
+    fn buyer<P: type_bridge::__codegen::Playing, PC>(
+        self,
+        player: &Binding<P, PC>,
+    ) -> Insert<Purchase, Many, V>
     where
-        PurchaseBuyer: RolePlayer<P>,
+        PurchaseBuyer: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>,
     {
         self.__player(Purchase::BUYER, player)
     }
-    fn item<P: ThingModel, PC>(self, player: &Binding<P, PC>) -> Insert<Purchase, Many, V>
+    fn item<P: type_bridge::__codegen::Playing, PC>(
+        self,
+        player: &Binding<P, PC>,
+    ) -> Insert<Purchase, Many, V>
     where
-        PurchaseItem: RolePlayer<P>,
+        PurchaseItem: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>,
     {
         self.__player(Purchase::ITEM, player)
     }

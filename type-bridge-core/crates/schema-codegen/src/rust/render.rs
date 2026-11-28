@@ -1489,6 +1489,18 @@ fn render_tokens(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
                     output,
                     "impl RolePlayerBinding<{root_name}, type_bridge::__codegen::Subtypes> for {union} {{}}"
                 );
+                // A write checks the family root's own type: it must play the
+                // role, declared or inherited.
+                let declared = type_bridge_contract::schema::PlaysFactId::new(
+                    root.clone(),
+                    token.role().clone(),
+                )?;
+                if projection.playing_facts().contains_key(&declared) {
+                    let _ = writeln!(
+                        output,
+                        "impl RoleWritePlayer<{root_name}, type_bridge::__codegen::Subtypes> for {union} {{}}"
+                    );
+                }
             }
             output.push('\n');
         }

@@ -104,6 +104,19 @@ async fn run(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
         .await?;
     let expected = Decimal::try_new("15.375").unwrap();
     assert_eq!((average, middle), (Some(expected.clone()), Some(expected)));
+
+    // A family plays a role: one ownership per document of either subtype.
+    db.write(Report::insert("r1")).await?;
+    db.write(Memo::insert("m1")).await?;
+    let owner = Person::get("p1");
+    let owned: Vec<Ownership> = db
+        .write(Ownership::insert(&Document::subtypes(), &owner))
+        .await?;
+    assert_eq!(owned.len(), 2);
+    let linked = db
+        .read(Ownership::where_(Ownership::OWNED.eq(&Document::subtypes())).count())
+        .await?;
+    assert_eq!(linked, 2);
     Ok(())
 }
 
@@ -145,7 +158,8 @@ fn write_consumer(root: &Path) {
 
 /// Several values of a multi-valued field, and of a required one, are
 /// written by one insert and read back; an empty required list is refused
-/// before any I/O; a decimal's mean and median are decimals.
+/// before any I/O; a decimal's mean and median are decimals; a family
+/// binding plays a role.
 #[test]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 fn generated_step_plans_answer_live() {

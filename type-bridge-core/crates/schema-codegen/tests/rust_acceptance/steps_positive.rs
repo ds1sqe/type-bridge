@@ -69,6 +69,11 @@ fn main() {
         "missing_required_member"
     );
 
+    // A family binding matches a role its subtypes play.
+    let joined = Membership::where_(Membership::MEMBER.eq(&Actor::subtypes()));
+    let _: PhantomData<Vec<Membership>> = out(&joined);
+    explained(&joined);
+
     // A multi-valued field takes its values as a list.
     let aliased = Person::insert()
         .identifier("P9")

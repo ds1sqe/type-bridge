@@ -1690,6 +1690,38 @@ impl DecodedStruct {
     }
 }
 
+/// How a binding of a generated model plays a role: a concrete model as
+/// itself ([`Exact`]), a family as its root and every subtype
+/// ([`Subtypes`]).
+#[diagnostic::on_unimplemented(
+    message = "a binding of `{Self}` cannot play a role",
+    label = "only bindings of generated models and families play roles"
+)]
+pub trait Playing: Model {
+    /// The model the role's players are checked against.
+    type Root: ThingModel;
+    /// [`Exact`] or [`Subtypes`].
+    type Mode;
+}
+
+/// A role whose players may be written as a binding of `Player` in
+/// `Mode`: a concrete player as itself, a family only when its root
+/// declares or inherits the role, since a TypeQL write checks the
+/// variable's own type.
+#[diagnostic::on_unimplemented(
+    message = "a binding of `{Player}` cannot be written in this role",
+    label = "`{Player}` does not declare the role, though some of its subtypes may",
+    note = "insert one subtype's binding, or match through the family with a condition"
+)]
+pub trait RoleWritePlayer<Player: ThingModel, Mode> {}
+
+impl<Players, Player> RoleWritePlayer<Player, Exact> for Players
+where
+    Player: ThingModel,
+    Players: RolePlayer<Player>,
+{
+}
+
 /// A resolver-proven nominal upcast relation.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not `{Target}` or one of its subtypes",
