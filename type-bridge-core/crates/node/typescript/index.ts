@@ -6,6 +6,7 @@ export { RawTransaction, type RawValue } from "./raw-query.js";
 import { loadNative } from "./native.js";
 import type { QueryLimits } from "./runtime-projection.js";
 import type { NativeStagedTransaction, NativeQueryLimits } from "./native.js";
+import { fireSteps, type Kind as StepKind, type Plan as StepPlan, type Results as StepResults, type Staged as StepStaged, type Tx as StepTx } from "./steps.js";
 import {
   StagedTransaction,
   type StagedTransactionKind,
@@ -830,6 +831,22 @@ export class Database {
     return createRustTransactionContext(
       planNativeCall(() => this.#native.transaction(transactionType)),
     );
+  }
+
+  /** Fire a read plan in its own read transaction. */
+  read<T>(plan: StepPlan<T, "read">): Promise<T>;
+  /** Stage read plans in one read transaction; resolves to the results the block returns. */
+  read<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<"read">) => S): Promise<StepResults<S>>;
+  read(target: unknown): Promise<unknown> {
+    return fireSteps((kind) => this.stagedTransaction(kind), "read", target);
+  }
+
+  /** Fire a plan in its own write transaction and commit it. */
+  write<T>(plan: StepPlan<T, StepKind>): Promise<T>;
+  /** Stage plans in one write transaction and commit; resolves to the results the block returns. */
+  write<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<StepKind>) => S): Promise<StepResults<S>>;
+  write(target: unknown): Promise<unknown> {
+    return fireSteps((kind) => this.stagedTransaction(kind), "write", target);
   }
 
   /**

@@ -1,0 +1,355 @@
+import type { ExecutionProgramExplanation } from "./plan.js";
+import type { NativeProjectionHandle } from "./runtime-projection.js";
+import type { StagedTransaction } from "./staged-transaction.js";
+declare const selfOf: unique symbol;
+declare const valueOf: unique symbol;
+declare const kindOf: unique symbol;
+declare const matchesOf: unique symbol;
+declare const out: unique symbol;
+declare const modelOf: unique symbol;
+declare const attrOf: unique symbol;
+/** Whether a plan only reads or also writes. */
+export type Kind = "read" | "write";
+/** A condition; `S` is the model whose class field it reads ("this binding"), `never` when none. */
+export interface Pred<S> {
+    readonly [selfOf]: S;
+    and<S2>(other: Pred<S2>): Pred<S | S2>;
+    or<S2>(other: Pred<S2>): Pred<S | S2>;
+    not(): Pred<S>;
+}
+/** A value of type `V`; `S` as for {@link Pred}. */
+export interface Expr<S, V> {
+    readonly [selfOf]: S;
+    readonly [valueOf]: V;
+    eq(other: V): Pred<S>;
+    eq<S2>(other: Expr<S2, V>): Pred<S | S2>;
+    ne(other: V): Pred<S>;
+    ne<S2>(other: Expr<S2, V>): Pred<S | S2>;
+    lt(other: V): Pred<S>;
+    lt<S2>(other: Expr<S2, V>): Pred<S | S2>;
+    le(other: V): Pred<S>;
+    le<S2>(other: Expr<S2, V>): Pred<S | S2>;
+    gt(other: V): Pred<S>;
+    gt<S2>(other: Expr<S2, V>): Pred<S | S2>;
+    ge(other: V): Pred<S>;
+    ge<S2>(other: Expr<S2, V>): Pred<S | S2>;
+    contains(this: Expr<S, string>, other: string): Pred<S>;
+    contains<S2>(this: Expr<S, string>, other: Expr<S2, string>): Pred<S | S2>;
+    startsWith(this: Expr<S, string>, other: string): Pred<S>;
+    startsWith<S2>(this: Expr<S, string>, other: Expr<S2, string>): Pred<S | S2>;
+    endsWith(this: Expr<S, string>, other: string): Pred<S>;
+    endsWith<S2>(this: Expr<S, string>, other: Expr<S2, string>): Pred<S | S2>;
+    like(this: Expr<S, string>, pattern: string): Pred<S>;
+    add(other: V): Expr<S, V>;
+    add<S2>(other: Expr<S2, V>): Expr<S | S2, V>;
+    sub(other: V): Expr<S, V>;
+    sub<S2>(other: Expr<S2, V>): Expr<S | S2, V>;
+    mul(other: V): Expr<S, V>;
+    mul<S2>(other: Expr<S2, V>): Expr<S | S2, V>;
+    div(other: V): Expr<S, V>;
+    div<S2>(other: Expr<S2, V>): Expr<S | S2, V>;
+    mod(other: V): Expr<S, V>;
+    mod<S2>(other: Expr<S2, V>): Expr<S | S2, V>;
+}
+/** A field: a value that may be absent, sorted on, and grouped by as attribute `A`. */
+export interface Field<S, A, V> extends Expr<S, V> {
+    readonly [attrOf]: A;
+    /** The thing owns a value of this field. */
+    isPresent(): Pred<S>;
+    /** Sort by this field, largest first. */
+    desc(): SortKey<S>;
+}
+/** A descending sort key. */
+export interface SortKey<S> {
+    readonly [selfOf]: S;
+    readonly descending: true;
+}
+/** A role of a relation model `S` played by `P`. */
+export interface RoleRef<S, P> {
+    /** The relation links `player` in this role. */
+    eq(player: Thing<P>): Pred<S>;
+}
+/** The explained program; `String(..)` is its TypeQL. */
+export type Explanation = ExecutionProgramExplanation & {
+    toString(): string;
+};
+/** Fired, it gives `T`. */
+export interface Plan<T, K extends Kind> {
+    readonly [out]: T;
+    readonly [kindOf]: K;
+    /** The statements this plan sends, without a connection. */
+    explain(): Explanation;
+}
+/** A step that may stand before another step in `plan(...)`. */
+export interface Stage<K extends Kind, M extends boolean> {
+    readonly [kindOf]: K;
+    readonly [matchesOf]: M;
+}
+/** A TypeQL variable of model `M`. */
+export interface Thing<M> {
+    readonly [modelOf]: M;
+}
+type SortTerm<S> = Expr<S, unknown> | SortKey<S>;
+/** Rows of `R`. */
+export interface Rows<R, K extends Kind> extends Plan<R[], K>, Stage<K, true> {
+    sort(...keys: SortTerm<never>[]): Rows<R, K>;
+    offset(rows: number): Rows<R, K>;
+    limit(rows: number): Rows<R, K>;
+    /** At most one row. */
+    first(): Plan<R | null, K>;
+    /** Exactly one row; anything else is refused. */
+    one(): Plan<R, K>;
+    /** The number of rows; after a write, reads nothing back. */
+    count(): Plan<bigint, K>;
+}
+/** Rows a read answers. */
+export interface ReadRows<R> extends Rows<R, "read"> {
+    sort(...keys: SortTerm<never>[]): ReadRows<R>;
+    offset(rows: number): ReadRows<R>;
+    limit(rows: number): ReadRows<R>;
+    exists(): Plan<boolean, "read">;
+    reduce<const A extends readonly Agg<unknown, never>[]>(...aggregates: A): Plan<AggOuts<A>, "read">;
+    groupBy<F extends Field<never, unknown, unknown>>(key: F): Grouped<GroupKey<F>, never>;
+}
+type GroupKey<F> = F extends {
+    readonly [attrOf]: infer A;
+} ? A : never;
+type AggOuts<A extends readonly unknown[]> = {
+    -readonly [I in keyof A]: A[I] extends Agg<infer V, unknown> ? V : never;
+};
+/** Rows grouped by one field; `S` as for {@link Pred}. */
+export interface Grouped<G, S> {
+    reduce<const A extends readonly Agg<unknown, S>[]>(...aggregates: A): Plan<[G, AggOuts<A>][], "read">;
+}
+/** One reducer's output `V`; `S` as for {@link Pred}. */
+export interface Agg<V, S> {
+    readonly [out]: V;
+    readonly [selfOf]: S;
+}
+/** An insert that reads nothing matched: one model alone, at most one after a match. */
+export interface Inserted<M> extends Plan<M, "write">, Stage<"write", false>, Thing<M> {
+}
+/** An insert that reads a matched value or player: a model per match. */
+export interface InsertedRows<M> extends Rows<M, "write">, Thing<M> {
+}
+/** The key field. */
+export interface Key<A, I> {
+    readonly key: A;
+    readonly input: I;
+}
+/** A required field. */
+export interface One<A, I> {
+    readonly one: A;
+    readonly input: I;
+}
+/** A field holding at most one value. */
+export interface Opt<A, I> {
+    readonly opt: A;
+    readonly input: I;
+}
+/** A field holding several values. */
+export interface Many<A, I> {
+    readonly many: A;
+    readonly input: I;
+}
+/** A role played by `P`, required when `R` is true. */
+export interface Role<P, R extends boolean> {
+    readonly role: P;
+    readonly required: R;
+}
+type InputOf<D> = D extends {
+    readonly input: infer I;
+} ? I : never;
+type AttrOf<D> = D extends {
+    readonly key: infer A;
+} | {
+    readonly one: infer A;
+} | {
+    readonly opt: infer A;
+} | {
+    readonly many: infer A;
+} ? A : never;
+type FieldOn<S, D> = D extends Role<infer P, boolean> ? RoleRef<S, P> : Field<S, AttrOf<D>, InputOf<D>>;
+type Settable<F> = {
+    [N in keyof F]: F[N] extends One<unknown, unknown> | Opt<unknown, unknown> ? N : never;
+}[keyof F];
+type Required<F> = {
+    [N in keyof F]: F[N] extends Key<unknown, unknown> | One<unknown, unknown> | Role<unknown, true> ? N : never;
+}[keyof F];
+type Players<F> = {
+    [N in keyof F]: F[N] extends Role<unknown, boolean> ? N : never;
+}[keyof F];
+type Literal<D> = D extends Role<unknown, boolean> ? never : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D>;
+type Input<D> = D extends Role<infer P, boolean> ? Thing<P> : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D> | Expr<never, InputOf<D>>;
+type LiteralInput<F> = {
+    readonly [N in keyof F as N extends Required<F> ? N : never]: Literal<F[N]>;
+} & {
+    readonly [N in keyof F as N extends Required<F> ? never : N]?: Literal<F[N]>;
+};
+type AnyInput<F> = {
+    readonly [N in keyof F as N extends Required<F> ? N : never]: Input<F[N]>;
+} & {
+    readonly [N in keyof F as N extends Required<F> ? never : N]?: Input<F[N]>;
+};
+type SetInput<M, F> = {
+    readonly [N in Settable<F>]?: InputOf<F[N]> | Expr<M, InputOf<F[N]>>;
+};
+type PlayerInput<F> = {
+    readonly [N in Players<F>]?: F[N] extends Role<infer P, boolean> ? Thing<P> : never;
+};
+type KeyName<F> = {
+    [N in keyof F]: F[N] extends Key<unknown, unknown> ? N : never;
+}[keyof F];
+type SingleKey<F> = [KeyName<F>] extends [never] ? never : [KeyName<F>] extends [infer K] ? (K extends keyof F ? ([Exclude<KeyName<F>, K>] extends [never] ? K : never) : never) : never;
+type KeyAccess<M, F> = [SingleKey<F>] extends [never] ? {} : {
+    get(key: InputOf<F[SingleKey<F>]>): Binding<M, F>;
+};
+/** A matched binding of model `M` with fields `F`. */
+export type Binding<M, F> = {
+    where(...conditions: Pred<M>[]): Binding<M, F>;
+    sort(...keys: SortTerm<M>[]): Binding<M, F>;
+    offset(rows: number): Binding<M, F>;
+    limit(rows: number): Binding<M, F>;
+    /** Write the fields once per row; the plan answers the models it wrote. */
+    set(values: SetInput<M, F>): Rows<M, "write">;
+    /** Delete the matched things; the plan answers their models as deleted snapshots. */
+    delete(): Rows<M, "write">;
+    /** Add players to the matched relations. */
+    link(players: PlayerInput<F>): Rows<M, "write">;
+    /** Remove players from the matched relations. */
+    unlink(players: PlayerInput<F>): Rows<M, "write">;
+    reduce<const A extends readonly Agg<unknown, M>[]>(...aggregates: A): Plan<AggOuts<A>, "read">;
+    groupBy<G extends Field<M, unknown, unknown>>(key: G): Grouped<GroupKey<G>, M>;
+} & ReadRows<M> & Thing<M> & {
+    readonly [N in keyof F]: FieldOn<never, F[N]>;
+};
+/** A generated model's value: field references and the ways to bind it. */
+export type Model<M, F> = {
+    readonly [N in keyof F]: FieldOn<M, F[N]>;
+} & {
+    /** Things of this model (or a subtype) satisfying every condition. */
+    where(...conditions: Pred<M>[]): Binding<M, F>;
+    /** Every thing of this model (or a subtype). */
+    all(): Binding<M, F>;
+    insert(values: LiteralInput<F>): Inserted<M>;
+    insert(values: AnyInput<F>): InsertedRows<M>;
+    /** Insert unless an equal thing exists (TypeQL `put`). */
+    put(values: LiteralInput<F>): Inserted<M>;
+    put(values: AnyInput<F>): InsertedRows<M>;
+} & KeyAccess<M, F>;
+type AnyStage = Stage<Kind, boolean>;
+type KindsOf<S extends readonly unknown[]> = {
+    [I in keyof S]: S[I] extends {
+        readonly [kindOf]: infer K;
+    } ? K : never;
+}[number];
+type Matches<S extends readonly unknown[]> = true extends {
+    [I in keyof S]: S[I] extends Stage<Kind, infer M> ? M : never;
+}[number] ? true : false;
+type PlanOf<S extends readonly AnyStage[], L> = [
+    KindsOf<[...S, L]>
+] extends ["read"] ? (L extends ReadRows<infer R> ? ReadRows<R> : never) : L extends Inserted<infer M> ? Plan<Matches<S> extends true ? M | null : M, "write"> : L extends Rows<infer R, Kind> ? Rows<R, "write"> : never;
+/** A binding wrapped by `optional`: its cell is `null` where it does not match (TypeQL `try`). */
+export interface Optional<M> {
+    readonly optional: M;
+}
+type Column = Thing<unknown> | Optional<unknown> | Expr<never, unknown>;
+type Cell<C> = C extends Optional<infer M> ? M | null : C extends Thing<infer M> ? M : C extends Expr<never, infer V> ? V : never;
+type Selected<C extends readonly Column[]> = {
+    -readonly [I in keyof C]: Cell<C[I]>;
+};
+type Writes<C extends readonly unknown[]> = "write" extends KindsOf<C> ? true : false;
+/** A connection's staging of one plan; its result comes back from the fire. */
+export interface Staged<T> {
+    readonly [out]: T;
+}
+/** The transaction a block stages plans in; nothing is sent until the block returns. */
+export interface Tx<K extends Kind> {
+    stage<T>(plan: Plan<T, K>): Staged<T>;
+}
+/** The results of a block's staged plans, in order. */
+export type Results<S extends readonly Staged<unknown>[]> = {
+    -readonly [I in keyof S]: S[I] extends Staged<infer T> ? T : never;
+};
+/** A connection that fires plans. */
+export interface StepConnection {
+    /** Fire a read plan in its own read transaction. */
+    read<T>(plan: Plan<T, "read">): Promise<T>;
+    /** Stage read plans in one read transaction; resolves to their results. */
+    read<const S extends readonly Staged<unknown>[]>(block: (tx: Tx<"read">) => S): Promise<Results<S>>;
+    /** Fire a plan in its own write transaction and commit. */
+    write<T>(plan: Plan<T, Kind>): Promise<T>;
+    /** Stage plans in one write transaction, commit; resolves to their results. */
+    write<const S extends readonly Staged<unknown>[]>(block: (tx: Tx<Kind>) => S): Promise<Results<S>>;
+}
+/**
+ * @internal What a generated package supplies: its projection, host value
+ * encoding and decoding, and model hydration from positional cells.
+ */
+export interface StepPackage {
+    projection(): NativeProjectionHandle;
+    /** A host value as the native literal of plan type `kind`. */
+    literal(kind: string, value: unknown): unknown;
+    /** A value cell of plan type `kind`. */
+    value(kind: string, raw: unknown): unknown;
+    /** An attribute model `typeKey` holding `raw`. */
+    attribute(typeKey: string, raw: unknown): unknown;
+    /** A model cell. */
+    model(cell: readonly unknown[]): object;
+}
+/** @internal One generated field. */
+export interface StepFieldSpec {
+    /** Attribute label. */
+    readonly attribute: string;
+    /** `{owner, attribute}` identity JSON. */
+    readonly owns: string;
+    /** Plan value type. */
+    readonly kind: string;
+    /** Attribute model type key, for group keys. */
+    readonly attributeType: string;
+}
+/** @internal One generated role. */
+export interface StepRoleSpec {
+    readonly role: string;
+}
+/** @internal One generated model. */
+export interface StepModelSpec {
+    readonly type: string;
+    readonly key: string | null;
+    readonly fields: Readonly<Record<string, StepFieldSpec>>;
+    readonly roles: Readonly<Record<string, StepRoleSpec>>;
+}
+/** The number of rows. */
+export declare function count(): Agg<bigint, never>;
+/** The sum of a numeric value; 0 over no rows. */
+export declare function sum<S, V extends bigint | number>(value: Expr<S, V>): Agg<V, S>;
+/** The smallest value; `null` over no rows. */
+export declare function min<S, V>(value: Expr<S, V>): Agg<V | null, S>;
+/** The largest value; `null` over no rows. */
+export declare function max<S, V>(value: Expr<S, V>): Agg<V | null, S>;
+/** The mean; `null` over no rows. */
+export declare function mean<S>(value: Expr<S, bigint | number>): Agg<number | null, S>;
+/** The median; `null` over no rows. */
+export declare function median<S>(value: Expr<S, bigint | number>): Agg<number | null, S>;
+/** The sample standard deviation; `null` over fewer than two rows. */
+export declare function std<S>(value: Expr<S, bigint | number>): Agg<number | null, S>;
+/**
+ * @internal Define a generated model's value from its package and spec. The
+ * generated package calls this once per model.
+ */
+export declare function defineModel<M, F>(pkg: StepPackage, spec: StepModelSpec): Model<M, F>;
+/** Join `steps` into one statement: they run in order, and the last one is the result. */
+export declare function plan<const S extends readonly AnyStage[], L extends Inserted<unknown> | Rows<unknown, Kind>>(...steps: [...S, L]): PlanOf<S, L>;
+/** TypeQL `try`: the row is kept, with a `null` cell, where `binding` does not match. */
+export declare function optional<M>(binding: Thing<M> & ReadRows<M>): Optional<M>;
+/** Select the columns as the result: a tuple per row. */
+export declare function select<const C extends readonly Column[]>(...columns: C): Writes<C> extends true ? Rows<Selected<C>, "write"> : ReadRows<Selected<C>>;
+/** As `select`, for two bindings nothing connects: every pair of their matches; may stand before another step. */
+export declare function cross<A, B>(left: Thing<A> & ReadRows<A>, right: Thing<B> & ReadRows<B>): ReadRows<[A, B]>;
+/**
+ * @internal Fire `target` (a plan or a block) on transactions `open` gives:
+ * stage every plan, commit, decode. A block runs synchronously; nothing is
+ * sent before it returns.
+ */
+export declare function fireSteps(open: (kind: Kind) => StagedTransaction | Promise<StagedTransaction>, kind: Kind, target: unknown): Promise<unknown>;
+export {};

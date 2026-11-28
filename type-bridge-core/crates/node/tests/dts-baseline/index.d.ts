@@ -4,6 +4,7 @@ import { RawTransaction, type NativeRawTransaction, type RawValue } from "./raw-
 export { RawTransaction, type RawValue } from "./raw-query.js";
 import type { QueryLimits } from "./runtime-projection.js";
 import type { NativeStagedTransaction, NativeQueryLimits } from "./native.js";
+import { type Kind as StepKind, type Plan as StepPlan, type Results as StepResults, type Staged as StepStaged, type Tx as StepTx } from "./steps.js";
 import { StagedTransaction, type StagedTransactionKind } from "./staged-transaction.js";
 import { type NativePlanAuthority } from "./plan-internals.js";
 export { CommitConflict, CommitOutcomeUnknown, CommitRejected, RawQueryError, TypeBridgeError, } from "./errors.js";
@@ -355,6 +356,14 @@ export declare class Database {
     planDatabaseDeleteControlled(options?: AdministrationExecutionOptions): ManagedDatabaseDeletionPlan;
     resetDatabase(): void;
     transaction(transactionType?: TransactionType): TransactionContext;
+    /** Fire a read plan in its own read transaction. */
+    read<T>(plan: StepPlan<T, "read">): Promise<T>;
+    /** Stage read plans in one read transaction; resolves to the results the block returns. */
+    read<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<"read">) => S): Promise<StepResults<S>>;
+    /** Fire a plan in its own write transaction and commit it. */
+    write<T>(plan: StepPlan<T, StepKind>): Promise<T>;
+    /** Stage plans in one write transaction and commit; resolves to the results the block returns. */
+    write<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<StepKind>) => S): Promise<StepResults<S>>;
     /**
      * Create a deferred staged transaction; nothing opens until commit. An
      * omitted kind is inferred from the staged writes. Stage plans from

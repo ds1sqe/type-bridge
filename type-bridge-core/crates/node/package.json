@@ -15,6 +15,11 @@
       "types": "./dist/runtime-projection.d.ts",
       "require": "./dist/runtime-projection.js",
       "default": "./dist/runtime-projection.js"
+    },
+    "./steps": {
+      "types": "./dist/steps.d.ts",
+      "require": "./dist/steps.js",
+      "default": "./dist/steps.js"
     }
   },
   "files": [

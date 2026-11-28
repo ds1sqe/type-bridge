@@ -277,6 +277,71 @@ interface NativePlanBuilderModule {
     flushDebug(): Promise<void>;
     NodePlanBuilder: new (queryLimits?: NativeQueryLimits) => NativePlanBuilder;
 }
+/** A native step value (`src/step_runtime.rs`); every method may refuse with a table code. */
+export interface NativeStepValue {
+    compare(comparator: string, other: NativeStepValue): NativeStepCondition;
+}
+export interface NativeStepCondition {
+    not(): NativeStepCondition;
+}
+export interface NativeStepThing {
+    and(condition: NativeStepCondition): NativeStepThing;
+    field(label: string): NativeStepValue;
+    iid(): NativeStepValue;
+    links(role: string, player: NativeStepThing): NativeStepCondition;
+    has(label: string): NativeStepCondition;
+    lacks(label: string): NativeStepCondition;
+    step(): NativeStep;
+}
+export interface NativeStep {
+    sort(keys: NativeStepValue[], directions: string[]): NativeStep;
+    offset(rows: number): NativeStep;
+    limit(rows: number): NativeStep;
+    set(thing: NativeStepThing, owns: string[], values: NativeStepValue[]): NativeStep;
+    delete(thing: NativeStepThing): NativeStep;
+    link(relation: NativeStepThing, role: string, player: NativeStepThing, unlink: boolean): NativeStep;
+    first(): NativeStep;
+    one(): NativeStep;
+    count(): NativeStep;
+    exists(): NativeStep;
+    reduce(groups: NativeStepValue[], reducers: string[], inputs: (NativeStepValue | null)[]): NativeStep;
+}
+export interface NativeStagedStep {
+    outcomeJson(): string;
+}
+export interface NativeStepProgram {
+    resultJson(): string;
+    planBytes(): Buffer[];
+    explainJson(): string;
+    stage(transaction: NativeStagedTransaction): NativeStagedStep;
+}
+type NativeStepCreate = (type: string, owns: string[], values: NativeStepValue[], roles: string[], things: NativeStepThing[]) => {
+    step: NativeStep;
+    thing: NativeStepThing;
+};
+export interface NativeStepModule {
+    NodeStepThing: {
+        exact(type: string): NativeStepThing;
+        subtypes(type: string): NativeStepThing;
+        get(type: string, key: string, value: NativeStepValue): NativeStepThing;
+    };
+    NodeStepValue: {
+        literal(kind: string, value: unknown): NativeStepValue;
+        arith(op: string, lhs: NativeStepValue, rhs: NativeStepValue): NativeStepValue;
+    };
+    NodeStepCondition: {
+        all(conditions: NativeStepCondition[]): NativeStepCondition;
+        any(conditions: NativeStepCondition[]): NativeStepCondition;
+    };
+    NodeStepProgram: {
+        withProjection(projection: NativeProjectionHandle, step: NativeStep): NativeStepProgram;
+    };
+    stepInsert: NativeStepCreate;
+    stepPut: NativeStepCreate;
+    stepSelect(kinds: string[], things: (NativeStepThing | null)[], values: (NativeStepValue | null)[]): NativeStep;
+    stepCross(left: NativeStepThing, right: NativeStepThing): NativeStep;
+    stepPlan(steps: NativeStep[]): NativeStep;
+}
 /** Native proxy connection over the built-in HTTP route. */
 export interface NativeProxyConnection {
     rawTransaction(kind: import("./index.js").TransactionType): NativeRawTransaction;
@@ -397,7 +462,7 @@ interface NativeRuntimeProjectionModule {
     installPlanRuntimeProjection(projectionJson: string, semanticFingerprintJson: string, projectionFingerprintJson: string, registrationsJson: string, schemaAuthorityJson: string, projectedBatchMaterializer: NonNullable<ConstructorParameters<NativeRuntimeProjectionModule["NodeRuntimeProjection"]>[5]>): NativeRuntimeProjectionHandle;
     NodeRuntimeProjection: new (projectionJson: string, semanticFingerprintJson: string, projectionFingerprintJson: string, registrationsJson: string, schemaAuthorityJson?: string, projectedBatchMaterializer?: (typeKey: string, ordinal: number, json: string, authority: NativeProjectedBatchAuthority) => object) => NativeRuntimeProjectionHandle;
 }
-type LoadedNativeModule = NativeModule & NativeLimitsModule & NativeEnumSpellingModule & NativeRemoteModelQueryModule & NativeProxyConnectionModule & NativePlanBuilderModule & NativeRuntimeProjectionModule;
+type LoadedNativeModule = NativeModule & NativeLimitsModule & NativeEnumSpellingModule & NativeRemoteModelQueryModule & NativeProxyConnectionModule & NativePlanBuilderModule & NativeStepModule & NativeRuntimeProjectionModule;
 /**
  * Loads and returns the native .node module. The result is cached after the
  * first successful load; subsequent calls return the same object.

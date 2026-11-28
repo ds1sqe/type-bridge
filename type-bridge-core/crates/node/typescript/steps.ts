@@ -1,0 +1,902 @@
+/**
+ * Plans as plain values. A generated model gives bindings (`Item.where(..)`,
+ * `Item.get(key)`), conditions (`Item.stock.gt(0n)`) and write steps
+ * (`binding.set({..})`, `Item.insert({..})`); `plan(...)` joins steps into
+ * one statement whose last step is the result; a connection's `read` and
+ * `write` fire it. Nothing is sent until a plan is fired, and a plan never
+ * holds a connection.
+ */
+import { tableError } from "./errors.js";
+import { loadNative } from "./native.js";
+import type {
+  NativeStep,
+  NativeStepCondition,
+  NativeStepModule,
+  NativeStepProgram,
+  NativeStepThing,
+  NativeStepValue,
+} from "./native.js";
+import type { ExecutionProgramExplanation } from "./plan.js";
+import { planNativeCall } from "./plan-internals.js";
+import type { NativeProjectionHandle } from "./runtime-projection.js";
+import type { StagedTransaction } from "./staged-transaction.js";
+
+declare const selfOf: unique symbol;
+declare const valueOf: unique symbol;
+declare const kindOf: unique symbol;
+declare const matchesOf: unique symbol;
+declare const out: unique symbol;
+declare const modelOf: unique symbol;
+declare const attrOf: unique symbol;
+
+// ---------------------------------------------------------------- types
+
+/** Whether a plan only reads or also writes. */
+export type Kind = "read" | "write";
+
+/** A condition; `S` is the model whose class field it reads ("this binding"), `never` when none. */
+export interface Pred<S> {
+  readonly [selfOf]: S;
+  and<S2>(other: Pred<S2>): Pred<S | S2>;
+  or<S2>(other: Pred<S2>): Pred<S | S2>;
+  not(): Pred<S>;
+}
+
+/** A value of type `V`; `S` as for {@link Pred}. */
+export interface Expr<S, V> {
+  readonly [selfOf]: S;
+  readonly [valueOf]: V;
+  eq(other: V): Pred<S>;
+  eq<S2>(other: Expr<S2, V>): Pred<S | S2>;
+  ne(other: V): Pred<S>;
+  ne<S2>(other: Expr<S2, V>): Pred<S | S2>;
+  lt(other: V): Pred<S>;
+  lt<S2>(other: Expr<S2, V>): Pred<S | S2>;
+  le(other: V): Pred<S>;
+  le<S2>(other: Expr<S2, V>): Pred<S | S2>;
+  gt(other: V): Pred<S>;
+  gt<S2>(other: Expr<S2, V>): Pred<S | S2>;
+  ge(other: V): Pred<S>;
+  ge<S2>(other: Expr<S2, V>): Pred<S | S2>;
+  contains(this: Expr<S, string>, other: string): Pred<S>;
+  contains<S2>(this: Expr<S, string>, other: Expr<S2, string>): Pred<S | S2>;
+  startsWith(this: Expr<S, string>, other: string): Pred<S>;
+  startsWith<S2>(this: Expr<S, string>, other: Expr<S2, string>): Pred<S | S2>;
+  endsWith(this: Expr<S, string>, other: string): Pred<S>;
+  endsWith<S2>(this: Expr<S, string>, other: Expr<S2, string>): Pred<S | S2>;
+  like(this: Expr<S, string>, pattern: string): Pred<S>;
+  add(other: V): Expr<S, V>;
+  add<S2>(other: Expr<S2, V>): Expr<S | S2, V>;
+  sub(other: V): Expr<S, V>;
+  sub<S2>(other: Expr<S2, V>): Expr<S | S2, V>;
+  mul(other: V): Expr<S, V>;
+  mul<S2>(other: Expr<S2, V>): Expr<S | S2, V>;
+  div(other: V): Expr<S, V>;
+  div<S2>(other: Expr<S2, V>): Expr<S | S2, V>;
+  mod(other: V): Expr<S, V>;
+  mod<S2>(other: Expr<S2, V>): Expr<S | S2, V>;
+}
+
+/** A field: a value that may be absent, sorted on, and grouped by as attribute `A`. */
+export interface Field<S, A, V> extends Expr<S, V> {
+  readonly [attrOf]: A;
+  /** The thing owns a value of this field. */
+  isPresent(): Pred<S>;
+  /** Sort by this field, largest first. */
+  desc(): SortKey<S>;
+}
+
+/** A descending sort key. */
+export interface SortKey<S> { readonly [selfOf]: S; readonly descending: true }
+
+/** A role of a relation model `S` played by `P`. */
+export interface RoleRef<S, P> {
+  /** The relation links `player` in this role. */
+  eq(player: Thing<P>): Pred<S>;
+}
+
+/** The explained program; `String(..)` is its TypeQL. */
+export type Explanation = ExecutionProgramExplanation & { toString(): string };
+
+/** Fired, it gives `T`. */
+export interface Plan<T, K extends Kind> {
+  readonly [out]: T;
+  readonly [kindOf]: K;
+  /** The statements this plan sends, without a connection. */
+  explain(): Explanation;
+}
+
+/** A step that may stand before another step in `plan(...)`. */
+export interface Stage<K extends Kind, M extends boolean> {
+  readonly [kindOf]: K;
+  readonly [matchesOf]: M;
+}
+
+/** A TypeQL variable of model `M`. */
+export interface Thing<M> { readonly [modelOf]: M }
+
+type SortTerm<S> = Expr<S, unknown> | SortKey<S>;
+
+/** Rows of `R`. */
+export interface Rows<R, K extends Kind> extends Plan<R[], K>, Stage<K, true> {
+  sort(...keys: SortTerm<never>[]): Rows<R, K>;
+  offset(rows: number): Rows<R, K>;
+  limit(rows: number): Rows<R, K>;
+  /** At most one row. */
+  first(): Plan<R | null, K>;
+  /** Exactly one row; anything else is refused. */
+  one(): Plan<R, K>;
+  /** The number of rows; after a write, reads nothing back. */
+  count(): Plan<bigint, K>;
+}
+
+/** Rows a read answers. */
+export interface ReadRows<R> extends Rows<R, "read"> {
+  sort(...keys: SortTerm<never>[]): ReadRows<R>;
+  offset(rows: number): ReadRows<R>;
+  limit(rows: number): ReadRows<R>;
+  exists(): Plan<boolean, "read">;
+  reduce<const A extends readonly Agg<unknown, never>[]>(...aggregates: A): Plan<AggOuts<A>, "read">;
+  groupBy<F extends Field<never, unknown, unknown>>(key: F): Grouped<GroupKey<F>, never>;
+}
+
+type GroupKey<F> = F extends { readonly [attrOf]: infer A } ? A : never;
+type AggOuts<A extends readonly unknown[]> = { -readonly [I in keyof A]: A[I] extends Agg<infer V, unknown> ? V : never };
+
+/** Rows grouped by one field; `S` as for {@link Pred}. */
+export interface Grouped<G, S> {
+  reduce<const A extends readonly Agg<unknown, S>[]>(...aggregates: A): Plan<[G, AggOuts<A>][], "read">;
+}
+
+/** One reducer's output `V`; `S` as for {@link Pred}. */
+export interface Agg<V, S> { readonly [out]: V; readonly [selfOf]: S }
+
+/** An insert that reads nothing matched: one model alone, at most one after a match. */
+export interface Inserted<M> extends Plan<M, "write">, Stage<"write", false>, Thing<M> {}
+
+/** An insert that reads a matched value or player: a model per match. */
+export interface InsertedRows<M> extends Rows<M, "write">, Thing<M> {}
+
+// Field descriptors, one per generated field: `A` the attribute model, `I`
+// what a write accepts.
+/** The key field. */
+export interface Key<A, I> { readonly key: A; readonly input: I }
+/** A required field. */
+export interface One<A, I> { readonly one: A; readonly input: I }
+/** A field holding at most one value. */
+export interface Opt<A, I> { readonly opt: A; readonly input: I }
+/** A field holding several values. */
+export interface Many<A, I> { readonly many: A; readonly input: I }
+/** A role played by `P`, required when `R` is true. */
+export interface Role<P, R extends boolean> { readonly role: P; readonly required: R }
+
+type InputOf<D> = D extends { readonly input: infer I } ? I : never;
+type AttrOf<D> = D extends { readonly key: infer A } | { readonly one: infer A } | { readonly opt: infer A } | { readonly many: infer A } ? A : never;
+type FieldOn<S, D> = D extends Role<infer P, boolean> ? RoleRef<S, P> : Field<S, AttrOf<D>, InputOf<D>>;
+type Settable<F> = { [N in keyof F]: F[N] extends One<unknown, unknown> | Opt<unknown, unknown> ? N : never }[keyof F];
+type Required<F> = { [N in keyof F]: F[N] extends Key<unknown, unknown> | One<unknown, unknown> | Role<unknown, true> ? N : never }[keyof F];
+type Players<F> = { [N in keyof F]: F[N] extends Role<unknown, boolean> ? N : never }[keyof F];
+type Literal<D> = D extends Role<unknown, boolean> ? never : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D>;
+type Input<D> = D extends Role<infer P, boolean> ? Thing<P> : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D> | Expr<never, InputOf<D>>;
+type LiteralInput<F> = { readonly [N in keyof F as N extends Required<F> ? N : never]: Literal<F[N]> }
+  & { readonly [N in keyof F as N extends Required<F> ? never : N]?: Literal<F[N]> };
+type AnyInput<F> = { readonly [N in keyof F as N extends Required<F> ? N : never]: Input<F[N]> }
+  & { readonly [N in keyof F as N extends Required<F> ? never : N]?: Input<F[N]> };
+type SetInput<M, F> = { readonly [N in Settable<F>]?: InputOf<F[N]> | Expr<M, InputOf<F[N]>> };
+type PlayerInput<F> = { readonly [N in Players<F>]?: F[N] extends Role<infer P, boolean> ? Thing<P> : never };
+type KeyName<F> = { [N in keyof F]: F[N] extends Key<unknown, unknown> ? N : never }[keyof F];
+type SingleKey<F> = [KeyName<F>] extends [never] ? never : [KeyName<F>] extends [infer K] ? (K extends keyof F ? ([Exclude<KeyName<F>, K>] extends [never] ? K : never) : never) : never;
+type KeyAccess<M, F> = [SingleKey<F>] extends [never] ? {} : { get(key: InputOf<F[SingleKey<F>]>): Binding<M, F> };
+
+/** A matched binding of model `M` with fields `F`. */
+export type Binding<M, F> = {
+  where(...conditions: Pred<M>[]): Binding<M, F>;
+  sort(...keys: SortTerm<M>[]): Binding<M, F>;
+  offset(rows: number): Binding<M, F>;
+  limit(rows: number): Binding<M, F>;
+  /** Write the fields once per row; the plan answers the models it wrote. */
+  set(values: SetInput<M, F>): Rows<M, "write">;
+  /** Delete the matched things; the plan answers their models as deleted snapshots. */
+  delete(): Rows<M, "write">;
+  /** Add players to the matched relations. */
+  link(players: PlayerInput<F>): Rows<M, "write">;
+  /** Remove players from the matched relations. */
+  unlink(players: PlayerInput<F>): Rows<M, "write">;
+  reduce<const A extends readonly Agg<unknown, M>[]>(...aggregates: A): Plan<AggOuts<A>, "read">;
+  groupBy<G extends Field<M, unknown, unknown>>(key: G): Grouped<GroupKey<G>, M>;
+} & ReadRows<M> & Thing<M> & { readonly [N in keyof F]: FieldOn<never, F[N]> };
+
+/** A generated model's value: field references and the ways to bind it. */
+export type Model<M, F> = { readonly [N in keyof F]: FieldOn<M, F[N]> } & {
+  /** Things of this model (or a subtype) satisfying every condition. */
+  where(...conditions: Pred<M>[]): Binding<M, F>;
+  /** Every thing of this model (or a subtype). */
+  all(): Binding<M, F>;
+  insert(values: LiteralInput<F>): Inserted<M>;
+  insert(values: AnyInput<F>): InsertedRows<M>;
+  /** Insert unless an equal thing exists (TypeQL `put`). */
+  put(values: LiteralInput<F>): Inserted<M>;
+  put(values: AnyInput<F>): InsertedRows<M>;
+} & KeyAccess<M, F>;
+
+type AnyStage = Stage<Kind, boolean>;
+type KindsOf<S extends readonly unknown[]> = { [I in keyof S]: S[I] extends { readonly [kindOf]: infer K } ? K : never }[number];
+type Matches<S extends readonly unknown[]> = true extends { [I in keyof S]: S[I] extends Stage<Kind, infer M> ? M : never }[number] ? true : false;
+type PlanOf<S extends readonly AnyStage[], L> =
+  [KindsOf<[...S, L]>] extends ["read"] ? (L extends ReadRows<infer R> ? ReadRows<R> : never)
+  : L extends Inserted<infer M> ? Plan<Matches<S> extends true ? M | null : M, "write">
+  : L extends Rows<infer R, Kind> ? Rows<R, "write">
+  : never;
+
+/** A binding wrapped by `optional`: its cell is `null` where it does not match (TypeQL `try`). */
+export interface Optional<M> { readonly optional: M }
+type Column = Thing<unknown> | Optional<unknown> | Expr<never, unknown>;
+type Cell<C> = C extends Optional<infer M> ? M | null : C extends Thing<infer M> ? M : C extends Expr<never, infer V> ? V : never;
+type Selected<C extends readonly Column[]> = { -readonly [I in keyof C]: Cell<C[I]> };
+type Writes<C extends readonly unknown[]> = "write" extends KindsOf<C> ? true : false;
+
+/** A connection's staging of one plan; its result comes back from the fire. */
+export interface Staged<T> { readonly [out]: T }
+
+/** The transaction a block stages plans in; nothing is sent until the block returns. */
+export interface Tx<K extends Kind> { stage<T>(plan: Plan<T, K>): Staged<T> }
+
+/** The results of a block's staged plans, in order. */
+export type Results<S extends readonly Staged<unknown>[]> = { -readonly [I in keyof S]: S[I] extends Staged<infer T> ? T : never };
+
+/** A connection that fires plans. */
+export interface StepConnection {
+  /** Fire a read plan in its own read transaction. */
+  read<T>(plan: Plan<T, "read">): Promise<T>;
+  /** Stage read plans in one read transaction; resolves to their results. */
+  read<const S extends readonly Staged<unknown>[]>(block: (tx: Tx<"read">) => S): Promise<Results<S>>;
+  /** Fire a plan in its own write transaction and commit. */
+  write<T>(plan: Plan<T, Kind>): Promise<T>;
+  /** Stage plans in one write transaction, commit; resolves to their results. */
+  write<const S extends readonly Staged<unknown>[]>(block: (tx: Tx<Kind>) => S): Promise<Results<S>>;
+}
+
+// ------------------------------------------------------------- runtime
+
+/**
+ * @internal What a generated package supplies: its projection, host value
+ * encoding and decoding, and model hydration from positional cells.
+ */
+export interface StepPackage {
+  projection(): NativeProjectionHandle;
+  /** A host value as the native literal of plan type `kind`. */
+  literal(kind: string, value: unknown): unknown;
+  /** A value cell of plan type `kind`. */
+  value(kind: string, raw: unknown): unknown;
+  /** An attribute model `typeKey` holding `raw`. */
+  attribute(typeKey: string, raw: unknown): unknown;
+  /** A model cell. */
+  model(cell: readonly unknown[]): object;
+}
+
+/** @internal One generated field. */
+export interface StepFieldSpec {
+  /** Attribute label. */
+  readonly attribute: string;
+  /** `{owner, attribute}` identity JSON. */
+  readonly owns: string;
+  /** Plan value type. */
+  readonly kind: string;
+  /** Attribute model type key, for group keys. */
+  readonly attributeType: string;
+}
+
+/** @internal One generated role. */
+export interface StepRoleSpec { readonly role: string }
+
+/** @internal One generated model. */
+export interface StepModelSpec {
+  readonly type: string;
+  readonly key: string | null;
+  readonly fields: Readonly<Record<string, StepFieldSpec>>;
+  readonly roles: Readonly<Record<string, StepRoleSpec>>;
+}
+
+type Self = NativeStepThing | null;
+type Decode = (outcome: Outcome, pkg: StepPackage) => unknown;
+interface Outcome { readonly kind: string; readonly value?: unknown; readonly rows?: unknown[][] }
+type CellDecoder = (cell: unknown, pkg: StepPackage) => unknown;
+
+function native(): NativeStepModule {
+  return loadNative();
+}
+
+function call<T>(operation: () => T): T {
+  return planNativeCall(operation);
+}
+
+const COMPARATORS = {
+  eq: "equal", ne: "not_equal", lt: "less", le: "less_or_equal", gt: "greater", ge: "greater_or_equal",
+  contains: "contains", startsWith: "starts_with", endsWith: "ends_with", like: "like",
+} as const;
+
+class StepPred {
+  declare readonly [selfOf]: unknown;
+  constructor(readonly lower: (self: Self) => NativeStepCondition) {}
+  and(other: StepPred): StepPred {
+    return new StepPred((self) => call(() => native().NodeStepCondition.all([this.lower(self), other.lower(self)])));
+  }
+  or(other: StepPred): StepPred {
+    return new StepPred((self) => call(() => native().NodeStepCondition.any([this.lower(self), other.lower(self)])));
+  }
+  not(): StepPred {
+    return new StepPred((self) => call(() => this.lower(self).not()));
+  }
+}
+
+/** An expression's native value, or a host value of plan type `kind` as a literal. */
+function operand(pkg: StepPackage, kind: string, value: unknown, self: Self): NativeStepValue {
+  if (value instanceof StepExpr) return value.lower(self);
+  const literal = pkg.literal(kind, value);
+  return call(() => native().NodeStepValue.literal(kind, literal));
+}
+
+class StepExpr {
+  declare readonly [selfOf]: unknown;
+  declare readonly [valueOf]: unknown;
+  constructor(
+    readonly pkg: StepPackage,
+    readonly kind: string,
+    readonly lower: (self: Self) => NativeStepValue,
+  ) {}
+
+  compare(comparator: string, other: unknown): StepPred {
+    return new StepPred((self) => call(() => this.lower(self).compare(comparator, operand(this.pkg, this.kind, other, self))));
+  }
+
+  arith(op: string, other: unknown): StepExpr {
+    return new StepExpr(this.pkg, this.kind, (self) =>
+      call(() => native().NodeStepValue.arith(op, this.lower(self), operand(this.pkg, this.kind, other, self))));
+  }
+}
+for (const [name, comparator] of Object.entries(COMPARATORS)) {
+  Object.defineProperty(StepExpr.prototype, name, {
+    value(this: StepExpr, other: unknown) { return this.compare(comparator, other); },
+  });
+}
+for (const op of ["add", "sub", "mul", "div", "mod"]) {
+  Object.defineProperty(StepExpr.prototype, op, {
+    value(this: StepExpr, other: unknown) { return this.arith(op, other); },
+  });
+}
+
+class StepField extends StepExpr {
+  declare readonly [attrOf]: unknown;
+  constructor(
+    pkg: StepPackage,
+    readonly spec: StepFieldSpec,
+    /** The binding it reads; `null` for a class field, which reads the receiver. */
+    readonly thing: NativeStepThing | null,
+  ) {
+    super(pkg, spec.kind, (self) => {
+      const owner = thing ?? self;
+      if (owner === null) throw tableError("query_plan_step_value_unbound", "a class field needs a receiving binding");
+      return call(() => owner.field(spec.attribute));
+    });
+  }
+  isPresent(): StepPred {
+    return new StepPred((self) => {
+      const owner = this.thing ?? self;
+      if (owner === null) throw tableError("query_plan_step_value_unbound", "a class field needs a receiving binding");
+      return call(() => owner.has(this.spec.attribute));
+    });
+  }
+  desc(): StepSortKey {
+    return new StepSortKey(this, "descending");
+  }
+}
+
+class StepSortKey {
+  declare readonly [selfOf]: unknown;
+  readonly descending = true as const;
+  constructor(readonly expr: StepExpr, readonly direction: string) {}
+}
+
+class StepRole {
+  constructor(readonly role: string, readonly thing: NativeStepThing | null) {}
+  eq(player: { readonly thing: NativeStepThing }): StepPred {
+    return new StepPred((self) => {
+      const relation = this.thing ?? self;
+      if (relation === null) throw tableError("query_plan_step_value_unbound", "a class role needs a receiving binding");
+      return call(() => relation.links(this.role, thingOf(player)));
+    });
+  }
+}
+
+function thingOf(value: unknown): NativeStepThing {
+  if (value instanceof StepBinding || value instanceof StepInserted) return value.thing;
+  throw tableError("query_plan_step_value_unbound", "a player is a binding or an insert of a model");
+}
+
+/** The program a plan builds, once. */
+const programs = new WeakMap<object, NativeStepProgram>();
+
+/** A plan: how to build its native step, what it fires as, and how its outcome decodes. */
+class StepPlan {
+  declare readonly [out]: unknown;
+  declare readonly [kindOf]: Kind;
+  declare readonly [matchesOf]: boolean;
+  constructor(
+    readonly pkg: StepPackage,
+    readonly build: () => NativeStep,
+    readonly decode: Decode,
+    readonly expected: string,
+  ) {}
+
+  /** @internal */
+  program(): NativeStepProgram {
+    let program = programs.get(this);
+    if (program === undefined) {
+      const step = this.build();
+      program = call(() => native().NodeStepProgram.withProjection(this.pkg.projection(), step));
+      const result = JSON.parse(program.resultJson()) as { kind: string };
+      // The static type is computed from the same rule as the core's result;
+      // a disagreement is a runtime defect, never a cast.
+      if (result.kind !== this.expected) {
+        throw tableError("internal_failure", `the plan answers ${result.kind}, typed as ${this.expected}`);
+      }
+      programs.set(this, program);
+    }
+    return program;
+  }
+
+  explain(): Explanation {
+    const explanation = JSON.parse(this.program().explainJson()) as ExecutionProgramExplanation;
+    // Not enumerable: the explanation stays equal to the traced program.
+    Object.defineProperty(explanation, "toString", { value: () => statements(explanation.steps).join("\n") });
+    return Object.freeze(explanation) as Explanation;
+  }
+}
+
+function statements(steps: readonly unknown[]): string[] {
+  const found: string[] = [];
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) value.forEach(visit);
+    else if (value !== null && typeof value === "object") {
+      const record = value as Record<string, unknown>;
+      if (Array.isArray(record["statements"])) found.push(...(record["statements"] as string[]));
+      for (const [key, child] of Object.entries(record)) if (key !== "statements") visit(child);
+    }
+  };
+  visit(steps);
+  return found;
+}
+
+function rows(columns: readonly CellDecoder[], tuple: boolean): Decode {
+  return (outcome, pkg) => (outcome.rows ?? []).map((row) =>
+    tuple ? columns.map((decode, index) => decode(row[index], pkg)) : columns[0]!(row[0], pkg));
+}
+
+function narrowed(decode: Decode, narrow: "first" | "one"): Decode {
+  return (outcome, pkg) => {
+    const decoded = decode(outcome, pkg) as unknown[];
+    return narrow === "first" ? decoded[0] ?? null : decoded[0];
+  };
+}
+
+const counted: Decode = (outcome) => BigInt(outcome.value as number);
+const existed: Decode = (outcome) => outcome.value as boolean;
+
+const modelCell: CellDecoder = (cell, pkg) => pkg.model(cell as unknown[]);
+const optionalModelCell: CellDecoder = (cell, pkg) => (cell === null ? null : pkg.model(cell as unknown[]));
+const valueCell = (kind: string): CellDecoder => (cell, pkg) => (cell === null ? null : pkg.value(kind, cell));
+
+/** Rows: a binding, a selection or written models. */
+class StepRows extends StepPlan {
+  constructor(
+    pkg: StepPackage,
+    build: () => NativeStep,
+    readonly columns: readonly CellDecoder[],
+    readonly tuple: boolean,
+  ) {
+    super(pkg, build, rows(columns, tuple), "rows");
+  }
+
+  protected window(apply: (step: NativeStep) => NativeStep): StepRows {
+    return new StepRows(this.pkg, () => apply(this.build()), this.columns, this.tuple);
+  }
+  /** The thing a class field in a reducer means: a binding's own. */
+  protected receiver(): Self { return null; }
+  sort(...keys: readonly (StepExpr | StepSortKey)[]): StepRows {
+    return this.window((step) => sorted(step, keys, null));
+  }
+  offset(rows: number): StepRows { return this.window((step) => call(() => step.offset(rows))); }
+  limit(rows: number): StepRows { return this.window((step) => call(() => step.limit(rows))); }
+  first(): StepPlan {
+    return new StepPlan(this.pkg, () => call(() => this.build().first()), narrowed(this.decode, "first"), "optional");
+  }
+  one(): StepPlan {
+    return new StepPlan(this.pkg, () => call(() => this.build().one()), narrowed(this.decode, "one"), "one");
+  }
+  count(): StepPlan {
+    return new StepPlan(this.pkg, () => call(() => this.build().count()), counted, "count");
+  }
+  exists(): StepPlan {
+    return new StepPlan(this.pkg, () => call(() => this.build().exists()), existed, "exists");
+  }
+  reduce(...aggregates: readonly StepAgg[]): StepPlan {
+    return new StepPlan(
+      this.pkg,
+      () => reduced(this.build(), [], aggregates, this.receiver()),
+      (outcome, pkg) => decodeValues(outcome.rows?.[0] ?? [], aggregates, pkg),
+      "values",
+    );
+  }
+  groupBy(key: StepField): { reduce(...aggregates: readonly StepAgg[]): StepPlan } {
+    return {
+      reduce: (...aggregates: readonly StepAgg[]) => new StepPlan(
+        this.pkg,
+        () => reduced(this.build(), [key], aggregates, this.receiver()),
+        (outcome, pkg) => (outcome.rows ?? []).map((row) => [
+          row[0] === null ? null : pkg.attribute(key.spec.attributeType, row[0]),
+          decodeValues(row.slice(1), aggregates, pkg),
+        ]),
+        "values",
+      ),
+    };
+  }
+}
+
+function sorted(step: NativeStep, keys: readonly (StepExpr | StepSortKey)[], self: Self): NativeStep {
+  const values = keys.map((key) => (key instanceof StepSortKey ? key.expr : key).lower(self));
+  const directions = keys.map((key) => (key instanceof StepSortKey ? key.direction : "ascending"));
+  return call(() => step.sort(values, directions));
+}
+
+function reduced(step: NativeStep, groups: readonly StepExpr[], aggregates: readonly StepAgg[], self: Self): NativeStep {
+  return call(() => step.reduce(
+    groups.map((group) => group.lower(self)),
+    aggregates.map((aggregate) => aggregate.reducer),
+    aggregates.map((aggregate) => aggregate.input?.lower(self) ?? null),
+  ));
+}
+
+function decodeValues(row: readonly unknown[], aggregates: readonly StepAgg[], pkg: StepPackage): unknown[] {
+  return aggregates.map((aggregate, index) => aggregate.decode(row[index] ?? null, pkg));
+}
+
+/** A reducer and how its output decodes. */
+class StepAgg {
+  declare readonly [out]: unknown;
+  declare readonly [selfOf]: unknown;
+  constructor(
+    readonly reducer: string,
+    readonly input: StepExpr | null,
+    readonly decode: CellDecoder,
+  ) {}
+}
+
+const numberCell: CellDecoder = (cell) => (cell === null ? null : cell === "-0" ? -0 : Number(cell));
+
+/** The number of rows. */
+export function count(): Agg<bigint, never> {
+  return new StepAgg("count", null, (cell) => BigInt(cell as string)) as unknown as Agg<bigint, never>;
+}
+/** The sum of a numeric value; 0 over no rows. */
+export function sum<S, V extends bigint | number>(value: Expr<S, V>): Agg<V, S> {
+  const expr = value as unknown as StepExpr;
+  return new StepAgg("sum", expr, valueCell(expr.kind)) as unknown as Agg<V, S>;
+}
+/** The smallest value; `null` over no rows. */
+export function min<S, V>(value: Expr<S, V>): Agg<V | null, S> {
+  const expr = value as unknown as StepExpr;
+  return new StepAgg("min", expr, valueCell(expr.kind)) as unknown as Agg<V | null, S>;
+}
+/** The largest value; `null` over no rows. */
+export function max<S, V>(value: Expr<S, V>): Agg<V | null, S> {
+  const expr = value as unknown as StepExpr;
+  return new StepAgg("max", expr, valueCell(expr.kind)) as unknown as Agg<V | null, S>;
+}
+/** The mean; `null` over no rows. */
+export function mean<S>(value: Expr<S, bigint | number>): Agg<number | null, S> {
+  return new StepAgg("mean", value as unknown as StepExpr, numberCell) as unknown as Agg<number | null, S>;
+}
+/** The median; `null` over no rows. */
+export function median<S>(value: Expr<S, bigint | number>): Agg<number | null, S> {
+  return new StepAgg("median", value as unknown as StepExpr, numberCell) as unknown as Agg<number | null, S>;
+}
+/** The sample standard deviation; `null` over fewer than two rows. */
+export function std<S>(value: Expr<S, bigint | number>): Agg<number | null, S> {
+  return new StepAgg("std", value as unknown as StepExpr, numberCell) as unknown as Agg<number | null, S>;
+}
+
+/** A matched binding. */
+class StepBinding extends StepRows {
+  constructor(
+    readonly model: StepModel,
+    readonly thing: NativeStepThing,
+    readonly windows: readonly ((step: NativeStep) => NativeStep)[] = [],
+  ) {
+    super(model.pkg, () => windows.reduce((step, apply) => apply(step), call(() => thing.step())), [modelCell], false);
+  }
+
+  where(...conditions: readonly StepPred[]): StepBinding {
+    let thing = this.thing;
+    for (const condition of conditions) {
+      const lowered = condition.lower(thing);
+      thing = call(() => thing.and(lowered));
+    }
+    return this.model.binding(thing, this.windows);
+  }
+
+  protected override window(apply: (step: NativeStep) => NativeStep): StepBinding {
+    return this.model.binding(this.thing, [...this.windows, apply]);
+  }
+  protected override receiver(): Self { return this.thing; }
+  override sort(...keys: readonly (StepExpr | StepSortKey)[]): StepBinding {
+    return this.window((step) => sorted(step, keys, this.thing));
+  }
+  override offset(rows: number): StepBinding { return this.window((step) => call(() => step.offset(rows))); }
+  override limit(rows: number): StepBinding { return this.window((step) => call(() => step.limit(rows))); }
+
+  /** The written models' rows. */
+  private written(write: (step: NativeStep) => NativeStep): StepRows {
+    return new StepRows(this.pkg, () => write(this.build()), [modelCell], false);
+  }
+
+  set(values: Readonly<Record<string, unknown>>): StepRows {
+    const owns: string[] = [];
+    const lowered: ((self: Self) => NativeStepValue)[] = [];
+    for (const [name, value] of Object.entries(values)) {
+      if (value === undefined) continue;
+      const spec = this.model.field(name);
+      owns.push(spec.owns);
+      lowered.push((self) => operand(this.pkg, spec.kind, value, self));
+    }
+    return this.written((step) => {
+      const fields = lowered.map((lower) => lower(this.thing));
+      return call(() => step.set(this.thing, owns, fields));
+    });
+  }
+
+  delete(): StepRows {
+    return this.written((step) => call(() => step.delete(this.thing)));
+  }
+
+  private players(players: Readonly<Record<string, unknown>>, unlink: boolean): StepRows {
+    const entries = Object.entries(players).filter(([, player]) => player !== undefined);
+    return this.written((step) => entries.reduce(
+      (current, [name, player]) => call(() => current.link(this.thing, this.model.role(name).role, thingOf(player), unlink)),
+      step,
+    ));
+  }
+  link(players: Readonly<Record<string, unknown>>): StepRows { return this.players(players, false); }
+  unlink(players: Readonly<Record<string, unknown>>): StepRows { return this.players(players, true); }
+}
+
+/** An insert or put and the thing it creates. */
+class StepInserted extends StepPlan {
+  constructor(
+    pkg: StepPackage,
+    readonly step: NativeStep,
+    readonly thing: NativeStepThing,
+    readonly matched: boolean,
+  ) {
+    super(pkg, () => step, matched ? rows([modelCell], false) : narrowed(rows([modelCell], false), "one"), matched ? "rows" : "one");
+  }
+}
+
+/** A generated model's runtime. */
+class StepModel {
+  readonly fieldNames: ReadonlySet<string>;
+  readonly bindingClass: new (model: StepModel, thing: NativeStepThing, windows: readonly ((step: NativeStep) => NativeStep)[]) => StepBinding;
+
+  constructor(readonly pkg: StepPackage, readonly spec: StepModelSpec) {
+    this.fieldNames = new Set(Object.keys(spec.fields));
+    // A binding's fields and roles read that binding.
+    const Bound = class extends StepBinding {};
+    for (const [name, field] of Object.entries(spec.fields)) {
+      Object.defineProperty(Bound.prototype, name, {
+        get(this: StepBinding) { return new StepField(pkg, field, this.thing); },
+      });
+    }
+    for (const [name, role] of Object.entries(spec.roles)) {
+      Object.defineProperty(Bound.prototype, name, {
+        get(this: StepBinding) { return new StepRole(role.role, this.thing); },
+      });
+    }
+    this.bindingClass = Bound;
+  }
+
+  field(name: string): StepFieldSpec {
+    const field = this.spec.fields[name];
+    if (field === undefined) throw tableError("query_plan_step_value_unbound", `the model has no field ${name}`);
+    return field;
+  }
+
+  role(name: string): StepRoleSpec {
+    const role = this.spec.roles[name];
+    if (role === undefined) throw tableError("query_plan_step_value_unbound", `the model has no role ${name}`);
+    return role;
+  }
+
+  binding(thing: NativeStepThing, windows: readonly ((step: NativeStep) => NativeStep)[] = []): StepBinding {
+    return new this.bindingClass(this, thing, windows);
+  }
+
+  matching(conditions: readonly StepPred[]): StepBinding {
+    return this.binding(call(() => native().NodeStepThing.subtypes(this.spec.type))).where(...conditions);
+  }
+
+  get(key: unknown): StepBinding {
+    const name = this.spec.key;
+    if (name === null) throw tableError("query_plan_step_value_unbound", "the model has no single key");
+    const field = this.field(name);
+    const literal = this.pkg.literal(field.kind, key);
+    const value = call(() => native().NodeStepValue.literal(field.kind, literal));
+    return this.binding(call(() => native().NodeStepThing.get(this.spec.type, field.attribute, value)));
+  }
+
+  create(values: Readonly<Record<string, unknown>>, put: boolean): StepInserted {
+    const owns: string[] = [];
+    const fieldValues: NativeStepValue[] = [];
+    const roles: string[] = [];
+    const things: NativeStepThing[] = [];
+    let matched = false;
+    for (const [name, value] of Object.entries(values)) {
+      if (value === undefined) continue;
+      if (Object.hasOwn(this.spec.roles, name)) {
+        roles.push(this.role(name).role);
+        things.push(thingOf(value));
+        matched = true;
+        continue;
+      }
+      const field = this.field(name);
+      for (const item of Array.isArray(value) ? value : [value]) {
+        if (item instanceof StepExpr) matched = true;
+        owns.push(field.owns);
+        fieldValues.push(operand(this.pkg, field.kind, item, null));
+      }
+    }
+    const module = native();
+    const created = call(() => (put ? module.stepPut : module.stepInsert)(this.spec.type, owns, fieldValues, roles, things));
+    return new StepInserted(this.pkg, created.step, created.thing, matched);
+  }
+}
+
+/**
+ * @internal Define a generated model's value from its package and spec. The
+ * generated package calls this once per model.
+ */
+export function defineModel<M, F>(pkg: StepPackage, spec: StepModelSpec): Model<M, F> {
+  const model = new StepModel(pkg, spec);
+  const value: Record<string, unknown> = {
+    where: (...conditions: StepPred[]) => model.matching(conditions),
+    all: () => model.matching([]),
+    insert: (values: Readonly<Record<string, unknown>>) => model.create(values, false),
+    put: (values: Readonly<Record<string, unknown>>) => model.create(values, true),
+  };
+  if (spec.key !== null) value["get"] = (key: unknown) => model.get(key);
+  for (const [name, field] of Object.entries(spec.fields)) value[name] = new StepField(pkg, field, null);
+  for (const [name, role] of Object.entries(spec.roles)) value[name] = new StepRole(role.role, null);
+  return Object.freeze(value) as unknown as Model<M, F>;
+}
+
+function stageOf(value: unknown): StepPlan {
+  if (value instanceof StepPlan) return value;
+  throw tableError("query_plan_step_value_unbound", "plan(...) joins steps");
+}
+
+/** Join `steps` into one statement: they run in order, and the last one is the result. */
+export function plan<const S extends readonly AnyStage[], L extends Inserted<unknown> | Rows<unknown, Kind>>(...steps: [...S, L]): PlanOf<S, L>;
+export function plan(...steps: readonly unknown[]): unknown {
+  const plans = steps.map(stageOf);
+  const last = plans.at(-1);
+  if (last === undefined) throw tableError("query_plan_step_value_unbound", "plan(...) needs a step");
+  const build = () => {
+    const built = plans.map((step) => step.build());
+    return call(() => native().stepPlan(built));
+  };
+  if (last instanceof StepInserted) {
+    // Inserts that read nothing matched answer one model alone, at most
+    // one after a matching step.
+    const matched = plans.slice(0, -1).some((step) => !(step instanceof StepInserted) || step.matched);
+    if (last.matched) return new StepRows(last.pkg, build, [modelCell], false);
+    return new StepPlan(last.pkg, build, narrowed(rows([modelCell], false), matched ? "first" : "one"), matched ? "optional" : "one");
+  }
+  if (last instanceof StepRows) return new StepRows(last.pkg, build, last.columns, last.tuple);
+  throw tableError("query_plan_step_result_early", "the last step of a plan answers rows or an insert");
+}
+
+class StepOptional {
+  constructor(readonly binding: StepBinding) {}
+}
+
+/** TypeQL `try`: the row is kept, with a `null` cell, where `binding` does not match. */
+export function optional<M>(binding: Thing<M> & ReadRows<M>): Optional<M> {
+  if (!(binding instanceof StepBinding)) throw tableError("query_plan_step_value_unbound", "optional(...) takes a binding");
+  return new StepOptional(binding) as unknown as Optional<M>;
+}
+
+type ColumnValue = StepBinding | StepInserted | StepOptional | StepExpr;
+
+function columnsOf(columns: readonly unknown[]): { kinds: string[]; things: (NativeStepThing | null)[]; values: (NativeStepValue | null)[]; decoders: CellDecoder[]; pkg: StepPackage } {
+  let pkg: StepPackage | undefined;
+  const kinds: string[] = [];
+  const things: (NativeStepThing | null)[] = [];
+  const values: (NativeStepValue | null)[] = [];
+  const decoders: CellDecoder[] = [];
+  for (const column of columns as readonly ColumnValue[]) {
+    if (column instanceof StepOptional) {
+      kinds.push("optional"); things.push(column.binding.thing); values.push(null);
+      decoders.push(optionalModelCell); pkg ??= column.binding.pkg;
+    } else if (column instanceof StepBinding || column instanceof StepInserted) {
+      kinds.push("model"); things.push(column.thing); values.push(null);
+      decoders.push(modelCell); pkg ??= column.pkg;
+    } else if (column instanceof StepExpr) {
+      kinds.push("value"); things.push(null); values.push(column.lower(null));
+      decoders.push(valueCell(column.kind)); pkg ??= column.pkg;
+    } else {
+      throw tableError("query_plan_step_value_unbound", "a column is a binding, optional(binding) or a value");
+    }
+  }
+  if (pkg === undefined) throw tableError("query_plan_step_value_unbound", "select(...) needs a column");
+  return { kinds, things, values, decoders, pkg };
+}
+
+/** Select the columns as the result: a tuple per row. */
+export function select<const C extends readonly Column[]>(...columns: C): Writes<C> extends true ? Rows<Selected<C>, "write"> : ReadRows<Selected<C>>;
+export function select(...columns: readonly unknown[]): unknown {
+  const { kinds, things, values, decoders, pkg } = columnsOf(columns);
+  return new StepRows(pkg, () => call(() => native().stepSelect(kinds, things, values)), decoders, true);
+}
+
+/** As `select`, for two bindings nothing connects: every pair of their matches; may stand before another step. */
+export function cross<A, B>(left: Thing<A> & ReadRows<A>, right: Thing<B> & ReadRows<B>): ReadRows<[A, B]>;
+export function cross(left: unknown, right: unknown): unknown {
+  const pair = columnsOf([left, right]);
+  return new StepRows(pair.pkg, () => call(() => native().stepCross(pair.things[0]!, pair.things[1]!)), pair.decoders, true);
+}
+
+// --------------------------------------------------------------- firing
+
+class StagedPlan {
+  declare readonly [out]: unknown;
+  constructor(readonly plan: StepPlan) {}
+}
+
+/**
+ * @internal Fire `target` (a plan or a block) on transactions `open` gives:
+ * stage every plan, commit, decode. A block runs synchronously; nothing is
+ * sent before it returns.
+ */
+export async function fireSteps(
+  open: (kind: Kind) => StagedTransaction | Promise<StagedTransaction>,
+  kind: Kind,
+  target: unknown,
+): Promise<unknown> {
+  const block = typeof target === "function";
+  // Every staged plan fires, in staging order; a block returns the ones
+  // whose results it wants.
+  const staged: StagedPlan[] = [];
+  let returned: readonly StagedPlan[];
+  if (block) {
+    const tx = { stage: (value: unknown) => { const plan = new StagedPlan(stageOf(value)); staged.push(plan); return plan; } };
+    const value: unknown = (target as (tx: unknown) => unknown)(tx);
+    if (!Array.isArray(value) || !value.every((entry) => staged.includes(entry as StagedPlan))) {
+      throw tableError("query_plan_step_value_unbound", "a transaction block returns plans it staged");
+    }
+    returned = value as StagedPlan[];
+  } else {
+    staged.push(new StagedPlan(stageOf(target)));
+    returned = staged;
+  }
+  const programs = staged.map((entry) => entry.plan.program());
+  const transaction = await open(kind);
+  try {
+    const pending = programs.map((program) => call(() => program.stage(transaction.nativeHandle())));
+    await transaction.commit();
+    const results = returned.map((entry) => {
+      const outcome = call(() => pending[staged.indexOf(entry)]!.outcomeJson());
+      return entry.plan.decode(JSON.parse(outcome) as Outcome, entry.plan.pkg);
+    });
+    return block ? results : results[0];
+  } finally {
+    transaction.close();
+  }
+}
