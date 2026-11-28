@@ -3254,6 +3254,7 @@ name = "type-bridge-core"
 version = "3.0.0"
 dependencies = [
  "pyo3",
+ "pyo3-build-config",
  "pythonize",
  "serde",
  "serde_json",

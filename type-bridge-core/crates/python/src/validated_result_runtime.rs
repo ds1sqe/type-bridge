@@ -1583,7 +1583,7 @@ mod tests {
         assert_eq!(attribute.value_count().unwrap(), 1);
         assert_eq!(attribute.value_type(0).unwrap(), "string");
 
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             assert_eq!(
                 attribute
@@ -1599,7 +1599,7 @@ mod tests {
     #[test]
     fn registered_accessor_types_are_nonconstructible_and_frozen() {
         let handle = executed_handle();
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let module = PyModule::new(py, "validated_result_test").unwrap();
             register(&module).unwrap();
@@ -1655,7 +1655,7 @@ mod tests {
         assert_eq!(handle.reduction_value_kind(0, 1).unwrap(), "long");
         assert_eq!(handle.reduction_value_kind(0, 2).unwrap(), "double");
 
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             assert_eq!(
                 handle
@@ -1699,7 +1699,7 @@ mod tests {
         assert_eq!(handle.reduction_value_count(0).unwrap(), 1);
         assert_eq!(handle.reduction_value_kind(0, 0).unwrap(), "count");
 
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             assert_eq!(
                 handle

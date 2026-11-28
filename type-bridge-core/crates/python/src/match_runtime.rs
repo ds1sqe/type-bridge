@@ -2517,7 +2517,7 @@ mod tests {
     }
 
     fn marshalled_category_code(error: OrmError) -> (String, String) {
-        Python::initialize();
+        crate::test_python::initialize();
         let error = py_match_orm_error(error);
         Python::attach(|py| {
             let value = error.value(py);
@@ -2550,7 +2550,7 @@ mod tests {
                 type_bridge_contract::sdk_diagnostic::SdkDiagnosticName::new("execution_timeline").unwrap(),
                 type_bridge_contract::sdk_diagnostic::SdkDiagnosticDetailValue::ExecutionTimeline(timeline.clone()),
             ).unwrap();
-        Python::initialize();
+        crate::test_python::initialize();
         let expected = serde_json::to_value(diagnostic.host_json()).unwrap();
         let error =
             crate::orm_runtime::py_orm_error(OrmError::ExecutionDiagnostic(Box::new(diagnostic)));
@@ -2648,7 +2648,7 @@ mod tests {
 
     #[test]
     fn nominal_iid_predicates_preserve_bytes_and_refuse_strings() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let session = SessionHandle::new(registry());
             let person = session.exact("person").unwrap();
@@ -2738,7 +2738,7 @@ mod tests {
 
     #[test]
     fn query_and_session_close_preserve_persistent_handle_independence() {
-        Python::initialize();
+        crate::test_python::initialize();
         let session = PyMatchSessionHandle::from_registry(registry());
         let person = session.inner.exact("person").unwrap();
         let shape = session.inner.positional([person.one()]).unwrap();
@@ -2777,7 +2777,7 @@ mod tests {
 
     #[test]
     fn unknown_enum_spelling_is_a_structured_value_error() {
-        Python::initialize();
+        crate::test_python::initialize();
         let error = parse_enum::<Reduction>("variance").unwrap_err();
         Python::attach(|py| {
             let value = error.value(py);
@@ -2819,7 +2819,7 @@ mod tests {
         use pythonize::depythonize;
 
         let error = UnvalidatedMatchRequest::from_canonical_bytes(b"{}").unwrap_err();
-        Python::initialize();
+        crate::test_python::initialize();
         let error = py_match_error(error);
         Python::attach(|py| {
             let value = error.value(py);
@@ -2852,7 +2852,7 @@ mod tests {
     #[test]
     fn orm_execution_diagnostic_keeps_commit_category_details_and_owned_message() {
         use type_bridge_contract::sdk_diagnostic::SdkCommitFailureOutcome;
-        Python::initialize();
+        crate::test_python::initialize();
         for outcome in [
             SdkCommitFailureOutcome::DefinitelyAborted,
             SdkCommitFailureOutcome::Unknown,
@@ -2923,7 +2923,7 @@ mod tests {
             .block_on(database.execute_match(&registry, &validated))
             .unwrap_err();
 
-        Python::initialize();
+        crate::test_python::initialize();
         for (error, category, code) in [
             (cancelled, "cancelled", "provider_cancelled"),
             (timed_out, "resource_limit", "transaction_deadline_exceeded"),
@@ -3075,7 +3075,7 @@ mod tests {
 
     #[test]
     fn registered_python_handles_expose_no_state_attributes() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let module = PyModule::new(py, "type_bridge_core").unwrap();
             register(&module).unwrap();
@@ -3109,7 +3109,7 @@ mod tests {
 
     #[test]
     fn public_resource_limits_keep_a_raise_refuse_past_the_maximum_and_preserve_zero() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let module = PyModule::new(py, "type_bridge_core").unwrap();
             register(&module).unwrap();

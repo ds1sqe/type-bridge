@@ -40,5 +40,9 @@ default = []
 # for shipped wheels.
 perf-stages = ["dep:type-bridge-perf-stages"]
 
+[build-dependencies]
+# The build script records the interpreter PyO3 links for the test binaries.
+pyo3-build-config = "0.29.2"
+
 [dev-dependencies]
 sha2 = "0.10"

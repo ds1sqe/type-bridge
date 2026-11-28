@@ -656,7 +656,7 @@ mod document_answer_tests {
 
     #[test]
     fn pending_conversion_returns_a_documents_instance() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let documents = vec![
                 serde_json::json!({"_iid":"0x01", "_type":"person", "attributes":{"name":"Ada"}}),
@@ -694,7 +694,7 @@ mod pending_diagnostic_redaction_tests {
             context: Default::default(),
         };
         assert!(!error.to_string().contains("signed-server-secret"));
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let surfaced = pending_error(&error);
             assert!(!surfaced.to_string().contains("signed-server-secret"));
@@ -716,7 +716,7 @@ mod policy_tests {
 
     #[test]
     fn staged_policy_defaults_and_signed_timeouts() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let defaults = staged_options(None, None, false).unwrap();
             assert_eq!(

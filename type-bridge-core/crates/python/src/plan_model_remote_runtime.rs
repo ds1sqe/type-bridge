@@ -420,7 +420,7 @@ mod tests {
 
     #[test]
     fn hostile_native_windows_are_host_marshalling_errors() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let one = py.eval(ffi::c_str!("1"), None, None).expect("integer");
             assert_eq!(
@@ -447,7 +447,7 @@ mod tests {
 
     #[test]
     fn hostile_native_include_total_requires_exact_bool() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let true_value = py.eval(ffi::c_str!("True"), None, None).expect("bool");
             assert!(python_bool(&true_value, "include_total").expect("exact bool"));

@@ -163,7 +163,7 @@ mod tests {
 
     #[test]
     fn raw_error_preserves_provider_code_message_and_unknown_commit() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let error = raw_error(CoreRawError {
                 code: "commit_outcome_unknown".into(),
@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn raw_answers_keep_python_integer_precision_and_proxy_lifecycle() {
-        Python::initialize();
+        crate::test_python::initialize();
         let exchange: RawExchangeFn = Arc::new(|_| {
             Box::pin(async {
                 Ok(br#"{"answers":[{"min":-9223372036854775808,"max":9223372036854775807,"unsafe":9007199254740993,"safe":7,"double":1.25}]}"#.to_vec())

@@ -9560,7 +9560,7 @@ mod tests {
 
     #[test]
     fn direct_tls_shape_rejects_before_provider_runtime_creation() {
-        Python::initialize();
+        crate::test_python::initialize();
         for (mode, root, message) in [
             ("custom_root", None, "custom_root TLS requires tls_root_ca"),
             (
@@ -10320,7 +10320,7 @@ plays:
         assert!(parse_python_day_time_duration("P1M").is_none());
         assert!(parse_python_day_time_duration("PT0.000000001S").is_none());
 
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let decimal =
                 attribute_value_to_py(py, &AttributeValue::Decimal("3.50dec".into()), None)
@@ -10358,7 +10358,7 @@ plays:
 
     #[test]
     fn manager_temporal_scalars_use_the_canonical_plan_domain() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let datetime = py.import("datetime").unwrap();
             for (text, domain, expected) in [
@@ -10395,7 +10395,7 @@ plays:
 
     #[test]
     fn python_decimal_exponents_convert_without_rounding_or_unbounded_expansion() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let hydration = ProjectedScalarHydration::capture(py).unwrap();
             let decimal = py.import("decimal").unwrap().getattr("Decimal").unwrap();
@@ -10430,7 +10430,7 @@ plays:
 
     #[test]
     fn scalar_only_temporal_precision_errors_name_domain_and_column() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let value = CanonicalValue::DateTime("2024-01-01T00:00:00.123456789".parse().unwrap());
             let error = canonical_plan_scalar_rows(py, &[vec![CanonicalValue::Long(1), value]])
@@ -10443,7 +10443,7 @@ plays:
 
     #[test]
     fn negative_day_time_durations_have_exact_native_views() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let hydration = ProjectedScalarHydration::capture(py).unwrap();
             for text in ["-PT1S", "-PT0.000001S", "-P1DT3.5S"] {
@@ -10459,7 +10459,7 @@ plays:
 
     #[test]
     fn named_timezone_wrapper_storage_uses_one_pool_object_and_a_lazy_native_view() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered_schema(
                 py,
@@ -10530,7 +10530,7 @@ entities:
 
     #[test]
     fn temporal_attribute_storage_preserves_values_outside_native_domain() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let hydration = ProjectedScalarHydration::capture(py).unwrap();
             let pool = BatchHydrationPool::try_new(&[]).unwrap();
@@ -10575,7 +10575,7 @@ entities:
 
     #[test]
     fn named_zone_hydration_preserves_both_dst_overlap_instants_without_host_tzdb() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered(py);
             let marker = package.named_zone_marker.as_ref();
@@ -10631,7 +10631,7 @@ entities:
 
     #[test]
     fn unordered_datetime_tz_supports_named_zones() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install(py);
             let marker = package.named_zone_marker.as_ref();
@@ -10968,7 +10968,7 @@ class StructBase:
             QueryExecutionResourceLimits::default(),
         )
         .unwrap();
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_batch(py);
             let type_id = package
@@ -11038,7 +11038,7 @@ class StructBase:
 
     #[test]
     fn keyword_reads_keep_native_origins_for_direct_and_borrowed_transactions() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for borrowed in [None, Some(TxType::Read), Some(TxType::Write)] {
                 let (_, package) = install_batch(py);
@@ -11624,7 +11624,7 @@ class StructBase:
 
     #[test]
     fn iid_keyword_iterators_are_consumed_once_and_keep_wider_read_guards() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_batch(py);
             let model = package
@@ -11710,7 +11710,7 @@ class StructBase:
 
     #[test]
     fn iid_keyword_empty_lists_are_admitted_without_provider_work() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for borrowed in [None, Some(TxType::Read), Some(TxType::Write)] {
                 let (_, package) = install_batch(py);
@@ -11797,7 +11797,7 @@ class StructBase:
 
     #[test]
     fn iid_keyword_large_lists_keep_delete_bytes_and_refuse_reads_before_io() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_batch(py);
             let model = package
@@ -11863,7 +11863,7 @@ class StructBase:
 
     #[test]
     fn generated_iids_are_retained_and_string_arguments_refuse_before_io() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_batch(py);
             let projected = projected_batch_people(py, package.as_ref(), 1)
@@ -11939,7 +11939,7 @@ class StructBase:
 
     #[test]
     fn filtered_instance_delete_uses_only_the_instance_iid() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for borrowed in [false, true] {
                 for identifier in ["selected", "excluded"] {
@@ -11994,7 +11994,7 @@ class StructBase:
 
     #[test]
     fn canonical_filter_delete_retains_scope_and_transaction_ownership() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for ordered in [false, true] {
                 for borrowed in [false, true] {
@@ -12090,7 +12090,7 @@ class StructBase:
 
     #[test]
     fn canonical_manager_filter_fences_tokens_domains_and_persists() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_batch(py);
             let person_id = package
@@ -12262,7 +12262,7 @@ class StructBase:
 
     #[test]
     fn write_transaction_manager_supports_canonical_and_keyword_reads() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_batch(py);
             let person_id = package
@@ -12404,7 +12404,7 @@ class StructBase:
 
     #[test]
     fn install_is_canonical_tamper_evident_and_requires_exact_coverage() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let authority = authority(SCHEMA, "python-native.yaml");
             let projection = python_projection(&authority);
@@ -12472,7 +12472,7 @@ class StructBase:
             String::from_utf8(to_canonical_json(projection.projection_fingerprint()).unwrap())
                 .unwrap();
 
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let error =
                 install_projection(py, &projection_json, &semantic, &fingerprint, vec![], None)
@@ -12488,7 +12488,7 @@ class StructBase:
 
     #[test]
     fn whole_create_rejects_a_shape_compatible_foreign_fieldless_instance() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (projection, local_package) = install(py);
             let projection_json =
@@ -12560,7 +12560,7 @@ class StructBase:
 
     #[test]
     fn canonical_create_codec_round_trips_exact_python_nominal_value() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered(py);
             let person_id = package
@@ -12623,7 +12623,7 @@ class StructBase:
 
     #[test]
     fn canonical_attribute_codec_round_trips_exact_python_nominal_value() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_batch(py);
             let identifier_id = package
@@ -12739,7 +12739,7 @@ class StructBase:
 
     #[test]
     fn canonical_reference_snapshot_and_archive_round_trip_exact_python_values() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_batch(py);
             let person_id = package
@@ -12931,7 +12931,7 @@ class StructBase:
 
     #[test]
     fn canonical_struct_codec_round_trips_the_exact_python_class() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let authority = authority(STRUCT_SCHEMA, "python-struct-native.yaml");
             let authority_bytes = encode_schema_authority(&authority);
@@ -12992,7 +12992,7 @@ class StructBase:
 
     #[test]
     fn ordered_single_writes_reject_invalid_whole_creates_before_execution_target_resolution() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered(py);
             let person_id = package
@@ -13103,7 +13103,7 @@ class StructBase:
     fn ordered_hydration_rejects_duplicate_scalars_and_players_with_integrity_paths() {
         use pythonize::depythonize;
 
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered(py);
             let person_id = package
@@ -13219,7 +13219,7 @@ class StructBase:
 
     #[test]
     fn ordered_hydration_preserves_inherited_field_role_and_reference_order() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered(py);
             let person_id = package
@@ -13311,7 +13311,7 @@ class StructBase:
     fn ordered_hydration_maps_scalar_constraints_and_iids_to_integrity() {
         use pythonize::depythonize;
 
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered(py);
             let person_id = package
@@ -13384,7 +13384,7 @@ class StructBase:
 
     #[test]
     fn unordered_hydration_keeps_duplicate_members_on_the_legacy_path() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install(py);
             assert!(
@@ -13431,7 +13431,7 @@ class StructBase:
 
     #[test]
     fn canonical_snapshot_role_player_rejects_mutation_before_provider_io() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered(py);
             let person_id = package
@@ -13508,7 +13508,7 @@ class StructBase:
 
     #[test]
     fn authored_plan_mixed_tuples_consume_core_ordinals_and_canonical_scalars() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered(py);
             let person_id = package
@@ -13640,7 +13640,7 @@ class StructBase:
 
     #[test]
     fn typed_query_documents_reports_plan_shape_before_and_after_commit() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered(py);
             let (registry, request) = person_query(&package);
@@ -13684,7 +13684,7 @@ class StructBase:
 
     #[test]
     fn staged_query_decoder_deadline_failure_does_not_poison_later_result_calls() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered(py);
             let (registry, request) = person_query(&package);
@@ -13790,7 +13790,7 @@ def decode(proof):
 
     #[test]
     fn authored_plan_models_use_the_core_proof_and_retain_direct_deleted_origins() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for deleted in [false, true] {
                 let (_, package) = install_ordered(py);
@@ -13902,7 +13902,7 @@ def decode(proof):
 
     #[test]
     fn ordered_match_sessions_enable_successor_projected_companions() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered(py);
             assert!(
@@ -13916,7 +13916,7 @@ def decode(proof):
 
     #[test]
     fn relation_reference_hydration_retains_inherited_key_fields() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let schema = SCHEMA.replace("  event: {}", "  parent-event:\n    abstract: true\n    owns:\n      identifier: { key: true }\n  event:\n    sub: parent-event");
             let (_, package) = install_ordered_schema(py, &schema);
@@ -13955,7 +13955,7 @@ def decode(proof):
 
     #[test]
     fn facade_origin_registry_is_exact_identity_weak_and_eagerly_collected() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered(py);
             let person_id = package
@@ -14005,7 +14005,7 @@ def decode(proof):
 
     #[test]
     fn facade_origin_pending_lookup_activation_abort_and_shared_callback_are_atomic() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered(py);
             let person_id = package
@@ -14243,7 +14243,7 @@ class ReenterOnDrop:
 
     #[test]
     fn hydrated_facade_origin_is_absent_from_python_introspection_and_serialization() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered(py);
             let person_id = package
@@ -14389,7 +14389,7 @@ def public_state(value):
 
     #[test]
     fn ordered_manager_facades_accept_same_origin_and_fence_foreign_before_io() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered_origins(py);
             let person_id = package
@@ -14514,7 +14514,7 @@ def public_state(value):
 
     #[test]
     fn ordered_borrowed_facade_keeps_transaction_authority_identity() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered_origins(py);
             let person_id = package
@@ -14586,7 +14586,7 @@ def public_state(value):
 
     #[test]
     fn ordered_query_facades_bind_direct_and_borrowed_origins_but_remote_stays_unbound() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered_origins(py);
             let gathering_id = package
@@ -14799,7 +14799,7 @@ def public_state(value):
 
     #[test]
     fn query_hydration_rejects_a_mismatched_raw_and_projected_companion() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered(py);
             let runtime = ProviderRuntimeOwner::new().expect("provider runtime should start");
@@ -14875,7 +14875,7 @@ def public_state(value):
 
     #[test]
     fn ordered_query_role_refuses_population_with_a_pinned_evidence_path() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered(py);
             let (mut backend, _) = QueryOriginBackend::gathering("0xb8");
@@ -14899,7 +14899,7 @@ def public_state(value):
 
     #[test]
     fn ordered_manager_and_query_relation_players_fence_foreign_origin_before_io() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered_origins(py);
             let gathering_id = package
@@ -15084,7 +15084,7 @@ def public_state(value):
 
     #[test]
     fn retained_facade_mutation_is_integrity_failure_before_target_io() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_ordered(py);
             let person_id = package
@@ -15153,7 +15153,7 @@ def public_state(value):
 
     #[test]
     fn retained_reference_key_mutation_is_not_silently_rebound() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_batch(py);
             let person_id = package
@@ -15238,7 +15238,7 @@ def public_state(value):
 
     #[test]
     fn ordered_single_writes_refuse_nonempty_values_before_provider_io() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for put in [false, true] {
                 let (_, package) = install_ordered(py);
@@ -15313,7 +15313,7 @@ def public_state(value):
 
     #[test]
     fn ordered_insert_and_put_reject_malformed_provider_iids_without_publication() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for put in [false, true] {
                 let (_, package) = install_ordered(py);
@@ -15382,7 +15382,7 @@ def public_state(value):
 
     #[test]
     fn filter_update_maps_all_roots_inside_the_commit_lease() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for count in 0..=2 {
                 for borrowed in [false, true] {
@@ -15491,7 +15491,7 @@ def public_state(value):
 
     #[test]
     fn successor_single_write_commit_failure_restores_input_and_pending_origins() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for operation in [
                 ProjectedBatchOperation::Insert,
@@ -15576,7 +15576,7 @@ def public_state(value):
 
     #[test]
     fn successor_single_write_results_preserve_all_roots_and_attach_only_one_input() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for schema in [
                 BATCH_SCHEMA.to_owned(),
@@ -15791,7 +15791,7 @@ def public_state(value):
 
     #[test]
     fn successor_single_writes_restore_exact_facade_state_after_publication_failure() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for borrowed in [false, true] {
                 for operation in [
@@ -15886,7 +15886,7 @@ def public_state(value):
 
     #[test]
     fn batch_results_keep_zero_plural_and_single_inputs_correlated_without_publication_drift() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for schema in [
                 BATCH_SCHEMA.to_owned(),
@@ -16049,7 +16049,7 @@ def public_state(value):
 
     #[test]
     fn correlated_batch_mapper_restores_unique_prefixes_and_reports_original_input_indexes() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for failing_output in 0..4 {
                 let (_, package) = install_batch(py);
@@ -16130,7 +16130,7 @@ def public_state(value):
 
     #[test]
     fn successor_entity_batches_route_all_operations_for_owned_and_borrowed_targets() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for schema in [
                 BATCH_SCHEMA.to_owned(),
@@ -16247,7 +16247,7 @@ def public_state(value):
 
     #[test]
     fn successor_relation_batches_route_all_operations_for_owned_and_borrowed_targets() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for schema in [
                 BATCH_SCHEMA.to_owned(),
@@ -16376,7 +16376,7 @@ def public_state(value):
 
     #[test]
     fn returning_delete_materializes_fresh_snapshots_and_publishes_only_on_success() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for fail_commit in [false, true] {
                 let (_, package) = install_batch(py);
@@ -16452,7 +16452,7 @@ def public_state(value):
 
     #[test]
     fn successor_empty_batches_validate_without_mapper_or_provider_work() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_batch(py);
             let unrelated_attribute = package
@@ -16548,7 +16548,7 @@ def public_state(value):
 
     #[test]
     fn borrowed_successor_nonempty_preflight_failure_keeps_legacy_commit_marker_unset() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for operation in [
                 ProjectedBatchOperation::Insert,
@@ -16638,7 +16638,7 @@ def public_state(value):
 
     #[test]
     fn schema_less_typed_queries_require_authority_before_provider_io() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install(py);
             let (backend, state) = QueryOriginBackend::new("0x20");
@@ -16679,7 +16679,7 @@ def public_state(value):
 
     #[test]
     fn borrowed_successor_batch_marks_clone_shared_public_commit_sdk() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for fail_commit in [false, true] {
                 let (_, package) = install_batch(py);
@@ -16765,7 +16765,7 @@ def public_state(value):
     }
 
     fn assert_successor_marker_before_commit(rollback_first: bool) {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for operation in [
                 ProjectedBatchOperation::Insert,
@@ -16881,7 +16881,7 @@ def public_state(value):
     fn successor_public_iterators_preserve_errors_and_enforce_the_hard_cap() {
         use pythonize::depythonize;
 
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_batch(py);
             let (database, state) = BatchRecordingBackend::fixture(vec![], false);
@@ -17032,7 +17032,7 @@ class BoundaryIterator:
     fn successor_batch_preflight_keeps_common_row_diagnostics_and_precedes_io() {
         use pythonize::depythonize;
 
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_batch(py);
             let person_id = package
@@ -17316,7 +17316,7 @@ class BoundaryIterator:
     fn owned_successor_provider_and_commit_failures_are_exact_and_terminal() {
         use pythonize::depythonize;
 
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_batch(py);
             let person_id = package
@@ -17485,7 +17485,7 @@ class BoundaryIterator:
 
     #[test]
     fn python_double_commit_keeps_the_released_lifecycle_error() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (database, state) = BatchRecordingBackend::fixture(vec![], false);
             let runtime =
@@ -17518,7 +17518,7 @@ class BoundaryIterator:
 
     #[test]
     fn unmarked_python_transaction_commit_keeps_the_legacy_error_surface() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (database, state) = BatchRecordingBackend::fixture(vec![], false);
             let runtime =
@@ -17563,7 +17563,7 @@ class BoundaryIterator:
 
     #[test]
     fn projected_batch_mapper_publishes_original_identities_only_after_total_success() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_batch(py);
             let originals = (0..3)
@@ -17650,7 +17650,7 @@ class BoundaryIterator:
 
     #[test]
     fn projected_batch_mapper_restores_every_prefix_and_publishes_no_proof_on_failure() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for failing_ordinal in 0..3 {
                 let (_, package) = install_batch(py);
@@ -17802,7 +17802,7 @@ class BoundaryIterator:
 
     #[test]
     fn python_materialization_first_middle_last_preserves_error_and_transaction_atomicity() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             for borrowed in [false, true] {
                 for failing_ordinal in 0..3 {
@@ -17942,7 +17942,7 @@ entities:
         ordered: true
 "#;
 
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install_batch(py);
             let person_id = package
@@ -18099,7 +18099,7 @@ entities:
     }
 
     fn assert_successor_batch_gc_guard_restores_state_and_defers_cyclic_finalizers() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let initially_enabled = unsafe { pyo3::ffi::PyGC_IsEnabled() } != 0;
             unsafe {
@@ -18190,7 +18190,7 @@ class CyclicFinalizer:
     }
 
     fn assert_python_mapper_panic_restores_facades_gc_and_marks_borrowed_public_commit() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let initially_enabled = unsafe { pyo3::ffi::PyGC_IsEnabled() } != 0;
             unsafe {
@@ -18459,7 +18459,7 @@ class CyclicFinalizer:
         );
         let foreign = encode_schema_authority(&foreign);
 
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             install_projection(
                 py,
@@ -18665,7 +18665,7 @@ class CyclicFinalizer:
             String::from_utf8(to_canonical_json(foreign_target.projection_fingerprint()).unwrap())
                 .unwrap();
 
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let malformed = install_projection(py, "{", &semantic, &fingerprint, vec![], None)
                 .err()
@@ -18766,7 +18766,7 @@ class CyclicFinalizer:
 
     #[test]
     fn unordered_write_lowering_refuses_forged_member_counts_with_core_diagnostics() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install(py);
             let id =
@@ -18930,7 +18930,7 @@ class CyclicFinalizer:
 
     #[test]
     fn native_hydration_preserves_wrappers_iids_and_relation_references() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let (_, package) = install(py);
             let person_id = package

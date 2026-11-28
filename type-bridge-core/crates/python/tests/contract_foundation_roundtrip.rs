@@ -8,6 +8,9 @@ use type_bridge_contract::fingerprint::{CanonicalizationVersion, Fingerprint, Fi
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::value::{CanonicalValue, Cardinality};
 
+#[path = "../src/test_interpreter.rs"]
+mod test_interpreter;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct FoundationProbe {
     capabilities: CapabilitySet,
@@ -51,7 +54,7 @@ fn probe() -> FoundationProbe {
 
 #[test]
 fn foundation_bytes_round_trip_through_an_in_memory_python_module() {
-    Python::initialize();
+    test_interpreter::initialize(|_| {});
     Python::attach(|py| -> PyResult<()> {
         let expected = include_bytes!("../../contract/tests/fixtures/foundation-probe-v1.json");
         let expected = expected.strip_suffix(b"\n").unwrap_or(expected);

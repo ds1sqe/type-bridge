@@ -1128,7 +1128,7 @@ mod tests {
 
     #[test]
     fn staged_iid_values_marshal_directly_to_canonical_strings() {
-        pyo3::Python::initialize();
+        crate::test_python::initialize();
         pyo3::Python::attach(|py| {
             let iid = pyo3::Py::new(
                 py,

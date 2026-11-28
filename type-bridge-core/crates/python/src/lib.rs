@@ -40,7 +40,11 @@ mod sdk_profile_matrix;
 mod staged_transaction_runtime;
 mod step_runtime;
 #[cfg(test)]
+mod test_interpreter;
+#[cfg(test)]
 mod test_isolation;
+#[cfg(test)]
+mod test_python;
 mod validated_result_runtime;
 pub mod version;
 

@@ -197,7 +197,7 @@ mod tests {
 
     #[test]
     fn commit_failures_raise_their_class_and_others_the_base() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             install_test_package(py);
             let errors = py.import("type_bridge_core._errors").unwrap();

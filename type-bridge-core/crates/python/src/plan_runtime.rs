@@ -459,7 +459,7 @@ mod tests {
             .with_detail("text", "context")
             .with_detail("text_list", vec!["a".to_owned(), "b".to_owned()]);
 
-        Python::initialize();
+        crate::test_python::initialize();
         let error = crate::errors::contract_error(&diagnostic);
         Python::attach(|py| {
             assert!(crate::errors::is_instance(py, &error, "TypeBridgeError"));
@@ -532,7 +532,7 @@ mod tests {
             .expect("declared schema");
         let bytes = encode_declared_schema(&declared).expect("declared bytes");
 
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let authority = PyPlanAuthority::new(
                 py,
@@ -547,7 +547,7 @@ mod tests {
 
     #[test]
     fn reply_snapshots_are_bounded_for_bytes_and_bytearrays() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let payload = vec![0x5a; 4_096];
             let bytes = PyBytes::new(py, &payload);
@@ -570,7 +570,7 @@ mod tests {
 
     #[test]
     fn reply_snapshot_copies_only_the_hard_ceiling_oversize_marker() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let payload = vec![0x5a; MAX_REMOTE_ENVELOPE_BYTES + 4_096];
             let bytes = PyBytes::new(py, &payload);
@@ -584,7 +584,7 @@ mod tests {
 
     #[test]
     fn invocation_snapshot_owns_only_the_ceiling_oversize_marker() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let oversized = "x".repeat(MAX_QUERY_INVOCATION_BYTES + 4_096);
             let value = PyString::new(py, &oversized);
@@ -607,7 +607,7 @@ mod tests {
 
     #[test]
     fn authority_strings_are_bounded_before_downstream_identity_validation() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let exact = "x".repeat(MAX_CANONICAL_STRING_BYTES);
             let value = PyString::new(py, &exact);

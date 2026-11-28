@@ -1192,7 +1192,7 @@ mod provider_wait_tests {
 
     #[test]
     fn secure_connect_errors_keep_python_classes_and_redact_private_causes() {
-        Python::initialize();
+        crate::test_python::initialize();
         let missing =
             std::env::temp_dir().join(format!("python-private-key-{}.pem", std::process::id()));
         let mut options = type_bridge_orm::SecureConnectOptions::default();
@@ -1241,7 +1241,7 @@ mod provider_wait_tests {
     }
 
     fn assert_provider_block_on_releases_the_gil() {
-        Python::initialize();
+        crate::test_python::initialize();
         let worker = Python::attach(|py| {
             let runtime = ProviderRuntimeOwner::new().expect("provider runtime should start");
             let (sender, receiver) = mpsc::channel();
@@ -1263,7 +1263,7 @@ mod provider_wait_tests {
     }
 
     fn assert_provider_wait_survives_nested_runtime(outer: Runtime) {
-        Python::initialize();
+        crate::test_python::initialize();
         let output = outer.block_on(async {
             let provider = ProviderRuntimeOwner::new().expect("provider runtime should start");
             Python::attach(|py| provider_block_on(py, &provider, async { 42_u8 }))
@@ -1286,7 +1286,7 @@ mod provider_wait_tests {
     }
 
     fn assert_exclusive_gil_provider_wait_survives_nested_runtime(outer: Runtime) {
-        Python::initialize();
+        crate::test_python::initialize();
         let output = outer.block_on(async {
             let provider = ProviderRuntimeOwner::new().expect("provider runtime should start");
             Python::attach(|py| {
@@ -1388,7 +1388,7 @@ mod tls_mode_tests {
     fn explicit_python_tls_inputs_follow_the_canonical_truth_table() {
         // Each test may run in its own process (nextest), so none can rely
         // on another having initialized the interpreter.
-        Python::initialize();
+        crate::test_python::initialize();
         assert!(matches!(
             python_tls_mode(None, None).unwrap(),
             type_bridge_orm::TlsMode::Disabled
@@ -1422,7 +1422,7 @@ mod tls_mode_tests {
 
     #[test]
     fn python_tls_switch_rejects_truthy_non_boole() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             assert_eq!(
                 exact_optional_tls(Some(py.eval(ffi::c_str!("True"), None, None).unwrap()))
@@ -1504,7 +1504,7 @@ mod administration_tests {
 
     #[test]
     fn python_generated_administration_is_pair_aware_and_plan_owned() {
-        Python::initialize();
+        crate::test_python::initialize();
         let databases = Arc::new(Mutex::new(BTreeSet::new()));
         let database = PyDatabase {
             db: Arc::new(Database::with_backend(
@@ -1555,7 +1555,7 @@ mod iid_tests {
 
     #[test]
     fn dynamic_iid_input_requires_nominal_value_and_preserves_expression() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let iid = py.get_type::<PyIid>().call1(("0xAb12",)).unwrap();
             let expression = py
