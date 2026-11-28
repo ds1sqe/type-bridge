@@ -2306,6 +2306,10 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Fixed
 
+- In generated C packages, a relation role whose member is renamed to
+  avoid a collision now names its player union, and every symbol derived
+  from it, after the renamed member; a role whose union name collided with
+  another symbol now moves instead of failing generation.
 - A relation matched with subtypes and reached through a role matched
   only its own type. `PlanBuilder` `subtypes(T)` with `links(...)`
   (Python, TypeScript, Rust, C) and the step core's `relation.links(...)`
