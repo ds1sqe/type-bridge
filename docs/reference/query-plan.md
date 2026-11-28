@@ -657,10 +657,22 @@ earlier is `query_plan_step_not_created`. A sorted, selected, grouped,
 reduced or computed value must read a thing
 (`query_plan_step_value_unbound`).
 
-A read keeps one row per distinct tuple of what it returns, sorts by and
-reduces, with the things those values read (`select ...; distinct` before
-its own stages), as typed reads do. Write stages run once per matched
-row, as in TypeQL.
+A plan keeps one row per distinct tuple of what it returns, sorts by,
+reduces and writes, with the matched things those values read (`select
+...; distinct` before its own stages), as typed reads do. A reduce counts
+the rows of the step it reduces: that step's things stay distinct, so
+purchases per account count purchases, and a count and a count reduce of
+one step agree. A write therefore runs once per distinct match of what
+its stages and result read, not once per combination of other values a
+condition read; the literal values it writes are kept by a `let` in the
+match, since the `select` drops the plan's parameters.
+
+Only the last step decides the result: a count, exists, reduce or select
+before another step is refused (`query_plan_step_result_early`). A
+refinement read only inside a `not`, an `any` branch or an optional
+column joins the scope that matches its thing, as the union rule says; a
+refinement of a thing matched in an enclosing `not` or `any` but read in
+a deeper one is refused (`query_plan_step_refinement_scope`).
 
 ### Result shapes
 
@@ -676,15 +688,17 @@ The last step decides what the statement answers (`StepResult`):
 | `.exists()` | a read exists | `Exists` |
 | `.reduce(groups, reducers)` | `reduce`, returning groups then reducers | `Values` |
 | `set`, `delete`, `link` | the write, then a fetch of the written thing (a snapshot before a delete) | `Rows` of its model |
-| `insert`/`put` of literals only, nothing matched | the write and its fetch | `One` model |
-| `insert`/`put` reading a matched thing, or after matched steps | the write and its fetch, once per matched row | `Rows` of its model |
+| `insert`/`put` in a plan that matches nothing | the write and its fetch | `One` model |
+| `insert`/`put` in a plan that matches things | the write and its fetch, once per distinct match | `Rows` of its model |
 
 `first` and `one` narrow only the last step of a plan; before another
 step they are refused (`query_plan_step_narrowed_early`), and `limit`
 narrows before a write instead (`sort; limit 1; update`). On a `set`,
-`link`, `insert` or `put` they narrow the models it wrote: the row count
-is proved with the models, before the provider commits on a direct
-target, so a write answering another number of rows is rolled back
+`link`, `insert` or `put` they narrow the models it answers, not the rows
+it writes: `set(..).first()` updates every match and answers one, so
+`sort(..).limit(1).set(..)` is the way to update one. The row count is
+proved with the models, before the provider commits on a direct target,
+so `set(..).one()` over another number of rows is rolled back
 (`query_model_exactly_one`). After a `delete` they are refused
 (`query_plan_fetch_not_last`), since its snapshot fetch comes first:
 narrow the match before the delete. A window after a write gets the IID
