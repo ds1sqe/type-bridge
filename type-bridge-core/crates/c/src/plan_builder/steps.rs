@@ -51,12 +51,19 @@ pub(crate) struct StepValues {
 
 /// A statement built under a schema package.
 pub struct TypeBridgeStepProgram {
-    program: StepProgram,
+    program: Arc<StepProgram>,
+    /// The package whose projection and registry give its models.
+    package: Arc<crate::abi::SchemaPackageState>,
+    registry: Arc<type_bridge_orm::_registry::DescriptorRegistry>,
 }
 
 /// A statement staged on a transaction; its outcome resolves after commit.
 pub struct TypeBridgeStagedStep {
     staged: StagedStep,
+    program: Arc<StepProgram>,
+    package: Arc<crate::abi::SchemaPackageState>,
+    registry: Arc<type_bridge_orm::_registry::DescriptorRegistry>,
+    origin: type_bridge_orm::ProjectedQueryOrigin,
 }
 
 impl TypeBridgePlanBuilder {
@@ -791,12 +798,17 @@ pub unsafe extern "C" fn type_bridge_plan_builder_build_step(
                             "The captured model registry is invalid",
                         )
                     })?;
-                StepProgram::new(registry, recorded)
+                StepProgram::new(Arc::clone(&registry), recorded)
+                    .map(|program| (program, registry))
                     .map_err(|error| contract_error(&error, "the statement is invalid"))
             });
         match program {
-            Ok(program) => {
-                let handle = Box::new(TypeBridgeStepProgram { program });
+            Ok((program, registry)) => {
+                let handle = Box::new(TypeBridgeStepProgram {
+                    program: Arc::new(program),
+                    package: Arc::clone(package.state()),
+                    registry,
+                });
                 // SAFETY: the output slot was fenced and initialized above.
                 unsafe { out_program.write_unaligned(Box::into_raw(handle)) };
                 TypeBridgeStatus::Ok
@@ -877,7 +889,13 @@ pub unsafe extern "C" fn type_bridge_staged_transaction_stage_step(
         let (transaction, program) = unsafe { (&mut *transaction, &*program) };
         match transaction.stage_step(&program.program) {
             Ok(staged) => {
-                let handle = Box::new(TypeBridgeStagedStep { staged });
+                let handle = Box::new(TypeBridgeStagedStep {
+                    staged,
+                    program: Arc::clone(&program.program),
+                    package: Arc::clone(&program.package),
+                    registry: Arc::clone(&program.registry),
+                    origin: transaction.projected_origin(),
+                });
                 // SAFETY: the output slot was fenced and initialized above.
                 unsafe { out_staged.write_unaligned(Box::into_raw(handle)) };
                 TypeBridgeStatus::Ok
@@ -887,9 +905,12 @@ pub unsafe extern "C" fn type_bridge_staged_transaction_stage_step(
     })
 }
 
-/// The committed outcome of a staged step as owned canonical JSON:
-/// `{"kind":"count"|"exists","value":..}`, `{"kind":"values","rows":[..]}`
-/// or `{"kind":"models","rows":n,"models":..}`. Before a successful commit,
+/// The committed outcome of a staged step as owned canonical JSON, the
+/// positional rows of `type_bridge_orm::step_rows`:
+/// `{"kind":"count"|"exists","value":..}` or `{"kind":"rows","rows":[..]}`,
+/// each row an array of cells in column order (a model
+/// `[label, iid, deleted, field.., role..]`, a value, or a collected
+/// column's list of model cells). Before a successful commit,
 /// or when the answer breaks the statement's result shape, the diagnostics
 /// say why. Close the buffer with `type_bridge_canonical_bytes_close`.
 #[unsafe(no_mangle)]
@@ -914,9 +935,21 @@ pub unsafe extern "C" fn type_bridge_staged_step_outcome(
     guarded(|| {
         use type_bridge_orm::step_program::StepError;
         // SAFETY: a live staged handle by contract.
-        let outcome = match unsafe { &*staged }.staged.outcome() {
-            Ok(outcome) => type_bridge_contract::codec::to_canonical_json(&outcome.to_json())
-                .map_err(|error| contract_error(&error, "the outcome cannot be encoded")),
+        let staged = unsafe { &*staged };
+        let outcome = match staged.staged.outcome() {
+            Ok(outcome) => type_bridge_orm::step_rows::step_rows(
+                &staged.program,
+                &outcome,
+                Some(type_bridge_orm::step_rows::RowModels {
+                    installed: &staged.package.installed_projection,
+                    registry: &staged.registry,
+                    origin: staged.origin.clone(),
+                }),
+            )
+            .and_then(|rows| {
+                type_bridge_contract::codec::to_canonical_json(&rows)
+                    .map_err(|error| contract_error(&error, "the outcome cannot be encoded"))
+            }),
             Err(StepError::Pending(error)) => Err(crate::staged::pending_diagnostic(&error)),
             Err(StepError::Commit(error)) => Err(error.diagnostic()),
             Err(StepError::Answer(error)) => Err(contract_error(

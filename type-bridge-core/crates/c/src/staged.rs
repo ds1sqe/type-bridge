@@ -185,6 +185,14 @@ impl TypeBridgeStagedTransaction {
 
 impl TypeBridgeStagedTransaction {
     /// Stage a step program under this transaction's debug listener.
+    /// The connection target this transaction's models come from.
+    pub(crate) fn projected_origin(&self) -> type_bridge_orm::ProjectedQueryOrigin {
+        match &self.owner {
+            StagedOwner::Database(guard) => guard.projected_origin(),
+            StagedOwner::Proxy(_) => type_bridge_orm::ProjectedQueryOrigin::remote_unbound(),
+        }
+    }
+
     pub(crate) fn stage_step(
         &mut self,
         program: &type_bridge_orm::step_program::StepProgram,
@@ -930,10 +938,7 @@ pub unsafe extern "C" fn type_bridge_staged_transaction_stage_selection(
                 return return_execution_error(pending_diagnostic(&error), out_diagnostics);
             }
         };
-        let origin = match &transaction.owner {
-            StagedOwner::Database(guard) => guard.projected_origin(),
-            StagedOwner::Proxy(_) => type_bridge_orm::ProjectedQueryOrigin::remote_unbound(),
-        };
+        let origin = transaction.projected_origin();
         let state = Arc::new(PendingState::authored(AuthoredPending::new(
             source, answers, origin,
         )));

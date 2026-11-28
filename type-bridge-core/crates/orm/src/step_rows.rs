@@ -14,6 +14,8 @@
 //! - a value: a string, a decimal string for an integer, a number for a
 //!   double (`"-0"` for negative zero), a boolean, or the canonical string
 //!   of a decimal, date, datetime or duration. `null` is an empty column.
+//! - a collected column: a list of model cells, in IID order; empty when
+//!   no member matches the row.
 //!
 //! Counts and existence stay `{"kind": "count" | "exists", "value": ..}`;
 //! rows are `{"kind": "rows", "rows": [[cell, ..], ..]}`.
@@ -92,7 +94,7 @@ pub fn step_rows(
                 origin,
             } = models
                 .ok_or_else(|| invariant("a statement answering models needs its projection"))?;
-            let (projected, _) = origin.materialize_borrowed_with_budget(
+            let (projected, _) = origin.clone().materialize_borrowed_with_budget(
                 installed,
                 registry,
                 proof.request(),
@@ -104,31 +106,81 @@ pub fn step_rows(
             let ProjectedQueryValue::Rows { rows: models } = projected else {
                 return Err(invariant("a step's models materialize as rows"));
             };
-            let optional = optional_columns(program.result());
-            let rows = (0..proof.row_count())
-                .map(|row| {
-                    proof
-                        .columns()
-                        .iter()
-                        .enumerate()
-                        .map(|(column, binding)| match proof.cell(row, *binding) {
-                            Some(PlanFetchCell::Scalar(value)) => Ok(scalar(value)),
-                            Some(PlanFetchCell::Model { row, slot }) => {
-                                let slot = models
-                                    .get(row)
-                                    .and_then(|row| row.slots().get(slot))
-                                    .ok_or_else(|| {
-                                        invariant("a model cell is outside its proof")
-                                    })?;
-                                let ProjectedQuerySlotValue::One(thing) = slot.value() else {
-                                    return Err(invariant("a model cell holds one model"));
-                                };
+            // Each collected column's members, proved as models of their own.
+            let members = proof
+                .collections()
+                .iter()
+                .map(|collected| {
+                    let (projected, _) = origin.clone().materialize_borrowed_with_budget(
+                        installed,
+                        registry,
+                        collected.request(),
+                        collected.result(),
+                        Default::default(),
+                        &AnswerCancellation::default(),
+                        None,
+                    )?;
+                    let ProjectedQueryValue::Rows { rows } = projected else {
+                        return Err(invariant("a step's members materialize as rows"));
+                    };
+                    rows.iter()
+                        .map(|row| match row.slots().first().map(|slot| slot.value()) {
+                            Some(ProjectedQuerySlotValue::One(thing)) => {
                                 model_cell(installed, thing)
                             }
-                            None if optional.get(column).copied().unwrap_or(false) => {
-                                Ok(Json::Null)
+                            _ => Err(invariant("a member cell holds one model")),
+                        })
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let shapes = result_columns(program.result());
+            let rows = (0..proof.row_count())
+                .map(|row| {
+                    // The proof's columns are the row's own; collected
+                    // columns come from their proofs, in column order.
+                    let mut own = proof.columns().iter();
+                    let mut collected = proof.collections().iter().zip(&members);
+                    shapes
+                        .iter()
+                        .map(|shape| {
+                            if let ResultColumn::Collect { .. } = shape {
+                                let (collected, cells) =
+                                    collected.next().ok_or_else(answer_kind)?;
+                                return collected
+                                    .members(row)
+                                    .iter()
+                                    .map(|member| {
+                                        cells.get(*member).cloned().ok_or_else(|| {
+                                            invariant("a member cell is outside its proof")
+                                        })
+                                    })
+                                    .collect::<Result<Vec<_>, _>>()
+                                    .map(Json::Array);
                             }
-                            None => Err(answer_kind()),
+                            let binding = own.next().ok_or_else(answer_kind)?;
+                            match proof.cell(row, *binding) {
+                                Some(PlanFetchCell::Scalar(value)) => Ok(scalar(value)),
+                                Some(PlanFetchCell::Model { row, slot }) => {
+                                    let slot = models
+                                        .get(row)
+                                        .and_then(|row| row.slots().get(slot))
+                                        .ok_or_else(|| {
+                                            invariant("a model cell is outside its proof")
+                                        })?;
+                                    let ProjectedQuerySlotValue::One(thing) = slot.value() else {
+                                        return Err(invariant("a model cell holds one model"));
+                                    };
+                                    model_cell(installed, thing)
+                                }
+                                None if matches!(
+                                    shape,
+                                    ResultColumn::Model { optional: true, .. }
+                                ) =>
+                                {
+                                    Ok(Json::Null)
+                                }
+                                None => Err(answer_kind()),
+                            }
                         })
                         .collect::<Result<Vec<_>, _>>()
                         .map(Json::Array)
@@ -146,15 +198,12 @@ fn answer_kind() -> SdkExecutionDiagnostic {
     )
 }
 
-fn optional_columns(result: &StepResult) -> Vec<bool> {
+fn result_columns(result: &StepResult) -> &[ResultColumn] {
     match result {
         StepResult::Rows(columns) | StepResult::Optional(columns) | StepResult::One(columns) => {
             columns
-                .iter()
-                .map(|column| matches!(column, ResultColumn::Model { optional: true, .. }))
-                .collect()
         }
-        _ => vec![],
+        _ => &[],
     }
 }
 

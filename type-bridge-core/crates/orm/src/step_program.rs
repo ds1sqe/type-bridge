@@ -341,12 +341,9 @@ impl std::fmt::Debug for StepOutcome {
 impl StepOutcome {
     /// The outcome as JSON, for bindings that decode it themselves:
     /// `{"kind": "count" | "exists", "value": ..}`, `{"kind": "values",
-    /// "rows": [..]}` or `{"kind": "models", "rows": n, "models": ..,
-    /// "model_rows": [..]}` with the validated model result and, per
-    /// selected row, its row of that result. A read with collected columns
-    /// adds `"collected": [{"models": .., "rows": [[..]]}]`, one entry per
-    /// collected column in column order: its members' model result and,
-    /// per selected row, the rows of its members there.
+    /// "rows": [..]}` or `{"kind": "models", "rows": n, "models": ..}` with
+    /// the validated model result. Positional rows of models, collected
+    /// columns included, are [`crate::step_rows::step_rows`].
     #[must_use]
     pub fn to_json(&self) -> serde_json::Value {
         match self {
@@ -363,29 +360,11 @@ impl StepOutcome {
                     serde_json::json!({"kind": "exists", "value": exists})
                 }
             },
-            Self::Models(models) => {
-                let mut json = serde_json::json!({
-                    "kind": "models",
-                    "rows": models.row_count(),
-                    "models": models.result().result(),
-                    "model_rows": models.model_rows(),
-                });
-                if !models.collections().is_empty() {
-                    json["collected"] = models
-                        .collections()
-                        .iter()
-                        .map(|collected| {
-                            serde_json::json!({
-                                "models": collected.result().result(),
-                                "rows": (0..models.row_count())
-                                    .map(|row| collected.members(row))
-                                    .collect::<Vec<_>>(),
-                            })
-                        })
-                        .collect();
-                }
-                json
-            }
+            Self::Models(models) => serde_json::json!({
+                "kind": "models",
+                "rows": models.row_count(),
+                "models": models.result().result(),
+            }),
         }
     }
 }

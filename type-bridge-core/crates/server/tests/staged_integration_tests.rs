@@ -3266,11 +3266,6 @@ async fn step_collected_purchases_window_their_accounts_on_every_target() {
             .expect("staged over the proxy");
         remote.commit().await.expect("proxy commit");
         let outcome = staged.outcome().expect("answer");
-        let json = outcome.to_json();
-        assert_eq!(
-            json["collected"][0]["rows"].as_array().unwrap().len(),
-            expected.len()
-        );
         assert_eq!(members(outcome), expected, "proxy limit {limit}");
     }
     drop(proxy);

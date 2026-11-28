@@ -768,9 +768,10 @@ the same program as its `type_bridge.plan.program` TRACE event.
 `stage(transaction, limits)` queues it on a direct or proxy transaction;
 models over `limits` refuse the commit (the proof runs before the
 provider commits directly, and inside the atomic reply on a proxy). A
-statement's outcome JSON (`StepOutcome::to_json`) gives the model result,
-each row's row of it (`model_rows`) and, per collected column, its
-members' model result and each row's member rows (`collected`).
+statement's outcome as positional rows (`step_rows::step_rows`, the wire
+the native layers answer) gives each row's cells in column order: a model
+`[label, iid, deleted, field.., role..]`, a value, or a collected column's
+list of model cells in IID order.
 `Database::read_step` and `write_step` run one statement in its own
 transaction.
 

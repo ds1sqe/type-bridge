@@ -3420,12 +3420,19 @@ relation purchase, relates buyer, relates item, owns order-id;",
         .expect("the reads fire")
         .iter()
         .map(|outcome| {
+            // Positional rows: the account's cell, then its purchases'.
             let outcome: serde_json::Value = serde_json::from_str(outcome).unwrap();
-            outcome["collected"][0]["rows"]
+            assert_eq!(outcome["kind"], "rows");
+            outcome["rows"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|row| row.as_array().unwrap().len())
+                .map(|row| {
+                    assert_eq!(row[0][0], "account");
+                    let members = row[1].as_array().unwrap();
+                    assert!(members.iter().all(|member| member[0] == "purchase"));
+                    members.len()
+                })
                 .collect()
         })
         .collect();
