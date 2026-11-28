@@ -1676,3 +1676,20 @@ fn every_write_step_reads_each_matched_thing_another_reads() {
     // its item in one step and both in another.
     build(&plan(&purchase_steps()));
 }
+
+#[test]
+fn an_optional_column_of_a_created_thing_is_refused_up_front() {
+    let (item, buyer) = purchase_things();
+    let (order, created) = insert(
+        purchase_type(),
+        vec![],
+        vec![(buyer_role(), buyer), (item_role(), item.clone())],
+    );
+    assert_eq!(
+        refusal(&plan(&[
+            order,
+            select(vec![Column::Model(item), Column::Optional(created)])
+        ])),
+        "query_plan_step_optional_created"
+    );
+}

@@ -1659,6 +1659,7 @@ export type ErrorCode =
   | "query_plan_step_collect_write"
   | "query_plan_step_narrowed_early"
   | "query_plan_step_not_created"
+  | "query_plan_step_optional_created"
   | "query_plan_step_optional_value"
   | "query_plan_step_refinement_scope"
   | "query_plan_step_result_early"

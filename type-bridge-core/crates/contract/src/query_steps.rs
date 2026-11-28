@@ -2045,6 +2045,19 @@ impl Step {
                 "a collected column is read only by a plan that does not write",
             ));
         }
+        // An optional column matches its thing in a `try`; a created thing
+        // is not matched, it is there.
+        if let Shape::Rows(columns) = &node.shape
+            && columns.iter().any(|column| {
+                matches!(column, Column::Optional(thing)
+                    if matches!(thing.root.as_ref(), Root::Created { .. }))
+            })
+        {
+            return Err(Diagnostic::new(
+                ErrorCode::QUERY_PLAN_STEP_OPTIONAL_CREATED,
+                "an optional column's thing is matched; select a created thing as a model",
+            ));
+        }
         if writes {
             check_write_reads(node)?;
         }

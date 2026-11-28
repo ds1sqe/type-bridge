@@ -8227,6 +8227,11 @@
     },
     {
       "category": "invalid_plan",
+      "code": "query_plan_step_optional_created",
+      "message": "an optional column's thing is matched; select a created thing as a model"
+    },
+    {
+      "category": "invalid_plan",
       "code": "query_plan_step_optional_value",
       "message": "a value reads the things of two optional columns"
     },
