@@ -101,7 +101,7 @@ impl Expr {
     ) -> Result<ValueTypeTag, Diagnostic> {
         *nodes = nodes.saturating_add(1);
         if depth > limits.structural.predicate_depth || *nodes > limits.structural.predicate_nodes {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_EXPRESSION_LIMIT,
                 "expression exceeds the structural ceiling",
             ));

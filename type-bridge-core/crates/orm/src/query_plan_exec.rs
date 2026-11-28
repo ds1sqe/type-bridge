@@ -32,7 +32,7 @@ use type_bridge_contract::value::{CanonicalValue, ValueTypeTag};
 use crate::execution_program::ExecutionProgram;
 
 use crate::plan_lowering::{
-    ast, failure, given_rows_spec, local_variable, lower_functions, lower_operand,
+    ast, given_rows_spec, local_variable, lower_functions, lower_operand,
     lower_scoped_patterns_with_values, reducer_keyword,
 };
 use crate::session::backend::{GivenRowsSpec, GivenValue, QueryResult};
@@ -220,7 +220,7 @@ pub(crate) fn check_provider(
                 .and_then(type_bridge_core_lib::version::semantic_profile_id),
         )
     {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_NEGATED_GIVEN_IID_UNSUPPORTED,
             "This provider cannot safely execute nonliteral IID predicates under negation",
         )
@@ -662,7 +662,7 @@ pub(crate) fn plan_diagnostic_error(diagnostic: Diagnostic) -> crate::error::Orm
 
 /// A staged row value that does not serialize as JSON.
 fn staged_value_unserializable() -> Diagnostic {
-    failure(
+    Diagnostic::new(
         ErrorCode::QUERY_REMOTE_ANSWER_INVALID,
         "a staged reply row value cannot be represented",
     )
@@ -681,7 +681,7 @@ pub fn merge_plan_answers(
     correlations: &[Option<&type_bridge_contract::query_plan::BulkCorrelation>],
 ) -> Result<Arc<PlanAnswer>, Diagnostic> {
     let bad = || {
-        failure(
+        Diagnostic::new(
             ErrorCode::QUERY_REMOTE_DOCUMENT_VALUE,
             "bulk answers do not match their input rows",
         )
@@ -762,7 +762,7 @@ pub fn merge_plan_answers(
 }
 
 fn staged_answer_shape() -> Diagnostic {
-    failure(
+    Diagnostic::new(
         ErrorCode::QUERY_REMOTE_ANSWER_KIND,
         "answer kind does not match its validated plan",
     )
@@ -795,7 +795,7 @@ pub(crate) fn remote_value(
 ) -> Result<RemoteValue, Diagnostic> {
     use crate::migration_assertion::{provider_concept_kind, provider_value_type};
     let bad = || {
-        failure(
+        Diagnostic::new(
             ErrorCode::QUERY_REMOTE_ANSWER_CONCEPT,
             "provider row evidence is not a typed concept",
         )
@@ -970,7 +970,7 @@ fn lower_inner(
         None
     } else {
         let rows = plan.given_rows().ok_or_else(|| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::QUERY_PLAN_GIVEN_ROWS_MISSING,
                 "a plan with input columns executes only with bound given rows",
             )
@@ -987,7 +987,7 @@ fn lower_inner(
     let mut snapshot_iids = snapshot_iid_inputs(plan);
     if !snapshot_iids.is_empty() {
         let encoding_failure = || {
-            failure(
+            Diagnostic::new(
                 ErrorCode::QUERY_INVOCATION_INPUTS_UNENCODABLE,
                 "snapshot input rows cannot be encoded",
             )
@@ -1009,7 +1009,7 @@ fn lower_inner(
                 existing_bytes.saturating_add(added_bytes.saturating_mul(row_count)),
             )
         {
-            return Err(plan.limits().annotate(failure(
+            return Err(plan.limits().annotate(Diagnostic::new(
                 ErrorCode::QUERY_INVOCATION_INPUT_BYTE_LIMIT,
                 "snapshot input rows exceed the structural transport ceiling",
             )));
@@ -1043,7 +1043,7 @@ fn lower_inner(
                 let value = value.map_or_else(|| inline_placeholder(domain), Ok)?;
                 if matches!(&value, CanonicalValue::String(text) if text.as_str().chars().any(char::is_control))
                 {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::QUERY_PLAN_LITERAL_CONTROL_CHARACTER,
                         "a plan literal cannot carry a control character",
                     ));
@@ -1296,7 +1296,7 @@ fn lower_inner(
                     .collect::<Result<_, _>>()?,
             )),
             _ => {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::QUERY_PLAN_STAGE_UNSUPPORTED,
                     "this executor cannot lower the plan stage",
                 ));
@@ -1429,14 +1429,14 @@ pub(crate) fn staged_query_inner(
         lower(plan)?
     };
     if given.is_some() && !supports_given_rows {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_GIVEN_TRANSPORT_UNSUPPORTED,
             "this plan requires the native given transport capability",
         ));
     }
     let typeql = ast(tql::render(&query))?;
     if typeql.len() > plan.limits().codec.max_bytes {
-        return Err(plan.limits().annotate(failure(
+        return Err(plan.limits().annotate(Diagnostic::new(
             ErrorCode::QUERY_PLAN_LOWERED_TYPEQL_BYTE_LIMIT,
             "lowered TypeQL exceeds the canonical protocol byte ceiling",
         )));
@@ -1479,7 +1479,7 @@ pub(crate) fn staged_query_inner(
             None => display(snapshot)?,
         });
         if snapshot_text.len() > plan.limits().codec.max_bytes {
-            return Err(plan.limits().annotate(failure(
+            return Err(plan.limits().annotate(Diagnostic::new(
                 ErrorCode::QUERY_PLAN_LOWERED_TYPEQL_BYTE_LIMIT,
                 "lowered snapshot TypeQL exceeds the canonical protocol byte ceiling",
             )));
@@ -1773,7 +1773,7 @@ const COUNT_VARIABLE: &str = "PlanCount";
 /// This runs before the provider commit, so a malformed answer aborts the
 /// transaction instead of surfacing after the writes are durable.
 pub(crate) fn resolve(operation: Operation, result: QueryResult) -> Result<PlanAnswer, Diagnostic> {
-    let shape = |message| failure(ErrorCode::QUERY_PLAN_ANSWER_SHAPE, message);
+    let shape = |message| Diagnostic::new(ErrorCode::QUERY_PLAN_ANSWER_SHAPE, message);
     let items = match result {
         QueryResult::Rows(items) | QueryResult::Documents(items) => items,
         QueryResult::Ok => return Err(shape("a plan pipeline answered without a row stream")),
@@ -1931,7 +1931,7 @@ pub(crate) fn string_comparison(
         _ => unreachable!("only literal regex comparators use the adapter"),
     };
     let bad = || {
-        failure(
+        Diagnostic::new(
             ErrorCode::QUERY_PLAN_COMPARE_REGEX_LITERAL,
             "like requires a literal or bound string input",
         )
@@ -1945,7 +1945,7 @@ pub(crate) fn string_comparison(
     let charge = |pattern: tql::Pattern| {
         let bytes = ast(tql::render_pattern(&pattern))?.len();
         let Some(next) = remaining.get().checked_sub(bytes) else {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::QUERY_PLAN_LOWERED_TYPEQL_BYTE_LIMIT,
                 "literal comparison terms exceed the lowered TypeQL byte ceiling",
             ));
@@ -2626,7 +2626,7 @@ impl Scope<'_> {
                 *optional,
             ),
             _ => {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::QUERY_PLAN_STAGE_UNSUPPORTED,
                     "this executor cannot lower the attach item",
                 ));
@@ -2839,7 +2839,7 @@ impl Scope<'_> {
                     ))?])
                 }
                 _ => {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::QUERY_PLAN_STAGE_UNSUPPORTED,
                         "this executor cannot lower the deletion",
                     ));

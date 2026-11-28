@@ -1,7 +1,7 @@
 //! Schema authority and identity shared by generated queries and staged plans.
 
 use crate::OwnedTransaction as Transaction;
-use crate::plan_lowering::failure;
+
 use std::fmt;
 use std::future::Future;
 use std::sync::{Arc, LazyLock, OnceLock};
@@ -275,13 +275,13 @@ pub fn verify_schema_authority(
     fingerprint: &str,
 ) -> Result<type_bridge_schema::VerifiedSchemaAuthority, Diagnostic> {
     if !is_authority_fingerprint(fingerprint) {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::SCHEMA_AUTHORITY_FINGERPRINT_INVALID,
             "a schema authority fingerprint is 64 lowercase hexadecimal characters",
         ));
     }
     if bytes.len() > type_bridge_schema::MAX_SCHEMA_AUTHORITY_BYTES {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::SCHEMA_AUTHORITY_TOO_LARGE,
             "schema authority exceeds the canonical byte ceiling",
         ));
@@ -292,14 +292,14 @@ pub fn verify_schema_authority(
     )
     .map_err(|error| {
         error.contract().cloned().unwrap_or_else(|| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::SCHEMA_AUTHORITY_INVALID,
                 "the bytes are not a verifiable canonical schema authority",
             )
         })
     })?;
     if verified.authority_fingerprint().digest().to_hex() != fingerprint {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::SCHEMA_AUTHORITY_FINGERPRINT_MISMATCH,
             "the schema authority bytes do not match the expected fingerprint",
         ));
@@ -333,7 +333,7 @@ fn require_selectable_profile(profile: &SemanticProfileId) -> Result<(), Diagnos
     if type_bridge_core_lib::version::GeneratedPackageRelease::for_profile(profile.as_str())
         .is_none()
     {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::UNSUPPORTED_SEMANTIC_PROFILE,
             "semantic profile is not supported by this release",
         )
@@ -343,14 +343,14 @@ fn require_selectable_profile(profile: &SemanticProfileId) -> Result<(), Diagnos
 }
 
 fn schema_rejected() -> Diagnostic {
-    failure(
+    Diagnostic::new(
         ErrorCode::QUERY_PREPARED_SCHEMA_REJECTED,
         "the declared schema does not resolve under this profile",
     )
 }
 
 fn cancelled() -> Diagnostic {
-    failure(
+    Diagnostic::new(
         ErrorCode::PROVIDER_CANCELLED,
         "provider answer processing was cancelled",
     )
@@ -463,7 +463,7 @@ pub async fn query_import_pending(
         match managed_control_answer(transaction, plan, deadline, cancellation).await? {
             crate::session::staged::PlanAnswer::Exists(false) => {}
             _ => {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
                     "new managed authority exists without exactly one valid control row",
                 ));
@@ -489,7 +489,7 @@ fn current_authority_presence_plans()
             MANAGED_FENCE_SCHEMA_TYPEQL,
         )
         .map_err(|_| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
                 "the frozen managed control schema is invalid",
             )
@@ -547,7 +547,7 @@ async fn verify_query_control_scope(
     let answer = managed_control_answer(transaction, &plans[0], deadline, cancellation).await?;
     let documents = managed_control_documents(&answer, &plans[0])?;
     if documents.len() != 1 {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
             "the executor database must have exactly one managed control row",
         ));
@@ -557,46 +557,46 @@ async fn verify_query_control_scope(
             .get(key)
             .and_then(provider_scalar)
             .ok_or_else(|| {
-                failure(
+                Diagnostic::new(
                     ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
                     "the executor managed control row is malformed",
                 )
             })
     };
     if scalar("scope")? != expected_scope.as_str() {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PREPARED_MANAGED_SCOPE_MISMATCH,
             "the executor database is bound to a different managed scope",
         ));
     }
     let fence = scalar("fence")?;
     let parsed_fence = fence.parse::<u64>().map_err(|_| {
-        failure(
+        Diagnostic::new(
             ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
             "the executor managed fence is not a canonical unsigned integer",
         )
     })?;
     if parsed_fence == 0 || parsed_fence.to_string() != fence {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
             "the executor managed fence is not a canonical unsigned integer",
         ));
     }
     if scalar("state")? != "free" {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PREPARED_MIGRATION_IN_PROGRESS,
             "the executor database has an active or invalid migration fence",
         ));
     }
     let holder = managed_control_answer(transaction, &plans[1], deadline, cancellation).await?;
     let crate::session::staged::PlanAnswer::Exists(held) = holder else {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
             "the executor managed holder authority returned an invalid answer",
         ));
     };
     if held {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_PREPARED_MIGRATION_IN_PROGRESS,
             "the executor database has an active or invalid migration fence",
         ));
@@ -628,7 +628,7 @@ async fn managed_control_answer(
         .await?
         .map_err(|error| control_read_failure(&error))?;
     result.into_iter().next().ok_or_else(|| {
-        failure(
+        Diagnostic::new(
             ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
             "the executor managed control returned no answer",
         )
@@ -646,12 +646,12 @@ fn control_read_failure(error: &crate::OrmError) -> Diagnostic {
                 ErrorCategory::ResourceLimit | ErrorCategory::Cancelled | ErrorCategory::Provider
             ) =>
         {
-            failure(
+            Diagnostic::new(
                 ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
                 "the executor managed control row is malformed",
             )
         }
-        _ => failure(
+        _ => Diagnostic::new(
             ErrorCode::QUERY_PREPARED_CONTROL_UNAVAILABLE,
             "the executor could not read managed control authority",
         ),
@@ -663,7 +663,7 @@ fn managed_control_documents(
     plan: &type_bridge_contract::query_plan::QueryPlan,
 ) -> Result<Vec<serde_json::Value>, Diagnostic> {
     let invalid = || {
-        failure(
+        Diagnostic::new(
             ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
             "the executor managed control row is malformed",
         )
@@ -700,7 +700,7 @@ fn provider_scalar(value: &serde_json::Value) -> Option<&str> {
 }
 
 pub(crate) fn deadline_exceeded() -> Diagnostic {
-    failure(
+    Diagnostic::new(
         ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
         "provider transaction deadline expired",
     )
@@ -742,7 +742,7 @@ fn build_managed_control_plans(
         source,
     )
     .map_err(|_| {
-        failure(
+        Diagnostic::new(
             ErrorCode::QUERY_PREPARED_CONTROL_INVALID,
             "the frozen managed control schema is invalid",
         )

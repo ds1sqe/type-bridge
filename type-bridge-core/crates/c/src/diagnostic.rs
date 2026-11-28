@@ -5,10 +5,6 @@ use type_bridge_schema::{SchemaAuthorityError, SchemaAuthorityErrorCode};
 
 use crate::abi::TypeBridgeDiagnostics;
 
-pub(crate) fn stable(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
-}
-
 pub(crate) fn authority_diagnostics(error: SchemaAuthorityError) -> Vec<Diagnostic> {
     if let Some(contract) = error.contract() {
         return vec![contract.clone()];
@@ -34,7 +30,10 @@ pub(crate) fn authority_diagnostics(error: SchemaAuthorityError) -> Vec<Diagnost
             ErrorCode::C_SCHEMA_AUTHORITY_INTEGRITY_MISMATCH
         }
     };
-    vec![stable(code, "generated schema authority was rejected")]
+    vec![Diagnostic::new(
+        code,
+        "generated schema authority was rejected",
+    )]
 }
 
 /// Encode contract diagnostics as the canonical JSON array C reads, each

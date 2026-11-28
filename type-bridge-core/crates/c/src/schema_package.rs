@@ -20,7 +20,7 @@ use crate::abi::{
     TypeBridgeSchemaPackageDescriptorV1, TypeBridgeStatus, invalid_view,
 };
 use crate::allocation::{AllocationSite, try_reserve};
-use crate::diagnostic::{authority_diagnostics, stable};
+use crate::diagnostic::authority_diagnostics;
 
 pub(crate) fn open(
     descriptor: TypeBridgeSchemaPackageDescriptorV1,
@@ -28,7 +28,7 @@ pub(crate) fn open(
     if descriptor.struct_size as usize != size_of::<TypeBridgeSchemaPackageDescriptorV1>()
         || descriptor.reserved != [0; 4]
     {
-        return Err(rejected(stable(
+        return Err(rejected(Diagnostic::new(
             ErrorCode::C_SCHEMA_DESCRIPTOR_LAYOUT_MISMATCH,
             "C schema descriptor size or reserved fields are invalid",
         )));
@@ -91,7 +91,7 @@ pub(crate) unsafe fn open_chunked(
         || descriptor.reserved0 != 0
         || descriptor.reserved != [0; 4]
     {
-        return Err(rejected(stable(
+        return Err(rejected(Diagnostic::new(
             ErrorCode::C_SCHEMA_CHUNKED_DESCRIPTOR_LAYOUT_MISMATCH,
             "C chunked schema descriptor size or reserved fields are invalid",
         )));
@@ -140,7 +140,7 @@ pub(crate) unsafe fn open_chunked(
         total.checked_add(view.chunk_count)
     });
     if aggregate_chunks.is_none_or(|count| count > MAX_CANONICAL_COLLECTION_LEN) {
-        return Err(rejected(stable(
+        return Err(rejected(Diagnostic::new(
             ErrorCode::C_SCHEMA_CHUNK_COUNT_LIMIT_EXCEEDED,
             "C chunked schema descriptor exceeds its aggregate chunk ceiling",
         )));
@@ -152,7 +152,7 @@ pub(crate) unsafe fn open_chunked(
         AllocationSite::SchemaPackageChunkAssembly,
     )
     .map_err(|_| {
-        rejected(stable(
+        rejected(Diagnostic::new(
             ErrorCode::C_SCHEMA_CHUNK_ALLOCATION_FAILED,
             "The C runtime could not allocate bounded schema chunk storage",
         ))
@@ -205,7 +205,7 @@ unsafe fn snapshot_chunked(
         return Err((
             TypeBridgeStatus::ResourceLimit,
             vec![
-                stable(
+                Diagnostic::new(
                     ErrorCode::C_SCHEMA_DESCRIPTOR_BYTE_LIMIT_EXCEEDED,
                     "C schema descriptor byte view exceeds its stable limit",
                 )
@@ -222,7 +222,7 @@ unsafe fn snapshot_chunked(
         .checked_mul(size_of::<crate::abi::TypeBridgeByteView>())
         .filter(|bytes| *bytes <= SCHEMA_PACKAGE_HOSTED_OBJECT_BYTES_MAX)
         .ok_or_else(|| {
-            rejected(stable(
+            rejected(Diagnostic::new(
                 ErrorCode::C_SCHEMA_CHUNK_TABLE_LIMIT_EXCEEDED,
                 "C chunked schema descriptor table exceeds its hosted-object ceiling",
             ))
@@ -235,7 +235,7 @@ unsafe fn snapshot_chunked(
         AllocationSite::SchemaPackageChunkAssembly,
     )
     .map_err(|_| {
-        rejected(stable(
+        rejected(Diagnostic::new(
             ErrorCode::C_SCHEMA_CHUNK_ALLOCATION_FAILED,
             "The C runtime could not allocate bounded schema chunk storage",
         ))
@@ -254,7 +254,7 @@ unsafe fn snapshot_chunked(
             ));
         }
         total = total.checked_add(chunk.length).ok_or_else(|| {
-            rejected(stable(
+            rejected(Diagnostic::new(
                 ErrorCode::C_SCHEMA_DESCRIPTOR_BYTE_LIMIT_EXCEEDED,
                 "C schema descriptor byte view exceeds its stable limit",
             ))
@@ -333,7 +333,7 @@ fn open_owned(
         || to_canonical_json(projection.projection_fingerprint()).map_err(rejected)?
             != binding_bytes
     {
-        return Err(rejected(stable(
+        return Err(rejected(Diagnostic::new(
             ErrorCode::C_SCHEMA_PACKAGE_EVIDENCE_MISMATCH,
             "generated C schema package evidence does not describe one exact authority and projection",
         )));
@@ -342,7 +342,7 @@ fn open_owned(
     let installed_projection =
         type_bridge_orm::InstalledRuntimeProjection::try_new(projection.clone())
             .map_err(|_| {
-                rejected(stable(
+                rejected(Diagnostic::new(
                     ErrorCode::C_SCHEMA_PACKAGE_RUNTIME_PROJECTION_INVALID,
                     "generated C runtime projection could not be installed",
                 ))

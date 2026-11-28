@@ -216,7 +216,7 @@ impl PlanBuilder {
 
     fn declare(&mut self, name: String, origin: Origin) -> BindingId {
         if self.bindings.len() >= self.limits.structural.bindings {
-            self.fail(failure(
+            self.fail(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_BINDING_LIMIT,
                 "the plan declares more bindings than its configured ceiling",
             ));
@@ -234,7 +234,7 @@ impl PlanBuilder {
                 id
             }
             (Err(()), _) => {
-                self.fail(failure(
+                self.fail(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_BINDING_LIMIT,
                     "the plan declares more bindings than the canonical ceiling",
                 ));

@@ -50,7 +50,7 @@ fn invocation_rows(
                 .get(column)
                 .ok_or_else(|| napi_error(&handle_error()))?;
             if !seen.insert(column) {
-                return Err(napi_error(&invalid(
+                return Err(napi_error(&Diagnostic::new(
                     ErrorCode::PLAN_INPUT_DUPLICATE,
                     "an input row gives one column twice",
                 )));
@@ -85,16 +85,12 @@ impl NodeStagedPlan {
     }
 }
 
-pub(crate) fn invalid(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
-}
-
 pub(crate) fn identity_error(code: ErrorCode) -> Diagnostic {
-    invalid(code, "generated token identity is not canonical")
+    Diagnostic::new(code, "generated token identity is not canonical")
 }
 
 fn handle_error() -> Diagnostic {
-    invalid(
+    Diagnostic::new(
         ErrorCode::PLAN_BUILDER_HANDLE_UNKNOWN,
         "a plan handle does not belong to this builder",
     )
@@ -426,7 +422,7 @@ impl NodePlanBuilder {
         let mut values = Vec::with_capacity(rows.len());
         for row in rows {
             if row.len() != kinds.len() {
-                self.check::<()>(Err(invalid(
+                self.check::<()>(Err(Diagnostic::new(
                     ErrorCode::PLAN_BUILDER_ROW_ARITY,
                     "every bulk input row must have one cell per column",
                 )));
@@ -550,7 +546,7 @@ impl NodePlanBuilder {
         let lhs = self.expr(lhs);
         let rhs = self.expr(rhs);
         let op = spelling::<ArithOp>(&op).ok_or_else(|| {
-            invalid(
+            Diagnostic::new(
                 ErrorCode::PLAN_BUILDER_EXPR_INVALID,
                 "unknown arithmetic operator",
             )
@@ -568,7 +564,7 @@ impl NodePlanBuilder {
     pub fn expr_call(&mut self, func: String, args: Vec<u32>) -> u32 {
         let args = args.into_iter().map(|arg| self.expr(arg)).collect();
         let func = spelling::<Builtin>(&func).ok_or_else(|| {
-            invalid(
+            Diagnostic::new(
                 ErrorCode::PLAN_BUILDER_EXPR_INVALID,
                 "unknown builtin function",
             )
@@ -674,7 +670,7 @@ impl NodePlanBuilder {
     #[napi]
     pub fn row(&mut self, columns: Vec<u32>, literals: Vec<Option<u32>>) {
         if columns.len() != literals.len() {
-            self.check::<()>(Err(invalid(
+            self.check::<()>(Err(Diagnostic::new(
                 ErrorCode::QUERY_INVOCATION_ROW_ARITY,
                 "each input cell needs its column",
             )));
@@ -692,7 +688,7 @@ impl NodePlanBuilder {
                 return;
             }
             if !seen.insert(column) {
-                self.check::<()>(Err(invalid(
+                self.check::<()>(Err(Diagnostic::new(
                     ErrorCode::PLAN_INPUT_DUPLICATE,
                     "an input row gives one column twice",
                 )));
@@ -730,7 +726,7 @@ impl NodePlanBuilder {
     #[napi]
     pub fn fetch(&mut self, thing: u32, roles: Vec<String>, required: Vec<bool>) {
         if roles.len() != required.len() {
-            self.check::<()>(Err(invalid(
+            self.check::<()>(Err(Diagnostic::new(
                 ErrorCode::PLAN_FETCH_ROLES_INVALID,
                 "each role needs its required flag",
             )));
@@ -754,7 +750,7 @@ impl NodePlanBuilder {
     #[napi(js_name = "fetchHeld")]
     pub fn fetch_held(&mut self, thing: u32, roles: Vec<String>, required: Vec<bool>) {
         if roles.len() != required.len() {
-            self.check::<()>(Err(invalid(
+            self.check::<()>(Err(Diagnostic::new(
                 ErrorCode::PLAN_FETCH_ROLES_INVALID,
                 "each role needs its required flag",
             )));
@@ -821,7 +817,7 @@ impl NodePlanBuilder {
         let authority = authority.authority();
         let rows = invocation_rows(&env, self.core.input_columns(), columns, rows)?;
         let refs: Vec<StagedResultRef> = serde_json::from_str(&references).map_err(|_| {
-            napi_error(&invalid(
+            napi_error(&Diagnostic::new(
                 ErrorCode::QUERY_STAGE_RESULT_REF_INPUT,
                 "result references are malformed",
             ))
@@ -900,7 +896,7 @@ impl NodePlanBuilder {
                     .expect("model selection creates a document"),
             ),
             _ => {
-                return Err(napi_error(&invalid(
+                return Err(napi_error(&Diagnostic::new(
                     ErrorCode::PLAN_RESULT_SELECTION_UNKNOWN,
                     "the result selection is unknown",
                 )));
@@ -1000,7 +996,7 @@ impl NodePlan {
     fn inner(&self) -> napi::Result<&QueryPlan> {
         match self.plans.plans() {
             [plan] => Ok(plan),
-            _ => Err(napi_error(&invalid(
+            _ => Err(napi_error(&Diagnostic::new(
                 ErrorCode::PLAN_BATCH_SPLIT,
                 "a split or empty bulk has no single wire plan",
             ))),
@@ -1020,7 +1016,7 @@ impl NodePlan {
         rows: Vec<Vec<Unknown<'_>>>,
     ) -> napi::Result<Self> {
         if self.plans.is_bulk() {
-            return Err(napi_error(&invalid(
+            return Err(napi_error(&Diagnostic::new(
                 ErrorCode::PLAN_BUILDER_MIXED_INPUTS,
                 "bulk plans are rebuilt from Values rows",
             )));
@@ -1033,7 +1029,7 @@ impl NodePlan {
                 .managed_state()
                 .managed_semantic_schema()
         {
-            return Err(napi_error(&invalid(
+            return Err(napi_error(&Diagnostic::new(
                 ErrorCode::PLAN_SCHEMA_MISMATCH,
                 "binding requires the plan's schema authority",
             )));

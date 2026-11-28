@@ -42,15 +42,11 @@ use crate::runtime_projection::{InstalledRuntimeProjection, attribute_value_from
 use crate::step_program::{StepOutcome, StepProgram};
 use crate::value::AttributeValue;
 
-fn failure(code: ErrorCode, message: &'static str) -> SdkExecutionDiagnostic {
+fn invariant(message: &'static str) -> SdkExecutionDiagnostic {
     SdkExecutionDiagnostic::new(
-        code,
+        ErrorCode::INTERNAL_FAILURE,
         SdkDiagnosticMessage::new(message).expect("static step-row message is valid"),
     )
-}
-
-fn invariant(message: &'static str) -> SdkExecutionDiagnostic {
-    failure(ErrorCode::INTERNAL_FAILURE, message)
 }
 
 /// The projection a statement's models materialize through: the one its
@@ -208,9 +204,10 @@ pub fn step_rows(
 }
 
 fn answer_kind() -> SdkExecutionDiagnostic {
-    failure(
+    SdkExecutionDiagnostic::new(
         ErrorCode::QUERY_REMOTE_ANSWER_KIND,
-        "answer kind does not match its validated plan",
+        SdkDiagnosticMessage::new("answer kind does not match its validated plan")
+            .expect("static step-row message is valid"),
     )
 }
 

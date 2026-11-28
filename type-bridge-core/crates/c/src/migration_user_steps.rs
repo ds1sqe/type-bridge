@@ -80,7 +80,7 @@ impl UserSteps {
     ) -> Result<(), Diagnostic> {
         let id = MigrationStepId::new(id)?;
         if self.callbacks.contains_key(&id) {
-            return Err(crate::diagnostic::stable(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_USER_STEP_DUPLICATE,
                 "A callback is already registered for this step",
             ));
@@ -165,7 +165,7 @@ impl UserSteps {
     }
 }
 fn failed() -> Diagnostic {
-    crate::diagnostic::stable(
+    Diagnostic::new(
         ErrorCode::MIGRATION_USER_STEP_FAILED,
         "C migration callback failed; its transaction will be rolled back",
     )

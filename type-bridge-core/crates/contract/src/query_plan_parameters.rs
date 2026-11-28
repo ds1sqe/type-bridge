@@ -355,7 +355,7 @@ impl QueryPlan {
         if !matches!(self.pipeline.get(stage), Some(Stage::Match { patterns }) if matches!(patterns.get(pattern), Some(Pattern::Iid { .. })))
             || self.root_iid_parameter(stage, pattern).is_some()
         {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_LITERAL_PARAMETER,
                 "IID parameter must identify a distinct IID pattern",
             ));

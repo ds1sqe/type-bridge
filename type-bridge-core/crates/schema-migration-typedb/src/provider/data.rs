@@ -24,7 +24,7 @@ fn program(step: &DataStep, direction: DataStepDirection) -> Result<&DataProgram
     match direction {
         DataStepDirection::Forward => Ok(step.forward()),
         DataStepDirection::Reverse => step.reverse().ok_or_else(|| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::MIGRATION_ROLLBACK_IRREVERSIBLE_DATA,
                 "data step has no reverse program",
             )
@@ -83,7 +83,7 @@ impl Marker {
             {
                 Ok(true)
             }
-            _ => Err(failure(
+            _ => Err(Diagnostic::new(
                 ErrorCode::MIGRATION_DATA_MARKER_IDENTITY,
                 "completion marker has a foreign or malformed compound identity",
             )),
@@ -103,7 +103,7 @@ fn state<'a>(
             current = delta.delta().target();
         }
     }
-    Err(failure(
+    Err(Diagnostic::new(
         ErrorCode::MIGRATION_DATA_STEP_IDENTITY,
         "data step is absent from its verified manifest",
     ))
@@ -171,7 +171,7 @@ impl TypeDbMigrationProvider {
                 (MANAGED_CONTROL_LEASE_STATE, MANAGED_CONTROL_LEASE_HELD),
             ])?;
             if matched_count(&mut tx, &claim).await? != 1 {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::MIGRATION_EXECUTION_STALE_FENCE,
                     "data transaction lost its managed fence",
                 ));
@@ -232,7 +232,7 @@ impl TypeDbMigrationProvider {
             control.check()?;
             let write = crate::data_plan::write_data_marker(&marker.fields(), forward)?;
             if matched_count(&mut tx, &write).await? != 1 {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     ErrorCode::MIGRATION_DATA_MARKER_WRITE,
                     "data marker mutation did not affect exactly one marker",
                 ));
@@ -275,7 +275,7 @@ async fn matched_count(tx: &mut Transaction, plan: &QueryPlan) -> Result<u64, Di
         .map_err(map_orm_error)?;
     match answers.as_slice() {
         [PlanAnswer::Matched(count)] => Ok(*count),
-        _ => Err(failure(
+        _ => Err(Diagnostic::new(
             ErrorCode::MIGRATION_DATA_MARKER_ANSWER,
             "data marker program must return one matched-count answer",
         )),

@@ -2,7 +2,7 @@
 
 use crate::error::PlanExecutionError;
 use crate::match_request::descriptor_plan::adapt_value;
-use crate::plan_lowering::failure;
+
 use crate::value::AttributeValue;
 use regex::Regex;
 use serde::Deserialize;
@@ -1634,7 +1634,7 @@ pub(crate) fn compatibility_string(value: &ModelValue) -> ExecResult<String> {
 }
 
 pub(crate) fn validation_error(code: ErrorCode, message: &'static str) -> PlanExecutionError {
-    PlanExecutionError::Validation(failure(code, message))
+    PlanExecutionError::Validation(Diagnostic::new(code, message))
 }
 
 pub(crate) fn evidence_error(code: ErrorCode, message: &'static str) -> PlanExecutionError {
@@ -1692,7 +1692,7 @@ pub(crate) fn compare_optional_field_values(
 }
 
 pub(crate) fn resource_error(code: ErrorCode, message: &'static str) -> PlanExecutionError {
-    PlanExecutionError::Validation(failure(code, message))
+    PlanExecutionError::Validation(Diagnostic::new(code, message))
 }
 
 /// Issue graph references from documents already validated against the plan.

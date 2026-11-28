@@ -1,8 +1,6 @@
 //! Static model projection for authored native read plans.
 
-use super::descriptor_plan::{
-    MatchRequestAdapterAuthority, build_hydration, descriptor_id_type, integrity,
-};
+use super::descriptor_plan::{MatchRequestAdapterAuthority, build_hydration, descriptor_id_type};
 use super::{
     DescriptorId, FetchShape, MatchBinding, MatchMode, MatchOperation, MatchPlan, MatchRequest,
     RowCardinality, ThingKind, Window,
@@ -61,7 +59,7 @@ impl PlanFetchStack {
             return Ok(());
         }
         let [(root, _)] = self.model_slots.as_slice() else {
-            return Err(integrity(
+            return Err(Diagnostic::new(
                 ErrorCode::MANAGER_HYDRATION_LAYOUT,
                 "expected one manager root",
             ));
@@ -74,7 +72,7 @@ impl PlanFetchStack {
                 .iter()
                 .any(|(index, binding, _)| *index < 2 || binding != root)
         {
-            return Err(integrity(
+            return Err(Diagnostic::new(
                 ErrorCode::MANAGER_HYDRATION_LAYOUT,
                 "manager partitions require a unique selected root",
             ));
@@ -179,7 +177,7 @@ fn build_fetch_stack(
     collected: &[BindingId],
 ) -> Result<PlanFetchStack, Diagnostic> {
     if model_slots.len() > type_bridge_contract::limits::MAX_SELECTED_SLOTS {
-        return Err(integrity(
+        return Err(Diagnostic::new(
             ErrorCode::PLAN_RETURNING_MODELS_SLOT_LIMIT,
             "model projection exceeds the supported model slot count",
         ));
@@ -212,7 +210,7 @@ fn build_fetch_stack(
         })
         .collect::<Result<Vec<_>, Diagnostic>>()?;
     let fingerprint = registry.request_relevant_fingerprint(&roots).map_err(|_| {
-        integrity(
+        Diagnostic::new(
             ErrorCode::PLAN_RETURNING_MODELS_DESCRIPTOR,
             "model descriptors cannot be fingerprinted",
         )
@@ -256,7 +254,7 @@ pub(crate) fn build_under_authority(
     proof: FetchProof,
 ) -> Result<PlanFetchStack, Diagnostic> {
     let refusal = || {
-        integrity(
+        Diagnostic::new(
             ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
             "the authored plan cannot be split into a complete static model projection",
         )
@@ -265,7 +263,7 @@ pub(crate) fn build_under_authority(
         return build_single_fetch(registry, plan, model_slots, authority);
     }
     if plan.writes() {
-        return Err(integrity(
+        return Err(Diagnostic::new(
             ErrorCode::PLAN_RETURNING_MODELS_AFTER_WRITE,
             "model projection after writes requires one complete model-only terminal fetch",
         ));
@@ -539,7 +537,7 @@ fn build_collected(
     collected: &[BindingId],
 ) -> Result<PlanFetchStack, Diagnostic> {
     let refusal = || {
-        integrity(
+        Diagnostic::new(
             ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
             "the authored plan cannot be split into a complete static model projection",
         )
@@ -678,7 +676,7 @@ fn slot_hydration(
     authority: &MatchRequestAdapterAuthority,
 ) -> Result<HydrationProjection, Diagnostic> {
     let refusal = || {
-        integrity(
+        Diagnostic::new(
             ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
             "the authored plan cannot be split into a complete static model projection",
         )
@@ -857,13 +855,13 @@ fn retain_inputs(
     let mut lets = Vec::new();
     for input in plan.inputs() {
         if input.optional() {
-            return Err(integrity(
+            return Err(Diagnostic::new(
                 ErrorCode::PLAN_RETURNING_MODELS_OPTIONAL_INPUT,
                 "splitting a model selection with optional given columns is unsupported",
             ));
         }
         let id = BindingId::new(u16::try_from(bindings.len()).map_err(|_| {
-            integrity(
+            Diagnostic::new(
                 ErrorCode::PLAN_RETURNING_MODELS_BINDING_LIMIT,
                 "model projection exceeds the binding range",
             )
@@ -892,7 +890,7 @@ fn retain_inputs(
             .iter()
             .any(|stage| matches!(stage, Stage::Distinct))
     {
-        return Err(integrity(
+        return Err(Diagnostic::new(
             ErrorCode::PLAN_RETURNING_MODELS_GIVEN_WINDOW,
             "splitting distinct model selections across multiple given rows is unsupported",
         ));
@@ -906,7 +904,7 @@ fn retain_inputs(
         }
     }
     let Some(Stage::Match { patterns }) = pipeline.first_mut() else {
-        return Err(integrity(
+        return Err(Diagnostic::new(
             ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
             "model selection must start with a match",
         ));
@@ -1354,7 +1352,7 @@ impl PlanFetchStack {
     ) -> Result<(), Diagnostic> {
         use crate::query_plan_exec::PlanAnswer;
         if answers.len() != self.plans().len() || normalized.len() != answers.len() {
-            return Err(integrity(
+            return Err(Diagnostic::new(
                 ErrorCode::QUERY_PLAN_RESULT_STACK,
                 "model fetch answer count differs from its plans",
             ));
@@ -1402,7 +1400,7 @@ impl PlanFetchStack {
         };
         use type_bridge_contract::query_remote::{RemoteValue, StagedAnswer};
         let fail = || {
-            integrity(
+            Diagnostic::new(
                 ErrorCode::QUERY_PLAN_RESULT_WINDOW,
                 "model projection evidence does not match its authored selection",
             )
@@ -1518,7 +1516,7 @@ impl PlanFetchStack {
         use type_bridge_contract::query_remote::RemoteValue;
         use type_bridge_contract::query_remote::StagedAnswer;
         let fail = || {
-            integrity(
+            Diagnostic::new(
                 ErrorCode::QUERY_PLAN_RESULT_WINDOW,
                 "model projection evidence does not match its authored selection",
             )
@@ -1797,7 +1795,7 @@ fn tuple_proof(
     use type_bridge_contract::query_model_evidence::ModelOutcome;
     use type_bridge_contract::query_model_evidence::{HydratedRow, HydrationSlot};
     let fail = || {
-        integrity(
+        Diagnostic::new(
             ErrorCode::QUERY_PLAN_RESULT_WINDOW,
             "model projection evidence does not match its authored selection",
         )
@@ -1897,7 +1895,7 @@ fn build_single_fetch(
     authority: &MatchRequestAdapterAuthority,
 ) -> Result<PlanFetchStack, Diagnostic> {
     let failure = || {
-        integrity(
+        Diagnostic::new(
             if plan.writes() {
                 ErrorCode::PLAN_RETURNING_MODELS_AFTER_WRITE
             } else {
@@ -2010,7 +2008,7 @@ pub(crate) fn model_document_roles(
     declared: &TypeId,
 ) -> Result<Vec<type_bridge_contract::query_plan::DocumentRole>, Diagnostic> {
     let refusal = || {
-        integrity(
+        Diagnostic::new(
             ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
             "the written thing has no complete model in the registry",
         )
@@ -2064,7 +2062,7 @@ fn unique_partition_iids(
 ) -> Result<Vec<AssertionBinding>, Diagnostic> {
     use type_bridge_contract::query_plan::{ReduceAssignment, Reducer};
     let exhausted = || {
-        integrity(
+        Diagnostic::new(
             ErrorCode::PLAN_RETURNING_MODELS_BINDING_LIMIT,
             "partition IID grouping exceeds the native binding ceiling",
         )
@@ -2138,7 +2136,7 @@ pub(crate) fn append_hydration_partitions(
                 .iter()
                 .find(|descriptor| descriptor.descriptor() == concrete)
                 .ok_or_else(|| {
-                    integrity(
+                    Diagnostic::new(
                         ErrorCode::PLAN_RETURNING_MODELS_DESCRIPTOR,
                         "fetch partition has no descriptor authority",
                     )
@@ -2256,7 +2254,7 @@ fn budget_failure(
     use type_bridge_contract::error_code::ErrorCode;
 
     let crate::OrmError::Match(error) = error else {
-        return integrity(
+        return Diagnostic::new(
             ErrorCode::QUERY_PLAN_RESULT_STATE,
             "plan answer metering failed",
         );

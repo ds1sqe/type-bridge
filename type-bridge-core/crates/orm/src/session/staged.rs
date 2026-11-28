@@ -1300,13 +1300,13 @@ pub(crate) async fn bounded<T>(
     future: impl std::future::Future<Output = Result<T, OrmError>>,
 ) -> Result<T, OrmError> {
     let cancelled = || {
-        super::backend::cancelled_error(
+        super::backend::provider_evidence_error(
             ErrorCode::PROVIDER_CANCELLED,
             "provider answer processing was cancelled",
         )
     };
     let expired = || {
-        super::backend::resource_error(
+        super::backend::provider_evidence_error(
             ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
             "provider transaction deadline expired",
         )

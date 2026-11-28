@@ -34,7 +34,7 @@ impl Ord for ScalarKey<'_> {
 }
 
 fn result_error() -> Diagnostic {
-    failure(
+    Diagnostic::new(
         crate::error_code::ErrorCode::QUERY_REMOTE_DOCUMENT_VALUE,
         "bulk documents do not match their input rows",
     )
@@ -427,7 +427,7 @@ fn identified_players(
 }
 
 fn put_ambiguous_match() -> Diagnostic {
-    failure(
+    Diagnostic::new(
         crate::error_code::ErrorCode::PUT_AMBIGUOUS_MATCH,
         "the put pattern matched more than one existing instance",
     )

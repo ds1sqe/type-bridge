@@ -1,6 +1,5 @@
 //! Model predicates, scalar evidence, projection and hydration authority.
 
-use super::failure;
 use crate::decimal::parse_decimal;
 use crate::diagnostic::Diagnostic;
 use crate::id::{AttributeId, RoleId, TypeId};
@@ -275,14 +274,14 @@ impl ModelValue {
             .try_fold(0usize, |total, chunk| total.checked_add(chunk.len()))
             .is_none()
         {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_COMPATIBILITY_VALUE_LIMIT,
                 "compatibility value bytes overflow the bounded artifact domain",
             ));
         }
         let value = chunks.concat();
         if chunks != &released_value_chunks(&value) {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_COMPATIBILITY_VALUE_CHUNKS,
                 "compatibility value chunks are not in canonical UTF-8 boundaries",
             ));
@@ -307,7 +306,7 @@ impl ModelValue {
         if valid {
             Ok(())
         } else {
-            Err(failure(
+            Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_COMPATIBILITY_VALUE_LEXICAL,
                 "compatibility value is invalid or has an ordinary canonical representation",
             ))

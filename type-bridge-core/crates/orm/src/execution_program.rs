@@ -456,7 +456,7 @@ impl ExplainedStep {
         let (read_statements, write_statements) = template.statement_counts();
         Ok(Self::ResultTemplate {
             plan: serde_json::from_slice(&plan.inspection_shape_bytes()?).map_err(|_| {
-                crate::plan_lowering::failure(
+                Diagnostic::new(
                     ErrorCode::EXECUTION_PROGRAM_TEMPLATE_ENCODING,
                     "trusted plan template could not be encoded",
                 )
@@ -552,7 +552,7 @@ impl crate::query_plan_exec::PreparedPlanStack<'_> {
                     } else {
                         let plan = serde_json::from_slice(&entry.plan().inspection_shape_bytes()?)
                             .map_err(|_| {
-                                crate::plan_lowering::failure(
+                                Diagnostic::new(
                                     ErrorCode::EXECUTION_PROGRAM_TEMPLATE_ENCODING,
                                     "trusted plan template could not be encoded",
                                 )
@@ -635,7 +635,7 @@ fn explain_returning_deletes(
         .map(|plan| {
             let mut query = inspector.query(plan)?;
             if query.snapshot.is_none() {
-                return Err(crate::plan_lowering::failure(
+                return Err(Diagnostic::new(
                     ErrorCode::EXECUTION_PROGRAM_DELETE_SNAPSHOT,
                     "returning deletion requires a snapshot plan",
                 ));

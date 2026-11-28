@@ -766,7 +766,7 @@ impl QueryPlan {
             }
         }
         limits.validate_plan().map_err(|error| {
-            let mut diagnostic = failure(
+            let mut diagnostic = Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_INVALID_LIMITS,
                 "plan limits are outside the supported protocol range",
             )
@@ -833,7 +833,7 @@ impl QueryPlan {
                     if let Pattern::Read(pattern) = pattern {
                         nodes = nodes.saturating_add(extra_zero_hop_nodes(pattern, &binding_types));
                         if nodes > limits.structural.predicate_nodes {
-                            return Err(failure(
+                            return Err(Diagnostic::new(
                                 crate::error_code::ErrorCode::QUERY_PLAN_REACHABLE_EXPANSION_LIMIT,
                                 "schema-derived zero-hop branches exceed the predicate-node ceiling",
                             ));
@@ -1415,7 +1415,7 @@ fn require_unordered_write(mode: crate::schema::CollectionMode) -> Result<(), Di
     if mode.is_unordered() {
         Ok(())
     } else {
-        Err(failure(
+        Err(Diagnostic::new(
             crate::error_code::ErrorCode::QUERY_PLAN_ORDERED_COLLECTION_UNSUPPORTED,
             "Supported TypeDB providers do not implement ordered list DML",
         ))
@@ -1423,7 +1423,7 @@ fn require_unordered_write(mode: crate::schema::CollectionMode) -> Result<(), Di
 }
 
 fn invalid(code: ErrorCode, message: &'static str) -> Diagnostic {
-    failure(code, message)
+    Diagnostic::new(code, message)
 }
 
 fn operand_is_present(
@@ -1510,7 +1510,7 @@ fn validate_stages(
         }
         *nodes += 1;
         if *nodes > limits.structural.predicate_nodes {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_STAGE_LIMIT,
                 "plan stages exceed the structural ceiling",
             ));
@@ -2475,7 +2475,7 @@ fn nonempty(count: usize, limits: QueryLimits, nodes: &mut usize) -> Result<(), 
     }
     *nodes = nodes.saturating_add(count);
     if count > limits.structural.boolean_terms || *nodes > limits.structural.predicate_nodes {
-        return Err(failure(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::QUERY_PLAN_WRITE_TERM_LIMIT,
             "write terms exceed the structural ceiling",
         ));

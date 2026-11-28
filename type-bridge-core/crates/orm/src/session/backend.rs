@@ -54,7 +54,7 @@ impl AnswerItem {
             Self::Row(value) | Self::Document(value) => value,
         };
         u64::try_from(serde_json::to_vec(value)?.len()).map_err(|_| {
-            resource_error(
+            provider_evidence_error(
                 ErrorCode::ANSWER_BYTE_COUNTER_OVERFLOW,
                 "encoded provider answer length exceeds the counter range",
             )
@@ -225,7 +225,7 @@ impl BoundedAnswerReader {
     /// Check cancellation and deadline before starting or requesting an item.
     pub fn check_before_read(&self) -> Result<(), OrmError> {
         if self.limits.cancellation.is_cancelled() {
-            return Err(cancelled_error(
+            return Err(provider_evidence_error(
                 ErrorCode::PROVIDER_CANCELLED,
                 "provider answer processing was cancelled",
             ));
@@ -233,7 +233,7 @@ impl BoundedAnswerReader {
         if self.limits.deadline.is_some_and(|deadline| {
             tokio::time::Instant::now() >= tokio::time::Instant::from_std(deadline)
         }) {
-            return Err(resource_error(
+            return Err(provider_evidence_error(
                 ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
                 "provider transaction deadline expired",
             ));
@@ -893,13 +893,9 @@ pub trait TransactionOps: Send {
     fn close(&mut self) -> BoxFuture<'_, Result<(), OrmError>>;
 }
 
-pub(super) fn resource_error(code: ErrorCode, message: &'static str) -> OrmError {
-    MatchError::new(code, message)
-        .at(MatchErrorPathSegment::ProviderEvidence)
-        .into()
-}
-
-pub(super) fn cancelled_error(code: ErrorCode, message: &'static str) -> OrmError {
+/// A refusal of the provider's evidence: a resource ceiling or a
+/// cancellation met while reading an answer.
+pub(super) fn provider_evidence_error(code: ErrorCode, message: &'static str) -> OrmError {
     MatchError::new(code, message)
         .at(MatchErrorPathSegment::ProviderEvidence)
         .into()

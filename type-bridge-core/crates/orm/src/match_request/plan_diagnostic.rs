@@ -440,7 +440,7 @@ mod tests {
                         .any(|value| value.as_str() == Some(code.as_str()))
                 })
                 .unwrap_or_else(|| panic!("missing diagnostic migration for {code}"));
-            let diagnostic = crate::plan_lowering::failure(code, "mapping probe");
+            let diagnostic = Diagnostic::new(code, "mapping probe");
             let (released, _) = released_execution_diagnostic(&diagnostic);
             assert_eq!(entry["new_code"], released.as_str());
             assert_eq!(entry["category"], released.category().as_str());

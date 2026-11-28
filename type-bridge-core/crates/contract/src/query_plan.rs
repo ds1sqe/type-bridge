@@ -78,7 +78,7 @@ fn validate_local_functions(
     nodes: &mut usize,
 ) -> Result<(), Diagnostic> {
     if !limits.allows_bindings(functions.len().max(1)) {
-        return Err(failure(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::QUERY_PLAN_LOCAL_FUNCTION_LIMIT,
             "plan-local function count exceeds the structural ceiling",
         ));
@@ -86,14 +86,14 @@ fn validate_local_functions(
     let mut names = BTreeSet::new();
     for function in functions {
         if !names.insert(function.name().clone()) {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_DUPLICATE_LOCAL_FUNCTION,
                 "plan-local function names must be unique",
             ));
         }
         let bindings = function.bindings();
         if bindings.is_empty() || !limits.allows_bindings(bindings.len()) {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_BINDING_LIMIT,
                 "plan binding count is empty or exceeds the structural ceiling",
             ));
@@ -101,7 +101,7 @@ fn validate_local_functions(
         let mut local_names = BTreeSet::new();
         for (index, binding) in bindings.iter().enumerate() {
             if usize::from(binding.id().get()) != index {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_BINDINGS_NOT_DENSE,
                     "plan binding IDs must be ordered dense zero-based ordinals",
                 ));
@@ -112,20 +112,20 @@ fn validate_local_functions(
                 "a local query variable name exceeds the structural ceiling",
             )?;
             if !local_names.insert(binding.variable().clone()) {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_DUPLICATE_VARIABLE,
                     "plan query variables must be unique",
                 ));
             }
         }
         if function.parameters().is_empty() || function.parameters().len() > bindings.len() {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_LOCAL_FUNCTION_PARAMETERS,
                 "parameters must be a non-empty prefix of the local bindings",
             ));
         }
         if function.body().is_empty() || function.body().len() > limits.boolean_terms {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_PATTERN_LIMIT,
                 "plan root conjunction is empty or exceeds the term ceiling",
             ));
@@ -140,7 +140,7 @@ fn validate_local_functions(
                     | QueryPattern::Reachable { .. }
                     | QueryPattern::FunctionCall { .. }
             ) {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_LOCAL_FUNCTION_BODY_UNSUPPORTED,
                     "local bodies admit only isa, has, links, and value patterns",
                 ));
@@ -153,7 +153,7 @@ fn validate_local_functions(
         let returns = function.returns();
         check_binding(returns.input(), bindings.len())?;
         if !returns.reducer().total_without_groups() {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_LOCAL_FUNCTION_RETURN_PARTIAL,
                 "local returns admit only reducers total on empty streams",
             ));
@@ -167,7 +167,7 @@ fn validate_local_functions(
             Reducer::Max | Reducer::Min | Reducer::Mean | Reducer::Median | Reducer::Std => false,
         };
         if !declared_valid {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_LOCAL_FUNCTION_RETURN_TYPE,
                 "declared return type does not fit the reducer",
             ));
@@ -182,7 +182,7 @@ fn validate_declarations(
     limits: StructuralLimits,
 ) -> Result<(), Diagnostic> {
     if bindings.is_empty() || !limits.allows_bindings(bindings.len()) {
-        return Err(failure(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::QUERY_PLAN_BINDING_LIMIT,
             "plan binding count is empty or exceeds the structural ceiling",
         ));
@@ -190,7 +190,7 @@ fn validate_declarations(
     let mut names = BTreeSet::new();
     for (index, binding) in bindings.iter().enumerate() {
         if usize::from(binding.id().get()) != index {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_BINDINGS_NOT_DENSE,
                 "plan binding IDs must be ordered dense zero-based ordinals",
             ));
@@ -201,21 +201,21 @@ fn validate_declarations(
             "a query variable name exceeds the structural ceiling",
         )?;
         if !names.insert(binding.variable().clone()) {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_DUPLICATE_VARIABLE,
                 "plan query variables must be unique",
             ));
         }
     }
     if !limits.allows_bindings(inputs.len().max(1)) {
-        return Err(failure(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::QUERY_PLAN_INPUT_LIMIT,
             "plan input column count exceeds the structural ceiling",
         ));
     }
     for (index, column) in inputs.iter().enumerate() {
         if usize::from(column.id().get()) != index {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_INPUTS_NOT_DENSE,
                 "input column IDs must be ordered dense zero-based ordinals",
             ));
@@ -226,7 +226,7 @@ fn validate_declarations(
             "an input column name exceeds the structural ceiling",
         )?;
         if !names.insert(column.public_name().clone()) {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_DUPLICATE_VARIABLE,
                 "input column names must not collide with query variables",
             ));
@@ -247,7 +247,7 @@ fn validate_output(
     match output {
         QueryOutput::Rows { columns } => {
             if columns.is_empty() || !limits.allows_selected_slots(columns.len()) {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_OUTPUT_LIMIT,
                     "output column count is empty or exceeds the structural ceiling",
                 ));
@@ -255,13 +255,13 @@ fn validate_output(
             let mut seen = BTreeSet::new();
             for column in columns {
                 if !visible.contains(column) {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         crate::error_code::ErrorCode::QUERY_PLAN_OUTPUT_NOT_VISIBLE,
                         "output projects a binding outside the visible row environment",
                     ));
                 }
                 if !seen.insert(*column) {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         crate::error_code::ErrorCode::QUERY_PLAN_DUPLICATE_OUTPUT_COLUMN,
                         "output projects one binding twice",
                     ));
@@ -270,7 +270,7 @@ fn validate_output(
         }
         QueryOutput::Documents { fields } => {
             if fields.is_empty() || !limits.allows_selected_slots(fields.len()) {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_OUTPUT_LIMIT,
                     "output column count is empty or exceeds the structural ceiling",
                 ));
@@ -283,7 +283,7 @@ fn validate_output(
                     "a document output key exceeds the structural ceiling",
                 )?;
                 if !keys.insert(field.key().clone()) {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         crate::error_code::ErrorCode::QUERY_PLAN_DUPLICATE_OUTPUT_COLUMN,
                         "documents fetch one key twice",
                     ));
@@ -291,7 +291,7 @@ fn validate_output(
                 match field.source() {
                     DocumentSource::Binding { binding } => {
                         if !visible.contains(binding) {
-                            return Err(failure(
+                            return Err(Diagnostic::new(
                                 crate::error_code::ErrorCode::QUERY_PLAN_OUTPUT_NOT_VISIBLE,
                                 "output projects a binding outside the visible row environment",
                             ));
@@ -301,7 +301,7 @@ fn validate_output(
                         // A list reaches through its owner per row;
                         // absence would have no list to fetch from.
                         if !mandatory.contains(owner) {
-                            return Err(failure(
+                            return Err(Diagnostic::new(
                                 crate::error_code::ErrorCode::QUERY_PLAN_OUTPUT_NOT_VISIBLE,
                                 "attribute lists require a mandatory owner binding",
                             ));
@@ -320,7 +320,7 @@ fn validate_query_name_limit(
     message: &'static str,
 ) -> Result<(), Diagnostic> {
     if name.as_str().len() > limits.output_name_bytes {
-        return Err(failure(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::QUERY_PLAN_NAME_LIMIT,
             message,
         ));
@@ -359,19 +359,19 @@ fn validate_pipeline_inner(
     retained: &BTreeSet<BindingId>,
 ) -> Result<(BTreeSet<BindingId>, BTreeSet<BindingId>, bool), Diagnostic> {
     let Some((first, rest)) = pipeline.split_first() else {
-        return Err(failure(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::QUERY_PLAN_EMPTY_PIPELINE,
             "a read pipeline requires at least its match stage",
         ));
     };
     let ReadStage::Match { patterns } = first else {
-        return Err(failure(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::QUERY_PLAN_MATCH_NOT_FIRST,
             "the pattern conjunction must be the first pipeline stage",
         ));
     };
     if patterns.is_empty() || patterns.len() > limits.boolean_terms {
-        return Err(failure(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::QUERY_PLAN_PATTERN_LIMIT,
             "plan root conjunction is empty or exceeds the term ceiling",
         ));
@@ -419,7 +419,7 @@ fn validate_pipeline_inner(
             .filter(|binding| !retained.contains(binding))
         {
             if !optional.insert(*local) {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_TRY_BINDING_SHARED,
                     "an optional binding belongs to exactly one try body",
                 ));
@@ -427,7 +427,7 @@ fn validate_pipeline_inner(
         }
     }
     if !scoped_positive.is_disjoint(&optional) {
-        return Err(failure(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::QUERY_PLAN_TRY_BINDING_SHARED,
             "an optional binding cannot also be a negation-local witness",
         ));
@@ -455,7 +455,7 @@ fn validate_read_stages(
     for stage in rest {
         let ordinal = stage.ordinal();
         if ordinal <= previous_ordinal {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_STAGE_ORDER,
                 "pipeline stages must follow the canonical order exactly once each",
             ));
@@ -476,7 +476,7 @@ fn validate_read_stages(
                 let union: BTreeSet<BindingId> = mandatory.union(&optional).copied().collect();
                 let required = canonical_stage_set(bindings, &union, "require")?;
                 if required.iter().any(|id| optional.contains(id)) {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         crate::error_code::ErrorCode::QUERY_PLAN_REQUIRE_OPTIONAL_RESERVED,
                         "requiring an optional binding is reserved in this vocabulary",
                     ));
@@ -491,7 +491,7 @@ fn validate_read_stages(
                     || assignments.len() > limits.boolean_terms
                     || groups.len() > limits.boolean_terms
                 {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         crate::error_code::ErrorCode::QUERY_PLAN_REDUCE_TERM_LIMIT,
                         "reduce has no assignments or exceeds the term ceiling",
                     ));
@@ -500,7 +500,7 @@ fn validate_read_stages(
                 let mut next_visible = BTreeSet::new();
                 for group in groups {
                     if previous.is_some_and(|previous: BindingId| previous >= *group) {
-                        return Err(failure(
+                        return Err(Diagnostic::new(
                             crate::error_code::ErrorCode::QUERY_PLAN_STAGE_SET_NOT_CANONICAL,
                             "stage binding sets must be strictly ascending",
                         ));
@@ -509,7 +509,7 @@ fn validate_read_stages(
                     // Grouping by an optional binding would key groups on
                     // absence; group keys stay mandatory.
                     if !mandatory.contains(group) {
-                        return Err(failure(
+                        return Err(Diagnostic::new(
                             crate::error_code::ErrorCode::QUERY_PLAN_STAGE_UNKNOWN_BINDING,
                             "reduce groups a binding outside the mandatory row environment",
                         ));
@@ -521,7 +521,7 @@ fn validate_read_stages(
                     if pattern_bound.contains(&assignment.assigned())
                         || !next_visible.insert(assignment.assigned())
                     {
-                        return Err(failure(
+                        return Err(Diagnostic::new(
                             crate::error_code::ErrorCode::QUERY_PLAN_REDUCE_ASSIGNED_BOUND,
                             "reduce must assign a fresh binding free of patterns and groups",
                         ));
@@ -529,7 +529,7 @@ fn validate_read_stages(
                     match assignment.input() {
                         Some(input) => {
                             if !mandatory.contains(&input) && !optional.contains(&input) {
-                                return Err(failure(
+                                return Err(Diagnostic::new(
                                     crate::error_code::ErrorCode::QUERY_PLAN_STAGE_UNKNOWN_BINDING,
                                     "reduce consumes a binding outside the visible row environment",
                                 ));
@@ -540,7 +540,7 @@ fn validate_read_stages(
                             if optional.contains(&input)
                                 && !assignment.reducer().total_without_groups()
                             {
-                                return Err(failure(
+                                return Err(Diagnostic::new(
                                     crate::error_code::ErrorCode::QUERY_PLAN_REDUCE_OPTIONAL_INPUT,
                                     "this reducer is undefined over an optional input",
                                 ));
@@ -548,7 +548,7 @@ fn validate_read_stages(
                         }
                         None => {
                             if assignment.reducer().requires_input() {
-                                return Err(failure(
+                                return Err(Diagnostic::new(
                                     crate::error_code::ErrorCode::QUERY_PLAN_REDUCE_MISSING_INPUT,
                                     "this reducer consumes an input binding",
                                 ));
@@ -575,7 +575,7 @@ fn validate_read_stages(
             }
             ReadStage::Sort { terms } => {
                 if terms.is_empty() || !limits.allows_order_terms(terms.len()) {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         crate::error_code::ErrorCode::QUERY_PLAN_SORT_TERM_LIMIT,
                         "sort has no terms or exceeds the term ceiling",
                     ));
@@ -585,13 +585,13 @@ fn validate_read_stages(
                     // Absence has no defined position in a total order;
                     // sort keys stay mandatory.
                     if !mandatory.contains(&term.binding()) {
-                        return Err(failure(
+                        return Err(Diagnostic::new(
                             crate::error_code::ErrorCode::QUERY_PLAN_STAGE_UNKNOWN_BINDING,
                             "sort references a binding outside the mandatory row environment",
                         ));
                     }
                     if !sorted.insert(term.binding()) {
-                        return Err(failure(
+                        return Err(Diagnostic::new(
                             crate::error_code::ErrorCode::QUERY_PLAN_DUPLICATE_SORT_BINDING,
                             "sort references one binding twice",
                         ));
@@ -611,7 +611,7 @@ fn canonical_stage_set(
     stage: &'static str,
 ) -> Result<BTreeSet<BindingId>, Diagnostic> {
     if bindings.is_empty() {
-        return Err(failure(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::QUERY_PLAN_EMPTY_STAGE_SET,
             stage,
         ));
@@ -620,14 +620,14 @@ fn canonical_stage_set(
     let mut previous = None;
     for binding in bindings {
         if previous.is_some_and(|previous: BindingId| previous >= *binding) {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_STAGE_SET_NOT_CANONICAL,
                 "stage binding sets must be strictly ascending",
             ));
         }
         previous = Some(*binding);
         if !visible.contains(binding) {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_STAGE_UNKNOWN_BINDING,
                 "stage references a binding outside the visible row environment",
             ));
@@ -665,13 +665,13 @@ fn inspect_pattern(
 ) -> Result<(), Diagnostic> {
     *nodes += 1;
     if !limits.allows_predicate_nodes(*nodes) {
-        return Err(failure(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::QUERY_PLAN_PATTERN_NODE_LIMIT,
             "plan pattern count exceeds the structural ceiling",
         ));
     }
     if !limits.allows_predicate_depth(depth) {
-        return Err(failure(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::QUERY_PLAN_PATTERN_DEPTH_LIMIT,
             "plan pattern depth exceeds the structural ceiling",
         ));
@@ -684,7 +684,7 @@ fn inspect_pattern(
             if let QueryOperand::Literal { value } = iid
                 && !matches!(value, CanonicalValue::String(value) if crate::id::is_canonical_thing_iid(value.as_str()))
             {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_INVALID_IID,
                     "IID patterns require a canonical TypeDB thing IID",
                 ));
@@ -705,7 +705,7 @@ fn inspect_pattern(
         } => {
             check_binding(*relation, binding_count)?;
             if players.is_empty() || players.len() > limits.boolean_terms {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_ROLE_PLAYER_LIMIT,
                     "links pattern has no players or exceeds the term ceiling",
                 ));
@@ -726,7 +726,7 @@ fn inspect_pattern(
                     .iter()
                     .any(|branch| branch.is_empty() || branch.len() > limits.boolean_terms)
             {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_DISJUNCTION_TERM_LIMIT,
                     "disjunction branches are empty or exceed the boolean-term ceiling",
                 ));
@@ -748,7 +748,7 @@ fn inspect_pattern(
         }
         QueryPattern::Not { patterns } => {
             if patterns.is_empty() || patterns.len() > limits.boolean_terms {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_NEGATION_TERM_LIMIT,
                     "negation is empty or exceeds the boolean-term ceiling",
                 ));
@@ -768,20 +768,20 @@ fn inspect_pattern(
         }
         QueryPattern::Try { patterns } => {
             if depth > 1 {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_TRY_NOT_ROOT,
                     "optional blocks are admitted only in the root conjunction",
                 ));
             }
             if patterns.is_empty() || patterns.len() > limits.boolean_terms {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_TRY_TERM_LIMIT,
                     "optional block is empty or exceeds the boolean-term ceiling",
                 ));
             }
             for child in patterns {
                 if !supported_optional_body(child, native_optional_union) {
-                    return Err(failure(
+                    return Err(Diagnostic::new(
                         crate::error_code::ErrorCode::QUERY_PLAN_TRY_BODY_UNSUPPORTED,
                         "the first optional vocabulary admits only isa, has, links, and value patterns",
                     ));
@@ -806,25 +806,25 @@ fn inspect_pattern(
             ..
         } => {
             if depth > 1 {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_REACHABLE_NOT_ROOT,
                     "bounded reachability is admitted only in the root conjunction",
                 ));
             }
             if *min_depth == 1 && *max_depth == 0 {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_REACHABLE_DEPTH,
                     "reachability requires a finite hop bound within the depth ceiling",
                 ));
             }
             if min_depth > max_depth {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_REACHABLE_BOUNDS,
                     "reachability minimum depth must not exceed its maximum depth",
                 ));
             }
             if !limits.allows_predicate_depth(usize::from(*max_depth)) {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_REACHABLE_DEPTH,
                     "reachability requires a finite hop bound within the depth ceiling",
                 ));
@@ -843,7 +843,7 @@ fn inspect_pattern(
             let expanded_clauses = expanded_hops.saturating_add(usize::from(*min_depth == 0));
             *nodes = nodes.saturating_add(expanded_clauses.saturating_sub(1));
             if !limits.allows_predicate_nodes(*nodes) {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_REACHABLE_EXPANSION_LIMIT,
                     "reachability expansion exceeds the plan pattern-node ceiling",
                 ));
@@ -857,13 +857,13 @@ fn inspect_pattern(
             ..
         } => {
             if depth > 1 {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_FUNCTION_IN_NEGATION,
                     "function calls are admitted only in the root conjunction",
                 ));
             }
             if arguments.len() > limits.boolean_terms {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_FUNCTION_ARGUMENT_LIMIT,
                     "function call arguments exceed the term ceiling",
                 ));
@@ -1032,7 +1032,7 @@ fn check_operand(
             if usize::from(column.get()) < input_count {
                 Ok(())
             } else {
-                Err(failure(
+                Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_UNKNOWN_INPUT_COLUMN,
                     "pattern references an undeclared input column",
                 ))
@@ -1045,7 +1045,7 @@ fn check_binding(binding: BindingId, binding_count: usize) -> Result<(), Diagnos
     if usize::from(binding.get()) < binding_count {
         Ok(())
     } else {
-        Err(failure(
+        Err(Diagnostic::new(
             crate::error_code::ErrorCode::QUERY_PLAN_UNKNOWN_BINDING,
             "pattern references an undeclared binding",
         ))
@@ -1186,10 +1186,6 @@ pub(crate) fn insert_capability(
     Ok(())
 }
 
-pub(crate) fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
-}
-
 fn validate_input_rows(
     columns: &[InputColumn],
     inputs: &[InputRow],
@@ -1206,39 +1202,39 @@ pub(crate) fn validate_input_rows_deferred(
 ) -> Result<(), Diagnostic> {
     if columns.is_empty() {
         if !inputs.is_empty() {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_INVOCATION_UNEXPECTED_INPUTS,
                 "the plan declares no input columns yet the invocation carries rows",
             ));
         }
     } else {
         if inputs.is_empty() {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_INVOCATION_MISSING_INPUTS,
                 "the plan declares input columns and requires at least one row",
             ));
         }
         if !limits.allows_input_rows(inputs.len()) {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_INVOCATION_ROW_LIMIT,
                 "invocation input row count exceeds the structural ceiling",
             ));
         }
         let input_bytes = serde_json::to_vec(inputs).map_err(|_| {
-            failure(
+            Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_INVOCATION_INPUTS_UNENCODABLE,
                 "invocation input rows cannot be encoded",
             )
         })?;
         if !limits.allows_input_bytes(input_bytes.len()) {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_INVOCATION_INPUT_BYTE_LIMIT,
                 "invocation input rows exceed the structural byte ceiling",
             ));
         }
         for row in inputs {
             if row.values().len() != columns.len() {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_INVOCATION_ROW_ARITY,
                     "input row does not carry exactly the declared column set",
                 ));
@@ -1248,14 +1244,14 @@ pub(crate) fn validate_input_rows_deferred(
                     None if column.optional()
                         || deferred.is_some_and(|columns| columns.contains(&column.id())) => {}
                     None => {
-                        return Err(failure(
+                        return Err(Diagnostic::new(
                             crate::error_code::ErrorCode::QUERY_INVOCATION_MISSING_VALUE,
                             "a required input column carries no value",
                         ));
                     }
                     Some(value) if value.value_type() == column.value_type() => {}
                     Some(_) => {
-                        return Err(failure(
+                        return Err(Diagnostic::new(
                             crate::error_code::ErrorCode::QUERY_INVOCATION_VALUE_TYPE,
                             "input value type differs from the declared column type",
                         ));

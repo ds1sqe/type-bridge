@@ -16,7 +16,6 @@ use type_bridge_schema_migration::{
     require_authorized_rollback_plan,
 };
 
-use crate::diagnostic::stable;
 use crate::runtime::TypeBridgeDatabase;
 
 /// Bound administration owner retaining the exact managed database and scope.
@@ -161,7 +160,7 @@ impl DatabaseDeletionPlanState {
     ) -> Result<type_bridge_schema_migration_typedb::ManagedDatabasePairDeleteOutcome, Diagnostic>
     {
         let plan = self.plan.take().ok_or_else(|| {
-            stable(
+            Diagnostic::new(
                 ErrorCode::C_DATABASE_DELETION_PLAN_CLOSED,
                 "The database deletion plan is already closed or consumed",
             )
@@ -183,7 +182,7 @@ impl DatabaseDeletionPlanState {
     ) -> Result<type_bridge_schema_migration_typedb::ManagedDatabasePairDeleteOutcome, Diagnostic>
     {
         let plan = self.plan.take().ok_or_else(|| {
-            stable(
+            Diagnostic::new(
                 ErrorCode::C_DATABASE_DELETION_PLAN_CLOSED,
                 "The database deletion plan is already closed or consumed",
             )
@@ -239,7 +238,7 @@ impl MigrationCatalogState {
         );
         let catalog = MigrationCatalog::open(history_bundle, &context)?;
         let fingerprint_json = serde_json::to_vec(catalog.fingerprint()).map_err(|_| {
-            stable(
+            Diagnostic::new(
                 ErrorCode::C_MIGRATION_CATALOG_FINGERPRINT_ENCODING_FAILED,
                 "The verified migration catalog fingerprint could not be encoded",
             )
@@ -530,7 +529,7 @@ impl MigrationPlanState {
         approvals: &MigrationApprovalSetState,
     ) -> Result<Arc<Self>, Diagnostic> {
         if !Arc::ptr_eq(self, &approvals.preview) {
-            return Err(stable(
+            return Err(Diagnostic::new(
                 ErrorCode::C_MIGRATION_APPROVAL_PLAN_MISMATCH,
                 "Migration approvals belong to a different preview owner",
             ));
@@ -648,7 +647,7 @@ impl MigrationApprovalBuilderState {
     /// Add one exact preview entry whose safety requires explicit approval.
     pub(crate) fn approve(&mut self, index: usize) -> Result<(), Diagnostic> {
         let entry = self.preview.entry(index).ok_or_else(|| {
-            stable(
+            Diagnostic::new(
                 ErrorCode::C_MIGRATION_APPROVAL_INDEX_INVALID,
                 "Migration approval index is outside the preview",
             )
@@ -658,11 +657,11 @@ impl MigrationApprovalBuilderState {
                 self.selected.insert(index);
                 Ok(())
             }
-            SafetyPolicyDecision::Allow => Err(stable(
+            SafetyPolicyDecision::Allow => Err(Diagnostic::new(
                 ErrorCode::C_MIGRATION_APPROVAL_NOT_REQUIRED,
                 "Migration preview entry does not require explicit approval",
             )),
-            SafetyPolicyDecision::Reject => Err(stable(
+            SafetyPolicyDecision::Reject => Err(Diagnostic::new(
                 ErrorCode::C_MIGRATION_APPROVAL_POLICY_REJECTED,
                 "Migration preview entry cannot be admitted by approval",
             )),
@@ -763,7 +762,7 @@ fn identity_set(
 }
 
 fn identity_encoding_failed() -> Diagnostic {
-    stable(
+    Diagnostic::new(
         ErrorCode::C_MIGRATION_IDENTITY_ENCODING_INVALID,
         "A retained migration identity is not valid UTF-8",
     )
@@ -772,7 +771,7 @@ fn identity_encoding_failed() -> Diagnostic {
 fn plan_diagnostic(error: MigrationApplyPlanError) -> Diagnostic {
     match error {
         MigrationApplyPlanError::Contract(diagnostic) => diagnostic,
-        MigrationApplyPlanError::Schema(_) => stable(
+        MigrationApplyPlanError::Schema(_) => Diagnostic::new(
             ErrorCode::C_MIGRATION_PREVIEW_SCHEMA_REPLAY_FAILED,
             "Migration preview schema replay failed",
         ),

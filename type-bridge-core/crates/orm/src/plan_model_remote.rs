@@ -12,7 +12,7 @@ use crate::match_request::{
     MatchError, MatchErrorPathSegment, ValidatedMatchRequest, ValidatedMatchResult,
 };
 use crate::plan_authority::QueryAuthority;
-use crate::plan_lowering::failure;
+
 use crate::query_execution_limits::{
     AnswerTransport, QueryExecutionDeadline, QueryExecutionResourceLimits,
 };
@@ -112,7 +112,7 @@ impl PendingRemoteModelQuery {
         cancellation: &AnswerCancellation,
     ) -> Result<ClaimedRemoteModelReply, RemoteModelQueryError> {
         let mut guard = self.state.prepared.lock().map_err(|_| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::QUERY_REMOTE_MODEL_CLAIM_STATE,
                 "model request state is unavailable",
             )
@@ -122,19 +122,19 @@ impl PendingRemoteModelQuery {
             .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|state| {
                 if state == 2 {
-                    failure(
+                    Diagnostic::new(
                         ErrorCode::QUERY_RESOURCE_CLOSED,
                         "pending model query is closed",
                     )
                 } else {
-                    failure(
+                    Diagnostic::new(
                         ErrorCode::QUERY_REMOTE_REPLY_REPLAYED,
                         "pending model query already consumed a reply",
                     )
                 }
             })?;
         let prepared = guard.take().ok_or_else(|| {
-            failure(
+            Diagnostic::new(
                 ErrorCode::QUERY_REMOTE_MODEL_CLAIM_STATE,
                 "model request proof was already consumed",
             )
@@ -189,7 +189,7 @@ impl ClaimedRemoteModelReply {
         RemoteModelQueryError,
     > {
         if self.is_closed() {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::QUERY_RESOURCE_CLOSED,
                 "claimed model reply is closed",
             )
@@ -398,7 +398,7 @@ pub(crate) fn prepare_remote_model_query_with_policy(
 ) -> Result<PendingRemoteModelQuery, RemoteModelQueryError> {
     check_prepare_budget(deadline, cancellation)?;
     let registry = Arc::new(registry.owned_registry_snapshot().map_err(|_| {
-        failure(
+        Diagnostic::new(
             ErrorCode::QUERY_REMOTE_REGISTRY_SNAPSHOT_FAILED,
             "descriptor registry cannot be fenced for model execution",
         )
@@ -438,7 +438,7 @@ pub(crate) fn prepare_remote_model_query_with_policy(
             .map(|(key, value)| (key.as_str(), *value)),
     )
     .map_err(|_| {
-        failure(
+        Diagnostic::new(
             ErrorCode::QUERY_REMOTE_ANSWER_LIMITS,
             "advertised answer limits are invalid",
         )
@@ -469,7 +469,7 @@ pub(crate) fn prepare_remote_model_query_with_policy(
     let mut nonce = [0u8; 16];
     OsRng.fill_bytes(&mut nonce);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| {
-        failure(
+        Diagnostic::new(
             ErrorCode::QUERY_REMOTE_CLOCK,
             "remote request clock is unavailable",
         )
@@ -581,7 +581,7 @@ fn check_reply_budget(
 ) -> Result<(), RemoteModelQueryError> {
     if cancellation.is_cancelled() {
         return if claiming {
-            Err(failure(
+            Err(Diagnostic::new(
                 ErrorCode::PROVIDER_CANCELLED,
                 "remote reply claim was cancelled",
             )
@@ -591,7 +591,7 @@ fn check_reply_budget(
         };
     }
     if deadline.is_expired() {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
             "remote reply deadline expired",
         )
@@ -1534,7 +1534,7 @@ mod answer_limit_refusal_tests {
     }
 
     fn refusal(code: ErrorCode) -> Diagnostic {
-        failure(code, "refused")
+        Diagnostic::new(code, "refused")
     }
 
     fn details(diagnostic: &Diagnostic) -> (Option<String>, Option<i64>, Option<String>) {

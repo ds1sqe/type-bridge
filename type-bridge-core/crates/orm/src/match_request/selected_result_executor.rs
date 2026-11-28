@@ -1624,7 +1624,7 @@ mod tests {
             if code == ErrorCode::QUERY_MODEL_EXACTLY_ONE {
                 continue;
             }
-            let diagnostic = crate::plan_lowering::failure(code, "mapping probe");
+            let diagnostic = Diagnostic::new(code, "mapping probe");
             let (mapped, _) = released_execution_diagnostic(&diagnostic);
             assert_ne!(
                 mapped,
@@ -1633,19 +1633,14 @@ mod tests {
             );
         }
 
-        let future = crate::plan_lowering::failure(
-            ErrorCode::QUERY_MODEL_FUTURE_UNMAPPED_CODE,
-            "mapping probe",
-        );
+        let future = Diagnostic::new(ErrorCode::QUERY_MODEL_FUTURE_UNMAPPED_CODE, "mapping probe");
         assert_eq!(
             released_execution_diagnostic(&future).0,
             ErrorCode::UNMAPPED_MODEL_EXECUTION_DIAGNOSTIC
         );
 
-        let role_players = crate::plan_lowering::failure(
-            ErrorCode::QUERY_MODEL_ROLE_PLAYER_LIMIT,
-            "mapping probe",
-        );
+        let role_players =
+            Diagnostic::new(ErrorCode::QUERY_MODEL_ROLE_PLAYER_LIMIT, "mapping probe");
         assert_eq!(
             released_execution_diagnostic(&role_players),
             (
@@ -1672,9 +1667,9 @@ mod tests {
             assert_eq!(error.path().segments(), path);
         }
 
-        let integrity = |code| crate::plan_lowering::failure(code, "untrusted detail");
-        let invalid = |code| crate::plan_lowering::failure(code, "untrusted detail");
-        let resource = |code| crate::plan_lowering::failure(code, "untrusted detail");
+        let integrity = |code| Diagnostic::new(code, "untrusted detail");
+        let invalid = |code| Diagnostic::new(code, "untrusted detail");
+        let resource = |code| Diagnostic::new(code, "untrusted detail");
 
         for code in [
             ErrorCode::QUERY_MODEL_CONTRACT_MISSING,

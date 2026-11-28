@@ -29,7 +29,7 @@ use type_bridge_orm::InstalledRuntimeProjection;
 use type_bridge_orm::step_program::{StagedStep, StepError, StepProgram};
 use type_bridge_orm::step_rows::{RowModels, step_rows};
 
-use crate::plan_builder_runtime::{identity_error, invalid, spelling};
+use crate::plan_builder_runtime::{identity_error, spelling};
 use crate::plan_runtime::{NodePlanAuthority, napi_error};
 use crate::runtime_projection::NodeRuntimeProjection;
 use crate::staged_transaction_runtime::NodeStagedTransaction;
@@ -83,7 +83,7 @@ fn fields(
     values: Vec<ClassInstance<'_, NodeStepValue>>,
 ) -> napi::Result<Vec<(OwnsFactId, Value)>> {
     if owns.len() != values.len() {
-        return Err(napi_error(&invalid(
+        return Err(napi_error(&Diagnostic::new(
             ErrorCode::PLAN_BUILDER_ROW_ARITY,
             "each field needs one value",
         )));
@@ -99,7 +99,7 @@ fn players(
     things: Vec<ClassInstance<'_, NodeStepThing>>,
 ) -> napi::Result<Vec<(RoleId, Thing)>> {
     if roles.len() != things.len() {
-        return Err(napi_error(&invalid(
+        return Err(napi_error(&Diagnostic::new(
             ErrorCode::PLAN_BUILDER_ROW_ARITY,
             "each role needs one player",
         )));
@@ -260,7 +260,7 @@ impl NodeStepValue {
     #[napi]
     pub fn arith(op: String, lhs: &NodeStepValue, rhs: &NodeStepValue) -> napi::Result<Self> {
         let op = spelling::<ArithOp>(&op).ok_or_else(|| {
-            napi_error(&invalid(
+            napi_error(&Diagnostic::new(
                 ErrorCode::PLAN_BUILDER_EXPR_INVALID,
                 "unknown arithmetic operator",
             ))
@@ -274,7 +274,7 @@ impl NodeStepValue {
     #[napi]
     pub fn call(func: String, args: Vec<ClassInstance<'_, NodeStepValue>>) -> napi::Result<Self> {
         let func = spelling::<Builtin>(&func).ok_or_else(|| {
-            napi_error(&invalid(
+            napi_error(&Diagnostic::new(
                 ErrorCode::PLAN_BUILDER_EXPR_INVALID,
                 "unknown builtin function",
             ))
@@ -356,7 +356,7 @@ impl NodeStepCondition {
     ) -> napi::Result<Self> {
         let hops = |hops: u32| {
             u8::try_from(hops).map_err(|_| {
-                napi_error(&invalid(
+                napi_error(&Diagnostic::new(
                     ErrorCode::PLAN_BUILDER_EXPR_INVALID,
                     "hop count out of range",
                 ))
@@ -391,7 +391,7 @@ impl NodeStep {
         directions: Vec<String>,
     ) -> napi::Result<Self> {
         if keys.len() != directions.len() {
-            return Err(napi_error(&invalid(
+            return Err(napi_error(&Diagnostic::new(
                 ErrorCode::PLAN_BUILDER_ROW_ARITY,
                 "each sort key needs one direction",
             )));
@@ -503,7 +503,7 @@ impl NodeStep {
         inputs: Vec<Option<ClassInstance<'_, NodeStepValue>>>,
     ) -> napi::Result<Self> {
         if reducers.len() != inputs.len() {
-            return Err(napi_error(&invalid(
+            return Err(napi_error(&Diagnostic::new(
                 ErrorCode::PLAN_BUILDER_ROW_ARITY,
                 "each reducer needs one input slot",
             )));
@@ -580,7 +580,7 @@ pub fn step_select(
     values: Vec<Option<ClassInstance<'_, NodeStepValue>>>,
 ) -> napi::Result<NodeStep> {
     let unknown = || {
-        napi_error(&invalid(
+        napi_error(&Diagnostic::new(
             ErrorCode::PLAN_BUILDER_HANDLE_UNKNOWN,
             "a selected column is malformed",
         ))

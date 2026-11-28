@@ -9,8 +9,6 @@ use type_bridge_contract::migration::MigrationStepId;
 use type_bridge_orm::session::context::TransactionContext;
 use type_bridge_schema_migration::{DataStepDirection, ExecutionFuture};
 
-use crate::provider::failure;
-
 type Callback = Arc<dyn Fn(TransactionContext) -> ExecutionFuture<'static, ()> + Send + Sync>;
 #[derive(Clone)]
 struct RegisteredStep {
@@ -70,7 +68,7 @@ impl MigrationUserSteps {
         reverse: Option<Callback>,
     ) -> Result<(), Diagnostic> {
         if self.steps.contains_key(&id) {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_USER_STEP_DUPLICATE,
                 "user step is already registered",
             )
@@ -93,7 +91,7 @@ impl MigrationUserSteps {
                 future.as_mut().poll(cx)
             })) {
                 Ok(value) => value,
-                Err(_) => std::task::Poll::Ready(Err(failure(
+                Err(_) => std::task::Poll::Ready(Err(Diagnostic::new(
                     ErrorCode::MIGRATION_USER_STEP_PANICKED,
                     "user migration callback panicked; its transaction will be rolled back",
                 ))),
@@ -110,7 +108,7 @@ impl MigrationUserSteps {
         self.steps.get(id).and_then(|step| match direction {
             DataStepDirection::Forward => Some(&step.forward),
             DataStepDirection::Reverse => step.reverse.as_ref(),
-        }).ok_or_else(|| failure(ErrorCode::MIGRATION_USER_STEP_UNREGISTERED, "user data step requires a registered callback in an SDK migration catalog; CLI apply cannot execute user code")
+        }).ok_or_else(|| Diagnostic::new(ErrorCode::MIGRATION_USER_STEP_UNREGISTERED, "user data step requires a registered callback in an SDK migration catalog; CLI apply cannot execute user code")
             .with_detail("step_id", id.as_str().to_owned()))
     }
 }
