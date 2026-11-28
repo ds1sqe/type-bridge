@@ -1138,10 +1138,14 @@ impl ReadPlan {
         if terms.is_empty() {
             return;
         }
-        if let Some(Stage::Select { bindings }) = select.map(|index| &mut self.stages[index]) {
-            bindings.extend(terms.iter().map(OrderTerm::binding));
-            bindings.sort();
-            bindings.dedup();
+        // The tie-break's lets sit in the leading match, so every select
+        // before the window keeps them, not only one in this run.
+        for stage in &mut self.stages[..window] {
+            if let Stage::Select { bindings } = stage {
+                bindings.extend(terms.iter().map(OrderTerm::binding));
+                bindings.sort();
+                bindings.dedup();
+            }
         }
         self.stages.insert(window, Stage::Sort { terms });
     }

@@ -406,3 +406,101 @@ async fn step_comparisons_of_a_multi_valued_attribute_read_two_values() {
     db.delete_database().await.unwrap();
     result.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires TYPE_BRIDGE_OWNERSHIP_LIVE_DATABASE and TYPEDB_ADDRESS"]
+async fn step_reduces_count_rows_and_writes_run_once_per_match() {
+    use type_bridge_contract::id::RoleId;
+    use type_bridge_contract::query_plan::Reducer;
+    use type_bridge_contract::query_steps::{Step, Thing, Value, plan};
+    use type_bridge_contract::value::CanonicalString;
+    use type_bridge_orm::step_program::StepProgram;
+    let db = database("_steps_counts").await;
+    let result = tokio::spawn({
+        let db = Arc::clone(&db);
+        async move {
+            let schema_text = "define attribute id, value string; attribute tag, value string; attribute hits, value integer; \
+                entity account, owns id @key, owns tag @card(0..), owns hits, plays purchase:buyer; \
+                entity item, owns id @key, plays purchase:item; relation purchase, relates buyer, relates item;";
+            db.execute_raw(schema_text, TxType::Schema).await.unwrap();
+            db.execute_raw(
+                "insert $a isa account, has id \"a1\", has tag \"r\", has tag \"s\", has tag \"t\"; $b isa account, has id \"a2\"; \
+                 $i isa item, has id \"i1\"; $j isa item, has id \"i2\"; $k isa item, has id \"i3\"; \
+                 (buyer: $a, item: $i) isa purchase; (buyer: $a, item: $j) isa purchase; (buyer: $a, item: $k) isa purchase; \
+                 (buyer: $b, item: $i) isa purchase;",
+                TxType::Write,
+            )
+            .await
+            .unwrap();
+            let declared =
+                typeql_to_declared(DocumentId::new("steps-counts.typeql").unwrap(), schema_text)
+                    .unwrap();
+            let authority = type_bridge_orm::plan_authority::QueryAuthority::from_declared_bytes(
+                &type_bridge_contract::schema::encode_declared_schema(&declared).unwrap(),
+                "steps-counts",
+                "typedb-3.13.6/v1",
+            )
+            .unwrap();
+            let text = |value: &str| {
+                Value::literal(CanonicalValue::String(CanonicalString::new(value).unwrap()))
+            };
+            let account_t = TypeId::new(TypeKind::Entity, "account").unwrap();
+            let account = Thing::exact(account_t.clone());
+            let paid = Thing::exact(TypeId::new(TypeKind::Relation, "purchase").unwrap());
+            let paid = paid.and(paid.links(RoleId::new("purchase", "buyer").unwrap(), &account));
+            let id = account.field(AttributeId::new("id").unwrap());
+            let run = |step: Step, write: bool| {
+                let db = Arc::clone(&db);
+                let program =
+                    StepProgram::without_models(&authority, step.record().unwrap()).unwrap();
+                async move {
+                    let outcome = if write {
+                        db.write_step(&program, Default::default()).await
+                    } else {
+                        db.read_step(&program, Default::default()).await
+                    };
+                    outcome.unwrap().to_json()
+                }
+            };
+            // Purchases per account: a1 bought three, a2 one.
+            let per_account = run(
+                paid.step()
+                    .reduce(vec![id.clone()], vec![(Reducer::Count, None)]),
+                false,
+            )
+            .await;
+            let mut counts = per_account["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row.to_string())
+                .collect::<Vec<_>>();
+            counts.sort();
+            assert_eq!(counts.len(), 2, "{per_account}");
+            assert!(
+                counts.iter().any(|row| row.contains("\"a1\"") && row.contains('3'))
+                    && counts.iter().any(|row| row.contains("\"a2\"") && row.contains('1')),
+                "{per_account}"
+            );
+            // A count and a count reduce of the same step agree: two buyers.
+            let buyers = plan(&[paid.step(), account.step()]);
+            assert_eq!(run(buyers.count(), false).await["value"], 2);
+            let reduced = run(buyers.reduce(vec![], vec![(Reducer::Count, None)]), false).await;
+            assert!(reduced["rows"][0].to_string().contains("2"), "{reduced}");
+            // A write over a1 runs once, whatever its tags multiply.
+            let tag = account.field(AttributeId::new("tag").unwrap());
+            let tagged = Thing::get(account_t.clone(), AttributeId::new("id").unwrap(), text("a1"))
+                .and(tag.compare(ValueComparator::NotEqual, &text("x")))
+                .and(tag.compare(ValueComparator::NotEqual, &text("y")));
+            let hits = vec![(
+                OwnsFactId::new(account_t, AttributeId::new("hits").unwrap()).unwrap(),
+                Value::literal(CanonicalValue::Long(0)),
+            )];
+            assert_eq!(run(tagged.step().count(), false).await["value"], 1);
+            assert_eq!(run(tagged.set(hits).count(), true).await["value"], 1);
+        }
+    })
+    .await;
+    db.delete_database().await.unwrap();
+    result.unwrap();
+}

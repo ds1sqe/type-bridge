@@ -109,7 +109,8 @@ fn purchase_steps() -> Vec<Step> {
 
 /// The same purchase recorded through the builder, every value bound in
 /// place: each comparison reads its own field binding, as typed reads
-/// record a predicate, and the writes share theirs.
+/// record a predicate, the writes share theirs, and the writes run over
+/// the distinct matches of what they read.
 fn purchase_recording() -> QueryPlan {
     let binding = |binding| QueryOperand::Binding { binding };
     let sub = |left, right| Expr::Arith {
@@ -138,18 +139,28 @@ fn purchase_recording() -> QueryPlan {
     );
     let stock = p.field_value(item, attribute("stock"));
     let one = p.bind_value(Site::new(item, "stock"), CanonicalValue::Long(1));
-    let next = p.let_value(Site::new(item, "stock"), sub(binding(stock), one));
-    p.update(item, owns(entity("item"), "stock"), binding(next));
+    let taken = p.let_value(Site::new(item, "stock"), sub(binding(stock), one));
     let balance = p.field_value(buyer, attribute("balance"));
     let price = p.field_value(item, attribute("price"));
-    let next = p.let_value(
+    let charged = p.let_value(
         Site::new(buyer, "balance"),
         sub(binding(balance), binding(price)),
     );
-    p.update(buyer, owns(entity("account"), "balance"), binding(next));
+    // The insert's value is kept by a `let`, since the select drops
+    // parameters; each write runs once per distinct match of what the
+    // writes read.
+    let value = p.bind_value(Site::new(item, "purchase-id"), text("purchase-1"));
+    let purchase_id = p.let_value(Site::new(item, "purchase-id"), Expr::Operand(value));
+    p.select(vec![item, buyer, taken, charged, purchase_id])
+        .distinct();
+    p.update(item, owns(entity("item"), "stock"), binding(taken));
+    p.update(buyer, owns(entity("account"), "balance"), binding(charged));
     let order = p.insert(purchase_type());
-    let value = p.bind_value(Site::new(order, "purchase-id"), text("purchase-1"));
-    p.thing_field(order, owns(purchase_type(), "purchase-id"), value);
+    p.thing_field(
+        order,
+        owns(purchase_type(), "purchase-id"),
+        binding(purchase_id),
+    );
     p.thing_player(order, buyer_role(), buyer);
     p.thing_player(order, item_role(), item);
     p.build(&schema(), semantics()).unwrap()
@@ -846,4 +857,90 @@ fn a_reduce_counts_the_rows_of_the_step_it_reduces() {
         selected(&build(&buyers.count())),
         selected(&build(&buyers.reduce(vec![], vec![(Reducer::Count, None)])))
     );
+}
+
+#[test]
+fn a_write_runs_once_per_distinct_match_of_what_it_reads() {
+    // Two comparisons of one attribute would multiply the write's rows.
+    let account = Thing::exact(entity("account"));
+    let scored = account
+        .and(
+            account
+                .field(attribute("score"))
+                .compare(ValueComparator::Greater, &long(0)),
+        )
+        .and(
+            account
+                .field(attribute("score"))
+                .compare(ValueComparator::Less, &long(10)),
+        );
+    let built = build(
+        &scored
+            .set(vec![(owns(entity("account"), "balance"), long(0))])
+            .count(),
+    );
+    let kinds = built
+        .pipeline()
+        .iter()
+        .map(|stage| match stage {
+            Stage::Select { .. } => "select",
+            Stage::Distinct => "distinct",
+            Stage::Update { .. } => "update",
+            _ => "other",
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(&kinds[1..4], ["select", "distinct", "update"], "{kinds:?}");
+    assert_eq!(selected(&built), vec![entity("account")]);
+}
+
+#[test]
+fn a_result_before_another_step_is_refused() {
+    let item = Thing::exact(entity("item"));
+    let account = Thing::exact(entity("account"));
+    let stock = || item.field(attribute("stock"));
+    for step in [
+        plan(&[item.step().count(), account.step()]),
+        plan(&[item.step().exists(), account.step()]),
+        plan(&[
+            item.step()
+                .reduce(vec![], vec![(Reducer::Sum, Some(stock()))]),
+            item.step(),
+        ]),
+        plan(&[select(vec![Column::Model(item.clone())]), account.step()]),
+        item.step()
+            .count()
+            .set(&item, vec![(owns(entity("item"), "stock"), long(1))]),
+    ] {
+        assert_eq!(refusal(&step), "query_plan_step_result_early");
+    }
+}
+
+#[test]
+fn an_insert_of_created_players_only_answers_one_model() {
+    let (account, new_account) = insert(
+        entity("account"),
+        vec![(
+            owns(entity("account"), "id"),
+            Value::literal(text("acct-9")),
+        )],
+        vec![],
+    );
+    let (item, new_item) = insert(
+        entity("item"),
+        vec![(
+            owns(entity("item"), "item-id"),
+            Value::literal(text("item-9")),
+        )],
+        vec![],
+    );
+    let (order, _) = insert(
+        purchase_type(),
+        vec![(
+            owns(purchase_type(), "purchase-id"),
+            Value::literal(text("p-9")),
+        )],
+        vec![(buyer_role(), new_account), (item_role(), new_item)],
+    );
+    let shape = plan(&[account, item, order]).record().unwrap().result;
+    assert!(matches!(shape, StepResult::One(_)), "{shape:?}");
 }

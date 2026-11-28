@@ -363,7 +363,7 @@ enum Stage {
 enum Shape {
     Rows(Vec<Column>),
     Written(Thing),
-    Created(Thing, bool),
+    Created(Thing),
     Count(Vec<Column>),
     Exists(Vec<Column>),
     Reduce {
@@ -395,6 +395,11 @@ struct StepNode {
     /// A `first` or `one` that another step follows: refused, since the
     /// narrowing would be lost.
     narrowed_early: bool,
+    /// The step is a result (a count, exists, reduce or select), and one
+    /// that another step follows: refused, since only the last step
+    /// decides the result.
+    is_result: bool,
+    result_early: bool,
 }
 
 /// The things a result reads; an optional column does not filter.
@@ -410,7 +415,7 @@ fn shape_things(shape: &Shape) -> Vec<Thing> {
                 }
             }
         }
-        Shape::Written(thing) | Shape::Created(thing, _) => things.push(thing.clone()),
+        Shape::Written(thing) | Shape::Created(thing) => things.push(thing.clone()),
         Shape::Reduce {
             columns,
             groups,
@@ -442,7 +447,18 @@ impl Step {
             crosses: vec![],
             mentions: vec![],
             narrowed_early: false,
+            is_result: false,
+            result_early: false,
         }))
+    }
+
+    /// A step that replaces this one's result.
+    fn replaced(&self, stage: Option<Stage>, shape: Shape, is_result: bool) -> Self {
+        let mut step = self.then(stage, shape);
+        let node = Arc::get_mut(&mut step.0).expect("a fresh step");
+        node.result_early |= self.0.is_result;
+        node.is_result = is_result;
+        step
     }
 
     fn then(&self, stage: Option<Stage>, shape: Shape) -> Self {
@@ -461,6 +477,8 @@ impl Step {
             crosses: self.0.crosses.clone(),
             mentions,
             narrowed_early: self.0.narrowed_early || self.0.narrow != Narrow::All,
+            is_result: self.0.is_result,
+            result_early: self.0.result_early,
         }))
     }
 
@@ -486,25 +504,27 @@ impl Step {
     /// it wrote.
     #[must_use]
     pub fn set(&self, thing: &Thing, fields: Vec<(OwnsFactId, Value)>) -> Self {
-        self.then(
+        self.replaced(
             Some(Stage::Set(thing.clone(), fields)),
             Shape::Written(thing.clone()),
+            false,
         )
     }
 
     /// Delete `thing` once per row; the plan answers the deleted models.
     #[must_use]
     pub fn delete(&self, thing: &Thing) -> Self {
-        self.then(
+        self.replaced(
             Some(Stage::Delete(thing.clone())),
             Shape::Written(thing.clone()),
+            false,
         )
     }
 
     /// Link (or unlink) `player` in `relation`'s `role` once per row.
     #[must_use]
     pub fn link(&self, relation: &Thing, role: RoleId, player: &Thing, unlink: bool) -> Self {
-        self.then(
+        self.replaced(
             Some(Stage::Link {
                 relation: relation.clone(),
                 role,
@@ -512,6 +532,7 @@ impl Step {
                 unlink,
             }),
             Shape::Written(relation.clone()),
+            false,
         )
     }
 
@@ -533,25 +554,26 @@ impl Step {
     /// then reads nothing back).
     #[must_use]
     pub fn count(&self) -> Self {
-        self.then(None, Shape::Count(self.columns()))
+        self.replaced(None, Shape::Count(self.columns()), true)
     }
 
     /// Whether a read matches any row.
     #[must_use]
     pub fn exists(&self) -> Self {
-        self.then(None, Shape::Exists(self.columns()))
+        self.replaced(None, Shape::Exists(self.columns()), true)
     }
 
     /// Reduce the rows: one row without `groups`, one per group with them.
     #[must_use]
     pub fn reduce(&self, groups: Vec<Value>, reducers: Vec<(Reducer, Option<Value>)>) -> Self {
-        self.then(
+        self.replaced(
             None,
             Shape::Reduce {
                 columns: self.columns(),
                 groups,
                 reducers,
             },
+            true,
         )
     }
 
@@ -560,7 +582,7 @@ impl Step {
             Shape::Rows(columns) | Shape::Count(columns) | Shape::Exists(columns) => {
                 columns.clone()
             }
-            Shape::Written(thing) | Shape::Created(thing, _) => {
+            Shape::Written(thing) | Shape::Created(thing) => {
                 vec![Column::Model(thing.clone())]
             }
             Shape::Reduce { .. } => vec![],
@@ -569,8 +591,8 @@ impl Step {
 }
 
 /// Insert a thing of `type_id` once per row; returns the step and the thing
-/// it creates. A plan ending here answers one model when every value is a
-/// literal and nothing is linked, else the rows it wrote.
+/// it creates. A plan ending here answers one model when it matches
+/// nothing, else a row per match.
 #[must_use]
 pub fn insert(
     type_id: TypeId,
@@ -600,10 +622,6 @@ fn create(
         root: Arc::new(Root::Created { type_id }),
         conditions: Arc::from([]),
     };
-    let one = players.is_empty()
-        && fields
-            .iter()
-            .all(|(_, value)| matches!(value.0.as_ref(), ValueNode::Literal(_)));
     let step = Step::new(
         vec![Stage::Create {
             thing: thing.clone(),
@@ -611,7 +629,7 @@ fn create(
             fields,
             players,
         }],
-        Shape::Created(thing.clone(), one),
+        Shape::Created(thing.clone()),
     );
     (step, thing)
 }
@@ -619,7 +637,9 @@ fn create(
 /// Select `columns` as the result: one tuple per row.
 #[must_use]
 pub fn select(columns: Vec<Column>) -> Step {
-    Step::new(vec![], Shape::Rows(columns))
+    let mut step = Step::new(vec![], Shape::Rows(columns));
+    Arc::get_mut(&mut step.0).expect("a fresh step").is_result = true;
+    step
 }
 
 /// Select `left` and `right` although nothing connects them: every pair of
@@ -636,6 +656,8 @@ pub fn cross(left: &Thing, right: &Thing) -> Step {
         crosses: vec![(left.clone(), right.clone())],
         mentions: vec![],
         narrowed_early: false,
+        is_result: false,
+        result_early: false,
     }))
 }
 
@@ -647,14 +669,17 @@ pub fn plan(steps: &[Step]) -> Step {
     let mut crosses = Vec::new();
     let mut mentions = Vec::new();
     let mut narrowed_early = false;
+    let mut result_early = false;
     for (index, step) in steps.iter().enumerate() {
         stages.extend(step.0.stages.iter().cloned());
         crosses.extend(step.0.crosses.iter().cloned());
         mentions.extend(step.0.mentions.iter().cloned());
         narrowed_early |= step.0.narrowed_early;
+        result_early |= step.0.result_early;
         if index + 1 < steps.len() {
             mentions.extend(shape_things(&step.0.shape));
             narrowed_early |= step.0.narrow != Narrow::All;
+            result_early |= step.0.is_result;
         }
     }
     let (shape, narrow) = steps
@@ -669,6 +694,8 @@ pub fn plan(steps: &[Step]) -> Step {
         crosses,
         mentions,
         narrowed_early,
+        is_result: steps.last().is_some_and(|step| step.0.is_result),
+        result_early,
     }))
 }
 
@@ -1305,8 +1332,10 @@ impl Flatten {
         Ok(())
     }
 
-    /// The bindings a read keeps distinct: what it returns, sorts by and
-    /// reduces, with every thing those values read.
+    /// The bindings a plan keeps distinct: what it returns, sorts by,
+    /// reduces and writes, with every matched thing those values read. A
+    /// write then runs once per distinct match of what it reads, not once
+    /// per combination of other values a condition read.
     fn kept(&mut self, node: &StepNode) -> Result<Vec<BindingId>, Diagnostic> {
         let mut values = Vec::new();
         let mut things = Vec::new();
@@ -1339,21 +1368,76 @@ impl Flatten {
                 values.extend(groups.iter().cloned());
                 values.extend(reducers.iter().filter_map(|(_, value)| value.clone()));
             }
-            Shape::Written(_) | Shape::Created(..) => {}
+            Shape::Written(thing) => things.push(thing.clone()),
+            Shape::Created(_) => {}
         }
+        // Literal values written after the `select`: a `let` in the match
+        // keeps each one, as the `select` drops the plan's parameters.
+        let mut literals: Vec<(Option<Thing>, &OwnsFactId, &Value)> = Vec::new();
         for stage in &node.stages {
-            if let Stage::Sort(terms) = stage {
-                values.extend(terms.iter().map(|(value, _)| value.clone()));
+            match stage {
+                Stage::Sort(terms) => values.extend(terms.iter().map(|(value, _)| value.clone())),
+                Stage::Offset(_) | Stage::Limit(_) => {}
+                Stage::Set(thing, fields) => {
+                    things.push(thing.clone());
+                    for (field, value) in fields {
+                        values.push(value.clone());
+                        literals.push((Some(thing.clone()), field, value));
+                    }
+                }
+                Stage::Delete(thing) => things.push(thing.clone()),
+                Stage::Create {
+                    fields, players, ..
+                } => {
+                    values.extend(fields.iter().map(|(_, value)| value.clone()));
+                    literals.extend(fields.iter().map(|(field, value)| (None, field, value)));
+                    things.extend(players.iter().map(|(_, player)| player.clone()));
+                }
+                Stage::Link {
+                    relation, player, ..
+                } => {
+                    things.push(relation.clone());
+                    things.push(player.clone());
+                }
             }
         }
+        // A thing the plan creates is bound only by its step.
+        let matched = |thing: &Thing| matches!(thing.root.as_ref(), Root::Matched { .. });
         let mut kept = Vec::new();
+        // Without a matched thing nothing is selected, and literals stay.
+        let anchor = things.iter().find(|thing| matched(thing)).cloned();
+        if let Some(anchor) = anchor {
+            for (owner, field, value) in literals {
+                let ValueNode::Literal(literal) = value.0.as_ref() else {
+                    continue;
+                };
+                let owner = owner.filter(matched).unwrap_or_else(|| anchor.clone());
+                let site = Site::new(self.thing(&owner)?, field.attribute().label().as_str());
+                let binding = self.builder.let_value(
+                    site,
+                    Expr::Operand(QueryOperand::Literal {
+                        value: literal.clone(),
+                    }),
+                );
+                self.operands.insert(
+                    Arc::as_ptr(&value.0) as *const () as usize,
+                    QueryOperand::Binding { binding },
+                );
+                kept.push(binding);
+            }
+        }
         for value in &values {
-            owners(value, &mut things);
+            let mut read = Vec::new();
+            owners(value, &mut read);
+            if !read.iter().all(matched) {
+                continue;
+            }
+            things.extend(read);
             if let QueryOperand::Binding { binding } = self.operand(value)? {
                 kept.push(binding);
             }
         }
-        for thing in &things {
+        for thing in things.iter().filter(|thing| matched(thing)) {
             kept.push(self.thing(thing)?);
         }
         Ok(kept)
@@ -1403,6 +1487,12 @@ impl Step {
             return Err(Diagnostic::new(
                 ErrorCode::QUERY_PLAN_STEP_NARROWED_EARLY,
                 "first and one narrow only the last step of a plan; use limit to narrow before another step",
+            ));
+        }
+        if node.result_early {
+            return Err(Diagnostic::new(
+                ErrorCode::QUERY_PLAN_STEP_RESULT_EARLY,
+                "a count, exists, reduce or select decides the result only as the last step of a plan",
             ));
         }
         let mut flatten = Flatten::new();
@@ -1462,7 +1552,7 @@ impl Step {
                     }
                 }
             }
-            Shape::Written(thing) | Shape::Created(thing, _) => {
+            Shape::Written(thing) | Shape::Created(thing) => {
                 flatten.mention(thing, &mut pending);
             }
             Shape::Reduce {
@@ -1535,11 +1625,9 @@ impl Step {
             let (left, right) = (flatten.thing(left)?, flatten.thing(right)?);
             flatten.builder.cross(left, right);
         }
-        if !writes {
-            let kept = flatten.kept(node)?;
-            if !kept.is_empty() {
-                flatten.builder.select(kept).distinct();
-            }
+        let kept = flatten.kept(node)?;
+        if !kept.is_empty() {
+            flatten.builder.select(kept).distinct();
         }
         // Stages, in plan order. Only a limit bounds the rows a read
         // answers; an offset alone leaves the default window.
@@ -1676,7 +1764,7 @@ impl Flatten {
                 };
                 (result, models)
             }
-            Shape::Written(thing) | Shape::Created(thing, _) => {
+            Shape::Written(thing) | Shape::Created(thing) => {
                 if let Some(rows) = narrow_rows(node.narrow) {
                     self.builder.limit(rows);
                 }
@@ -1685,9 +1773,9 @@ impl Flatten {
                     type_id: thing.type_id().clone(),
                     optional: false,
                 }];
-                // An insert of literals answers one model only when nothing
-                // is matched: otherwise it runs once per matched row.
-                let one = matches!(node.shape, Shape::Created(_, true)) && !self.matched;
+                // An insert answers one model when nothing is matched:
+                // otherwise it runs once per matched row.
+                let one = matches!(node.shape, Shape::Created(_)) && !self.matched;
                 let result = match node.narrow {
                     Narrow::All if one => StepResult::One(column),
                     Narrow::All => StepResult::Rows(column),

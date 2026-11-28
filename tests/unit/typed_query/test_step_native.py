@@ -109,17 +109,37 @@ def recorded_purchase(order: str) -> bytes:
     core.update(
         buyer, _owns(ACCOUNT, "balance"), ("binding", core.let_value(buyer, "balance", charged))
     )
+    value = core.bind_value(item, "order-id", "string", order)
+    order_id = core.let_value(item, "order-id", core.expr_operand(("input", value)))
     record = core.insert(PURCHASE)
-    value = core.bind_value(record, "order-id", "string", order)
-    core.thing_field(record, _owns(PURCHASE, "order-id"), ("input", value))
+    core.thing_field(record, _owns(PURCHASE, "order-id"), ("binding", order_id))
     core.thing_player(record, BUYER, buyer)
     core.thing_player(record, ITEM_ROLE, item)
     return core.build(_authority()).canonical_bytes()
 
 
+def _without_write_projection(plan_bytes: bytes) -> dict[str, object]:
+    """The plan without the `select; distinct` its writes run over.
+
+    The step list keeps one row per distinct match of what the writes read;
+    the native builder records the rest of the same calls.
+    """
+    plan = json.loads(plan_bytes)
+    kinds = [stage["kind"] for stage in plan["pipeline"]]
+    assert kinds[1:3] == ["select", "distinct"], kinds
+    assert len(plan["pipeline"][1]["bindings"]) == 5
+    plan["pipeline"] = [plan["pipeline"][0], *plan["pipeline"][3:]]
+    projection = {"query.stage.select", "query.stage.distinct", "query.pipeline.write-projection"}
+    plan["required_capabilities"] = [
+        capability for capability in plan["required_capabilities"] if capability not in projection
+    ]
+    return plan
+
+
 def test_the_counted_step_purchase_records_the_same_calls() -> None:
     program = _StepProgram(step_purchase("O1").count(), _authority())
-    assert program.plan_bytes() == [recorded_purchase("O1")]
+    [plan] = program.plan_bytes()
+    assert _without_write_projection(plan) == json.loads(recorded_purchase("O1"))
     assert json.loads(program.result_json()) == {"kind": "count"}
     assert program.writes()
 

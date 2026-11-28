@@ -306,8 +306,9 @@ pub fn authored_purchase(
 }
 
 /// The purchase written as steps, recorded call by call: each comparison
-/// reads its own field binding, the writes share theirs, and the plan
-/// answers the rows it wrote.
+/// reads its own field binding, the writes share theirs and run over the
+/// distinct matches of what they read, and the plan answers the rows it
+/// wrote.
 pub fn step_purchase(
     declared: &type_bridge_contract::schema::DeclaredSchema,
     semantics: type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint,
@@ -352,19 +353,22 @@ pub fn step_purchase(
     );
     let stock = p.field_value(item, attribute("stock"));
     let one = p.bind_value(Site::new(item, "stock"), CanonicalValue::Long(1));
-    let next = p.let_value(Site::new(item, "stock"), sub(binding(stock), one));
-    p.update(item, field(entity("item"), "stock"), binding(next));
+    let taken = p.let_value(Site::new(item, "stock"), sub(binding(stock), one));
     let balance = p.field_value(buyer, attribute("balance"));
     let price = p.field_value(item, attribute("price"));
-    let next = p.let_value(
+    let charged = p.let_value(
         Site::new(buyer, "balance"),
         sub(binding(balance), binding(price)),
     );
-    p.update(buyer, field(entity("account"), "balance"), binding(next));
+    let order_input = p.bind_value(Site::new(item, "order-id"), text(order));
+    let order_id = p.let_value(Site::new(item, "order-id"), Expr::Operand(order_input));
+    p.select(vec![item, buyer, taken, charged, order_id])
+        .distinct();
+    p.update(item, field(entity("item"), "stock"), binding(taken));
+    p.update(buyer, field(entity("account"), "balance"), binding(charged));
     let purchase = TypeId::new(TypeKind::Relation, "purchase").unwrap();
     let created = p.insert(purchase.clone());
-    let order_input = p.bind_value(Site::new(created, "order-id"), text(order));
-    p.thing_field(created, field(purchase, "order-id"), order_input);
+    p.thing_field(created, field(purchase, "order-id"), binding(order_id));
     p.thing_player(created, RoleId::new("purchase", "buyer").unwrap(), buyer);
     p.thing_player(created, RoleId::new("purchase", "item").unwrap(), item);
     p.count();

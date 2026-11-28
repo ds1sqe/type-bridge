@@ -1656,6 +1656,7 @@ export type ErrorCode =
   | "query_plan_step_narrowed_early"
   | "query_plan_step_not_created"
   | "query_plan_step_refinement_scope"
+  | "query_plan_step_result_early"
   | "query_plan_step_value_unbound"
   | "query_plan_try_binding_shared"
   | "query_plan_try_body_unsupported"
