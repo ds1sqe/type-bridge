@@ -73,7 +73,7 @@ impl RemoteDiagnostic {
         validate_remote_diagnostic_wire(self)?;
         let bytes = to_canonical_json(self)?;
         if bytes.len() > MAX_DIAGNOSTIC_BYTES {
-            return Err(failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_REMOTE_DIAGNOSTIC_TOO_LARGE,
                 "V2 remote diagnostic exceeds the canonical byte ceiling",
             ));
@@ -153,7 +153,7 @@ fn validate_detail_key(key: &str) -> Result<(), Diagnostic> {
     if crate::diagnostic::is_canonical_code(key) {
         Ok(())
     } else {
-        Err(failure(
+        Err(Diagnostic::new(
             ErrorCode::QUERY_REMOTE_DIAGNOSTIC_DETAIL_KEY_INVALID,
             "V2 diagnostic detail keys must be canonical snake-case identifiers",
         ))
@@ -167,13 +167,13 @@ fn detail_value_from_wire(
         RemoteDiagnosticDetail::Text(value) => Ok(DiagnosticDetailValue::Text(value.clone())),
         RemoteDiagnosticDetail::Long(value) => {
             let parsed = value.parse::<i64>().map_err(|_| {
-                failure(
+                Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_REMOTE_DIAGNOSTIC_LONG_INVALID,
                     "V2 diagnostic long detail is outside the signed 64-bit range",
                 )
             })?;
             if parsed.to_string() != *value {
-                return Err(failure(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_REMOTE_DIAGNOSTIC_LONG_INVALID,
                     "V2 diagnostic long detail is not canonical decimal text",
                 ));
@@ -198,7 +198,7 @@ pub(crate) fn validate_remote_diagnostic_wire(value: &RemoteDiagnostic) -> Resul
         }
     };
     if !category_valid {
-        return Err(failure(
+        return Err(Diagnostic::new(
             ErrorCode::QUERY_REMOTE_DIAGNOSTIC_CATEGORY_INVALID,
             "V2 diagnostic category is not its code's table category",
         ));
@@ -210,8 +210,4 @@ pub(crate) fn validate_remote_diagnostic_wire(value: &RemoteDiagnostic) -> Resul
         detail_value_from_wire(detail)?;
     }
     Ok(())
-}
-
-fn failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }

@@ -1,6 +1,5 @@
 //! Closed binding-neutral data plans used by canonical migration steps.
 
-use crate::error_code::ErrorCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -65,7 +64,7 @@ impl BackfillPartition {
     /// Construct a bounded deterministic partition contract.
     pub fn new(batch_rows: u32, stable_attribute: AttributeId) -> Result<Self, Diagnostic> {
         if batch_rows == 0 || batch_rows > MAX_BACKFILL_BATCH_ROWS {
-            return Err(backfill_failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::MIGRATION_BACKFILL_BATCH_ROWS_OUT_OF_RANGE,
                 "backfill batch rows must be nonzero and within the common ceiling",
             ));
@@ -118,13 +117,13 @@ impl AttributeBackfillPlan {
         reverse: Option<BackfillReverseProgram>,
     ) -> Result<Self, Diagnostic> {
         if !matches!(owner.kind(), TypeKind::Entity | TypeKind::Relation) {
-            return Err(backfill_failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::MIGRATION_BACKFILL_OWNER_KIND_INVALID,
                 "backfill owner must be an entity or relation type",
             ));
         }
         if source == destination {
-            return Err(backfill_failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::MIGRATION_BACKFILL_SAME_ATTRIBUTE,
                 "backfill source and destination attributes must differ",
             ));
@@ -166,7 +165,7 @@ impl AttributeBackfillPlan {
     /// Refuse historical records at new-authoring boundaries.
     pub fn require_new_authoring(&self) -> Result<(), Diagnostic> {
         if self.format.get() == 1 {
-            return Err(backfill_failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::MIGRATION_BACKFILL_HISTORICAL_AUTHORING,
                 "format 1 is historical only; regenerate with explicit isa or isa! mode (format 2)",
             ));
@@ -249,7 +248,7 @@ pub fn decode_attribute_backfill_plan(bytes: &[u8]) -> Result<AttributeBackfillP
     let format = match candidate.format {
         1 | 2 => FormatVersion::from_raw(candidate.format as u16),
         _ => {
-            return Err(backfill_failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::MIGRATION_BACKFILL_FORMAT_UNSUPPORTED,
                 "backfill plan format is not supported",
             ));
@@ -259,7 +258,7 @@ pub fn decode_attribute_backfill_plan(bytes: &[u8]) -> Result<AttributeBackfillP
         (1, None) => TypeMatchMode::Isa,
         (2, Some(value)) => TypeMatchMode::from_typeql(value)?,
         _ => {
-            return Err(backfill_failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::MIGRATION_BACKFILL_TYPE_MATCH_MODE,
                 "format 2 requires explicit mode isa or isa!; historical format 1 has no mode field",
             ));
@@ -275,7 +274,7 @@ pub fn decode_attribute_backfill_plan(bytes: &[u8]) -> Result<AttributeBackfillP
             Some(BackfillReverseProgram::RemoveEqualCopiedDestination)
         }
         Some(_) => {
-            return Err(backfill_failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::MIGRATION_BACKFILL_REVERSE_UNSUPPORTED,
                 "backfill reverse program is not supported",
             ));
@@ -298,7 +297,7 @@ pub fn decode_attribute_backfill_plan(bytes: &[u8]) -> Result<AttributeBackfillP
         plan.mode = None;
     }
     if plan.canonical_bytes()? != bytes {
-        return Err(backfill_failure(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::MIGRATION_BACKFILL_CONTRACT_MISMATCH,
             "backfill plan claims differ from constructor-derived canonical claims",
         ));
@@ -329,8 +328,4 @@ struct AttributeBackfillCandidate {
 struct BackfillPartitionCandidate {
     batch_rows: u32,
     stable_attribute: AttributeId,
-}
-
-fn backfill_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }

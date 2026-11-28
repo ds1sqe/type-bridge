@@ -1,6 +1,5 @@
 //! Private canonical wire reconstruction for trusted declared schemas.
 
-use crate::error_code::ErrorCode;
 use serde::{Deserialize, Serialize};
 
 use crate::capability::CapabilitySet;
@@ -48,13 +47,13 @@ pub(crate) fn decode_declared_schema(bytes: &[u8]) -> Result<DeclaredSchema, Dia
         .map_err(first_schema_diagnostic)?;
 
     if &expected_identity != trusted.declared_identity_fingerprint() {
-        return Err(wire_diagnostic(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::DECLARED_SCHEMA_FINGERPRINT_MISMATCH,
             "declared schema fingerprint does not match its reconstructed identity",
         ));
     }
     if to_canonical_json(&trusted)? != bytes {
-        return Err(wire_diagnostic(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::NON_CANONICAL_DECLARED_SCHEMA,
             "declared schema bytes normalize after trusted reconstruction",
         ));
@@ -64,13 +63,13 @@ pub(crate) fn decode_declared_schema(bytes: &[u8]) -> Result<DeclaredSchema, Dia
 
 fn compiled_provenance(index: usize) -> Result<SourceSpan, Diagnostic> {
     let byte = u64::try_from(index).map_err(|_| {
-        wire_diagnostic(
+        Diagnostic::new(
             crate::error_code::ErrorCode::DECLARED_SCHEMA_PROVENANCE_OVERFLOW,
             "declared schema contains too many facts for compiled provenance",
         )
     })?;
     let column = u32::try_from(index + 1).map_err(|_| {
-        wire_diagnostic(
+        Diagnostic::new(
             crate::error_code::ErrorCode::DECLARED_SCHEMA_PROVENANCE_OVERFLOW,
             "declared schema contains too many facts for compiled provenance",
         )
@@ -92,13 +91,9 @@ fn first_schema_diagnostic(diagnostics: crate::schema::SchemaDiagnostics) -> Dia
         .next()
         .map(|diagnostic| diagnostic.diagnostic().clone())
         .unwrap_or_else(|| {
-            wire_diagnostic(
+            Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_DECLARED_SCHEMA,
                 "declared schema reconstruction failed without a diagnostic",
             )
         })
-}
-
-fn wire_diagnostic(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }

@@ -39,7 +39,7 @@ pub fn decode_runtime_projection_verified(
     let expected_semantic = from_canonical_json::<Fingerprint>(expected_semantic)?;
     let expected_binding = from_canonical_json::<Fingerprint>(expected_binding)?;
     if wire.semantic_fingerprint != expected_semantic {
-        return Err(integrity(
+        return Err(Diagnostic::new(
             ErrorCode::RUNTIME_PROJECTION_SEMANTIC_FINGERPRINT_MISMATCH,
             "runtime projection and detached semantic fingerprints differ",
         ));
@@ -48,26 +48,18 @@ pub fn decode_runtime_projection_verified(
     let rebuilt = wire.rebuild()?;
     let actual_binding = rebuilt.projection_fingerprint().as_fingerprint();
     if actual_binding != &embedded_binding || actual_binding != &expected_binding {
-        return Err(integrity(
+        return Err(Diagnostic::new(
             ErrorCode::RUNTIME_PROJECTION_FINGERPRINT_MISMATCH,
             "runtime projection content does not match its embedded and detached binding fingerprints",
         ));
     }
     if to_canonical_json(&rebuilt)? != projection {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::NON_CANONICAL_RUNTIME_PROJECTION,
             "runtime projection bytes normalize after trusted reconstruction",
         ));
     }
     Ok(rebuilt)
-}
-
-fn invalid(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
-}
-
-fn integrity(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }
 
 fn target_name(target: BindingTarget, value: String) -> Result<TargetIdentifier, Diagnostic> {
@@ -90,7 +82,7 @@ where
     let mut output = BTreeMap::new();
     for value in values {
         if output.insert(key(&value), value).is_some() {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 code,
                 "canonical projection wire contains a duplicate identity",
             ));
@@ -205,7 +197,7 @@ impl ProjectionConfigWire {
                 naming_policy: PythonNamingPolicyWire::TypeBridgeV1,
                 ..
             } => {
-                return Err(invalid(
+                return Err(Diagnostic::new(
                     ErrorCode::PYTHON_NAMING_POLICY_REQUIRES_REGENERATION,
                     "this Python package uses naming policy v1; regenerate it with the current generator",
                 ));
@@ -218,7 +210,7 @@ impl ProjectionConfigWire {
                 naming_policy: TypeScriptNamingPolicyWire::TypeBridgeV1,
                 ..
             } => {
-                return Err(invalid(
+                return Err(Diagnostic::new(
                     ErrorCode::TYPESCRIPT_NAMING_POLICY_REQUIRES_REGENERATION,
                     "this TypeScript package uses naming policy v1; regenerate it with the current generator",
                 ));
@@ -231,7 +223,7 @@ impl ProjectionConfigWire {
                 naming_policy: RustNamingPolicyWire::TypeBridgeV1,
                 ..
             } => {
-                return Err(invalid(
+                return Err(Diagnostic::new(
                     ErrorCode::RUST_NAMING_POLICY_REQUIRES_REGENERATION,
                     "this Rust package uses naming policy v1; regenerate it with the current generator",
                 ));
@@ -240,7 +232,7 @@ impl ProjectionConfigWire {
                 create_policy: RustCreatePolicyWire::ValidatedInputV1,
                 ..
             } => {
-                return Err(invalid(
+                return Err(Diagnostic::new(
                     ErrorCode::RUST_CREATE_POLICY_REQUIRES_REGENERATION,
                     "this Rust package uses create policy v1; regenerate it with the current generator",
                 ));
@@ -253,7 +245,7 @@ impl ProjectionConfigWire {
                 naming_policy: CNamingPolicyWire::TypeBridgeV1,
                 ..
             } => {
-                return Err(invalid(
+                return Err(Diagnostic::new(
                     ErrorCode::C_NAMING_POLICY_REQUIRES_REGENERATION,
                     "this C package uses naming policy v1; regenerate it with the current generator",
                 ));
@@ -588,7 +580,7 @@ impl MultiplicityWire {
             ProjectedContainer::Sequence => ProjectedContainerWire::Sequence,
         };
         if rebuilt.required() != self.required || container != self.container {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_PROJECTED_MULTIPLICITY,
                 "projected multiplicity does not match its cardinality",
             ));
@@ -965,7 +957,7 @@ impl ReferenceReadWire {
             }
         };
         if projection.construction_policy() != expected_policy {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_REFERENCE_CONSTRUCTION_POLICY,
                 "reference construction policy wire mismatch",
             ));

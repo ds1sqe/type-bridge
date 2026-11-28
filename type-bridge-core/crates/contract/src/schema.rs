@@ -4,7 +4,6 @@
 //! migration dependencies. Trusted values are created only through validating
 //! constructors; canonical decoding will use explicit validated wire types.
 
-use crate::error_code::ErrorCode;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -56,7 +55,7 @@ impl DocumentId {
             || value.contains('\0')
             || !valid_segments
         {
-            return Err(schema_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_SCHEMA_DOCUMENT_ID,
                 "schema document identifiers must be normalized relative paths",
             )
@@ -108,7 +107,7 @@ impl SourceSpan {
             || end_column == 0
             || (end_line, end_column) < (line, column)
         {
-            return Err(schema_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_SCHEMA_SOURCE_SPAN,
                 "schema source spans must be ordered and one-based",
             ));
@@ -294,7 +293,7 @@ impl SubFactId {
             || subtype.kind() != supertype.kind()
             || subtype == supertype
         {
-            return Err(schema_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_SUB_FACT,
                 "subtype edges require distinct types of the same non-struct kind",
             ));
@@ -341,7 +340,7 @@ impl OwnsFactId {
     /// Construct an ownership identity.
     pub fn new(owner: TypeId, attribute: AttributeId) -> Result<Self, Diagnostic> {
         if !matches!(owner.kind(), TypeKind::Entity | TypeKind::Relation) {
-            return Err(schema_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_OWNS_OWNER,
                 "only entity and relation types can own attributes",
             ));
@@ -371,7 +370,7 @@ impl RelatesFactId {
     /// Construct a related-role identity.
     pub fn new(relation: TypeId, role: RoleId) -> Result<Self, Diagnostic> {
         if relation.kind() != TypeKind::Relation || relation.label() != role.declaring_relation() {
-            return Err(schema_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_RELATES_IDENTITY,
                 "a related role must be declared by its relation type",
             ));
@@ -401,7 +400,7 @@ impl PlaysFactId {
     /// Construct a role-playing identity.
     pub fn new(player: TypeId, role: RoleId) -> Result<Self, Diagnostic> {
         if !matches!(player.kind(), TypeKind::Entity | TypeKind::Relation) {
-            return Err(schema_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_PLAYS_PLAYER,
                 "only entity and relation types can play roles",
             ));
@@ -509,7 +508,7 @@ impl RegexPattern {
     pub fn new(value: impl Into<String>) -> Result<Self, Diagnostic> {
         let value = value.into();
         if value.is_empty() || value.len() > MAX_CANONICAL_STRING_BYTES {
-            return Err(schema_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_REGEX_ANNOTATION,
                 "regex annotation text must be non-empty and bounded",
             ));
@@ -533,7 +532,7 @@ impl DocText {
     pub fn new(value: impl Into<String>) -> Result<Self, Diagnostic> {
         let value = value.into();
         if value.is_empty() || value.len() > MAX_CANONICAL_STRING_BYTES {
-            return Err(schema_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_DOC_ANNOTATION,
                 "documentation text must be non-empty and bounded",
             ));
@@ -586,14 +585,14 @@ impl CanonicalValueSetViolation {
     /// Convert to the stable compatibility diagnostic returned by `new`.
     pub fn into_diagnostic(self) -> Diagnostic {
         match self {
-            Self::Empty => schema_diagnostic(
+            Self::Empty => Diagnostic::new(
                 crate::error_code::ErrorCode::EMPTY_VALUES_ANNOTATION,
                 "values annotations must contain at least one value",
             ),
             Self::MemberLimitExceeded {
                 maximum,
                 first_excess_index,
-            } => schema_diagnostic(
+            } => Diagnostic::new(
                 crate::error_code::ErrorCode::VALUES_ANNOTATION_MEMBER_LIMIT_EXCEEDED,
                 "values annotation exceeds the raw member ceiling",
             )
@@ -609,7 +608,7 @@ impl CanonicalValueSetViolation {
                 expected,
                 actual,
                 member_index,
-            } => schema_diagnostic(
+            } => Diagnostic::new(
                 crate::error_code::ErrorCode::MIXED_VALUES_ANNOTATION_DOMAIN,
                 "values annotations require one exact scalar domain",
             )
@@ -622,7 +621,7 @@ impl CanonicalValueSetViolation {
             Self::Duplicate {
                 first_index,
                 duplicate_index,
-            } => schema_diagnostic(
+            } => Diagnostic::new(
                 crate::error_code::ErrorCode::DUPLICATE_VALUES_ANNOTATION_VALUE,
                 "values annotations cannot contain duplicates",
             )
@@ -723,22 +722,22 @@ impl CanonicalValueRangeViolation {
     /// Convert to the stable compatibility diagnostic returned by `new`.
     pub fn into_diagnostic(self) -> Diagnostic {
         match self {
-            Self::Empty => schema_diagnostic(
+            Self::Empty => Diagnostic::new(
                 crate::error_code::ErrorCode::EMPTY_RANGE_ANNOTATION,
                 "range annotations require at least one bound",
             ),
-            Self::MixedDomain { lower, upper } => schema_diagnostic(
+            Self::MixedDomain { lower, upper } => Diagnostic::new(
                 crate::error_code::ErrorCode::MIXED_RANGE_ANNOTATION_DOMAIN,
                 "range bounds require one exact scalar domain",
             )
             .with_detail("lower_value_type", lower.as_str())
             .with_detail("upper_value_type", upper.as_str()),
-            Self::UnsupportedDomain { value_type } => schema_diagnostic(
+            Self::UnsupportedDomain { value_type } => Diagnostic::new(
                 crate::error_code::ErrorCode::UNSUPPORTED_RANGE_ANNOTATION_DOMAIN,
                 "range annotations require an ordered scalar domain",
             )
             .with_detail("value_type", value_type.as_str()),
-            Self::InvalidBounds { ordering } => schema_diagnostic(
+            Self::InvalidBounds { ordering } => Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_RANGE_ANNOTATION_BOUNDS,
                 "range lower bounds must be strictly less than upper bounds",
             )
@@ -839,13 +838,13 @@ impl TypeFact {
     /// Construct a type-existence fact.
     pub fn new(id: TypeId) -> Result<Self, Diagnostic> {
         if id.kind() == TypeKind::Struct {
-            return Err(schema_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_TYPE_FACT_KIND,
                 "struct existence uses StructFact",
             ));
         }
         if value_type_tag(id.label().as_str()).is_some() {
-            return Err(schema_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::RESERVED_SCHEMA_TYPE_LABEL,
                 "schema type labels cannot collide with built-in value-type tokens",
             ));
@@ -982,7 +981,7 @@ impl RelatesFact {
         collection_mode: CollectionMode,
     ) -> Result<Self, Diagnostic> {
         if specializes.as_ref().is_some_and(|role| role == id.role()) {
-            return Err(schema_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::SELF_SPECIALIZING_ROLE,
                 "a role cannot specialize itself",
             ));
@@ -1157,7 +1156,7 @@ impl FunctionReturnMode {
     /// Construct a non-empty tuple return with at least two elements.
     pub fn tuple(elements: Vec<FunctionReturnElement>) -> Result<Self, Diagnostic> {
         if !(2..=MAX_CANONICAL_COLLECTION_LEN).contains(&elements.len()) {
-            return Err(schema_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_FUNCTION_TUPLE_RETURN,
                 "tuple function returns require between two and the collection limit elements",
             ));
@@ -1168,7 +1167,7 @@ impl FunctionReturnMode {
     /// Construct a non-empty stream return.
     pub fn stream(elements: Vec<FunctionReturnElement>) -> Result<Self, Diagnostic> {
         if elements.is_empty() || elements.len() > MAX_CANONICAL_COLLECTION_LEN {
-            return Err(schema_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_FUNCTION_STREAM_RETURN,
                 "stream function returns require a non-empty bounded element list",
             ));
@@ -1199,7 +1198,7 @@ impl FunctionSignature {
         returns: FunctionReturnMode,
     ) -> Result<Self, Diagnostic> {
         if parameters.len() > MAX_CANONICAL_COLLECTION_LEN {
-            return Err(schema_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::TOO_MANY_FUNCTION_PARAMETERS,
                 "function parameter count exceeds the canonical collection limit",
             ));
@@ -1209,7 +1208,7 @@ impl FunctionSignature {
             .iter()
             .any(|parameter| !names.insert(parameter.name().clone()))
         {
-            return Err(schema_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::DUPLICATE_FUNCTION_PARAMETER,
                 "function parameter names must be unique",
             ));
@@ -1241,7 +1240,7 @@ impl FunctionBody {
     pub fn new(text: impl Into<String>) -> Result<Self, Diagnostic> {
         let text = text.into();
         if text.is_empty() || text.len() > MAX_CANONICAL_STRING_BYTES {
-            return Err(schema_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_FUNCTION_BODY,
                 "decoded function body must be non-empty and bounded",
             ));
@@ -1349,19 +1348,19 @@ impl StructFact {
     /// Construct and validate a field-bearing struct declaration.
     pub fn new(id: StructId, fields: Vec<StructField>) -> Result<Self, Diagnostic> {
         if value_type_tag(id.label().as_str()).is_some() {
-            return Err(schema_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::RESERVED_SCHEMA_TYPE_LABEL,
                 "struct labels cannot collide with built-in value-type tokens",
             ));
         }
         if fields.is_empty() {
-            return Err(schema_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::EMPTY_STRUCT_FIELDS,
                 "struct declarations require at least one field",
             ));
         }
         if fields.len() > MAX_CANONICAL_COLLECTION_LEN {
-            return Err(schema_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::TOO_MANY_STRUCT_FIELDS,
                 "struct field count exceeds the canonical collection limit",
             ));
@@ -1370,7 +1369,7 @@ impl StructFact {
         let mut names = BTreeSet::new();
         for field in &fields {
             if !names.insert(field.name().clone()) {
-                return Err(schema_diagnostic(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::DUPLICATE_STRUCT_FIELD,
                     "struct field names must be unique within the struct",
                 ));
@@ -1608,7 +1607,7 @@ impl DeclaredSchema {
             if let Some(previous) = provenance.get(&id) {
                 diagnostics.push(
                     SchemaDiagnostic::new(
-                        schema_diagnostic(
+                        Diagnostic::new(
                             crate::error_code::ErrorCode::DUPLICATE_SCHEMA_FACT,
                             "a direct schema fact is declared more than once",
                         ),
@@ -1758,7 +1757,7 @@ fn validate_annotation(
             )
     );
     if !payload_matches {
-        return Err(schema_diagnostic(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::INVALID_ANNOTATION_PAYLOAD,
             "annotation kind and payload do not agree",
         ));
@@ -1810,7 +1809,7 @@ fn validate_annotation(
         ),
     };
     if !subject_matches {
-        return Err(schema_diagnostic(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::INVALID_ANNOTATION_SUBJECT,
             "annotation kind does not apply to this schema subject",
         ));
@@ -1844,7 +1843,7 @@ fn validate_annotation_value_domains(
             annotation_subject_value_type(annotation.id().subject(), facts)
         else {
             diagnostics.push(SchemaDiagnostic::new(
-                schema_diagnostic(
+                Diagnostic::new(
                     crate::error_code::ErrorCode::UNKNOWN_ANNOTATION_VALUE_DOMAIN,
                     "annotation subject has no resolvable attribute value domain",
                 ),
@@ -1876,7 +1875,7 @@ fn validate_annotation_value_domains(
 
         if !valid {
             let mut diagnostic = SchemaDiagnostic::new(
-                schema_diagnostic(
+                Diagnostic::new(
                     crate::error_code::ErrorCode::INVALID_ANNOTATION_VALUE_DOMAIN,
                     "annotation payload is incompatible with the attribute value domain",
                 ),
@@ -1988,7 +1987,7 @@ fn validate_references(
         };
         if !valid {
             diagnostics.push(SchemaDiagnostic::new(
-                schema_diagnostic(
+                Diagnostic::new(
                     crate::error_code::ErrorCode::UNKNOWN_SCHEMA_FACT_REFERENCE,
                     "schema fact references a declaration that does not exist",
                 ),
@@ -2030,7 +2029,7 @@ fn validate_annotation_combinations(
                     AnnotationKindId::Distinct,
                 ));
                 let mut diagnostic = SchemaDiagnostic::new(
-                    schema_diagnostic(
+                    Diagnostic::new(
                         crate::error_code::ErrorCode::DISTINCT_REQUIRES_ORDERED_COLLECTION,
                         "distinct applies only to an ordered ownership or related-role collection",
                     ),
@@ -2052,7 +2051,7 @@ fn validate_annotation_combinations(
             let key_id =
                 SchemaFactId::Annotation(AnnotationFactId::new(subject, AnnotationKindId::Key));
             diagnostics.push(SchemaDiagnostic::new(
-                schema_diagnostic(
+                Diagnostic::new(
                     crate::error_code::ErrorCode::KEY_ANNOTATION_CONFLICT,
                     "key cannot be combined with unique or cardinality",
                 ),
@@ -2092,8 +2091,4 @@ fn value_type_tag(value: &str) -> Option<ValueTypeTag> {
         "duration" => Some(ValueTypeTag::Duration),
         _ => None,
     }
-}
-
-fn schema_diagnostic(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }

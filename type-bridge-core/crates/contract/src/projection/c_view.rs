@@ -212,7 +212,7 @@ impl CViewLayouts {
     }
 }
 fn layout_error() -> Diagnostic {
-    invalid_projection(
+    Diagnostic::new(
         ErrorCode::C_PLAN_VIEW_LAYOUT_INVALID,
         "The projected model cannot be represented by the pinned C view ABI",
     )

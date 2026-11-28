@@ -1711,7 +1711,7 @@ impl ProjectionConfig {
                 validated.with_type_name_override(item.type_id.clone(), item.name.as_str())?;
         }
         if validated.type_name_overrides() != self.type_name_overrides() {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::UNORDERED_TYPE_NAME_OVERRIDES,
                 "type-name overrides must be sorted by canonical type identity",
             ));
@@ -2266,10 +2266,6 @@ where
         .serialize(serializer)
 }
 
-fn invalid_projection(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
-}
-
 fn ensure_collection_limit(length: usize, code: ErrorCode) -> Result<(), Diagnostic> {
     if length > MAX_CANONICAL_COLLECTION_LEN {
         Err(Diagnostic::new(
@@ -2329,7 +2325,7 @@ impl TargetIdentifier {
                 .is_some_and(|byte| byte == b'_' || byte.is_ascii_alphabetic())
             && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric());
         if !valid || is_python_keyword(&value) {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_PYTHON_PROJECTION_IDENTIFIER,
                 "projected Python name is not a bounded non-keyword identifier",
             ));
@@ -2347,7 +2343,7 @@ impl TargetIdentifier {
                 .is_some_and(|byte| byte == b'_' || byte == b'$' || byte.is_ascii_alphabetic())
             && bytes.all(|byte| byte == b'_' || byte == b'$' || byte.is_ascii_alphanumeric());
         if !valid || is_typescript_keyword(&value) {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_TYPESCRIPT_PROJECTION_IDENTIFIER,
                 "projected TypeScript name is not a bounded non-keyword identifier",
             ));
@@ -2366,7 +2362,7 @@ impl TargetIdentifier {
                 .is_some_and(|byte| byte == b'_' || byte.is_ascii_alphabetic())
             && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric());
         if !valid || is_rust_keyword(&value) {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_RUST_PROJECTION_IDENTIFIER,
                 "projected Rust name is not a bounded non-keyword ASCII identifier",
             ));
@@ -2378,7 +2374,7 @@ impl TargetIdentifier {
     pub fn c(value: impl Into<String>) -> Result<Self, Diagnostic> {
         let value = value.into();
         if !is_valid_c_identifier(&value, MAX_TARGET_IDENTIFIER_BYTES) {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_C_PROJECTION_IDENTIFIER,
                 "projected C name is not a bounded, non-keyword, non-reserved ASCII identifier",
             ));
@@ -2851,7 +2847,7 @@ impl FieldTokenProjection {
         annotations: BTreeMap<AnnotationFactId, ProjectedAnnotation>,
     ) -> Result<Self, Diagnostic> {
         if id.attribute() != declaring_id.attribute() {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_PROJECTION_REFERENCE,
                 "effective owns fact attribute does not match declaring owns fact attribute",
             ));
@@ -2863,7 +2859,7 @@ impl FieldTokenProjection {
                     AnnotationSubjectId::Owns(subject) if subject == &id
                 )
         }) {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_PROJECTED_OWNS_ANNOTATION,
                 "owns annotations require matching exact effective owns subjects",
             ));
@@ -2873,7 +2869,7 @@ impl FieldTokenProjection {
                 .keys()
                 .any(|id| id.kind() == &AnnotationKindId::Distinct)
         {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::DISTINCT_REQUIRES_ORDERED_COLLECTION,
                 "distinct applies only to an ordered ownership collection",
             ));
@@ -2960,7 +2956,7 @@ impl RoleTokenProjection {
                 .iter()
                 .any(|id| !matches!(id.kind(), TypeKind::Entity | TypeKind::Relation))
         {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_PROJECTED_ROLE_TOKEN,
                 "role tokens require a relation owner and entity/relation players",
             ));
@@ -2975,7 +2971,7 @@ impl RoleTokenProjection {
             .iter()
             .any(|(key, value)| key != value.id() || value.id().subject() != &effective_subject)
         {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_PROJECTED_RELATES_ANNOTATION,
                 "relates annotations require matching exact effective relates subjects",
             ));
@@ -2985,7 +2981,7 @@ impl RoleTokenProjection {
                 .keys()
                 .any(|id| id.kind() == &AnnotationKindId::Distinct)
         {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::DISTINCT_REQUIRES_ORDERED_COLLECTION,
                 "distinct applies only to an ordered related-role collection",
             ));
@@ -3102,7 +3098,7 @@ impl DirectSubProjection {
         annotations: BTreeMap<AnnotationFactId, ProjectedAnnotation>,
     ) -> Result<Self, Diagnostic> {
         if origin != SchemaFactId::Sub(id.clone()) {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_PROJECTED_SUB_ORIGIN,
                 "projected subtype origin must identify its exact direct edge",
             ));
@@ -3111,7 +3107,7 @@ impl DirectSubProjection {
             key != value.id()
                 || !matches!(key.subject(), AnnotationSubjectId::Sub(subject) if subject == &id)
         }) {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_PROJECTED_SUB_ANNOTATION,
                 "subtype annotations require matching exact edge subjects",
             ));
@@ -3206,7 +3202,7 @@ impl DeclarationProjection {
             .as_ref()
             .is_some_and(|sub| self.parent.as_ref() != Some(sub.id().supertype()))
         {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_PROJECTED_SUB_PARENT,
                 "projected direct subtype edge must match the nominal parent",
             ));
@@ -3222,7 +3218,7 @@ impl DeclarationProjection {
         if annotations.iter().any(|(key, value)| {
             key != value.id() || !matches!(key.subject(), AnnotationSubjectId::Value(_))
         }) {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_PROJECTED_VALUE_ANNOTATION,
                 "attribute value annotations require matching effective value subjects",
             ));
@@ -3532,7 +3528,7 @@ impl CompleteReadProjection {
                 || ancestors.is_empty()
                 || ancestors.iter().collect::<BTreeSet<_>>().len() != ancestors.len()
         }) {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_PROJECTED_ROLE_UPCAST,
                 "role upcasts require an active role and unique non-empty ancestor roles",
             ));
@@ -3596,7 +3592,7 @@ impl ReferenceReadProjection {
         )?;
         let mut unique = BTreeSet::new();
         if key_fields.iter().any(|id| !unique.insert(id)) {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::DUPLICATE_PROJECTED_REFERENCE_KEY,
                 "reference key identities must be unique",
             ));
@@ -3743,7 +3739,7 @@ impl ModelProjection {
         if (!reference_read.key_fields().is_empty() && reference_read.target_name().is_none())
             || !reference_keys_valid
         {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_PROJECTED_REFERENCE_KEY,
                 "reference keys require exact required-scalar complete/query key facets",
             ));
@@ -3771,7 +3767,7 @@ impl ModelProjection {
                 .is_some_and(|token| token.multiplicity() == role.multiplicity())
         });
         if !field_multiplicities_match || !role_multiplicities_match {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::PROJECTED_MULTIPLICITY_MISMATCH,
                 "create, complete-read, and query-token facets require exact multiplicity equality",
             ));
@@ -3809,7 +3805,7 @@ impl ModelProjection {
                 .iter()
                 .any(|(id, role)| id != role.role() || !query_tokens.roles().contains_key(id))
         {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_MODEL_PROJECTION_REFERENCE,
                 "model facets contain a mismatched owner or token reference",
             ));
@@ -4062,7 +4058,7 @@ impl FunctionProjection {
         if annotations.iter().any(|(key, value)| {
             key != value.id() || key.subject() != &AnnotationSubjectId::Function(self.id.clone())
         }) {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_PROJECTED_FUNCTION_ANNOTATION,
                 "function annotations require the projected function subject",
             ));
@@ -4118,7 +4114,7 @@ impl PlayingProjection {
         annotations: BTreeMap<AnnotationFactId, ProjectedAnnotation>,
     ) -> Result<Self, Diagnostic> {
         if !multiplicity.collection_mode().is_unordered() {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::ORDERED_PLAYING_PROJECTION,
                 "playing multiplicity must remain unordered",
             ));
@@ -4128,7 +4124,7 @@ impl PlayingProjection {
                 key != value.id() || key.subject() != &AnnotationSubjectId::Plays(id.clone())
             })
         {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_PLAYING_PROJECTION_REFERENCE,
                 "playing metadata has a mismatched role or annotation subject",
             ));
@@ -4283,7 +4279,7 @@ impl RuntimeProjection {
             || functions.iter().any(|(key, value)| key != value.id())
             || playing_facts.iter().any(|(key, value)| key != value.id())
         {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_RUNTIME_PROJECTION_MAP,
                 "runtime projection map keys or target configuration are inconsistent",
             ));
@@ -4325,7 +4321,7 @@ impl RuntimeProjection {
                     ),
                     BindingTarget::Python | BindingTarget::TypeScript => unreachable!(),
                 };
-                return Err(invalid_projection(code, message));
+                return Err(Diagnostic::new(code, message));
             }
         }
         let model_ids = models.keys().cloned().collect::<BTreeSet<_>>();
@@ -4352,7 +4348,7 @@ impl RuntimeProjection {
             || emission.structs() != structs.keys().cloned().collect::<Vec<_>>()
             || emission.functions() != functions.keys().cloned().collect::<Vec<_>>()
         {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_PROJECTION_EMISSION_PLAN,
                 "emission plan does not cover each projected value exactly once",
             ));
@@ -4373,7 +4369,7 @@ impl RuntimeProjection {
             })
         });
         if !all_model_refs_valid {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_PROJECTION_REFERENCE,
                 "projection references a model that is not present",
             ));
@@ -4398,7 +4394,7 @@ impl RuntimeProjection {
             })
         });
         if !declaring_owners_valid {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_PROJECTION_REFERENCE,
                 "field token declaring owner is not the effective owner or a valid ancestor",
             ));
@@ -4545,7 +4541,7 @@ impl RuntimeProjection {
                 }
         });
         if !closed_models || !closed_playing || !closed_functions {
-            return Err(invalid_projection(
+            return Err(Diagnostic::new(
                 ErrorCode::INVALID_PROJECTION_REFERENCE,
                 "projection graph contains an unavailable type, field, role, specialization, reference, or function dependency",
             ));

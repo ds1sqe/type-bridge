@@ -1,6 +1,5 @@
 //! Private canonical wire DTOs for trusted schema deltas.
 
-use crate::error_code::ErrorCode;
 use serde::{Deserialize, Serialize};
 
 use crate::capability::CapabilitySet;
@@ -32,7 +31,7 @@ pub(crate) fn decode_schema_delta(bytes: &[u8]) -> Result<SchemaDelta, Diagnosti
     let wire = from_canonical_json::<SchemaDeltaWire>(bytes)?;
     let trusted = wire.rebuild()?;
     if to_canonical_json(&trusted)? != bytes {
-        return Err(wire_diagnostic(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::NON_CANONICAL_SCHEMA_DELTA,
             "schema delta bytes normalize after trusted reconstruction",
         ));
@@ -62,7 +61,7 @@ impl SchemaDeltaWire {
             .collect::<Result<Vec<_>, _>>()?;
         let trusted = SchemaDelta::new(format, source, target, operations)?;
         if self.required_capabilities != *trusted.required_capabilities() {
-            return Err(wire_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::SCHEMA_DELTA_CAPABILITY_MISMATCH,
                 "schema delta required capabilities are not the derived transition set",
             ));
@@ -125,7 +124,7 @@ impl ManagedScopeBindingWire {
         if self.profile.id != *expected.profile().id()
             || fingerprint != *expected.profile().fingerprint().as_fingerprint()
         {
-            return Err(wire_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_MANAGED_SCOPE_BINDING,
                 "managed scope profile binding does not match the frozen registry",
             ));
@@ -148,13 +147,13 @@ pub(crate) struct FingerprintWire {
 impl FingerprintWire {
     pub(crate) fn rebuild(self) -> Result<Fingerprint, Diagnostic> {
         serde_json::from_value(serde_json::to_value(self).map_err(|_| {
-            wire_diagnostic(
+            Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_SCHEMA_DELTA_FINGERPRINT,
                 "schema delta fingerprint cannot be represented as JSON",
             )
         })?)
         .map_err(|_| {
-            wire_diagnostic(
+            Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_SCHEMA_DELTA_FINGERPRINT,
                 "schema delta fingerprint metadata is malformed",
             )
@@ -559,7 +558,7 @@ enum CardinalityWireKind {
 impl CardinalityWire {
     fn rebuild(self) -> Result<Cardinality, Diagnostic> {
         let min = self.min.parse::<u64>().map_err(|_| {
-            wire_diagnostic(
+            Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_SCHEMA_DELTA_CARDINALITY,
                 "schema delta cardinality minimum is not canonical u64 text",
             )
@@ -568,7 +567,7 @@ impl CardinalityWire {
             None
         } else {
             Some(self.max.parse::<u64>().map_err(|_| {
-                wire_diagnostic(
+                Diagnostic::new(
                     crate::error_code::ErrorCode::INVALID_SCHEMA_DELTA_CARDINALITY,
                     "schema delta cardinality maximum is not canonical u64 text",
                 )
@@ -611,13 +610,13 @@ enum CanonicalValueWire {
 impl CanonicalValueWire {
     fn rebuild(self) -> Result<CanonicalValue, Diagnostic> {
         serde_json::from_value(serde_json::to_value(self).map_err(|_| {
-            wire_diagnostic(
+            Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_SCHEMA_DELTA_VALUE,
                 "schema delta canonical value cannot be represented as JSON",
             )
         })?)
         .map_err(|_| {
-            wire_diagnostic(
+            Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_SCHEMA_DELTA_VALUE,
                 "schema delta canonical value is malformed",
             )
@@ -771,8 +770,4 @@ impl SchemaFactIdWire {
             Self::Struct(id) => SchemaFactId::Struct(id),
         })
     }
-}
-
-fn wire_diagnostic(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }

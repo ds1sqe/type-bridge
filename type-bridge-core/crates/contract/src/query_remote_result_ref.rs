@@ -52,10 +52,6 @@ impl<'de> Deserialize<'de> for StagedResultRef {
     }
 }
 
-fn result_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
-}
-
 fn parents(schema: &DeclaredSchema) -> BTreeMap<TypeId, TypeId> {
     schema
         .facts()
@@ -105,7 +101,7 @@ impl StagedPlan {
             )
         })?;
         let StagedAnswer::Rows { rows } = answer else {
-            return Err(result_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::QUERY_STAGE_HYDRATION_ANSWER,
                 "hydration requires selected rows",
             ));
@@ -121,7 +117,7 @@ impl StagedPlan {
                 }
                 Some(RemoteValue::Thing { .. } | RemoteValue::Absent) => {}
                 _ => {
-                    return Err(result_failure(
+                    return Err(Diagnostic::new(
                         ErrorCode::QUERY_STAGE_HYDRATION_COLUMN,
                         "expected a selected thing column",
                     ));
@@ -272,7 +268,7 @@ impl StagedPlan {
         }
         let source_index = self.result_refs()[0].source_plan as usize;
         let source = answers.get(source_index).ok_or_else(|| {
-            result_failure(
+            Diagnostic::new(
                 ErrorCode::QUERY_STAGE_RESULT_REF_ANSWER,
                 "result reference requires an earlier answer",
             )
@@ -294,14 +290,14 @@ impl StagedPlan {
             return self.bound_plan(schema);
         }
         let StagedAnswer::Rows { rows: source } = source else {
-            return Err(result_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::QUERY_STAGE_RESULT_REF_ANSWER,
                 "result reference requires an earlier row answer",
             ));
         };
         let inherit = self.rows().len() == 1 && source.len() > 1;
         if source.len() > 1 && source.len() != self.rows().len() && !inherit {
-            return Err(result_failure(
+            return Err(Diagnostic::new(
                 ErrorCode::QUERY_STAGE_RESULT_REF_ROWS,
                 "result references require a singleton source, one template row, or equal counts",
             ));
@@ -345,7 +341,7 @@ impl StagedPlan {
                     None if source.is_empty() && optional => None,
                     Some(RemoteValue::Absent) if optional => None,
                     None if source.is_empty() => {
-                        return Err(result_failure(
+                        return Err(Diagnostic::new(
                             ErrorCode::QUERY_STAGE_RESULT_REF_MISSING,
                             "a required IID input has no source row",
                         )
@@ -354,7 +350,7 @@ impl StagedPlan {
                         .with_detail("input_column", i64::from(reference.input.get())));
                     }
                     Some(RemoteValue::Absent) => {
-                        return Err(result_failure(
+                        return Err(Diagnostic::new(
                             ErrorCode::QUERY_STAGE_RESULT_REF_MISSING,
                             "a required IID input has an absent source",
                         )
@@ -364,7 +360,7 @@ impl StagedPlan {
                         .with_detail("input_column", i64::from(reference.input.get())));
                     }
                     _ => {
-                        return Err(result_failure(
+                        return Err(Diagnostic::new(
                             ErrorCode::QUERY_STAGE_RESULT_REF_ANSWER,
                             "source column is not a compatible thing IID",
                         ));

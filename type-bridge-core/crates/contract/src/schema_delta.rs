@@ -1,6 +1,5 @@
 //! Trusted, reversible schema transitions over one durable managed scope.
 
-use crate::error_code::ErrorCode;
 use std::collections::BTreeSet;
 
 use serde::Serialize;
@@ -61,7 +60,7 @@ impl PatchFormatVersion {
         if value == Self::V1.get() {
             Ok(Self::V1)
         } else {
-            Err(delta_diagnostic(
+            Err(Diagnostic::new(
                 crate::error_code::ErrorCode::UNSUPPORTED_PATCH_FORMAT_VERSION,
                 "schema patch format version is not supported",
             )
@@ -82,13 +81,13 @@ impl ManagedFactSelection {
         let mut selection = BTreeSet::new();
         for fact_id in fact_ids {
             if !selection.insert(fact_id) {
-                return Err(delta_diagnostic(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::DUPLICATE_MANAGED_FACT_ID,
                     "managed fact selection contains a duplicate identity",
                 ));
             }
             if selection.len() > MAX_CANONICAL_COLLECTION_LEN {
-                return Err(delta_diagnostic(
+                return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::TOO_MANY_MANAGED_FACT_IDS,
                     "managed fact selection exceeds the canonical collection limit",
                 ));
@@ -230,20 +229,20 @@ impl SchemaOperation {
     /// Define a non-empty fact group, canonicalized into fact-identity order.
     pub fn define(mut facts: Vec<SchemaFact>) -> Result<Self, Diagnostic> {
         if facts.is_empty() {
-            return Err(delta_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::EMPTY_SCHEMA_DEFINE,
                 "schema define operation requires at least one fact",
             ));
         }
         if facts.len() > MAX_CANONICAL_COLLECTION_LEN {
-            return Err(delta_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::TOO_MANY_SCHEMA_DEFINE_FACTS,
                 "schema define operation exceeds the canonical collection limit",
             ));
         }
         facts.sort_by_key(SchemaFact::id);
         if facts.windows(2).any(|pair| pair[0].id() == pair[1].id()) {
-            return Err(delta_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::DUPLICATE_SCHEMA_OPERATION_FACT_ID,
                 "schema define operation contains duplicate fact identities",
             ));
@@ -254,13 +253,13 @@ impl SchemaOperation {
     /// Redefine an existing fact without changing its stable identity.
     pub fn redefine(expected: SchemaFact, replacement: SchemaFact) -> Result<Self, Diagnostic> {
         if expected.id() != replacement.id() {
-            return Err(delta_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::SCHEMA_REDEFINE_IDENTITY_MISMATCH,
                 "schema redefinition must preserve the fact identity",
             ));
         }
         if expected == replacement {
-            return Err(delta_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::SCHEMA_REDEFINE_NOOP,
                 "schema redefinition requires an unequal replacement payload",
             ));
@@ -371,13 +370,13 @@ impl SchemaDelta {
     ) -> Result<Self, Diagnostic> {
         PatchFormatVersion::from_wire(format.get())?;
         if source.format() != target.format() {
-            return Err(delta_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::SCHEMA_DELTA_FORMAT_TRANSITION,
                 "schema delta source and target formats must match exactly",
             ));
         }
         if source.scope() != target.scope() {
-            return Err(delta_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::SCHEMA_DELTA_SCOPE_TRANSITION,
                 "schema delta cannot change its durable managed-scope binding",
             ));
@@ -391,13 +390,13 @@ impl SchemaDelta {
                 .as_fingerprint()
                 .semantic_profile()
         {
-            return Err(delta_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::SCHEMA_DELTA_SEMANTIC_PROFILE_TRANSITION,
                 "schema delta cannot cross semantic-profile identities",
             ));
         }
         if source == target {
-            return Err(delta_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::SCHEMA_DELTA_NOOP,
                 "schema delta source and target states must differ",
             ));
@@ -408,13 +407,13 @@ impl SchemaDelta {
                 || source.managed_declared_identity() == target.managed_declared_identity()
                 || source.managed_semantic_schema() == target.managed_semantic_schema())
         {
-            return Err(delta_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::INVALID_SCHEMA_DELTA_CAPABILITY_TRANSITION,
                 "operation-free schema deltas require an unchanged selection plus distinct capabilities and managed fingerprints",
             ));
         }
         if operations.len() > MAX_CANONICAL_COLLECTION_LEN {
-            return Err(delta_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::TOO_MANY_SCHEMA_OPERATIONS,
                 "schema delta exceeds the canonical operation limit",
             ));
@@ -424,7 +423,7 @@ impl SchemaDelta {
         for operation in &operations {
             for fact_id in operation.affected_ids() {
                 if !affected.insert(fact_id) {
-                    return Err(delta_diagnostic(
+                    return Err(Diagnostic::new(
                         crate::error_code::ErrorCode::DUPLICATE_SCHEMA_DELTA_FACT_ID,
                         "schema delta operations affect one fact identity more than once",
                     ));
@@ -434,7 +433,7 @@ impl SchemaDelta {
                 SchemaOperationData::Define { facts } => {
                     for fact in facts {
                         if !transitioned.insert(fact.id()) {
-                            return Err(delta_diagnostic(
+                            return Err(Diagnostic::new(
                                 crate::error_code::ErrorCode::SCHEMA_DELTA_DEFINE_EXISTING_FACT,
                                 "schema delta defines an identity already present in its source selection",
                             ));
@@ -443,7 +442,7 @@ impl SchemaDelta {
                 }
                 SchemaOperationData::Redefine { expected, .. } => {
                     if !transitioned.contains(&expected.id()) {
-                        return Err(delta_diagnostic(
+                        return Err(Diagnostic::new(
                             crate::error_code::ErrorCode::SCHEMA_DELTA_REDEFINE_MISSING_FACT,
                             "schema delta redefines an identity absent from its source selection",
                         ));
@@ -451,7 +450,7 @@ impl SchemaDelta {
                 }
                 SchemaOperationData::Undefine { fact } => {
                     if !transitioned.remove(&fact.id()) {
-                        return Err(delta_diagnostic(
+                        return Err(Diagnostic::new(
                             crate::error_code::ErrorCode::SCHEMA_DELTA_UNDEFINE_MISSING_FACT,
                             "schema delta undefines an identity absent from its source selection",
                         ));
@@ -460,7 +459,7 @@ impl SchemaDelta {
             }
         }
         if transitioned != target.selection.0 {
-            return Err(delta_diagnostic(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::SCHEMA_DELTA_SELECTION_MISMATCH,
                 "schema operations do not produce the declared target managed selection",
             ));
@@ -527,8 +526,4 @@ pub fn encode_schema_delta(delta: &SchemaDelta) -> Result<Vec<u8>, Diagnostic> {
 /// Decode canonical bytes through private wire DTOs and every trusted constructor.
 pub fn decode_schema_delta(bytes: &[u8]) -> Result<SchemaDelta, Diagnostic> {
     crate::schema_delta_wire::decode_schema_delta(bytes)
-}
-
-fn delta_diagnostic(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }

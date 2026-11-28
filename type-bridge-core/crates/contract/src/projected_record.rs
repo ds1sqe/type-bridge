@@ -100,7 +100,7 @@ impl ProjectedFieldId {
     /// Construct a canonical entity/relation ownership identity.
     pub fn new(owner: TypeId, attribute: AttributeId) -> Result<Self, Diagnostic> {
         if !matches!(owner.kind(), TypeKind::Entity | TypeKind::Relation) {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::PROJECTED_RECORD_INVALID_FIELD_OWNER,
                 "projected field owners must be entity or relation types",
             ));
@@ -149,7 +149,7 @@ impl ProjectedField {
     fn normalize(&mut self, owner: &TypeId) -> Result<usize, Diagnostic> {
         self.identity.validate()?;
         if self.identity.owner() != owner {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::PROJECTED_RECORD_FIELD_OWNER_MISMATCH,
                 "projected field identity belongs to a different owner type",
             ));
@@ -232,7 +232,7 @@ impl ProjectedRecordReference {
         mut keys: Vec<ProjectedReferenceKey>,
     ) -> Result<Self, Diagnostic> {
         if !matches!(r#type.kind(), TypeKind::Entity | TypeKind::Relation) {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::PROJECTED_RECORD_INVALID_REFERENCE_TYPE,
                 "projected references require entity or relation types",
             ));
@@ -241,7 +241,7 @@ impl ProjectedRecordReference {
             .as_deref()
             .is_some_and(|value| !is_canonical_thing_iid(value))
         {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::PROJECTED_RECORD_NONCANONICAL_IID,
                 "projected record IID is not canonical",
             ));
@@ -250,7 +250,7 @@ impl ProjectedRecordReference {
         for key in &keys {
             key.identity.validate()?;
             if key.identity.owner() != &r#type {
-                return Err(invalid(
+                return Err(Diagnostic::new(
                     ErrorCode::PROJECTED_RECORD_REFERENCE_KEY_OWNER_MISMATCH,
                     "projected reference key belongs to a different thing type",
                 ));
@@ -261,13 +261,13 @@ impl ProjectedRecordReference {
             .windows(2)
             .any(|pair| pair[0].identity == pair[1].identity)
         {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::PROJECTED_RECORD_DUPLICATE_REFERENCE_KEY,
                 "projected reference keys must be unique",
             ));
         }
         if iid.is_none() && keys.len() != 1 {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::PROJECTED_RECORD_MISSING_REFERENCE_IDENTITY,
                 "a key-backed projected reference requires exactly one key",
             ));
@@ -355,7 +355,7 @@ impl ProjectedRole {
         if relation.kind() != TypeKind::Relation
             || relation.label() != self.identity.declaring_relation()
         {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::PROJECTED_RECORD_ROLE_OWNER_MISMATCH,
                 "projected role identity belongs to a different relation type",
             ));
@@ -492,7 +492,7 @@ impl ProjectedRecordContent {
                 let mut names = std::collections::BTreeSet::new();
                 for member in members.iter() {
                     if !names.insert(member.name.clone()) {
-                        return Err(invalid(
+                        return Err(Diagnostic::new(
                             ErrorCode::PROJECTED_RECORD_DUPLICATE_STRUCT_MEMBER,
                             "projected struct members must be unique",
                         ));
@@ -669,7 +669,7 @@ struct RecordWire {
 impl RecordWire {
     fn rebuild(self) -> Result<ProjectedRecord, Diagnostic> {
         if self.format != PROJECTED_RECORD_V1 {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::UNSUPPORTED_PROJECTED_RECORD_FORMAT,
                 "projected record format is not supported",
             ));
@@ -677,7 +677,7 @@ impl RecordWire {
         let declared = DeclaredIdentityFingerprint::from_wire(self.declared_schema_identity)?;
         let rebuilt = ProjectedRecord::try_new(self.semantic_profile, declared, self.record)?;
         if rebuilt.fingerprint != self.fingerprint {
-            return Err(integrity(
+            return Err(Diagnostic::new(
                 ErrorCode::PROJECTED_RECORD_FINGERPRINT_MISMATCH,
                 "projected record content differs from its fingerprint",
             ));
@@ -699,7 +699,7 @@ impl ProjectedArchive {
     /// Validate and fingerprint one complete ordered archive.
     pub fn try_new(records: Vec<ProjectedRecord>) -> Result<Self, Diagnostic> {
         if records.is_empty() || records.len() > MAX_PROJECTED_ARCHIVE_RECORDS {
-            return Err(resource(
+            return Err(Diagnostic::new(
                 ErrorCode::PROJECTED_ARCHIVE_RECORD_LIMIT,
                 "projected archive record count is outside the supported range",
             ));
@@ -711,7 +711,7 @@ impl ProjectedArchive {
             if record.semantic_profile != semantic_profile
                 || record.declared_schema_identity != declared_schema_identity
             {
-                return Err(invalid(
+                return Err(Diagnostic::new(
                     ErrorCode::PROJECTED_ARCHIVE_SCHEMA_MISMATCH,
                     "every projected archive record must use one schema and semantic profile",
                 ));
@@ -775,7 +775,7 @@ impl ProjectedArchive {
     pub fn decode_with_limits(bytes: &[u8], limits: CodecLimits) -> Result<Self, Diagnostic> {
         let wire: ArchiveWire = from_canonical_json_with_limits(bytes, limits)?;
         if wire.format != PROJECTED_ARCHIVE_V1 {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 ErrorCode::UNSUPPORTED_PROJECTED_ARCHIVE_FORMAT,
                 "projected archive format is not supported",
             ));
@@ -791,7 +791,7 @@ impl ProjectedArchive {
             || rebuilt.declared_schema_identity != declared
             || rebuilt.fingerprint != wire.fingerprint
         {
-            return Err(integrity(
+            return Err(Diagnostic::new(
                 ErrorCode::PROJECTED_ARCHIVE_FINGERPRINT_MISMATCH,
                 "projected archive content differs from its envelope or fingerprint",
             ));
@@ -848,7 +848,7 @@ fn normalize_fields(
         .windows(2)
         .any(|pair| pair[0].identity == pair[1].identity)
     {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::PROJECTED_RECORD_DUPLICATE_FIELD,
             "projected record fields must be unique",
         ));
@@ -870,7 +870,7 @@ fn normalize_roles(
         .windows(2)
         .any(|pair| pair[0].identity == pair[1].identity)
     {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             ErrorCode::PROJECTED_RECORD_DUPLICATE_ROLE,
             "projected record roles must be unique",
         ));
@@ -882,7 +882,7 @@ fn require_kind(type_id: &TypeId, expected: TypeKind) -> Result<(), Diagnostic> 
     if type_id.kind() == expected {
         Ok(())
     } else {
-        Err(invalid(
+        Err(Diagnostic::new(
             ErrorCode::PROJECTED_RECORD_TYPE_KIND_MISMATCH,
             "projected record type kind does not match its record kind",
         ))
@@ -893,7 +893,7 @@ fn require_iid(iid: &str) -> Result<(), Diagnostic> {
     if is_canonical_thing_iid(iid) {
         Ok(())
     } else {
-        Err(invalid(
+        Err(Diagnostic::new(
             ErrorCode::PROJECTED_RECORD_NONCANONICAL_IID,
             "projected record IID is not canonical",
         ))
@@ -904,7 +904,7 @@ fn ensure_count(actual: usize, code: ErrorCode) -> Result<(), Diagnostic> {
     if actual <= MAX_CANONICAL_COLLECTION_LEN {
         Ok(())
     } else {
-        Err(resource(
+        Err(Diagnostic::new(
             code,
             "projected record collection exceeds its member ceiling",
         ))
@@ -914,23 +914,11 @@ fn ensure_count(actual: usize, code: ErrorCode) -> Result<(), Diagnostic> {
 fn checked_weight(current: usize, addition: usize) -> Result<usize, Diagnostic> {
     match current.checked_add(addition) {
         Some(total) if total <= MAX_PROJECTED_DECODED_WEIGHT => Ok(total),
-        _ => Err(resource(
+        _ => Err(Diagnostic::new(
             ErrorCode::PROJECTED_RECORD_DECODED_WEIGHT_LIMIT,
             "projected record decoded object weight exceeds its ceiling",
         )),
     }
-}
-
-fn invalid(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
-}
-
-fn integrity(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
-}
-
-fn resource(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }
 
 #[cfg(test)]

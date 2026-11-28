@@ -15,7 +15,6 @@ use sha2::{Digest, Sha256};
 
 use crate::codec::{from_canonical_json_with_limits, to_canonical_json_with_limits};
 use crate::diagnostic::Diagnostic;
-use crate::error_code::ErrorCode;
 use crate::fingerprint::{CanonicalizationVersion, Fingerprint, FingerprintDomain};
 use crate::id::TypeId;
 use crate::limits::{
@@ -551,7 +550,7 @@ impl RemoteCapabilities {
         let advertisement =
             from_canonical_json_with_limits::<Self>(bytes, REMOTE_ENVELOPE_CODEC_LIMITS)?;
         if advertisement.format != QUERY_REMOTE_CAPABILITIES_FORMAT_V1 {
-            return Err(envelope_failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_REMOTE_FORMAT_UNSUPPORTED,
                 "remote capability wire format is unsupported",
             ));
@@ -565,7 +564,7 @@ impl RemoteCapabilities {
             return Err(remote_signature_invalid());
         }
         if advertisement.encode()? != bytes {
-            return Err(envelope_failure(
+            return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_REMOTE_CAPABILITIES_WIRE_MISMATCH,
                 "remote capability bytes normalize after trusted reconstruction",
             ));
@@ -609,7 +608,7 @@ impl RemoteCapabilities {
 }
 
 fn advertised_limits_invalid() -> Diagnostic {
-    envelope_failure(
+    Diagnostic::new(
         crate::error_code::ErrorCode::QUERY_REMOTE_CAPABILITIES_LIMITS_INVALID,
         "remote capability limits are unknown, redundant, or unsupported",
     )
@@ -665,7 +664,7 @@ fn verify_signed_reply<'wire>(
     verifier: &impl RemoteReplyVerifier,
 ) -> Result<&'wire [u8], Diagnostic> {
     let outer = serde_json::from_slice::<SignedRemoteReplyPeek<'wire>>(bytes).map_err(|_| {
-        envelope_failure(
+        Diagnostic::new(
             crate::error_code::ErrorCode::QUERY_REMOTE_REPLY_MALFORMED,
             "remote reply is not a signed JSON envelope",
         )
@@ -693,7 +692,7 @@ fn verify_signed_reply<'wire>(
         return Err(remote_signature_invalid());
     }
     if outer.format != QUERY_REMOTE_SIGNED_REPLY_FORMAT_V1 {
-        return Err(envelope_failure(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::QUERY_REMOTE_FORMAT_UNSUPPORTED,
             "signed remote reply wire format is unsupported",
         ));
@@ -707,7 +706,7 @@ fn verify_signed_reply<'wire>(
         outer.signature,
     );
     if canonical != bytes {
-        return Err(envelope_failure(
+        return Err(Diagnostic::new(
             crate::error_code::ErrorCode::NON_CANONICAL_JSON,
             "input is valid JSON but not the canonical encoding",
         ));
@@ -850,7 +849,7 @@ fn canonical_signed_reply(
 /// Stable rejection for an unauthenticated or foreign remote reply.
 #[must_use]
 pub fn remote_signature_invalid() -> Diagnostic {
-    envelope_failure(
+    Diagnostic::new(
         crate::error_code::ErrorCode::QUERY_REMOTE_SIGNATURE_INVALID,
         "remote reply signature or trusted executor binding is invalid",
     )
@@ -873,7 +872,7 @@ pub fn checked_remote_limit(value: i128) -> Result<u64, Diagnostic> {
 /// this diagnostic instead of inventing their own.
 #[must_use]
 pub fn remote_limit_invalid() -> Diagnostic {
-    envelope_failure(
+    Diagnostic::new(
         crate::error_code::ErrorCode::QUERY_REMOTE_LIMIT_INVALID,
         "remote limits are unsigned 64-bit integers",
     )
@@ -898,7 +897,7 @@ pub fn checked_remote_deadline(value: Option<i128>) -> Result<Option<u64>, Diagn
 /// Stable rejection for a deadline outside the supported monotonic range.
 #[must_use]
 pub fn remote_deadline_limit() -> Diagnostic {
-    envelope_failure(
+    Diagnostic::new(
         crate::error_code::ErrorCode::QUERY_REMOTE_DEADLINE_LIMIT,
         "remote deadline exceeds the maximum supported duration",
     )
@@ -913,7 +912,7 @@ fn validate_executor_component(value: &str) -> Result<(), Diagnostic> {
     if valid {
         Ok(())
     } else {
-        Err(envelope_failure(
+        Err(Diagnostic::new(
             crate::error_code::ErrorCode::QUERY_REMOTE_EXECUTOR_INVALID,
             "executor identity and epoch are 16-128 safe ASCII bytes",
         ))
@@ -948,10 +947,6 @@ fn hex_nibble(byte: u8) -> Result<u8, ()> {
         b'A'..=b'F' => Ok(byte - b'A' + 10),
         _ => Err(()),
     }
-}
-
-fn envelope_failure(code: ErrorCode, message: &'static str) -> Diagnostic {
-    Diagnostic::new(code, message)
 }
 
 #[path = "query_remote_staged.rs"]
