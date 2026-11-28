@@ -1601,6 +1601,25 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Added
 
+- Step reads take collected columns (`collect(thing)`): each row carries
+  the distinct models of `thing` that match it, in IID order, or an
+  empty list, so the window, `first`, `one` and `count` count the other
+  columns' rows. Several collected columns may join the same row. A
+  collected thing read outside its column is refused
+  (`query_plan_step_collect_scope`), and so is a collect in a plan that
+  writes (`query_plan_step_collect_write`). Every cell of the statement
+  counts against `collection_members` (`collected_concept_limit`). An
+  optional model column that does not match in a row answers absent; a
+  value column that reads an optional thing is refused
+  (`query_plan_step_optional_value`). `PlanBuilder::rematch()` starts a
+  match stage after the stages so far, and a stage after a `select`
+  reads the plan's inputs through kept forwards; an input no forward can
+  reach is refused (`query_plan_input_after_select`).
+- Staged plan entries may carry `answer_rows: {min, max}`; the server
+  refuses an answer with another number of rows before it commits
+  (`query_model_exactly_one`), so a step write ending in `.one()` rolls
+  back over a proxy as it does directly. An invalid range is
+  `query_remote_answer_rows`.
 - A statement can be written as a list of immutable steps (`query_steps`
   in the core): things, values, conditions and steps joined by `plan`,
   recorded through the one plan builder. The last step decides the
