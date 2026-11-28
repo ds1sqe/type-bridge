@@ -739,8 +739,10 @@ match try { $purchase isa! purchase, links (buyer: $account); };
 select $account, $purchase; distinct;
 ```
 
-Members are not windowed; their total in an answer is bounded by the
-`collection_members` budget (`query_model_collection_limit`). The
+Members are not windowed. Every cell the statement's plans answer,
+members included, counts against the `collection_members` budget
+(1,000,000 directly and 65,536 over a proxy by default); beyond it the
+statement is refused (`collected_concept_limit`). The
 collected thing is read by its column alone: another column, a sort, an
 earlier step, or a member's join to a thing the window drops is refused
 (`query_plan_step_collect_scope`). A plan that writes has no collected

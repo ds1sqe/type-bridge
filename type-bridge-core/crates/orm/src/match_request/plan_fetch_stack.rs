@@ -1340,7 +1340,8 @@ impl PlanFetchStack {
     }
 
     /// The members of each collected column beside each selection row,
-    /// proved as models of their own; at most `collection_members` in all.
+    /// proved as models of their own. The answer meter bounds them: every
+    /// cell the stack's plans answer counts against `collection_members`.
     #[allow(clippy::too_many_arguments)]
     fn collections(
         &self,
@@ -1367,7 +1368,6 @@ impl PlanFetchStack {
             crate::error::PlanExecutionError::Provider(_) => fail(),
         };
         let key = |values: &[RemoteValue]| serde_json::to_string(values).map_err(|_| fail());
-        let mut collected = 0u64;
         let mut proofs = Vec::with_capacity(self.collected.len());
         for column in &self.collected {
             let StagedAnswer::Rows { rows } = normalized[column.members] else {
@@ -1447,16 +1447,9 @@ impl PlanFetchStack {
                 .iter()
                 .map(|row| {
                     let members = by_row.get(&key(row)?).ok_or_else(fail)?;
-                    collected = collected.saturating_add(members.len() as u64);
                     Ok(members.iter().map(|iid| ordinal[iid]).collect())
                 })
                 .collect::<Result<Vec<Vec<usize>>, Diagnostic>>()?;
-            if collected > limits.collection_members {
-                return Err(crate::plan_lowering::failure(
-                    ErrorCode::QUERY_MODEL_COLLECTION_LIMIT,
-                    "collected slots exceed the collection budget",
-                ));
-            }
             proofs.push(CollectedModels {
                 binding: column.binding,
                 request,

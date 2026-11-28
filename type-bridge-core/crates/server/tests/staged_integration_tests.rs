@@ -3178,7 +3178,7 @@ async fn step_collected_purchases_window_their_accounts_on_every_target() {
     use type_bridge_contract::query_plan::OrderDirection;
     use type_bridge_contract::query_steps::{Column, Thing, Value, select};
     use type_bridge_orm::QueryExecutionResourceLimits;
-    use type_bridge_orm::step_program::{StepOutcome, StepProgram};
+    use type_bridge_orm::step_program::{StepError, StepOutcome, StepProgram};
     if !staged_live::given_rows_supported(
         "step_collected_purchases_window_their_accounts_on_every_target",
     )
@@ -3307,6 +3307,20 @@ async fn step_collected_purchases_window_their_accounts_on_every_target() {
     let staged = both.stage(&mut tx, limits()).expect("staged");
     tx.commit().await.expect("borrowed commit");
     assert_eq!(columns(staged.outcome().expect("answer")), two);
+    // The answer meter bounds the members: every cell counts.
+    let budget = QueryExecutionResourceLimits {
+        collection_members: 5,
+        ..QueryExecutionResourceLimits::default()
+    };
+    match direct.read_step(&read(3), budget).await {
+        Err(StepError::Commit(error)) => {
+            assert_eq!(
+                error.diagnostic().code().as_str(),
+                "collected_concept_limit"
+            )
+        }
+        other => panic!("expected the collection budget, got {other:?}"),
+    }
     let proxy = staged_live::proxy_with(
         &name,
         LivePolicy {
