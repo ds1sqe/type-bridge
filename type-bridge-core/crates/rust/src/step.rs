@@ -51,6 +51,7 @@ use crate::schema::PlanSchema;
 
 mod sealed {
     pub trait Sealed {}
+    impl Sealed for () {}
     // References and tuples of sealed values: steps, columns, the tuples
     // of `plan(..)`, `select(..)` and `reduce(..)`.
     impl<T: Sealed + ?Sized> Sealed for &T {}
@@ -1097,22 +1098,40 @@ impl Verb for Put {
     const PUT: bool = true;
 }
 
+/// A required member a named insert has not set yet.
+#[derive(Debug)]
+pub struct Unset;
+/// A required member a named insert has set.
+#[derive(Debug)]
+pub struct IsSet;
+
+/// Every required member of an insert is set: the state of a named insert
+/// is a list `(R0, (R1, (.., ())))` of [`IsSet`].
+#[diagnostic::on_unimplemented(
+    message = "the insert does not set every required member",
+    label = "each `Unset` in `{Self}` is a required member still to set",
+    note = "an insert is a step, a column and a plan once its required members are set"
+)]
+pub trait Complete: sealed::Sealed {}
+impl Complete for () {}
+impl<T: Complete> Complete for (IsSet, T) {}
+
 /// An insert of `M`. `C` is [`One`] until it reads a matched binding;
-/// `V` is [`New`] or [`Put`]. Generated traits add a setter per field and
+/// `V` is [`New`] or [`Put`]; `R` is the required members a named insert
+/// has set ([`Complete`]). Generated traits add a setter per field and
 /// role.
-pub struct Insert<M, C = One, V = New> {
+pub struct Insert<M, C = One, V = New, R = ()> {
     fields: Vec<(OwnsFactId, Value)>,
     players: Vec<(RoleId, Thing)>,
     created: (Step, Thing),
     fault: Fault,
-    /// Required members a named insert has not set yet: identity JSON and
-    /// generated name.
+    /// Required list fields that still need a value when the insert is explained or staged.
     missing: Vec<(&'static str, &'static str)>,
     #[allow(clippy::type_complexity)]
-    marker: PhantomData<fn() -> (M, C, V)>,
+    marker: PhantomData<fn() -> (M, C, V, R)>,
 }
 
-impl<M, C, V> Clone for Insert<M, C, V> {
+impl<M, C, V, R> Clone for Insert<M, C, V, R> {
     fn clone(&self) -> Self {
         Self {
             fields: self.fields.clone(),
@@ -1125,9 +1144,23 @@ impl<M, C, V> Clone for Insert<M, C, V> {
     }
 }
 
-impl<M, C, V> Insert<M, C, V> {
-    /// The value's fault, or the first required member a named insert left
-    /// unset.
+impl<M, C, V, R> Insert<M, C, V, R> {
+    /// The same insert in another required-member state; generated named
+    /// constructors and setters.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __state<R2>(self) -> Insert<M, C, V, R2> {
+        Insert {
+            fields: self.fields,
+            players: self.players,
+            created: self.created,
+            fault: self.fault,
+            missing: self.missing,
+            marker: PhantomData,
+        }
+    }
+
+    /// The value's fault, or the first required list with no values.
     fn fault(&self) -> Fault {
         match self.missing.first() {
             Some((_, name)) => self.fault.clone().and(&Fault::of(
@@ -1155,9 +1188,8 @@ impl<M: ThingModel, V: Verb> Insert<M, One, V> {
         Self::build(Vec::new(), Vec::new(), fault, Vec::new())
     }
 
-    /// The required members a named insert must set, by identity JSON and
-    /// generated name; a plan that leaves one unset is refused when it is
-    /// explained or staged.
+    /// Register required list fields by identity JSON and generated name.
+    /// Explaining or staging the insert checks that each received a value.
     #[doc(hidden)]
     #[must_use]
     pub fn __requires(mut self, members: &[(&'static str, &'static str)]) -> Self {
@@ -1166,7 +1198,7 @@ impl<M: ThingModel, V: Verb> Insert<M, One, V> {
     }
 }
 
-impl<M: ThingModel, C, V: Verb> Insert<M, C, V> {
+impl<M: ThingModel, C, V: Verb, R> Insert<M, C, V, R> {
     fn build(
         fields: Vec<(OwnsFactId, Value)>,
         players: Vec<(RoleId, Thing)>,
@@ -1198,7 +1230,7 @@ impl<M: ThingModel, C, V: Verb> Insert<M, C, V> {
         mut self,
         field: FieldToken<O, A>,
         value: X,
-    ) -> Insert<M, <C as Card>::Join<X::Card>, V>
+    ) -> Insert<M, <C as Card>::Join<X::Card>, V, R>
     where
         C: Card,
         M: NominalUpcast<O>,
@@ -1222,7 +1254,7 @@ impl<M: ThingModel, C, V: Verb> Insert<M, C, V> {
         mut self,
         field: FieldToken<O, A>,
         values: impl IntoIterator<Item = X>,
-    ) -> Insert<M, <C as Card>::Join<X::Card>, V>
+    ) -> Insert<M, <C as Card>::Join<X::Card>, V, R>
     where
         C: Card,
         M: NominalUpcast<O>,
@@ -1252,7 +1284,7 @@ impl<M: ThingModel, C, V: Verb> Insert<M, C, V> {
         mut self,
         role: RoleToken<O, Players>,
         player: &Binding<P, PC>,
-    ) -> Insert<M, Many, V>
+    ) -> Insert<M, Many, V, R>
     where
         Players: RoleWritePlayer<P::Root, P::Mode>,
     {
@@ -1267,13 +1299,13 @@ impl<M: ThingModel, C, V: Verb> Insert<M, C, V> {
     }
 }
 
-impl<M: ThingModel, C, V> Stage for Insert<M, C, V> {
+impl<M: ThingModel, C, V, R: Complete> Stage for Insert<M, C, V, R> {
     type Schema = M::Schema;
     fn __step(&self) -> (Step, Fault) {
         (self.created.0.clone(), self.fault())
     }
 }
-impl<M: ThingModel, C, V> RowStage for Insert<M, C, V> {
+impl<M: ThingModel, C, V, R: Complete> RowStage for Insert<M, C, V, R> {
     type Row = M;
     type Kind = Write;
 }
@@ -1429,7 +1461,7 @@ impl<M: Model, C> Col for &Binding<M, C> {
     }
 }
 
-impl<M: ThingModel, C, V> Col for &Insert<M, C, V> {
+impl<M: ThingModel, C, V, R: Complete> Col for &Insert<M, C, V, R> {
     type Out = M;
     type Anchor = Anchored;
     type Kind = Write;
@@ -1915,8 +1947,8 @@ where
     }
 }
 
-impl<M, C, V> sealed::Sealed for Insert<M, C, V> {}
-impl<M: ThingModel, C: Card, V> IntoPlan for Insert<M, C, V>
+impl<M, C, V, R> sealed::Sealed for Insert<M, C, V, R> {}
+impl<M: ThingModel, C: Card, V, R: Complete> IntoPlan for Insert<M, C, V, R>
 where
     M::Schema: PlanSchema,
     C::Of<M>: Decode,

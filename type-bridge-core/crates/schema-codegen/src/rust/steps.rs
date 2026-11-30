@@ -260,7 +260,7 @@ fn render_creates(
     // The constructor rule of the create input: required members are
     // positional unless two of them could be swapped unnoticed (the same
     // scalar domain, or overlapping players); then every member is a
-    // setter and an unset required one is refused when the plan is built.
+    // setter and the type tracks which required setters have been called.
     let mut required_domains = BTreeSet::new();
     let named = overlapping_roles
         || members.iter().any(|member| match member.kind {
@@ -270,40 +270,42 @@ fn render_creates(
             MemberKind::Role(_) => false,
         });
 
+    // The fourth Insert type argument is a nested tuple of required setter
+    // states. Positional constructors use its default, the complete state ().
+    let slots = members
+        .iter()
+        .filter(|member| named && member.required)
+        .count();
+    let state_arg = |slot: &dyn Fn(usize) -> String| {
+        if slots == 0 {
+            return String::new();
+        }
+        let tuple = (0..slots).rev().fold("()".to_owned(), |rest, index| {
+            format!("({}, {rest})", slot(index))
+        });
+        format!(", {tuple}")
+    };
+    let unset = state_arg(&|_| "type_bridge::step::Unset".to_owned());
+    // A required list can receive an empty iterator through either constructor.
+    let lists = members
+        .iter()
+        .filter(|member| {
+            member.required && member.sequence && matches!(member.kind, MemberKind::Field(_))
+        })
+        .map(|member| format!("(Self::{}.owns_id_json(), {:?})", member.token, member.name))
+        .collect::<Vec<_>>();
     for (method, verb) in [("insert", "New"), ("put", "Put")] {
         let mut generics = Vec::new();
         let mut params = Vec::new();
         let mut bounds = Vec::new();
         let mut body = String::from("type_bridge::step::Insert::__new()");
         let mut card = "type_bridge::step::One".to_owned();
+        if !lists.is_empty() {
+            let _ = write!(body, ".__requires(&[{}])", lists.join(", "));
+        }
         if named {
-            let required = members
-                .iter()
-                .filter(|member| member.required)
-                .map(|member| match member.kind {
-                    MemberKind::Field(_) => {
-                        format!("(Self::{}.owns_id_json(), {:?})", member.token, member.name)
-                    }
-                    MemberKind::Role(_) => {
-                        format!("(Self::{}.role_id_json(), {:?})", member.token, member.name)
-                    }
-                })
-                .collect::<Vec<_>>();
-            if !required.is_empty() {
-                let _ = write!(body, ".__requires(&[{}])", required.join(", "));
-            }
+            body.push_str(".__state()");
         } else {
-            // A required list argument may be empty: it stays missing until
-            // it has a value.
-            let lists = members
-                .iter()
-                .filter(|member| member.required && member.sequence)
-                .filter(|member| matches!(member.kind, MemberKind::Field(_)))
-                .map(|member| format!("(Self::{}.owns_id_json(), {:?})", member.token, member.name))
-                .collect::<Vec<_>>();
-            if !lists.is_empty() {
-                let _ = write!(body, ".__requires(&[{}])", lists.join(", "));
-            }
             for (index, member) in members.iter().filter(|member| member.required).enumerate() {
                 let parameter = &member.name;
                 match &member.kind {
@@ -353,7 +355,7 @@ fn render_creates(
         let action = if verb == "New" { "Insert" } else { "Put" };
         let doc = if named {
             format!(
-                "{action} one `{name}`: every member is a setter of [`{name}Insert`]; an unset required one is refused when the plan is built."
+                "{action} one `{name}`: every member is a setter of [`{name}Insert`]; an insert is a plan once every required member is set."
             )
         } else {
             format!(
@@ -362,7 +364,7 @@ fn render_creates(
         };
         let _ = writeln!(
             output,
-            "/// {}\n#[allow(clippy::type_complexity, clippy::too_many_arguments)]\npub fn {method}{generics}({}) -> type_bridge::step::Insert<{name}, {card}, type_bridge::step::{verb}>{bounds} {{ {body} }}",
+            "/// {}\n#[allow(clippy::type_complexity, clippy::too_many_arguments)]\npub fn {method}{generics}({}) -> type_bridge::step::Insert<{name}, {card}, type_bridge::step::{verb}{unset}>{bounds} {{ {body} }}",
             doc,
             params.join(", ")
         );
@@ -378,8 +380,25 @@ fn render_creates(
     }
     let mut declarations = String::new();
     let mut bodies = String::new();
+    let current = state_arg(&|index| format!("S{index}"));
+    let mut slot = 0;
     for member in setters {
         let setter = &member.name;
+        // The state after this setter: its slot set, when it is required.
+        let (after, set) = if member.required {
+            let index = slot;
+            slot += 1;
+            let after = state_arg(&|other| {
+                if other == index {
+                    "type_bridge::step::IsSet".to_owned()
+                } else {
+                    format!("S{other}")
+                }
+            });
+            (after, ".__state()")
+        } else {
+            (current.clone(), "")
+        };
         let each = if member.sequence {
             " One value per call."
         } else {
@@ -388,7 +407,7 @@ fn render_creates(
         match &member.kind {
             MemberKind::Field(domain) if member.sequence => {
                 let signature = format!(
-                    "fn {setter}<A: type_bridge::step::Arg<{domain}, crate::AppSchema>>(self, values: impl IntoIterator<Item = A>) -> type_bridge::step::Insert<{name}, C::Join<A::Card>, V>"
+                    "fn {setter}<A: type_bridge::step::Arg<{domain}, crate::AppSchema>>(self, values: impl IntoIterator<Item = A>) -> type_bridge::step::Insert<crate::{name}, C::Join<A::Card>, V{after}>"
                 );
                 let _ = writeln!(
                     declarations,
@@ -396,24 +415,24 @@ fn render_creates(
                 );
                 let _ = writeln!(
                     bodies,
-                    "  {signature} {{ self.__fields({name}::{}, values) }}",
+                    "  {signature} {{ self.__fields(crate::{name}::{}, values){set} }}",
                     member.token
                 );
             }
             MemberKind::Field(domain) => {
                 let signature = format!(
-                    "fn {setter}<A: type_bridge::step::Arg<{domain}, crate::AppSchema>>(self, value: A) -> type_bridge::step::Insert<{name}, C::Join<A::Card>, V>"
+                    "fn {setter}<A: type_bridge::step::Arg<{domain}, crate::AppSchema>>(self, value: A) -> type_bridge::step::Insert<crate::{name}, C::Join<A::Card>, V{after}>"
                 );
                 let _ = writeln!(declarations, "  /// Set `{setter}`.\n  {signature};");
                 let _ = writeln!(
                     bodies,
-                    "  {signature} {{ self.__field({name}::{}, value) }}",
+                    "  {signature} {{ self.__field(crate::{name}::{}, value){set} }}",
                     member.token
                 );
             }
             MemberKind::Role(players) => {
                 let signature = format!(
-                    "fn {setter}<P: type_bridge::__codegen::Playing, PC>(self, player: &type_bridge::step::Binding<P, PC>) -> type_bridge::step::Insert<{name}, type_bridge::step::Many, V> where {players}: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>"
+                    "fn {setter}<P: type_bridge::__codegen::Playing, PC>(self, player: &type_bridge::step::Binding<P, PC>) -> type_bridge::step::Insert<crate::{name}, type_bridge::step::Many, V{after}> where {players}: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>"
                 );
                 let _ = writeln!(
                     declarations,
@@ -421,14 +440,17 @@ fn render_creates(
                 );
                 let _ = writeln!(
                     bodies,
-                    "  {signature} {{ self.__player({name}::{}, player) }}",
+                    "  {signature} {{ self.__player(crate::{name}::{}, player){set} }}",
                     member.token
                 );
             }
         }
     }
+    let params = (0..slots)
+        .map(|index| format!(", S{index}"))
+        .collect::<String>();
     let setters = format!(
-        "/// Setters of an insert of [`{name}`].\npub trait {name}Insert<C: type_bridge::step::Card, V> {{\n{declarations}}}\nimpl<C: type_bridge::step::Card, V: type_bridge::step::Verb> {name}Insert<C, V> for type_bridge::step::Insert<{name}, C, V> {{\n{bodies}}}\n"
+        "/// Setters of an insert of [`{name}`].\n#[allow(clippy::type_complexity)]\npub trait {name}Insert<C: type_bridge::step::Card, V{params}> {{\n{declarations}}}\nimpl<C: type_bridge::step::Card, V: type_bridge::step::Verb{params}> {name}Insert<C, V{params}> for type_bridge::step::Insert<crate::{name}, C, V{current}> {{\n{bodies}}}\n"
     );
     Ok((output, setters))
 }

@@ -17,6 +17,7 @@ attributes:
   tag: { value: string }
   balance: { value: decimal }
   title: { value: string }
+  subtitle: { value: string }
 entities:
   person:
     owns:
@@ -30,6 +31,9 @@ entities:
       title: { key: true }
   report:
     sub: document
+    owns:
+      subtitle: { card: 1 }
+      tag: { card: { min: 1, max: 3 } }
   memo:
     sub: document
 relations:
@@ -47,10 +51,12 @@ plays:
 ";
 const DEFINE: &str = "define attribute person-id, value string; attribute nickname, value string; \
     attribute tag, value string; attribute balance, value decimal; attribute title, value string; \
+    attribute subtitle, value string; \
     entity person, owns person-id @key, owns nickname @card(0..5), owns tag @card(1..3), \
     owns balance @card(0..1), plays ownership:owner; \
     entity document @abstract, owns title @key, plays ownership:owned; \
-    entity report sub document; entity memo sub document; \
+    entity report sub document, owns subtitle @card(1..1), owns tag @card(1..3); \
+    entity memo sub document; \
     relation ownership, relates owner @card(1..1), relates owned @card(1..1);";
 const PROFILE: &str = "typedb-3.13.6/v1";
 
@@ -105,8 +111,15 @@ async fn run(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
     let expected = Decimal::try_new("15.375").unwrap();
     assert_eq!((average, middle), (Some(expected.clone()), Some(expected)));
 
+    // Calling every named setter completes the type even when a list is empty.
+    let report = Report::insert().tag(Vec::<String>::new()).title("r1").subtitle("draft");
+    let refused = report.explain().expect_err("a required list needs a value");
+    assert_eq!(refused.code().as_str(), "missing_required_member");
+    assert_eq!(format!("{:?}", refused.path()), r#"[Field("tag")]"#);
+    let stored: Report = db.write(report.tag(["reviewed"])).await?;
+    assert_eq!(values(stored.tag(), |v| v.value()), ["reviewed"]);
+
     // A family plays a role: one ownership per document of either subtype.
-    db.write(Report::insert("r1")).await?;
     db.write(Memo::insert("m1")).await?;
     let owner = Person::get("p1");
     let owned: Vec<Ownership> = db

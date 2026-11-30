@@ -12,6 +12,13 @@ fn explained<P: IntoPlan>(plan: &P) {
     plan.explain().expect("explains without a connection");
 }
 
+// The acceptance consumer runs offline. Type-check firing the insert too.
+#[allow(dead_code)]
+async fn write_employee(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<Employee> {
+    db.write(Employee::insert().party_name("Ann").rank(3).identifier("E1"))
+        .await
+}
+
 fn main() {
     let person = Person::get("P1");
     let _: PhantomData<Option<Person>> = out(&person);
@@ -55,19 +62,25 @@ fn main() {
     let _: PhantomData<Option<Interaction>> = out(&charged);
     explained(&charged);
 
-    // Two required members of one domain: every member is a setter, and an
-    // unset required one is refused when the plan is built.
+    // Two required members of one domain: every member is a setter, in any
+    // order, and the insert is a plan once every required one is set.
     let employee = Employee::insert()
+        .rank(3)
         .identifier("E1")
-        .party_name("Ann")
-        .rank(3);
+        .party_name("Ann");
     let _: PhantomData<Employee> = out(&employee);
     explained(&employee);
-    let missing = Employee::insert().identifier("E2").explain();
-    assert_eq!(
-        missing.expect_err("refused").code().as_str(),
-        "missing_required_member"
-    );
+    let rows = plan((&employee, select((&employee, &person))));
+    let _: PhantomData<Vec<(Employee, Person)>> = out(&rows);
+    explained(&plan((bump, employee)));
+
+    // Required setters can be called again, including role setters.
+    let repeated = NetworkLink::insert()
+        .origin(&person)
+        .identifier("L1")
+        .destination(&person)
+        .origin(&Person::get("P2"));
+    let _: PhantomData<Vec<NetworkLink>> = out(&repeated);
 
     // A family binding matches a role its subtypes play.
     let joined = Membership::where_(Membership::MEMBER.eq(&Actor::subtypes()));

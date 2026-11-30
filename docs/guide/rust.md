@@ -241,8 +241,10 @@ package mixes with another's: a value read from another package's binding
 is refused in a condition, a `set` or an insert, as are its fields in a
 reduction, its steps in a plan and its plans on a database.
 
-A required member left unset, or a required list given no values, is
-refused with `missing_required_member` at that member before any I/O.
+Call every required setter on a named `insert` or `put` before using it as
+a step, column or plan. Omitting a required setter is a compile error.
+A required list given no values is refused with `missing_required_member`
+at that field before any I/O.
 These are not available yet: clearing an optional field and a bulk
 `insert_many` / `put_many`. A write whose answer is a selection of several
 models is refused with `plan_returning_models_after_write`.

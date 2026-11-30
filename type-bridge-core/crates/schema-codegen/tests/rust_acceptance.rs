@@ -4686,6 +4686,8 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
         String::from_utf8_lossy(&output.stderr),
     );
 
+    let incomplete = "the insert does not set every required member";
+    let incomplete_row_stage = "error[E0599]\n: type_bridge::step::Complete";
     let cases = [
         (
             "read-fires-write",
@@ -4880,6 +4882,46 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "E0271",
         ),
         (
+            "incomplete-named-insert-write",
+            "db.write(Employee::insert().identifier(\"E2\").rank(3)).await?;",
+            incomplete,
+        ),
+        (
+            "incomplete-named-insert-last-step",
+            "let _ = plan((counter.delete(), Employee::insert().identifier(\"E2\").rank(3)));",
+            incomplete,
+        ),
+        (
+            "incomplete-named-insert-earlier-step",
+            "let _ = plan((Employee::insert().identifier(\"E2\").rank(3), counter.delete()));",
+            incomplete,
+        ),
+        (
+            "incomplete-named-insert-column",
+            "let insert = Employee::insert().identifier(\"E2\").rank(3); let _ = plan((counter.delete(), select((&insert, &person))));",
+            incomplete,
+        ),
+        (
+            "incomplete-named-insert-first",
+            "let _ = Employee::insert().identifier(\"E2\").rank(3).first();",
+            incomplete_row_stage,
+        ),
+        (
+            "incomplete-named-insert-count",
+            "let _ = Employee::insert().identifier(\"E2\").rank(3).count();",
+            incomplete_row_stage,
+        ),
+        (
+            "incomplete-named-insert-put",
+            "db.write(Employee::put().identifier(\"E2\").rank(3)).await?;",
+            incomplete,
+        ),
+        (
+            "incomplete-named-insert-missing-role",
+            "db.write(NetworkLink::insert().identifier(\"L1\").origin(&person)).await?;",
+            incomplete,
+        ),
+        (
             "a-step-outside-the-sdk",
             "struct Mine; impl type_bridge::step::Stage for Mine { type Schema = AppSchema; fn __step(&self) -> (type_bridge::__steps::Step, type_bridge::step::Fault) { unimplemented!() } }",
             "Sealed` is not satisfied",
@@ -4914,7 +4956,7 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{name} unexpectedly compiled");
         assert!(
-            stderr.contains(reason),
+            reason.lines().all(|fragment| stderr.contains(fragment)),
             "{name}: expected `{reason}`\n{stderr}"
         );
     }
