@@ -354,13 +354,8 @@ impl<'a> PreparedPlanStack<'a> {
                 .iter()
                 .filter(|entry| entry.hydration().is_none())
                 .map(|entry| {
-                    let pipeline = entry.plan().pipeline();
-                    1 + usize::from(
-                        matches!(pipeline.last(), Some(Stage::Delete { .. }))
-                            && pipeline
-                                .iter()
-                                .any(|stage| matches!(stage, Stage::Fetch(_))),
-                    )
+                    let (reads, writes) = entry.plan().statement_counts();
+                    reads + writes
                 })
                 .sum(),
         }
@@ -1194,6 +1189,15 @@ fn lower_inner(
             .collect()
     };
     for (index, stage) in plan.pipeline().iter().enumerate() {
+        if snapshot.is_some()
+            && matches!(
+                stage,
+                Stage::Sort { .. } | Stage::Offset { .. } | Stage::Limit { .. }
+            )
+        {
+            // The trailing answer window has already shaped the capture.
+            continue;
+        }
         match stage {
             Stage::Match { patterns } => {
                 let mut omitted = dead_optional_attributes(plan.pipeline(), index);
@@ -1305,23 +1309,17 @@ fn lower_inner(
                 scope.visible = retained;
                 scope.input_names.clear();
             }
-            Stage::Sort { terms } => {
-                let fields = terms
-                    .iter()
-                    .map(|term| {
-                        Ok((
-                            scope.name(term.binding())?,
-                            matches!(term.direction(), OrderDirection::Descending),
-                        ))
-                    })
-                    .collect::<Result<Vec<_>, Diagnostic>>()?;
-                stages.push(ast(tql::sort(&fields))?);
+            Stage::Sort { .. } | Stage::Offset { .. } | Stage::Limit { .. } => {
+                stages.push(scope.window(stage)?);
             }
-            Stage::Offset { rows } => stages.push(tql::offset(*rows)),
-            Stage::Limit { rows } => stages.push(tql::limit(*rows)),
             Stage::Fetch(document) => {
-                if matches!(plan.pipeline().last(), Some(Stage::Delete { .. })) {
+                if plan.fetched_thing_is_deleted() {
                     let mut captured = stages.clone();
+                    // After-delete windows narrow the returned snapshots.
+                    // The deletion statement still sees the entire match.
+                    for stage in &plan.pipeline()[index + 2..] {
+                        captured.push(scope.window(stage)?);
+                    }
                     let mut complete = document.clone();
                     // Do not let role expansion remove a root from the snapshot
                     // while the deletion statement still selects that root.
@@ -1895,12 +1893,7 @@ struct SnapshotIidInput<'a> {
 }
 
 fn snapshot_iid_inputs(plan: &QueryPlan) -> Vec<SnapshotIidInput<'_>> {
-    if !matches!(plan.pipeline().last(), Some(Stage::Delete { .. }))
-        || !plan
-            .pipeline()
-            .iter()
-            .any(|stage| matches!(stage, Stage::Fetch(_)))
-    {
+    if !plan.fetched_thing_is_deleted() {
         return Vec::new();
     }
     let mut names: BTreeSet<String> = plan
@@ -2719,6 +2712,26 @@ impl Scope<'_> {
                     self.name(*player)?,
                 )]))?],
             )),
+        }
+    }
+
+    fn window(&self, stage: &Stage) -> Result<tql::Stage, Diagnostic> {
+        match stage {
+            Stage::Sort { terms } => {
+                let fields = terms
+                    .iter()
+                    .map(|term| {
+                        Ok((
+                            self.name(term.binding())?,
+                            matches!(term.direction(), OrderDirection::Descending),
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, Diagnostic>>()?;
+                ast(tql::sort(&fields))
+            }
+            Stage::Offset { rows } => Ok(tql::offset(*rows)),
+            Stage::Limit { rows } => Ok(tql::limit(*rows)),
+            _ => unreachable!("validated snapshot answer window"),
         }
     }
 
@@ -3555,6 +3568,35 @@ mod tests {
             "match $doctor isa! doctor; match $doctor isa! $PlanFetchType;
              fetch { \"_iid\": iid($doctor), \"_type\": label($PlanFetchType), \"attributes\": { $doctor.* } };"
         );
+    }
+
+    #[test]
+    fn a_delete_answer_window_only_limits_the_capture() {
+        use type_bridge_contract::id::{TypeId, TypeKind};
+        use type_bridge_contract::query_plan::PlanBuilder;
+        let mut builder = PlanBuilder::new();
+        let doctor = builder.exact(TypeId::new(TypeKind::Entity, "doctor").unwrap());
+        builder
+            .fetch(doctor, vec![])
+            .delete(doctor)
+            .offset(1)
+            .limit(2);
+        let plan = builder
+            .build(
+                &race::schema(),
+                race::purchase_template().managed_semantics().clone(),
+            )
+            .unwrap();
+        let lowered = lower(&plan).unwrap();
+        let capture = tql::render(&lowered.snapshot.unwrap()).unwrap();
+        assert!(capture.contains("offset 1; limit 2;"), "{capture}");
+        let deletion = tql::render(&lowered.query).unwrap();
+        assert!(
+            !deletion.contains("offset") && !deletion.contains("limit"),
+            "{deletion}"
+        );
+        assert!(plan.fetched_thing_is_deleted());
+        assert_eq!(plan.statement_counts(), (1, 1));
     }
 
     #[test]

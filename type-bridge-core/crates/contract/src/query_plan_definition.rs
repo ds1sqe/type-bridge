@@ -1094,15 +1094,10 @@ impl QueryPlan {
     /// Whether the fetched root is deleted by this validated plan.
     #[must_use]
     pub fn fetched_thing_is_deleted(&self) -> bool {
-        let Some(Stage::Delete { items }) = self.pipeline.last() else {
-            return false;
-        };
-        let Some(Stage::Fetch(document)) = self.pipeline.iter().rev().nth(1) else {
-            return false;
-        };
-        items
-            .iter()
-            .any(|item| matches!(item, DeleteItem::Thing { binding } if *binding == document.thing))
+        self.pipeline.windows(2).any(|pair| matches!(pair,
+            [Stage::Fetch(document), Stage::Delete { items }]
+                if items.iter().any(|item| matches!(item, DeleteItem::Thing { binding } if *binding == document.thing))
+        ))
     }
 
     /// Bound given rows, absent for a reusable template.
@@ -1513,7 +1508,7 @@ fn validate_stages(
     let mut scalar_types = BTreeMap::new();
     let mut read_tail = Vec::new();
     let mut reading = false;
-    let mut after_expansion = false;
+    let mut after_write = false;
     let mut rematched = false;
     let mut reduced_dropped = BTreeSet::new();
     let mut fetched: Option<&ThingDocument> = None;
@@ -1559,7 +1554,7 @@ fn validate_stages(
         }
         // A sorted window following a write can retain columns used only
         // for ordering. Its result projection starts a new read segment.
-        let reproject = after_expansion
+        let reproject = after_write
             && matches!(stage, Stage::Select { .. })
             && matches!(spec.pipeline.get(stage_index + 1), Some(Stage::Distinct))
             && matches!(
@@ -1572,10 +1567,16 @@ fn validate_stages(
                 ]
             );
         if stage.is_write() {
-            after_expansion = matches!(stage, Stage::Put { .. })
-                || matches!(stage, Stage::Delete { items } if items.iter().any(|item| matches!(item, DeleteItem::Has { .. } | DeleteItem::Links { .. } | DeleteItem::Players { .. })));
+            after_write = true;
         }
-        if reading && (stage.is_write() || reproject) {
+        // An answer reducer consumes the completed window, including its
+        // offset and limit, rather than aggregating the pre-window rows.
+        let reduce_window = matches!(stage, Stage::Reduce { .. })
+            && matches!(spec.operation, Operation::Write { .. })
+            && read_tail
+                .iter()
+                .any(|s| matches!(s, ReadStage::Offset { .. } | ReadStage::Limit { .. }));
+        if reading && (stage.is_write() || reproject || reduce_window) {
             // A read segment shapes the rows a write runs over (select,
             // require, distinct, sort, offset, limit, in their one order);
             // a reduce would hand the write aggregates instead of things.
@@ -2169,8 +2170,8 @@ fn validate_stages(
                 }
             }
             Stage::Fetch(document) => {
-                let snapshot = stage_index + 2 == spec.pipeline.len()
-                    && matches!(spec.pipeline.last(), Some(Stage::Delete { .. }));
+                let snapshot = matches!(&spec.pipeline[stage_index+1..],
+                    [Stage::Delete { .. }, tail @ ..] if tail.iter().all(|s| matches!(s, Stage::Sort {..} | Stage::Offset {..} | Stage::Limit {..})));
                 if stage_index + 1 != spec.pipeline.len() && !snapshot {
                     return Err(invalid(
                         ErrorCode::QUERY_PLAN_FETCH_NOT_LAST,
@@ -2194,7 +2195,7 @@ fn validate_stages(
                             "a deletion snapshot requires a read-only prefix",
                         ));
                     }
-                    let Some(Stage::Delete { items }) = spec.pipeline.last() else {
+                    let Some(Stage::Delete { items }) = spec.pipeline.get(stage_index + 1) else {
                         unreachable!()
                     };
                     if !matches!(items.as_slice(), [DeleteItem::Thing { binding }] if *binding == document.thing)
