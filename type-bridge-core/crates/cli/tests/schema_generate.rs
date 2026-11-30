@@ -136,13 +136,23 @@ fn schema_generate_bindings_only_embed_authority_without_standalone_json() {
     .expect("schema set writes");
     fs::write(
         root.join("schema/application.yaml"),
-        "format: typebridge.schema/v2\nattributes:\n  person-id: { value: string }\n\
-         entities:\n  person:\n    owns:\n      person-id: { key: true }\n",
+        "format: typebridge.schema/v2\nattributes:\n  person-id: { value: string }\n  get: { value: integer }\n  where: { value: string }\n  replace-player: { value: string }\n\
+         entities:\n  person:\n    owns:\n      person-id: { key: true }\n      get: { card: 1 }\n      where: { card: 1 }\n      replace-player: { card: 1 }\n",
     )
     .expect("schema writes");
 
     let output = run_cli(root, &["schema", "generate"]);
     assert_success(&output, "bindings-only schema generate");
+    let messages = String::from_utf8_lossy(&output.stderr);
+    let model = fs::read_to_string(root.join("generated/python/models/_models_0.py")).unwrap();
+    let stub = fs::read_to_string(root.join("generated/python/models/_models_0.pyi")).unwrap();
+    assert!(messages.contains("Python model Person: schema member where projects to where_"));
+    assert!(model.contains("    where_:"));
+    assert!(stub.contains("    where_: _tb.FieldDescriptor["));
+    assert!(messages.contains("Python model models.Person: schema member get projects to get_"));
+    assert!(messages.contains(
+        "Python model models.Person: schema member replace-player projects to replace_player_"
+    ));
     assert!(
         !String::from_utf8_lossy(&output.stdout).contains("generated schema authority at"),
         "bindings-only generation reported an unconfigured standalone authority: {}",
@@ -150,11 +160,6 @@ fn schema_generate_bindings_only_embed_authority_without_standalone_json() {
     );
 
     let embedded_sources = [
-        (
-            "python",
-            root.join("generated/python/_authority.py"),
-            "SCHEMA_AUTHORITY_BYTES: _Final[bytes] = ",
-        ),
         (
             "typescript",
             root.join("generated/typescript/src/authority.ts"),
@@ -167,7 +172,8 @@ fn schema_generate_bindings_only_embed_authority_without_standalone_json() {
         ),
     ];
     let available = schema_authority_capability_vocabulary();
-    let mut canonical_authority = None;
+    let canonical_authority =
+        fs::read(root.join("generated/python/typebridge/authority.json")).unwrap();
     for (target, path, assignment) in embedded_sources {
         let source = fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("{target} embedded authority reads: {error}"));
@@ -189,14 +195,10 @@ fn schema_generate_bindings_only_embed_authority_without_standalone_json() {
             embedded,
             "{target} did not embed canonical schema-authority bytes",
         );
-        if let Some(expected) = &canonical_authority {
-            assert_eq!(
-                &embedded, expected,
-                "{target} embedded a different authority snapshot",
-            );
-        } else {
-            canonical_authority = Some(embedded);
-        }
+        assert_eq!(
+            embedded, canonical_authority,
+            "{target} authority differs from Python"
+        );
     }
     assert!(
         root.join("generated/c/include/tb_bindingsonly/models.h")

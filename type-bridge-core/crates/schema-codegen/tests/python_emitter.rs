@@ -69,6 +69,7 @@ fn projected(
 }
 
 fn compound_projection(
+    identifier_field: &str,
     resources: &[CodeResourceDigest],
     semantic_fingerprint: SemanticSchemaFingerprint,
 ) -> RuntimeProjection {
@@ -159,7 +160,7 @@ fn compound_projection(
                 FieldTokenProjection::new(
                     owns_identifier.clone(),
                     owns_identifier.clone(),
-                    TargetIdentifier::python("identifier").unwrap(),
+                    TargetIdentifier::python(identifier_field).unwrap(),
                     one,
                     true,
                     false,
@@ -438,10 +439,35 @@ fn rebuild(
 }
 
 #[test]
+fn reserved_model_member_names_are_escaped_and_reported() {
+    // iid is a TypeQL keyword. Use a legal schema label with an explicit
+    // projected field name to exercise that Python collision.
+    let emitter = PythonEmitter::new();
+    let authority = support::authority(COMPOUND_AUTHORITY_SOURCE);
+    for field in ["iid", "where"] {
+        let projection = compound_projection(
+            field,
+            &emitter.code_resources().unwrap(),
+            authority.resolved_schema().semantic_fingerprint().clone(),
+        );
+        let escaped = format!("{field}_");
+        assert!(
+            emitter
+                .model_member_escapes(&projection)
+                .iter()
+                .any(|notice| notice.owner == "models.Person"
+                    && notice.label == "identifier"
+                    && notice.projected == escaped)
+        );
+    }
+}
+
+#[test]
 fn emits_exact_deterministic_compound_package_with_migration_resource() {
     let emitter = PythonEmitter::new();
     let authority = support::authority(COMPOUND_AUTHORITY_SOURCE);
     let projection = compound_projection(
+        "identifier",
         &emitter.code_resources().unwrap(),
         authority.resolved_schema().semantic_fingerprint().clone(),
     );
@@ -454,6 +480,7 @@ fn emits_exact_deterministic_compound_package_with_migration_resource() {
             "__init__.py",
             "__init__.pyi",
             "_authority.py",
+            "_binding_types.pyi",
             "_models.py",
             "_models.pyi",
             "_query.py",
@@ -461,8 +488,16 @@ fn emits_exact_deterministic_compound_package_with_migration_resource() {
             "_runtime.py",
             "_runtime.pyi",
             "_schema.py",
+            "models/__init__.py",
+            "models/__init__.pyi",
+            "models/_attributes_0.py",
+            "models/_attributes_0.pyi",
+            "models/_models_0.py",
+            "models/_models_0.pyi",
             "py.typed",
+            "typebridge/authority.json",
             "typebridge/migration-history.json",
+            "typebridge/runtime-projection.json",
         ]
     );
     let source = std::str::from_utf8(first.get("_models.py").unwrap()).unwrap();
@@ -530,7 +565,7 @@ fn emits_exact_deterministic_compound_package_with_migration_resource() {
     assert!(schema.contains("PROJECTION_FINGERPRINT_JSON"));
     assert!(schema.contains("PLAYING_FACTS = _MappingProxyType({"));
     let authority_source = std::str::from_utf8(first.get("_authority.py").unwrap()).unwrap();
-    assert!(authority_source.contains("typebridge.schema-authority/v1"));
+    assert!(authority_source.contains("authority.json"));
     assert!(authority_source.contains("SCHEMA_AUTHORITY_BYTES"));
     assert!(!authority_source.contains("DECLARED_SCHEMA_BYTES"));
     assert!(!authority_source.contains("MANAGED_SCOPE_ID"));
@@ -603,6 +638,7 @@ fn rejects_mutated_resource_evidence() {
     resources.sort_by(|left, right| left.id().cmp(right.id()));
     let authority = support::authority(COMPOUND_AUTHORITY_SOURCE);
     let projection = compound_projection(
+        "identifier",
         &resources,
         authority.resolved_schema().semantic_fingerprint().clone(),
     );
@@ -622,6 +658,7 @@ fn rejects_public_name_collisions_and_missing_parents() {
     let resources = emitter.code_resources().unwrap();
     let authority = support::authority(COMPOUND_AUTHORITY_SOURCE);
     let projection = compound_projection(
+        "identifier",
         &resources,
         authority.resolved_schema().semantic_fingerprint().clone(),
     );

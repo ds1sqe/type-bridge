@@ -214,7 +214,10 @@ fn shared_schema_preserves_canonical_ids_and_target_specific_evidence() {
     assert_embeds_fingerprints(&python_package, "_schema.py", &python);
     assert_embeds_fingerprints(&typescript_package, "src/schema.ts", &typescript);
     assert_embeds_fingerprints(&rust_package, "src/schema.rs", &rust);
-    assert_embeds_authority(&python_package, "_authority.py", &authority);
+    assert_eq!(
+        python_package.get("typebridge/authority.json").unwrap(),
+        encode_schema_authority(&authority)
+    );
     assert_embeds_authority(&typescript_package, "src/authority.ts", &authority);
     assert_embeds_authority(&rust_package, "src/schema.rs", &authority);
     assert!(c_package.get("include/cross_binding/models.h").is_some());

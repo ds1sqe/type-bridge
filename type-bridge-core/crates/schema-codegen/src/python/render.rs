@@ -31,6 +31,10 @@ macro_rules! canonical_text {
     ($value:expr) => {{ String::from_utf8(to_canonical_json($value)?).expect("canonical JSON output is UTF-8") }};
 }
 
+#[path = "models.rs"]
+mod models;
+pub(super) use models::member_escapes;
+
 pub(super) fn render(
     projection: &RuntimeProjection,
     authority: &EmbeddedAuthority,
@@ -41,10 +45,12 @@ pub(super) fn render(
     py_typed: &[u8],
 ) -> Result<GeneratedPackage, Diagnostic> {
     validate_projection(projection)?;
-    GeneratedPackage::try_new([
+    let mut files = vec![
         (
             "_authority.py".to_owned(),
-            finish(render_authority(authority)?),
+            finish(String::from(
+                "from importlib.resources import files as _files\nfrom typing import Final as _Final\n\nSCHEMA_AUTHORITY_BYTES: _Final[bytes] = _files(__package__).joinpath(\"typebridge\", \"authority.json\").read_bytes()\n",
+            )),
         ),
         (
             "__init__.py".to_owned(),
@@ -69,14 +75,25 @@ pub(super) fn render(
         ("_schema.py".to_owned(), finish(render_schema(projection)?)),
         ("py.typed".to_owned(), py_typed.to_vec()),
         (MIGRATION_HISTORY_BUNDLE_RESOURCE.to_owned(), Vec::new()),
-    ])
-}
-
-fn render_authority(authority: &EmbeddedAuthority) -> Result<String, Diagnostic> {
-    Ok(format!(
-        "from __future__ import annotations\n\nfrom typing import Final as _Final\n\nSCHEMA_AUTHORITY_BYTES: _Final[bytes] = {}.encode(\"utf-8\")\n",
-        python_string(&authority.canonical_envelope_json)?,
-    ))
+    ];
+    let mut bindings = String::new();
+    for id in projection.emission().model_shells() {
+        if matches!(id.kind(), TypeKind::Entity | TypeKind::Relation) {
+            render_binding_stub(&mut bindings, projection, &projection.models()[id])?;
+        }
+    }
+    if !bindings.is_empty() {
+        let mut header = String::new();
+        if bindings.contains("_BoundRole[Never]") {
+            header.push_str("from typing import Never\n");
+        }
+        render_model_query_imports(&mut header, &bindings);
+        header.push_str("from . import _models  # pyright: ignore[reportPrivateUsage]\n\n");
+        header.push_str(&bindings);
+        files.push(("_binding_types.pyi".into(), finish(header)));
+    }
+    files.extend(models::emit(projection, authority)?);
+    GeneratedPackage::try_new(files)
 }
 
 fn finish(mut source: String) -> Vec<u8> {
@@ -266,7 +283,7 @@ fn render_init(projection: &RuntimeProjection, stub: bool) -> String {
         output.push_str(query_imports);
     }
     exports.sort();
-    output.push_str("\n__all__ = (\n");
+    output.push_str("\n__all__: tuple[str, ...] = (\n");
     for name in exports {
         let _ = writeln!(output, "    \"{name}\",");
     }
@@ -281,10 +298,9 @@ fn import(output: &mut String, name: &str) {
 fn render_schema(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
     let semantic = canonical_text!(projection.semantic_fingerprint());
     let fingerprint = canonical_text!(projection.projection_fingerprint());
-    let complete = canonical_text!(projection);
     let mut output = String::from(
         "from __future__ import annotations\n\n\
-         from types import MappingProxyType as _MappingProxyType\nfrom typing import Final\n\
+         from importlib.resources import files as _files\nfrom types import MappingProxyType as _MappingProxyType\nfrom typing import Final\n\
          from ._runtime import load_mapping as _load_mapping\n\n",
     );
     let _ = writeln!(
@@ -297,11 +313,7 @@ fn render_schema(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
         "PROJECTION_FINGERPRINT_JSON: Final[str] = {}",
         python_string(&fingerprint)?
     );
-    let _ = writeln!(
-        output,
-        "RUNTIME_PROJECTION_JSON: Final[str] = {}",
-        python_string(&complete)?
-    );
+    output.push_str("RUNTIME_PROJECTION_JSON: Final[str] = _files(__package__).joinpath(\"typebridge\", \"runtime-projection.json\").read_text(encoding=\"utf-8\")\n");
     output.push_str("\nPLAYING_FACTS = _MappingProxyType({\n");
     for (id, playing) in projection.playing_facts() {
         if let Some(documentation) = documentation_annotation(playing.annotations()) {
@@ -379,7 +391,19 @@ fn render_models(projection: &RuntimeProjection, stub: bool) -> Result<String, D
         if matches!(id.kind(), TypeKind::Entity | TypeKind::Relation) {
             let model = &projection.models()[id];
             if stub {
-                render_binding_stub(&mut body, projection, model)?;
+                let name = model.target_name().as_str();
+                writeln!(
+                    body,
+                    "from ._binding_types import Subtypes{name} as _Subtypes{name}"
+                )
+                .unwrap();
+                if !model.declaration().is_abstract() {
+                    writeln!(
+                        body,
+                        "from ._binding_types import Exact{name} as _Exact{name}"
+                    )
+                    .unwrap();
+                }
             } else {
                 let field_names = model
                     .query_tokens()
@@ -843,13 +867,13 @@ fn render_binding_stub(
         let attr = projection.models()[&attribute].target_name();
         let _ = writeln!(
             output,
-            "    @property\n    def {}(self) -> _BoundField[{}, {owner}]: ...",
+            "    @property\n    def {}(self) -> _BoundField[_models.{}, _models.{owner}]: ...",
             field.target_name().as_str(),
             attr.as_str()
         );
     }
     for role in model.query_tokens().roles().values() {
-        let bindings = compatible_role_bindings(projection, role.accepted_players())?;
+        let bindings = compatible_role_bindings(projection, role.accepted_players(), "_models.")?;
         let _ = writeln!(
             output,
             "    @property\n    def {}(self) -> _BoundRole[{bindings}]: ...",
@@ -862,12 +886,12 @@ fn render_binding_stub(
     if !model.declaration().is_abstract() {
         let _ = writeln!(
             output,
-            "class _Exact{owner}(_Members{owner}, _BoundVar[{owner}]): ..."
+            "class Exact{owner}(_Members{owner}, _BoundVar[_models.{owner}]): ..."
         );
     }
     let _ = writeln!(
         output,
-        "class _Subtypes{owner}(_Members{owner}, _SubtypeBoundVar[{owner}]): ...\n"
+        "class Subtypes{owner}(_Members{owner}, _SubtypeBoundVar[_models.{owner}]): ...\n"
     );
     Ok(())
 }
@@ -960,7 +984,7 @@ fn render_descriptors(
         } else {
             &logical
         };
-        let compatible = compatible_role_bindings(projection, token.accepted_players())?;
+        let compatible = compatible_role_bindings(projection, token.accepted_players(), "")?;
         if let Some(documentation) = documentation_annotation(token.annotations()) {
             render_python_doc_comment(output, "    ", documentation);
         }
@@ -1486,6 +1510,7 @@ fn projected_union(
 fn compatible_role_bindings(
     projection: &RuntimeProjection,
     accepted_players: &BTreeSet<TypeId>,
+    prefix: &str,
 ) -> Result<String, Diagnostic> {
     // An exact abstract binding can hydrate any concrete descendant.
     let incompatible_ancestors: BTreeSet<_> = projection
@@ -1502,9 +1527,12 @@ fn compatible_role_bindings(
             .models()
             .get(player)
             .ok_or_else(|| facet_error("role token references an absent player model"))?;
-        bindings.insert(format!("_BoundVar[{}]", projected.target_name().as_str()));
         bindings.insert(format!(
-            "_SubtypeBoundVar[{}]",
+            "_BoundVar[{prefix}{}]",
+            projected.target_name().as_str()
+        ));
+        bindings.insert(format!(
+            "_SubtypeBoundVar[{prefix}{}]",
             projected.target_name().as_str()
         ));
         for ancestor in projected.complete_read().nominal_upcasts() {
@@ -1515,10 +1543,13 @@ fn compatible_role_bindings(
             if ancestor.declaration().is_abstract()
                 && !incompatible_ancestors.contains(ancestor.id())
             {
-                bindings.insert(format!("_BoundVar[{}]", ancestor.target_name().as_str()));
+                bindings.insert(format!(
+                    "_BoundVar[{prefix}{}]",
+                    ancestor.target_name().as_str()
+                ));
             }
             bindings.insert(format!(
-                "_SubtypeBoundVar[{}]",
+                "_SubtypeBoundVar[{prefix}{}]",
                 ancestor.target_name().as_str()
             ));
         }

@@ -67,6 +67,7 @@ from generated_package import (
     qualifying_score,
     sum_,
 )
+from generated_package import models as inputs
 from generated_package import (
     query as open_query,
 )
@@ -74,6 +75,7 @@ from type_bridge_core import DynamicExpr, Pending
 from type_bridge_core import Transaction as StagedTransaction
 
 from type_bridge import Iid
+from type_bridge.model_values import FieldToken as InputField
 from type_bridge.session import Database
 
 
@@ -584,3 +586,14 @@ canonical_person_filter.delete()
 assert_type(canonical_person_filter.update(person), WriteResult[Person])
 
 assert_type(DynamicExpr.iid(Iid("0xa1")), DynamicExpr)
+
+
+def pydantic_constructors(person: inputs.Person) -> None:
+    assert_type(inputs.Counter(counter_value=7).counter_value, inputs.CounterValue)
+    assert_type(inputs.Counter(counter_value=inputs.CounterValue(7)), inputs.Counter)
+    assert_type(inputs.Counter.counter_value, InputField[inputs.CounterValue])
+    assert_type(inputs.Employment(employee=person).employee, inputs.Person)
+    assert_type(
+        inputs.Container(item=[inputs.Event(subject=person)]).item,
+        list[inputs.Event | inputs.EventRef],
+    )

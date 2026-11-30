@@ -1354,6 +1354,7 @@ fn generate_binding_package(
             )
             .map_err(display_schema_diagnostics)?;
             escapes.extend(notices);
+            escapes.extend(emitter.model_member_escapes(&projection));
             emitter.emit(&projection, authority)
         }
         BindingTarget::TypeScript => {

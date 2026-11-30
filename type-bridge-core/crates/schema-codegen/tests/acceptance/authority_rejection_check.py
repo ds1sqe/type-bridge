@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ast
 import hashlib
 import json
 import shutil
@@ -14,8 +13,6 @@ STAGE = Path(__file__).resolve().parent
 SOURCE = STAGE / "generated_ordered"
 FOREIGN = STAGE / "generated_variant"
 MAX_SCHEMA_AUTHORITY_BYTES = 16 * 1024 * 1024
-PREFIX = "SCHEMA_AUTHORITY_BYTES: _Final[bytes] = "
-SUFFIX = '.encode("utf-8")'
 
 
 def canonical(value: object) -> bytes:
@@ -23,16 +20,7 @@ def canonical(value: object) -> bytes:
 
 
 def envelope(package: Path) -> str:
-    line = next(
-        line
-        for line in (package / "_authority.py").read_text().splitlines()
-        if line.startswith(PREFIX)
-    )
-    expression = line.removeprefix(PREFIX).removesuffix(SUFFIX)
-    value = ast.literal_eval(expression)
-    if not isinstance(value, str):
-        raise AssertionError("generated authority constant is not a string")
-    return value
+    return (package / "typebridge/authority.json").read_text()
 
 
 def fingerprint(content: object) -> str:
@@ -79,11 +67,7 @@ def reject(name: str, authority: str) -> None:
     package = STAGE / package_name
     shutil.rmtree(package, ignore_errors=True)
     shutil.copytree(SOURCE, package)
-    (package / "_authority.py").write_text(
-        "from __future__ import annotations\n\n"
-        "from typing import Final as _Final\n\n"
-        f"{PREFIX}{authority!r}{SUFFIX}\n"
-    )
+    (package / "typebridge/authority.json").write_text(authority)
     probe = (
         "import importlib, json\n"
         "try:\n"

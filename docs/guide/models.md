@@ -29,6 +29,50 @@ keyword constructors, TypeScript uses `create(...)` and `bigint` for integer
 values, and Rust separates create values from hydrated models. They preserve the
 same labels, cardinalities, roles, keys, and query outcomes.
 
+## Python model values
+
+Import Pydantic models from the generated package’s `models` submodule.
+For a schema with a string key `sku` and an integer `stock`:
+
+```python
+from inventory import Item as ManagedItem
+from inventory.models import Item, Stock
+
+item = Item(sku="ABC", stock=Stock(4))
+assert item.stock.value == 4
+assert Item.model_validate_json(item.model_dump_json()) == item
+
+stored = ManagedItem.manager(db).get_by_iid(iid)
+if stored is not None:
+    snapshot = Item.decode_snapshot(stored.encode_snapshot())
+    assert snapshot.iid == stored.iid
+```
+
+Constructors accept raw scalars or their generated attribute classes.
+Optional fields default to `None` and collection fields accept lists.
+Relation fields accept their projected player classes. On a class, a field
+such as `Item.stock` is a schema token. On an instance it is the stored
+nominal attribute. JSON uses decimal text and canonical temporal strings
+to preserve nanoseconds, zone names and duration months.
+
+During the transition, package-root classes retain the manager, query and
+recording APIs. Each family installs the same authority and projection
+with its own exact class registrations. Pass canonical create, reference
+or snapshot bytes between families. To decode a relation create, use its
+package-root codec. Its wire record carries each player’s reference keys
+or IID. A relation snapshot also carries the projected player data.
+Package-root archive codecs accept records from either family.
+Struct codecs remain at the package root.
+
+The model generator first uses the projection’s Python member name.
+It appends an underscore for method collisions such as `get` → `get_`
+and `json` → `json_`. For names starting with `model_` or an underscore it
+prefixes `field_`, e.g. `model-dump` → `field_model_dump`. It adds further
+underscores if the schema already uses that spelling. Generation reports
+each affected model, original label and Python spelling. The generated class’s
+`__tb_field_names__` maps changed projection names to constructor keywords.
+TypeDB labels and canonical records retain their schema identities.
+
 ## Continue
 
 - [Generated CRUD and transactions](crud.md)

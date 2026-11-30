@@ -69,6 +69,14 @@ impl PythonEmitter {
         Ok(resources)
     }
 
+    /// Additional member spellings in the generated Pydantic models subpackage.
+    pub fn model_member_escapes(
+        &self,
+        projection: &RuntimeProjection,
+    ) -> Vec<type_bridge_schema::MemberEscape> {
+        render::member_escapes(projection)
+    }
+
     /// Emit one deterministic package bound to exact verified schema authority.
     pub fn emit(
         &self,

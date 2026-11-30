@@ -11,6 +11,7 @@ import importlib
 import importlib.util
 import json
 import logging
+import math
 import os
 import socket
 import stat
@@ -3119,6 +3120,30 @@ def test_sdk_serialization_live(
     direct_person_bytes = direct_person.encode_snapshot()
     direct_employment_bytes = direct_employment.encode_snapshot()
 
+    models = importlib.import_module(f"{generated.__name__}.models")
+    hydrated = models.Person.decode_snapshot(direct_person_bytes)
+    assert hydrated.iid == direct_person.iid
+    assert hydrated.encode_snapshot() == direct_person_bytes
+    assert hydrated.model_dump(exclude_none=True) == {
+        "aliases": [],
+        "identifier": "v5-live-person",
+        "score": 70,
+        "val_bool": True,
+        "val_constrained": 55,
+        "val_date": date(2026, 8, 3),
+        "val_datetime": datetime(2026, 8, 3, 3, 55),
+        "val_datetime_tz": datetime(2026, 8, 3, 3, 55, tzinfo=UTC),
+        "val_decimal": Decimal("128.45"),
+        "val_double": 8.14,
+        "val_duration": timedelta(days=6),
+    }
+    link = models.Employment.decode_snapshot(direct_employment_bytes)
+    assert link.employee.iid == hydrated.iid
+    copied = link.model_copy(deep=True)
+    assert copied == link and copied.employee is not link.employee
+    assert copied.employee.iid is link.employee.iid
+    assert link.encode_snapshot() == direct_employment_bytes
+
     generated_file = generated.__file__
     assert generated_file is not None
     stage = Path(generated_file).resolve().parent.parent
@@ -3236,7 +3261,8 @@ def test_generated_temporal_fidelity_live(
     _, provider_schema, _ = _acceptance_contract(clean_db)
     clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
     people = generated.Person.manager(clean_db)
-    person: Any = _make_generated_person(generated, "temporal-fidelity", 1)
+    person: Any = _make_generated_person(generated, "temporal-fidelity", 2**63 - 1)
+    person.val_double = generated.ValDouble(-0.0)
     person.val_date = generated.ValDate("-0001-01-01")
     person.val_datetime = generated.ValDatetime("2024-01-01T00:00:00.123456789")
     person.val_datetime_tz = generated.ValDatetimeTz(
@@ -3259,6 +3285,16 @@ def test_generated_temporal_fidelity_live(
     assert stored.val_date.canonical == "-0001-01-01"
     assert stored.val_duration.canonical == "P1M"
     assert stored.val_decimal.value == Decimal("0.0000001")
+    models = importlib.import_module(f"{generated.__name__}.models")
+    projected = models.Person.decode_snapshot(stored.encode_snapshot())
+    assert projected.model_copy(deep=True) == projected
+    dumped = projected.model_dump()
+    assert dumped["score"] == 2**63 - 1
+    assert math.copysign(1.0, dumped["val_double"]) == -1.0
+    for field in ("val_datetime", "val_datetime_tz", "val_duration", "val_date"):
+        assert dumped[field] == getattr(stored, field).canonical
+    assert models.Person.model_validate_json(projected.model_dump_json()).model_dump() == dumped
+
     for attribute in (
         stored.val_datetime,
         stored.val_datetime_tz,
@@ -3274,6 +3310,14 @@ def test_generated_temporal_fidelity_live(
     people.put(stored)
     assert clean_db.execute_query(query) == before
     assert people.get_by_iid(person.iid).score.value == 2
+
+    offset_timestamp = "2024-01-01T00:00:00.123456789+02:00"
+    stored.val_datetime_tz = generated.ValDatetimeTz(offset_timestamp)
+    stored.score = generated.Score(-(2**63))
+    people.update(stored)
+    offset_snapshot = models.Person.decode_snapshot(people.get_by_iid(person.iid).encode_snapshot())
+    assert offset_snapshot.val_datetime_tz.canonical == offset_timestamp
+    assert offset_snapshot.score.value == -(2**63)
 
 
 @pytest.mark.parametrize("form", ["hydrated", "canonical", "native"])

@@ -36,6 +36,7 @@ from generated_package import (
     qualifying_score,
     sum_,
 )
+from generated_package import models as inputs
 from type_bridge_core import DynamicExpr
 from type_bridge_core import Transaction as StagedTransaction
 
@@ -282,3 +283,10 @@ def reject_abstract_and_null() -> None:
     query_session.select(person_var).where(
         person_var.score == None  # noqa: E711  # E: absence_in_where:reportDeprecated,reportArgumentType
     )
+
+
+def reject_model_inputs(robot: inputs.Robot) -> None:
+    inputs.Counter(counter_value="7")  # E: pydantic_wrong_scalar:reportArgumentType
+    inputs.Counter()  # E: pydantic_missing_field:reportCallIssue
+    inputs.Employment(employee=robot)  # E: pydantic_wrong_player:reportArgumentType
+    inputs.Container(item=[robot])  # E: pydantic_wrong_list_element:reportArgumentType
