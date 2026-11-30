@@ -248,7 +248,10 @@ step cannot narrow. Every condition gates
 every write, so a plan that matches nothing writes nothing, and one plan is a
 complete conditional write. Which writes make it race-safe is in
 [Concurrency and conditional writes](concurrency.md). Written models, with
-their players, are read back after the write.
+their players, are read back after the write. To return both updated models,
+end the plan with `select(buyer, item)`. Each row is an `[Account, Item]`
+tuple in that order. After a write, each selected column must be a model
+that the write reads, creates or updates and that still exists.
 
 ## Transactions
 

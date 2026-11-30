@@ -79,8 +79,12 @@ export async function steps(): Promise<void> {
   const g2 = await db.write(plan(actor.set({ score: 0n }), Employee.insert({ identifier: "E2", partyName: "Ed", rank: 2n })));
   is<typeof g2, Models.Employee | null>(true);
   const lines = Interaction.where(Interaction.target.eq(target), Interaction.nickname.startsWith("f"));
-  const h = await db.write(plan(actor.set({ score: 1n }), select(lines, actor)));
+  const recorded = Interaction.get("X1").where(Interaction.actor.eq(actor));
+  const update = plan(actor.set({ score: 1n }), recorded.set({ nickname: "updated" }), select(recorded, actor));
+  const h = await db.write(update);
   is<typeof h, [Models.Interaction, Models.Person][]>(true);
+  // @ts-expect-error a final select still requires a write transaction after set
+  await db.read(update);
   const i = await db.read(select(target, optional(lines), target.score).limit(10));
   is<typeof i, [Models.Person, Models.Interaction | null, bigint][]>(true);
   const j = await db.read(cross(Person.all(), Interaction.all()).limit(10));

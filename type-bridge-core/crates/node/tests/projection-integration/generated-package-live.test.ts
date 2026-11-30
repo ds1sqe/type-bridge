@@ -2504,6 +2504,28 @@ test("generated step values read, write and stage directly and over the proxy", 
       assert.equal(line.target.identifier.value, second);
       assert.ok(String(purchase.explain()).includes("insert"));
 
+      const recorded = Interaction.get(`X${suffix}`).where(Interaction.actor.eq(actor));
+      const updated = await target.write(plan(
+        actor.set({ score: actor.score.sub(1n) }),
+        recorded.set({ nickname: "updated" }),
+        select(recorded, actor),
+      ));
+      assert.equal(updated.length, 1);
+      const [[interaction, updatedActor]] = updated;
+      assert.ok(interaction.iid.equals(line.iid));
+      assert.ok(updatedActor.iid.equals(p1.iid));
+      assert.equal(interaction.nickname.value, "updated");
+      assert.equal(updatedActor.score.value, 5n);
+      for (const [selection, code] of [
+        [select(actor, Person.get(second)), "plan_returning_models_after_write"],
+        [select(actor, actor.score), "query_plan_step_write_value"],
+      ] as const) {
+        const refused = plan(actor.set({ score: 99n }), recorded.set({ nickname: "refused" }), selection);
+        await assert.rejects(target.write(refused), { code });
+        assert.equal((await target.read(actor.one())).score.value, 5n);
+        assert.equal((await target.read(recorded.one())).nickname.value, "updated");
+      }
+
       // A page and its total in one read transaction.
       const ours = Person.where(Person.identifier.endsWith(suffix));
       const [page, total] = await target.read((tx: any) => [
