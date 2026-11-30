@@ -194,7 +194,7 @@ type LiteralInput<F> = FieldObject & { readonly [N in keyof F as N extends Requi
   & { readonly [N in keyof F as N extends Required<F> ? never : N]?: Literal<F[N]> };
 type AnyInput<F> = FieldObject & { readonly [N in keyof F as N extends Required<F> ? N : never]: Input<F[N]> }
   & { readonly [N in keyof F as N extends Required<F> ? never : N]?: Input<F[N]> };
-type SetInput<M, F> = { readonly [N in Settable<F>]?: InputOf<F[N]> | Expr<M, InputOf<F[N]>> };
+type SetInput<M, F> = { readonly [N in Settable<F>]?: InputOf<F[N]> | Expr<M, InputOf<F[N]>> | (F[N] extends Opt<unknown, unknown> ? null : never) };
 type PlayerInput<F> = { readonly [N in Players<F>]?: F[N] extends Role<infer P, boolean> ? Thing<P> : never };
 type KeyName<F> = { [N in keyof F]: F[N] extends Key<unknown, unknown> ? N : never }[keyof F];
 type SingleKey<F> = [KeyName<F>] extends [never] ? never : [KeyName<F>] extends [infer K] ? (K extends keyof F ? ([Exclude<KeyName<F>, K>] extends [never] ? K : never) : never) : never;
@@ -210,7 +210,7 @@ export type Binding<M, F> = {
   sort(...keys: SortTerm<M>[]): Binding<M, F>;
   offset(rows: number): Binding<M, F>;
   limit(rows: number): Binding<M, F>;
-  /** Write the fields once per row; the plan answers the models it wrote. */
+  /** Write the fields once per row and return the updated models. Use null to clear an optional field. */
   set(values: SetInput<M, F>): Rows<M, "write">;
   /** Delete the matched things; the plan answers their models as deleted snapshots. */
   delete(): Rows<M, "write">;
@@ -670,16 +670,23 @@ class StepBinding extends StepRows {
 
   set(values: Readonly<Record<string, unknown>>): StepRows {
     const owns: string[] = [];
+    const clears: string[] = [];
     const lowered: ((self: Self) => NativeStepValue)[] = [];
     for (const [name, value] of Object.entries(values)) {
       if (value === undefined) continue;
       const spec = this.model.field(name);
+      if (value === null) {
+        clears.push(spec.owns);
+        continue;
+      }
       owns.push(spec.owns);
       lowered.push((self) => operand(this.pkg, spec.kind, value, self));
     }
     return this.written((step) => {
       const fields = lowered.map((lower) => lower(this.thing));
-      return call(() => step.set(this.thing, owns, fields));
+      // An empty set is still a write stage.
+      const updated = fields.length || !clears.length ? call(() => step.set(this.thing, owns, fields)) : step;
+      return clears.length ? call(() => updated.unset(this.thing, clears)) : updated;
     });
   }
 

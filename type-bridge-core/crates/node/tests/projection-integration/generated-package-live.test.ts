@@ -2576,7 +2576,7 @@ test("generated step models hydrate concrete subtypes and role players directly 
     await symlink(NODE_RUNTIME_PACKAGE, resolve(scope, "node"), process.platform === "win32" ? "junction" : "dir");
     await copyFile(resolve(fixture, "check.ts"), resolve(stage, "src/check.ts"));
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["-p", "tsconfig.json"], stage);
-    const { Party, Staff, Chief, Vendor, Robot, Observation, Roster, connectProxy } = await import(pathToFileURL(resolve(stage, "dist/index.js")).href);
+    const { Party, Staff, Chief, Vendor, Robot, Observation, Roster, connectProxy, plan } = await import(pathToFileURL(resolve(stage, "dist/index.js")).href);
 
     assert.equal(Object.hasOwn(Party, "exact"), false);
     assert.equal(Object.hasOwn(Observation, "get"), false);
@@ -2620,7 +2620,13 @@ test("generated step models hydrate concrete subtypes and role players directly 
       assert.equal(await target.read(Vendor.get(`${route}-vendor`).where(Vendor.tag.isPresent()).exists()), false);
       await assert.rejects(target.write(binding.set({ title: binding.tag })), { code: "query_plan_step_write_multiplies" });
       assert.equal((await target.read(binding.one())).title.value, "old");
-      const [written] = await target.write(binding.set({ title: "new" }));
+      for (const values of [{}, { nick: undefined }]) {
+        const emptySet = binding.set(values);
+        assert.deepEqual(await target.write(emptySet), [chief]);
+        assert.throws(() => plan(binding.set({ nick: null }), emptySet).explain(),
+          { code: "query_plan_step_write_multiplies" });
+      }
+      const [written] = await target.write(binding.set({ title: "new", nick: undefined }));
       const parties = Party.where(Party.code.startsWith(route));
       const family = await target.read(parties.sort(parties.code));
       assert.equal(family.length, 2);
@@ -2650,13 +2656,21 @@ test("generated step models hydrate concrete subtypes and role players directly 
       assert.equal(sibling.nick, null);
       assert.deepEqual(sibling.tag, []);
 
-      const [updated] = await target.write(Staff.get(code).set({ title: "promoted" }));
-      assert.ok(updated.iid.equals(chief.iid));
-      assert.equal((await target.read(Chief.get(code).one())).title.value, "promoted");
-      await target.write(Staff.insert({ code: `${route}-staff`, title: "staff", weight: 1n, at }));
+      await target.write(Staff.insert({ code: `${route}-staff`, title: "staff", nick: "S", weight: 1n, at }));
+      const firstStaff = Staff.where(Staff.code.startsWith(route)).sort(Staff.code).limit(1);
+      const updated = await target.write(firstStaff.set({ nick: null, title: "promoted" }));
+      assert.equal(updated.length, 1);
+      assert.ok(updated[0].iid.equals(chief.iid));
+      assert.equal(updated[0].title.value, "promoted");
+      assert.equal(updated[0].nick, null);
+      assert.equal((await target.read(binding.one())).nick, null);
+      assert.equal(await target.write(binding.set({ nick: null }).count()), 1n);
+      assert.throws(() => plan(binding.set({ nick: null }), binding.set({ title: "later" })).explain(),
+        { code: "query_plan_step_write_multiplies" });
       const exactStaff = await target.read(Staff.exact().where(Staff.code.startsWith(route)));
       assert.equal(exactStaff.length, 1);
       assert.equal(exactStaff[0].code.value, `${route}-staff`);
+      assert.equal(exactStaff[0].nick.value, "S");
       assert.ok((await target.read(Party.all())).some((model: { iid: IidValue }) => model.iid.equals(chief.iid)));
 
       const recordedAt = route === "direct" ? "2026-01-01T08:00:00Z" : "2026-01-02T08:00:00Z";

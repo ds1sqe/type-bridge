@@ -198,7 +198,7 @@ type AnyInput<F> = FieldObject & {
     readonly [N in keyof F as N extends Required<F> ? never : N]?: Input<F[N]>;
 };
 type SetInput<M, F> = {
-    readonly [N in Settable<F>]?: InputOf<F[N]> | Expr<M, InputOf<F[N]>>;
+    readonly [N in Settable<F>]?: InputOf<F[N]> | Expr<M, InputOf<F[N]>> | (F[N] extends Opt<unknown, unknown> ? null : never);
 };
 type PlayerInput<F> = {
     readonly [N in Players<F>]?: F[N] extends Role<infer P, boolean> ? Thing<P> : never;
@@ -217,7 +217,7 @@ export type Binding<M, F> = {
     sort(...keys: SortTerm<M>[]): Binding<M, F>;
     offset(rows: number): Binding<M, F>;
     limit(rows: number): Binding<M, F>;
-    /** Write the fields once per row; the plan answers the models it wrote. */
+    /** Write the fields once per row and return the updated models. Use null to clear an optional field. */
     set(values: SetInput<M, F>): Rows<M, "write">;
     /** Delete the matched things; the plan answers their models as deleted snapshots. */
     delete(): Rows<M, "write">;

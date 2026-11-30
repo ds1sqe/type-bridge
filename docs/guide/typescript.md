@@ -214,9 +214,11 @@ including an empty array for an empty input.
 An insert of one literal object answers its model. An insert that reads a
 binding, as a player or a field value, inserts once per match and answers the
 models. `put` returns the matching models, inserting one if none exists
-(TypeQL `put`). `set`
-writes the given fields on every matched thing and answers the models as
-written; the type checker refuses a key or a many-valued field. `delete`
+(TypeQL `put`). `set` writes the given fields on every matched thing and
+returns the updated models. Use `null` to clear an optional field. A mixed
+`set` writes the new values first, then clears the fields marked `null`.
+A clear must be the last write in the statement. The type checker refuses
+changes to keys and many-valued fields. `delete`
 answers the deleted models, marked `deleted`; `count()` after a write answers
 the number without reading models back. `link({ buyer })` and
 `unlink({ buyer })` add and remove players of matched relations. The players

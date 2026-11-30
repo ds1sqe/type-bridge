@@ -539,6 +539,7 @@ export interface NativeStep {
   offset(rows: number): NativeStep;
   limit(rows: number): NativeStep;
   set(thing: NativeStepThing, owns: string[], values: NativeStepValue[]): NativeStep;
+  unset(thing: NativeStepThing, owns: string[]): NativeStep;
   delete(thing: NativeStepThing): NativeStep;
   link(relation: NativeStepThing, role: string, player: NativeStepThing, unlink: boolean): NativeStep;
   first(): NativeStep;

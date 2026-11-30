@@ -136,6 +136,11 @@ export async function steps(): Promise<void> {
   plan(Person.all().count(), lines);
   // @ts-expect-error wrong value type
   actor.set({ score: "x" });
+  actor.set({ nickname: null, score: 1n });
+  // @ts-expect-error a required field cannot be cleared
+  actor.set({ score: null });
+  // @ts-expect-error a key cannot be cleared
+  actor.set({ identifier: null });
   // @ts-expect-error the key cannot be set
   actor.set({ identifier: "x" });
   // @ts-expect-error a many-valued field is not set
