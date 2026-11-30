@@ -1019,8 +1019,12 @@ is offline:
    transplant the other head's exclusive path onto it, then author
    `current -> W` as `resolve-schema-delta`. The exclusive path is the other
    head's apply path from a database holding the common ancestors of both
-   heads: that set is parent-closed and its frontier is the base, so a join
-   on the path continues through the parent above the base. Steps of the
+   heads. If that set has several maximal members, a path through a join
+   may contain steps the receiving head already ran. Before copying any
+   steps, refuse with `migration_merge_common_cut_unproven` if such a path
+   contains a data step or backfill. The diagnostic names the first join
+   (`join`), the first manifest carrying either kind of step
+   (`migration_id`), and the receiving `head`. Steps of the
    `k`-th manifest of the path are named `t<k>-<step id>`; a delta's
    assertions are `<delta id>-assert-<operation>-<n>`. When the result has
    steps it is the arm `NNNN_N-arm-<i>` with parent head `i`, verified from
@@ -1037,14 +1041,15 @@ is offline:
    steps again.
 6. Print the report.
 
-Known limit: when the common ancestors end in two migrations that declare one
-schema (two independent merges of the same two branches, say), each arm of a
-join on the other head's path continues only one of them, so no walk from the
-common ancestors reaches that join. The merge is refused with
-`migration_apply_join_unreachable` rather than replay a branch the head
-already holds. Keep one of the two merges: delete the other where no
-environment has applied it, and author what followed it again on top of the
-one kept.
+Known limit: two independent merges of branches with different tip schemas
+(for example, one adds `company` and the other adds `team`) are refused
+first with `migration_merge_ambiguous_base`. When the tips declare the same
+schema, the apply walk can refuse with `migration_apply_join_unreachable`
+if neither arm reaches the join from the common frontier. If the walk
+succeeds through a join but could copy a data step or backfill from that
+multi-member frontier, the guard above refuses the merge. Where the second
+merge is unpublished, keep the first and re-author the second's follow-up
+work on top of it. Preserve migrations already applied in an environment.
 
 Arms are ordinary manifests for approval: an arm carrying the other side's
 destructive, backfill or data steps is approved by its own identity in every

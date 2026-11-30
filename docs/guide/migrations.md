@@ -256,10 +256,22 @@ it, so the entry is `undecided` until you accept it.
 Repeat `--accept-drop` per change; there is no flag that accepts them all.
 
 `--output json` prints `typebridge.migration-merge-report/v1`. If a merge is
-interrupted before the join is written, delete its arms and rerun. Two
-developers who merge the same two branches separately leave two joins that
-cannot be merged again (`migration_apply_join_unreachable`): keep one, and
-redo the other's follow-up work on top of it.
+interrupted before the join is written, delete its arms and rerun.
+
+If two developers merged the same branches independently, check the branch
+tips they merged. Different schemas (say, one added `company` and the other
+added `team`) give `migration_merge_ambiguous_base`. With equal schemas,
+the merge may have no path through the earlier join
+(`migration_apply_join_unreachable`). Even a reachable path can copy a data
+step or backfill the receiving database already ran. When the branches have
+several latest common ancestors and the path crosses a join,
+`migration_merge_common_cut_unproven` names the migration that would be
+copied and the head that would receive it.
+
+Keep one merge and re-author the other's follow-up work on top of it if the
+other merge is unpublished. Keep files already applied in an environment.
+To avoid creating two joins, rebase an unpublished linear branch before
+merging.
 
 ## Rebase an unpublished branch
 
