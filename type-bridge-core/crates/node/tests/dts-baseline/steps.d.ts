@@ -17,10 +17,7 @@ export interface Pred<S> {
     or<S2>(other: Pred<S2>): Pred<S | S2>;
     not(): Pred<S>;
 }
-/** A value of type `V`; `S` as for {@link Pred}. */
-export interface Expr<S, V> {
-    readonly [selfOf]: S;
-    readonly [valueOf]: V;
+interface Comparisons<S, V, TextReceiver> {
     eq(other: V): Pred<S>;
     eq<S2>(other: Expr<S2, V>): Pred<S | S2>;
     ne(other: V): Pred<S>;
@@ -33,13 +30,18 @@ export interface Expr<S, V> {
     gt<S2>(other: Expr<S2, V>): Pred<S | S2>;
     ge(other: V): Pred<S>;
     ge<S2>(other: Expr<S2, V>): Pred<S | S2>;
-    contains(this: Expr<S, string>, other: string): Pred<S>;
-    contains<S2>(this: Expr<S, string>, other: Expr<S2, string>): Pred<S | S2>;
-    startsWith(this: Expr<S, string>, other: string): Pred<S>;
-    startsWith<S2>(this: Expr<S, string>, other: Expr<S2, string>): Pred<S | S2>;
-    endsWith(this: Expr<S, string>, other: string): Pred<S>;
-    endsWith<S2>(this: Expr<S, string>, other: Expr<S2, string>): Pred<S | S2>;
-    like(this: Expr<S, string>, pattern: string): Pred<S>;
+    contains(this: TextReceiver, other: string): Pred<S>;
+    contains<S2>(this: TextReceiver, other: Expr<S2, string>): Pred<S | S2>;
+    startsWith(this: TextReceiver, other: string): Pred<S>;
+    startsWith<S2>(this: TextReceiver, other: Expr<S2, string>): Pred<S | S2>;
+    endsWith(this: TextReceiver, other: string): Pred<S>;
+    endsWith<S2>(this: TextReceiver, other: Expr<S2, string>): Pred<S | S2>;
+    like(this: TextReceiver, pattern: string): Pred<S>;
+}
+/** A value of type `V`; `S` as for {@link Pred}. */
+export interface Expr<S, V> extends Comparisons<S, V, Expr<S, string>> {
+    readonly [selfOf]: S;
+    readonly [valueOf]: V;
     add(other: V): Expr<S, V>;
     add<S2>(other: Expr<S2, V>): Expr<S | S2, V>;
     sub(other: V): Expr<S, V>;
@@ -58,6 +60,9 @@ export interface Field<S, A, V> extends Expr<S, V> {
     isPresent(): Pred<S>;
     /** Sort by this field, largest first. */
     desc(): SortKey<S>;
+}
+interface ManyField<S, out V> extends Comparisons<S, V, ManyField<S, string>> {
+    isPresent(): Pred<S>;
 }
 /** A descending sort key. */
 export interface SortKey<S> {
@@ -166,10 +171,8 @@ type AttrOf<D> = D extends {
     readonly one: infer A;
 } | {
     readonly opt: infer A;
-} | {
-    readonly many: infer A;
 } ? A : never;
-type FieldOn<S, D> = D extends Role<infer P, boolean> ? RoleRef<S, P> : Field<S, AttrOf<D>, InputOf<D>>;
+type FieldOn<S, D> = D extends Role<infer P, boolean> ? RoleRef<S, P> : D extends Many<unknown, infer V> ? ManyField<S, V> : Field<S, AttrOf<D>, InputOf<D>>;
 type Settable<F> = {
     [N in keyof F]: F[N] extends One<unknown, unknown> | Opt<unknown, unknown> ? N : never;
 }[keyof F];

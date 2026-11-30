@@ -138,6 +138,11 @@ conditions with `and`, `or` and `not`, and compute values with `add`, `sub`,
 `mul`, `div` and `mod`. Literals are plain values typed by the field: a
 `bigint` for an integer field, a `string` for a string field.
 
+A multi-valued field supports element comparisons such as `Person.aliases.eq("Ada")`
+and presence checks such as `Person.aliases.isPresent()`. Use a single-valued
+field as a sort key, a scalar selection column, or the source of a scalar `set`,
+even when the binding matches several rows.
+
 A field of the model (`Item.price`) inside `Item.where(..)` reads the binding
 being built; a field of a binding (`pen.price`) reads that binding, which
 joins the two:

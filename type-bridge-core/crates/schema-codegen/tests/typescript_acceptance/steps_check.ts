@@ -26,7 +26,8 @@ export async function steps(): Promise<void> {
   const [b, c] = await db.write((tx) => [tx.stage(purchase), tx.stage(Interaction.insert({ identifier: "X2", target }))]);
   is<typeof b, Models.Interaction | null>(true);
   is<typeof c, Models.Interaction[]>(true);
-  const d = await db.read(Person.where(Person.score.gt(0n), Person.aliases.eq("x")).sort(Person.identifier).limit(10));
+  const people = Person.where(Person.score.gt(0n), Person.aliases.eq("x"));
+  const d = await db.read(people.where(people.aliases.isPresent(), people.aliases.startsWith("x")).sort(people.identifier).limit(10));
   is<typeof d, Models.Person[]>(true);
   const e = await db.read(Person.all().count());
   is<typeof e, bigint>(true);
@@ -116,6 +117,20 @@ export async function steps(): Promise<void> {
   actor.set({ identifier: "x" });
   // @ts-expect-error a many-valued field is not set
   actor.set({ aliases: "x" });
+  // @ts-expect-error a scalar write requires one value per model
+  actor.set({ nickname: Person.aliases });
+  // @ts-expect-error binding a model by key does not make its aliases scalar
+  actor.set({ nickname: actor.aliases });
+  // @ts-expect-error a class field used as a sort key must be scalar
+  people.sort(Person.aliases);
+  // @ts-expect-error a bound sort key must also be scalar
+  people.sort(people.aliases);
+  // @ts-expect-error a multi-valued class field has no descending sort
+  people.sort(Person.aliases.desc());
+  // @ts-expect-error a multi-valued bound field has no descending sort
+  people.sort(people.aliases.desc());
+  // @ts-expect-error a multi-valued field is not a scalar selection column
+  select(actor.aliases);
   // @ts-expect-error a role player of the wrong model
   Interaction.insert({ identifier: "X6", target: lines });
   // @ts-expect-error a required player is missing

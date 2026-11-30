@@ -2615,8 +2615,13 @@ test("generated step models hydrate concrete subtypes and role players directly 
       assert.ok(binding);
       assert.notEqual(binding, Chief.get(code));
       assert.equal(JSON.parse(JSON.stringify(vendor)).title.value, "supplier");
+      assert.ok(await target.read(binding.where(Chief.tag.eq("y"), binding.tag.isPresent()).exists()));
+      assert.equal(await target.read(Vendor.get(`${route}-vendor`).where(Vendor.tag.isPresent()).exists()), false);
+      await assert.rejects(target.write(binding.set({ title: binding.tag })), { code: "query_plan_step_write_multiplies" });
+      assert.equal((await target.read(binding.one())).title.value, "old");
       const [written] = await target.write(binding.set({ title: "new" }));
-      const family = await target.read(Party.where(Party.code.startsWith(route)).sort(Party.code));
+      const parties = Party.where(Party.code.startsWith(route));
+      const family = await target.read(parties.sort(parties.code));
       assert.equal(family.length, 2);
       const [leaf, sibling] = family;
       assert.equal(leaf.constructor, chief.constructor);
