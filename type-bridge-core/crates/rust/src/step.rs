@@ -854,8 +854,7 @@ pub trait RowStage: Stage + Sized {
         Plan::new(step.one(), fault)
     }
 
-    /// The number of rows: matched by a read, or written by a write, which
-    /// then reads nothing back.
+    /// The number of result rows after the plan's final window.
     #[must_use]
     fn count(self) -> Plan<u64, Self::Kind, Self::Schema> {
         let (step, fault) = self.__step();
@@ -1101,14 +1100,19 @@ pub struct Put;
 pub trait Verb: sealed::Sealed {
     #[doc(hidden)]
     const PUT: bool;
+    /// A standalone insert follows its inputs' cardinality. A put returns
+    /// every matching model, even when its inputs are literals.
+    type Out<M, C: Card>;
 }
 impl sealed::Sealed for New {}
 impl sealed::Sealed for Put {}
 impl Verb for New {
     const PUT: bool = false;
+    type Out<M, C: Card> = C::Of<M>;
 }
 impl Verb for Put {
     const PUT: bool = true;
+    type Out<M, C: Card> = Vec<M>;
 }
 
 /// A required member a named insert has not set yet.
@@ -1962,12 +1966,12 @@ where
 }
 
 impl<M, C, V, R> sealed::Sealed for Insert<M, C, V, R> {}
-impl<M: ThingModel, C: Card, V, R: Complete> IntoPlan for Insert<M, C, V, R>
+impl<M: ThingModel, C: Card, V: Verb, R: Complete> IntoPlan for Insert<M, C, V, R>
 where
     M::Schema: PlanSchema,
-    C::Of<M>: Decode,
+    V::Out<M, C>: Decode,
 {
-    type Out = C::Of<M>;
+    type Out = V::Out<M, C>;
     type Kind = Write;
     type Schema = M::Schema;
     fn __statement(&self) -> (Step, Fault) {

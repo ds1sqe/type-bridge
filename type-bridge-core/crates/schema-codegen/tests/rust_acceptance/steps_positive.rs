@@ -10,6 +10,9 @@ fn out<P: IntoPlan>(_: &P) -> PhantomData<P::Out> {
 
 fn explained<P: IntoPlan>(plan: &P) {
     plan.explain().expect("explains without a connection");
+    let (step, _) = plan.__statement();
+    let result = step.record().unwrap().result;
+    assert!(<P::Out as type_bridge::step::Decode>::__accepts(&result), "{result:?}");
 }
 
 // The acceptance consumer runs offline. Type-check both firing methods.
@@ -60,22 +63,21 @@ fn main() {
     let _: PhantomData<Vec<Interaction>> = out(&interaction);
     explained(&interaction);
 
-    // Joining gives the selection a write-plan kind. The core currently
-    // refuses to fetch multiple models after a write.
+    // The write returns the inserted interaction with its matched target.
     let selected = select((&interaction, &person));
     let pairs = plan((&interaction, selected.clone()));
     let _: PhantomData<Vec<(Interaction, Person)>> = out(&pairs);
+    explained(&pairs);
     let first = pairs.clone().first();
     let _: PhantomData<Option<(Interaction, Person)>> = out(&first);
-    let limited = pairs.clone().limit(2);
+    explained(&first);
+    let limited = pairs.limit(2);
     let _: PhantomData<Vec<(Interaction, Person)>> = out(&limited);
-    for result in [pairs.explain(), first.explain(), limited.explain()] {
-        let error = result.expect_err("a write cannot fetch two models");
-        assert_eq!(error.code().as_str(), "plan_returning_models_after_write");
-    }
+    explained(&limited);
 
     let windowed = plan((&interaction, selected.clone().offset(1).limit(2)));
     let _: PhantomData<Vec<(Interaction, Person)>> = out(&windowed);
+    explained(&windowed);
     let missing = plan((Interaction::insert("I2", &person), selected));
     let error = missing.explain().expect_err("the plan inserted a different interaction");
     assert_eq!(error.code().as_str(), "query_plan_step_not_created");
@@ -98,7 +100,11 @@ fn main() {
     explained(&employee);
     let rows = plan((&employee, select((&employee, &person))));
     let _: PhantomData<Vec<(Employee, Person)>> = out(&rows);
-    explained(&plan((bump, employee)));
+    let error = rows.explain().expect_err("the employee insert does not read the person");
+    assert_eq!(error.code().as_str(), "plan_returning_models_after_write");
+    let hired = plan((bump, employee));
+    let _: PhantomData<Vec<Employee>> = out(&hired);
+    explained(&hired);
 
     // Required setters can be called again, including role setters.
     let repeated = NetworkLink::insert()
@@ -139,7 +145,7 @@ fn main() {
     explained(&first);
     let people = Person::all();
     let groups = plan((
-        people.set(Person::SCORE, 3),
+        people.set(Person::VAL_BOOL, true),
         people.clone().group_by(Person::SCORE).reduce((count(),)),
     ));
     let _: PhantomData<Vec<(i64, (u64,))>> = out(&groups);

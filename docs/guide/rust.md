@@ -133,10 +133,10 @@ models through `Party::subtypes()`, typed as the generated family enum.
 Writes answer what they wrote:
 
 ```rust
-// A literal insert answers the model. Required members are arguments,
-// the others setters; put inserts unless an equal one exists.
+// A literal insert answers the model.
 let item: Item = db.write(Item::insert("I2").price(30).stock(5)).await?;
-let account: Account = db.write(Account::put("A2")).await?;
+// A put answers every matching model, creating one when none matches.
+let accounts: Vec<Account> = db.write(Account::put("A2")).await?;
 // A multi-valued field takes its values as a list.
 let person: Person = db.write(Person::insert("ada").aliases(["Ada", "Countess"])).await?;
 
@@ -181,6 +181,10 @@ are.
 An insert column is selected inside a `plan((..))` that inserts it first,
 and using the selection as a standalone plan is a compile error. A joined
 plan that omits the insert named by the column reports `query_plan_step_not_created`.
+A write can select the model it inserts alongside a matched model it uses.
+For example, `plan((&order, select((&order, &buyer))))` answers
+`Vec<(Purchase, Account)>` when `order` inserts a purchase with `buyer`
+as a player. Both models are read back in the same transaction.
 
 ## Joined plans
 
@@ -231,9 +235,9 @@ Each plan's Rust type is its answer, and mistakes are compile errors:
 |---|---|
 | `Item::get(key)`, `.first()` | `Option<Item>` |
 | `Item::all()`, `where_(..)`, `.limit(n)` | `Vec<Item>` |
-| `.one()`, a literal `insert` or `put` | `Item` |
+| `.one()` of a model, a literal `insert` | `Item` |
 | `.count()`, `.exists()` | `u64`, `bool` |
-| `set`, `delete`, an insert that reads a binding | `Vec<Item>` |
+| `put`, `set`, `delete`, an insert that reads a binding | `Vec<Item>` |
 | `select((..))`, `cross((..))` | `Vec<(A, B, ..)>` |
 | `reduce((..))`, `group_by(F).reduce((..))` | `(..)`, `Vec<(key, (..))>` |
 | `plan((.., last))` | the last step's answer |
@@ -249,9 +253,8 @@ Call every required setter on a named `insert` or `put` before using it as
 a step, column or plan. Omitting a required setter is a compile error.
 A required list given no values is refused with `missing_required_member`
 at that field before any I/O.
-These are not available yet: clearing an optional field and a bulk
-`insert_many` / `put_many`. A write whose answer is a selection of several
-models is refused with `plan_returning_models_after_write`.
+The Rust step API does not yet expose clearing an optional field or bulk
+`insert_many` / `put_many`.
 
 ## Transactions
 

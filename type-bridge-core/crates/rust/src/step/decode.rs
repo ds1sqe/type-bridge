@@ -347,6 +347,24 @@ macro_rules! tuple_cells {
                 },)+))
             }
         }
+        impl<$($c: Cell),+> sealed::Decoded for ($($c,)+) {}
+        /// A selection narrowed with `.one()` or an ungrouped reduction.
+        impl<$($c: Cell),+> Decode for ($($c,)+) {
+            fn __accepts(result: &StepResult) -> bool {
+                match result {
+                    StepResult::One(columns) => columns.len() == <Self as Cell>::WIDTH,
+                    StepResult::Values { groups: 0, reducers } => reducers.len() == <Self as Cell>::WIDTH,
+                    _ => false,
+                }
+            }
+            fn __decode(outcome: &StepOutcome, decoding: &Decoding<'_>) -> Result<Self> {
+                let mut rows = rows::<Self>(outcome, decoding)?;
+                match (rows.pop(), rows.is_empty()) {
+                    (Some(row), true) => Ok(row),
+                    _ => Err(result_shape()),
+                }
+            }
+        }
     };
 }
 tuple_cells!(A);
@@ -474,30 +492,3 @@ impl<M: MaterializeModel> Decode for M {
         }
     }
 }
-
-macro_rules! reduced {
-    ($($c:ident),+) => {
-        impl<$($c: Cell),+> sealed::Decoded for ($($c,)+) {}
-        /// A reduction without groups: exactly one row of values.
-        impl<$($c: Cell),+> Decode for ($($c,)+) {
-            fn __accepts(result: &StepResult) -> bool {
-                matches!(result, StepResult::Values { groups: 0, reducers } if reducers.len() == <Self as Cell>::WIDTH)
-            }
-            fn __decode(outcome: &StepOutcome, decoding: &Decoding<'_>) -> Result<Self> {
-                let mut rows = rows::<Self>(outcome, decoding)?;
-                match (rows.pop(), rows.is_empty()) {
-                    (Some(row), true) => Ok(row),
-                    _ => Err(result_shape()),
-                }
-            }
-        }
-    };
-}
-reduced!(A);
-reduced!(A, B);
-reduced!(A, B, C);
-reduced!(A, B, C, D);
-reduced!(A, B, C, D, E);
-reduced!(A, B, C, D, E, F);
-reduced!(A, B, C, D, E, F, G);
-reduced!(A, B, C, D, E, F, G, H);

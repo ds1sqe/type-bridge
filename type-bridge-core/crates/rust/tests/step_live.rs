@@ -46,6 +46,22 @@ async fn database(name: String) -> type_bridge::Database<Shop> {
         .expect("schema bound")
 }
 
+async fn proxy_database(name: &str) -> type_bridge::ProxyDatabase<Shop> {
+    let (declared, _) = purchase_models::authority();
+    let policy = LivePolicy {
+        vouch: true,
+        ..LivePolicy::default()
+    };
+    let proxy = proxy_with(name, policy, false, declared, purchase_models::SCOPE).await;
+    type_bridge::ProxyDatabase::connect(type_bridge::ProxyConnectionPolicy::with_exchange(
+        RouterExchange(proxy.router),
+    ))
+    .await
+    .expect("proxy connect")
+    .with_schema(purchase_models::package())
+    .expect("proxy schema bound")
+}
+
 /// The typed purchase explains without a connection, buys once directly
 /// and then finds nothing to buy, and over the proxy stages a purchase and
 /// a counted purchase in one transaction: the 12.2 native test's answers.
@@ -68,19 +84,7 @@ async fn sdk_typed_purchase_commits_directly_and_over_the_proxy() {
     let again: Vec<Purchase> = db.write(purchase("O2")).await.expect("nothing left");
     assert!(again.is_empty());
 
-    let (declared, _) = purchase_models::authority();
-    let policy = LivePolicy {
-        vouch: true,
-        ..LivePolicy::default()
-    };
-    let proxy = proxy_with(&proxy_name, policy, false, declared, purchase_models::SCOPE).await;
-    let remote = type_bridge::ProxyDatabase::connect(
-        type_bridge::ProxyConnectionPolicy::with_exchange(RouterExchange(proxy.router.clone())),
-    )
-    .await
-    .expect("proxy connect")
-    .with_schema(purchase_models::package())
-    .expect("proxy schema bound");
+    let remote = proxy_database(&proxy_name).await;
     let mut tx = remote.write_transaction().await.expect("proxy transaction");
     let bought = tx.stage(purchase("O2")).expect("staged");
     let unsold = tx.stage(purchase("O3").count()).expect("staged");
@@ -92,9 +96,69 @@ async fn sdk_typed_purchase_commits_directly_and_over_the_proxy() {
 
     assert_eq!(state(&direct).await, (1, 1, 1, 1));
     assert_eq!(state(&direct).await, state(&proxied).await);
-    drop(proxy);
     drop_database(direct).await;
     drop_database(proxied).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn joined_writes_return_and_store_their_models_on_both_routes() -> type_bridge::Result<()> {
+    use type_bridge::Connection;
+
+    for route in ["direct", "proxy"] {
+        let (name, raw) = seeded(&format!("sdk-joined-{route}")).await;
+        let db = if route == "direct" {
+            Connection::Direct(database(name).await)
+        } else {
+            Connection::Proxy(proxy_database(&name).await)
+        };
+        let item = Item::get("I1");
+        let order = Purchase::insert()
+            .order_id("O1")
+            .buyer(&Account::get("A1"))
+            .item(&item);
+        let pairs: Vec<(Purchase, Item)> = db
+            .write(plan((
+                item.set(Item::STOCK, 0),
+                &order,
+                select((&order, &item)),
+            )))
+            .await?;
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(pairs[0].0.order_id.as_deref(), Some("O1"));
+        assert_eq!(
+            (pairs[0].1.item_id.as_deref(), pairs[0].1.stock),
+            (Some("I1"), Some(0))
+        );
+        let bought = Purchase::where_(Purchase::ITEM.eq(&item));
+        assert_eq!(pairs, [db.read(select((&bought, &item)).one()).await?]);
+
+        // Both items are bumped, then the literal insert runs once.
+        db.write(Item::insert().item_id("I2").stock(5).price(40))
+            .await?;
+        let priced: Vec<Item> = db.write(Item::put().price(40)).await?;
+        assert_eq!(priced.len(), 2, "the literal put matches both items");
+        let items = Item::all();
+        let inserted: Vec<Account> = db
+            .write(plan((
+                items.set(Item::STOCK, items.stock() + 1),
+                Account::insert().account_id("A2").balance(7),
+            )))
+            .await?;
+        assert_eq!(inserted.len(), 1);
+        assert_eq!(
+            (inserted[0].account_id.as_deref(), inserted[0].balance),
+            (Some("A2"), Some(7))
+        );
+        assert_eq!(db.read(Account::get("A2").one()).await?, inserted[0]);
+        let stocks = db.read(items.sort(Item::ITEM_ID)).await?;
+        assert_eq!(
+            stocks.iter().map(|i| i.stock).collect::<Vec<_>>(),
+            [Some(1), Some(6)]
+        );
+        drop_database(raw).await;
+    }
+    Ok(())
 }
 
 /// Reads, reductions, selections and writes answer the types the plans
@@ -221,15 +285,16 @@ async fn sdk_typed_reads_and_writes_answer_their_types() {
         .await
         .expect("set answers the models it wrote");
     assert_eq!(charged[0].balance, Some(7));
-    let put: Account = db
+    let put: Vec<Account> = db
         .write(Account::put().account_id("A3"))
         .await
         .expect("put");
-    let again: Account = db
+    let again: Vec<Account> = db
         .write(Account::put().account_id("A3"))
         .await
         .expect("put again");
-    assert_eq!(put.iid, again.iid, "a put of an existing thing answers it");
+    assert_eq!(put.len(), 1);
+    assert_eq!(put, again, "a put of an existing thing answers it");
     let deleted: Vec<Account> = db
         .write(Account::get("A3").delete())
         .await
@@ -290,19 +355,7 @@ async fn sdk_derived_proxy_limits_bound_value_plans_waiting_on_12_2d() {
         .write(Account::insert().account_id("A2").balance(5))
         .await
         .expect("a second account");
-    let (declared, _) = purchase_models::authority();
-    let policy = LivePolicy {
-        vouch: true,
-        ..LivePolicy::default()
-    };
-    let proxy = proxy_with(&name, policy, false, declared, purchase_models::SCOPE).await;
-    let remote = type_bridge::ProxyDatabase::connect(
-        type_bridge::ProxyConnectionPolicy::with_exchange(RouterExchange(proxy.router.clone())),
-    )
-    .await
-    .expect("proxy connect")
-    .with_schema(purchase_models::package())
-    .expect("proxy schema bound");
+    let remote = proxy_database(&name).await;
     let narrow = remote.with_limits(type_bridge::QueryExecutionResourceLimits {
         items: 1,
         ..type_bridge::QueryExecutionResourceLimits::default()
@@ -311,7 +364,6 @@ async fn sdk_derived_proxy_limits_bound_value_plans_waiting_on_12_2d() {
     let groups = narrow
         .read(Account::all().group_by(Account::BALANCE).reduce((count(),)))
         .await;
-    drop(proxy);
     drop_database(raw).await;
     assert_eq!(
         models

@@ -97,7 +97,7 @@ fn every_result_type_fits_what_the_core_records() {
     // An insert of literals is one model; one that reads a binding is rows.
     check!(Item::insert().item_id("M1").price(3) => Item, "One");
     check!(Item::insert().item_id("M2").price(item.price()) => Vec<Item>, "Rows");
-    check!(Account::put().account_id("A3") => Account, "One");
+    check!(Account::put().account_id("A3") => Vec<Account>, "Rows");
     // A literal insert after a match is at most one row; `Vec` widens it.
     check!(plan((item.set(Item::STOCK, 2), Item::insert().item_id("M3"))) => Vec<Item>, "Optional");
 
@@ -106,16 +106,29 @@ fn every_result_type_fits_what_the_core_records() {
     check!(item.delete().count() => u64, "Count");
 }
 
-/// The design's write that ends in a selection of models types, but the
-/// core does not fetch several models after a write yet.
 #[test]
-fn a_write_ending_in_a_selection_of_models_is_refused_by_the_core() {
+fn a_write_selects_the_inserted_purchase_and_its_item() {
     let item = Item::get("I1");
     let order = Purchase::insert().buyer(&Account::get("A1")).item(&item);
     let pairs = plan((item.set(Item::STOCK, 0), &order, select((&order, &item))));
-    let _: PhantomData<Vec<(Purchase, Item)>> = out(&pairs);
-    let error = pairs.explain().expect_err("refused");
-    assert_eq!(error.code().as_str(), "plan_returning_models_after_write");
+    check!(pairs.clone() => Vec<(Purchase, Item)>, "Rows");
+    check!(pairs.clone().limit(2) => Vec<(Purchase, Item)>, "Rows");
+    check!(pairs.clone().first() => Option<(Purchase, Item)>, "Optional");
+    check!(pairs.one() => (Purchase, Item), "One");
+}
+
+#[test]
+#[ignore = "waiting on 12.2d: a write cannot group by a field it just set"]
+fn group_by_a_field_set_earlier_waiting_on_12_2d() {
+    let items = Item::all();
+    let groups = plan((
+        items.set(Item::STOCK, 3),
+        items.group_by(Item::STOCK).reduce((count(),)),
+    ));
+    let error = groups
+        .explain()
+        .expect_err("the group key would be the old stock");
+    assert_eq!(error.code().as_str(), "query_plan_step_write_value");
 }
 
 #[test]
