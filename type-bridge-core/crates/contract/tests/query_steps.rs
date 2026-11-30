@@ -509,6 +509,14 @@ fn a_created_thing_is_visible_only_after_its_step() {
         refusal(&plan(&[early.clone(), create.clone()])),
         "query_plan_step_not_created"
     );
+    let (_, missing) = insert(entity("item"), vec![], vec![]);
+    assert_eq!(
+        refusal(&plan(&[
+            create.clone(),
+            select(vec![Column::Model(missing)])
+        ])),
+        "query_plan_step_not_created"
+    );
     plan(&[create, early]).record().unwrap();
 }
 

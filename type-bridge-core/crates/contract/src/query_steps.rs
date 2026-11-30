@@ -1840,7 +1840,8 @@ impl Step {
             let written = written_things(node);
             if columns.iter().any(|column| {
                 matches!(column, Column::Model(thing) | Column::Optional(thing)
-                            if !written.contains(&identity(thing)))
+                    if matches!(thing.root.as_ref(), Root::Matched { .. })
+                        && !written.contains(&identity(thing)))
             }) {
                 return Err(Diagnostic::new(
                     ErrorCode::PLAN_RETURNING_MODELS_AFTER_WRITE,
