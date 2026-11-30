@@ -661,6 +661,36 @@ impl PyStepProgram {
             .text())
     }
 
+    /// Execute in the callback owner's context and hydrate the provisional answer.
+    fn execute(
+        &self,
+        py: Python<'_>,
+        transaction: &crate::orm_runtime::PyTransactionContext,
+        layout: Option<Vec<crate::runtime_projection::StepSlot>>,
+    ) -> PyResult<Py<PyAny>> {
+        let projection = self.projection.as_ref().ok_or_else(missing_projection)?;
+        let (context, runtime) = transaction.handles();
+        let origin = type_bridge_orm::ProjectedQueryOrigin::for_transaction(&context)
+            .map_err(crate::match_runtime::py_sdk_diagnostic)?;
+        let (limits, signal, deadline) = context
+            .step_execution_budget()
+            .map_err(crate::orm_runtime::py_orm_error)?;
+        let outcome = crate::orm_runtime::provider_block_on(
+            py,
+            &runtime,
+            self.program.execute(&context, limits, &signal, deadline),
+        )
+        .map_err(crate::orm_runtime::py_orm_error)?;
+        projection.result(
+            py,
+            &self.program,
+            &outcome,
+            origin,
+            limits,
+            layout.as_deref(),
+        )
+    }
+
     /// Queue the statement in `transaction`; its outcome resolves at commit.
     fn stage(
         &self,
@@ -702,12 +732,7 @@ impl PyStagedStep {
             StepError::Pending(_) => crate::errors::table_error(ErrorCode::STAGED_NOT_COMMITTED),
             other => step_error(other),
         })?;
-        let projection = self.projection.as_ref().ok_or_else(|| {
-            invalid(
-                ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
-                "step result hydration requires an installed projection",
-            )
-        })?;
+        let projection = self.projection.as_ref().ok_or_else(missing_projection)?;
         projection.result(
             py,
             &self.program,
@@ -727,6 +752,13 @@ impl PyStagedStep {
             .to_json()
             .to_string())
     }
+}
+
+fn missing_projection() -> PyErr {
+    invalid(
+        ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
+        "step result hydration requires an installed projection",
+    )
 }
 
 fn step_error(error: StepError) -> PyErr {

@@ -1,22 +1,34 @@
 """Callback-scoped execution on the engine's migration transaction."""
 
+# pyright: strict, reportPrivateUsage=false
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from type_bridge_core import JsonValue, PyTransactionContext
 
+    from type_bridge.steps import Plan
+
 
 class MigrationTransaction:
-    """Use generated managers/queries and raw TypeQL in one migration step.
+    """Execute generated plans and raw TypeQL in one migration step.
 
-    The engine owns commit, rollback and close. This handle and managers bound
-    to it become invalid when the callback finishes.
+    The engine owns commit, rollback and close. The handle expires when the callback finishes.
     """
 
     def __init__(self, native_transaction: PyTransactionContext) -> None:
         self._native_tx = native_transaction
+
+    def execute[T](self, statement: Plan[T], /) -> T:
+        """Run a step immediately in the migration's transaction and return its answer."""
+        from type_bridge._step_connection import _result_shape
+        from type_bridge.steps import Plan
+
+        if not isinstance(statement, Plan):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("a plan argument must be a step")
+        value = statement._program().execute(self._native_tx, statement._layout)
+        return cast(T, _result_shape(value, statement._answer == "rows"))
 
     def execute_query(self, query: str) -> dict[str, JsonValue]:
         """Run raw TypeQL and return the ordinary raw API's answer."""

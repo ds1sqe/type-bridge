@@ -90,7 +90,7 @@ impl EagerTransaction {
         Ok(transaction)
     }
 
-    fn check_plan_latch(&self) -> Result<()> {
+    pub(super) fn check_plan_latch(&self) -> Result<()> {
         if self.plan_rollback_only {
             return Err(OrmError::Transaction("Transaction is rollback-only".into()));
         }

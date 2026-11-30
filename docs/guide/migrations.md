@@ -541,23 +541,23 @@ name the same registration ID; the engine selects its forward or reverse
 function. A missing callback or reverse is refused before writes. User callbacks
 run only on direct connections; proxy execution is refused before writes.
 
-Python callbacks are synchronous. Generated managers use the callback transaction:
+Python callbacks are synchronous. `tx.execute(plan)` returns the typed answer immediately,
+so later steps can read earlier writes. The migration engine owns commit and rollback.
 
 ```python
-from app_models import Gender, Person, open_migration_catalog
+from app_models import Person, open_migration_catalog
 from type_bridge.migration import MigrationTransaction
 
 
 def derive_gender(tx: MigrationTransaction) -> None:
-    people = Person.manager(tx)
-    for person in people.all():
+    for person in tx.execute(Person.all()):
         # Example legacy encoding: the final digit encodes this stored category.
-        person.gender = Gender("male" if int(person.ssn.value[-1]) % 2 else "female")
-        people.update(person)
+        value = "male" if int(person.ssn.value[-1]) % 2 else "female"
+        tx.execute(Person.get(person.ssn).set(gender=value))
 
 
 def clear_gender(tx: MigrationTransaction) -> None:
-    tx.execute_query("match $p isa person, has gender $g; delete has $g of $p;")
+    tx.execute(Person.all().set(gender=None))
 
 
 catalog = open_migration_catalog()
@@ -565,8 +565,9 @@ catalog.register("derive-gender", derive_gender, clear_gender)
 ```
 
 Use this reverse only when the migration owns all those gender values. A real
-migration must preserve unrelated pre-existing data. Async Python typed-query
-terminals can run with `asyncio.run()` inside the synchronous callback.
+migration must preserve unrelated pre-existing data. The callback handle expires
+on return. Use keyword writes in callbacks. List inserts and puts require a
+staged transaction.
 
 Node callbacks are async and migration execution is awaited:
 

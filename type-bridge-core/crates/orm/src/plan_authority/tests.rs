@@ -283,19 +283,19 @@ async fn callback_borrow_requires_the_exact_active_write_fence() {
         let mut tx = db.write_transaction().await.unwrap();
         let scope = ManagedScopeId::new("scope").unwrap();
         {
+            let cancellation = AnswerCancellation::default();
+            let deadline = crate::QueryExecutionDeadline::from_timeout_milliseconds(1_000);
             let borrowed = tx
-                .borrow_migration_context(
-                    &db,
-                    &scope,
-                    1,
-                    "engine",
-                    &AnswerCancellation::default(),
-                    crate::QueryExecutionDeadline::from_timeout_milliseconds(0),
-                )
+                .borrow_migration_context(&db, &scope, 1, "engine", &cancellation, deadline)
                 .await;
             assert_eq!(borrowed.is_ok(), allowed);
             if let Ok(borrowed) = borrowed {
-                assert!(borrowed.context().commit().await.is_err());
+                let context = borrowed.context().clone();
+                let (_, signal, step_deadline) = context.step_execution_budget().unwrap();
+                assert_eq!(step_deadline.instant(), deadline.instant());
+                cancellation.cancel();
+                assert!(signal.is_cancelled());
+                assert!(context.commit().await.is_err());
                 borrowed.finish().await.unwrap();
             }
         }

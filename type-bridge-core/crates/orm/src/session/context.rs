@@ -94,6 +94,8 @@ struct TransactionContextInner {
 /// are complete.
 pub struct TransactionContext {
     owns_lifecycle: bool,
+    pub(super) migration_controls:
+        Option<Arc<(crate::AnswerCancellation, crate::QueryExecutionDeadline)>>,
     inner: Arc<Mutex<TransactionContextInner>>,
     tx_type: TxType,
     match_capabilities: CapabilitySet,
@@ -304,10 +306,8 @@ impl TransactionContext {
         inner.state = TransactionContextState::Closed;
         let mut transaction = inner.transaction.take().ok_or_else(consumed_error)?;
         if !active {
-            transaction.close().await?;
-            return Err(OrmError::Transaction(
-                "Migration callback transaction is rollback-only".into(),
-            ));
+            // Return the provider lease so its owner can roll it back.
+            transaction.latch_rollback_only();
         }
         Ok(transaction)
     }
@@ -374,6 +374,7 @@ impl TransactionContext {
         let given_stage = super::database::given_stage_supported(server_version, given_transport);
         Self {
             owns_lifecycle: true,
+            migration_controls: None,
             inner: Arc::new(Mutex::new(TransactionContextInner {
                 transaction: Some(inner),
                 state: TransactionContextState::Active,
@@ -422,6 +423,26 @@ impl TransactionContext {
     #[must_use]
     pub const fn answer_limits(&self) -> Option<QueryExecutionResourceLimits> {
         self.answer_limits
+    }
+
+    /// Budget for a step executing in this context. A migration keeps its
+    /// owner's cancellation signal and absolute deadline across callback calls.
+    #[doc(hidden)]
+    pub fn step_execution_budget(
+        &self,
+    ) -> Result<(
+        QueryExecutionResourceLimits,
+        crate::AnswerCancellation,
+        crate::QueryExecutionDeadline,
+    )> {
+        self.require_reusable_now()?;
+        let limits = self.answer_limits.unwrap_or_default();
+        let deadline = crate::QueryExecutionDeadline::for_limits(limits);
+        let (signal, deadline) = match self.migration_controls.as_deref() {
+            Some((signal, outer)) => (signal.clone(), deadline.earliest(*outer)),
+            None => (crate::AnswerCancellation::default(), deadline),
+        };
+        Ok((limits, signal, deadline))
     }
 
     /// Acquire the private whole-mutation lifecycle fence.
@@ -1095,6 +1116,7 @@ impl Clone for TransactionContext {
     fn clone(&self) -> Self {
         Self {
             owns_lifecycle: self.owns_lifecycle,
+            migration_controls: self.migration_controls.clone(),
             inner: Arc::clone(&self.inner),
             tx_type: self.tx_type,
             match_capabilities: self.match_capabilities.clone(),

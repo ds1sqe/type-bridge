@@ -30,6 +30,7 @@ from typing import (
 )
 
 from type_bridge.steps import Condition, SortKey
+from type_bridge.steps import Plan as _StepPlan
 
 from ._errors import CommitConflict as CommitConflict
 from ._errors import CommitOutcomeUnknown as CommitOutcomeUnknown
@@ -101,6 +102,7 @@ class _MigrationStateDescriptor(TypedDict):
 @runtime_checkable
 class _MigrationTransaction(Protocol):
     _native_tx: PyTransactionContext
+    def execute[T](self, statement: _StepPlan[T], /) -> T: ...
     def execute_query(self, query: str) -> dict[str, JsonValue]: ...
 
 def migration_state_schema() -> _MigrationStateDescriptor: ...
@@ -1434,6 +1436,11 @@ class _StepProgram:
     def plan_bytes(self) -> list[bytes]: ...
     def explain_json(self) -> str: ...
     def explain_text(self) -> str: ...
+    def execute(
+        self,
+        transaction: PyTransactionContext,
+        layout: tuple[tuple[str, type[object]] | None, ...] | None,
+    ) -> object: ...
     def stage(self, transaction: Transaction) -> _StagedStep: ...
 
 @final

@@ -55,7 +55,10 @@ impl OwnedTransaction {
             deadline,
         )
         .await?;
-        Ok(self.borrow_context(database))
+        let mut borrowed = self.borrow_context(database);
+        borrowed.context.migration_controls =
+            Some(std::sync::Arc::new((cancellation.clone(), deadline)));
+        Ok(borrowed)
     }
 
     pub(crate) fn from_eager(inner: super::eager::EagerTransaction) -> Self {
@@ -154,7 +157,7 @@ impl BorrowedTransactionContext<'_> {
     pub async fn finish(mut self) -> Result<()> {
         self.owner.inner = self.context.detach_borrowed().await?;
         self.finished = true;
-        Ok(())
+        self.owner.inner.check_plan_latch()
     }
 }
 impl Drop for BorrowedTransactionContext<'_> {

@@ -77,6 +77,8 @@ async def public_surface(
     assert_type(catalog.fingerprint_json(), str)
 
     def forward(transaction: MigrationTransaction) -> None:
+        assert_type(transaction.execute(Person.get("ada")), Person | None)
+        assert_type(transaction.execute(Person.all().set(score=1)), list[Person])
         assert_type(transaction.execute_query("match $x isa thing;"), dict[str, JsonValue])
 
     assert_type(catalog.register("typing", forward), None)
