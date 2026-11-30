@@ -2653,7 +2653,7 @@ const SHOP_SOURCE: &str = include_str!(
 );
 
 /// A fresh `shop` database holding item I1 (stock 2, price 40) and account
-/// A1 (balance 100).
+/// A1 (balance 100) and A2 (no orders).
 async fn live_shop_database(
     address: &str,
     http_port: u32,
@@ -2671,7 +2671,8 @@ entity account, owns account-id @key, owns balance @card(0..1), plays order-line
 entity item, owns sku @key, owns price @card(0..1), owns stock @card(0..1), plays order-line:item;
 relation order-line, relates buyer, relates item, owns order-id @card(0..1), owns quantity @card(0..1);",
         r#"insert $i isa item, has sku "I1", has stock 2, has price 40;
-           $a isa account, has account-id "A1", has balance 100;"#,
+           $a isa account, has account-id "A1", has balance 100;
+           $b isa account, has account-id "A2";"#,
     )
     .await
 }

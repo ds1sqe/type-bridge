@@ -3,6 +3,8 @@ use super::*;
 use crate::staged_answers::PendingSource;
 use std::ffi::{c_char, c_void};
 use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::query_plan::Reducer;
+use type_bridge_contract::query_remote::{RemoteValue, StagedAnswer};
 use type_bridge_contract::value::ValueTypeTag;
 use type_bridge_orm::match_request::PlanFetchCell;
 
@@ -17,7 +19,7 @@ pub(crate) struct RowsResultState {
     members: Vec<MemberColumn>,
     /// Where each column's cells come from.
     layout: Vec<ColumnLayout>,
-    cells: Vec<Vec<Option<TypedScalar>>>,
+    cells: Vec<Vec<Cell>>,
     columns: usize,
     retained_index: OnceLock<Result<RetainedRangeIndex, TypeBridgeStatus>>,
 }
@@ -109,16 +111,37 @@ unsafe fn model_view(
         .map(|view| view.as_ptr().cast())
         .ok_or_else(SdkExecutionDiagnostic::internal_failure)
 }
-struct TypedScalar {
-    domain: ValueTypeTag,
-    value: Scalar,
+/// Model views (including collections) live in their own proofs.
+enum Cell {
+    Models,
+    Scalar(ValueTypeTag, Scalar),
+    Absent,
 }
-impl TypedScalar {
-    fn new(value: &CanonicalValue) -> Result<Self, SdkExecutionDiagnostic> {
-        Ok(Self {
-            domain: value.value_type(),
-            value: Scalar::new(value)?,
-        })
+impl Cell {
+    fn scalar(value: &CanonicalValue) -> Result<Self, SdkExecutionDiagnostic> {
+        Ok(Self::Scalar(value.value_type(), Scalar::new(value)?))
+    }
+    fn from_remote(
+        cell: &RemoteValue,
+        domain: Option<ValueTypeTag>,
+        reducer: Option<Reducer>,
+    ) -> Result<Self, SdkExecutionDiagnostic> {
+        match cell {
+            // Some reducers have no static output domain. Their typed provider
+            // value carries the domain that the C scalar reader checks.
+            RemoteValue::Value { value } | RemoteValue::Attribute { value, .. }
+                if domain.map_or(reducer.is_some(), |expected| expected == value.value_type()) =>
+            {
+                Self::scalar(value)
+            }
+            RemoteValue::Absent if reducer.is_some_and(|r| !r.total_without_groups()) => {
+                Ok(Self::Absent)
+            }
+            _ => Err(invalid(
+                ErrorCode::QUERY_REMOTE_ANSWER_KIND,
+                "The scalar cell does not match its selected column",
+            )),
+        }
     }
 }
 fn cell_kind() -> SdkExecutionDiagnostic {
@@ -140,10 +163,8 @@ impl RowsResultState {
                             .columns()
                             .iter()
                             .map(|binding| match proof.cell(row, *binding) {
-                                Some(PlanFetchCell::Scalar(value)) => {
-                                    TypedScalar::new(value).map(Some)
-                                }
-                                Some(PlanFetchCell::Model { .. }) => Ok(None),
+                                Some(PlanFetchCell::Scalar(value)) => Cell::scalar(value),
+                                Some(PlanFetchCell::Model { .. }) => Ok(Cell::Models),
                                 None => Err(SdkExecutionDiagnostic::internal_failure()),
                             })
                             .collect::<Result<Vec<_>, _>>()
@@ -176,11 +197,7 @@ impl RowsResultState {
                         )
                     })?
                     .iter()
-                    .map(|row| {
-                        row.iter()
-                            .map(|value| TypedScalar::new(value).map(Some))
-                            .collect::<Result<Vec<_>, _>>()
-                    })
+                    .map(|row| row.iter().map(Cell::scalar).collect::<Result<Vec<_>, _>>())
                     .collect::<Result<Vec<_>, _>>()?;
                 (None, cells, columns.len())
             }
@@ -209,7 +226,7 @@ impl RowsResultState {
         let package = Arc::clone(source.package);
         let (mut members, mut layout) = (Vec::new(), Vec::new());
         let one = |value: CanonicalValue| -> Result<_, SdkExecutionDiagnostic> {
-            Ok((None, vec![vec![Some(TypedScalar::new(&value)?)]], 1))
+            Ok((None, vec![vec![Cell::scalar(&value)?]], 1))
         };
         let (models, cells, columns) = match outcome {
             StepOutcome::Count(count) => one(CanonicalValue::Long(
@@ -221,18 +238,31 @@ impl RowsResultState {
                 else {
                     return Err(SdkExecutionDiagnostic::internal_failure());
                 };
-                let cells = answer
-                    .scalar_rows(plan)
-                    .map_err(|error| {
-                        crate::staged::contract_error(
-                            &error,
-                            "The scalar rows do not match the selected columns",
-                        )
-                    })?
+                let StagedAnswer::Rows { rows } = answer.to_staged(plan).map_err(|error| {
+                    crate::staged::contract_error(&error, "The scalar rows cannot be decoded")
+                })?
+                else {
+                    return Err(SdkExecutionDiagnostic::internal_failure());
+                };
+                let reducer_at = |column: usize| {
+                    let StepResult::Values { groups, reducers } = result else {
+                        return None;
+                    };
+                    reducers.get(column.checked_sub(*groups)?).copied()
+                };
+                let cells = rows
                     .iter()
                     .map(|row| {
                         row.iter()
-                            .map(|value| TypedScalar::new(value).map(Some))
+                            .zip(columns)
+                            .enumerate()
+                            .map(|(index, (cell, binding))| {
+                                Cell::from_remote(
+                                    cell,
+                                    plan.scalar_value_type(*binding),
+                                    reducer_at(index),
+                                )
+                            })
                             .collect::<Result<Vec<_>, _>>()
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -292,15 +322,28 @@ impl RowsResultState {
                     .map(|row| {
                         layout
                             .iter()
-                            .map(|column| match column {
+                            .zip(shapes)
+                            .map(|(column, shape)| match column {
                                 ColumnLayout::Own(binding) => match proof.cell(row, *binding) {
-                                    Some(PlanFetchCell::Scalar(value)) => {
-                                        TypedScalar::new(value).map(Some)
+                                    Some(PlanFetchCell::Scalar(value)) => Cell::scalar(value),
+                                    Some(PlanFetchCell::Model { .. }) => Ok(Cell::Models),
+                                    None if matches!(
+                                        shape,
+                                        ResultColumn::Value { optional: true }
+                                    ) =>
+                                    {
+                                        Ok(Cell::Absent)
                                     }
-                                    Some(PlanFetchCell::Model { .. }) => Ok(None),
                                     None => Err(SdkExecutionDiagnostic::internal_failure()),
                                 },
-                                ColumnLayout::Optional(_) | ColumnLayout::Collect(_) => Ok(None),
+                                ColumnLayout::Optional(member)
+                                    if members[*member].rows[row].is_empty() =>
+                                {
+                                    Ok(Cell::Absent)
+                                }
+                                ColumnLayout::Optional(_) | ColumnLayout::Collect(_) => {
+                                    Ok(Cell::Models)
+                                }
                             })
                             .collect::<Result<Vec<_>, _>>()
                     })
@@ -331,8 +374,8 @@ impl RowsResultState {
         self.retained_index
             .get_or_init(|| {
                 RetainedRangeIndex::collect(|collector| {
-                    for cell in self.cells.iter().flatten().flatten() {
-                        if let Scalar::Text(text) = &cell.value {
+                    for cell in self.cells.iter().flatten() {
+                        if let Cell::Scalar(_, Scalar::Text(text)) = cell {
                             collector.check_bytes(
                                 text.as_ptr().cast(),
                                 text.as_bytes_with_nul().len(),
@@ -346,11 +389,7 @@ impl RowsResultState {
             .map_err(|status| *status)?
             .check(outputs)
     }
-    fn cell(
-        &self,
-        row: usize,
-        column: usize,
-    ) -> Result<&Option<TypedScalar>, SdkExecutionDiagnostic> {
+    fn cell(&self, row: usize, column: usize) -> Result<&Cell, SdkExecutionDiagnostic> {
         let row = self.cells.get(row).ok_or_else(|| {
             invalid(
                 ErrorCode::PLAN_ROW_OUT_OF_RANGE,
@@ -372,12 +411,14 @@ impl RowsResultState {
         column: usize,
         domain: ValueTypeTag,
     ) -> Result<&Scalar, SdkExecutionDiagnostic> {
-        let value = self
-            .cell(row, column)?
-            .as_ref()
-            .filter(|cell| cell.domain == domain)
-            .ok_or_else(cell_kind)?;
-        Ok(&value.value)
+        match self.cell(row, column)? {
+            Cell::Scalar(actual, value) if *actual == domain => Ok(value),
+            Cell::Absent => Err(invalid(
+                ErrorCode::PLAN_CELL_KIND_MISMATCH,
+                "The selected cell is absent",
+            )),
+            _ => Err(cell_kind()),
+        }
     }
 }
 
@@ -547,6 +588,24 @@ count!(
     type_bridge_rows_result_column_count,
     |state: &RowsResultState| state.columns
 );
+/// Read whether a value or optional model is absent from this row.
+/// # Safety
+/// Result is live and the writable outputs are disjoint from each other and the result.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_rows_result_absent(
+    result: *const TypeBridgeRowsResult,
+    row: usize,
+    column: usize,
+    output: *mut bool,
+    diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: forwarded result/output contract.
+    unsafe {
+        read(result, ptr::null(), output, false, diagnostics, |state| {
+            Ok(matches!(state.cell(row, column)?, Cell::Absent))
+        })
+    }
+}
 macro_rules! numeric {
     ($function:ident, $ty:ty, $empty:expr, $domain:ident, $variant:ident) => {
         /// Read one scalar cell, refusing another kind/domain or an out-of-range position.
@@ -633,17 +692,15 @@ pub unsafe extern "C" fn type_bridge_rows_result_model_view(
     // SAFETY: forwarded result/token/output contract.
     unsafe {
         read(result, token, output, ptr::null(), diagnostics, |state| {
-            if state.cell(row, column)?.is_some() {
+            let cell = state.cell(row, column)?;
+            if matches!(cell, Cell::Scalar(..)) {
                 return Err(cell_kind());
             }
             match state.layout.get(column).copied() {
                 // An optional model absent from this row is a null view.
+                Some(ColumnLayout::Optional(_)) if matches!(cell, Cell::Absent) => Ok(ptr::null()),
                 Some(ColumnLayout::Optional(member)) => {
-                    let member = &state.members[member];
-                    match member.rows.get(row).map(Vec::len) {
-                        Some(0) => Ok(ptr::null()),
-                        _ => member.view(&state.package, token, row, 0),
-                    }
+                    state.members[member].view(&state.package, token, row, 0)
                 }
                 Some(ColumnLayout::Own(binding)) => {
                     let models = state.models.as_ref().ok_or_else(cell_kind)?;

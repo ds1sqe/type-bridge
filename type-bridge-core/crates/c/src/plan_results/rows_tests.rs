@@ -447,6 +447,25 @@ fn model_scalar_rows_share_core_bytes_ordinals_and_owner_with_checked_getters() 
     }
 }
 
+#[test]
+fn only_partial_reducers_admit_absent_scalar_answers() {
+    for reducer in [
+        Reducer::Min,
+        Reducer::Max,
+        Reducer::Mean,
+        Reducer::Median,
+        Reducer::Std,
+    ] {
+        assert!(matches!(
+            Cell::from_remote(&RemoteValue::Absent, None, Some(reducer)),
+            Ok(Cell::Absent)
+        ));
+    }
+    for reducer in [None, Some(Reducer::Count), Some(Reducer::Sum)] {
+        assert!(Cell::from_remote(&RemoteValue::Absent, None, reducer).is_err());
+    }
+}
+
 fn all_scalar_getters(package: Arc<SchemaPackageState>) {
     use std::ffi::CStr;
     use std::str::FromStr;
@@ -475,10 +494,11 @@ fn all_scalar_getters(package: Arc<SchemaPackageState>) {
             cells: vec![
                 values
                     .iter()
-                    .map(|value| Some(TypedScalar::new(value).unwrap()))
+                    .map(|value| Cell::scalar(value).unwrap())
+                    .chain([Cell::Absent])
                     .collect(),
             ],
-            columns: values.len(),
+            columns: values.len() + 1,
         }),
     };
     let mut diagnostics = ptr::null_mut();
@@ -500,6 +520,45 @@ fn all_scalar_getters(package: Arc<SchemaPackageState>) {
             TypeBridgeStatus::Ok
         );
         assert!(boolean);
+        let absent_column = values.len();
+        assert_eq!(
+            type_bridge_rows_result_absent(
+                &result,
+                0,
+                absent_column,
+                &mut boolean,
+                &mut diagnostics
+            ),
+            TypeBridgeStatus::Ok
+        );
+        assert!(boolean);
+        let mut text = ptr::dangling();
+        let status =
+            type_bridge_rows_result_string(&result, 0, absent_column, &mut text, &mut diagnostics);
+        assert!(text.is_null());
+        assert_eq!(
+            crate::entity_crud::tests::diagnostic(diagnostics).2,
+            "The selected cell is absent"
+        );
+        error(status, &mut diagnostics, "plan_cell_kind_mismatch");
+        for (row, column, code) in [
+            (1, 0, "plan_row_out_of_range"),
+            (0, absent_column + 1, "plan_column_out_of_range"),
+        ] {
+            boolean = true;
+            error(
+                type_bridge_rows_result_absent(
+                    &result,
+                    row,
+                    column,
+                    &mut boolean,
+                    &mut diagnostics,
+                ),
+                &mut diagnostics,
+                code,
+            );
+            assert!(!boolean);
+        }
     }
     type Getter = unsafe extern "C" fn(
         *const TypeBridgeRowsResult,
@@ -525,8 +584,7 @@ fn all_scalar_getters(package: Arc<SchemaPackageState>) {
                 getter(&result, 0, column, &mut text, &mut diagnostics),
                 TypeBridgeStatus::Ok
             );
-            let Scalar::Text(expected) = &result.state.cells[0][column].as_ref().unwrap().value
-            else {
+            let Cell::Scalar(_, Scalar::Text(expected)) = &result.state.cells[0][column] else {
                 panic!("text fixture")
             };
             assert_eq!(CStr::from_ptr(text), expected.as_c_str());

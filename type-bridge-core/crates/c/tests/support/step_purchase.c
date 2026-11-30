@@ -259,14 +259,14 @@ int main(int argc, char **argv) {
     type_bridge_rows_result_free(&rows);
   }
 
-  /* The buyer once, with both lines collected: balance 20 after O1 and O2. */
-  {
+  /* A collection is present both for the buyer with two lines and the account with none. */
+  for (size_t buyer_index = 0; buyer_index < 2; ++buyer_index) {
     shop_account_handle_t buyer;
     const shop_account_plan_view_t *account = NULL;
     const shop_order_line_plan_view_t *member = NULL;
     uint32_t kinds[2] = {TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL, TYPE_BRIDGE_PLAN_STEP_COLUMN_COLLECT};
     uint32_t ids[2];
-    CHECK(shop_account_get(p, "A1", &buyer));
+    CHECK(shop_account_get(p, buyer_index == 0 ? "A1" : "A2", &buyer));
     CHECK(shop_order_line_all(p, &lines));
     CHECK(shop_order_line_where(p, &lines, shop_order_line_links_buyer(p, lines, buyer)));
     ids[0] = buyer.binding;
@@ -279,14 +279,96 @@ int main(int argc, char **argv) {
       CHECK(type_bridge_proxy_connection_read(proxy, p, &rows_step, 1, TYPE_BRIDGE_PLAN_STEP_ONE,
                                               &rows, &diagnostics));
     CHECK(shop_account_at(rows, 0, 0, &account, &diagnostics));
-    EXPECT(account->has_balance && account->balance == 20);
+    EXPECT(buyer_index == 0 ? (account->has_balance && account->balance == 20) : !account->has_balance);
+    bool absent = true;
+    CHECK(type_bridge_rows_result_absent(rows, 0, 0, &absent, &diagnostics));
+    EXPECT(!absent);
+    CHECK(type_bridge_rows_result_absent(rows, 0, 1, &absent, &diagnostics));
+    EXPECT(!absent);
     CHECK(type_bridge_rows_result_collect_count(rows, 0, 1, &count, &diagnostics));
-    EXPECT(count == 2);
+    EXPECT(count == (buyer_index == 0 ? 2u : 0u));
     for (index = 0; index < count; ++index) {
       CHECK(shop_order_line_collect_at(rows, 0, 1, index, &member, &diagnostics));
       EXPECT(member->has_order_id && (strcmp(member->order_id, "O1") == 0 ||
                                       strcmp(member->order_id, "O2") == 0));
     }
+    type_bridge_rows_result_free(&rows);
+  }
+  /* Each account with its optional order line and that line's quantity. */
+  {
+    shop_account_handle_t buyer;
+    uint32_t kinds[] = {TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL, TYPE_BRIDGE_PLAN_STEP_COLUMN_OPTIONAL,
+                        TYPE_BRIDGE_PLAN_STEP_COLUMN_VALUE};
+    uint32_t ids[3];
+    const shop_account_plan_view_t *account = NULL;
+    size_t missing = 0;
+    CHECK(shop_account_all(p, &buyer));
+    CHECK(shop_order_line_all(p, &lines));
+    CHECK(shop_order_line_where(p, &lines, shop_order_line_links_buyer(p, lines, buyer)));
+    ids[0] = buyer.binding;
+    ids[1] = lines.binding;
+    CHECK(type_bridge_plan_integer_64_step_value(p, shop_order_line_plan_quantity(p, lines), &ids[2]));
+    CHECK(type_bridge_plan_step_select(p, kinds, ids, 3, &rows_step));
+    CHECK(direct ? type_bridge_database_read(database, p, &rows_step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                             &rows, &diagnostics)
+                 : type_bridge_proxy_connection_read(proxy, p, &rows_step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                                     &rows, &diagnostics));
+    CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+    EXPECT(count == 3);
+    for (index = 0; index < count; ++index) {
+      bool absent = false;
+      CHECK(shop_account_at(rows, index, 0, &account, &diagnostics));
+      CHECK(shop_order_line_at(rows, index, 1, &line, &diagnostics));
+      CHECK(type_bridge_rows_result_absent(rows, index, 1, &absent, &diagnostics));
+      EXPECT(absent == (line == NULL));
+      CHECK(type_bridge_rows_result_absent(rows, index, 2, &absent, &diagnostics));
+      EXPECT(absent == (strcmp(account->account_id, "A2") == 0));
+      EXPECT(absent == (line == NULL));
+      if (absent) {
+        ++missing;
+        EXPECT(type_bridge_rows_result_integer_64(rows, index, 2, &number, &diagnostics) !=
+               TYPE_BRIDGE_STATUS_OK);
+        EXPECT(has_code(diagnostics, "plan_cell_kind_mismatch"));
+        type_bridge_execution_diagnostics_close(&diagnostics);
+      } else {
+        CHECK(type_bridge_rows_result_integer_64(rows, index, 2, &number, &diagnostics));
+        EXPECT(number == 1);
+      }
+    }
+    EXPECT(missing == 1);
+    type_bridge_rows_result_free(&rows);
+  }
+  /* MAX is absent over no items; COUNT is present even when it is zero. */
+  for (index = 0; index < 2; ++index) {
+    shop_item_handle_t item;
+    uint32_t base, values[] = {0, TYPE_BRIDGE_PLAN_STEP_NO_VALUE};
+    const uint32_t reducers[] = {TYPE_BRIDGE_PLAN_STEP_REDUCE_MAX, TYPE_BRIDGE_PLAN_STEP_REDUCE_COUNT};
+    CHECK(shop_item_get(p, index == 0 ? "missing" : "I1", &item));
+    CHECK(shop_item_rows(p, item, &base));
+    CHECK(type_bridge_plan_integer_64_step_value(p, shop_item_plan_price(p, item), &values[0]));
+    CHECK(type_bridge_plan_step_reduce(p, base, NULL, 0, reducers, values, 2, &rows_step));
+    CHECK(direct ? type_bridge_database_read(database, p, &rows_step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                             &rows, &diagnostics)
+                 : type_bridge_proxy_connection_read(proxy, p, &rows_step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                                     &rows, &diagnostics));
+    bool absent = false;
+    CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+    EXPECT(count == 1);
+    CHECK(type_bridge_rows_result_absent(rows, 0, 0, &absent, &diagnostics));
+    EXPECT(absent == (index == 0));
+    if (absent) {
+      EXPECT(type_bridge_rows_result_integer_64(rows, 0, 0, &number, &diagnostics) !=
+             TYPE_BRIDGE_STATUS_OK);
+      EXPECT(has_code(diagnostics, "plan_cell_kind_mismatch"));
+      type_bridge_execution_diagnostics_close(&diagnostics);
+    } else {
+      CHECK(type_bridge_rows_result_integer_64(rows, 0, 0, &number, &diagnostics));
+      EXPECT(number == 40);
+    }
+    CHECK(type_bridge_rows_result_absent(rows, 0, 1, &absent, &diagnostics));
+    EXPECT(!absent);
+    CHECK(type_bridge_rows_result_integer_64(rows, 0, 1, &number, &diagnostics));
+    EXPECT(number == (int64_t)index);
     type_bridge_rows_result_free(&rows);
   }
   EXPECT((direct ? type_bridge_database_read(database, p, first, 3, TYPE_BRIDGE_PLAN_STEP_ROWS,
