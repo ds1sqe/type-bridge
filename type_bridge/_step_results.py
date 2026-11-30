@@ -25,7 +25,7 @@ type _Ordered = (
     | s.mv.DateTimeTZ
     | s.mv.Iid
 )
-type _Sort = _Ordered | SortKey
+type _SortField = _Ordered | s.mv.Many[_Ordered]
 type _Numeric = s.mv.Integer | s.mv.Double | s.mv.Decimal
 type _Number = _Numeric | s.mv.Many[_Numeric]
 type _Window = Callable[[_Step], _Step]
@@ -33,7 +33,7 @@ type _Window = Callable[[_Step], _Step]
 
 @dataclass(frozen=True)
 class SortKey:
-    _field: _Ordered
+    _field: _SortField
 
 
 @dataclass(frozen=True)
@@ -184,7 +184,8 @@ class _RowOps[M, R](Plan[R]):
         offset = _size(rows)
         return self._window(lambda step: step.offset(offset))
 
-    def sort(self, *keys: _Sort) -> Self:
+    def sort(self, *keys: _SortField | SortKey) -> Self:
+        """Order rows by scalar fields on this binding or a joined binding."""
         terms: list[tuple[_StepValue, str]] = []
         for key in keys:
             field, direction = (

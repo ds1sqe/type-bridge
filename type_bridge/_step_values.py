@@ -138,7 +138,7 @@ def _builtin(name: str, values: list[object]) -> object:
 
 class _Sortable(_Scalar):
     def desc(self) -> SortKey:
-        return _steps.SortKey(cast("_step_results._Ordered", self))
+        return _steps.SortKey(cast("_step_results._SortField", self))
 
 
 class _Ordered(_Sortable):

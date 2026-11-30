@@ -25,6 +25,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import make_dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from importlib.resources import files
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Literal, Protocol
@@ -3780,6 +3781,26 @@ def test_generated_step_abstract_parent_set_live(
     assert updated.name.value == "after" and db.read(m.Employee.get("E")) == updated
 
 
+@pytest.mark.xfail(
+    reason="core, 12.2d",
+    strict=True,
+    raises=pytest.RaisesExc(pytest.fail.Exception, match="multi-valued sort repeated its owner"),
+)
+def test_generated_step_multi_valued_sort_refused_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    db.write(m.Person.insert(code="P", tag=["a", "b"]))
+    people = m.Person.all()
+    try:
+        ordered = people.sort(people.tag)
+        ordered.explain()
+    except TypeBridgeError:
+        return
+    assert [p.code.value for p in db.read(ordered)] == ["P", "P"]
+    pytest.fail("multi-valued sort repeated its owner")
+
+
 def test_generated_step_many_field_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
@@ -3828,7 +3849,6 @@ def shop_connections(
             owns order-id @card(0..1), owns quantity @card(0..1);""",
         transaction_type="schema",
     )
-    shop = importlib.import_module("shop._legacy")
     m = importlib.import_module("shop")
     with ExitStack() as stack:
         if request.param == "direct":
@@ -3844,7 +3864,7 @@ def shop_connections(
             open_async = functools.partial(m.connect_async, policy)
         else:
             endpoint = stack.enter_context(
-                _generated_proxy_server(clean_db, shop, tmp_path, tmp_path / "requests.jsonl")
+                _generated_proxy_server(clean_db, m, tmp_path, tmp_path / "requests.jsonl")
             )
             db = m.connect_proxy(endpoint)
             open_async = functools.partial(m.connect_proxy_async, endpoint)
@@ -3902,6 +3922,22 @@ def test_generated_step_purchase_live(
                 await adb.close()
 
     asyncio.run(check())
+
+
+def test_generated_step_joined_sort_live(
+    shop_connections: tuple[
+        ModuleType, StepConnection, Callable[[], Awaitable[AsyncStepConnection]]
+    ],
+) -> None:
+    m, db, _ = shop_connections
+    db.write(m.Account.insert(account_id="A"))
+    for sku, order, stock in [("Z", "O1", 1), ("B", "O2", 3), ("M", "O3", 2)]:
+        db.write(m.Item.insert(sku=sku, stock=stock))
+        db.write(m.OrderLine.insert(order_id=order, buyer=m.Account.get("A"), item=m.Item.get(sku)))
+    items = m.Item.where(m.Item.stock > 0)
+    lines = m.OrderLine.where(m.OrderLine.item == items)
+    assert [line.order_id.value for line in db.read(lines.sort(items.sku))] == ["O2", "O3", "O1"]
+    assert [item.stock.value for item in db.read(items.sort(items.stock.desc()))] == [3, 2, 1]
 
 
 def test_generated_step_collect_live(
@@ -5412,14 +5448,8 @@ def test_generated_managers_share_direct_and_http_proxy_terminals(
 def _generated_proxy_server(
     clean_db: Database, generated: ModuleType, tmp_path: Path, trace: Path
 ) -> Iterator[str]:
-    assert generated.__file__ is not None
-    authority = (
-        Path(generated.__file__)
-        .resolve()
-        .parents[1]
-        .joinpath("typebridge", "authority.json")
-        .read_bytes()
-    )
+    package = generated.__name__.partition(".")[0]
+    authority = files(package).joinpath("typebridge", "authority.json").read_bytes()
     port = _free_port()
     supplied_server = os.environ.get("TYPE_BRIDGE_SMOKE_SERVER")
     command = (

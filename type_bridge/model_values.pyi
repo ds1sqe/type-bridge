@@ -300,6 +300,11 @@ class Duration(Attribute):
     __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
 
 class Many[A: Attribute](_Scalar):
+    def desc(
+        self: Many[
+            String | Boolean | Integer | Double | Decimal | Date | DateTime | DateTimeTZ | Iid
+        ],
+    ) -> SortKey: ...
     @property
     def _attribute_type(self) -> type[A]: ...
     @overload
