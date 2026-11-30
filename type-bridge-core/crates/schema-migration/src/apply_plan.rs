@@ -15,7 +15,7 @@ use type_bridge_contract::schema::{DeclaredSchema, ManagedSchemaState};
 use type_bridge_query::ValidatedMigrationAssertionPlan;
 use type_bridge_schema::{DeltaError, ManagedDeltaContext, SafetyDerivationProfile};
 
-use crate::history::MigrationHistoryGraph;
+use crate::history::{MigrationHistoryGraph, display_id};
 use crate::lowering::{
     SchemaFactCatalog, SchemaLoweringBinding, SchemaLoweringDiagnostic, SchemaLoweringPlan,
     lower_schema_delta_with_verified_assertions,
@@ -499,10 +499,12 @@ fn build_verified_migration_apply_plan_inner(
                 if schema.declared_identity_fingerprint()
                     != manifest.source_schema().declared_identity_fingerprint() =>
             {
+                let migration_id = display_id(manifest.id());
                 return Err(Diagnostic::new(
                     ErrorCode::MIGRATION_APPLY_SCHEMA_CHAIN_MISMATCH,
-                    "planned manifest source schema does not continue the applied chain",
+                    format!("source schema of {migration_id} does not continue the applied chain"),
                 )
+                .with_detail("migration_id", migration_id)
                 .into());
             }
             None => {

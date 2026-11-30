@@ -1142,6 +1142,7 @@ codes! {
     MIGRATION_MERGE_JOIN_PROVENANCE_UNVERIFIED = "migration_merge_join_provenance_unverified", Integrity, "the recorded history cannot establish the origin of work in a merge arm";
     MIGRATION_MERGE_NOT_DIVERGENT = "migration_merge_not_divergent", InvalidContract, "the history has at most one head; there is nothing to merge";
     MIGRATION_MERGE_PROFILE_DIVERGENCE = "migration_merge_profile_divergence", InvalidContract, "a merged head is on another semantic profile than the workspace";
+    MIGRATION_MERGE_STEP_ID_TOO_LONG = "migration_merge_step_id_too_long", ResourceLimit, "adding the transplant prefix makes the generated step ID exceed 255 bytes";
     MIGRATION_MERGE_STEP_UNBINDABLE = "migration_merge_step_unbindable", InvalidContract, "a transplanted step cannot be bound to the merged schema";
     MIGRATION_MERGE_UNKNOWN_ACCEPTED_DROP = "migration_merge_unknown_accepted_drop", InvalidContract, "an accepted drop names no dropped, undecided or unresolved entry";
     MIGRATION_MERGE_UNKNOWN_HEAD = "migration_merge_unknown_head", InvalidContract, "merge head is outside verified history";

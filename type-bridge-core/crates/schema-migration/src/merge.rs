@@ -308,7 +308,9 @@ impl SchemaMergeReport {
         self.entries
             .iter()
             .filter(|entry| outcome(&entry.outcome))
-            .count()
+            .map(|entry| &entry.key)
+            .collect::<BTreeSet<_>>()
+            .len()
     }
 
     fn counts(&self) -> [usize; 3] {
@@ -708,7 +710,7 @@ pub enum MigrationMergeError {
 impl MigrationMergeError {
     /// Return the error as a diagnostic: a refusal is
     /// `migration_merge_dropped_change` with the `dropped`, `undecided` and
-    /// `unresolved` entry counts.
+    /// `unresolved` counts of distinct keys in each class.
     pub fn diagnostic(&self) -> Diagnostic {
         match self {
             Self::Refused(report) => {

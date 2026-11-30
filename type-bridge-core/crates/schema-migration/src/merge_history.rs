@@ -17,7 +17,7 @@ use crate::{
 use routes::{Replay, Routes};
 use type_bridge_contract::error_code::ErrorCode;
 
-use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticDetailValue};
 use type_bridge_contract::migration::{MigrationId, MigrationStep, MigrationStepId};
 use type_bridge_contract::migration_backfill::AttributeBackfillPlan;
 use type_bridge_contract::migration_data::{DataProgram, DataStep};
@@ -964,6 +964,18 @@ impl Transplant<'_> {
             }
             let step_id = format!("{prefix}{}", step.id().as_str());
             let refusal = |code, message, cause: Diagnostic| {
+                // Donor IDs are verified. The copy prefix and derived assertion
+                // suffixes are portable ASCII, so only their length can fail.
+                if merging
+                    && cause.code() == ErrorCode::INVALID_MIGRATION_IDENTITY_COMPONENT
+                    && matches!(cause.details().get("component_kind"),
+                        Some(DiagnosticDetailValue::Text(kind)) if kind == "step_id")
+                {
+                    let code = ErrorCode::MIGRATION_MERGE_STEP_ID_TOO_LONG;
+                    return step_failure(code, code.message(), id, step.id().as_str(), &cause)
+                        .with_detail("head", display_id(self.head))
+                        .with_detail("prefix", prefix.to_owned());
+                }
                 step_failure(code, message, id, step.id().as_str(), &cause)
                     .with_detail("head", display_id(self.head))
             };

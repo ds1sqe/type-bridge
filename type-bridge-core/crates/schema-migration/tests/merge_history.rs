@@ -16,7 +16,7 @@ use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
 use type_bridge_contract::managed_scope::ManagedScopeId;
 use type_bridge_contract::migration::{
-    MigrationFormat, MigrationId, MigrationStep, MigrationStepId,
+    MigrationFormat, MigrationId, MigrationStep, MigrationStepId, SchemaDeltaStep,
 };
 use type_bridge_contract::migration_assertion::{AssertionBinding, BindingId, QueryVariable};
 use type_bridge_contract::migration_backfill::{
@@ -714,7 +714,7 @@ const COMPANY_TEAM_SITE: &str = "entity person; entity company; entity team; ent
 
 /// A and B independently add company; B then seeds it. Their merge adds team
 /// in the final resolution. A second branch forks from A and needs both steps.
-fn nested_seed_history() -> History {
+fn nested_seed_history(seed_id: &str) -> Result<History, MigrationMergeError> {
     let mut history = History::default();
     let base = history.make(None, "initial", "entity person;");
     let a = history.make(Some(&base), "a", COMPANY);
@@ -729,7 +729,7 @@ fn nested_seed_history() -> History {
             context: &context(),
         },
         &[DataStep::new(
-            MigrationStepId::new("seed").unwrap(),
+            MigrationStepId::new(seed_id).unwrap(),
             DataProgram::Typeql {
                 text: "insert $c isa company;".to_owned(),
             },
@@ -739,7 +739,7 @@ fn nested_seed_history() -> History {
     )
     .unwrap();
     history.push(seed.manifest().clone());
-    let first = history.merge(COMPANY_TEAM, &[]).unwrap();
+    let first = history.merge(COMPANY_TEAM, &[])?;
     for arm in first.arms() {
         history.push(arm.manifest().clone());
     }
@@ -749,12 +749,86 @@ fn nested_seed_history() -> History {
         "site",
         "entity person; entity company; entity site;",
     );
-    history
+    Ok(history)
+}
+
+#[test]
+fn transplant_step_id_limit_applies_to_the_complete_prefixed_copy() {
+    for length in [252, 253, 255] {
+        let local_id = "s".repeat(length);
+        let (err, donor, prefix, step) = match nested_seed_history(&local_id) {
+            Ok(history) => {
+                assert_eq!(length, 252, "only a 255-byte copy fits");
+                let copied = format!("t1-{local_id}");
+                let donor = "0004_sync-arm-1";
+                assert_eq!(
+                    step_ids(history.graph().manifest(&id(donor)).unwrap())[0],
+                    copied
+                );
+                (
+                    history.merge(COMPANY_TEAM_SITE, &[]).unwrap_err(),
+                    donor,
+                    "t0-",
+                    copied,
+                )
+            }
+            Err(err) => {
+                assert!(length > 252, "the first copy should fit: {err}");
+                (err, "0003_seed", "t1-", local_id)
+            }
+        };
+        let err = err.diagnostic();
+        assert_eq!(code(&err), "migration_merge_step_id_too_long");
+        assert!(err.message().contains("prefix") && err.message().contains("255 bytes"));
+        for (key, value) in [
+            ("migration_id", format!("example/{donor}")),
+            ("step", step),
+            ("prefix", prefix.into()),
+        ] {
+            assert_eq!(err.details()[key], DiagnosticDetailValue::Text(value));
+        }
+    }
+}
+
+#[test]
+fn only_an_emitted_assertion_needs_room_for_its_prefixed_id() {
+    let mut h = History::default();
+    let root = h.make(None, "root", "entity person;");
+    let donor = h.make(Some(&root), "abstract", "entity person @abstract;");
+    let manifest = h.0.pop().unwrap();
+    let mut steps = manifest.steps().to_vec();
+    let delta = steps.pop().unwrap();
+    let delta = delta.as_schema_delta().unwrap();
+    // t0- plus this ID fits, but appending -assert-0-0 does not.
+    let local_id = MigrationStepId::new("d".repeat(244)).unwrap();
+    steps.push(
+        SchemaDeltaStep::new(
+            local_id.clone(),
+            delta.delta().clone(),
+            delta.contract().reverse().cloned(),
+        )
+        .unwrap()
+        .into(),
+    );
+    let draft = SchemaMigrationDraft::new(id(&donor), vec![id(&root)], steps).unwrap();
+    h.push(build_verified_manifest(draft, (manifest.source_schema(), &context())).unwrap());
+    let plain = h.make(Some(&root), "company", COMPANY);
+    let desired = "entity person @abstract; entity company;";
+    let err = pair(&h, &donor, &plain, "cross", desired, &[])
+        .unwrap_err()
+        .diagnostic();
+    assert_eq!(code(&err), "migration_merge_step_id_too_long");
+    assert_eq!(
+        err.details()["step"],
+        DiagnosticDetailValue::Text(local_id.as_str().into())
+    );
+    let already_abstract = h.make(Some(&root), "both", desired);
+    pair(&h, &donor, &already_abstract, "cross", desired, &[]).unwrap();
 }
 
 #[test]
 fn nested_arm_keeps_the_seeds_ordinary_origin_and_reauthors_the_inner_resolution() {
-    let mut history = nested_seed_history();
+    let mut history = nested_seed_history("seed").unwrap();
     let graph = history.graph();
     let inner = graph.manifest(&id("0004_sync-arm-1")).unwrap();
     assert_eq!(step_ids(inner), ["t1-seed", "resolve-schema-delta"]);
@@ -1348,6 +1422,39 @@ fn joining_independent_company_and_team_merges_uses_the_combined_base() {
     assert_eq!(accepted_entries, 2);
     assert!(report.blocking_keys().is_empty());
     assert_routes(&history, &accepted, [true, true], &[]);
+}
+
+#[test]
+fn four_comparisons_blocking_one_drop_count_one_key() {
+    let mut h = History::default();
+    let g = h.make(None, "g", "entity person; entity archive;");
+    let a = h.make(
+        Some(&g),
+        "a",
+        "entity person; entity archive; entity company;",
+    );
+    let b = h.make(Some(&g), "b", "entity person; entity archive; entity team;");
+    let keep = "entity person; entity company; entity team; entity archive;";
+    let left = join_pair(&mut h, &a, &b, "left", COMPANY_TEAM);
+    let right = join_pair(&mut h, &a, &b, "right", keep);
+    let error = pair(&h, &left, &right, "cross", keep, &[]).unwrap_err();
+    assert_eq!(
+        error.diagnostic().details()["dropped"],
+        DiagnosticDetailValue::Long(1)
+    );
+    let MigrationMergeError::Refused(report) = error else {
+        panic!("expected a workspace refusal")
+    };
+    let report = report.refused_migration_report().unwrap();
+    assert_eq!(report.blocking_keys().len(), 1);
+    assert_eq!(
+        report
+            .entries()
+            .iter()
+            .filter(|entry| matches!(entry.outcome(), SchemaMergeOutcome::Dropped(_)))
+            .count(),
+        4
+    );
 }
 
 /// Give each ordinary branch a distinguishable data program and backfill
@@ -2345,7 +2452,11 @@ fn partial_overlap_cannot_split_a_nested_donor_in_two() {
 #[test]
 fn a_topological_route_that_cannot_apply_from_empty_refuses_generation() {
     // The invalid input may or may not be selected by fresh apply to Z.
-    for (bad_name, other_name) in [("both", "other"), ("z-both", "a-other")] {
+    for (bad_name, other_name, sibling_from_fork) in [
+        ("both", "other", false),
+        ("z-both", "a-other", false),
+        ("both", "other", true),
+    ] {
         let mut h = History::default();
         let g = h.make(None, "g", "entity person;");
         let a = h.make(Some(&g), "a", COMPANY);
@@ -2357,7 +2468,7 @@ fn a_topological_route_that_cannot_apply_from_empty_refuses_generation() {
                 .unwrap();
         h.push(build_verified_manifest(draft, (m.source_schema(), &context())).unwrap());
         let other = h.make(
-            Some(&a),
+            Some(if sibling_from_fork { &g } else { &a }),
             other_name,
             "entity person; entity company; entity site;",
         );
@@ -2381,6 +2492,11 @@ fn a_topological_route_that_cannot_apply_from_empty_refuses_generation() {
             .expect_err("generation must check the real route to either input")
             .diagnostic();
         assert_eq!(code(&err), "migration_apply_schema_chain_mismatch");
+        assert!(err.to_string().contains(&format!("example/{b}")));
+        assert_eq!(
+            err.details()["migration_id"],
+            DiagnosticDetailValue::Text(format!("example/{b}"))
+        );
     }
 }
 

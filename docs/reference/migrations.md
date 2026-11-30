@@ -1067,7 +1067,9 @@ step, obtained by replay from its own source (including any skipped prefix).
   programs are copied verbatim and reported as opaque transplants.
 
 Every donor takes one position in replay order, even if it emits no steps.
-A projected join target takes the join's position.
+A projected join target takes the join's position. If adding the transplant
+prefix makes a generated step ID exceed 255 bytes, merge refuses with
+`migration_merge_step_id_too_long` and names the donor, step and prefix.
 
 A step that cannot be re-bound is `migration_merge_step_unbindable`; a move
 no delta can express (a function redefinition, function metadata, structs,
@@ -1157,7 +1159,7 @@ The comparisons are those used to admit or refuse the workspace.
   and zero-based indices into the top-level `entries` array in `entries`.
 - `blocking_keys` lists each still-blocking key once, in merge-key order.
   Its dropped, undecided or unresolved entries identify the comparisons
-  that blocked it.
+  that blocked it. Refusal counts use distinct keys within each outcome.
 - `base_fallbacks` lists the validation diagnostics for discarded
   combinations. Each names the attempted `sources` and the `fork_sources`
   used instead.

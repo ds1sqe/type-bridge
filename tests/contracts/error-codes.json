@@ -5026,6 +5026,11 @@
       "message": "a merged head is on another semantic profile than the workspace"
     },
     {
+      "category": "resource_limit",
+      "code": "migration_merge_step_id_too_long",
+      "message": "adding the transplant prefix makes the generated step ID exceed 255 bytes"
+    },
+    {
       "category": "invalid_contract",
       "code": "migration_merge_step_unbindable",
       "message": "a transplanted step cannot be bound to the merged schema"
