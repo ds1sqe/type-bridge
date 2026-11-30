@@ -569,19 +569,25 @@ migration must preserve unrelated pre-existing data. The callback handle expires
 on return. Use keyword writes in callbacks. List inserts and puts require a
 staged transaction.
 
-Node callbacks are async and migration execution is awaited. Plans do not run
-on the callback transaction yet; a Node callback uses raw TypeQL:
+Node callbacks use `tx.read`, `tx.write`, and raw `tx.executeQuery` on the
+engine's transaction. A block runs every staged plan in order, including plans
+whose results it omits. Use individual writes for callback updates. Bulk
+model plans require a staged transaction (`plan_batch_requires_staging`).
 
 ```typescript
 catalog.register("derive-gender", async tx => {
-  const answer = await tx.executeQuery("match $p isa person, has ssn $s; fetch { 'ssn': $s };");
-  for (const { ssn } of (answer as { answers: { ssn: string }[] }).answers) {
-    // Example legacy encoding: the final digit encodes this stored category.
-    const gender = Number(ssn.slice(-1)) % 2 ? "male" : "female";
-    await tx.executeQuery(`match $p isa person, has ssn "${ssn}"; insert $p has gender "${gender}";`);
-  }
+  const people = await tx.read(Person.all());
+  await tx.write(block => {
+    for (const person of people) {
+      const ssn = person.ssn.value;
+      // Example legacy encoding: the final digit encodes this stored category.
+      const gender = Number(ssn.slice(-1)) % 2 ? "male" : "female";
+      block.stage(Person.get(ssn).set({ gender }));
+    }
+    return [];
+  });
 }, async tx => {
-  await tx.executeQuery("match $p isa person, has gender $g; delete has $g of $p;");
+  await tx.write(Person.all().set({ gender: null }).count());
 });
 const report = await plan.execute(database, "deployment");
 ```

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { MigrationCancellation } from "@type-bridge/node";
 import {
-  Person, Gender, QuerySession, DirectConnectionPolicy, connect, openMigrationCatalog,
-} from "./dist/legacy.js";
+  Person, DirectConnectionPolicy, connect, openMigrationCatalog,
+} from "./dist/index.js";
 
 const db = connect(new DirectConnectionPolicy(
   process.env.TYPEDB_ADDRESS,
@@ -38,18 +38,26 @@ let fail = true;
 let cancellation;
 catalog.register("derive-gender", async tx => {
   escaped.push(tx);
-  const manager = Person.manager(tx);
-  const people = manager.all();
-  assert.equal(people.length, 2);
-  const session = new QuerySession(tx);
-  const binding = session.exact(Person);
-  assert.equal(await session.select(binding).countBy(binding), 2n);
-  for (const person of people) {
-    manager.update(person.iid, Person.create({
-      ssn: person.ssn,
-      gender: Gender.create(Number(person.ssn.value.at(-1)) % 2 ? "male" : "female"),
-    }));
-  }
+  const all = Person.all().sort(Person.ssn);
+  const [people, total] = await tx.read(block => [block.stage(all), block.stage(Person.all().count())]);
+  assert.equal(total, 2n);
+  assert.deepEqual(people.map(person => person.ssn.value), ["1231", "1232"]);
+  await assert.rejects(tx.read(block => [block.stage(Person.all().set({ gender: "wrong" }))]),
+    { code: "query_plan_read_only" });
+  await assert.rejects(tx.write(Person.insert([{ ssn: "bulk1" }, { ssn: "bulk2" }])),
+    { code: "plan_batch_requires_staging" });
+
+  const [after, before] = await tx.write(block => {
+    const before = block.stage(Person.where(Person.gender.isPresent()).count());
+    for (const person of people) {
+      const ssn = person.ssn.value;
+      const gender = Number(ssn.at(-1)) % 2 ? "male" : "female";
+      block.stage(Person.get(ssn).set({ gender }));
+    }
+    return [block.stage(all), before];
+  });
+  assert.equal(before, 0n);
+  assert.deepEqual(after.map(person => person.gender.value), ["male", "female"]);
   if (fail) throw new Error("private failure detail");
   if (cancellation) {
     cancellation.cancel();
@@ -61,7 +69,7 @@ catalog.register("derive-gender", async tx => {
   );
   assert.equal(answer.answers.length, 2);
 }, async tx => {
-  await tx.executeQuery("match $p isa person, has gender $g; delete has $g of $p;");
+  assert.equal(await tx.write(Person.all().set({ gender: null }).count()), 2n);
 });
 
 const genderValues = 'match $p isa person, has gender $g; fetch {"gender":$g};';
@@ -79,12 +87,14 @@ cancellation = undefined;
 assert.equal((await db.executeQuery(genderValues, "read")).answers.length, 0);
 console.log((await plan([ids[0]], [ids[1]]).execute(db, "node-data")).status);
 for (const tx of escaped) {
+  await assert.rejects(tx.read(Person.all()), { code: "transaction_state_invalid" });
   await assert.rejects(
     tx.executeQuery('match $p isa person; fetch {"ssn":$p.ssn};'),
     error => error.code === "raw_transaction_closed",
   );
 }
 console.log((await plan(ids, [ids[1]], true).execute(db, "node-reverse")).status);
+assert.equal((await db.executeQuery(genderValues, "read")).answers.length, 0);
 console.log((await plan([ids[0]], [ids[1]]).execute(db, "node-reapply")).status);
-console.log("PASS Node managers + queries + raw + error/cancellation rollback + reverse + escaped handles");
+console.log("PASS Node callback plans + raw + error/cancellation rollback + reverse + escaped handles");
 db.close();

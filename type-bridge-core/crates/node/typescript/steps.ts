@@ -7,7 +7,7 @@
  * holds a connection.
  */
 import { tableError } from "./errors.js";
-import { Iid } from "./index.js";
+import { Iid, type NativeTransactionContext } from "./index.js";
 import { loadNative } from "./internal/native.js";
 import type {
   NativeStep,
@@ -18,7 +18,7 @@ import type {
   NativeStepValue,
 } from "./internal/native.js";
 import type { ExecutionProgramExplanation } from "./explanation.js";
-import { planNativeCall } from "./internal/plan-internals.js";
+import { planNativeCall, planNativePromise } from "./internal/plan-internals.js";
 import type { NativeProjectionHandle } from "./internal/projection.js";
 import type { StagedTransaction } from "./internal/staged-transaction.js";
 
@@ -950,12 +950,10 @@ class StagedPlan {
 }
 
 /**
- * @internal Fire `target` (a plan or a block) on transactions `open` gives:
- * stage every plan, commit, decode. A block runs synchronously; nothing is
- * sent before it returns.
+ * @internal Fire a plan or synchronous block on an owned or borrowed transaction.
  */
 export async function fireSteps(
-  open: (kind: Kind) => StagedTransaction | Promise<StagedTransaction>,
+  connection: ((kind: Kind) => StagedTransaction | Promise<StagedTransaction>) | NativeTransactionContext,
   kind: Kind,
   target: unknown,
 ): Promise<unknown> {
@@ -970,21 +968,31 @@ export async function fireSteps(
     if (!Array.isArray(value) || !value.every((entry) => staged.includes(entry as StagedPlan))) {
       throw new TypeError("a transaction block returns an array of the plans it staged");
     }
-    returned = value as StagedPlan[];
+    returned = value.slice();
   } else {
     staged.push(new StagedPlan(stageOf(target)));
     returned = staged;
   }
   const programs = staged.map((entry) => entry.plan.program());
-  const transaction = await open(kind);
+  function results(outcomeAt: (index: number) => string): unknown {
+    const values = returned.map((entry) => {
+      const outcome = JSON.parse(outcomeAt(staged.indexOf(entry))) as Outcome;
+      return entry.plan.decode(outcome, entry.plan.pkg);
+    });
+    return block ? values : values[0];
+  }
+  if (typeof connection !== "function") {
+    const outcomes: string[] = [];
+    for (const program of programs) {
+      outcomes.push(await planNativePromise(call(() => program.executeBorrowed(connection, kind === "read"))));
+    }
+    return results(index => outcomes[index]!);
+  }
+  const transaction = await connection(kind);
   try {
     const pending = programs.map((program) => call(() => program.stage(transaction.nativeHandle())));
     await transaction.commit();
-    const results = returned.map((entry) => {
-      const outcome = call(() => pending[staged.indexOf(entry)]!.outcomeJson());
-      return entry.plan.decode(JSON.parse(outcome) as Outcome, entry.plan.pkg);
-    });
-    return block ? results : results[0];
+    return results(index => call(() => pending[index]!.outcomeJson()));
   } finally {
     transaction.close();
   }

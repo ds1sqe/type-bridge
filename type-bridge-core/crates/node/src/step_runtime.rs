@@ -24,10 +24,13 @@ use type_bridge_contract::query_steps::{
     Column, Condition, ResultColumn, Step, StepResult, Thing, Value,
 };
 use type_bridge_contract::schema::OwnsFactId;
+use type_bridge_contract::sdk_diagnostic::SdkProviderOperation;
 use type_bridge_orm::_registry::DescriptorRegistry;
-use type_bridge_orm::InstalledRuntimeProjection;
-use type_bridge_orm::step_program::{StagedStep, StepError, StepProgram};
+use type_bridge_orm::step_program::{StagedStep, StepError, StepOutcome, StepProgram};
 use type_bridge_orm::step_rows::{RowModels, step_rows};
+use type_bridge_orm::{
+    AnswerCancellation, InstalledRuntimeProjection, ProjectedQueryOrigin, QueryExecutionDeadline,
+};
 
 use crate::plan_builder_runtime::{identity_error, spelling};
 use crate::plan_runtime::{NodePlanAuthority, napi_error};
@@ -739,10 +742,28 @@ type Models = Option<(Arc<InstalledRuntimeProjection>, Arc<DescriptorRegistry>)>
 
 /// A statement built under a plan authority or a runtime projection: its
 /// plans, ready to explain and stage.
+#[derive(Clone)]
 #[napi]
 pub struct NodeStepProgram {
     inner: Arc<StepProgram>,
     models: Models,
+}
+
+impl NodeStepProgram {
+    fn rows_json(
+        &self,
+        outcome: &StepOutcome,
+        origin: ProjectedQueryOrigin,
+    ) -> napi::Result<String> {
+        let models = self.models.as_ref().map(|(installed, registry)| RowModels {
+            installed,
+            registry,
+            origin,
+        });
+        step_rows(&self.inner, outcome, models)
+            .map(|rows| rows.to_string())
+            .map_err(crate::match_runtime::napi_sdk_diagnostic)
+    }
 }
 
 #[napi]
@@ -810,6 +831,47 @@ impl NodeStepProgram {
         Ok(check(self.inner.explain())?.text())
     }
 
+    /// Execute on the migration engine's borrowed transaction.
+    #[napi(js_name = "executeBorrowed", ts_return_type = "Promise<string>")]
+    pub fn execute_borrowed(
+        &self,
+        env: Env,
+        transaction: &crate::NodeRustTransactionContext,
+        read_only: bool,
+    ) -> napi::Result<napi::bindgen_prelude::Object<'static>> {
+        let operation = match (self.inner.writes(), read_only) {
+            (true, true) => {
+                return Err(crate::plan_runtime::table_error(
+                    ErrorCode::QUERY_PLAN_READ_ONLY,
+                ));
+            }
+            (true, false) => SdkProviderOperation::Write,
+            (false, _) => SdkProviderOperation::Read,
+        };
+        let (context, runtime) = transaction.handles();
+        let program = self.clone();
+        crate::proxy_connection_runtime::settle(&env, &runtime, async move {
+            let origin = ProjectedQueryOrigin::for_transaction(&context)
+                .map_err(crate::match_runtime::napi_sdk_diagnostic)?;
+            // The borrowed context carries answer limits, but not the engine's cancellation or deadline.
+            let outcome = program
+                .inner
+                .execute(
+                    &context,
+                    context.answer_limits().unwrap_or_default(),
+                    &AnswerCancellation::default(),
+                    QueryExecutionDeadline::from_timeout_milliseconds(0),
+                )
+                .await
+                .map_err(|error| {
+                    crate::match_runtime::napi_sdk_diagnostic(
+                        type_bridge_orm::lower_execution_error(error, operation),
+                    )
+                })?;
+            program.rows_json(&outcome, origin)
+        })
+    }
+
     /// Queue the statement in `transaction`; its outcome resolves at commit.
     #[napi]
     pub fn stage(&self, transaction: &NodeStagedTransaction) -> napi::Result<NodeStagedStep> {
@@ -819,8 +881,7 @@ impl NodeStepProgram {
             .map_err(|error| crate::staged_transaction_runtime::pending_error(&error))?;
         Ok(NodeStagedStep {
             inner: staged,
-            program: Arc::clone(&self.inner),
-            models: self.models.clone(),
+            program: self.clone(),
             origin: transaction.origin(),
         })
     }
@@ -830,9 +891,8 @@ impl NodeStepProgram {
 #[napi]
 pub struct NodeStagedStep {
     inner: StagedStep,
-    program: Arc<StepProgram>,
-    models: Models,
-    origin: type_bridge_orm::ProjectedQueryOrigin,
+    program: NodeStepProgram,
+    origin: ProjectedQueryOrigin,
 }
 
 #[napi]
@@ -842,16 +902,7 @@ impl NodeStagedStep {
     #[napi(js_name = "outcomeJson")]
     pub fn outcome_json(&self) -> napi::Result<String> {
         match self.inner.outcome() {
-            Ok(outcome) => {
-                let models = self.models.as_ref().map(|(installed, registry)| RowModels {
-                    installed,
-                    registry,
-                    origin: self.origin.clone(),
-                });
-                step_rows(&self.program, &outcome, models)
-                    .map(|rows| rows.to_string())
-                    .map_err(crate::match_runtime::napi_sdk_diagnostic)
-            }
+            Ok(outcome) => self.program.rows_json(&outcome, self.origin.clone()),
             Err(StepError::Pending(error)) => {
                 Err(crate::staged_transaction_runtime::pending_error(&error))
             }

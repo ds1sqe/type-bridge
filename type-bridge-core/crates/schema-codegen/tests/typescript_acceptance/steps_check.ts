@@ -1,7 +1,7 @@
 // The step surface over the acceptance package: each result type as an exact
 // equality, and every wrong call rejected (`@ts-expect-error`). Type-checked
 // only; the live suite runs the same shapes.
-import type { Database } from "@type-bridge/node";
+import type { Database, MigrationTransaction } from "@type-bridge/node";
 import { Many } from "./generated_plan_idioms/src/index.js";
 import { Actor, BaseActivity, Employee, Interaction, Manager, Membership, Party, Person, Robot, Score, count, cross, max, min, optional, plan, qualifyingScore, select, sum } from "./generated_package/src/index.js";
 // The package root names every row type, attribute wrappers included.
@@ -20,6 +20,17 @@ const purchase = plan(
   target.set({ nickname: "seen" }),
   Interaction.insert({ identifier: "X1", nickname: "first", actor, target }),
 ).first();
+
+export async function callback(tx: MigrationTransaction): Promise<void> {
+  const people = await tx.read(Person.all());
+  is<typeof people, Models.Person[]>(true);
+  const mixed = await tx.write(block => [block.stage(actor.set({ score: 2n }).count()), block.stage(actor.first())]);
+  is<typeof mixed, [bigint, Models.Person | null]>(true);
+  // @ts-expect-error a callback read cannot run a write plan
+  await tx.read(purchase);
+  // @ts-expect-error a callback read block cannot stage writes
+  await tx.read(block => [block.stage(purchase)]);
+}
 
 export async function steps(): Promise<void> {
   const a = await db.write(purchase);

@@ -1,4 +1,4 @@
-import { Iid } from "./index.js";
+import { Iid, type NativeTransactionContext } from "./index.js";
 import type { ExecutionProgramExplanation } from "./explanation.js";
 import type { NativeProjectionHandle } from "./internal/projection.js";
 import type { StagedTransaction } from "./internal/staged-transaction.js";
@@ -369,9 +369,7 @@ export declare function select<const C extends readonly Column[]>(...columns: C)
 /** As `select`, for two bindings nothing connects: every pair of their matches; may stand before another step. */
 export declare function cross<A, B>(left: Thing<A> & ReadRows<A>, right: Thing<B> & ReadRows<B>): ReadRows<[A, B]>;
 /**
- * @internal Fire `target` (a plan or a block) on transactions `open` gives:
- * stage every plan, commit, decode. A block runs synchronously; nothing is
- * sent before it returns.
+ * @internal Fire a plan or synchronous block on an owned or borrowed transaction.
  */
-export declare function fireSteps(open: (kind: Kind) => StagedTransaction | Promise<StagedTransaction>, kind: Kind, target: unknown): Promise<unknown>;
+export declare function fireSteps(connection: ((kind: Kind) => StagedTransaction | Promise<StagedTransaction>) | NativeTransactionContext, kind: Kind, target: unknown): Promise<unknown>;
 export {};

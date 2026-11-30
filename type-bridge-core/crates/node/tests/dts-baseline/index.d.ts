@@ -343,10 +343,16 @@ export declare class ManagedDatabaseDeletionPlan {
 }
 /** @internal Wrap a generated-package-owned native database handle. */
 export declare function createRustDatabaseFromNative(native: NativeDatabase): Database;
-/** Callback-scoped managers, typed queries and raw TypeQL on the engine transaction. */
+/** Step plans and raw TypeQL on the migration engine’s transaction. */
 export declare class MigrationTransaction {
     #private;
     private constructor();
+    /** Run a read plan or block in this callback's transaction. */
+    read<T>(plan: StepPlan<T, "read">): Promise<T>;
+    read<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<"read">) => S): Promise<StepResults<S>>;
+    /** Run a plan or mixed read/write block in this callback's transaction. */
+    write<T>(plan: StepPlan<T, StepKind>): Promise<T>;
+    write<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<StepKind>) => S): Promise<StepResults<S>>;
     executeQuery(query: string): Promise<RawValue>;
 }
 export type { ExecutionProgramExplanation, ExplainedJson, ExplainedStep, PlanExplanation, StatementCountRange, } from "./explanation.js";

@@ -294,6 +294,10 @@ those results in order. `db.read` takes read plans only; `tsc` refuses a
 write. A failed commit stores nothing and rejects with `CommitRejected`,
 `CommitConflict` or `CommitOutcomeUnknown` (see [Errors](#errors)).
 
+In a migration callback, `tx.read` and `tx.write` run plans and blocks on
+the transaction the engine commits or rolls back with the migration step.
+See [Registered user data steps](migrations.md#registered-user-data-steps).
+
 ## Explain
 
 ```ts

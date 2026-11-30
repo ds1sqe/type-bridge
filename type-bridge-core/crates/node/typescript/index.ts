@@ -815,7 +815,7 @@ export function createRustDatabaseFromNative(
 
 const MIGRATION_TRANSACTION_CONSTRUCTOR = Symbol("MigrationTransaction");
 
-/** Callback-scoped managers, typed queries and raw TypeQL on the engine transaction. */
+/** Step plans and raw TypeQL on the migration engine’s transaction. */
 export class MigrationTransaction {
   readonly #native: NativeTransactionContext;
 
@@ -825,6 +825,20 @@ export class MigrationTransaction {
     }
     this.#native = native;
     registerTransactionHandle(this, native);
+  }
+
+  /** Run a read plan or block in this callback's transaction. */
+  read<T>(plan: StepPlan<T, "read">): Promise<T>;
+  read<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<"read">) => S): Promise<StepResults<S>>;
+  read(target: unknown): Promise<unknown> {
+    return fireSteps(this.#native, "read", target);
+  }
+
+  /** Run a plan or mixed read/write block in this callback's transaction. */
+  write<T>(plan: StepPlan<T, StepKind>): Promise<T>;
+  write<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<StepKind>) => S): Promise<StepResults<S>>;
+  write(target: unknown): Promise<unknown> {
+    return fireSteps(this.#native, "write", target);
   }
 
   executeQuery(query: string): Promise<RawValue> {
