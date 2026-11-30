@@ -5088,3 +5088,6 @@ async fn step_optional_columns_answer_absent_rows_on_every_target() {
     drop_database(borrowed).await;
     drop_database(proxied).await;
 }
+
+#[path = "support/step_family_live.rs"]
+mod step_family_live;

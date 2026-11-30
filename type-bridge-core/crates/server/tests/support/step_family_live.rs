@@ -1,0 +1,250 @@
+//! Read and write the same subtype family directly and through the staged route.
+use super::{LivePolicy, STEP_SCOPE, TxType, staged_live};
+use futures::FutureExt;
+use serde_json::{Value as Json, json};
+use type_bridge_contract::{
+    fingerprint::SemanticProfileId,
+    id::{AttributeId, TypeId, TypeKind},
+    projection::{BindingTarget, ProjectionConfig, ProjectionHandler},
+    query_plan::OrderDirection,
+    query_steps::{Column, Step, Thing, select},
+    schema::DocumentId,
+};
+use type_bridge_orm::{
+    InstalledRuntimeProjection, ProjectedQueryOrigin,
+    session::{
+        database::Database,
+        staged::{TransactionKind, TransactionOptions},
+    },
+    step_program::{StepError, StepProgram},
+    step_rows::{RowModels, step_rows},
+};
+use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
+
+const YAML: &str = "format: typebridge.schema/v2
+attributes:
+  code: {value: string}
+  name: {value: string}
+  score: {value: integer}
+entities:
+  party: {abstract: true, owns: {name: {}}}
+  person: {sub: party, owns: {code: {key: true}, score: {}}}
+  employee: {sub: person}
+  company: {sub: party}
+";
+const DEFINE: &str = "define attribute code, value string; attribute name, value string;
+attribute score, value integer; entity party @abstract, owns name;
+entity person sub party, owns code @key, owns score; entity employee sub person;
+entity company sub party;";
+const SEED: &str = r#"insert $a isa person, has code "A"; $b isa person, has code "B", has score 1;
+$c isa employee, has code "C", has score 2; $d isa company;"#;
+
+fn ty(name: &str) -> TypeId {
+    TypeId::new(TypeKind::Entity, name).unwrap()
+}
+fn attr(name: &str) -> AttributeId {
+    AttributeId::new(name).unwrap()
+}
+
+struct Route<'a> {
+    db: &'a Database,
+    proxy: Option<&'a staged_live::Proxy>,
+    installed: &'a InstalledRuntimeProjection,
+}
+
+impl Route<'_> {
+    async fn run(&self, step: Step, kind: TransactionKind) -> Result<Json, String> {
+        let registry = self.installed.manager_registry().unwrap();
+        let program = step
+            .record()
+            .and_then(|r| StepProgram::new(registry.clone(), r))
+            .map_err(|d| d.code().as_str().to_owned())?;
+        let options = TransactionOptions::default().with_kind(kind);
+        let mut tx = match self.proxy {
+            Some(proxy) => proxy.transaction(options),
+            None => self.db.transaction(options),
+        };
+        let pending = program.stage(&mut tx, Default::default()).unwrap();
+        tx.commit()
+            .await
+            .map_err(|e| e.diagnostic().code().as_str().to_owned())?;
+        let outcome = pending.outcome().map_err(|e| match e {
+            StepError::Answer(d) => d.code().as_str().to_owned(),
+            other => format!("{other:?}"),
+        })?;
+        step_rows(
+            &program,
+            &outcome,
+            Some(RowModels {
+                installed: self.installed,
+                registry: &registry,
+                origin: ProjectedQueryOrigin::for_database(self.db),
+            }),
+        )
+        .map_err(|e| e.code().as_str().to_owned())
+    }
+}
+
+async fn each_route(check: impl AsyncFn(&Route<'_>)) {
+    let docs = SchemaDocumentSet::parse([(DocumentId::new("family.yaml").unwrap(), YAML)]).unwrap();
+    let declared = normalize_documents(&docs).unwrap();
+    let resolved = resolve(
+        &declared,
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+    )
+    .unwrap();
+    let installed = InstalledRuntimeProjection::try_new(
+        project(
+            &resolved,
+            BindingTarget::Python,
+            &ProjectionConfig::python(),
+            &[ProjectionHandler::python_v1()],
+            &[],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let name = staged_live::database_name("step_family");
+    let db = staged_live::connect(&name).await;
+    db.create_database().await.unwrap();
+    let result = std::panic::AssertUnwindSafe(async {
+        db.execute_raw(DEFINE, TxType::Schema).await.unwrap();
+        let proxy = staged_live::proxy_with(
+            &name,
+            LivePolicy {
+                vouch: true,
+                ..Default::default()
+            },
+            false,
+            declared,
+            STEP_SCOPE,
+        )
+        .await;
+        for route in [None, Some(&proxy)] {
+            db.execute_raw("match $p isa party; delete $p;", TxType::Write)
+                .await
+                .unwrap();
+            db.execute_raw(SEED, TxType::Write).await.unwrap();
+            check(&Route {
+                db: &db,
+                proxy: route,
+                installed: &installed,
+            })
+            .await;
+        }
+    })
+    .catch_unwind()
+    .await;
+    staged_live::drop_database(db).await;
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn sorting_preserves_the_rows_of_its_input() {
+    use type_bridge_contract::{
+        migration_assertion::ValueComparator,
+        query_steps::{ResultColumn, StepResult, Value},
+        value::CanonicalValue,
+    };
+    each_route(async |r| {
+        let p = Thing::subtypes(ty("person"));
+        let sort = |s: Step| s.sort(vec![(p.field(attr("score")), OrderDirection::Ascending)]);
+        let read = TransactionKind::Read;
+        assert_eq!(
+            r.run(sort(p.step()).count(), read).await.unwrap()["value"],
+            3
+        );
+        let models = r.run(sort(p.step()), read).await.unwrap();
+        assert_eq!(models["rows"].as_array().unwrap().len(), 3);
+        let score = p.field(attr("score"));
+        let filtered = p.and(score.compare(
+            ValueComparator::Greater,
+            &Value::literal(CanonicalValue::Long(1)),
+        ));
+        let filtered_models = sort(filtered.step());
+        let rows = r.run(filtered_models, read).await.unwrap();
+        assert_eq!(rows["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(rows["rows"][0][0][0], "employee");
+        let selected = select(vec![Column::Value(filtered.field(attr("score")))]);
+        assert_eq!(
+            r.run(sort(selected), read).await.unwrap()["rows"],
+            json!([["2"]])
+        );
+        let codes = sort(select(vec![Column::Value(p.field(attr("code")))]));
+        assert_eq!(
+            r.run(codes.limit(1), read).await.unwrap()["rows"],
+            json!([["A"]])
+        );
+        let values = select(vec![Column::Value(score)]);
+        let mut plain = r.run(values.clone(), read).await.unwrap()["rows"]
+            .as_array()
+            .unwrap()
+            .clone();
+        plain.sort_by_key(|row| row[0].as_str().unwrap().to_owned());
+        let sorted = sort(values);
+        assert_eq!(
+            r.run(sorted.clone(), read).await.unwrap()["rows"],
+            json!(plain)
+        );
+        assert_eq!(
+            r.run(sorted.limit(1), read).await.unwrap()["rows"],
+            json!([["1"]])
+        );
+        let code = p.field(attr("code"));
+        let pair = select(vec![
+            Column::Value(code.clone()),
+            Column::Value(p.field(attr("score"))),
+        ])
+        .sort(vec![
+            (code, OrderDirection::Ascending),
+            (p.field(attr("score")), OrderDirection::Ascending),
+        ]);
+        let program = StepProgram::new(
+            r.installed.manager_registry().unwrap(),
+            pair.record().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            program.result(),
+            &StepResult::Rows(vec![ResultColumn::Value { optional: false }; 2])
+        );
+        use type_bridge_contract::{query_plan::ArithOp, schema::OwnsFactId};
+        let plus = Value::arith(
+            ArithOp::Add,
+            p.field(attr("score")),
+            Value::literal(CanonicalValue::Long(1)),
+        );
+        assert_eq!(
+            r.run(sort(select(vec![Column::Value(plus)])), read)
+                .await
+                .unwrap()["rows"],
+            json!([["2"], ["3"]])
+        );
+        let field = OwnsFactId::new(ty("person"), attr("score")).unwrap();
+        let absent = p.and(p.lacks(attr("score")));
+        let write = |value| {
+            sort(absent.step())
+                .set(&absent, vec![(field.clone(), value)])
+                .count()
+        };
+        assert_eq!(
+            r.run(write(absent.field(attr("score"))), TransactionKind::Write)
+                .await
+                .unwrap()["value"],
+            0
+        );
+        assert_eq!(
+            r.run(
+                write(Value::literal(CanonicalValue::Long(7))),
+                TransactionKind::Write
+            )
+            .await
+            .unwrap()["value"],
+            1
+        );
+    })
+    .await
+}

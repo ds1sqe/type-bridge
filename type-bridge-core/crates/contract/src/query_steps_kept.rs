@@ -202,6 +202,7 @@ impl StatementReads {
                 }
             }
         }
+        let mut sort_fields = Vec::new();
         let mut outside = BTreeSet::new();
         let mut created_per_match = BTreeSet::new();
         for (i, read) in &mut reads {
@@ -212,7 +213,12 @@ impl StatementReads {
                     check_value(value, &node.stages[..*i], flatten, writing)?;
                 }
                 owners(value, &mut dependencies);
-                if !matches!(value.0.as_ref(), ValueNode::Literal(_))
+                if matches!(stage, Some(Stage::Sort(_)))
+                    && let ValueNode::Field { thing, attribute } = value.0.as_ref()
+                    && !flatten.optional_values.contains(&value_key(value))
+                {
+                    sort_fields.push((value_key(value), thing.clone(), attribute.clone()));
+                } else if !matches!(value.0.as_ref(), ValueNode::Literal(_))
                     && let QueryOperand::Binding { binding } = flatten.operand(value)?
                 {
                     uses.columns.insert(binding);
@@ -255,6 +261,16 @@ impl StatementReads {
             if !matches!(stage, Some(Stage::Create { put: true, .. })) {
                 read.things.extend(dependencies);
             }
+        }
+        // Bind bare sort keys last so selections, reducers and computations keep their own reads.
+        for (key, thing, attribute) in sort_fields {
+            let owner = flatten.thing(&thing)?;
+            let field = OwnsFactId::new(thing.type_id().clone(), attribute).expect("thing owner");
+            let binding = flatten.builder.step_sort_field(owner, field, writing);
+            flatten
+                .operands
+                .insert(key, QueryOperand::Binding { binding });
+            uses.columns.insert(binding);
         }
         if writing && !outside.is_subset(&uses.unpinned) {
             return Err(split_statement());

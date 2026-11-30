@@ -193,15 +193,19 @@ pub async fn seeded_keyless(test: &str) -> (String, Database) {
     seeded_with(test, false).await
 }
 
-async fn seeded_with(test: &str, keyed: bool) -> (String, Database) {
-    let name = match std::env::var("TB_STAGED_DATABASE_PREFIX") {
+pub fn database_name(test: &str) -> String {
+    match std::env::var("TB_STAGED_DATABASE_PREFIX") {
         Ok(prefix) => format!(
             "{prefix}{test}_{}_{}",
             std::process::id(),
             SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ),
         Err(_) => live_database::name(&format!("server_staged_{test}")),
-    };
+    }
+}
+
+async fn seeded_with(test: &str, keyed: bool) -> (String, Database) {
+    let name = database_name(test);
     let db = connect(&name).await;
     db.create_database().await.expect("database created");
     let schema = race::SCHEMA_TYPEQL.replace(" @card(0..1)", "");

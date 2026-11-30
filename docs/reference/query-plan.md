@@ -817,8 +817,8 @@ there, not matched: an optional column of one is
 a sort reading an optional column's thing reads it in a `try` of its own
 inside that thing's, so the value is absent with the thing or without it,
 and the thing's presence depends on neither (`Value { optional: true }`,
-`null` in positional rows). A sort orders the absent value as TypeDB does: first
-ascending, last descending. A value reading the things of two optional
+`null` in positional rows). A sort preserves the rows its selection and filters admit, ordering absent
+values first ascending and last descending. A value reading the things of two optional
 columns has no one `try` (`query_plan_step_optional_value`). Rows of
 optional models alone answer too: each optional column's models are
 proved on their own.

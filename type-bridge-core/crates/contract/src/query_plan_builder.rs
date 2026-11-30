@@ -98,7 +98,8 @@ pub struct PlanBuilder {
     _clone_probe: CloneProbe,
     limits: QueryLimits,
     step_keys: BTreeSet<OwnsFactId>,
-    step_fields: BTreeSet<(OwnsFactId, bool)>,
+    /// A scalar field and the leading match patterns that read it only for sorting.
+    step_fields: BTreeMap<(OwnsFactId, bool), Vec<usize>>,
     bindings: Vec<AssertionBinding>,
     origins: Vec<Origin>,
     types: BTreeMap<BindingId, TypeId>,
@@ -812,13 +813,39 @@ impl PlanBuilder {
     }
 
     pub(crate) fn step_field(&mut self, field: OwnsFactId, writing: bool) {
-        self.step_fields.insert((field, writing));
+        self.step_fields.entry((field, writing)).or_default();
+    }
+
+    /// Ordinary reads have already bound their fields, including filters.
+    pub(crate) fn step_sort_field(
+        &mut self,
+        owner: BindingId,
+        field: OwnsFactId,
+        writing: bool,
+    ) -> BindingId {
+        if let Some(binding) = self.patterns.iter().find_map(|pattern| match pattern {
+            Pattern::Read(QueryPattern::Has {
+                owner: other,
+                attribute_id,
+                attribute,
+            }) if *other == owner && attribute_id == field.attribute() => Some(*attribute),
+            _ => None,
+        }) {
+            return binding;
+        }
+        let attribute = field.attribute().clone();
+        self.step_fields
+            .entry((field, writing))
+            .or_default()
+            .push(self.patterns.len());
+        self.field_value(owner, attribute)
     }
 
     fn check_step_columns(
         &self,
         schema: &DeclaredSchema,
         semantics: &ManagedSemanticSchemaFingerprint,
+        patterns: &mut [Pattern],
     ) -> Result<(), Diagnostic> {
         if self.step_keys.is_empty() && self.step_fields.is_empty() {
             return Ok(());
@@ -837,13 +864,11 @@ impl PlanBuilder {
             .semantic_profile()
             .map(crate::semantic_profile::SemanticProfile::resolve)
             .transpose()?;
-        for (field, writing) in &self.step_fields {
-            if !profile.as_ref().is_some_and(|p| {
-                index
-                    .type_ownership_bounds(field.owner(), field.attribute(), p)
-                    .1
-                    .is_some_and(|max| max <= 1)
-            }) {
+        for ((field, writing), sort_only) in &self.step_fields {
+            let bounds = profile
+                .as_ref()
+                .map(|p| index.type_ownership_bounds(field.owner(), field.attribute(), p));
+            if bounds.is_none_or(|(_, max)| max.is_none_or(|n| n > 1)) {
                 return Err(if *writing {
                     crate::query_steps::split_statement()
                 } else {
@@ -852,6 +877,16 @@ impl PlanBuilder {
                         ErrorCode::NON_SCALAR_ORDER_FIELD.message(),
                     )
                 });
+            }
+            if bounds.is_some_and(|(min, _)| min == 0) {
+                for &i in sort_only {
+                    if let Pattern::Read(has) = &patterns[i] {
+                        patterns[i] = QueryPattern::Try {
+                            patterns: vec![has.clone()],
+                        }
+                        .into();
+                    }
+                }
             }
         }
         Ok(())
@@ -1261,7 +1296,8 @@ impl PlanBuilder {
         if let Some(error) = &self.error {
             return Err(error.clone());
         }
-        self.check_step_columns(schema, &semantics)?;
+        let mut patterns = self.patterns.clone();
+        self.check_step_columns(schema, &semantics, &mut patterns)?;
         if !self.scopes.is_empty() {
             return Err(builder_error(
                 ErrorCode::QUERY_PLAN_BUILDER_SCOPE,
@@ -1372,9 +1408,7 @@ impl PlanBuilder {
             // A bulk table keeps its rows as given and its stages as recorded.
             let mut pipeline = Vec::with_capacity(self.stages.len() + 2);
             if !self.patterns.is_empty() {
-                pipeline.push(Stage::Match {
-                    patterns: self.patterns.clone(),
-                });
+                pipeline.push(Stage::Match { patterns });
             }
             pipeline.extend(self.stages.iter().cloned());
             if let Some((after, document)) = fetch {
@@ -1423,7 +1457,7 @@ impl PlanBuilder {
             let read = ReadPlan {
                 bindings: self.bindings.clone(),
                 origins: self.origins.clone(),
-                patterns: self.patterns.clone(),
+                patterns,
                 stages,
                 fetch,
                 output: columns,
