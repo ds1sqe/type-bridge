@@ -53,7 +53,10 @@ Optional fields default to `None` and collection fields accept lists.
 Relation fields accept their projected player classes. On a class, a field
 such as `Item.stock` is a schema token. On an instance it is the stored
 nominal attribute. JSON uses decimal text and canonical temporal strings
-to preserve nanoseconds, zone names and duration months.
+to preserve nanoseconds, zone names and duration months. Pass a `timedelta`
+for a duration input. For canonical text such as `"P1M"`, use
+`pydantic.TypeAdapter(Span).validate_python("P1M")`, where `Span` is
+your generated duration attribute.
 
 The compatibility suites import the plain model family from the private
 `_legacy` entry. The two families share schema authority and exchange

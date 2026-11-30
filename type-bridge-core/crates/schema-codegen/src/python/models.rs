@@ -184,12 +184,14 @@ fn attr_base(tag: ValueTypeTag) -> &'static str {
 }
 
 fn input(tag: ValueTypeTag) -> String {
+    if tag == ValueTypeTag::Duration {
+        return "_timedelta".into();
+    }
     scalar_input_type(tag)
         .split(" | ")
         .map(|ty| match ty {
             "date" => "_date",
             "datetime" => "_datetime",
-            "timedelta" => "_timedelta",
             "Decimal" => "_Decimal",
             s => s,
         })

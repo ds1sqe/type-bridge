@@ -305,8 +305,8 @@ class Duration(Attribute):
     __hash__ = Attribute.__hash__
     @property
     def value(self) -> timedelta: ...
-    def __init__(self, value: timedelta | str, /) -> None: ...
-    def __eq__(self, other: Duration | timedelta | str | Many[Duration]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
+    def __init__(self, value: timedelta, /) -> None: ...
+    def __eq__(self, other: Duration | timedelta | Many[Duration]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
     __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
 
 class Many[A: Attribute](_Scalar):
@@ -342,7 +342,7 @@ class Many[A: Attribute](_Scalar):
     ) -> Condition: ...
     @overload
     def __eq__(  # pyright: ignore[reportIncompatibleMethodOverride]
-        self: Many[Duration], other: Duration | timedelta | str | Many[Duration]
+        self: Many[Duration], other: Duration | timedelta | Many[Duration]
     ) -> Condition: ...
     __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
     @overload

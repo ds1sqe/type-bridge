@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Hashable
+from datetime import timedelta
 from typing import assert_type
 
 from input_models.models import (
@@ -11,6 +12,7 @@ from input_models.models import (
     Purchase,
     Sample,
     Sku,
+    Span,
     Stock,
     Tags,
     collect,
@@ -27,6 +29,7 @@ from input_models.models import (
     std,
     sum_,
 )
+from pydantic import TypeAdapter
 from type_bridge_core import QueryCancellation, QueryExecutionResourceLimits
 
 from type_bridge import ExecutionProgramExplanation, Iid
@@ -100,6 +103,9 @@ def result_types(db: StepConnection) -> None:
         list[tuple[Sku, tuple[Double | None, Integer | None]]],
     )
     assert_type(db.read(i.reduce(count(), sum_(i.stock))), tuple[int, Integer])
+    Sample.all().set(span=timedelta(hours=1))
+    month = assert_type(TypeAdapter(Span).validate_python("P1M"), Span)
+    Sample.where(Sample.span == month)
     decimal = Sample.all().amount
     assert_type(
         db.read(Sample.all().reduce(median(decimal), mean(decimal), std(decimal))),
@@ -152,6 +158,10 @@ def rejected(db: StepConnection) -> None:
     a.set(get_=Item.tags)  # E: multi_class_set:reportArgumentType
     a.set(get_=a.tags)  # E: multi_keyed_set:reportArgumentType
     a.set(get_=i.tags)  # E: multi_scan_set:reportArgumentType
+    Span("PT1H")  # E: duration_string:reportArgumentType
+    Sample.all().set(span="PT1H")  # E: duration_set_string:reportArgumentType
+    Sample.where(Sample.span == "PT1H")  # E: duration_eq_string:reportArgumentType
+    Sample.where(Sample.all().span == "PT1H")  # E: many_duration_eq_string:reportArgumentType
     i.sort(Sample.span)  # E: duration_sort:reportArgumentType
     i.sort(Sample.all().span)  # E: many_duration_sort:reportArgumentType
     sum_(i.sku)  # E: text_sum:reportCallIssue,reportArgumentType
