@@ -665,7 +665,8 @@ plan like any other:
   rows of a `put_many` (and of a typed bulk put) put one thing, answered
   at each input position. TypeDB stores IANA zone names in their canonical
   spelling, so `europe/amsterdam` and `Europe/Amsterdam` at the same
-  instant share a put result. Different zones at one instant remain
+  instant and effective offset share a put result. A row with an invalid
+  zone offset fails the whole write in either input order. Different zones at one instant remain
   distinct in both the put and its answer. TypeDB also stores `0.0` and
   `-0.0` separately. An empty input answers no models without provider work.
 

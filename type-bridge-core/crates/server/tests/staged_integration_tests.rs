@@ -4173,20 +4173,32 @@ entity reading, owns at, owns weight;";
             .await
             .expect("clean");
     }
-    let zone_row = |zone| {
+    let zone_row = |hour, zone, offset| {
         let at = type_bridge_contract::temporal::CanonicalDateTimeTz::new_named_resolved(
-            "2026-01-01T09:00:00".parse().unwrap(),
+            format!("2026-01-01T{hour}:00:00").parse().unwrap(),
             zone,
-            3600,
+            offset,
         )
         .unwrap();
         vec![(field("at"), Value::literal(CanonicalValue::DateTimeTz(at)))]
     };
+    let valid = zone_row("09", "europe/amsterdam", 3600);
+    let invalid = zone_row("10", "Europe/Amsterdam", 7200);
+    for pair in [[valid.clone(), invalid.clone()], [invalid, valid.clone()]] {
+        let put = StepProgram::new(
+            Arc::clone(&registry),
+            put_many(reading.clone(), pair.into()).record().unwrap(),
+        )
+        .unwrap();
+        let error = db.write_step(&put, limits()).await.unwrap_err();
+        assert!(format!("{error:?}").contains("offset"), "{error:?}");
+        assert_eq!(row_count(&db, "match $r isa reading; select $r;").await, 0);
+    }
     let put = StepProgram::new(
         Arc::clone(&registry),
         put_many(
             reading.clone(),
-            vec![zone_row("europe/amsterdam"), zone_row("Europe/Amsterdam")],
+            vec![valid, zone_row("09", "Europe/Amsterdam", 3600)],
         )
         .record()
         .unwrap(),

@@ -11,7 +11,7 @@ use std::sync::Arc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum StoredZone<'a> {
     Fixed(i32),
-    Named(&'a str),
+    Named(&'a str, i32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -29,9 +29,10 @@ impl<'a> From<&'a CanonicalValue> for StoredValue<'a> {
         let zone = match datetime.zone() {
             TimeZoneDesignator::Utc => StoredZone::Fixed(0),
             TimeZoneDesignator::OffsetSeconds(seconds) => StoredZone::Fixed(*seconds),
-            TimeZoneDesignator::Named(name) => {
-                StoredZone::Named(typedb_named_zone(name).unwrap_or(name))
-            }
+            TimeZoneDesignator::Named(name) => StoredZone::Named(
+                typedb_named_zone(name).unwrap_or(name),
+                datetime.effective_offset_seconds(),
+            ),
         };
         Self::Zoned(zone, datetime.semantic_utc_nanoseconds())
     }
@@ -1058,6 +1059,39 @@ mod correlation_tests {
             );
         }
     }
+    #[test]
+    fn invalid_named_offset_cannot_alias_a_valid_row() {
+        let stamp = |hour, offset| {
+            CanonicalValue::DateTimeTz(
+                CanonicalDateTimeTz::new_named_resolved(
+                    format!("2026-01-01T{hour}:00:00").parse().unwrap(),
+                    "Europe/Amsterdam",
+                    offset,
+                )
+                .unwrap(),
+            )
+        };
+        let valid = stamp("09", 3600);
+        let invalid = stamp("10", 7200);
+        for pair in [[&valid, &invalid], [&invalid, &valid]] {
+            let group = BulkRows {
+                fields: vec![field()],
+                positions: vec![0, 1],
+                values: pair.map(|value| vec![value.clone()]).into(),
+            };
+            assert!(
+                distinct_bulk_rows(std::slice::from_ref(&group))
+                    .1
+                    .is_empty()
+            );
+            assert!(
+                group
+                    .correlate(&[document(valid.clone()), document(valid.clone())])
+                    .is_err()
+            );
+        }
+    }
+
     #[test]
     fn rows_equal_only_as_instants_or_zeros_keep_their_own_documents() {
         let tz =
