@@ -10,7 +10,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import ClassVar, Generic, Never, Protocol, Self, TypeVar, cast, overload
+from inspect import getattr_static
+from typing import TYPE_CHECKING, ClassVar, Generic, Never, Protocol, Self, TypeVar, cast, overload
 
 from type_bridge_core import (
     Iid,
@@ -49,6 +50,7 @@ from ._step_results import (
     std,
     sum_,
 )
+from ._step_values import _PlanDisplay
 
 __all__ = [
     "AsyncStepConnection",
@@ -155,12 +157,33 @@ _M = TypeVar("_M", bound="mv.Model", covariant=True)
 _R = TypeVar("_R", covariant=True)
 
 
-class _Query(_ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generic[_M, _R]):  # noqa: UP046 - both parameters are covariant
+class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generic[_M, _R]):  # noqa: UP046 - both parameters are covariant
     _model: type[_M]
     _thing: _StepThing
     _many: bool
+    _origin: str
     _windows: tuple[_Window, ...]
     __tb_query__: ClassVar[bool] = True
+
+    def __repr__(self) -> str:
+        return f"<binding {self._model.__name__}.{self._origin}>"
+
+    # Stubs expose the schema fields and their precise types. Keep dynamic
+    # lookup and Python's implicit model operations on the runtime class.
+    if not TYPE_CHECKING:
+
+        def __getattr__(self, name: str) -> object:
+            if name == "iid" or name in self._model.__tb_step_members__:
+                return getattr_static(self._model, name).__get__(self, self._model)
+            raise _error("step_binding_requires_loaded_model")
+
+        def _requires_loaded(self, *args: object) -> Never:
+            raise _error("step_binding_requires_loaded_model")
+
+        __dict__ = property(_requires_loaded)
+        __reduce__ = __getstate__ = _requires_loaded
+        __bool__ = __iter__ = __len__ = __eq__ = __hash__ = _requires_loaded
+        __setattr__ = __delattr__ = __copy__ = __deepcopy__ = __reduce_ex__ = _requires_loaded
 
     @classmethod
     def _bind(
@@ -169,12 +192,14 @@ class _Query(_ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generic[_M, _R]):  #
         thing: _StepThing,
         *,
         many: bool,
+        origin: str = "all()",
         windows: tuple[_Window, ...] = (),
     ) -> Self:
         query = object.__new__(cls)
         object.__setattr__(query, "_model", model)
         object.__setattr__(query, "_thing", thing)
         object.__setattr__(query, "_many", many)
+        object.__setattr__(query, "_origin", origin)
         step = thing.step()
         for apply in windows:
             step = apply(step)
@@ -189,14 +214,20 @@ class _Query(_ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generic[_M, _R]):  #
 
     def _window(self, apply: _Window) -> Self:
         return self._bind(
-            self._model, self._thing, many=self._many, windows=(*self._windows, apply)
+            self._model,
+            self._thing,
+            many=self._many,
+            origin=self._origin,
+            windows=(*self._windows, apply),
         )
 
     def _where(self, *conditions: Condition) -> Self:
         thing = self._thing
         for condition in conditions:
             thing = thing.and_(condition._resolve(self))
-        return self._bind(self._model, thing, many=self._many, windows=self._windows)
+        return self._bind(
+            self._model, thing, many=self._many, origin="where(...)", windows=self._windows
+        )
 
     def delete(self) -> WriteRows[_M]:
         return WriteRows(self._model, self._thing, self._step.delete(self._thing))
@@ -329,6 +360,7 @@ def _scan_root[B: _Bound](  # pyright: ignore[reportUnusedFunction]
     *,
     exact: bool = False,
     key: tuple[str, _StepValue] | None = None,
+    origin: str = "all()",
 ) -> B:
     """A model root includes descendants unless the caller requests exact()."""
     if key is not None:
@@ -336,7 +368,7 @@ def _scan_root[B: _Bound](  # pyright: ignore[reportUnusedFunction]
     else:
         scan = _StepThing.exact if exact else _StepThing.subtypes
         thing = scan(model.__type_id__)
-    return binding._bind(model, thing, many=key is None)
+    return binding._bind(model, thing, many=key is None, origin="exact()" if exact else origin)
 
 
 def _lookup[B: _Bound](  # pyright: ignore[reportUnusedFunction]
@@ -347,7 +379,9 @@ def _lookup[B: _Bound](  # pyright: ignore[reportUnusedFunction]
         if not isinstance(value, attribute):
             raise _error("field_value_attribute_mismatch")
     _, domain, label = model.__tb_step_members__[key]
-    return _scan_root(binding, model, key=(label, _literal(model.__tb_registry__, domain, value)))
+    literal = _literal(model.__tb_registry__, domain, value)
+    raw = value.runtime_attribute_value() if isinstance(value, mv.Attribute) else value
+    return _scan_root(binding, model, key=(label, literal), origin=f"get({raw!r})")
 
 
 def _literal(
@@ -435,6 +469,7 @@ class _IidDescriptor:  # pyright: ignore[reportUnusedClass]
             return obj._iid
         model = bound._model if bound is not None else owner
         field = _reference(mv._Iid, lambda b: _receiver(model, b, bound).iid())
+        field._display = f"{model.__name__}.iid"
         field._anchors = (bound,) if bound is not None else ()
         return field
 
@@ -523,6 +558,7 @@ def _member(  # pyright: ignore[reportUnusedFunction]
         else _reference(attr, resolve)
     )
     field._anchors = (bound,) if bound is not None else ()
+    field._display = f"{owner.__name__}.{name}"
     field._presence = lambda b, yes: (
         _receiver(owner, b, bound).has(label) if yes else _receiver(owner, b, bound).lacks(label)
     )

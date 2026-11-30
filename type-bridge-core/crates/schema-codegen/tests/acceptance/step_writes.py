@@ -26,6 +26,8 @@ from type_bridge import steps
 def check_writes(value: int | mv.Integer, wire: bytes) -> None:
     item = Item.get("A")
     assert_type(item, ItemQuery[Item | None])
+    # The stub admits a model argument. Authored validation rejects the binding at runtime.
+    assert_type(Purchase(product=item), Purchase)
     assert_type(item.stock, Stock)
     assert_type(Item.stock, Stock)
     assert_type(Item.all().stock, mv.Many[Stock])
@@ -80,6 +82,7 @@ def rejected(wire: bytes) -> None:
     Purchase.all().link(product=Sample.all())  # E: link_player:reportArgumentType
     Purchase.all().unlink(product=Item(sku="A", stock=1))  # E: unlink_instance:reportArgumentType
     many = Item.all()
+    many.unknown()  # E: query_member:reportUnknownMemberType,reportAttributeAccessIssue
     Item.get("L").set(stock=many.stock)  # E: set_many_value:reportArgumentType
     Item.get("L").set(stock=many.stock * 2)  # E: set_many_computation:reportArgumentType
     many.set(stock=many.stock * 2)  # E: set_own_many:reportArgumentType

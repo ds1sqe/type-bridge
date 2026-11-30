@@ -98,7 +98,8 @@ def test_role_links_and_directed_path(models: ModuleType) -> None:
     query = json.loads(_StepProgram(relation._thing.step(), registry).plan_bytes()[0])
     links = [p for p in query["pipeline"][0]["patterns"] if p["kind"] == "links"]
     assert len(links) == 1 and links[0]["players"][0]["role"]["label"] == "employee"
-    assert not hasattr(relation, "member")
+    with pytest.raises(TypeBridgeError, match="step_binding_requires_loaded_model"):
+        _ = relation.member
     assert not hasattr(models, "qualifying_score")
     assert not hasattr(models, "functions")
 

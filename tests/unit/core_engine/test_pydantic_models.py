@@ -1,8 +1,10 @@
 """Exercise both layouts against classes and canonical bytes from a real emitter."""
 
+import copy
 import importlib
 import json
 import math
+import pickle
 import subprocess
 from collections.abc import Iterator
 from dataclasses import asdict
@@ -372,7 +374,7 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
         with pytest.raises(TypeBridgeError, match="query_plan_undeclared_plays"):
             _StepProgram(invalid._step, m.Item.__tb_registry__)
     assert m.NamedMeter.all().set(code="name")
-    assert hasattr(m.Meter.all(), "set") and not hasattr(m.KeyedMeter.all(), "set")
+    assert hasattr(m.MeterQuery, "set") and not hasattr(m.KeyedMeterQuery, "set")
     assert not hasattr(m.AbstractItem, "insert") and not hasattr(m.AbstractItem, "put")
     for operation, code in [
         (lambda: i.set(sku="other"), "query_plan_key_update"),
@@ -402,7 +404,7 @@ def test_query_and_loaded_scalar_values(generated: ModuleType) -> None:
     query = m.Item.get("x")
     loaded = m.Item(sku="x", stock=4)
     assert m.Purchase.product.card == runtime.Card(1, 1)
-    assert type(query) is m.ItemQuery and isinstance(query, m.Item)
+    assert type(query) is m.ItemQuery and not isinstance(query, m.Item)
     assert type(m.Item.stock) is type(query.stock) is type(loaded.stock) is m.Stock
     many = m.Item.all().where(m.Item.stock > 0)
     assert type(many.stock) is runtime.Many
@@ -435,17 +437,60 @@ def test_class_field_requires_its_owner(generated: ModuleType) -> None:
 def test_query_rejected_where_loaded_model_required(generated: ModuleType) -> None:
     m = generated
     query = m.Item.get("x")
+    loaded = m.Item(sku="x", stock=4)
     for use in (
-        query.model_dump,
-        query.model_dump_json,
-        query.encode_create,
-        query.encode_snapshot,
+        lambda: bool(query),
+        lambda: list(iter(m.Item.all())),
+        lambda: len(query),
+        lambda: query.model_dump(),
+        lambda: query.model_dump_json(),
+        lambda: query.encode_create(),
+        lambda: query.encode_snapshot(),
+        lambda: query.model_fields_set,
+        lambda: query.deleted,
+        lambda: query.unknown,
+        lambda: query.runtime_values(),
+        lambda: vars(query),
+        lambda: dict(query),
+        lambda: loaded == query,
+        lambda: query == query,
+        lambda: hash(query),
+        lambda: copy.copy(query),
+        lambda: copy.deepcopy(query),
+        lambda: pickle.dumps(query),
+        lambda: query.model_copy(),
+        lambda: setattr(query, "stock", loaded.stock),
+        lambda: delattr(query, "stock"),
         lambda: m.Purchase(product=query),
+        lambda: m.Basket(entries=[query]),
         lambda: m.Item.model_validate(query),
         lambda: m.Item.__tb_registry__.validate_create(m.Item, query),
+        lambda: m.Item.__tb_registry__.encode("snapshot", query),
     ):
-        with pytest.raises(TypeBridgeError, match="step_binding_requires_loaded_model"):
+        with pytest.raises(TypeBridgeError) as refused:
             use()
+        assert refused.value.code == "step_binding_requires_loaded_model"
+
+
+def test_binding_display(generated: ModuleType) -> None:
+    m = generated
+    item = m.Item.get("I1")
+    for operand, expected in (
+        (item, "<binding Item.get('I1')>"),
+        (m.Item.get(m.Sku("I1")), "<binding Item.get('I1')>"),
+        (m.Item.all(), "<binding Item.all()>"),
+        (m.FinalItem.exact(), "<binding FinalItem.exact()>"),
+        (m.Item.where(m.Item.stock > 0), "<binding Item.where(...)>"),
+        (m.Item.stock, "<plan field Item.stock>"),
+        (item.stock, "<plan field Item.stock>"),
+        (item.iid, "<plan field Item.iid>"),
+        (m.Item.all().stock, "<plan field Item.stock>"),
+        (m.Purchase.all().product, "<plan field Purchase.product>"),
+        (item.stock - 1, "<plan expression integer>"),
+    ):
+        assert repr(operand) == str(operand) == format(operand) == expected
+        assert f"{operand:>40}" == expected.rjust(40)
+        assert format(operand, "d") == expected
 
 
 def test_composed_steps_use_the_native_program(generated: ModuleType) -> None:

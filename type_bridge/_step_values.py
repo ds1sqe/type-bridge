@@ -44,7 +44,30 @@ def _raw(value: object) -> object:
     return value.value if isinstance(value, _Scalar) else value
 
 
-class _Scalar:
+class _PlanDisplay:
+    def __format__(self, spec: str) -> str:
+        text = str(self)
+        try:
+            return format(text, spec)
+        except ValueError:
+            return text
+
+
+class _Scalar(_PlanDisplay):
+    _display: str | None = None
+
+    def __format__(self, spec: str) -> str:
+        if self._reference is None:
+            return object.__format__(self, spec)
+        return super().__format__(spec)
+
+    def __repr__(self) -> str:
+        if self._display is not None:
+            return f"<plan field {self._display}>"
+        if self._reference is not None:
+            return f"<plan expression {self._domain}>"
+        return object.__repr__(self)
+
     _domain: ClassVar[str]
     _anchors: tuple[_Bound, ...] = ()
     _reference: Callable[[_Context], _StepValue] | None = None

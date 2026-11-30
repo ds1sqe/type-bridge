@@ -24,7 +24,7 @@ from type_bridge_core import (
 )
 
 from . import steps as _s
-from ._step_values import _Fraction, _Numeric, _Ordered, _Scalar, _Sortable, _Text
+from ._step_values import _Fraction, _Numeric, _Ordered, _PlanDisplay, _Scalar, _Sortable, _Text
 
 __all__ = [
     "Attribute",
@@ -236,7 +236,7 @@ class Role[P]:
     read: str | None = None
 
 
-class _RoleField(Role[object]):  # pyright: ignore[reportUnusedClass]
+class _RoleField(_PlanDisplay, Role[object]):  # pyright: ignore[reportUnusedClass]
     """Role metadata bound to an occurrence in a step."""
 
     def __init__(
@@ -246,6 +246,9 @@ class _RoleField(Role[object]):  # pyright: ignore[reportUnusedClass]
         self._owner = owner
         self._label = label
         self._bound = bound
+
+    def __repr__(self) -> str:
+        return f"<plan field {self._owner.__name__}.{self.name}>"
 
     def __eq__(self, other: object) -> _s.Condition:  # pyright: ignore[reportIncompatibleMethodOverride]
         return _s.Condition(
@@ -310,19 +313,7 @@ class Model(BaseModel):
     def iid(self) -> Iid | None:
         return self._iid
 
-    def model_dump(self, **kwargs: object) -> dict[str, object]:
-        if isinstance(self, _s._Query):
-            raise _error("step_binding_requires_loaded_model")
-        return super().model_dump(**kwargs)  # pyright: ignore[reportArgumentType]
-
-    def model_dump_json(self, **kwargs: object) -> str:
-        if isinstance(self, _s._Query):
-            raise _error("step_binding_requires_loaded_model")
-        return super().model_dump_json(**kwargs)  # pyright: ignore[reportArgumentType]
-
     def runtime_values(self) -> dict[str, object]:
-        if isinstance(self, _s._Query):
-            raise _error("step_binding_requires_loaded_model")
         aliases = {escaped: original for original, escaped in self.__tb_field_names__.items()}
         return {
             aliases.get(name, name): tuple(cast(list[object], value))
@@ -356,10 +347,15 @@ class Model(BaseModel):
             object.__setattr__(self, "__pydantic_fields_set__", supplied)
             raise
 
+    @model_validator(mode="before")
+    @classmethod
+    def _requires_loaded_model(cls, value: object) -> object:
+        if isinstance(value, _s._Query):
+            raise _error("step_binding_requires_loaded_model")
+        return value
+
     @model_validator(mode="after")
     def _validate_projected_input(self) -> Self:
-        if isinstance(self, _s._Query):
-            raise _error("step_binding_requires_loaded_model")
         if self.__model_form__ == "complete":
             self.__tb_registry__.validate_create(type(self), self)
         return self

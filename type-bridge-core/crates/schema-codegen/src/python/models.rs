@@ -896,26 +896,10 @@ impl Module<'_> {
                 hide("get");
             }
         }
-        if !self.stub
-            && let Some(parent) = parent
-        {
-            for role in parent.query_tokens().roles().values() {
-                let raw = role.target_name().as_str();
-                if !m
-                    .query_tokens()
-                    .roles()
-                    .values()
-                    .any(|r| r.target_name().as_str() == raw)
-                {
-                    let field = member_name(raw, self.occupied);
-                    writeln!(members,"    {field}: _ClassVar[_Unavailable] = _Unavailable({})  # pyright: ignore[reportIncompatibleVariableOverride]", python_string(raw)?).unwrap();
-                }
-            }
-        }
         let refine = if self.stub {
             " ...  # pyright: ignore[reportIncompatibleMethodOverride]"
         } else {
-            "  # pyright: ignore[reportIncompatibleMethodOverride]\n        return self._where(*conditions)"
+            "\n        return self._where(*conditions)"
         };
         // On a query instance where refines the same variable. The inherited
         // classmethod starts a new scan, so its binding is intentionally different.
@@ -924,8 +908,13 @@ impl Module<'_> {
             "    def where(self, *conditions: _s.Condition) -> _Self:{refine}"
         )
         .unwrap();
+        let model_base = if self.stub {
+            format!("{name}, ")
+        } else {
+            String::new()
+        };
         Ok(format!(
-            "class {binding}({name}, _Query[{name}, _R]):\n{members}\n"
+            "class {binding}({model_base}_Query[{name}, _R]):\n{members}\n"
         ))
     }
 }
