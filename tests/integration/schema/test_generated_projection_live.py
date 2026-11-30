@@ -3365,7 +3365,7 @@ def test_generated_step_composition_live(clean_db: Database, generated_package: 
     )
     people = models.Person.all()
     events = models.Event.where(models.Event.subject == people)
-    page = people.sort(people.identifier.desc()).limit(1)
+    page = people.sort(models.Person.identifier.desc()).limit(1)
     projection = models.select(page, models.collect(events))
     with clean_db.staged_transaction("read") as tx:
         selected = projection._program().stage(tx)
@@ -3476,7 +3476,7 @@ def test_generated_step_firing_live(
         container = db.read(m.Container.all().one())
         (reference,) = container.item
         assert type(reference) is m.EventRef and reference.iid is not None
-        assert db.read(people.sort(people.identifier).first()) == person
+        assert db.read(people.sort(m.Person.identifier).first()) == person
         for scope, expected in ((m.collect, []), (m.optional, None)):
             by_name = {
                 p.identifier.value: related
@@ -3761,6 +3761,20 @@ def test_generated_step_inherited_writes_live(
     loaded = db.read(employee)
     assert loaded == updated
     assert (loaded.code.value, loaded.name.value, loaded.nick.value) == ("E", "after", "own")
+
+
+def test_generated_step_many_field_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    db.write(m.Employee.insert(code="P", tag=["red", "blue"]))
+    one = m.Person.get("P")
+    for operand in (m.Person.tag, one.tag, m.Person.all().tag):
+        assert type(operand) is model_values.Many
+    (person,) = db.read(m.Person.where(m.Person.tag == "red"))
+    assert type(person.tag) is list and all(type(tag) is m.Tag for tag in person.tag)
+    assert sorted(tag.value for tag in person.tag) == ["blue", "red"]
+    assert sorted(tag.value for (tag,) in db.read(m.select(one.tag))) == ["blue", "red"]
 
 
 def test_generated_step_temporal_function_live(

@@ -10,6 +10,7 @@ from input_models.models import (
     Sample,
     Sku,
     Stock,
+    Tags,
     collect,
     connect_async,
     connect_proxy_async,
@@ -27,8 +28,8 @@ from input_models.models import (
 from type_bridge_core import QueryCancellation, QueryExecutionResourceLimits
 
 from type_bridge import ExecutionProgramExplanation
-from type_bridge.model_values import Decimal, Double, Integer
-from type_bridge.steps import AsyncStepConnection, Staged, StepConnection
+from type_bridge.model_values import Decimal, Double, Integer, Many
+from type_bridge.steps import AsyncStepConnection, SortKey, Staged, StepConnection
 
 
 def result_types(db: StepConnection) -> None:
@@ -42,6 +43,11 @@ def result_types(db: StepConnection) -> None:
     i = Item.all()
     p = Purchase.where(Purchase.product == i)
     a = Item.get("A")
+    assert_type(Item.tags, Many[Tags])
+    assert_type(a.tags, Many[Tags])
+    assert_type(i.tags, Many[Tags])
+    assert_type(db.read(i.one()).tags, list[Tags])
+    assert_type(db.read(select(a.tags)), list[tuple[Tags]])
     literal = Item.insert(sku="B", stock=4)
     write = i.set(stock=1)
     explanation = i.explain()
@@ -128,6 +134,15 @@ def rejected(db: StepConnection) -> None:
     select(i).count()  # E: selection_count:reportAttributeAccessIssue,reportUnknownMemberType
     keyed.reduce(count())  # E: keyed_reduce:reportAttributeAccessIssue,reportUnknownMemberType
     written.count()  # E: composed_count:reportAttributeAccessIssue,reportUnknownMemberType
+    a = Item.get("A")
+    a.set(get_=Item.tags)  # E: multi_class_set:reportArgumentType
+    a.set(get_=a.tags)  # E: multi_keyed_set:reportArgumentType
+    a.set(get_=i.tags)  # E: multi_scan_set:reportArgumentType
+    i.sort(Item.tags)  # E: multi_class_sort:reportArgumentType
+    i.sort(a.tags)  # E: multi_keyed_sort:reportArgumentType
+    i.sort(i.tags)  # E: multi_scan_sort:reportArgumentType
+    Item.tags.desc()  # E: multi_desc:reportUnknownMemberType,reportAttributeAccessIssue
+    i.sort(SortKey(a.tags))  # E: multi_sort_key:reportArgumentType
     i.sort(Sample.span)  # E: duration_sort:reportArgumentType
     i.sort(Sample.all().span)  # E: many_duration_sort:reportArgumentType
     sum_(i.sku)  # E: text_sum:reportCallIssue,reportArgumentType

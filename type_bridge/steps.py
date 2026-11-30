@@ -552,11 +552,10 @@ def _member(  # pyright: ignore[reportUnusedFunction]
     def resolve(b: _Context) -> _StepValue:
         return _receiver(owner, b, bound).field(label)
 
-    field = (
-        _many_reference(attr, resolve)
-        if bound is not None and bound._many
-        else _reference(attr, resolve)
+    many = (bound is not None and bound._many) or any(
+        isinstance(marker, mv.Card) for marker in owner.model_fields[name].metadata
     )
+    field = _many_reference(attr, resolve) if many else _reference(attr, resolve)
     field._anchors = (bound,) if bound is not None else ()
     field._display = f"{owner.__name__}.{name}"
     field._presence = lambda b, yes: (

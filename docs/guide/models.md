@@ -112,7 +112,10 @@ model operations such as `model_dump()` on a binding raise
 
 An `ItemQuery` from `get` exposes `item.stock` as `Stock`. On a scan it is
 `Many[Stock]`. Both are references until the query runs. A loaded
-optional stock is `Stock | None`. Operators on loaded attributes use Python
+optional stock is `Stock | None`. A multi-valued field such as `Person.tag` has
+type `Many[Tag]` on the class and on every binding. A loaded person holds a
+`list[Tag]`. Use a single-valued class field such as `Person.code` to sort a scan.
+Operators on loaded attributes use Python
 semantics on their `.value` operands, so comparisons can be used in an `if`.
 
 Each scan introduces a distinct variable. A class field refers to the

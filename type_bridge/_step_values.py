@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, ClassVar, cast
 from type_bridge_core import _error, _StepCondition, _StepValue
 
 if TYPE_CHECKING:
+    from . import _step_results
     from .steps import Condition, SortKey, _Bound, _Context
 
 _ARITHMETIC: dict[str, Callable[[float, float], object]] = {
@@ -137,7 +138,7 @@ def _builtin(name: str, values: list[object]) -> object:
 
 class _Sortable(_Scalar):
     def desc(self) -> SortKey:
-        return _steps.SortKey(self)
+        return _steps.SortKey(cast("_step_results._Ordered", self))
 
 
 class _Ordered(_Sortable):

@@ -323,17 +323,18 @@ impl Module<'_> {
                         format!("_tb.FieldDescriptor[{read}, {input}, {a}]")
                     } else {
                         // Every owner with the same field shape uses the same descriptor.
-                        let shape = match (m.container(), m.required()) {
-                            (ProjectedContainer::Sequence, _) => "Sequence",
-                            (_, false) => "Optional",
-                            _ => "Required",
+                        let many = format!("_tb.Many[{a}]");
+                        let (shape, single_owner) = match (m.container(), m.required()) {
+                            (ProjectedContainer::Sequence, _) => ("Sequence", many.as_str()),
+                            (_, false) => ("Optional", a),
+                            _ => ("Required", a),
                         };
                         let mut alias = format!("_{shape}_{a}");
                         while self.owners.contains_key(&alias) {
                             alias.insert(0, '_');
                         }
                         self.field_types.entry(alias.clone()).or_insert_with(|| {
-                            format!("_StepDescriptor[{read}, {input}, {a}, _tb.Many[{a}]]")
+                            format!("_StepDescriptor[{read}, {input}, {single_owner}, {many}]")
                         });
                         alias
                     };

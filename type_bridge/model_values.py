@@ -199,7 +199,7 @@ class Duration(Attribute):
 
 
 class Many[A: Attribute](_Fraction, _Text):
-    """A field or computed value from a query that can match several things."""
+    """A plan operand with potentially several values, even for a single owner."""
 
     _attribute_type: type[A]
 

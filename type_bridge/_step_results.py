@@ -25,7 +25,7 @@ type _Ordered = (
     | s.mv.DateTimeTZ
     | s.mv._Iid
 )
-type _Sort = _Ordered | s.mv.Many[_Ordered] | SortKey
+type _Sort = _Ordered | SortKey
 type _Numeric = s.mv.Integer | s.mv.Double | s.mv.Decimal
 type _Number = _Numeric | s.mv.Many[_Numeric]
 type _Window = Callable[[_Step], _Step]
@@ -33,7 +33,7 @@ type _Window = Callable[[_Step], _Step]
 
 @dataclass(frozen=True)
 class SortKey:
-    _field: _Scalar
+    _field: _Ordered
 
 
 @dataclass(frozen=True)

@@ -407,6 +407,9 @@ def test_query_and_loaded_scalar_values(generated: ModuleType) -> None:
     assert type(query) is m.ItemQuery and not isinstance(query, m.Item)
     assert type(m.Item.stock) is type(query.stock) is type(loaded.stock) is m.Stock
     many = m.Item.all().where(m.Item.stock > 0)
+    assert type(m.Item.tags) is type(query.tags) is type(many.tags) is runtime.Many
+    assert type(m.Item.tags.length()) is type(query.tags.length()) is runtime.Many
+    assert type(loaded.tags) is list
     assert type(many.stock) is runtime.Many
     assert type(query.where(m.Item.stock > 0).stock) is m.Stock
     assert type(query.stock - many.stock) is type(many.stock * 2) is runtime.Many
