@@ -1,0 +1,221 @@
+//! Translation of a generated syntax tree using only the public step API.
+use super::cases::{Case, End, Op::*, Pin, Read, Window};
+use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
+use type_bridge_contract::migration_assertion::ValueComparator::*;
+use type_bridge_contract::query_plan::{ArithOp, OrderDirection, Reducer};
+use type_bridge_contract::query_steps::{Column, Step, Thing, Value, insert, plan, put, select};
+use type_bridge_contract::schema::OwnsFactId;
+use type_bridge_contract::value::{CanonicalString, CanonicalValue};
+
+fn ty(label: &str) -> TypeId {
+    TypeId::new(
+        if label == "sale" {
+            TypeKind::Relation
+        } else {
+            TypeKind::Entity
+        },
+        label,
+    )
+    .unwrap()
+}
+fn attr(label: &str) -> AttributeId {
+    AttributeId::new(label).unwrap()
+}
+fn owns(label: &str, field: &str) -> OwnsFactId {
+    OwnsFactId::new(ty(label), attr(field)).unwrap()
+}
+fn role(label: &str) -> RoleId {
+    RoleId::new("sale", label).unwrap()
+}
+fn number(n: i64) -> Value {
+    Value::literal(CanonicalValue::Long(n))
+}
+fn pin(label: &str, key: &str, pin: Pin, iid: &str) -> Thing {
+    let t = Thing::exact(ty(label));
+    match pin {
+        Pin::All => t,
+        Pin::Key => Thing::get(ty(label), attr(key), number(1)),
+        Pin::NonKey => Thing::get(ty(label), attr("price"), number(4)),
+        Pin::Iid => t.and(t.iid().compare(
+            Equal,
+            &Value::literal(CanonicalValue::String(CanonicalString::new(iid).unwrap())),
+        )),
+    }
+}
+fn window(s: Step, t: &Thing, key: &str) -> Step {
+    s.sort(vec![(t.field(attr(key)), OrderDirection::Ascending)])
+        .offset(1)
+        .limit(1)
+}
+pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
+    let mut a = pin("item", "item-id", c.a, item_iid);
+    let mut b = pin("buyer", "buyer-id", c.b, buyer_iid);
+    if c.ops.contains(&Purchase) {
+        a = a.and(a.field(attr("stock")).compare(Greater, &number(0)));
+    }
+    // Join the two variables whenever a statement uses both.
+    let uses_a = c.ops.iter().any(|op| {
+        !matches!(
+            op,
+            Insert(Read::Literal | Read::Other) | Put(Read::Literal | Read::Other)
+        )
+    });
+    let uses_b = c.ops.iter().any(|op| {
+        matches!(
+            op,
+            Charge
+                | Purchase
+                | PutSale
+                | Set(Read::Other)
+                | Insert(Read::Both | Read::Other)
+                | Put(Read::Other)
+        )
+    });
+    if uses_a && uses_b {
+        b = b.and(
+            b.field(attr("balance"))
+                .compare(GreaterOrEqual, &a.field(attr("price"))),
+        );
+    }
+    let mut steps = vec![];
+    if let Some(floor) = c.filter {
+        let gate = Thing::exact(ty("buyer"));
+        let minimum = if uses_a {
+            a.field(attr("price"))
+        } else if uses_b {
+            b.field(attr("buyer-id"))
+        } else {
+            number(0)
+        };
+        let gate = gate.and(gate.field(attr("balance")).compare(Greater, &minimum));
+        steps.push(
+            gate.and(gate.field(attr("balance")).compare(Greater, &number(floor)))
+                .step(),
+        );
+    }
+    if c.window == Window::Before {
+        steps.push(window(a.step(), &a, "item-id"));
+    }
+    let mut last = a.clone();
+    let mut key = "item-id";
+    for (i, op) in c.ops.iter().enumerate() {
+        let val = |r| match r {
+            Read::Literal => number(70 + i as i64),
+            Read::Own => a.field(attr("price")),
+            Read::Other => b.field(attr("balance")),
+            Read::Multi => a.field(attr("tag")),
+            Read::Both => Value::arith(
+                ArithOp::Add,
+                a.field(attr("price")),
+                b.field(attr("balance")),
+            ),
+            Read::Increment | Read::Decrement => Value::arith(
+                if r == Read::Increment {
+                    ArithOp::Add
+                } else {
+                    ArithOp::Sub
+                },
+                a.field(attr("stock")),
+                number(1),
+            ),
+        };
+        let (step, thing, field) = match *op {
+            Set(r) => (
+                a.set(vec![(owns("item", "stock"), val(r))]),
+                a.clone(),
+                "item-id",
+            ),
+            Delete => (a.delete(), a.clone(), "item-id"),
+            Clear => (a.unset(vec![owns("item", "stock")]), a.clone(), "item-id"),
+            Insert(r) | Put(r) => {
+                let create = if matches!(op, Put(_)) { put } else { insert };
+                let (s, t) = create(ty("note"), vec![(owns("note", "amount"), val(r))], vec![]);
+                (s, t, "amount")
+            }
+            Link | Unlink => {
+                let unlink = matches!(op, Unlink);
+                let t = Thing::get(
+                    ty("sale"),
+                    attr("ticket"),
+                    number(if unlink { 0 } else { 1 + i as i64 }),
+                );
+                let t = t.and(
+                    t.field(attr("ticket"))
+                        .compare(LessOrEqual, &a.field(attr("price"))),
+                );
+                (t.step().link(&t, role("goods"), &a, unlink), t, "ticket")
+            }
+            Charge => (
+                b.set(vec![(
+                    owns("buyer", "balance"),
+                    Value::arith(
+                        ArithOp::Sub,
+                        b.field(attr("balance")),
+                        a.field(attr("price")),
+                    ),
+                )]),
+                b.clone(),
+                "buyer-id",
+            ),
+            PutSale => {
+                let ticket = Value::arith(ArithOp::Add, number(10), a.field(attr("item-id")));
+                let (s, t) = put(
+                    ty("sale"),
+                    vec![(owns("sale", "ticket"), ticket)],
+                    vec![(role("buyer"), b.clone()), (role("goods"), a.clone())],
+                );
+                (s, t, "ticket")
+            }
+            Purchase => {
+                let (s, t) = insert(
+                    ty("sale"),
+                    vec![(owns("sale", "ticket"), number(9))],
+                    vec![(role("buyer"), b.clone()), (role("goods"), a.clone())],
+                );
+                (s, t, "ticket")
+            }
+        };
+        steps.push(step);
+        last = thing;
+        key = field;
+        if c.window == Window::Between && i == 0 {
+            steps.push(window(last.step(), &last, key));
+        }
+    }
+    if matches!(c.end, End::Select | End::SelectItem) {
+        steps.push(select(vec![Column::Model(if c.end == End::SelectItem {
+            a.clone()
+        } else {
+            last.clone()
+        })]));
+    }
+    if c.end == End::Pair {
+        steps.push(select(vec![
+            Column::Model(last.clone()),
+            Column::Model(a.clone()),
+        ]));
+    }
+    let mut s = plan(&steps);
+    if c.window == Window::After {
+        if c.end == End::Pair {
+            s = s
+                .sort(vec![
+                    (last.field(attr(key)), OrderDirection::Ascending),
+                    (a.field(attr("item-id")), OrderDirection::Ascending),
+                ])
+                .offset(1)
+                .limit(1);
+        } else {
+            s = window(s, &last, key);
+        }
+    }
+    match c.end {
+        End::Models | End::Select | End::SelectItem | End::Pair => s,
+        End::Count => s.count(),
+        End::Exists => s.exists(),
+        End::First => s.first(),
+        End::One => s.one(),
+        End::Sum => s.reduce(vec![], vec![(Reducer::Sum, Some(last.field(attr(key))))]),
+        End::Reduce => s.reduce(vec![], vec![(Reducer::Count, None)]),
+    }
+}

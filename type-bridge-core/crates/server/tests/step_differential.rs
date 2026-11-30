@@ -1,0 +1,320 @@
+//! A black-box differential against "How often a write runs" (§13).
+//! STEP_DIFF_N bounds syntax cost (default 2). STEP_DIFF_REPORT selects
+//! the JSONL file. TYPEDB_ADDRESS and TYPEDB_HTTP_PORT select one server.
+#![cfg(all(feature = "typedb", feature = "axum-transport"))]
+#[path = "step_differential/cases.rs"]
+mod cases;
+#[path = "step_differential/data.rs"]
+mod data;
+#[path = "step_differential/fixture.rs"]
+mod fixture;
+#[path = "step_differential/oracle.rs"]
+mod oracle;
+#[path = "support/staged_live.rs"]
+mod staged_live;
+#[path = "step_differential/statements.rs"]
+mod statements;
+
+use cases::Case;
+use data::{Answer, Model, Observation};
+use fixture::Snapshot;
+use oracle::Decision;
+use serde::Serialize;
+use serde_json::{Value as Json, json};
+use staged_live::{LivePolicy, Proxy};
+use std::{collections::BTreeSet, io::Write, path::PathBuf, sync::Arc, time::Instant};
+use type_bridge_orm::_registry::DescriptorRegistry;
+use type_bridge_orm::session::database::Database;
+use type_bridge_orm::session::staged::{PendingError, Transaction};
+use type_bridge_orm::step_program::{StepError, StepOutcome, StepProgram};
+use type_bridge_orm::step_rows::{RowModels, step_rows};
+use type_bridge_orm::{
+    InstalledRuntimeProjection, ProjectedQueryOrigin, QueryExecutionResourceLimits, TxType,
+};
+
+fn pending(e: PendingError) -> String {
+    match e {
+        PendingError::InvalidPlan(d) | PendingError::NotAllowedInKind(d) => {
+            d.code().as_str().into()
+        }
+        _ => e.sdk_diagnostic().unwrap().code().as_str().into(),
+    }
+}
+fn code(e: StepError) -> String {
+    match e {
+        StepError::Commit(e) => e.diagnostic().code().as_str().into(),
+        StepError::Answer(e) => e.code().as_str().into(),
+        StepError::Pending(e) => pending(e),
+    }
+}
+async fn fire(
+    db: &Database,
+    p: Option<&Proxy>,
+    program: &StepProgram,
+) -> (bool, Result<StepOutcome, String>) {
+    let limits = QueryExecutionResourceLimits::default();
+    if let Some(p) = p {
+        let router = p.router.clone();
+        let mut tx = Transaction::over_proxy(
+            p.declared.clone(),
+            &p.advertisement.encode().unwrap(),
+            Arc::new(move |body| {
+                let r = router.clone();
+                Box::pin(async move { Ok(staged_live::call(&r, "POST", "/v3/staged", body).await) })
+            }),
+            Default::default(),
+        )
+        .unwrap();
+        p.commits.lock().unwrap().clear();
+        let result = async {
+            let staged = program.stage(&mut tx, limits).map_err(pending)?;
+            tx.commit()
+                .await
+                .map_err(|e| e.diagnostic().code().as_str().to_owned())?;
+            staged.outcome().map_err(code)
+        }
+        .await;
+        let committed = p.commits.lock().unwrap().iter().any(|r| r.0);
+        (committed, result)
+    } else {
+        let result = db.write_step(program, limits).await;
+        (
+            matches!(result, Ok(_) | Err(StepError::Answer(_))),
+            result.map_err(code),
+        )
+    }
+}
+fn decode(rows: Json, before: &Snapshot, after: &Snapshot, c: &Case) -> Result<Answer, String> {
+    let bad = || format!("unexpected answer {rows}");
+    match rows["kind"].as_str() {
+        Some("count") => Ok(Answer::Count(
+            rows["value"].as_u64().ok_or_else(bad)? as usize
+        )),
+        Some("exists") => Ok(Answer::Exists(rows["value"].as_bool().ok_or_else(bad)?)),
+        Some("rows") if matches!(c.end, cases::End::Reduce | cases::End::Sum) => {
+            let values = rows["rows"].as_array().ok_or_else(bad)?;
+            if values.len() != 1 || values[0].as_array().map(Vec::len) != Some(1) {
+                return Err(bad());
+            }
+            Ok(Answer::Reduce(
+                values[0][0]
+                    .as_str()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or_else(bad)?,
+            ))
+        }
+        Some("rows") => {
+            let mut ids = BTreeSet::new();
+            let mut models = vec![];
+            for row in rows["rows"].as_array().ok_or_else(bad)? {
+                let mut tuple = vec![];
+                let mut identity = vec![];
+                for cell in row.as_array().ok_or_else(bad)? {
+                    let (model, deleted, iid) = fixture::model(cell, before, after)?;
+                    tuple.push((model, deleted));
+                    identity.push(iid);
+                }
+                ids.insert(identity);
+                models.push(tuple);
+            }
+            models.sort();
+            if ids.len() == models.len() {
+                Ok(Answer::Models(models))
+            } else {
+                Ok(Answer::RepeatedModels(models, ids.len()))
+            }
+        }
+        _ => Err(bad()),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+enum Actual {
+    Build(String),
+    Live(Observation),
+}
+
+struct Runner<'a> {
+    db: &'a Database,
+    proxy: Proxy,
+    installed: InstalledRuntimeProjection,
+    registry: Arc<DescriptorRegistry>,
+    before: Snapshot,
+}
+impl Runner<'_> {
+    async fn run(&mut self, c: &Case, proxy: bool) -> Actual {
+        let a = self.before.iid(|m| matches!(m, Model::Item { id: 1, .. }));
+        let b = self.before.iid(|m| matches!(m, Model::Buyer { id: 1, .. }));
+        let s = statements::statement(c, a, b);
+        let program = match s
+            .record()
+            .and_then(|r| StepProgram::new(self.registry.clone(), r))
+        {
+            Ok(p) => p,
+            Err(d) => return Actual::Build(d.code().as_str().into()),
+        };
+        let (committed, result) = fire(self.db, proxy.then_some(&self.proxy), &program).await;
+        let after = fixture::snapshot(self.db).await;
+        let answer = result.and_then(|outcome| {
+            let rows = step_rows(
+                &program,
+                &outcome,
+                Some(RowModels {
+                    installed: &self.installed,
+                    registry: &self.registry,
+                    origin: ProjectedQueryOrigin::for_database(self.db),
+                }),
+            )
+            .map_err(|e| e.code().as_str().to_owned())?;
+            decode(rows, &self.before, &after, c)
+        });
+        let state = after.state();
+        let mut removed_from_seed: Vec<_> = self
+            .before
+            .0
+            .iter()
+            .filter(|(iid, _)| !after.0.contains_key(*iid))
+            .map(|(_, model)| model.clone())
+            .collect();
+        removed_from_seed.sort();
+        // Verify the seed by an independent read whenever it is restored.
+        if after.0 != self.before.0 {
+            fixture::reset(self.db).await;
+            self.before = fixture::snapshot(self.db).await;
+            assert_eq!(self.before.state(), data::seed());
+        }
+        Actual::Live(Observation {
+            state,
+            removed_from_seed,
+            answer,
+            committed,
+        })
+    }
+}
+
+async fn enumerate(db: &Database, name: &str) -> usize {
+    let began = Instant::now();
+    db.execute_raw(fixture::TYPEQL, TxType::Schema)
+        .await
+        .unwrap();
+    fixture::reset(db).await;
+    let before = fixture::snapshot(db).await;
+    assert_eq!(before.state(), data::seed());
+    let (installed, declared) = fixture::projection();
+    let registry = installed.manager_registry().unwrap();
+    let proxy = staged_live::proxy_with(
+        name,
+        LivePolicy {
+            vouch: true,
+            ..Default::default()
+        },
+        false,
+        declared,
+        "typebridge-projection-plan-authority",
+    )
+    .await;
+    let mut runner = Runner {
+        db,
+        proxy,
+        installed,
+        registry,
+        before,
+    };
+    let n = std::env::var("STEP_DIFF_N").map_or(2, |n| {
+        n.parse().expect("STEP_DIFF_N is a nonnegative integer")
+    });
+    let path = std::env::var_os("STEP_DIFF_REPORT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("step-differential.jsonl"));
+    let mut report = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
+    let mut names = BTreeSet::new();
+    let (mut disagreements, mut refused, mut undecided, mut built, mut route_differences) =
+        (0, 0, 0, 0, 0);
+    let version = db.server_version().unwrap().to_string();
+    for c in cases::cases(n) {
+        assert!(names.insert(c.name.clone()));
+        let decision = oracle::evaluate(&c);
+        let (expected, point, question, refusal_codes) = match decision {
+            Decision::Refuse(p, codes) => {
+                refused += 1;
+                (
+                    Actual::Build(codes[0].into()),
+                    Some(p),
+                    (codes.len() > 1).then_some(
+                        "diagnostic precedence for selecting a deleted model after a write prefix",
+                    ),
+                    Some(codes),
+                )
+            }
+            Decision::Run(o) => (Actual::Live(o), None, None, None),
+            Decision::UnorderedFirst(o) => (
+                Actual::Live(o),
+                None,
+                Some("first among distinct models without an explicit order"),
+                None,
+            ),
+        };
+        undecided += usize::from(question.is_some());
+        let direct = runner.run(&c, false).await;
+        let proxy = runner.run(&c, true).await;
+        if matches!(direct, Actual::Live(_)) {
+            built += 1;
+        }
+        let agrees = |actual: &Actual| {
+            if let Some(codes) = refusal_codes {
+                return matches!(actual,Actual::Build(code) if codes.contains(&code.as_str()));
+            }
+            if question.is_none() {
+                return &expected == actual;
+            }
+            let (Actual::Live(want), Actual::Live(got)) = (&expected, actual) else {
+                return false;
+            };
+            let (Ok(Answer::Models(allowed)), Ok(Answer::Models(rows))) =
+                (&want.answer, &got.answer)
+            else {
+                return false;
+            };
+            want.state == got.state
+                && want.removed_from_seed == got.removed_from_seed
+                && got.committed
+                && rows.len() == 1
+                && allowed.contains(&rows[0])
+        };
+        let differs = !agrees(&direct) || !agrees(&proxy) || direct != proxy;
+        disagreements += usize::from(differs);
+        route_differences += usize::from(direct != proxy);
+        let row = json!({
+            "statement":c.name, "syntax":c, "server":version, "n":n, "point":point,
+            "question":question, "refusal_codes":refusal_codes, "expected":expected, "direct":direct, "proxy":proxy,
+            "disagreement":differs
+        });
+        writeln!(report, "{row}").unwrap();
+    }
+    report.flush().unwrap();
+    eprintln!(
+        "server={version} N={n} statements={} oracle_refused={refused} undecided={undecided} built_and_run={built} build_refused={} disagreements={disagreements} route_differences={route_differences} elapsed={:.3}s report={}",
+        names.len(),
+        names.len() - built,
+        began.elapsed().as_secs_f64(),
+        path.display()
+    );
+    disagreements
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB"]
+async fn step_differential() {
+    use futures::FutureExt;
+    let name = format!("tb270_p3_diff_{}", uuid::Uuid::new_v4().simple());
+    let db = staged_live::connect(&name).await;
+    db.create_database().await.unwrap();
+    let result = std::panic::AssertUnwindSafe(enumerate(&db, &name))
+        .catch_unwind()
+        .await;
+    staged_live::drop_database(db).await;
+    match result {
+        Ok(n) => assert_eq!(n, 0, "section 13 disagreements (see JSONL)"),
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}

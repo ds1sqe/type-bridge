@@ -1,0 +1,209 @@
+//! Finite grammar. Each write, nonliteral operand, pin, filter, window and
+//! explicit result costs one. Up to three ordinary writes and one final
+//! clear/unlink. A deleted variable leaves scope. Named witnesses are free.
+use Op::*;
+use Read::*;
+
+#[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Read {
+    Literal,
+    Own,
+    Other,
+    Multi,
+    Both,
+    Increment,
+    Decrement,
+}
+#[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Op {
+    Set(Read),
+    Insert(Read),
+    Put(Read),
+    Delete,
+    Link,
+    Clear,
+    Unlink,
+    Charge,
+    Purchase,
+    PutSale,
+}
+#[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Pin {
+    All,
+    Key,
+    Iid,
+    NonKey,
+}
+#[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Window {
+    None,
+    Before,
+    After,
+    Between,
+}
+#[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum End {
+    Models,
+    Select,
+    SelectItem,
+    Pair,
+    Sum,
+    First,
+    One,
+    Count,
+    Exists,
+    Reduce,
+}
+#[derive(serde::Serialize, Clone, Debug)]
+pub struct Case {
+    pub name: String,
+    pub ops: Vec<Op>,
+    pub a: Pin,
+    pub b: Pin,
+    pub filter: Option<i64>,
+    pub window: Window,
+    pub end: End,
+}
+
+pub fn cases(n: usize) -> Vec<Case> {
+    use End::*;
+    use Pin::*;
+    use Window::*;
+    struct Witness(
+        &'static str,
+        &'static [Op],
+        (Pin, Pin),
+        Option<i64>,
+        Window,
+        End,
+    );
+    // Name, writes, item/buyer pins, filter floor, window, answer.
+    #[rustfmt::skip]
+    let named = [
+        Witness("p4", &[Set(Increment), Insert(Literal)], (All, All), Option::None, None, Models),
+        Witness("purchase", &[Set(Decrement), Charge, Purchase], (Key, Key), Option::None, None, First),
+        Witness("B1", &[Put(Literal)], (All, All), Some(0), None, Models),
+        Witness("B2", &[Set(Literal)], (Key, All), Option::None, After, One),
+        Witness("B2-keyed-select", &[Link], (All, All), Option::None, None, Select),
+        Witness("B1-count", &[Put(Literal)], (All, All), Some(0), None, Count),
+        Witness("pair-of-models", &[Insert(Own)], (All, All), Option::None, None, Pair),
+        Witness("empty-filter", &[Insert(Literal)], (All, All), Some(500), None, Count),
+        Witness("S1-one", &[Insert(Literal)], (All, All), Option::None, None, One),
+        Witness("S1-first", &[Insert(Literal)], (All, All), Option::None, None, First),
+        Witness("S1-after", &[Insert(Own)], (All, All), Option::None, After, Models),
+        Witness("S4", &[Set(Multi)], (Key, All), Option::None, None, Models),
+        Witness("S6", &[Insert(Both)], (Key, All), Option::None, None, SelectItem),
+        Witness("put-equal-values", &[Put(Own)], (All, All), Option::None, None, Count),
+        Witness("put-players", &[PutSale], (All, Key), Some(0), None, Models),
+        Witness("put-existing", &[Put(Other)], (All, All), Option::None, None, Models),
+        Witness("joined-set-pinned", &[Set(Other)], (All, Key), Option::None, None, Models),
+        Witness("different-unpinned-reads", &[Insert(Own), Insert(Other)], (All, All), Option::None, None, Count),
+        Witness("literal-before-unpinned", &[Insert(Literal), Set(Own)], (All, All), Option::None, None, Count),
+        Witness("between", &[Set(Literal), Set(Literal)], (All, All), Option::None, Between, Count),
+        Witness("after-clear", &[Clear, Set(Literal)], (All, All), Option::None, None, Models),
+        Witness("after-unlink", &[Unlink, Set(Literal)], (All, All), Option::None, None, Count),
+        Witness("after-put", &[Put(Literal), Insert(Literal)], (All, All), Option::None, None, Count),
+        Witness("before-put", &[Set(Literal), Put(Literal)], (Key, All), Option::None, None, Count),
+        Witness("three-plus-clear", &[Set(Literal), Insert(Own), Link, Clear], (All, All), Option::None, None, Count),
+        Witness("non-key", &[Set(Literal)], (NonKey, All), Option::None, None, Models),
+    ];
+    let mut cases: Vec<_> = named
+        .into_iter()
+        .map(|Witness(name, ops, (a, b), filter, window, end)| Case {
+            name: name.into(),
+            ops: ops.to_vec(),
+            a,
+            b,
+            filter,
+            window,
+            end,
+        })
+        .collect();
+
+    fn grow(cases: &mut Vec<Case>, ops: &mut Vec<Op>, budget: usize) {
+        let mut choices = vec![Delete, Link, Clear, Unlink];
+        for read in [Literal, Own, Other, Multi] {
+            choices.extend([Set(read), Insert(read)]);
+            if ops.is_empty() {
+                choices.push(Put(read));
+            }
+        }
+        for op in choices {
+            let cost = 1 + usize::from(matches!(op, Set(r)|Insert(r)|Put(r) if r != Literal));
+            if cost > budget || (ops.len() == 3 && !matches!(op, Clear | Unlink)) {
+                continue;
+            }
+            // Only insert(literal/other) can follow deletion of the item.
+            if ops.contains(&Delete) && !matches!(op, Insert(Literal | Other)) {
+                continue;
+            }
+            ops.push(op);
+            decorate(cases, ops, budget - cost);
+            if ops.len() < 4 && !matches!(op, Put(_) | Clear | Unlink) {
+                grow(cases, ops, budget - cost);
+            }
+            ops.pop();
+        }
+    }
+    fn decorate(cases: &mut Vec<Case>, ops: &[Op], remaining: usize) {
+        let item = ops
+            .iter()
+            .any(|op| !matches!(op, Insert(Literal | Other) | Put(Literal | Other)));
+        let buyer = ops
+            .iter()
+            .any(|op| matches!(op, Set(Other) | Insert(Other) | Put(Other)));
+        for a in [All, Key, Iid] {
+            for b in [All, Key, Iid] {
+                if (!item && a != All) || (!buyer && b != All) {
+                    continue;
+                }
+                for filter in [false, true] {
+                    for window in [None, Before, After] {
+                        // The pre-window sorts the item, which must be in scope.
+                        if window == Before && !item {
+                            continue;
+                        }
+                        for end in [Models, Select, Pair, First, One, Count, Exists, Reduce, Sum] {
+                            if end == Pair
+                                && !matches!(
+                                    ops.last(),
+                                    Some(Insert(Own | Multi) | Put(Own | Multi) | Link | Unlink)
+                                )
+                            {
+                                continue;
+                            }
+                            if end == Sum && ops.last() == Some(&Delete) {
+                                continue;
+                            }
+                            let cost = [a != All, b != All, filter, window != None, end != Models]
+                                .into_iter()
+                                .filter(|v| *v)
+                                .count();
+                            if cost > remaining {
+                                continue;
+                            }
+                            cases.push(Case {
+                                name: format!(
+                                    "{ops:?}/{a:?}/{b:?}/f{}/{window:?}/{end:?}",
+                                    u8::from(filter)
+                                ),
+                                ops: ops.to_vec(),
+                                a,
+                                b,
+                                filter: filter.then_some(0),
+                                window,
+                                end,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    grow(&mut cases, &mut Vec::new(), n);
+    // A named witness keeps its name when the grammar reaches it at a
+    // larger bound. Report and run each syntax tree once.
+    let mut seen = std::collections::HashSet::new();
+    cases.retain(|c| seen.insert((c.ops.clone(), c.a, c.b, c.filter, c.window, c.end)));
+    cases
+}
