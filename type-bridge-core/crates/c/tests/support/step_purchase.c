@@ -55,29 +55,12 @@ static int has_code(type_bridge_execution_diagnostics_t *diagnostics, const char
          item.code.length == strlen(code) && memcmp(item.code.data, code, item.code.length) == 0;
 }
 
-/* Provider statements the direct database sent, as raw JSON strings. */
-static char *statements[16];
-static size_t statement_count;
+/* The Rust harness decodes the direct write's JSON trace and compares its
+ * provider statements with the explanation that follows it on stdout. */
 static void TYPE_BRIDGE_CALL listen(type_bridge_byte_view_t json, void *context) {
-  const char *name = "\"type_bridge.io.provider.statement\"";
-  const char *key = "\"statement\":";
-  char *text, *start, *end;
   (void)context;
-  text = malloc(json.length + 1);
-  if (text == NULL) return;
-  memcpy(text, json.data, json.length);
-  text[json.length] = 0;
-  start = strstr(text, key);
-  if (strstr(text, name) == NULL || start == NULL || statement_count == 16) {
-    free(text);
-    return;
-  }
-  start += strlen(key);
-  for (end = start + 1; *end && *end != '"'; ++end)
-    if (*end == '\\' && end[1]) ++end;
-  if (*end == '"') end[1] = 0;
-  memmove(text, start, strlen(start) + 1);
-  statements[statement_count++] = text;
+  fwrite(json.data, 1, json.length, stdout);
+  putchar('\n');
 }
 
 /* The purchase's three steps on plan `p`, for order `order`. */
@@ -180,14 +163,9 @@ int main(int argc, char **argv) {
   EXPECT(line->buyer_count == 1 && line->buyer[0].has_balance && line->buyer[0].balance == 60);
   EXPECT(line->item_count == 1 && line->item[0].has_stock && line->item[0].stock == 1);
   if (direct) {
-    EXPECT(statement_count > 0);
-    for (index = 0; index < statement_count; ++index) {
-      size_t length = strlen(statements[index]), at;
-      int found = 0;
-      for (at = 0; !found && at + length <= explained.length; ++at)
-        found = memcmp(explained.data + at, statements[index], length) == 0;
-      EXPECT(found);
-    }
+    CHECK(type_bridge_debug_listener_set(database, NULL, NULL));
+    putchar('\n');
+    EXPECT(fwrite(explained.data, 1, explained.length, stdout) == explained.length);
   }
   type_bridge_rows_result_free(&rows);
   EXPECT(rows == NULL && line != NULL);
@@ -350,6 +328,5 @@ cleanup:
       type_bridge_runtime_close(&runtime, &diagnostics) != TYPE_BRIDGE_STATUS_OK)
     failed = 1;
   type_bridge_execution_diagnostics_close(&diagnostics);
-  for (index = 0; index < statement_count; ++index) free(statements[index]);
   return failed;
 }

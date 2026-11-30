@@ -2034,6 +2034,24 @@ unsafe extern "C" {
         out_step: *mut u32,
         out_thing: *mut u32,
     ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_unset(
+        b: *mut Builder,
+        thing: u32,
+        fields: *const u32,
+        count: usize,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    #[allow(clippy::too_many_arguments)]
+    fn type_bridge_plan_step_insert_rows(
+        b: *mut Builder,
+        ty: u32,
+        put: u8,
+        fields: *const u32,
+        field_count: usize,
+        values: *const u32,
+        row_count: usize,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
     fn type_bridge_plan_step_explain(
         b: *mut Builder,
         steps: *const u32,
@@ -2337,11 +2355,8 @@ fn typed_step_conditions_refine_things_and_refuse_poison_and_other_plans() {
             )
         });
         let rows = p.id(|b, out| type_bridge_plan_step_of(b, refined, out));
-        let explained: serde_json::Value =
-            serde_json::from_str(&explain_steps(&p, &[rows], STEP_ROWS)).unwrap();
-        let statement = explained["steps"][0]["plan"]["statements"][0]
-            .as_str()
-            .unwrap();
+        let explained = explain_steps(&p, &[rows], STEP_ROWS);
+        let statement = explained.split("\n\n").next().unwrap();
         for part in ["has stock", "not {", "or {", "isa! ", "links (item:"] {
             assert!(statement.contains(part), "{part} in {statement}");
         }
@@ -2382,32 +2397,101 @@ fn c_step_purchase_explains_the_recorded_purchase_offline() {
     let package = OpenPackage::new(&fixture);
     let p = step_plan(&package);
     let steps = step_purchase(&p, "O1");
-    // No connection: the counted statement is the program the same calls
-    // record one by one, so their explanations (plan fingerprint and
-    // statements) match.
+    // The C statement explains exactly the text of the independently recorded purchase.
     let recorded = fixture.step_recording("O1", "I1", "A1");
     let expected = type_bridge_orm::execution_program::ExecutionProgram::Bound(
         std::slice::from_ref(&recorded),
     )
     .explain()
     .unwrap()
-    .canonical_bytes()
-    .unwrap();
-    assert_eq!(
-        explain_steps(&p, &steps, STEP_COUNT),
-        String::from_utf8(expected).unwrap()
-    );
-    // Answering rows, the purchase also fetches the purchase it wrote; the
-    // plan is not consumed by explaining.
-    let explained: serde_json::Value =
-        serde_json::from_str(&explain_steps(&p, &steps, STEP_ROWS)).unwrap();
-    let statement = explained["steps"][0]["plan"]["statements"][0]
-        .as_str()
-        .unwrap();
+    .text();
+    assert_eq!(explain_steps(&p, &steps, STEP_COUNT), expected);
+    // The same plan can also explain fetching the purchase it wrote.
+    let explained = explain_steps(&p, &steps, STEP_ROWS);
+    let statement = explained.split("\n\n").next().unwrap();
     assert!(
         statement.contains("insert") && statement.contains("fetch"),
         "{statement}"
     );
+}
+
+#[test]
+fn c_step_rows_and_unset_build_and_explain_as_text() {
+    const NO_VALUE: u32 = u32::MAX;
+    let package = OpenPackage::new(&purchase_package());
+    let p = step_plan(&package);
+    // SAFETY: the plan is live and the views, id arrays and output slots are valid.
+    unsafe {
+        let ty = p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("item"), out));
+        let owns =
+            |label: &str| p.id(|b, out| type_bridge_plan_builder_owns(b, ty, p.text(label), out));
+        let fields = [owns("item-id"), owns("price")];
+        let key = |value: &str| {
+            p.id(|b, out| {
+                type_bridge_plan_string_step_value(
+                    b,
+                    type_bridge_plan_string_literal(p.text(value)),
+                    out,
+                )
+            })
+        };
+        let price = p.id(|b, out| {
+            type_bridge_plan_integer_64_step_value(b, type_bridge_plan_integer_64_literal(5), out)
+        });
+        let values = [key("N1"), price, key("N2"), NO_VALUE];
+        let insert = p.id(|b, out| {
+            type_bridge_plan_step_insert_rows(
+                b,
+                ty,
+                0,
+                fields.as_ptr(),
+                fields.len(),
+                values.as_ptr(),
+                2,
+                out,
+            )
+        });
+        let item = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, ty, out));
+        let unset = p.id(|b, out| type_bridge_plan_step_unset(b, item, &fields[1], 1, out));
+        let inserted = explain_steps(&p, &[insert], STEP_ROWS);
+        let cleared = explain_steps(&p, &[unset], STEP_ROWS);
+        let fetch = r#"match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};"#;
+        let with_price = "given $item_item_id: string, $item_price: integer; \
+            insert $item isa item, has item-id == $item_item_id, has price == $item_price;";
+        let key_only =
+            "given $item_item_id: string; insert $item isa item, has item-id == $item_item_id;";
+        assert_eq!(
+            inserted,
+            format!("{with_price} {fetch}\n\n{key_only} {fetch}")
+        );
+        assert_eq!(cleared.split("\n\n").count(), 1);
+        assert!(cleared.starts_with("match $item isa! item;"));
+        assert!(cleared.contains("delete try { has $PlanHas3x0 of $item; }"));
+        assert!(cleared.ends_with(fetch));
+    }
+}
+
+#[test]
+fn c_step_get_requires_a_declared_key() {
+    let package = OpenPackage::new(&purchase_package());
+    let p = step_plan(&package);
+    // SAFETY: the plan is live and each call has distinct writable outputs.
+    unsafe {
+        let item = p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("item"), out));
+        let stock = p.id(|b, out| type_bridge_plan_builder_owns(b, item, p.text("stock"), out));
+        let one = p.id(|b, out| {
+            type_bridge_plan_integer_64_step_value(b, type_bridge_plan_integer_64_literal(1), out)
+        });
+        let thing = p.id(|b, out| type_bridge_plan_step_thing_key(b, item, stock, one, out));
+        let rows = p.id(|b, out| type_bridge_plan_step_of(b, thing, out));
+        let (mut bytes, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+        assert_ne!(
+            type_bridge_plan_step_explain(p.0, &rows, 1, STEP_COUNT, &mut bytes, &mut diagnostics),
+            TypeBridgeStatus::Ok
+        );
+        assert!(bytes.is_null());
+        assert_eq!(take_code(diagnostics), "query_plan_step_get_non_key");
+    }
 }
 
 /// Two counted step purchases stage on one direct C transaction and fire
@@ -2789,6 +2873,18 @@ fn compiled_c_step_purchase_fires_direct_and_over_a_proxy() {
             String::from_utf8_lossy(&run.stderr),
             fs::read_to_string(stage.path().join("smoke-server.log")).unwrap_or_default()
         );
+        if *target == "direct" {
+            let output = std::str::from_utf8(&run.stdout).unwrap();
+            let (events, explained) = output.split_once("\n\n").expect("trace then explanation");
+            let statements: Vec<_> = events
+                .lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .filter(|event| event["name"] == "type_bridge.io.provider.statement")
+                .map(|event| event["fields"]["statement"].as_str().unwrap().to_owned())
+                .collect();
+            assert!(!statements.is_empty());
+            assert_eq!(explained, statements.join("\n\n"));
+        }
         assert_eq!(purchases, 2, "{target}");
     }
 }

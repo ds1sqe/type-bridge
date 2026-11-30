@@ -2672,9 +2672,9 @@ type_bridge_plan_step_reduce(type_bridge_plan_builder_t *builder, uint32_t step,
  * Firing does not consume the plan. Rows are owned: free them with
  * type_bridge_rows_result_free; they outlive the plan and the transaction,
  * and every view borrows them. COUNT and EXISTS answer one row of one
- * integer_64 or bool cell. explain needs no connection: owned canonical
- * typebridge.execution-program-explanation/v1 JSON of the program every
- * target runs, closed with type_bridge_canonical_bytes_close. */
+ * integer_64 or bool cell. explain needs no connection and returns the provider
+ * statements in dispatch order, separated by a blank line, as owned UTF-8
+ * bytes. Close the buffer with type_bridge_canonical_bytes_close. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_database_read(const type_bridge_database_t *database,
                           type_bridge_plan_builder_t *plan, const uint32_t *steps,

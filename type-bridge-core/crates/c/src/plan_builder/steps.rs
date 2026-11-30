@@ -29,8 +29,7 @@ use std::ops::RangeInclusive;
 use std::sync::OnceLock;
 use type_bridge_contract::query_plan::{OrderDirection, Reducer};
 use type_bridge_contract::query_steps::{
-    Column, Condition, Step, Thing, Value, cross, insert, insert_many, plan, put, put_many,
-    select,
+    Column, Condition, Step, Thing, Value, cross, insert, insert_many, plan, put, put_many, select,
 };
 use type_bridge_orm::_registry::DescriptorRegistry;
 use type_bridge_orm::session::staged::{TransactionKind, TransactionOptions};
@@ -1328,10 +1327,9 @@ pub unsafe extern "C" fn type_bridge_proxy_connection_write(
     }
 }
 
-/// Explain the statement of `count` steps answering as `result`: owned
-/// canonical `typebridge.execution-program-explanation/v1` JSON of the
-/// program every target runs, under the plan's package. Performs no I/O.
-/// Close the buffer with `type_bridge_canonical_bytes_close`.
+/// Explain the statement of `count` steps answering as `result` without I/O.
+/// The owned UTF-8 text lists provider statements in dispatch order, separated
+/// by a blank line. Close the buffer with `type_bridge_canonical_bytes_close`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_plan_step_explain(
     builder: *mut TypeBridgePlanBuilder,
@@ -1350,7 +1348,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_explain(
     guarded(|| {
         // SAFETY: a live, fenced plan, exclusively borrowed.
         let recorder = unsafe { &mut *builder };
-        let explained = match recorder.package.clone() {
+        let text = match recorder.package.clone() {
             Some(package) => recorder.build_statement(&steps, result, &package),
             None => Err(invalid(
                 ErrorCode::PLAN_CONTEXT_MISSING,
@@ -1361,10 +1359,11 @@ pub unsafe extern "C" fn type_bridge_plan_step_explain(
             built
                 .program
                 .explain()
+                .map(|explanation| explanation.text().into_bytes())
                 .map_err(|error| contract_error(&error, "the statement cannot be explained"))
         });
         // SAFETY: both output slots were fenced and initialized above.
-        unsafe { crate::staged::publish_explanation(explained, out_bytes, out_diagnostics) }
+        unsafe { crate::staged::publish_canonical_bytes(text, out_bytes, out_diagnostics) }
     })
 }
 

@@ -15,7 +15,7 @@
     "package_metadata_version": "3.0.0",
     "package_metadata_description": "CMake and pkg-config require ABI 3.0.0; regenerate all earlier schema packages.",
     "contract_path": "tests/contracts/c-abi.json",
-    "contract_sha256": "68722ce516e79eada362e7257c63550cf7fcc3cb384953375ac90f8fe16815b3",
+    "contract_sha256": "c15f0b1945ee470f12f971b0fad6a725d7f32d01703a4664d5c0d43866f1514f",
     "static_linkage": "unsupported",
     "shared_linkage": "artifact",
     "accepted_descriptor_minors": [
@@ -416,7 +416,7 @@
     },
     {
       "path": "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-      "sha256": "ee255fbb8119c3a058b3536ce9311001a2a45ac8c37697fe23a26fac33b103d1"
+      "sha256": "8046eebae0b21bea59ec1408078952dbbc1ce809cfaa10040466e03affa2b6b2"
     },
     {
       "path": "type-bridge-core/crates/schema-codegen/src/c/CMakeLists.txt.in",
