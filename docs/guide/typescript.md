@@ -173,6 +173,15 @@ of a binding, and `null` where an `optional(binding)` does not match (TypeQL
 product of two bindings that nothing connects. Selected rows sort by fields of
 their bindings (`.sort(buyer.balance)`).
 
+With an `optional(...)` column, TypeScript includes `null` in the type of
+every value column. A field read from the optional binding can be absent
+even when its model is present. Without an optional column, value cells
+have their native read types, such as `bigint` for an integer and `Date`
+for a datetime.
+
+Division returns a `number`. A remainder is a `bigint` for integer
+operands and a `number` for decimal or double operands.
+
 ## Aggregates
 
 ```ts

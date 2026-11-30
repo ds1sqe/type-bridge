@@ -8,6 +8,7 @@ declare const matchesOf: unique symbol;
 declare const out: unique symbol;
 declare const modelOf: unique symbol;
 declare const attrOf: unique symbol;
+declare const optionalOf: unique symbol;
 /** Whether a plan only reads or also writes. */
 export type Kind = "read" | "write";
 /** A condition; `S` is the model whose class field it reads ("this binding"), `never` when none. */
@@ -39,7 +40,7 @@ interface Comparisons<S, V, TextReceiver> {
     like(this: TextReceiver, pattern: string): Pred<S>;
 }
 /** A value of type `V`; `S` as for {@link Pred}. */
-export interface Expr<S, V> extends Comparisons<S, V, Expr<S, string>> {
+export interface Expr<S, V> extends Comparisons<S, V extends Date ? V | string : V, Expr<S, string>> {
     readonly [selfOf]: S;
     readonly [valueOf]: V;
     add(other: V): Expr<S, V>;
@@ -48,10 +49,10 @@ export interface Expr<S, V> extends Comparisons<S, V, Expr<S, string>> {
     sub<S2>(other: Expr<S2, V>): Expr<S | S2, V>;
     mul(other: V): Expr<S, V>;
     mul<S2>(other: Expr<S2, V>): Expr<S | S2, V>;
-    div(other: V): Expr<S, V>;
-    div<S2>(other: Expr<S2, V>): Expr<S | S2, V>;
-    mod(other: V): Expr<S, V>;
-    mod<S2>(other: Expr<S2, V>): Expr<S | S2, V>;
+    div(other: V): Expr<S, number>;
+    div<S2>(other: Expr<S2, V>): Expr<S | S2, number>;
+    mod(other: V): Expr<S, V extends string ? number : V>;
+    mod<S2>(other: Expr<S2, V>): Expr<S | S2, V extends string ? number : V>;
 }
 /** A field: a value that may be absent, sorted on, and grouped by as attribute `A`. */
 export interface Field<S, A, V> extends Expr<S, V> {
@@ -172,7 +173,10 @@ type AttrOf<D> = D extends {
 } | {
     readonly opt: infer A;
 } ? A : never;
-type FieldOn<S, D> = D extends Role<infer P, boolean> ? RoleRef<S, P> : D extends Many<unknown, infer V> ? ManyField<S, V> : Field<S, AttrOf<D>, InputOf<D>>;
+type ReadValue<A> = A extends {
+    readonly value: infer V;
+} ? V : never;
+type FieldOn<S, D> = D extends Role<infer P, boolean> ? RoleRef<S, P> : D extends Many<unknown, infer V> ? ManyField<S, V> : Field<S, AttrOf<D>, ReadValue<AttrOf<D>>>;
 type Settable<F> = {
     [N in keyof F]: F[N] extends One<unknown, unknown> | Opt<unknown, unknown> ? N : never;
 }[keyof F];
@@ -261,12 +265,12 @@ type PlanOf<S extends readonly AnyStage[], L> = [
 ] extends ["read"] ? (L extends ReadRows<infer R> ? ReadRows<R> : never) : L extends Inserted<infer M> ? Plan<Matches<S> extends true ? M | null : M, "write"> : L extends Rows<infer R, Kind> ? Rows<R, "write"> : never;
 /** A binding wrapped by `optional`: its cell is `null` where it does not match (TypeQL `try`). */
 export interface Optional<M> {
-    readonly optional: M;
+    readonly [optionalOf]: M;
 }
 type Column = Thing<unknown> | Optional<unknown> | Expr<never, unknown>;
-type Cell<C> = C extends Optional<infer M> ? M | null : C extends Thing<infer M> ? M : C extends Expr<never, infer V> ? V : never;
+type Cell<C, Absent> = C extends Optional<infer M> ? M | null : C extends Thing<infer M> ? M : C extends Expr<never, infer V> ? V | Absent : never;
 type Selected<C extends readonly Column[]> = {
-    -readonly [I in keyof C]: Cell<C[I]>;
+    -readonly [I in keyof C]: Cell<C[I], Extract<C[number], Optional<unknown>> extends never ? never : null>;
 };
 type Writes<C extends readonly unknown[]> = "write" extends KindsOf<C> ? true : false;
 /** A connection's staging of one plan; its result comes back from the fire. */

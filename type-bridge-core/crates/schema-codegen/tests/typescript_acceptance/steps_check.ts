@@ -3,7 +3,7 @@
 // only; the live suite runs the same shapes.
 import type { Database } from "@type-bridge/node";
 import { Many } from "./generated_plan_idioms/src/index.js";
-import { Actor, BaseActivity, Employee, Interaction, Manager, Membership, Party, Person, Robot, Score, count, cross, max, optional, plan, select, sum } from "./generated_package/src/index.js";
+import { Actor, BaseActivity, Employee, Interaction, Manager, Membership, Party, Person, Robot, Score, count, cross, max, min, optional, plan, select, sum } from "./generated_package/src/index.js";
 // The package root names every row type, attribute wrappers included.
 import type * as Models from "./generated_package/src/index.js";
 
@@ -85,8 +85,21 @@ export async function steps(): Promise<void> {
   is<typeof h, [Models.Interaction, Models.Person][]>(true);
   // @ts-expect-error a final select still requires a write transaction after set
   await db.read(update);
-  const i = await db.read(select(target, optional(lines), target.score).limit(10));
-  is<typeof i, [Models.Person, Models.Interaction | null, bigint][]>(true);
+  const i = await db.read(select(target, optional(lines), target.score, lines.nickname, target.valDatetime).limit(10));
+  is<typeof i, [Models.Person, Models.Interaction | null, bigint | null, string | null, Date | null][]>(true);
+  const values = await db.read(select(target.score, target.score.add(1n), target.valDate, target.valDatetime, target.valDatetimeTz));
+  is<typeof values, [bigint, bigint, Date, Date, Date][]>(true);
+  const numeric = await db.read(select(target.score.div(2n).add(0.25), target.valDecimal.mod("2"), target.score.mod(2n)));
+  is<typeof numeric, [number, number, bigint][]>(true);
+  const maybePerson = await db.read(select(optional(target)).sort(target.identifier));
+  is<typeof maybePerson, [Models.Person | null][]>(true);
+  // @ts-expect-error an object with an optional property is not an optional column
+  select({ optional: target });
+  const times = await db.read(target.reduce(min(Person.valDatetime), max(Person.valDatetime)));
+  is<typeof times, [Date | null, Date | null]>(true);
+  target.where(Person.valDatetime.eq("2026-07-29T12:34:56"), Person.valDatetime.le(new Date()));
+  target.set({ valDatetime: "2026-07-29T12:34:56", valDate: new Date() });
+  target.set({ valDatetime: target.valDatetime });
   const j = await db.read(cross(Person.all(), Interaction.all()).limit(10));
   is<typeof j, [Models.Person, Models.Interaction][]>(true);
   const k = await db.write(plan(cross(actor, target), Interaction.insert({ identifier: "X4", actor, target })));

@@ -2453,7 +2453,7 @@ test("generated step values read, write and stage directly and over the proxy", 
     await symlink(NODE_RUNTIME_PACKAGE, resolve(packageScope, "node"), process.platform === "win32" ? "junction" : "dir");
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["--project", resolve(generatedDirectory, "tsconfig.json")], generatedDirectory);
     const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
-    const { Actor, Person, Interaction, plan, cross, select, count } = generated;
+    const { Actor, Person, Interaction, plan, cross, select, optional, count, min, max } = generated;
     assert.equal(Object.hasOwn(Actor, "get"), false);
     requireProfileServerVersion(REMOTE_PROFILE, await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT));
     database = connectIntegration();
@@ -2504,6 +2504,23 @@ test("generated step values read, write and stage directly and over the proxy", 
       assert.equal(line.target.identifier.value, second);
       assert.ok(String(purchase.explain()).includes("insert"));
 
+      const ours = Person.where(Person.identifier.endsWith(suffix));
+      const activity = Interaction.where(Interaction.actor.eq(ours));
+      const maybeActivity = select(ours.identifier, optional(activity), activity.nickname).sort(ours.identifier);
+      const optionalRows = await target.read(maybeActivity);
+      assert.equal(optionalRows.length, 2);
+      const [[who, present, nickname], missing] = optionalRows;
+      assert.equal(who, first);
+      assert.ok(present.iid.equals(line.iid));
+      assert.equal(nickname, null);
+      assert.deepEqual(missing, [second, null, null]);
+      const left = Person.get(first);
+      const right = Person.get(second);
+      const [[only]] = await target.read(select(optional(left)).sort(left.identifier));
+      assert.ok(only.iid.equals(p1.iid));
+      assert.throws(() => select(optional(left), optional(right), left.score.add(right.score)).explain(),
+        { code: "query_plan_step_optional_value" });
+
       const recorded = Interaction.get(`X${suffix}`).where(Interaction.actor.eq(actor));
       const updated = await target.write(plan(
         actor.set({ score: actor.score.sub(1n) }),
@@ -2515,6 +2532,7 @@ test("generated step values read, write and stage directly and over the proxy", 
       assert.ok(interaction.iid.equals(line.iid));
       assert.ok(updatedActor.iid.equals(p1.iid));
       assert.equal(interaction.nickname.value, "updated");
+      assert.equal((await target.read(maybeActivity))[0][2], "updated");
       assert.equal(updatedActor.score.value, 5n);
       for (const [selection, code] of [
         [select(actor, Person.get(second)), "plan_returning_models_after_write"],
@@ -2527,7 +2545,6 @@ test("generated step values read, write and stage directly and over the proxy", 
       }
 
       // A page and its total in one read transaction.
-      const ours = Person.where(Person.identifier.endsWith(suffix));
       const [page, total] = await target.read((tx: any) => [
         tx.stage(ours.sort(Person.identifier.desc()).offset(1).limit(1)),
         tx.stage(ours.count()),
@@ -2570,6 +2587,22 @@ test("generated step values read, write and stage directly and over the proxy", 
       const loose = narrow.withLimits(new generated.QueryExecutionResourceLimits({ items: 1_000_000n }));
       await assert.rejects(loose.read(ours), itemLimit);
       assert.equal((await target.read(ours)).length, 2, "the parent keeps its own limits");
+
+      const large = 9_007_199_254_740_993n;
+      assert.deepEqual(await target.read(select(right.score.div(2n).add(0.25), right.valDecimal.mod("2"), right.score.mod(2n))),
+        [[3.75, 1.5, 1n]]);
+      await target.write(right.set({ score: large }));
+      const instant = new Date("2026-07-29T12:34:56Z");
+      assert.deepEqual(await target.read(select(right.score, right.score.add(1n), right.valDate, right.valDatetime, right.valDatetimeTz)),
+        [[large, large + 1n, new Date("2026-07-29T00:00:00Z"), instant, instant]]);
+      assert.deepEqual(await target.read(right.reduce(min(Person.valDatetime), max(Person.valDatetime))), [instant, instant]);
+      const [[groupKey, [totalInGroup]]] = await target.read(right.groupBy(Person.score).reduce(count()));
+      assert.equal(groupKey.value, large);
+      assert.equal(totalInGroup, 1n);
+      const precise = "2026-07-29T12:34:56.123456789";
+      await target.write(right.set({ valDatetime: precise }));
+      assert.equal((await target.read(right.one())).valDatetime.canonical, precise);
+      await assert.rejects(target.read(select(right.valDatetime)), { code: "temporal_native_view_unrepresentable" });
     }
   } catch (error) {
     process.stderr.write(server?.stderr() ?? "");
