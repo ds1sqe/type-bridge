@@ -52,6 +52,14 @@ export async function steps(): Promise<void> {
   // A literal insert answers its model alone, at most one after a match.
   const g = await db.write(Employee.insert({ identifier: "E1", partyName: "Eve", rank: 1n }));
   is<typeof g, Models.Employee>(true);
+  if (g.iid !== null) {
+    const byIid = await db.read(Party.where(Party.iid.eq(g.iid)).first());
+    is<typeof byIid, Models.Party | null>(true);
+    // @ts-expect-error an IID lookup takes a validated Iid
+    Party.iid.eq(g.iid.toString());
+    // @ts-expect-error IID lookup supports equality only
+    Party.iid.ne(g.iid);
+  }
   const employees = await db.write(Employee.put({ identifier: "E1", partyName: "Eve", rank: 1n }));
   is<typeof employees, Models.Employee[]>(true);
   const input = [{ identifier: "E1", partyName: "Eve", rank: 1n }] as const;

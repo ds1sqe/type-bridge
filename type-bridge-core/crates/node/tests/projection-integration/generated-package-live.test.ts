@@ -2656,6 +2656,15 @@ test("generated step models hydrate concrete subtypes and role players directly 
       const at = new Date("2026-01-02T00:00:00Z");
       const chief = await target.write(Chief.insert({ code, title: "old", nick: "C", tag: ["x", "y"], weight: 42n, at, badge: "boss" }));
       const vendor = await target.write(Vendor.insert({ code: `${route}-vendor`, title: "supplier" }));
+      assert.throws(() => Party.iid.eq(chief.iid.toString()), /IID arguments require Iid values/);
+      for (const lookup of [Party.where(Party.iid.eq(chief.iid)), Chief.exact().where(Chief.iid.eq(chief.iid))]) {
+        assert.ok(String(lookup.explain()).includes(` iid ${chief.iid}`));
+        const hits = await target.read(lookup);
+        assert.equal(hits.length, 1);
+        assert.equal(hits[0].constructor, chief.constructor);
+        assert.ok(hits[0].iid.equals(chief.iid));
+      }
+      assert.equal(await target.read(Staff.exact().where(Staff.iid.eq(chief.iid)).first()), null);
       const binding = Chief.get(code);
       for (const [value, description] of [
         [binding, "<binding chief>"], [binding.title, "<plan field party.title>"], [Chief.title, "<plan field party.title>"],
@@ -2710,6 +2719,8 @@ test("generated step models hydrate concrete subtypes and role players directly 
       assert.deepEqual(sibling, vendor);
       assert.equal(sibling.nick, null);
       assert.deepEqual(sibling.tag, []);
+      assert.equal(await target.write(Vendor.get(vendor.code.value).delete().count()), 1n);
+      assert.equal(await target.read(Party.where(Party.iid.eq(vendor.iid)).first()), null);
 
       await target.write(Staff.insert({ code: `${route}-staff`, title: "staff", nick: "S", weight: 1n, at }));
       const firstStaff = Staff.where(Staff.code.startsWith(route)).sort(Staff.code).limit(1);

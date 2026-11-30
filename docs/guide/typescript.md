@@ -364,8 +364,9 @@ strings follow the same grammar as [Python](attributes.md#python-value-ranges).
 
 Rows carry `.iid`, an `Iid` object. Import `Iid` from the generated package
 (or `@type-bridge/node`) and construct identifiers with `new Iid("0x1234")`.
-Use `.toString()` for text and `.equals()` for identifier equality. Plans do
-not match by IID yet; match by key with `get` or by fields with `where`.
+Use `.toString()` for text and `.equals()` for identifier equality.
+`Item.where(Item.iid.eq(iid)).first()` returns the stored item, including a
+concrete subtype, or `null` when no item matches.
 
 ## Errors
 

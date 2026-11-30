@@ -7,6 +7,7 @@
  * holds a connection.
  */
 import { tableError } from "./errors.js";
+import { Iid } from "./index.js";
 import { loadNative } from "./internal/native.js";
 import type {
   NativeStep,
@@ -226,6 +227,8 @@ export type Binding<M, F> = {
 
 /** A generated model's value: field references and the ways to bind it. */
 export type Model<M, F, K extends keyof F | null = SingleKey<F>, Concrete extends boolean = false> = { readonly [N in keyof F]: FieldOn<M, F[N]> } & BulkWrites<M, F> & {
+  /** Match a stored thing by its provider IID. */
+  readonly iid: { eq(iid: Iid): Pred<M> };
   /** Things of this model (or a subtype) satisfying every condition. */
   where(...conditions: Pred<M>[]): Binding<M, F>;
   /** Every thing of this model (or a subtype). */
@@ -340,7 +343,7 @@ const COMPARATORS = {
 
 class StepPred {
   declare readonly [selfOf]: unknown;
-  constructor(readonly lower: (self: Self) => NativeStepCondition) {}
+  constructor(readonly lower: (self: NativeStepThing) => NativeStepCondition) {}
   and(other: StepPred): StepPred {
     return new StepPred((self) => call(() => native().NodeStepCondition.all([this.lower(self), other.lower(self)])));
   }
@@ -351,6 +354,16 @@ class StepPred {
     return new StepPred((self) => call(() => this.lower(self).not()));
   }
 }
+
+const iid = Object.freeze({
+  eq(value: Iid): StepPred {
+    if (!(value instanceof Iid)) throw new TypeError("IID arguments require Iid values");
+    return new StepPred((self) => call(() => {
+      const literal = native().NodeStepValue.literal("string", value.toString());
+      return self.iid().compare("equal", literal);
+    }));
+  },
+});
 
 /** An expression's native value, or a host value of plan type `kind` as a literal. */
 function operand(pkg: StepPackage, kind: string, value: unknown, self: Self): NativeStepValue {
@@ -408,11 +421,7 @@ class StepField extends StepExpr {
     return `<plan field ${owner.label}.${attribute}>`;
   }
   isPresent(): StepPred {
-    return new StepPred((self) => {
-      const owner = this.thing ?? self;
-      if (owner === null) throw tableError("query_plan_step_value_unbound", "a class field needs a receiving binding");
-      return call(() => owner.has(this.spec.attribute));
-    });
+    return new StepPred((self) => call(() => (this.thing ?? self).has(this.spec.attribute)));
   }
   desc(): StepSortKey {
     return new StepSortKey(this, "descending");
@@ -428,11 +437,7 @@ class StepSortKey {
 class StepRole {
   constructor(readonly role: string, readonly thing: NativeStepThing | null) {}
   eq(player: { readonly thing: NativeStepThing }): StepPred {
-    return new StepPred((self) => {
-      const relation = this.thing ?? self;
-      if (relation === null) throw tableError("query_plan_step_value_unbound", "a class role needs a receiving binding");
-      return call(() => relation.links(this.role, thingOf(player)));
-    });
+    return new StepPred((self) => call(() => (this.thing ?? self).links(this.role, thingOf(player))));
   }
 }
 
@@ -850,6 +855,7 @@ export function defineModel<M, F, K extends keyof F | null = SingleKey<F>, Concr
   const model = new StepModel(pkg, spec);
   const value: Record<string, unknown> = {
     ...members,
+    iid,
     where: (...conditions: StepPred[]) => model.matching(conditions),
     all: () => model.matching([]),
     insert: (values: InputRow | InputRow[]) => model.create(values, false),

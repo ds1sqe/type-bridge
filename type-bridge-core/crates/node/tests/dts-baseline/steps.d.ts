@@ -1,3 +1,4 @@
+import { Iid } from "./index.js";
 import type { ExecutionProgramExplanation } from "./explanation.js";
 import type { NativeProjectionHandle } from "./internal/projection.js";
 import type { StagedTransaction } from "./internal/staged-transaction.js";
@@ -238,6 +239,10 @@ export type Binding<M, F> = {
 export type Model<M, F, K extends keyof F | null = SingleKey<F>, Concrete extends boolean = false> = {
     readonly [N in keyof F]: FieldOn<M, F[N]>;
 } & BulkWrites<M, F> & {
+    /** Match a stored thing by its provider IID. */
+    readonly iid: {
+        eq(iid: Iid): Pred<M>;
+    };
     /** Things of this model (or a subtype) satisfying every condition. */
     where(...conditions: Pred<M>[]): Binding<M, F>;
     /** Every thing of this model (or a subtype). */
