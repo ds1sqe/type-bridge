@@ -439,7 +439,11 @@ impl TypeBridgeWorkspace {
         let merge = match generate_merge_migration(&graph, &request) {
             Ok(merge) => merge,
             Err(MigrationMergeError::Refused(report)) => {
-                let base = graph.comparison_base(&heads[0], &heads[1])?;
+                let base = report
+                    .refused_migration_report()
+                    .expect("generation attached the refused comparison")
+                    .base()
+                    .clone();
                 return Ok(MigrationMergeOutcome::Refused {
                     heads,
                     base,

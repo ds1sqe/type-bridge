@@ -11,12 +11,13 @@ use type_bridge_contract::{
 use type_bridge_schema::{ManagedDeltaContext, managed_schema_state};
 
 use super::{arm_join_name, owning_join};
+use crate::JoinResolution;
 use crate::history::{MigrationHistoryGraph, MigrationMergeBase, display_id};
 use crate::manifest::{
     ArmBoundaryState, ArmProvenance, ArmStepOrigin, ArmStepSource,
     VerifiedSchemaMigrationManifest as Manifest, delta_diagnostic,
 };
-use crate::merge::{SchemaMergeKey, combined_base};
+use crate::merge::{SchemaMergeKey, combined_base, items};
 
 type Ids = BTreeSet<MigrationId>;
 type Effects = BTreeSet<ArmStepOrigin>;
@@ -24,7 +25,7 @@ type Effects = BTreeSet<ArmStepOrigin>;
 pub(super) struct Comparison {
     pub base: MigrationMergeBase,
     pub schema: DeclaredSchema,
-    pub alternatives: Vec<DeclaredSchema>,
+    pub alternatives: Vec<(MigrationMergeBase, DeclaredSchema)>,
     pub disputed: BTreeSet<SchemaMergeKey>,
     pub fallbacks: Vec<Diagnostic>,
 }
@@ -53,16 +54,19 @@ pub(super) struct Routes<'a> {
 }
 
 impl Routes<'_> {
-    fn get(&self, id: &MigrationId) -> &Manifest {
+    pub(super) fn get(&self, id: &MigrationId) -> &Manifest {
         self.graph.manifest(id).expect("verified history edge")
     }
 
-    fn is_arm(&self, m: &Manifest) -> bool {
+    pub(super) fn is_arm(&self, m: &Manifest) -> bool {
         m.arm_provenance().is_some() || owning_join(self.graph, m).is_some()
     }
 
     pub fn comparison(&self, a: &MigrationId, b: &MigrationId) -> Result<Comparison, Diagnostic> {
-        let base = self.graph.comparison_base(a, b)?;
+        self.comparison_from(self.graph.comparison_base(a, b)?)
+    }
+
+    pub fn comparison_from(&self, base: MigrationMergeBase) -> Result<Comparison, Diagnostic> {
         let mut fork = base.clone();
         let mut pairs = Vec::new();
         let initial = loop {
@@ -80,10 +84,29 @@ impl Routes<'_> {
         let mut alternatives = Vec::new();
         let mut fallbacks = Vec::new();
         for [a, b] in pairs.into_iter().rev() {
-            let (a, b) = (self.get(&a).target_schema(), self.get(&b).target_schema());
-            let (combined, cause) = combined_base(&schema, a, b, &mut disputed, self.context)?;
-            alternatives.extend([schema, a.clone(), b.clone()]);
-            fallbacks.extend(cause);
+            let (left, right) = (self.get(&a).target_schema(), self.get(&b).target_schema());
+            let (combined, cause) =
+                combined_base(&schema, left, right, &mut disputed, self.context)?;
+            let next = MigrationMergeBase::Combined([a.clone(), b.clone()]);
+            if let Some(cause) = cause {
+                fallbacks.push(
+                    cause
+                        .with_detail(
+                            "sources",
+                            next.sources().iter().map(display_id).collect::<Vec<_>>(),
+                        )
+                        .with_detail(
+                            "fork_sources",
+                            fork.sources().iter().map(display_id).collect::<Vec<_>>(),
+                        ),
+                );
+            }
+            alternatives.extend([
+                (fork, schema),
+                (MigrationMergeBase::Migration(a), left.clone()),
+                (MigrationMergeBase::Migration(b), right.clone()),
+            ]);
+            fork = next;
             schema = combined;
         }
         Ok(Comparison {
@@ -96,7 +119,10 @@ impl Routes<'_> {
     }
 
     /// Return (original input, physical parent) in input identity order.
-    fn entries<'a>(&'a self, join: &'a Manifest) -> Vec<(&'a MigrationId, &'a Manifest)> {
+    pub(super) fn entries<'a>(
+        &'a self,
+        join: &'a Manifest,
+    ) -> Vec<(&'a MigrationId, &'a Manifest)> {
         let mut entries: Vec<_> = join
             .parents()
             .iter()
@@ -132,7 +158,14 @@ impl Routes<'_> {
 
     /// A common checkpoint needs no copies. Verify each join that can
     /// contribute exclusive work, including either entry of its donor joins.
-    pub fn prove_inputs(&self, a: &MigrationId, b: &MigrationId) -> Result<(), Diagnostic> {
+    pub fn prove_inputs(
+        &self,
+        a: &MigrationId,
+        b: &MigrationId,
+        report_workspace: Option<&DeclaredSchema>,
+    ) -> Result<Vec<JoinResolution>, Diagnostic> {
+        let workspace = report_workspace.map(items).transpose()?;
+        let mut resolutions = Vec::new();
         let mut needed: Ids = self
             .graph
             .lineage(a)
@@ -154,12 +187,16 @@ impl Routes<'_> {
             }
             let m = self.get(id);
             if m.is_join() {
-                self.prove_join(m)?;
+                let comparison = self.prove_join(m)?;
+                if let Some(workspace) = &workspace {
+                    resolutions.extend(self.join_resolutions(m, &comparison, workspace)?);
+                }
             } else if m.parents().len() > 1 {
                 self.prove_required_parents(m)?;
             }
         }
-        Ok(())
+        self.trace_overrides(a, b, &mut resolutions)?;
+        Ok(resolutions)
     }
 
     /// A v1 multi-parent migration executes *all* parents. Two verified
@@ -247,7 +284,7 @@ impl Routes<'_> {
         required.contains(a) && required.contains(b)
     }
 
-    fn prove_join(&self, join: &Manifest) -> Result<(), Diagnostic> {
+    fn prove_join(&self, join: &Manifest) -> Result<Comparison, Diagnostic> {
         let entries = self.entries(join);
         let [(a, arm_a), (b, arm_b)] = entries.as_slice() else {
             return Err(cut(
@@ -305,7 +342,7 @@ impl Routes<'_> {
                 }
             }
         }
-        Ok(())
+        Ok(comparison)
     }
 
     fn arm_effects(

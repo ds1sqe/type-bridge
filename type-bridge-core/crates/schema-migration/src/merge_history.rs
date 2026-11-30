@@ -7,7 +7,9 @@
 //! applies its own arm and then the join.
 
 use std::collections::BTreeSet;
+mod resolutions;
 mod routes;
+use crate::merge_report::{HistoryReport, MigrationMergeReport};
 use crate::{
     MigrationApplyPlanError, MigrationApplyTarget, SchemaLoweringBinding,
     build_verified_migration_apply_preview,
@@ -61,9 +63,6 @@ pub struct MigrationMergeRequest<'a> {
 /// A verified merge ready to publish, with its review report.
 #[derive(Clone, Debug)]
 pub struct GeneratedMerge {
-    heads: [MigrationId; 2],
-    base: MigrationMergeBase,
-    base_fallbacks: Vec<Diagnostic>,
     arms: Vec<GeneratedMigration>,
     join: GeneratedMigration,
     join_preview: String,
@@ -72,19 +71,35 @@ pub struct GeneratedMerge {
 }
 
 impl GeneratedMerge {
+    const fn history_report(&self) -> &HistoryReport {
+        self.report
+            .history
+            .as_ref()
+            .expect("generation attaches the history comparison")
+    }
+
+    /// Complete, versioned review document for this merge.
+    pub fn migration_report(&self) -> MigrationMergeReport<'_> {
+        MigrationMergeReport {
+            history: self.history_report(),
+            entries: self.report.entries(),
+            generated: Some(self),
+        }
+    }
+
     /// Return the joined heads in identity order ("ours", then "theirs").
     pub const fn heads(&self) -> &[MigrationId; 2] {
-        &self.heads
+        &self.history_report().heads
     }
 
     /// Return the three-way merge base.
     pub const fn base(&self) -> &MigrationMergeBase {
-        &self.base
+        &self.history_report().base
     }
 
     /// Assembly failures for which a complete fork schema supplied the comparison base.
     pub fn base_fallbacks(&self) -> &[Diagnostic] {
-        &self.base_fallbacks
+        &self.history_report().fallbacks
     }
 
     /// Return the arms in head order. A head that needs no step has none;
@@ -227,14 +242,29 @@ pub fn generate_merge_migration(
         genesis: request.genesis_source,
         context: request.context,
     };
-    routes.prove_inputs(&heads[0], &heads[1])?;
-    let comparison = routes.comparison(&heads[0], &heads[1])?;
+    let base = graph.comparison_base(&heads[0], &heads[1]);
+    let extended = matches!(base, Ok(MigrationMergeBase::Combined(_)));
+    let resolutions =
+        routes.prove_inputs(&heads[0], &heads[1], extended.then_some(request.desired))?;
+    let mut comparison = routes.comparison_from(base?)?;
     let base_schema = &comparison.schema;
     let targets = [&heads[0], &heads[1]].map(|head| manifest(head).target_schema());
+    let history = HistoryReport {
+        heads: heads.clone(),
+        base: comparison.base.clone(),
+        comparisons: Vec::new(),
+        fallbacks: std::mem::take(&mut comparison.fallbacks),
+        resolutions,
+    };
     let report = compare_bases(
-        std::iter::once(base_schema).chain(&comparison.alternatives),
-        targets[0],
-        targets[1],
+        history,
+        std::iter::once((&comparison.base, base_schema)).chain(
+            comparison
+                .alternatives
+                .iter()
+                .map(|(label, schema)| (label, schema)),
+        ),
+        targets,
         request.desired,
         request.accepted_drops,
         request.context,
@@ -330,9 +360,6 @@ pub fn generate_merge_migration(
     )?;
     let join_preview = render_join_preview(&merged, &join_id)?;
     Ok(GeneratedMerge {
-        heads,
-        base: comparison.base,
-        base_fallbacks: comparison.fallbacks,
         arms: arms
             .into_iter()
             .map(GeneratedMigration::new)

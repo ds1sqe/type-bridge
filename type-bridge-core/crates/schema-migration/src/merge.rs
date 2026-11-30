@@ -27,8 +27,10 @@ use type_bridge_schema::{
     DeltaError, FactAssembler, FactDependencyGraph, ManagedDeltaContext, managed_schema_state,
 };
 
+use crate::MigrationMergeBase;
 use crate::function_dependencies::references;
 use crate::manifest::delta_diagnostic;
+use crate::merge_report::{HistoryReport, MergeComparison, MigrationMergeReport};
 
 /// The unit a three-way schema merge compares.
 ///
@@ -230,6 +232,8 @@ impl SchemaMergeEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct SchemaMergeReport {
+    #[serde(skip)]
+    pub(crate) history: Option<Box<HistoryReport>>,
     entries: Vec<SchemaMergeEntry>,
 }
 
@@ -242,6 +246,20 @@ impl SchemaMergeReport {
     /// Return the canonical JSON array of the entries.
     pub fn canonical_json(&self) -> Result<Vec<u8>, Diagnostic> {
         to_canonical_json(self)
+    }
+
+    /// Complete history document when merge generation refused the workspace.
+    /// Pure schema comparisons and rebases have no history merge document.
+    pub fn refused_migration_report(&self) -> Option<MigrationMergeReport<'_>> {
+        let history = self.history.as_deref()?;
+        self.entries
+            .iter()
+            .any(SchemaMergeEntry::blocks)
+            .then_some(MigrationMergeReport {
+                history,
+                entries: &self.entries,
+                generated: None,
+            })
     }
 
     /// Accept the blocking entries `keys` names (see [`merge_declared_schemas`]).
@@ -328,7 +346,7 @@ impl Serialize for SchemaMergeEntry {
 }
 
 impl SchemaMergeEntry {
-    fn blocks(&self) -> bool {
+    pub(crate) fn blocks(&self) -> bool {
         matches!(
             self.outcome,
             SchemaMergeOutcome::Dropped(_)
@@ -653,14 +671,17 @@ impl fmt::Display for SchemaMergeEntry {
             ("theirs", &self.theirs),
             ("workspace", &self.workspace),
         ] {
-            let value = match value {
-                None => "absent".to_owned(),
-                Some(SchemaMergeItem::Fact(fact)) => json(fact),
-                Some(SchemaMergeItem::Capability(_)) => "required".to_owned(),
-            };
-            write!(formatter, "\n  {name}: {value}")?;
+            write!(formatter, "\n  {name}: {}", display_value(value.as_ref()))?;
         }
         Ok(())
+    }
+}
+
+pub(crate) fn display_value(value: Option<&SchemaMergeItem>) -> String {
+    match value {
+        None => "absent".to_owned(),
+        Some(SchemaMergeItem::Fact(fact)) => json(fact),
+        Some(SchemaMergeItem::Capability(_)) => "required".to_owned(),
     }
 }
 
@@ -786,38 +807,66 @@ pub fn merge_declared_schemas(
     accepted: &BTreeSet<String>,
     context: &ManagedDeltaContext,
 ) -> Result<SchemaMergeReport, MigrationMergeError> {
-    compare_bases(
-        std::iter::once(base),
-        ours,
-        theirs,
-        workspace,
-        accepted,
-        context,
-    )
+    let entries = compare(base, ours, theirs, workspace, context)?;
+    SchemaMergeReport {
+        entries,
+        history: None,
+    }
+    .accept_drops(accepted)
 }
 
-/// Classify every comparison independently before admitting any accepted key.
+/// Keep aliases of identical schemas, classify each distinct schema once and
+/// attach the exact entry indices before accepting drops across comparisons.
 pub(crate) fn compare_bases<'a>(
-    bases: impl IntoIterator<Item = &'a DeclaredSchema>,
-    ours: &DeclaredSchema,
-    theirs: &DeclaredSchema,
+    mut history: HistoryReport,
+    bases: impl IntoIterator<Item = (&'a MigrationMergeBase, &'a DeclaredSchema)>,
+    targets: [&DeclaredSchema; 2],
     workspace: &DeclaredSchema,
     accepted: &BTreeSet<String>,
     context: &ManagedDeltaContext,
 ) -> Result<SchemaMergeReport, MigrationMergeError> {
-    let mut entries = Vec::new();
-    let mut seen = BTreeSet::new();
-    for base in bases {
-        if seen.insert(
-            base.declared_identity_fingerprint()
-                .as_fingerprint()
-                .digest(),
-        ) {
-            entries.extend(compare(base, ours, theirs, workspace, context)?.entries);
-        }
+    let mut grouped = BTreeMap::new();
+    for (label, schema) in bases {
+        let (_, labels) = grouped
+            .entry(
+                schema
+                    .declared_identity_fingerprint()
+                    .as_fingerprint()
+                    .digest(),
+            )
+            .or_insert_with(|| (schema, BTreeSet::new()));
+        labels.insert(label.clone());
     }
-    entries.sort_by(|a, b| a.key.cmp(&b.key));
-    SchemaMergeReport { entries }.accept_drops(accepted)
+    let mut groups: Vec<_> = grouped.into_values().collect();
+    groups.sort_by(|(_, a), (_, b)| a.cmp(b));
+    let extended = matches!(history.base, MigrationMergeBase::Combined(_));
+    let mut tagged = Vec::new();
+    for (index, (schema, labels)) in groups.into_iter().enumerate() {
+        if extended {
+            history.comparisons.push(MergeComparison {
+                bases: labels.into_iter().collect(),
+                entries: Vec::new(),
+            });
+        }
+        tagged.extend(
+            compare(schema, targets[0], targets[1], workspace, context)?
+                .into_iter()
+                .map(|entry| (index, entry)),
+        );
+    }
+    tagged.sort_by(|(_, a), (_, b)| a.key.cmp(&b.key));
+    let mut entries = Vec::with_capacity(tagged.len());
+    for (group, entry) in tagged {
+        if extended {
+            history.comparisons[group].entries.push(entries.len());
+        }
+        entries.push(entry);
+    }
+    SchemaMergeReport {
+        entries,
+        history: Some(Box::new(history)),
+    }
+    .accept_drops(accepted)
 }
 
 fn compare(
@@ -826,7 +875,7 @@ fn compare(
     theirs: &DeclaredSchema,
     workspace: &DeclaredSchema,
     context: &ManagedDeltaContext,
-) -> Result<SchemaMergeReport, Diagnostic> {
+) -> Result<Vec<SchemaMergeEntry>, Diagnostic> {
     let [b, o, t, w] = [base, ours, theirs, workspace].map(items);
     let (b, o, t, w) = (b?, o?, t?, w?);
     validate(&w, workspace.format(), context).map_err(delta_diagnostic)?;
@@ -914,10 +963,10 @@ fn compare(
         }
     }
 
-    Ok(SchemaMergeReport { entries })
+    Ok(entries)
 }
 
-type Items = BTreeMap<SchemaMergeKey, SchemaMergeItem>;
+pub(crate) type Items = BTreeMap<SchemaMergeKey, SchemaMergeItem>;
 
 /// Drop candidates: the side that changed each key and its changed value.
 type Drops = BTreeMap<SchemaMergeKey, (SchemaMergeSide, Option<SchemaMergeItem>)>;
@@ -953,6 +1002,24 @@ fn classify<'a>(
     })
 }
 
+/// A natural, one-sided change is inherited. Record a choice for conflicts
+/// (even if the join kept the fork) and for any departure from inheritance.
+pub(crate) fn is_resolution(
+    fork: Option<&SchemaMergeItem>,
+    inputs: [Option<&SchemaMergeItem>; 2],
+    joined: Option<&SchemaMergeItem>,
+    disputed: bool,
+) -> bool {
+    if disputed && inputs[0] != inputs[1] {
+        return true;
+    }
+    match classify(fork, inputs[0], inputs[1]) {
+        Change::Unchanged => fork != joined,
+        Change::Changed(_, value) => value != joined,
+        Change::Conflict(_) => true,
+    }
+}
+
 fn fact_key(id: SchemaFactId) -> SchemaMergeKey {
     match id {
         SchemaFactId::Type(id) => SchemaMergeKey::Declaration(id.label().clone()),
@@ -962,7 +1029,7 @@ fn fact_key(id: SchemaFactId) -> SchemaMergeKey {
     }
 }
 
-fn items(schema: &DeclaredSchema) -> Result<Items, Diagnostic> {
+pub(crate) fn items(schema: &DeclaredSchema) -> Result<Items, Diagnostic> {
     let facts = schema.facts().cloned().map(SchemaMergeItem::Fact);
     let capabilities = schema
         .required_capabilities()

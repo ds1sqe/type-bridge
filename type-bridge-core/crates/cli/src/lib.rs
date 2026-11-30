@@ -551,28 +551,15 @@ fn run_migration_merge(
             &accepted_drops.iter().cloned().collect(),
         )
         .map_err(display_workspace)?;
-    let (heads, base, report, merge) = match &outcome {
+    let (report, merge) = match &outcome {
         type_bridge_workspace::MigrationMergeOutcome::Merged(merge) => {
-            (merge.heads(), merge.base(), merge.report(), Some(merge))
+            (merge.migration_report(), Some(merge))
         }
-        type_bridge_workspace::MigrationMergeOutcome::Refused {
-            heads,
-            base,
-            report,
-        } => (heads, base, report.as_ref(), None),
-    };
-    let (base, base_text) = match base {
-        type_bridge_schema_migration::MigrationMergeBase::Genesis => (None, "genesis".to_owned()),
-        type_bridge_schema_migration::MigrationMergeBase::Migration(id) => {
-            (Some(id), migration_id_text(id))
-        }
-        type_bridge_schema_migration::MigrationMergeBase::Combined([a, b]) => (
+        type_bridge_workspace::MigrationMergeOutcome::Refused { report, .. } => (
+            report
+                .refused_migration_report()
+                .expect("a refused history comparison"),
             None,
-            format!(
-                "combined {} and {}",
-                migration_id_text(a),
-                migration_id_text(b)
-            ),
         ),
     };
     match output {
@@ -584,9 +571,9 @@ fn run_migration_merge(
                 } else {
                     "refused to merge"
                 },
-                migration_id_text(&heads[0]),
-                migration_id_text(&heads[1]),
-                base_text,
+                migration_id_text(&report.heads()[0]),
+                migration_id_text(&report.heads()[1]),
+                report.base(),
             );
             if let Some(merge) = merge {
                 for arm in merge.arms() {
@@ -621,12 +608,9 @@ fn run_migration_merge(
                 );
                 print_opaque_transplants(merge.opaque_transplants());
             }
-            print_merge_report(report);
+            print!("{report}");
         }
-        ReportOutput::Json => println!(
-            "{}",
-            merge_report_json(heads, base, report, merge.map(|merge| merge.as_ref()))?
-        ),
+        ReportOutput::Json => println!("{}", merge_report_json(&report)?),
     }
     match outcome {
         type_bridge_workspace::MigrationMergeOutcome::Merged(_) => Ok(()),
@@ -690,41 +674,14 @@ fn report_entries(
     serde_json::from_slice(&report.canonical_json().map_err(display)?).map_err(display)
 }
 
-/// The `typebridge.migration-merge-report/v1` document of `migration merge`.
+/// Print the versioned document returned by the migration library.
 fn merge_report_json(
-    heads: &[type_bridge_contract::migration::MigrationId; 2],
-    base: Option<&type_bridge_contract::migration::MigrationId>,
-    report: &type_bridge_schema_migration::SchemaMergeReport,
-    merge: Option<&type_bridge_schema_migration::GeneratedMerge>,
+    report: &type_bridge_schema_migration::MigrationMergeReport<'_>,
 ) -> Result<String, String> {
-    let arms = merge.map_or_else(Vec::new, |merge| {
-        merge
-            .arms()
-            .iter()
-            .map(|arm| {
-                let manifest = arm.manifest();
-                serde_json::json!({
-                    "id": migration_id_text(manifest.id()),
-                    "parent": migration_id_text(&manifest.parents()[0]),
-                    "reversible": manifest.reversible(),
-                    "safety": rollback_safety_wire(manifest.safety()),
-                })
-            })
-            .collect()
-    });
-    canonical_report(&serde_json::json!({
-        "arms": arms,
-        "base": base.map(migration_id_text),
-        "entries": report_entries(report)?,
-        "format": "typebridge.migration-merge-report/v1",
-        "heads": [migration_id_text(&heads[0]), migration_id_text(&heads[1])],
-        "join": merge.map(|merge| migration_id_text(merge.join().manifest().id())),
-        "opaque_transplants": merge.map_or_else(
-            || serde_json::json!([]),
-            |merge| opaque_transplants_json(merge.opaque_transplants())
-        ),
-        "status": if merge.is_some() { "merged" } else { "refused" },
-    }))
+    report
+        .canonical_json()
+        .map(|bytes| String::from_utf8(bytes).expect("canonical JSON is UTF-8"))
+        .map_err(display)
 }
 
 /// The `typebridge.migration-rebase-report/v1` document of `migration rebase`.
@@ -3936,8 +3893,7 @@ mod migration_command_tests {
         else {
             panic!("the reference merge keeps both sides");
         };
-        let merge_report =
-            merge_report_json(merge.heads(), Some(&base), merge.report(), Some(&merge)).unwrap();
+        let merge_report = merge_report_json(&merge.migration_report()).unwrap();
 
         let (_rebased, workspace) = branched();
         let authority = workspace.open_migration_directory().unwrap();

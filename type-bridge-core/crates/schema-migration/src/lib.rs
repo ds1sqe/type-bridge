@@ -16,6 +16,7 @@ pub mod lowering;
 mod manifest;
 mod merge;
 mod merge_history;
+mod merge_report;
 mod policy;
 pub mod profile;
 mod rollback_plan;
@@ -99,6 +100,7 @@ pub use merge_history::{
     RebasedMigration, generate_merge_migration, generate_rebase, render_join_preview,
     select_merge_heads, select_rebase_branch,
 };
+pub use merge_report::{JoinInputValue, JoinResolution, MergeComparison, MigrationMergeReport};
 pub use policy::{MigrationApplyApproval, MigrationSafetyPolicy, SafetyPolicyDecision};
 pub use rollback_plan::{
     VerifiedMigrationRollbackBackfillStep, VerifiedMigrationRollbackManifest,

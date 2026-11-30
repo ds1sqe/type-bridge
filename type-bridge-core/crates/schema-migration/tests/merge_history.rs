@@ -1403,6 +1403,7 @@ fn joining_independent_company_and_team_merges_uses_the_combined_base() {
         .filter(|e| matches!(e.outcome(), SchemaMergeOutcome::Accepted(_)))
         .count();
     assert_eq!(accepted_entries, 2);
+    assert!(accepted.migration_report().blocking_keys().is_empty());
     assert_routes(&history, &accepted, [true, true], &[]);
 }
 
@@ -1811,6 +1812,25 @@ fn conflicting_old_choices_project_the_workspaces_third_value_on_both_entries() 
     let desired = card(3, "");
     let merged = pair(&h, &x, &y, "z", &desired, &[]).unwrap();
     assert_routes(&h, &merged, [true, true], &[]);
+    let report = serde_json::to_value(merged.migration_report()).unwrap();
+    let choices = report["resolutions"].as_array().unwrap();
+    assert_eq!(choices.len(), 2);
+    for (choice, (join, bound)) in choices.iter().zip([(&x, "2"), (&y, "4")]) {
+        assert_eq!(choice["join"], format!("example/{join}"));
+        let max = |value: &serde_json::Value| {
+            value
+                .pointer("/value/value/value/value/max")
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(max(&choice["inputs"][0]["value"]), "2");
+        assert_eq!(max(&choice["inputs"][1]["value"]), "4");
+        assert_eq!(max(&choice["recorded"]), bound);
+        assert_eq!(max(&choice["workspace"]), "3");
+        assert_eq!(choice["overrides"], serde_json::json!([]));
+    }
     for arm in merged.arms() {
         let m = arm.manifest();
         assert_eq!(
@@ -2043,6 +2063,41 @@ fn an_invalid_combined_schema_uses_the_whole_fork_and_keeps_the_validation_cause
     }
     let merged = pair(&h, &heads[0], &heads[1], "z", workspace, &[]).unwrap();
     assert_eq!(merged.base_fallbacks().len(), 1);
+    let report = serde_json::to_value(merged.migration_report()).unwrap();
+    let cause = &report["base_fallbacks"][0];
+    assert_eq!(cause["code"], merged.base_fallbacks()[0].code().as_str());
+    assert_eq!(
+        cause["details"]["sources"]["value"],
+        serde_json::json!([format!("example/{a}"), format!("example/{b}")])
+    );
+    assert_eq!(
+        cause["details"]["fork_sources"]["value"],
+        serde_json::json!([format!("example/{g}")])
+    );
+    let aliases = serde_json::json!([{"kind":"migration","sources":[format!("example/{g}")]},{"kind":"combined","sources":[format!("example/{a}"),format!("example/{b}")]}]);
+    assert!(
+        report["comparisons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["bases"] == aliases)
+    );
+    let Err(MigrationMergeError::Refused(refused)) = pair(
+        &h,
+        &heads[0],
+        &heads[1],
+        "z",
+        "entity person, owns name; attribute name, value string;",
+        &[],
+    ) else {
+        panic!("team is dropped");
+    };
+    let refused = serde_json::to_value(refused.refused_migration_report().unwrap()).unwrap();
+    assert_eq!(refused["base_fallbacks"], report["base_fallbacks"]);
+    assert_eq!(
+        refused["blocking_keys"],
+        serde_json::json!(["declaration team"])
+    );
     assert_routes(&h, &merged, [false, false], &[]);
 }
 
@@ -2098,5 +2153,98 @@ fn an_invalid_intermediate_join_projection_must_be_resolved_before_any_effect() 
     assert_eq!(
         err.details().get("step"),
         Some(&DiagnosticDetailValue::Text("seed".to_owned()))
+    );
+}
+
+#[test]
+fn an_ordinary_followup_that_removes_a_join_choice_is_named() {
+    let mut h = History::default();
+    let g = h.make(None, "g", "entity person;");
+    let a = h.make(Some(&g), "a", COMPANY);
+    let b = h.make(Some(&g), "b", "entity person; entity team;");
+    let x = join_pair(
+        &mut h,
+        &a,
+        &b,
+        "x",
+        "entity person; entity company; entity team; entity office;",
+    );
+    let y = join_pair(&mut h, &a, &b, "y", COMPANY_TEAM_SITE);
+    let p = h.make(Some(&x), "remove-office", COMPANY_TEAM);
+    let merged = pair(&h, &p, &y, "z", COMPANY_TEAM_SITE, &[]).unwrap();
+    let report = merged.migration_report();
+    let choice = report
+        .resolutions()
+        .iter()
+        .find(|r| r.join == id(&x) && r.key.to_string() == "declaration office")
+        .unwrap();
+    assert!(choice.inputs.iter().all(|i| i.value.is_none()));
+    assert!(choice.recorded.is_some());
+    assert_eq!(choice.overrides, BTreeSet::from([id(&p)]));
+    assert!(choice.workspace.is_none());
+}
+
+#[test]
+fn a_choice_overridden_on_independent_paths_names_both_joins_once() {
+    let mut h = History::default();
+    let g = h.make(None, "g", "entity person;");
+    let a = h.make(Some(&g), "a", COMPANY);
+    let b = h.make(Some(&g), "b", "entity person; entity team;");
+    let x = join_pair(
+        &mut h,
+        &a,
+        &b,
+        "x",
+        "entity person; entity company; entity team; entity office;",
+    );
+    let y = join_pair(&mut h, &a, &b, "y", COMPANY_TEAM);
+    let mut heads = Vec::new();
+    for name in ["u", "v"] {
+        let merge = pair(&h, &x, &y, name, COMPANY_TEAM, &["declaration office"]).unwrap();
+        for arm in merge.arms() {
+            h.push(arm.manifest().clone());
+        }
+        heads.push(h.push(merge.join().manifest().clone()));
+    }
+    let z = pair(&h, &heads[0], &heads[1], "z", COMPANY_TEAM, &[]).unwrap();
+    let reversed = pair(&h, &heads[1], &heads[0], "z", COMPANY_TEAM, &[]).unwrap();
+    assert_eq!(
+        z.migration_report().canonical_json().unwrap(),
+        reversed.migration_report().canonical_json().unwrap()
+    );
+    let report = z.migration_report();
+    let office = report
+        .resolutions()
+        .iter()
+        .find(|r| r.join == id(&x) && r.key.to_string() == "declaration office")
+        .unwrap();
+    assert_eq!(office.overrides, heads.iter().map(|s| id(s)).collect());
+    assert!(office.workspace.is_none());
+}
+
+#[test]
+fn genesis_has_a_null_v1_base_and_a_named_v2_comparison() {
+    let mut h = History::default();
+    let a = h.make(None, "a", "entity company;");
+    let b = h.make(None, "b", "entity team;");
+    let w = "entity company; entity team;";
+    let first = pair(&h, &a, &b, "x", w, &[]).unwrap();
+    let v1 = serde_json::to_value(first.migration_report()).unwrap();
+    assert!(v1["base"].is_null());
+    assert_eq!(v1["format"], "typebridge.migration-merge-report/v1");
+    assert!(v1.get("comparisons").is_none());
+    let second = join_pair(&mut h, &a, &b, "y", w);
+    for arm in first.arms() {
+        h.push(arm.manifest().clone());
+    }
+    let first = h.push(first.join().manifest().clone());
+    let merged = pair(&h, &first, &second, "sync", w, &[]).unwrap();
+    let v2 = serde_json::to_value(merged.migration_report()).unwrap();
+    assert!(
+        v2["comparisons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["bases"] == serde_json::json!([{"kind":"genesis","sources":[]}]))
     );
 }

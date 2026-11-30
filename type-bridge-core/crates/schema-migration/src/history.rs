@@ -132,7 +132,7 @@ impl CanonicalMigrationHistoryEvidence {
 
 /// The ancestry used for a three-way comparison. Merge generation may combine
 /// two tips; [`MigrationHistoryGraph::merge_base`] names only a real ancestor or genesis.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum MigrationMergeBase {
     /// The heads share no ancestor: the base is the history's genesis schema.
     Genesis,
@@ -297,6 +297,10 @@ impl MigrationHistoryGraph {
     /// Return deterministic topological order with compound-ID ready-node ties.
     pub fn topological_order(&self) -> &[MigrationId] {
         &self.topological
+    }
+
+    pub(crate) fn children_of(&self, id: &MigrationId) -> &BTreeSet<MigrationId> {
+        &self.children[id]
     }
 
     /// Return every graph head in compound-identity order.

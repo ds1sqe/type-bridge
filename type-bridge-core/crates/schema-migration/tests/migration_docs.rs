@@ -225,6 +225,7 @@ fn documented_manifests_are_re_derived_and_decode_byte_for_byte() {
             "join-v2.json",
             "arm-v3.json",
             "merge-report.json",
+            "merge-report-v2.json",
             "rebase-report.json",
             "applied-record.json"
         ]
