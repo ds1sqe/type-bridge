@@ -567,7 +567,7 @@ fn a_head_already_at_the_merged_schema_gets_no_arm_unless_the_other_side_has_dat
     let mut history = History::default();
     let base = history.make(None, "initial", "entity person;");
     history.make(Some(&base), "a", "entity person; entity company;");
-    let (plan, _) = person_plan(&history.target(&base));
+    let (plan, _) = insert_plan(&history.target(&base), "person");
     let data = generate_data_migration(
         &history.branch(Some(&base)),
         &MigrationGenerationRequest {
@@ -704,14 +704,14 @@ fn the_two_head_refusal_names_the_heads_and_the_commands_that_join_them() {
     assert!(hint.contains("migration rebase --onto <head>"), "{hint}");
 }
 
-/// A plan program inserting one person, bound to `schema`.
-fn person_plan(schema: &DeclaredSchema) -> (QueryPlan, BindingId) {
+/// A plan program inserting one entity of the given type, bound to `schema`.
+fn insert_plan(schema: &DeclaredSchema, entity: &str) -> (QueryPlan, BindingId) {
     let binding = BindingId::new(0).unwrap();
     let plan = QueryPlan::new(
         PlanSpec {
             bindings: vec![AssertionBinding::new(
                 binding,
-                QueryVariable::new("person").unwrap(),
+                QueryVariable::new(entity).unwrap(),
             )],
             inputs: vec![],
             given_rows: None,
@@ -721,7 +721,7 @@ fn person_plan(schema: &DeclaredSchema) -> (QueryPlan, BindingId) {
             pipeline: vec![Stage::Insert {
                 things: vec![InsertThing {
                     binding,
-                    type_id: TypeId::new(TypeKind::Entity, "person").unwrap(),
+                    type_id: TypeId::new(TypeKind::Entity, entity).unwrap(),
                     fields: vec![],
                     players: vec![],
                 }],
@@ -931,48 +931,31 @@ fn nested_arm_keeps_the_seeds_ordinary_origin_and_reauthors_the_inner_resolution
 }
 
 #[test]
-fn copying_a_legacy_arm_or_an_origin_naming_an_arm_is_refused() {
-    use type_bridge_schema_migration::decode_verified_manifest;
-    for legacy in [true, false] {
-        let mut history = nested_seed_history();
-        let inner = history
-            .0
-            .iter_mut()
+fn nesting_a_v1_arm_carries_the_ordinary_seed() {
+    let mut h = nested_seed_history();
+    let m =
+        h.0.iter_mut()
             .find(|m| m.id() == &id("0004_sync-arm-1"))
             .unwrap();
-        let mut wire: serde_json::Value =
-            serde_json::from_slice(&encode_verified_manifest(inner).unwrap()).unwrap();
-        if legacy {
-            wire["format"] = serde_json::json!("typebridge.migration/v1");
-            wire.as_object_mut().unwrap().remove("arm_provenance");
-        } else {
-            wire["arm_provenance"]["step_sources"][0]["origin"] =
-                serde_json::json!({"migration_id": inner.id(), "step_id": inner.steps()[0].id()});
-        }
-        *inner = decode_verified_manifest(
-            &serde_json::to_vec(&wire).unwrap(),
-            (inner.source_schema(), &context()),
-        )
-        .unwrap();
-        let error = history
-            .merge(COMPANY_TEAM_SITE, &[])
-            .unwrap_err()
-            .diagnostic();
-        assert_eq!(code(&error), "migration_merge_join_provenance_unverified");
-        assert_eq!(
-            error.details().get("join"),
-            Some(&DiagnosticDetailValue::Text("example/0004_sync".to_owned()))
-        );
-        assert_eq!(
-            error.details().get("arm"),
-            Some(&DiagnosticDetailValue::Text(
-                "example/0004_sync-arm-1".to_owned()
-            ))
-        );
-        if legacy {
-            assert!(error.message().contains("regenerate this merge"));
-        }
-    }
+    *m = as_v1(m, m.steps().to_vec());
+    let merge = h.merge(COMPANY_TEAM_SITE, &[]).unwrap();
+    let outer = merge.arms()[0].manifest();
+    assert_eq!(step_ids(outer), ["t0-t1-seed", "t0-resolve-schema-delta"]);
+    assert_eq!(
+        provenance(outer).step_sources[0],
+        copied("t1-seed", "0003_seed", "seed")
+    );
+}
+
+fn as_v1(
+    m: &VerifiedSchemaMigrationManifest,
+    steps: Vec<MigrationStep>,
+) -> VerifiedSchemaMigrationManifest {
+    build_verified_manifest(
+        SchemaMigrationDraft::new(m.id().clone(), m.parents().to_vec(), steps).unwrap(),
+        (m.source_schema(), &context()),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -1219,6 +1202,18 @@ fn assert_routes(
     needs_arm: [bool; 2],
     expected: &[(&str, &str)],
 ) {
+    assert_routes_with_legacy_arms(history, merged, needs_arm, expected, &[]);
+}
+
+/// The fixture identifies the ordinary donor of each old single-donor arm.
+/// This counts legacy copies independently of the merge implementation.
+fn assert_routes_with_legacy_arms(
+    history: &History,
+    merged: &GeneratedMerge,
+    needs_arm: [bool; 2],
+    expected: &[(&str, &str)],
+    legacy_arms: &[(&str, &str)],
+) {
     let join = merged.join().manifest();
     let graph = MigrationHistoryGraph::from_verified(
         history
@@ -1244,7 +1239,16 @@ fn assert_routes(
                 .enumerate()
                 .filter(|(_, s)| s.as_data().is_some() || s.as_backfill().is_some())
             {
-                let origin = if let Some(records) = m.arm_provenance() {
+                let origin = if let Some((_, donor)) = legacy_arms
+                    .iter()
+                    .find(|(arm, _)| *arm == m.id().name().as_str())
+                {
+                    assert_eq!(*m.format(), MigrationFormat::V1);
+                    (
+                        id(donor),
+                        MigrationStepId::new(s.id().as_str().strip_prefix("t0-").unwrap()).unwrap(),
+                    )
+                } else if let Some(records) = m.arm_provenance() {
                     let ArmStepSource::Copied { origin, .. } = &records.step_sources[i] else {
                         panic!("effect needs an origin")
                     };
@@ -1760,20 +1764,18 @@ fn an_already_duplicated_seed_fails_proof_even_on_the_unpreferred_entry() {
     let mut h = common_seed_joins();
     let graph = h.graph();
     let donor = graph.manifest(&id("0004_q-arm-1")).unwrap();
-    let state = ArmBoundaryState::from(donor.target_state());
-    // Reconstruct the pre-guard copy from Q's actual arm, retaining the
-    // truthful original label. A direct Q entry has the correct count.
-    let extra = SchemaMigrationDraft::arm(
+    // The pre-guard generator prefixed the already copied physical seed.
+    let seed = donor.steps()[0].as_data().unwrap();
+    let step = DataStep::new(
+        MigrationStepId::new(format!("t0-{}", seed.id().as_str())).unwrap(),
+        seed.forward().clone(),
+        seed.reverse().cloned(),
+    )
+    .unwrap();
+    let extra = SchemaMigrationDraft::new(
         id("0005_bad-arm-1"),
-        id("0004_p"),
-        donor.steps().to_vec(),
-        ArmProvenance {
-            segments: vec![
-                segment("0004_q-arm-1", 1, state),
-                segment("0004_q", 1, state),
-            ],
-            step_sources: vec![copied("t1-seed", "0003_a-seed", "seed")],
-        },
+        vec![id("0004_p")],
+        vec![MigrationStep::Data(step)],
     )
     .unwrap();
     let extra = h.push(build_verified_manifest(extra, (&schema(COMPANY), &context())).unwrap());
@@ -1784,12 +1786,11 @@ fn an_already_duplicated_seed_fails_proof_even_on_the_unpreferred_entry() {
         .unwrap_err()
         .diagnostic();
     assert_eq!(code(&error), "migration_merge_join_provenance_unverified");
-    assert!(error.message().contains("twice"));
     for (key, value) in [
         ("join", "example/0005_bad"),
         ("arm", "example/0005_bad-arm-1"),
-        ("origin", "example/0003_a-seed"),
-        ("step", "seed"),
+        ("donor", "example/0004_q"),
+        ("step", "t0-t1-seed"),
     ] {
         assert_eq!(
             error.details().get(key),
@@ -2583,4 +2584,276 @@ fn a_topological_route_that_cannot_apply_from_empty_refuses_generation() {
             .diagnostic();
         assert_eq!(code(&err), "migration_apply_schema_chain_mismatch");
     }
+}
+
+/// Exercise both uses of an old two-arm join. An exclusive v1 join must
+/// supply its missing branch; a common v1 join under two newer joins must
+/// establish the same lifetime counts on either historical entry.
+fn check_legacy_join(shared: bool) {
+    let (mut h, _, a, b) = two_effect_branches();
+    let base = fixture_schema("company team");
+    let left = join_pair(&mut h, &a, &b, "left", &base);
+    let arms = [format!("{left}-arm-1"), format!("{left}-arm-2")];
+    for name in &arms {
+        let m = h.0.iter_mut().find(|m| m.id() == &id(name)).unwrap();
+        *m = as_v1(m, m.steps().to_vec());
+    }
+    let right = if shared {
+        left.clone()
+    } else {
+        join_pair(&mut h, &a, &b, "right", &base)
+    };
+    let p = branch_effects(&mut h, &left, "p", "company team office", "gamma");
+    let q = branch_effects(&mut h, &right, "q", "company team site", "delta");
+    let desired = fixture_schema("company team office site");
+    let (first, second) = if shared {
+        (
+            join_pair(&mut h, &p, &q, "independent", &desired),
+            join_pair(&mut h, &q, &p, "parallel", &desired),
+        )
+    } else {
+        (p.clone(), q.clone())
+    };
+    let merge = pair(&h, &first, &second, "cross", &desired, &[]).unwrap();
+    let origins = [&a, &b, &p, &q]
+        .into_iter()
+        .flat_map(|m| [(m.as_str(), "seed"), (m.as_str(), "fill")])
+        .collect::<Vec<_>>();
+    assert_routes_with_legacy_arms(
+        &h,
+        &merge,
+        [!shared; 2],
+        &origins,
+        &[(&arms[0], &b), (&arms[1], &a)],
+    );
+}
+
+#[test]
+fn legacy_needed_merges_from_every_entry_and_empty() {
+    check_legacy_join(false);
+}
+
+#[test]
+fn legacy_common_cross_merges_from_every_entry_and_empty() {
+    check_legacy_join(true);
+}
+
+#[test]
+fn an_arm_spelling_requires_the_matching_join_edge() {
+    let mut h = History::default();
+    let g = h.make(None, "g", "entity person;");
+    let a = h.make(Some(&g), "left-arm-1", COMPANY);
+    let b = h.make(Some(&g), "peer", COMPANY);
+    let side = h.make(Some(&g), "side", "entity person; entity site;");
+    // No join named 0002_left owns a yet. With the same suffix it is ordinary.
+    pair(
+        &h,
+        &a,
+        &side,
+        "loose",
+        "entity person; entity company; entity site;",
+        &[],
+    )
+    .unwrap();
+    let join = SchemaMigrationDraft::join(id("0002_left"), vec![id(&a), id(&b)]).unwrap();
+    let left = h.push(build_verified_manifest(join, (&schema(COMPANY), &context())).unwrap());
+    let error = pair(
+        &h,
+        &left,
+        &side,
+        "cross",
+        "entity person; entity company; entity site;",
+        &[],
+    )
+    .unwrap_err()
+    .diagnostic();
+    assert_eq!(code(&error), "migration_merge_join_provenance_unverified");
+    assert_eq!(
+        error.details()["arm"],
+        DiagnosticDetailValue::Text(format!("example/{a}"))
+    );
+}
+
+#[test]
+fn an_arm_spelling_outside_its_namesake_join_remains_ordinary() {
+    let (mut h, g, a, b) = two_effect_branches();
+    let left = join_pair(&mut h, &a, &b, "left", &fixture_schema("company team"));
+    let loose = branch_effects(&mut h, &g, "left-arm-17", "shop", "gamma");
+    // Give this ordinary branch the existing join's exact name prefix.
+    let m = h.0.pop().unwrap();
+    assert_eq!(m.id(), &id(&loose));
+    let draft = SchemaMigrationDraft::new(
+        id(&format!("{left}-arm-17")),
+        m.parents().to_vec(),
+        m.steps().to_vec(),
+    )
+    .unwrap();
+    let sibling = h.push(build_verified_manifest(draft, (m.source_schema(), &context())).unwrap());
+    let merge = pair(
+        &h,
+        &left,
+        &sibling,
+        "cross",
+        &fixture_schema("company team shop"),
+        &[],
+    )
+    .unwrap();
+    check_branches(&h, &merge, [true, true], &[&a, &b, &sibling]);
+}
+
+#[test]
+fn both_directions_of_copied_programs_and_backfill_settings_must_match_the_donor() {
+    let (mut h, _, a, b) = two_effect_branches();
+    let donor = h.0.pop().unwrap();
+    assert_eq!(donor.id(), &id(&b));
+    let raw = |text: &str| DataProgram::Typeql {
+        text: text.to_owned(),
+    };
+    let user = |name: &str| DataProgram::User {
+        step_id: MigrationStepId::new(name).unwrap(),
+    };
+    let plan = |schema: &DeclaredSchema, label: &str| DataProgram::Plan {
+        plan: Box::new(insert_plan(schema, label).0),
+    };
+    let mut steps = donor.steps().to_vec();
+    for (name, forward, reverse) in [
+        (
+            "raw",
+            raw("insert $p isa person;"),
+            raw("match $p isa person; delete $p;"),
+        ),
+        ("callback", user("forward"), user("reverse")),
+        (
+            "plan",
+            plan(donor.target_schema(), "team"),
+            plan(donor.target_schema(), "person"),
+        ),
+    ] {
+        steps.push(MigrationStep::Data(
+            DataStep::new(MigrationStepId::new(name).unwrap(), forward, Some(reverse)).unwrap(),
+        ));
+    }
+    h.push(as_v1(&donor, steps));
+    let x = join_pair(&mut h, &a, &b, "x", &fixture_schema("company team"));
+    let side = h.make(Some(&a), "side", &fixture_schema("company shop"));
+    let desired = fixture_schema("company team shop");
+    let index =
+        h.0.iter()
+            .position(|m| m.id() == &id(&format!("{x}-arm-1")))
+            .unwrap();
+    let original = h.0[index].clone();
+    h.0[index] = as_v1(&original, original.steps().to_vec());
+    pair(&h, &x, &side, "z", &desired, &[]).unwrap();
+    for (name, reverse_only) in [
+        ("t0-raw", false),
+        ("t0-raw", true),
+        ("t0-callback", false),
+        ("t0-callback", true),
+        ("t0-plan", false),
+        ("t0-plan", true),
+        ("t0-fill", false),
+    ] {
+        let mut steps = original.steps().to_vec();
+        let step = steps.iter_mut().find(|s| s.id().as_str() == name).unwrap();
+        *step = if let Some((_, fill)) = step.as_backfill() {
+            MigrationStep::backfill(
+                step.id().clone(),
+                AttributeBackfillPlan::new(
+                    fill.owner().clone(),
+                    fill.source().clone(),
+                    fill.destination().clone(),
+                    fill.mode(),
+                    BackfillPartition::new(1, fill.partition().stable_attribute().clone()).unwrap(),
+                    fill.managed_semantics().clone(),
+                    fill.reverse(),
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        } else {
+            let data = step.as_data().unwrap();
+            let changed = match data.forward() {
+                DataProgram::Typeql { .. } => raw("insert $p isa company;"),
+                DataProgram::User { .. } => user("different-callback"),
+                DataProgram::Plan { .. } => plan(original.target_schema(), "company"),
+            };
+            let (forward, reverse) = if reverse_only {
+                (data.forward().clone(), Some(changed))
+            } else {
+                (changed, data.reverse().cloned())
+            };
+            MigrationStep::Data(DataStep::new(step.id().clone(), forward, reverse).unwrap())
+        };
+        let v1 = as_v1(&original, steps.clone());
+        // A v3 label can still claim the right origin for a changed body.
+        let draft = SchemaMigrationDraft::arm(
+            original.id().clone(),
+            original.parents()[0].clone(),
+            steps,
+            provenance(&original).clone(),
+        )
+        .unwrap();
+        let v3 = build_verified_manifest(draft, (original.source_schema(), &context())).unwrap();
+        for edited in [v1, v3] {
+            h.0[index] = edited;
+            let error = pair(&h, &x, &side, "z", &desired, &[])
+                .unwrap_err()
+                .diagnostic();
+            assert_eq!(code(&error), "migration_merge_join_provenance_unverified");
+            for (key, value) in [
+                ("join", format!("example/{x}")),
+                ("arm", format!("example/{x}-arm-1")),
+                ("donor", format!("example/{b}")),
+                ("step", name.to_owned()),
+            ] {
+                assert_eq!(error.details()[key], DiagnosticDetailValue::Text(value));
+            }
+        }
+    }
+}
+
+#[test]
+fn an_implicit_isa_backfill_matches_the_rebound_explicit_isa_copy() {
+    use type_bridge_contract::migration::MigrationPlanFingerprint;
+    use type_bridge_contract::migration_backfill::decode_attribute_backfill_plan;
+    use type_bridge_schema_migration::decode_verified_manifest;
+
+    // New drafts require format 2. Read a canonical history file with the
+    // historical step and its matching fingerprint, as discovery would.
+    let historical = |m: &VerifiedSchemaMigrationManifest| {
+        let mut steps = m.steps().to_vec();
+        let step = steps
+            .iter_mut()
+            .find(|s| s.as_backfill().is_some())
+            .unwrap();
+        let (_, plan) = step.as_backfill().unwrap();
+        let mut old = serde_json::to_value(plan).unwrap();
+        old["format"] = 1.into();
+        old.as_object_mut().unwrap().remove("mode");
+        let plan = decode_attribute_backfill_plan(&serde_json::to_vec(&old).unwrap()).unwrap();
+        *step = MigrationStep::backfill(step.id().clone(), plan).unwrap();
+        let mut wire: serde_json::Value =
+            serde_json::from_slice(&encode_verified_manifest(m).unwrap()).unwrap();
+        wire["steps"] = serde_json::to_value(&steps).unwrap();
+        wire["fingerprints"]["plan"] =
+            serde_json::to_value(MigrationPlanFingerprint::compute(&steps).unwrap()).unwrap();
+        decode_verified_manifest(
+            &serde_json::to_vec(&wire).unwrap(),
+            (m.source_schema(), &context()),
+        )
+        .unwrap()
+    };
+    let (mut h, _, a, b) = two_effect_branches();
+    let donor = h.0.iter_mut().find(|m| m.id() == &id(&b)).unwrap();
+    *donor = historical(donor);
+    let x = join_pair(&mut h, &a, &b, "left", &fixture_schema("company team"));
+    let side = h.make(Some(&a), "side", &fixture_schema("company shop"));
+    let desired = fixture_schema("company team shop");
+    pair(&h, &x, &side, "cross", &desired, &[]).unwrap();
+    let arm =
+        h.0.iter_mut()
+            .find(|m| m.id() == &id(&format!("{x}-arm-1")))
+            .unwrap();
+    *arm = historical(&as_v1(arm, arm.steps().to_vec()));
+    pair(&h, &x, &side, "cross", &desired, &[]).unwrap();
 }

@@ -1,6 +1,7 @@
 //! Derive replay schedules from graph edges. Verify a historical arm against
-//! its donor's schedule, independently of the origin labels it claims.
-use std::collections::BTreeSet;
+//! its donor schedule, without trusting labels in the manifest.
+mod arm;
+use std::collections::{BTreeMap, BTreeSet};
 
 use type_bridge_contract::schema::DeclaredSchema;
 use type_bridge_contract::{
@@ -10,7 +11,7 @@ use type_bridge_contract::{
 };
 use type_bridge_schema::{ManagedDeltaContext, managed_schema_state};
 
-use super::{arm_join_name, owning_join};
+use super::owning_join;
 use crate::JoinResolution;
 use crate::history::{MigrationHistoryGraph, MigrationMergeBase, display_id};
 use crate::manifest::{
@@ -51,16 +52,18 @@ pub(super) struct Routes<'a> {
     pub graph: &'a MigrationHistoryGraph,
     pub genesis: &'a DeclaredSchema,
     pub context: &'a ManagedDeltaContext,
+    /// Verified in topological order, so nested copies resolve to ordinary steps.
+    pub(super) derived: BTreeMap<MigrationId, ArmProvenance>,
 }
 
 impl MigrationHistoryGraph {
     pub(crate) fn is_merge_arm(&self, m: &Manifest) -> bool {
-        m.arm_provenance().is_some() || owning_join(self, m).is_some()
+        owning_join(self, m).is_some()
     }
 }
 
-impl Routes<'_> {
-    pub(super) fn get(&self, id: &MigrationId) -> &Manifest {
+impl<'g> Routes<'g> {
+    pub(super) fn get(&self, id: &MigrationId) -> &'g Manifest {
         self.graph.manifest(id).expect("verified history edge")
     }
 
@@ -125,19 +128,13 @@ impl Routes<'_> {
     }
 
     /// Return (original input, physical parent) in input identity order.
-    pub(super) fn entries<'a>(
-        &'a self,
-        join: &'a Manifest,
-    ) -> Vec<(&'a MigrationId, &'a Manifest)> {
+    pub(super) fn entries(&self, join: &'g Manifest) -> Vec<(&'g MigrationId, &'g Manifest)> {
         let mut entries: Vec<_> = join
             .parents()
             .iter()
             .map(|parent| {
                 let m = self.get(parent);
-                let input = match m.parents() {
-                    [input] if arm_join_name(parent) == Some(join.id().name().as_str()) => input,
-                    _ => parent,
-                };
+                let input = super::join_arm_input(self.graph, join.id(), m).unwrap_or(parent);
                 (input, m)
             })
             .collect();
@@ -165,7 +162,7 @@ impl Routes<'_> {
     /// A common checkpoint needs no copies. Verify each join that can
     /// contribute exclusive work, including either entry of its donor joins.
     pub fn prove_inputs(
-        &self,
+        &mut self,
         a: &MigrationId,
         b: &MigrationId,
         report_workspace: Option<&DeclaredSchema>,
@@ -290,7 +287,7 @@ impl Routes<'_> {
         required.contains(a) && required.contains(b)
     }
 
-    fn prove_join(&self, join: &Manifest) -> Result<Comparison, Diagnostic> {
+    fn prove_join(&mut self, join: &'g Manifest) -> Result<Comparison, Diagnostic> {
         let entries = self.entries(join);
         let [(a, arm_a), (b, arm_b)] = entries.as_slice() else {
             return Err(cut(
@@ -300,190 +297,57 @@ impl Routes<'_> {
             ));
         };
         let common = self.graph.common_lineage(a, b);
-        let effects_a = self.ordinary_effects(&self.graph.lineage(a));
-        let effects_b = self.ordinary_effects(&self.graph.lineage(b));
-        // Check multiplicity before trying a split. A pre-guard duplicate
-        // is bad provenance, including on an entry the planner would skip.
-        for (input, arm, already, other) in [
-            (*a, *arm_a, &effects_a, &effects_b),
-            (*b, *arm_b, &effects_b, &effects_a),
-        ] {
-            let origins = self.arm_effects(join, input, arm)?;
-            check_effects(join.id(), arm, &origins, already, other)?;
-        }
         let comparison = self.comparison(a, b)?;
-        for (input, arm, donor) in [(*a, *arm_a, *b), (*b, *arm_b, *a)] {
-            let schedule = self.schedule(donor, &common, &comparison)?;
-            let actual = self.arm_effects(join, input, arm)?;
-            let expected = self.schedule_effects(&schedule)?;
-            check_order(join.id(), arm, &actual, &expected)?;
-            if input != arm.id() {
-                let records = records(join, arm)?;
-                let mut start = 0;
-                for (segment, replay) in records.segments.iter().zip(&schedule) {
-                    if segment.donor != replay.donor {
-                        return Err(unverified(
-                            join.id(),
-                            arm.id(),
-                            "recorded donor differs from the selected replay path",
-                        )
-                        .with_detail("donor", display_id(&replay.donor)));
-                    }
-                    self.verify_labels(join, arm, start..segment.end, replay)?;
-                    start = segment.end;
-                }
-                let matched = records.segments.len().min(schedule.len());
-                if let Some(donor) = records
-                    .segments
-                    .get(matched)
-                    .map(|s| &s.donor)
-                    .or_else(|| schedule.get(matched).map(|s| &s.donor))
-                {
-                    return Err(unverified(
-                        join.id(),
-                        arm.id(),
-                        "a donor segment is missing or extra",
-                    )
-                    .with_detail("donor", display_id(donor)));
-                }
+        for (input, parent, donor) in [(*a, *arm_a, *b), (*b, *arm_b, *a)] {
+            let path = self.schedule(donor, &common, &comparison)?;
+            let is_arm = input != parent.id();
+            let steps = if is_arm { parent.steps() } else { &[] };
+            let derived = self.verify_entry(join.id(), input, donor, parent.id(), steps, &path)?;
+            if is_arm {
+                self.derived.insert(parent.id().clone(), derived);
             }
         }
         Ok(comparison)
     }
 
-    fn arm_effects(
+    /// Check multiplicity before order: each physical entry must supply the
+    /// missing ordinary effects once, including when the entry is direct.
+    pub(super) fn verify_entry(
         &self,
-        join: &Manifest,
-        input: &MigrationId,
-        arm: &Manifest,
-    ) -> Result<Vec<ArmStepOrigin>, Diagnostic> {
-        if input == arm.id() {
-            return Ok(Vec::new());
-        }
-        records(join, arm)?;
-        self.effects_in(arm, 0)
-    }
-
-    fn effects_in(&self, m: &Manifest, offset: usize) -> Result<Vec<ArmStepOrigin>, Diagnostic> {
-        let mut effects = Vec::new();
-        for (i, step) in m.steps().iter().enumerate().skip(offset) {
-            if is_effect(step) {
-                effects.push(
-                    self.origin(m, i)?
-                        .expect("discovery requires a copy label on every effect"),
-                );
-            }
-        }
-        Ok(effects)
-    }
-
-    fn origin(&self, m: &Manifest, index: usize) -> Result<Option<ArmStepOrigin>, Diagnostic> {
-        if let Some(labels) = m.arm_provenance() {
-            Ok(match &labels.step_sources[index] {
-                ArmStepSource::Copied { origin, .. } => Some(origin.clone()),
-                ArmStepSource::Derived { .. } => None,
-            })
-        } else if let Some(join) = owning_join(self.graph, m) {
-            Err(missing_records(join, m))
-        } else {
-            Ok(Some(ArmStepOrigin {
-                migration_id: m.id().clone(),
-                step_id: m.steps()[index].id().clone(),
-            }))
-        }
-    }
-
-    fn verify_labels(
-        &self,
-        join: &Manifest,
-        arm: &Manifest,
-        range: std::ops::Range<usize>,
-        replay: &Replay,
-    ) -> Result<(), Diagnostic> {
-        let donor = self.get(&replay.donor);
-        let labels = &records(join, arm)?.step_sources;
-        let mut cursor = replay.offset;
-        let mut projected = false;
-        for i in range {
-            let step = &arm.steps()[i];
-            let fail = || {
-                unverified(
-                    join.id(),
-                    arm.id(),
-                    "arm step does not match the selected donor step and ordinary origin",
-                )
-                .with_detail("step", step.id().as_str().to_owned())
-                .with_detail("donor", display_id(donor.id()))
-            };
-            match &labels[i] {
-                ArmStepSource::Derived { .. } if step.as_assertion().is_some() => continue,
-                ArmStepSource::Derived { .. } if replay.project_target && !projected => {
-                    projected = true;
-                }
-                label => {
-                    let mut found = false;
-                    while cursor < donor.steps().len() {
-                        let pos = cursor;
-                        cursor += 1;
-                        let original = &donor.steps()[pos];
-                        let matches = match label {
-                            ArmStepSource::Copied { donor_step, origin } => {
-                                donor_step == original.id()
-                                    && step.kind() == original.kind()
-                                    && self.origin(donor, pos)?.as_ref() == Some(origin)
-                            }
-                            ArmStepSource::Derived { .. } => {
-                                original.as_schema_delta().is_some()
-                                    && self.origin(donor, pos)?.is_none()
-                            }
-                        };
-                        if matches {
-                            found = true;
-                            break;
-                        }
-                        if is_effect(original) {
-                            break;
-                        }
-                    }
-                    if !found {
-                        return Err(fail());
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn schedule_effects(&self, path: &[Replay]) -> Result<Vec<ArmStepOrigin>, Diagnostic> {
-        let mut effects = Vec::new();
-        for replay in path {
-            effects.extend(self.effects_in(self.get(&replay.donor), replay.offset)?);
-        }
-        Ok(effects)
-    }
-
-    pub fn verify_new_arm(
-        &self,
+        join: &MigrationId,
         receiver: &MigrationId,
         donor: &MigrationId,
-        join: &MigrationId,
-        arm: Option<&Manifest>,
+        arm: &MigrationId,
+        steps: &[MigrationStep],
         path: &[Replay],
-    ) -> Result<(), Diagnostic> {
-        let expected = self.schedule_effects(path)?;
-        let actual = match arm {
-            None => Vec::new(),
-            Some(m) => self.effects_in(m, 0)?,
-        };
-        let parent = arm.unwrap_or_else(|| self.get(receiver));
+    ) -> Result<ArmProvenance, Diagnostic> {
+        let derived =
+            self.derive_arm(join, arm, self.get(receiver).target_schema(), steps, path)?;
+        let actual = steps
+            .iter()
+            .zip(&derived.step_sources)
+            .filter(|(s, _)| is_effect(s))
+            .map(|(_, source)| effect_origin(source).clone())
+            .collect::<Vec<_>>();
         check_effects(
             join,
-            parent,
+            arm,
+            steps,
             &actual,
             &self.ordinary_effects(&self.graph.lineage(receiver)),
             &self.ordinary_effects(&self.graph.lineage(donor)),
         )?;
-        check_order(join, parent, &actual, &expected)
+        let mut expected = Vec::new();
+        for replay in path {
+            let m = self.get(&replay.donor);
+            for (i, step) in m.steps().iter().enumerate().skip(replay.offset) {
+                if is_effect(step) {
+                    expected.push(effect_origin(&self.copied_source(m, i)?).clone());
+                }
+            }
+        }
+        check_order(join, arm, steps, &actual, &expected)?;
+        Ok(derived)
     }
 
     pub fn schedule(
@@ -555,7 +419,7 @@ impl Routes<'_> {
 
     fn join_suffix(
         &self,
-        join: &Manifest,
+        join: &'g Manifest,
         common: &Ids,
         base: &DeclaredSchema,
         frontier: &[MigrationId],
@@ -594,13 +458,10 @@ impl Routes<'_> {
                 }
                 continue;
             }
-            let records = records(join, arm)?;
+            let derived = self.proved_arm(join, arm)?;
             let mut start = 0;
-            for segment in &records.segments {
-                let d = self.graph.manifest(&segment.donor).ok_or_else(|| {
-                    unverified(join.id(), arm.id(), "recorded segment donor is missing")
-                        .with_detail("donor", display_id(&segment.donor))
-                })?;
+            for segment in &derived.segments {
+                let d = self.get(&segment.donor);
                 if let Some(owner) = owning_join(self.graph, d) {
                     let mut contribution = logical_lineage(owner.id());
                     contribution.remove(owner.id());
@@ -613,7 +474,7 @@ impl Routes<'_> {
                 }
                 for index in start..segment.end {
                     if is_effect(&arm.steps()[index]) {
-                        effects.insert(self.origin(arm, index)?.expect("verified effect"));
+                        effects.insert(effect_origin(&derived.step_sources[index]).clone());
                     }
                 }
                 if &covered == common && effects == wanted && segment.state_after == state {
@@ -629,22 +490,18 @@ impl Routes<'_> {
         Err(cut(
             join.id(),
             frontier,
-            "no complete recorded donor prefix covers the common work at the comparison base",
+            "no complete donor prefix covers the common work at the comparison base",
         ))
     }
 }
 
-fn records<'a>(join: &Manifest, arm: &'a Manifest) -> Result<&'a ArmProvenance, Diagnostic> {
-    arm.arm_provenance()
-        .ok_or_else(|| missing_records(join, arm))
+fn effect_origin(source: &ArmStepSource) -> &ArmStepOrigin {
+    let ArmStepSource::Copied { origin, .. } = source else {
+        unreachable!("only assertions and schema deltas are derived")
+    };
+    origin
 }
-fn missing_records(join: &Manifest, arm: &Manifest) -> Diagnostic {
-    unverified(
-        join.id(),
-        arm.id(),
-        "the donor arm has no step origins; regenerate this merge",
-    )
-}
+
 fn unverified(join: &MigrationId, arm: &MigrationId, message: &'static str) -> Diagnostic {
     Diagnostic::new(
         ErrorCode::MIGRATION_MERGE_JOIN_PROVENANCE_UNVERIFIED,
@@ -665,7 +522,8 @@ fn effect_error(
 }
 fn check_order(
     join: &MigrationId,
-    arm: &Manifest,
+    arm: &MigrationId,
+    steps: &[MigrationStep],
     actual: &[ArmStepOrigin],
     expected: &[ArmStepOrigin],
 ) -> Result<(), Diagnostic> {
@@ -683,11 +541,11 @@ fn check_order(
         .expect("different sequences");
     let mut error = effect_error(
         join,
-        arm.id(),
+        arm,
         "effect sequence differs from donor order",
         origin,
     );
-    if let Some(step) = arm.steps().iter().filter(|s| is_effect(s)).nth(index) {
+    if let Some(step) = steps.iter().filter(|s| is_effect(s)).nth(index) {
         error = error.with_detail("physical_step", step.id().as_str().to_owned());
     }
     Err(error)
@@ -695,29 +553,24 @@ fn check_order(
 
 fn check_effects(
     join: &MigrationId,
-    arm: &Manifest,
+    arm: &MigrationId,
+    steps: &[MigrationStep],
     actual: &[ArmStepOrigin],
     input: &Effects,
     other: &Effects,
 ) -> Result<(), Diagnostic> {
     let mut seen = Effects::new();
-    for (effect, physical) in actual
-        .iter()
-        .zip(arm.steps().iter().filter(|s| is_effect(s)))
-    {
+    for (effect, physical) in actual.iter().zip(steps.iter().filter(|s| is_effect(s))) {
         if input.contains(effect) || !seen.insert(effect.clone()) {
-            return Err(effect_error(
-                join,
-                arm.id(),
-                "the entry would run an effect twice",
-                effect,
-            )
-            .with_detail("physical_step", physical.id().as_str().to_owned()));
+            return Err(
+                effect_error(join, arm, "the entry would run an effect twice", effect)
+                    .with_detail("physical_step", physical.id().as_str().to_owned()),
+            );
         }
         if !other.contains(effect) {
             return Err(effect_error(
                 join,
-                arm.id(),
+                arm,
                 "the entry has an extra or foreign effect",
                 effect,
             )
@@ -727,7 +580,7 @@ fn check_effects(
     if let Some(missing) = other.difference(input).find(|e| !seen.contains(*e)) {
         return Err(effect_error(
             join,
-            arm.id(),
+            arm,
             "the entry omits a required donor effect",
             missing,
         ));
