@@ -2547,6 +2547,9 @@ relations:
             "empty role omitted {declaration}",
         );
     }
+    // Core bulk rows require an entity. A playerless relation still uses a single insert.
+    assert!(!header.contains("acme_observer_insert_many("));
+    assert!(!header.contains("acme_observer_put_many("));
     assert!(!header.contains("acme_observer_ghost_player_from_"));
     assert!(!header.contains("acme_observer_ghost_player_as_"));
     assert!(!header.contains("acme_observer_spectres_player_from_"));
@@ -6445,6 +6448,11 @@ fn generated_step_layer_is_strict_and_refuses_wrong_models_players_and_values() 
     // The recording is reached only through legacy.h.
     assert!(!models.contains("acme_item_match("));
     assert!(models.contains("#include <acme/legacy.h>"));
+    for verb in ["insert_many", "put_many"] {
+        assert!(models.contains(&format!("acme_item_{verb}(")));
+        assert!(models.contains(&format!("acme_account_{verb}(")));
+        assert!(!models.contains(&format!("acme_order_line_{verb}(")));
+    }
     let purchase = r#"#include <acme/models.h>
 #define OK(call) do { if ((call) != TYPE_BRIDGE_STATUS_OK) goto done; } while (0)
 int purchase(type_bridge_database_t *db, type_bridge_execution_diagnostics_t **diag);

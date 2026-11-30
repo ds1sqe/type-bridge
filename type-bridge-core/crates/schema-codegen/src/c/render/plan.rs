@@ -114,6 +114,7 @@ pub(super) fn runtime_symbols() -> BTreeSet<String> {
     ] {
         names.insert(format!("tb_{domain}"));
         names.insert(format!("tb_{domain}_t"));
+        names.insert(format!("tb_{domain}_none"));
         names.insert(format!("tb_{domain}_column"));
         for comparison in ["eq", "ne", "lt", "le", "gt", "ge"] {
             names.insert(format!("tb_{domain}_{comparison}"));

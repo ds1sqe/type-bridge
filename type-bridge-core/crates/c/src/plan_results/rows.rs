@@ -279,7 +279,7 @@ impl RowsResultState {
                 // collected column from its own proof, as `step_rows` reads them.
                 let mut own = proof.columns().iter().copied();
                 let mut collections = proof.collections().iter();
-                let mut declared = Vec::new();
+                let mut declared = BTreeMap::new();
                 for shape in shapes {
                     let column = match shape {
                         ResultColumn::Collect { type_id } => {
@@ -305,11 +305,11 @@ impl RowsResultState {
                             ColumnLayout::Optional(members.len() - 1)
                         }
                         ResultColumn::Model { type_id, .. } => {
-                            declared.push(type_id.clone());
-                            ColumnLayout::Own(
-                                own.next()
-                                    .ok_or_else(SdkExecutionDiagnostic::internal_failure)?,
-                            )
+                            let binding = own
+                                .next()
+                                .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
+                            declared.insert(binding, type_id.clone());
+                            ColumnLayout::Own(binding)
                         }
                         ResultColumn::Value { .. } => ColumnLayout::Own(
                             own.next()
@@ -349,6 +349,16 @@ impl RowsResultState {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 let columns = layout.len();
+                // Tuple order can differ from the model slots in the hydration proof.
+                let declared = proof
+                    .model_bindings()
+                    .iter()
+                    .map(|binding| {
+                        declared
+                            .remove(binding)
+                            .ok_or_else(SdkExecutionDiagnostic::internal_failure)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
                 let models = ModelResultState::build(source, proof, &declared, None)?;
                 (Some(Arc::new(models)), cells, columns)
             }

@@ -195,6 +195,27 @@ impl TypeBridgePlanBuilder {
         out
     }
 
+    fn set_fields(&mut self, thing: u32, fields: &[u32], values: &[u32]) -> Option<Step> {
+        let thing = self.step_thing(thing)?;
+        let mut assignments = Vec::new();
+        let mut clears = Vec::new();
+        for (&field, &value) in fields.iter().zip(values) {
+            let field = self.field_id(field)?;
+            if value == TYPE_BRIDGE_PLAN_STEP_NO_VALUE {
+                clears.push(field);
+            } else {
+                assignments.push((field, self.step_value(value)?));
+            }
+        }
+        Some(if clears.is_empty() {
+            thing.set(assignments)
+        } else if assignments.is_empty() {
+            thing.unset(clears)
+        } else {
+            plan(&[thing.set(assignments), thing.unset(clears)])
+        })
+    }
+
     /// The statement `steps` (joined in order) answering as `result`.
     fn statement(&mut self, steps: &[u32], result: u32) -> Option<Step> {
         let narrow = self.constant(match result {
@@ -561,47 +582,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_set(
     // SAFETY: both arrays are read only after the pointer contract holds.
     unsafe {
         run(builder, Some(out_step), &ranges, |b| {
-            let thing = b.step_thing(thing);
-            let assignments = b.assignments(&ids(fields, count), &ids(values, count));
-            let step = match (thing, assignments) {
-                (Some(thing), Some(assignments)) => Some(thing.set(assignments)),
-                _ => None,
-            };
-            b.push_step(step)
-        })
-    }
-}
-
-/// Remove `count` registered fields from the thing once per matched row;
-/// the statement answers the models it wrote. A thing already without a
-/// field is kept.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_plan_step_unset(
-    builder: *mut TypeBridgePlanBuilder,
-    thing: u32,
-    fields: *const u32,
-    count: usize,
-    out_step: *mut u32,
-) -> TypeBridgeStatus {
-    let range = match id_range(fields, count) {
-        Ok(range) => range,
-        Err(status) => return status,
-    };
-    // SAFETY: the array is read only after the pointer contract holds.
-    unsafe {
-        run(builder, Some(out_step), &[range], |b| {
-            let thing = b.step_thing(thing);
-            let mut owns = Some(Vec::with_capacity(count));
-            for field in ids(fields, count) {
-                match (b.field_id(field), owns.as_mut()) {
-                    (Some(field), Some(list)) => list.push(field),
-                    _ => owns = None,
-                }
-            }
-            let step = match (thing, owns) {
-                (Some(thing), Some(owns)) => Some(thing.unset(owns)),
-                _ => None,
-            };
+            let step = b.set_fields(thing, &ids(fields, count), &ids(values, count));
             b.push_step(step)
         })
     }

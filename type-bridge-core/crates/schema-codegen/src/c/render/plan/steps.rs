@@ -82,7 +82,11 @@ pub(super) fn symbols(
             symbols.push(name(model, "insert")?);
             symbols.push(name(model, "put")?);
             symbols.push(name(model, "insert_with")?);
-            if !has_values(model) {
+            if has_values(model) {
+                for suffix in ["insert_many", "put_many", "insert_rows"] {
+                    symbols.push(name(model, suffix)?);
+                }
+            } else {
                 symbols.push(name(model, "values_t")?);
             }
         }
@@ -114,7 +118,7 @@ pub(super) fn render(
  * plan; where refines it in place. set, delete, insert and put give a step
  * id; a statement is the step ids passed to type_bridge_database_read/write,
  * stage_step or plan_step_explain. A zero set_t member leaves its field
- * unchanged. Strings are borrowed for the call. */\n",
+ * unchanged; tb_<domain>_none() clears it. Strings are borrowed for the call. */\n",
     );
     for model in models(projection).filter(|model| has_step_insert(model) && !has_values(model)) {
         let values = name(model, "values_t")?;
@@ -210,7 +214,8 @@ if (p == NULL || h.recording != p || values == NULL) return TYPE_BRIDGE_STATUS_I
             let domain = domain(projection, field)?;
             let _ = writeln!(
                 output,
-                "if (values->{member}._value._kind != 0u) {{ fields[n] = type_bridge_plan_builder_model_field(p, h.model_ordinal, {index}u); status = type_bridge_plan_{domain}_step_value(p, values->{member}, &ids[n]); if (status != TYPE_BRIDGE_STATUS_OK) return status; ++n; }}"
+                "if (values->{member}._value._kind != 0u) {{ fields[n] = type_bridge_plan_builder_model_field(p, h.model_ordinal, {index}u); if (values->{member}._value._kind == TYPE_BRIDGE_PLAN_VALUE_ABSENT) ids[n] = TYPE_BRIDGE_PLAN_STEP_NO_VALUE;
+else {{ status = type_bridge_plan_{domain}_step_value(p, values->{member}, &ids[n]); if (status != TYPE_BRIDGE_STATUS_OK) return status; }} ++n; }}"
             );
         }
         let _ = writeln!(
@@ -240,6 +245,9 @@ static inline type_bridge_status_t {at}(const type_bridge_rows_result_t *rows, s
 static inline type_bridge_status_t {collect_at}(const type_bridge_rows_result_t *rows, size_t row, size_t column, size_t index, const {view} **out, type_bridge_execution_diagnostics_t **diagnostics) {{ return type_bridge_rows_result_collect_view(rows, row, column, index, &{token}, (const void **)out, diagnostics); }}", collect_at = name(model, "collect_at")?);
         if has_step_insert(model) {
             render_create(output, projection, model, prefix, &opened)?;
+            if has_values(model) {
+                render_bulk(output, projection, model, prefix, &opened)?;
+            }
         }
         render_links(output, projection, model, prefix)?;
     }
@@ -426,5 +434,89 @@ return status;
 static inline type_bridge_status_t {create}(type_bridge_plan_builder_t *p, const {values} *values, uint32_t *out_step, {handle} *out_created) {{ return {helper}(p, 0u, values, out_step, out_created); }}
 /* Put: insert unless an equal thing exists. */
 static inline type_bridge_status_t {put}(type_bridge_plan_builder_t *p, const {values} *values, uint32_t *out_step, {handle} *out_created) {{ return {helper}(p, 1u, values, out_step, out_created); }}");
+    Ok(())
+}
+
+/// The rows ABI borrows a rectangular array of ids; the plan owns the values.
+fn render_bulk(
+    output: &mut String,
+    projection: &CProjection<'_>,
+    model: &ModelProjection,
+    prefix: &str,
+    opened: &str,
+) -> Result<(), Diagnostic> {
+    let [add, preflight] = generated_alias_helper_symbols(prefix)?;
+    let helper = name(model, "insert_rows")?;
+    let values = name(model, "values_t")?;
+    let token = model_token_symbol(projection, model.id())?;
+    let fields = model.query_tokens().fields();
+    let width = model.create().fields().len();
+    let _ = writeln!(output, "static inline type_bridge_status_t {helper}(type_bridge_plan_builder_t *p, uint8_t put, const {values} *rows, size_t n, uint32_t *out_step) {{
+type_bridge_generated_opaque_input_v1_t inputs[2]; size_t count = 0u; type_bridge_status_t status; uint32_t type = 0u;
+if (p == NULL || (rows == NULL && n != 0u) || n > SIZE_MAX / sizeof(*rows)) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, p, 1u);
+{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, rows, n * sizeof(*rows));
+status = {preflight}(inputs, count, out_step, sizeof(*out_step), NULL, 0u); if (status != TYPE_BRIDGE_STATUS_OK) return status;
+{opened}
+if (status != TYPE_BRIDGE_STATUS_OK) return status;");
+    if width == 0 {
+        output.push_str("return type_bridge_plan_step_insert_rows(p, type, put, NULL, 0u, NULL, n, out_step);\n}\n");
+    } else {
+        let _ = writeln!(
+            output,
+            "uint32_t fields[{width}];
+if (n > SIZE_MAX / sizeof(fields)) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+uint32_t *ids = n == 0u ? NULL : (uint32_t *)malloc(n * sizeof(fields));
+if (n != 0u && ids == NULL) return TYPE_BRIDGE_STATUS_RESOURCE_LIMIT;"
+        );
+        let mut cells = String::new();
+        for (column, create) in model.create().fields().iter().enumerate() {
+            let index = fields
+                .keys()
+                .position(|id| id == create.token())
+                .expect("create field is a query token");
+            let field = &fields[create.token()];
+            let member = member(prefix, field)?;
+            let _ = writeln!(
+                output,
+                "fields[{column}] = type_bridge_plan_builder_model_field(p, {token}.ordinal, {index}u);"
+            );
+            let host = format!("rows[i].{member}");
+            let id = format!("ids[i * {width}u + {column}u]");
+            if !create.multiplicity().required() {
+                let _ = writeln!(
+                    cells,
+                    "if (!rows[i].has_{member}) {{ {id} = TYPE_BRIDGE_PLAN_STEP_NO_VALUE; }} else {{"
+                );
+            }
+            if textual(projection, field)? {
+                let _ = writeln!(cells, "if ({host} != NULL) {{
+count = 0u; {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, {host}, strlen({host}) + 1u);
+status = {preflight}(inputs, count, out_step, sizeof(*out_step), NULL, 0u); if (status != TYPE_BRIDGE_STATUS_OK) break;
+}}");
+            }
+            let _ = writeln!(
+                cells,
+                "{} if (status != TYPE_BRIDGE_STATUS_OK) break;",
+                lower(projection, field, &host, &format!("&{id}"))?
+            );
+            if !create.multiplicity().required() {
+                cells.push_str("}\n");
+            }
+        }
+        let _ = writeln!(output, "for (size_t i = 0u; i < n; ++i) {{
+{cells}}}
+if (status == TYPE_BRIDGE_STATUS_OK) status = type_bridge_plan_step_insert_rows(p, type, put, fields, {width}u, ids, n, out_step);
+free(ids);
+return status;
+}}");
+    }
+    for (verb, put) in [("insert_many", 0), ("put_many", 1)] {
+        let function = name(model, verb)?;
+        let _ = writeln!(
+            output,
+            "static inline type_bridge_status_t {function}(type_bridge_plan_builder_t *p, const {values} *rows, size_t n, uint32_t *out_step) {{ return {helper}(p, {put}u, rows, n, out_step); }}"
+        );
+    }
     Ok(())
 }

@@ -1,5 +1,5 @@
 /* The design's purchase through the generated step layer, live.
- *   step_purchase direct|proxy ADDRESS HTTP_PORT DATABASE ENDPOINT
+ *   step_purchase offline | direct|proxy ADDRESS HTTP_PORT DATABASE ENDPOINT
  * The database holds item I1 (stock 2, price 40) and account A1 (balance
  * 100). The program explains the purchase offline, writes it once (FIRST,
  * one row: order O1 with buyer balance 60 and item stock 1), stages two
@@ -81,10 +81,152 @@ static type_bridge_status_t purchase(type_bridge_plan_builder_t *p, const char *
       .balance = tb_integer_64_sub(shop_account_plan_balance(p, buyer),
                                    shop_item_plan_price(p, item))}, &steps[1]));
   TRY(shop_order_line_insert(p, &(shop_order_line_values_t){
-      .order_id = order, .has_order_id = true, .quantity = 1, .has_quantity = true,
+      .order_id = order, .has_order_id = true, .quantity = 1,
       .buyer = buyer, .item = item}, &steps[2], NULL));
 #undef TRY
   return TYPE_BRIDGE_STATUS_OK;
+}
+
+/* Rows returned by writes use the same typed readers on either connection. */
+static type_bridge_status_t write_rows(type_bridge_database_t *db, type_bridge_proxy_connection_t *proxy,
+                                       type_bridge_plan_builder_t *p, const uint32_t *steps, size_t n,
+                                       type_bridge_rows_result_t **rows, type_bridge_execution_diagnostics_t **diag) {
+  return db ? type_bridge_database_write(db, p, steps, n, TYPE_BRIDGE_PLAN_STEP_ROWS, rows, diag)
+            : type_bridge_proxy_connection_write(proxy, p, steps, n, TYPE_BRIDGE_PLAN_STEP_ROWS, rows, diag);
+}
+
+static int bulk_and_clear(type_bridge_database_t *db, type_bridge_proxy_connection_t *proxy) {
+  int failed = 1;
+  type_bridge_execution_diagnostics_t *diagnostics = NULL;
+  type_bridge_plan_builder_t *p = NULL;
+  type_bridge_rows_result_t *rows = NULL;
+  type_bridge_canonical_bytes_t *explanation = NULL;
+  type_bridge_byte_view_t text;
+  const shop_item_plan_view_t *item = NULL;
+  const shop_account_plan_view_t *account = NULL;
+  const shop_order_line_plan_view_t *line = NULL;
+  shop_item_handle_t h;
+  shop_account_handle_t buyer;
+  shop_order_line_handle_t lines;
+  uint32_t steps[3];
+  size_t count = 0;
+  enum { batch = 10000 };
+  shop_item_values_t *values = NULL;
+  char (*keys)[16] = NULL;
+  CHECK(shop_plan_open(NULL, &p, &diagnostics));
+  /* Explain two input shapes without using either connection. */
+  shop_item_values_t pair[2] = {{.sku = "B0", .price = 3, .has_price = true},
+                                {.sku = "new", .price = 3, .has_price = true}};
+  pair[0].has_stock = true;
+  pair[0].stock = 10;
+  if (db == NULL && proxy == NULL) {
+    CHECK(shop_item_insert_many(p, pair, 2, steps));
+    CHECK(type_bridge_plan_step_explain(p, steps, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &explanation, &diagnostics));
+    CHECK(type_bridge_canonical_bytes_view(explanation, &text));
+    size_t separators = 0;
+    for (size_t i = 1; i < text.length; ++i)
+      if (text.data[i - 1] == '\n' && text.data[i] == '\n') ++separators;
+    EXPECT(separators == 1);
+    failed = 0;
+    goto cleanup;
+  }
+
+  values = calloc(batch, sizeof(*values));
+  keys = calloc(batch, sizeof(*keys));
+  EXPECT(values && keys);
+  for (size_t i = 0; i < batch; ++i) {
+    snprintf(keys[i], sizeof(*keys), "B%zu", i);
+    values[i] = (shop_item_values_t){.sku = keys[i], .price = 3, .has_price = true,
+                                    .stock = 10, .has_stock = true};
+  }
+  CHECK(shop_item_insert_many(p, values, batch, steps));
+  free(keys); keys = NULL;
+  free(values); values = NULL;
+  CHECK(write_rows(db, proxy, p, steps, 1, &rows, &diagnostics));
+  CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+  EXPECT(count == batch);
+  for (size_t i = 0; i < count; ++i) {
+    char sku[32];
+    snprintf(sku, sizeof(sku), "B%zu", i);
+    CHECK(shop_item_at(rows, i, 0, &item, &diagnostics));
+    EXPECT(strcmp(item->sku, sku) == 0 && item->has_price && item->price == 3 &&
+           item->has_stock && item->stock == 10);
+  }
+  type_bridge_rows_result_free(&rows);
+  /* The first put finds B0 and creates new; repeating it finds both. */
+  CHECK(shop_item_put_many(p, pair, 2, steps));
+  for (size_t i = 0; i < 2; ++i) {
+    CHECK(write_rows(db, proxy, p, steps, 1, &rows, &diagnostics));
+    CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+    EXPECT(count == 2);
+    for (size_t j = 0; j < count; ++j) {
+      CHECK(shop_item_at(rows, j, 0, &item, &diagnostics));
+      EXPECT(strcmp(item->sku, pair[j].sku) == 0 && item->has_stock == pair[j].has_stock);
+    }
+    type_bridge_rows_result_free(&rows);
+  }
+  int64_t total = 0;
+  CHECK(shop_item_all(p, &h));
+  CHECK(shop_item_rows(p, h, steps));
+  CHECK(db ? type_bridge_database_read(db, p, steps, 1, TYPE_BRIDGE_PLAN_STEP_COUNT, &rows, &diagnostics)
+           : type_bridge_proxy_connection_read(proxy, p, steps, 1, TYPE_BRIDGE_PLAN_STEP_COUNT, &rows, &diagnostics));
+  CHECK(type_bridge_rows_result_integer_64(rows, 0, 0, &total, &diagnostics));
+  EXPECT(total == batch + 2); /* I1 and new */
+  type_bridge_rows_result_free(&rows);
+
+  CHECK(shop_item_get(p, "B0", &h));
+  CHECK(shop_account_get(p, "A1", &buyer));
+  CHECK(shop_account_where(p, &buyer, tb_integer_64_ge(shop_account_plan_balance(p, buyer),
+                                                       shop_item_plan_price(p, h))));
+  CHECK(shop_account_set(p, buyer, &(shop_account_set_t){.balance = tb_integer_64(15)}, &steps[0]));
+  CHECK(shop_item_set(p, h, &(shop_item_set_t){.stock = tb_integer_64_none(),
+                                              .price = tb_integer_64(7)}, &steps[1]));
+  uint32_t kinds[] = {TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL, TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL};
+  uint32_t ids[] = {h.binding, buyer.binding};
+  CHECK(type_bridge_plan_step_select(p, kinds, ids, 2, &steps[2]));
+  CHECK(write_rows(db, proxy, p, steps, 3, &rows, &diagnostics));
+  CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+  EXPECT(count == 1);
+  CHECK(shop_item_at(rows, 0, 0, &item, &diagnostics));
+  CHECK(shop_account_at(rows, 0, 1, &account, &diagnostics));
+  EXPECT(strcmp(item->sku, "B0") == 0 && !item->has_stock && item->has_price && item->price == 7);
+  EXPECT(strcmp(account->account_id, "A1") == 0 && account->has_balance && account->balance == 15);
+  type_bridge_rows_result_free(&rows);
+  CHECK(shop_item_set(p, h, &(shop_item_set_t){.price = tb_integer_64_none()}, steps));
+  CHECK(write_rows(db, proxy, p, steps, 1, &rows, &diagnostics));
+  type_bridge_rows_result_free(&rows);
+  CHECK(shop_item_rows(p, h, steps));
+  CHECK(db ? type_bridge_database_read(db, p, steps, 1, TYPE_BRIDGE_PLAN_STEP_ONE, &rows, &diagnostics)
+           : type_bridge_proxy_connection_read(proxy, p, steps, 1, TYPE_BRIDGE_PLAN_STEP_ONE, &rows, &diagnostics));
+  CHECK(shop_item_at(rows, 0, 0, &item, &diagnostics));
+  EXPECT(!item->has_stock && !item->has_price);
+  type_bridge_rows_result_free(&rows);
+
+  CHECK(shop_order_line_all(p, &lines));
+  CHECK(shop_order_line_set(p, lines, &(shop_order_line_set_t){.order_id = tb_string(view("changed")),
+                                                             .quantity = tb_integer_64_none()}, steps));
+  EXPECT(write_rows(db, proxy, p, steps, 1, &rows, &diagnostics) != TYPE_BRIDGE_STATUS_OK);
+  EXPECT(rows == NULL && has_code(diagnostics, "query_plan_required_field_delete"));
+  type_bridge_execution_diagnostics_close(&diagnostics);
+  CHECK(shop_order_line_rows(p, lines, steps));
+  CHECK(db ? type_bridge_database_read(db, p, steps, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &rows, &diagnostics)
+           : type_bridge_proxy_connection_read(proxy, p, steps, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &rows, &diagnostics));
+  CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+  EXPECT(count == 2);
+  for (size_t i = 0; i < count; ++i) {
+    CHECK(shop_order_line_at(rows, i, 0, &line, &diagnostics));
+    EXPECT(line->quantity == 1 && line->has_order_id &&
+           (strcmp(line->order_id, "O1") == 0 || strcmp(line->order_id, "O2") == 0));
+  }
+  failed = 0;
+cleanup:
+  free(keys);
+  free(values);
+  type_bridge_canonical_bytes_close(&explanation);
+  type_bridge_rows_result_free(&rows);
+  type_bridge_plan_builder_free(&p);
+  type_bridge_execution_diagnostics_close(&diagnostics);
+  return failed;
 }
 
 int main(int argc, char **argv) {
@@ -111,6 +253,7 @@ int main(int argc, char **argv) {
   type_bridge_runtime_config_v1_t runtime_config;
   type_bridge_database_config_t config;
   type_bridge_proxy_connection_options_v1_t options;
+  if (argc == 2 && strcmp(argv[1], "offline") == 0) return bulk_and_clear(NULL, NULL);
   if (argc != 6) return 2;
   direct = strcmp(argv[1], "direct") == 0;
 
@@ -371,6 +514,7 @@ int main(int argc, char **argv) {
     EXPECT(number == (int64_t)index);
     type_bridge_rows_result_free(&rows);
   }
+  EXPECT(bulk_and_clear(database, proxy) == 0);
   EXPECT((direct ? type_bridge_database_read(database, p, first, 3, TYPE_BRIDGE_PLAN_STEP_ROWS,
                                               &rows, &diagnostics)
                  : type_bridge_proxy_connection_read(proxy, p, first, 3,

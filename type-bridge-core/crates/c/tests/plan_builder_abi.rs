@@ -2034,13 +2034,6 @@ unsafe extern "C" {
         out_step: *mut u32,
         out_thing: *mut u32,
     ) -> TypeBridgeStatus;
-    fn type_bridge_plan_step_unset(
-        b: *mut Builder,
-        thing: u32,
-        fields: *const u32,
-        count: usize,
-        out: *mut u32,
-    ) -> TypeBridgeStatus;
     #[allow(clippy::too_many_arguments)]
     fn type_bridge_plan_step_insert_rows(
         b: *mut Builder,
@@ -2452,7 +2445,8 @@ fn c_step_rows_and_unset_build_and_explain_as_text() {
             )
         });
         let item = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, ty, out));
-        let unset = p.id(|b, out| type_bridge_plan_step_unset(b, item, &fields[1], 1, out));
+        let unset =
+            p.id(|b, out| type_bridge_plan_step_set(b, item, &fields[1], &NO_VALUE, 1, out));
         let inserted = explain_steps(&p, &[insert], STEP_ROWS);
         let cleared = explain_steps(&p, &[unset], STEP_ROWS);
         let fetch = r#"match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};"#;
@@ -2468,6 +2462,45 @@ fn c_step_rows_and_unset_build_and_explain_as_text() {
         assert!(cleared.starts_with("match $item isa! item;"));
         assert!(cleared.contains("delete try { has $PlanHas3x0 of $item; }"));
         assert!(cleared.ends_with(fetch));
+        let mixed_fields = [fields[1], owns("stock")];
+        let mixed = p.id(|b, out| {
+            type_bridge_plan_step_set(
+                b,
+                item,
+                mixed_fields.as_ptr(),
+                [NO_VALUE, price].as_ptr(),
+                2,
+                out,
+            )
+        });
+        let mixed = explain_steps(&p, &[mixed], STEP_ROWS);
+        assert!(
+            mixed.find("update").unwrap() < mixed.find("delete").unwrap(),
+            "{mixed}"
+        );
+        let set =
+            p.id(|b, out| type_bridge_plan_step_set(b, item, &mixed_fields[1], &price, 1, out));
+        let clear_key =
+            p.id(|b, out| type_bridge_plan_step_set(b, item, &fields[0], &NO_VALUE, 1, out));
+        for (steps, code) in [
+            (vec![unset, set], "query_plan_step_write_multiplies"),
+            (vec![clear_key], "query_plan_key_delete"),
+        ] {
+            let (mut bytes, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+            assert_ne!(
+                type_bridge_plan_step_explain(
+                    p.0,
+                    steps.as_ptr(),
+                    steps.len(),
+                    STEP_ROWS,
+                    &mut bytes,
+                    &mut diagnostics
+                ),
+                TypeBridgeStatus::Ok
+            );
+            assert!(bytes.is_null());
+            assert_eq!(take_code(diagnostics), code);
+        }
     }
 }
 
@@ -2669,7 +2702,7 @@ attribute sku, value string; attribute price, value integer; attribute stock, va
 attribute order-id, value string; attribute quantity, value integer;
 entity account, owns account-id @key, owns balance @card(0..1), plays order-line:buyer;
 entity item, owns sku @key, owns price @card(0..1), owns stock @card(0..1), plays order-line:item;
-relation order-line, relates buyer, relates item, owns order-id @card(0..1), owns quantity @card(0..1);",
+relation order-line, relates buyer, relates item, owns order-id @card(0..1), owns quantity @card(1);",
         r#"insert $i isa item, has sku "I1", has stock 2, has price 40;
            $a isa account, has account-id "A1", has balance 100;
            $b isa account, has account-id "A2";"#,
@@ -2747,7 +2780,9 @@ fn compiled_c_step_purchase_fires_direct_and_over_a_proxy() {
         Ok(other) => panic!("TYPE_BRIDGE_C_SANITIZE must be unset or exactly `1`, got {other:?}"),
         Err(_) => false,
     };
-    let fixture = purchase_package::package_from_source(SHOP_SOURCE, "shop");
+    // Exercise a required, non-key ownership as well as the shop's optional fields.
+    let shop = SHOP_SOURCE.replace("quantity: { card: { min: 0", "quantity: { card: { min: 1");
+    let fixture = purchase_package::package_from_source(&shop, "shop");
     let stage = TempDirectory::new("step_purchase");
     for (path, bytes) in fixture.package.files() {
         let target = stage.path().join(path);
@@ -2798,6 +2833,12 @@ fn compiled_c_step_purchase_fires_direct_and_over_a_proxy() {
         compiled.status.success(),
         "the C step purchase failed to build:\n{}",
         String::from_utf8_lossy(&compiled.stderr)
+    );
+    let offline = Command::new(&executable).arg("offline").output().unwrap();
+    assert!(
+        offline.status.success(),
+        "{}",
+        String::from_utf8_lossy(&offline.stderr)
     );
     let setup = tokio::runtime::Runtime::new().unwrap();
     let server = std::env::var_os("TYPE_BRIDGE_SMOKE_SERVER");

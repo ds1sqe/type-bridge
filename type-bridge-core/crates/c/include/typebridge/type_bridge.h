@@ -1016,7 +1016,7 @@ type_bridge_plan_builder_model_role(type_bridge_plan_builder_t *builder,
 #define TYPE_BRIDGE_PLAN_CALL_MAX 6u
 #define TYPE_BRIDGE_PLAN_CALL_LENGTH 7u
 
-/* A row cell left absent (an optional input column). */
+/* An absent input cell, or the carrier kind of tb_<domain>_none() in a set. */
 #define TYPE_BRIDGE_PLAN_VALUE_ABSENT 0xFFFFFFFFu
 TYPE_BRIDGE_API void TYPE_BRIDGE_CALL
 type_bridge_plan_builder_free(type_bridge_plan_builder_t **builder);
@@ -1088,6 +1088,7 @@ typedef struct tb_cond {
 typedef struct tb_integer_64 { type_bridge_plan_value_base_t _value; int64_t _literal; } tb_integer_64_t;
 TYPE_BRIDGE_API tb_integer_64_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_literal(int64_t value);
 static inline tb_integer_64_t tb_integer_64(int64_t value) { return type_bridge_plan_integer_64_literal(value); }
+static inline tb_integer_64_t tb_integer_64_none(void) { tb_integer_64_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, 0}; return value; }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_eq(tb_integer_64_t left, tb_integer_64_t right);
 static inline tb_cond_t tb_integer_64_eq(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_eq(left, right); }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_ne(tb_integer_64_t left, tb_integer_64_t right);
@@ -1103,6 +1104,7 @@ static inline tb_cond_t tb_integer_64_ge(tb_integer_64_t left, tb_integer_64_t r
 typedef struct tb_double_64 { type_bridge_plan_value_base_t _value; double _literal; } tb_double_64_t;
 TYPE_BRIDGE_API tb_double_64_t TYPE_BRIDGE_CALL type_bridge_plan_double_64_literal(double value);
 static inline tb_double_64_t tb_double_64(double value) { return type_bridge_plan_double_64_literal(value); }
+static inline tb_double_64_t tb_double_64_none(void) { tb_double_64_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, 0}; return value; }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_double_64_eq(tb_double_64_t left, tb_double_64_t right);
 static inline tb_cond_t tb_double_64_eq(tb_double_64_t left, tb_double_64_t right) { return type_bridge_plan_double_64_eq(left, right); }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_double_64_ne(tb_double_64_t left, tb_double_64_t right);
@@ -1118,6 +1120,7 @@ static inline tb_cond_t tb_double_64_ge(tb_double_64_t left, tb_double_64_t righ
 typedef struct tb_bool { type_bridge_plan_value_base_t _value; uint8_t _literal; } tb_bool_t;
 TYPE_BRIDGE_API tb_bool_t TYPE_BRIDGE_CALL type_bridge_plan_bool_literal(uint8_t value);
 static inline tb_bool_t tb_bool(uint8_t value) { return type_bridge_plan_bool_literal(value); }
+static inline tb_bool_t tb_bool_none(void) { tb_bool_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, 0}; return value; }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_bool_eq(tb_bool_t left, tb_bool_t right);
 static inline tb_cond_t tb_bool_eq(tb_bool_t left, tb_bool_t right) { return type_bridge_plan_bool_eq(left, right); }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_bool_ne(tb_bool_t left, tb_bool_t right);
@@ -1133,6 +1136,7 @@ static inline tb_cond_t tb_bool_ge(tb_bool_t left, tb_bool_t right) { return typ
 typedef struct tb_string { type_bridge_plan_value_base_t _value; type_bridge_byte_view_t _literal; } tb_string_t;
 TYPE_BRIDGE_API tb_string_t TYPE_BRIDGE_CALL type_bridge_plan_string_literal(type_bridge_byte_view_t value);
 static inline tb_string_t tb_string(type_bridge_byte_view_t value) { return type_bridge_plan_string_literal(value); }
+static inline tb_string_t tb_string_none(void) { tb_string_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, {NULL, 0u}}; return value; }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_string_eq(tb_string_t left, tb_string_t right);
 static inline tb_cond_t tb_string_eq(tb_string_t left, tb_string_t right) { return type_bridge_plan_string_eq(left, right); }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_string_ne(tb_string_t left, tb_string_t right);
@@ -1156,6 +1160,7 @@ static inline tb_cond_t tb_string_like(tb_string_t left, tb_string_t right) { re
 typedef struct tb_date { type_bridge_plan_value_base_t _value; type_bridge_byte_view_t _literal; } tb_date_t;
 TYPE_BRIDGE_API tb_date_t TYPE_BRIDGE_CALL type_bridge_plan_date_literal(type_bridge_byte_view_t value);
 static inline tb_date_t tb_date(type_bridge_byte_view_t value) { return type_bridge_plan_date_literal(value); }
+static inline tb_date_t tb_date_none(void) { tb_date_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, {NULL, 0u}}; return value; }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_date_eq(tb_date_t left, tb_date_t right);
 static inline tb_cond_t tb_date_eq(tb_date_t left, tb_date_t right) { return type_bridge_plan_date_eq(left, right); }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_date_ne(tb_date_t left, tb_date_t right);
@@ -1171,6 +1176,7 @@ static inline tb_cond_t tb_date_ge(tb_date_t left, tb_date_t right) { return typ
 typedef struct tb_datetime { type_bridge_plan_value_base_t _value; type_bridge_byte_view_t _literal; } tb_datetime_t;
 TYPE_BRIDGE_API tb_datetime_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_literal(type_bridge_byte_view_t value);
 static inline tb_datetime_t tb_datetime(type_bridge_byte_view_t value) { return type_bridge_plan_datetime_literal(value); }
+static inline tb_datetime_t tb_datetime_none(void) { tb_datetime_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, {NULL, 0u}}; return value; }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_eq(tb_datetime_t left, tb_datetime_t right);
 static inline tb_cond_t tb_datetime_eq(tb_datetime_t left, tb_datetime_t right) { return type_bridge_plan_datetime_eq(left, right); }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_ne(tb_datetime_t left, tb_datetime_t right);
@@ -1186,6 +1192,7 @@ static inline tb_cond_t tb_datetime_ge(tb_datetime_t left, tb_datetime_t right) 
 typedef struct tb_datetime_tz { type_bridge_plan_value_base_t _value; type_bridge_byte_view_t _literal; } tb_datetime_tz_t;
 TYPE_BRIDGE_API tb_datetime_tz_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_tz_literal(type_bridge_byte_view_t value);
 static inline tb_datetime_tz_t tb_datetime_tz(type_bridge_byte_view_t value) { return type_bridge_plan_datetime_tz_literal(value); }
+static inline tb_datetime_tz_t tb_datetime_tz_none(void) { tb_datetime_tz_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, {NULL, 0u}}; return value; }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_tz_eq(tb_datetime_tz_t left, tb_datetime_tz_t right);
 static inline tb_cond_t tb_datetime_tz_eq(tb_datetime_tz_t left, tb_datetime_tz_t right) { return type_bridge_plan_datetime_tz_eq(left, right); }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_tz_ne(tb_datetime_tz_t left, tb_datetime_tz_t right);
@@ -1201,6 +1208,7 @@ static inline tb_cond_t tb_datetime_tz_ge(tb_datetime_tz_t left, tb_datetime_tz_
 typedef struct tb_decimal { type_bridge_plan_value_base_t _value; type_bridge_byte_view_t _literal; } tb_decimal_t;
 TYPE_BRIDGE_API tb_decimal_t TYPE_BRIDGE_CALL type_bridge_plan_decimal_literal(type_bridge_byte_view_t value);
 static inline tb_decimal_t tb_decimal(type_bridge_byte_view_t value) { return type_bridge_plan_decimal_literal(value); }
+static inline tb_decimal_t tb_decimal_none(void) { tb_decimal_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, {NULL, 0u}}; return value; }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_decimal_eq(tb_decimal_t left, tb_decimal_t right);
 static inline tb_cond_t tb_decimal_eq(tb_decimal_t left, tb_decimal_t right) { return type_bridge_plan_decimal_eq(left, right); }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_decimal_ne(tb_decimal_t left, tb_decimal_t right);
@@ -1216,6 +1224,7 @@ static inline tb_cond_t tb_decimal_ge(tb_decimal_t left, tb_decimal_t right) { r
 typedef struct tb_duration { type_bridge_plan_value_base_t _value; type_bridge_byte_view_t _literal; } tb_duration_t;
 TYPE_BRIDGE_API tb_duration_t TYPE_BRIDGE_CALL type_bridge_plan_duration_literal(type_bridge_byte_view_t value);
 static inline tb_duration_t tb_duration(type_bridge_byte_view_t value) { return type_bridge_plan_duration_literal(value); }
+static inline tb_duration_t tb_duration_none(void) { tb_duration_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, {NULL, 0u}}; return value; }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_duration_eq(tb_duration_t left, tb_duration_t right);
 static inline tb_cond_t tb_duration_eq(tb_duration_t left, tb_duration_t right) { return type_bridge_plan_duration_eq(left, right); }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_duration_ne(tb_duration_t left, tb_duration_t right);
@@ -2615,6 +2624,8 @@ type_bridge_plan_step_reachable(type_bridge_plan_builder_t *builder, uint32_t so
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_of(type_bridge_plan_builder_t *builder, uint32_t thing,
                          uint32_t *out_step);
+/* Set fields once per match, then clear fields whose value id is
+ * TYPE_BRIDGE_PLAN_STEP_NO_VALUE. A clear must be the last write stage. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_set(type_bridge_plan_builder_t *builder, uint32_t thing,
                           const uint32_t *fields, const uint32_t *values, size_t count,
@@ -2622,14 +2633,10 @@ type_bridge_plan_step_set(type_bridge_plan_builder_t *builder, uint32_t thing,
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_delete(type_bridge_plan_builder_t *builder, uint32_t thing,
                              uint32_t *out_step);
-/* unset removes fields once per matched row and keeps the thing.
- * insert_rows inserts (put 0) or puts (put 1) one thing per row of literal
+/* insert_rows inserts (put 0) or puts (put 1) one thing per row of literal
  * step values, row_count rows of field_count cells, a cell of
  * TYPE_BRIDGE_PLAN_STEP_NO_VALUE omitting its field; it is a statement of
  * its own, answering the models in row order. */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_step_unset(type_bridge_plan_builder_t *builder, uint32_t thing,
-                            const uint32_t *fields, size_t count, uint32_t *out_step);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_insert_rows(type_bridge_plan_builder_t *builder, uint32_t type,
                                   uint8_t put, const uint32_t *fields, size_t field_count,

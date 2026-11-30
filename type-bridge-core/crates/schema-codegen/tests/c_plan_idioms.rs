@@ -274,7 +274,7 @@ fn row_header_collisions_escape_only_the_view_payload_members() {
 
 #[test]
 fn authoring_keyword_members_are_lossless_in_c_and_cpp() {
-    let source = "format: typebridge.schema/v2\nattributes:\n  class: {value: integer}\n  int: {value: integer}\n  operator: {value: integer}\n  classz: {value: integer}\n  new: {value: integer}\n  \"SIZE_MAX\": {value: integer}\n  \"INT64_MAX\": {value: integer}\n  \"NULL\": {value: integer}\n  \"bool\": {value: integer}\n  \"offsetof\": {value: integer}\n  \"typeof\": {value: integer}\n  \"char8_t\": {value: integer}\nentities:\n  item:\n    owns:\n      class: {card: 1}\n      int: {card: 1}\n      operator: {card: 1}\n      classz: {card: 1}\n      new: {card: 1}\n      \"SIZE_MAX\": {card: 1}\n      \"INT64_MAX\": {card: 1}\n      \"NULL\": {card: 1}\n      \"bool\": {card: 1}\n      \"offsetof\": {card: 1}\n      \"typeof\": {card: 1}\n      \"char8_t\": {card: 1}\n";
+    let source = "format: typebridge.schema/v2\nattributes:\n  class: {value: integer}\n  int: {value: integer}\n  operator: {value: integer}\n  classz: {value: integer}\n  new: {value: integer}\n  \"RAND_MAX\": {value: integer}\n  \"SIZE_MAX\": {value: integer}\n  \"INT64_MAX\": {value: integer}\n  \"NULL\": {value: integer}\n  \"bool\": {value: integer}\n  \"offsetof\": {value: integer}\n  \"typeof\": {value: integer}\n  \"char8_t\": {value: integer}\nentities:\n  item:\n    owns:\n      class: {card: 1}\n      int: {card: 1}\n      operator: {card: 1}\n      classz: {card: 1}\n      new: {card: 1}\n      \"RAND_MAX\": {card: 1}\n      \"SIZE_MAX\": {card: 1}\n      \"INT64_MAX\": {card: 1}\n      \"NULL\": {card: 1}\n      \"bool\": {card: 1}\n      \"offsetof\": {card: 1}\n      \"typeof\": {card: 1}\n      \"char8_t\": {card: 1}\n";
     let generated = package(
         source,
         ProjectionConfig::c(CSymbolPrefix::new("acme").unwrap()),
@@ -283,7 +283,7 @@ fn authoring_keyword_members_are_lossless_in_c_and_cpp() {
     let stage = Stage::new();
     write_package(&generated, stage.path());
     let consumer = stage.path().join("keywords.c");
-    fs::write(&consumer, "#include <acme/models.h>\nvoid keywords(type_bridge_plan_builder_t *p, acme_item_handle_t h) { acme_item_values_t v; acme_item_set_t s; memset(&v, 0, sizeof(v)); memset(&s, 0, sizeof(s)); v.classzk = 1; v.intzk = 2; v.operatorzk = 3; v.classz = 4; v.newzk = 5; v.SIZE_MAXzk = 1; v.INT64_MAXzk = 1; v.NULLzk = 1; v.boolzk = 1; v.offsetofzk = 1; v.typeofzk = 1; v.char8_tzk = 1;  s.classzk = tb_integer_64(1); (void)acme_item_set(p, h, &s); (void)acme_item_plan_class(p, h); (void)v; }\n").unwrap();
+    fs::write(&consumer, "#include <acme/models.h>\nvoid keywords(type_bridge_plan_builder_t *p, acme_item_handle_t h) { acme_item_values_t v; acme_item_set_t s; memset(&v, 0, sizeof(v)); memset(&s, 0, sizeof(s)); v.classzk = 1; v.intzk = 2; v.operatorzk = 3; v.classz = 4; v.newzk = 5; v.RAND_MAXzk = 1; v.SIZE_MAXzk = 1; v.INT64_MAXzk = 1; v.NULLzk = 1; v.boolzk = 1; v.offsetofzk = 1; v.typeofzk = 1; v.char8_tzk = 1;  s.classzk = tb_integer_64(1); (void)acme_item_set(p, h, &s); (void)acme_item_plan_class(p, h); (void)v; }\n").unwrap();
     for (compiler, language, standard) in [("cc", "c", "c17"), ("c++", "c++", "c++17")] {
         let output = Command::new(compiler)
             .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
@@ -320,6 +320,7 @@ fn runtime_short_aliases_refuse_only_actual_generated_collisions() {
     for name in [
         "tb_integer_64",
         "tb_integer_64_t",
+        "tb_integer_64_none",
         "tb_cond",
         "tb_string_contains",
         "tb_string_starts_with",
