@@ -1541,7 +1541,6 @@ fn compiled_lazy_c_and_cpp_expressions_match_core_in_every_creation_order() {
         .collect::<String>();
     let unset_expected = [false, true].map(|remove| {
         let mut core = CoreBuilder::new();
-        core.exact(TypeId::new(TypeKind::Entity, "account").unwrap());
         let item = core.exact(TypeId::new(TypeKind::Entity, "item").unwrap());
         if remove {
             core.delete_field(
@@ -1573,7 +1572,7 @@ fn compiled_lazy_c_and_cpp_expressions_match_core_in_every_creation_order() {
     let create_expected = (0..5)
         .map(|case| {
             let mut core = CoreBuilder::new();
-            let relation = matches!(case, 2 | 3);
+            let relation = matches!(case, 2..=4);
             let model_id = TypeId::new(
                 if relation {
                     TypeKind::Relation
@@ -1598,7 +1597,7 @@ fn compiled_lazy_c_and_cpp_expressions_match_core_in_every_creation_order() {
             for create in model.create().fields() {
                 let field = &model.query_tokens().fields()[create.token()];
                 let attribute = field.id().attribute().label().as_str();
-                if (case == 1 && attribute == "stock") || (case == 4 && attribute != "price") {
+                if (case == 1 && attribute == "stock") || (case == 4 && attribute == "order-id") {
                     continue;
                 }
                 let value = match attribute {
@@ -1714,26 +1713,26 @@ int main(int argc, char **argv) {
   OK(shop_schema_package_open(&package, &package_diagnostics));
   OK(shop_plan_open(NULL, &p, &diagnostics));
   if (mode >= 12 && mode <= 17) {
-    if (mode == 14 || mode == 15) {
+    if (mode >= 14) {
       shop_purchase_insert_t created; shop_purchase_handle_t purchase;
       memset(&created, 0, sizeof(created));
       OK(shop_account_match_by(p, &accounts, &account)); OK(shop_item_match_by(p, &items, &item));
-      created.order_id = "O1"; created.has_order_id = true;
+      if (mode != 17) { created.order_id = mode == 16 ? NULL : "O1"; created.has_order_id = true; }
       @PURCHASE_PLAYERS@
+      if (mode == 16) {
+        type_bridge_execution_diagnostic_view_v1_t view;
+        if (shop_purchase_plan_create_handle(p, false, &created, &purchase) == TYPE_BRIDGE_STATUS_OK) return 13;
+        if (type_bridge_plan_builder_build(p, package, &plan, &diagnostics) == TYPE_BRIDGE_STATUS_OK || diagnostics == NULL) return 14;
+        OK(type_bridge_execution_diagnostics_get_v1(diagnostics, 0u, &view)); fwrite(view.code.data, 1u, view.code.length, stdout);
+        OK(type_bridge_execution_diagnostics_close(&diagnostics)); type_bridge_plan_builder_free(&p); OK(type_bridge_schema_package_close(&package)); return 0;
+      }
       OK(shop_purchase_plan_create_handle(p, mode == 15, &created, &purchase));
     } else {
       shop_item_insert_t created; shop_item_handle_t inserted;
       memset(&created, 0, sizeof(created));
       created.price = 3; created.has_price = true;
-      if (mode != 17) { created.item_id = mode == 16 ? NULL : "I1"; created.has_item_id = true; }
+      created.item_id = "I1";
       if (mode == 12) { created.stock = 0; created.has_stock = true; }
-      if (mode == 16) {
-        type_bridge_execution_diagnostic_view_v1_t view;
-        if (shop_item_plan_create_handle(p, false, &created, &inserted) == TYPE_BRIDGE_STATUS_OK) return 13;
-        if (type_bridge_plan_builder_build(p, package, &plan, &diagnostics) == TYPE_BRIDGE_STATUS_OK || diagnostics == NULL) return 14;
-        OK(type_bridge_execution_diagnostics_get_v1(diagnostics, 0u, &view)); fwrite(view.code.data, 1u, view.code.length, stdout);
-        OK(type_bridge_execution_diagnostics_close(&diagnostics)); type_bridge_plan_builder_free(&p); OK(type_bridge_schema_package_close(&package)); return 0;
-      }
       OK(shop_item_plan_create_handle(p, mode == 13, &created, &inserted));
     }
     goto emit_plan;
@@ -1782,7 +1781,7 @@ int main(int argc, char **argv) {
     OK(type_bridge_plan_builder_insert(p, model, &bulk.binding));
     for (index = 0u; index < 10000u; ++index) {
       (void)snprintf(names + index * 16u, 16u, "I%zu", index);
-      rows[index].item_id = names + index * 16u; rows[index].has_item_id = true;
+      rows[index].item_id = names + index * 16u;
       rows[index].price = 3; rows[index].has_price = true;
       rows[index].stock = 10; rows[index].has_stock = true;
     }
@@ -1805,7 +1804,7 @@ int main(int argc, char **argv) {
     type_bridge_plan_builder_free(&p); OK(type_bridge_schema_package_close(&package)); return 0;
   }
 
-  OK(shop_account_match_by(p, &accounts, &account));
+  if (mode != 6 && mode != 7) { OK(shop_account_match_by(p, &accounts, &account)); }
   OK(shop_item_match_by(p, &items, &item));
   if (mode == 6 || mode == 7) {
     shop_item_unset_t fields; memset(&fields, 0, sizeof(fields));
