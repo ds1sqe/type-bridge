@@ -1,11 +1,11 @@
-//! Codec-only installation for the generated Pydantic model family.
+//! Model registry and hydration layouts for the generated Pydantic model family.
 use super::*;
 
 /// Kept separate from the manager registry: the latter requires callback-free
 /// plain slots when publishing the result of a committed batch.
 #[pyclass(name = "_ModelRegistry", frozen)]
 pub(super) struct ModelRegistry {
-    codec: PyRuntimeProjection,
+    pub(super) codec: PyRuntimeProjection,
 }
 
 #[pymethods]

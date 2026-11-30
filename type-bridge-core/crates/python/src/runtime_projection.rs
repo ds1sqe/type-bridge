@@ -1500,6 +1500,19 @@ impl AuthoredPlanProjection {
     }
 }
 
+/// Compile native steps with the authority installed by either generated family.
+pub(crate) fn step_registry(schema: &Bound<'_, PyAny>) -> PyResult<Arc<DescriptorRegistry>> {
+    if let Ok(projection) = schema.cast::<PyRuntimeProjection>() {
+        return projection.borrow().match_registry();
+    }
+    let registry = schema
+        .cast::<pydantic_models::ModelRegistry>()
+        .map_err(|_| {
+            py_type_error("a step program requires a plan authority or an installed model registry")
+        })?;
+    registry.borrow().codec.match_registry()
+}
+
 impl PyRuntimeProjection {
     /// The installation's shared model registry.
     pub(crate) fn match_registry(&self) -> PyResult<Arc<DescriptorRegistry>> {

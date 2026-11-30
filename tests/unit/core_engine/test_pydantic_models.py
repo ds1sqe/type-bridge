@@ -12,7 +12,14 @@ from types import ModuleType
 
 import pytest
 from pydantic import ValidationError
-from type_bridge_core import TypeBridgeError
+from type_bridge_core import (
+    PyRuntimeProjection,
+    TypeBridgeError,
+    _ModelRegistry,
+    _step_select,
+    _StepProgram,
+    _StepThing,
+)
 
 from type_bridge import model_values as runtime
 
@@ -43,6 +50,37 @@ def generated(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ModuleType]:
     with pytest.MonkeyPatch.context() as patch:
         patch.syspath_prepend(str(stage))
         yield importlib.import_module("input_models.models")
+
+
+def test_step_program_uses_installed_model_authority(generated: ModuleType) -> None:
+    registry = generated.Item.__tb_registry__
+    managed = importlib.import_module("input_models._runtime")._package_runtime_projection
+    assert isinstance(registry, _ModelRegistry)
+    assert isinstance(managed, PyRuntimeProjection)
+
+    item = _StepThing.exact(generated.Item.__type_id__)
+    purchase = _StepThing.exact(generated.Purchase.__type_id__)
+    role = '{"declaring_relation":"purchase","label":"product"}'
+    purchases = purchase.and_(purchase.links(role, item))
+    selection = _step_select([("model", item), ("collect", purchases)])
+    program = _StepProgram(selection, registry)
+    legacy = _StepProgram(selection, managed)
+    assert not program.writes()
+    assert json.loads(program.result_json()) == {
+        "kind": "rows",
+        "columns": [
+            {"kind": "model", "type": {"kind": "entity", "label": "item"}, "optional": False},
+            {"kind": "collect", "type": {"kind": "relation", "label": "purchase"}},
+        ],
+    }
+    assert program.plan_bytes() == legacy.plan_bytes()
+    assert program.explain_json() == legacy.explain_json()
+    assert json.loads(program.explain_json())["steps"]
+
+    unknown = _StepThing.exact('{"kind":"entity","label":"uninstalled"}')
+    with pytest.raises(TypeBridgeError) as caught:
+        _StepProgram(unknown.step(), registry)
+    assert getattr(caught.value, "code", None) == "query_plan_unknown_type"
 
 
 @pytest.mark.parametrize(

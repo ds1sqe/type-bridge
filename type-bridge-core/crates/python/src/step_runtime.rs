@@ -523,21 +523,14 @@ pub(crate) struct PyStepProgram(StepProgram);
 #[pymethods]
 impl PyStepProgram {
     /// Build `step` under a `PlanAuthority` (a statement answering no
-    /// models) or a `RuntimeProjection` (its model registry).
+    /// models) or the model registry of either generated family.
     #[new]
     fn new(step: PyRef<'_, PyStep>, schema: &Bound<'_, PyAny>) -> PyResult<Self> {
         let recorded = step.0.record().map_err(|error| contract_error(&error))?;
         let program = if let Ok(authority) = schema.cast::<crate::plan_runtime::PyPlanAuthority>() {
             StepProgram::without_models(&authority.get().authority(), recorded)
         } else {
-            let projection = schema
-                .cast::<crate::runtime_projection::PyRuntimeProjection>()
-                .map_err(|_| {
-                    pyo3::exceptions::PyTypeError::new_err(
-                        "a step program is built under a PlanAuthority or a RuntimeProjection",
-                    )
-                })?;
-            StepProgram::new(projection.borrow().match_registry()?, recorded)
+            StepProgram::new(crate::runtime_projection::step_registry(schema)?, recorded)
         };
         program.map(Self).map_err(|error| contract_error(&error))
     }
