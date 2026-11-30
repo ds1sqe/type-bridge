@@ -586,6 +586,10 @@ Checksum: `16e2f655babc60867b6c35f4f4fc6fa48226038c19d388daf61e156537663789`
 
 ## Merge arm manifest (v3)
 
+An arm records the source of each copied step and the schema state at each
+donor boundary. A later merge uses these records to prove which data steps
+and backfills each entry has run and where it can safely split an arm.
+
 A v3 arm executes as an ordinary migration from exactly one parent. It
 has at least one step, the ordinary v1 members, no bridge members, and
 one required object, `arm_provenance`. Its `format` is
@@ -829,12 +833,21 @@ checks `W` key by key and reports.
 
 ### Base
 
-The common ancestors are the manifests that are, or are ancestors of, both
-heads over every parent edge. With none, `B` is the genesis. Otherwise their
-maximal elements must reach one declared identity and the smallest of them
-names `B`; maximal elements with different schemas (a criss-cross history)
-are `migration_merge_ambiguous_base` with the `candidates`. A head outside
-history is `migration_merge_unknown_head`.
+Intersect the heads' ancestries, including the heads themselves and following
+every parent edge. With none, `B` is genesis. With one maximal
+common ancestor, `B` is its target. For two, recursively find their fork.
+Per key (including absence), keep an agreed value or the sole changed
+value. For incompatible changes keep the fork's value. If the combined
+schema fails validation, use the entire fork schema. Check the workspace
+against the combined base, each distinct tip and each consulted fork.
+A blocking result in any comparison requires acceptance of that key.
+
+More than two maximal common ancestors at any level are
+`migration_merge_common_cut_unproven`. The real-node base query used by
+rebase still requires the maximal ancestors to have one declared identity
+and chooses the smallest; distinct schemas are
+`migration_merge_ambiguous_base`. An unknown head is
+`migration_merge_unknown_head`.
 
 ### Keys
 
@@ -1045,8 +1058,10 @@ keys the report found structural or accepted (the changes `W` does not keep). `c
 (replayed from `m`'s own source):
 
 - **schema_delta**: let `Z` be the per-key merge of `B`, `X0` and `Y`, where a
-  conflicting, structural or accepted key takes `W`'s value. If `Z` does not
-  validate it is skipped (a later delta reaches it). If `Z`'s managed state
+  conflicting, structural or accepted key takes `W`'s value. A merge also
+  takes `W` for disputed base keys on which the heads disagree. An invalid
+  intermediate is skipped. In a merge it must be resolved before any data
+  step or backfill (`migration_merge_step_unbindable`). If `Z`'s managed state
   differs from `current`'s, author `current -> Z` as `make` would:
   verifier-derived assertions, then the delta, with its reverse when the
   verifier accepts it (decided per delta). Then `current = Z`.
@@ -1083,13 +1098,18 @@ is offline:
 3. Allocate `NNNN` once, as `make` does. For head `i` in identity order,
    transplant the other head's exclusive path onto it, then author
    `current -> W` as `resolve-schema-delta`. The exclusive path is the other
-   head's apply path from a database holding the common ancestors of both
-   heads. If that set has several maximal members, a path through a join
-   may contain steps the receiving head already ran. Before copying any
-   steps, refuse with `migration_merge_common_cut_unproven` if such a path
-   contains a data step or backfill. The diagnostic names the first join
-   (`join`), the first manifest carrying either kind of step
-   (`migration_id`), and the receiving `head`. Steps of the
+   head's apply path from the shared physical history when it has at most
+   one maximal member. Prove each needed earlier join on both entries:
+   the ordinary origins of data steps and backfills must occur once each,
+   with missing effects supplied in donor order. For an ordinary migration requiring several parents, overlapping effects
+   must trace to a common execution on every parent route. An unverified
+   origin, missing record, or incorrect sequence is
+   `migration_merge_join_provenance_unverified`. With two maximal common
+   members, skip work shared by both inputs, project the earlier join's
+   target, then replay its follow-ups. For partial overlap, replay only
+   the suffix after a recorded boundary whose prefix and input cover the
+   common work at the exact comparison base. A missing safe split, exposed arm
+   or temporary removal or change of a retained receiver fact is `migration_merge_common_cut_unproven`. Steps of the
    `k`-th manifest of the path are named `t<k>-<step id>`; a delta's
    assertions are `<delta id>-assert-<operation>-<n>`. When the result has
    steps it is the arm `NNNN_N-arm-<i>` with parent head `i`, verified from
@@ -1097,7 +1117,8 @@ is offline:
    head with no step gets no arm (only when the other side has no backfill
    or data step to replay and the head already reaches `W`).
 4. The join `NNNN_N` has the arms (and arm-less heads) as parents. The merged
-   history is validated as a graph.
+   history is validated as a graph. Apply previews from each head and from
+   empty must follow a generated entry and reach the exact workspace state.
 5. Publish under the same lock: each arm's preview and manifest, then the
    join's. A failed write withdraws the files this run published and names
    any it could not remove (`leftover`, with a hint). After a hard crash,
@@ -1106,17 +1127,14 @@ is offline:
    steps again.
 6. Print the report.
 
-Known limit: two independent merges of branches with different tip schemas
-(for example, one adds `company` and the other adds `team`) are refused
-first with `migration_merge_ambiguous_base`. When the tips declare the same
-schema, the apply walk can refuse with `migration_apply_join_unreachable`
-if neither arm reaches the join from the common frontier. If the walk
-succeeds through a join but could copy a data step or backfill from that
-multi-member frontier, the guard above refuses the merge.
+Two independent joins of the same branches can be merged even when their
+tips differ (for example, one adds `company` and the other adds `team`).
+Each database applies only its missing work and the new join.
 
-When both joins are already applied in separate environments, merging them
-is not yet supported. Keep one merge. In every environment that applied
-the second, use `migration rollback --environment E --remove app/name
+Known limit: a grouping with more than two maximal common ancestors, or a
+partial overlap with no safe recorded split, remains unsupported. For a needed arm without
+records, regenerate its merge. To keep one of a refused pair of applied joins,
+in every environment that applied the other, use `migration rollback --environment E --remove app/name
 --execute`, repeating `--remove` for the join, its applied arm (if any),
 and all applied descendants, with any required `--approve app/name`.
 If any removal is irreversible, keep the heads apart and retain the applied

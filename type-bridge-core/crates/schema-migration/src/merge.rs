@@ -246,22 +246,24 @@ impl SchemaMergeReport {
 
     /// Accept the blocking entries `keys` names (see [`merge_declared_schemas`]).
     fn accept_drops(mut self, keys: &BTreeSet<String>) -> Result<Self, MigrationMergeError> {
-        let blocking = self
+        let blocking: BTreeSet<_> = self
             .entries
             .iter()
             .filter(|entry| entry.blocks())
-            .map(|entry| entry.key.to_string())
-            .collect::<Vec<_>>();
+            .map(|entry| &entry.key)
+            .collect();
+        let mut accepted = BTreeSet::new();
         for text in keys {
-            let key = parse_key(text);
-            let Some(entry) = self
-                .entries
-                .iter_mut()
-                .find(|entry| entry.blocks() && Some(&entry.key) == key.as_ref())
-            else {
-                return Err(unknown_key(text, &blocking).into());
+            let Some(key) = parse_key(text).filter(|key| blocking.contains(key)) else {
+                let candidates = blocking.iter().map(ToString::to_string).collect::<Vec<_>>();
+                return Err(unknown_key(text, &candidates).into());
             };
-            entry.accept();
+            accepted.insert(key);
+        }
+        for entry in &mut self.entries {
+            if accepted.contains(&entry.key) {
+                entry.accept();
+            }
         }
         if self.entries.iter().any(SchemaMergeEntry::blocks) {
             return Err(MigrationMergeError::Refused(Box::new(self)));
@@ -784,6 +786,47 @@ pub fn merge_declared_schemas(
     accepted: &BTreeSet<String>,
     context: &ManagedDeltaContext,
 ) -> Result<SchemaMergeReport, MigrationMergeError> {
+    compare_bases(
+        std::iter::once(base),
+        ours,
+        theirs,
+        workspace,
+        accepted,
+        context,
+    )
+}
+
+/// Classify every comparison independently before admitting any accepted key.
+pub(crate) fn compare_bases<'a>(
+    bases: impl IntoIterator<Item = &'a DeclaredSchema>,
+    ours: &DeclaredSchema,
+    theirs: &DeclaredSchema,
+    workspace: &DeclaredSchema,
+    accepted: &BTreeSet<String>,
+    context: &ManagedDeltaContext,
+) -> Result<SchemaMergeReport, MigrationMergeError> {
+    let mut entries = Vec::new();
+    let mut seen = BTreeSet::new();
+    for base in bases {
+        if seen.insert(
+            base.declared_identity_fingerprint()
+                .as_fingerprint()
+                .digest(),
+        ) {
+            entries.extend(compare(base, ours, theirs, workspace, context)?.entries);
+        }
+    }
+    entries.sort_by(|a, b| a.key.cmp(&b.key));
+    SchemaMergeReport { entries }.accept_drops(accepted)
+}
+
+fn compare(
+    base: &DeclaredSchema,
+    ours: &DeclaredSchema,
+    theirs: &DeclaredSchema,
+    workspace: &DeclaredSchema,
+    context: &ManagedDeltaContext,
+) -> Result<SchemaMergeReport, Diagnostic> {
     let [b, o, t, w] = [base, ours, theirs, workspace].map(items);
     let (b, o, t, w) = (b?, o?, t?, w?);
     validate(&w, workspace.format(), context).map_err(delta_diagnostic)?;
@@ -871,7 +914,7 @@ pub fn merge_declared_schemas(
         }
     }
 
-    SchemaMergeReport { entries }.accept_drops(accepted)
+    Ok(SchemaMergeReport { entries })
 }
 
 type Items = BTreeMap<SchemaMergeKey, SchemaMergeItem>;
@@ -938,34 +981,106 @@ fn items(schema: &DeclaredSchema) -> Result<Items, Diagnostic> {
     Ok(items)
 }
 
+/// Combine two common tips without consulting the proposed workspace.
+pub(crate) fn combined_base(
+    fork: &DeclaredSchema,
+    left: &DeclaredSchema,
+    right: &DeclaredSchema,
+    disputed: &mut BTreeSet<SchemaMergeKey>,
+    context: &ManagedDeltaContext,
+) -> Result<(DeclaredSchema, Option<Diagnostic>), Diagnostic> {
+    let [k, a, b] = [fork, left, right].map(items);
+    let (k, a, b) = (k?, a?, b?);
+    let mut combined = Items::new();
+    for key in k
+        .keys()
+        .chain(a.keys())
+        .chain(b.keys())
+        .collect::<BTreeSet<_>>()
+    {
+        let value = match classify(k.get(key), a.get(key), b.get(key)) {
+            Change::Unchanged => k.get(key),
+            Change::Changed(_, value) => value,
+            Change::Conflict(_) => {
+                disputed.insert(key.clone());
+                k.get(key)
+            }
+        };
+        if let Some(value) = value {
+            combined.insert(key.clone(), value.clone());
+        }
+    }
+    match validated(&combined, fork.format(), context) {
+        Ok(schema) => Ok((schema, None)),
+        Err(cause) => {
+            disputed.extend(
+                k.keys()
+                    .chain(combined.keys())
+                    .filter(|key| k.get(*key) != combined.get(*key))
+                    .cloned(),
+            );
+            Ok((fork.clone(), Some(delta_diagnostic(cause))))
+        }
+    }
+}
+
+pub(crate) fn differing_keys(
+    left: &DeclaredSchema,
+    right: &DeclaredSchema,
+) -> Result<BTreeSet<SchemaMergeKey>, Diagnostic> {
+    let (left, right) = (items(left)?, items(right)?);
+    Ok(left
+        .keys()
+        .chain(right.keys())
+        .filter(|key| left.get(*key) != right.get(*key))
+        .cloned()
+        .collect())
+}
+
+pub(crate) fn preserves_retained(
+    start: &DeclaredSchema,
+    workspace: &DeclaredSchema,
+    intermediate: &DeclaredSchema,
+) -> Result<bool, Diagnostic> {
+    let (s, w, i) = (items(start)?, items(workspace)?, items(intermediate)?);
+    Ok(s.iter()
+        .all(|(k, v)| w.get(k) != Some(v) || i.get(k) == Some(v)))
+}
+
 /// The schema a transplanted step reaches: the per-key merge of `base`,
 /// `start` and `side` (the head the arm starts at, and the transplanted side
-/// after the step), where a conflicting key, or an `unkept` key (structural
-/// or accepted in the merge report), takes the workspace's value. `None` when that schema does not
-/// validate, which happens when a side's change is valid only together with
-/// a later step; the arm then reaches it with a later delta.
+/// after the step). Conflicts and the given workspace keys (structural,
+/// accepted, or disputed) take the workspace value. An invalid intermediate
+/// is returned as a validation failure; the next schema move may make it
+/// representable. Errors reading the input schemas are always fatal.
 pub(crate) fn merged_schema(
     base: &DeclaredSchema,
     start: &DeclaredSchema,
     side: &DeclaredSchema,
     workspace: &DeclaredSchema,
-    unkept: &BTreeSet<SchemaMergeKey>,
+    workspace_keys: &BTreeSet<SchemaMergeKey>,
     context: &ManagedDeltaContext,
-) -> Result<Option<DeclaredSchema>, Diagnostic> {
+) -> Result<Result<DeclaredSchema, DeltaError>, Diagnostic> {
     let [b, o, t, w] = [base, start, side, workspace].map(items);
     let (b, o, t, w) = (b?, o?, t?, w?);
     let mut merged = Items::new();
-    for key in b.keys().chain(o.keys()).chain(t.keys()) {
+    for key in b
+        .keys()
+        .chain(o.keys())
+        .chain(t.keys())
+        .chain(workspace_keys)
+    {
         let value = match classify(b.get(key), o.get(key), t.get(key)) {
+            _ if workspace_keys.contains(key) => w.get(key),
             Change::Unchanged => b.get(key),
-            Change::Changed(_, value) if !unkept.contains(key) => value,
-            Change::Changed(..) | Change::Conflict(_) => w.get(key),
+            Change::Changed(_, value) => value,
+            Change::Conflict(_) => w.get(key),
         };
         if let Some(value) = value {
             merged.insert(key.clone(), value.clone());
         }
     }
-    Ok(validated(&merged, workspace.format(), context).ok())
+    Ok(validated(&merged, workspace.format(), context))
 }
 
 /// Validate a schema the way the workspace compiler and `make` would.

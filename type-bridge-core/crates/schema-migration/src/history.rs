@@ -130,13 +130,16 @@ impl CanonicalMigrationHistoryEvidence {
     }
 }
 
-/// The base schema of a three-way merge, from [`MigrationHistoryGraph::merge_base`].
+/// The ancestry used for a three-way comparison. Merge generation may combine
+/// two tips; [`MigrationHistoryGraph::merge_base`] names only a real ancestor or genesis.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MigrationMergeBase {
     /// The heads share no ancestor: the base is the history's genesis schema.
     Genesis,
     /// The base is this manifest's verified target schema.
     Migration(MigrationId),
+    /// Merge generation combines these two frontier targets over their own fork.
+    Combined([MigrationId; 2]),
 }
 
 /// A validated DAG whose only node authority is a verified canonical manifest.
@@ -556,28 +559,7 @@ impl MigrationHistoryGraph {
         left: &MigrationId,
         right: &MigrationId,
     ) -> Result<MigrationMergeBase, Diagnostic> {
-        let lineage = |id: &MigrationId| {
-            if !self.manifests.contains_key(id) {
-                return Err(Diagnostic::new(
-                    ErrorCode::MIGRATION_MERGE_UNKNOWN_HEAD,
-                    "merge head is outside verified history",
-                ));
-            }
-            Ok(self.lineage(id))
-        };
-        let (left, right) = (lineage(left)?, lineage(right)?);
-        let common = left.intersection(&right).collect::<BTreeSet<_>>();
-        // Ancestors of a common node are common, so a node is maximal exactly
-        // when none of its direct children is common.
-        let maximal = common
-            .iter()
-            .copied()
-            .filter(|id| {
-                self.children[*id]
-                    .iter()
-                    .all(|child| !common.contains(child))
-            })
-            .collect::<Vec<_>>();
+        let maximal = self.common_frontier(left, right)?;
         let Some(first) = maximal.first() else {
             return Ok(MigrationMergeBase::Genesis);
         };
@@ -593,10 +575,63 @@ impl MigrationHistoryGraph {
             )
             .with_detail(
                 "candidates",
-                maximal.iter().map(|id| display_id(id)).collect::<Vec<_>>(),
+                maximal.iter().map(display_id).collect::<Vec<_>>(),
             ));
         }
-        Ok(MigrationMergeBase::Migration((*first).clone()))
+        Ok(MigrationMergeBase::Migration(first.clone()))
+    }
+
+    /// Identify the physical frontier for merge generation, allowing a binary
+    /// comparison base. The real-node query `merge_base` retains its own rules.
+    pub fn comparison_base(
+        &self,
+        left: &MigrationId,
+        right: &MigrationId,
+    ) -> Result<MigrationMergeBase, Diagnostic> {
+        let frontier = self.common_frontier(left, right)?;
+        Ok(match frontier.as_slice() {
+            [] => MigrationMergeBase::Genesis,
+            [id] => MigrationMergeBase::Migration(id.clone()),
+            [a, b] => MigrationMergeBase::Combined([a.clone(), b.clone()]),
+            _ => {
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_MERGE_COMMON_CUT_UNPROVEN,
+                    "more than two common frontier members require a different grouping",
+                )
+                .with_detail("donor", display_id(right))
+                .with_detail(
+                    "frontier",
+                    frontier.iter().map(display_id).collect::<Vec<_>>(),
+                ));
+            }
+        })
+    }
+
+    fn common_frontier(
+        &self,
+        left: &MigrationId,
+        right: &MigrationId,
+    ) -> Result<Vec<MigrationId>, Diagnostic> {
+        for id in [left, right] {
+            if self.manifest(id).is_none() {
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_MERGE_UNKNOWN_HEAD,
+                    "merge head is outside verified history",
+                ));
+            }
+        }
+        Ok(self.maximal(&self.common_lineage(left, right)))
+    }
+
+    pub(crate) fn common_lineage(
+        &self,
+        left: &MigrationId,
+        right: &MigrationId,
+    ) -> BTreeSet<MigrationId> {
+        self.lineage(left)
+            .intersection(&self.lineage(right))
+            .cloned()
+            .collect()
     }
 
     /// Reverse-topologically order an explicit rollback set.

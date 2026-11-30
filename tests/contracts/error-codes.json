@@ -5013,7 +5013,7 @@
     {
       "category": "integrity",
       "code": "migration_merge_common_cut_unproven",
-      "message": "copying a migration across a join could repeat a data step or backfill on the receiving head"
+      "message": "the verified common history has no safe supported split"
     },
     {
       "category": "invalid_contract",

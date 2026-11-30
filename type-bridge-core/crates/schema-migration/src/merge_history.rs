@@ -7,6 +7,12 @@
 //! applies its own arm and then the join.
 
 use std::collections::BTreeSet;
+mod routes;
+use crate::{
+    MigrationApplyPlanError, MigrationApplyTarget, SchemaLoweringBinding,
+    build_verified_migration_apply_preview,
+};
+use routes::{Replay, Routes};
 use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::diagnostic::Diagnostic;
@@ -27,7 +33,8 @@ use crate::manifest::{
     VerifiedSchemaMigrationManifest, build_verified_manifest, delta_diagnostic,
 };
 use crate::merge::{
-    MigrationMergeError, SchemaMergeKey, SchemaMergeReport, merge_declared_schemas, merged_schema,
+    MigrationMergeError, SchemaMergeKey, SchemaMergeReport, compare_bases, differing_keys,
+    merge_declared_schemas, merged_schema, preserves_retained,
 };
 
 /// Inputs joining two heads of one application lineage.
@@ -56,6 +63,7 @@ pub struct MigrationMergeRequest<'a> {
 pub struct GeneratedMerge {
     heads: [MigrationId; 2],
     base: MigrationMergeBase,
+    base_fallbacks: Vec<Diagnostic>,
     arms: Vec<GeneratedMigration>,
     join: GeneratedMigration,
     join_preview: String,
@@ -72,6 +80,11 @@ impl GeneratedMerge {
     /// Return the three-way merge base.
     pub const fn base(&self) -> &MigrationMergeBase {
         &self.base
+    }
+
+    /// Assembly failures for which a complete fork schema supplied the comparison base.
+    pub fn base_fallbacks(&self) -> &[Diagnostic] {
+        &self.base_fallbacks
     }
 
     /// Return the arms in head order. A head that needs no step has none;
@@ -156,12 +169,10 @@ pub fn select_merge_heads(
 
 /// Author the arms and the join that merge two divergent heads.
 ///
-/// The base is [`MigrationHistoryGraph::merge_base`]; the workspace schema is
-/// checked with [`merge_declared_schemas`]: a dropped, undecided or
-/// unresolved change that `accepted_drops` does not name refuses with
-/// [`MigrationMergeError::Refused`]. For each head (in identity order) the
-/// other head's exclusive path (its apply path from a database holding the
-/// common ancestors of both heads) is transplanted step by step:
+/// With two common tips, combine their targets over their own fork. Check
+/// the workspace against every consulted base and tip before accepting drops.
+/// Prove both entries to each earlier join needed for replay. Transplant the
+/// missing work onto each head in donor order:
 ///
 /// - a schema step moves the arm to the per-key merge of the base, this
 ///   head's target and the other side after that step, where a conflicting,
@@ -173,10 +184,10 @@ pub fn select_merge_heads(
 ///   [`GeneratedMerge::opaque_transplants`];
 /// - assertions are dropped and re-derived for every delta the arm authors.
 ///
-/// When the common ancestors have multiple maximal members, a path crossing
-/// a join can contain work the receiving head already ran. A deliberately
-/// conservative guard refuses such a path if it carries data or backfills,
-/// pending a proof of which steps the two histories share (07.25).
+/// Skip an already shared pair of inputs and project the joined target. For
+/// partial overlap, begin only at a recorded boundary covering exactly the
+/// common work at the comparison base. Each arm must supply each missing
+/// effect exactly once, including when a direct edge supplies none.
 ///
 /// A final `resolve-schema-delta` brings the arm to the workspace schema.
 /// The `k`-th transplanted manifest's steps are named `t<k>-<step id>`, a
@@ -211,14 +222,17 @@ pub fn generate_merge_migration(
             .into());
         }
     }
-    let base = graph.merge_base(&heads[0], &heads[1])?;
-    let base_schema = match &base {
-        MigrationMergeBase::Genesis => request.genesis_source,
-        MigrationMergeBase::Migration(id) => manifest(id).target_schema(),
+    let routes = Routes {
+        graph,
+        genesis: request.genesis_source,
+        context: request.context,
     };
+    routes.prove_inputs(&heads[0], &heads[1])?;
+    let comparison = routes.comparison(&heads[0], &heads[1])?;
+    let base_schema = &comparison.schema;
     let targets = [&heads[0], &heads[1]].map(|head| manifest(head).target_schema());
-    let report = merge_declared_schemas(
-        base_schema,
+    let report = compare_bases(
+        std::iter::once(base_schema).chain(&comparison.alternatives),
         targets[0],
         targets[1],
         request.desired,
@@ -241,54 +255,46 @@ pub fn generate_merge_migration(
         .into());
     }
 
-    let unkept = report.unkept();
+    let mut workspace_keys = report.unkept();
     let mut arms = Vec::new();
     let mut parents = Vec::new();
     let mut opaque_transplants = Vec::new();
-    let common = graph
-        .lineage(&heads[0])
-        .intersection(&graph.lineage(&heads[1]))
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    let multiple_common_tips = graph.applied_frontier(&common)?.len() >= 2;
-    let exclusive_path = |donor: &MigrationId, head: &MigrationId| -> Result<_, Diagnostic> {
-        let path = graph.plan_apply(&common, &BTreeSet::from([donor.clone()]))?;
-        if multiple_common_tips
-            && let Some(join) = path.iter().find(|id| manifest(id).is_join())
-            && let Some(effect) = path.iter().find(|id| {
-                manifest(id)
-                    .steps()
-                    .iter()
-                    .any(|step| step.as_data().is_some() || step.as_backfill().is_some())
-            })
-        {
-            return Err(Diagnostic::new(
-                ErrorCode::MIGRATION_MERGE_COMMON_CUT_UNPROVEN,
-                "copying this migration across the join could run a data step or backfill that the head already ran",
-            )
-            .with_detail("join", display_id(join))
-            .with_detail("migration_id", display_id(effect))
-            .with_detail("head", display_id(head)));
-        }
-        Ok(path)
-    };
+    let common = graph.common_lineage(&heads[0], &heads[1]);
+    let frontier = graph.applied_frontier(&common)?;
     let paths = [
-        exclusive_path(&heads[1], &heads[0])?,
-        exclusive_path(&heads[0], &heads[1])?,
+        routes.schedule(&heads[1], &common, &comparison)?,
+        routes.schedule(&heads[0], &common, &comparison)?,
     ];
+    if !comparison.disputed.is_empty() {
+        workspace_keys.extend(
+            comparison
+                .disputed
+                .intersection(&differing_keys(targets[0], targets[1])?)
+                .cloned(),
+        );
+    }
     for (index, head) in heads.iter().enumerate() {
         let transplant = Transplant {
             graph,
             base: base_schema,
             workspace: request.desired,
-            unkept: &unkept,
+            workspace_keys: &workspace_keys,
             context: request.context,
             head,
             start: targets[index],
+            protected_frontier: (frontier.len() == 2).then_some(frontier.as_slice()),
         };
         let arm_id = &arm_ids[index];
         let mut opaque = Vec::new();
-        let Some(arm) = transplant.onto(arm_id, &paths[index], &mut opaque)? else {
+        let arm = transplant.onto(arm_id, &paths[index], &mut opaque)?;
+        routes.verify_new_arm(
+            head,
+            &heads[1 - index],
+            &join_id,
+            arm.as_ref(),
+            &paths[index],
+        )?;
+        let Some(arm) = arm else {
             parents.push(head.clone());
             continue;
         };
@@ -314,10 +320,19 @@ pub fn generate_merge_migration(
             .chain(arms.iter().cloned())
             .chain([join.clone()]),
     )?;
+    preview_routes(
+        &merged,
+        &heads,
+        &arm_ids,
+        &join,
+        request.desired,
+        request.context,
+    )?;
     let join_preview = render_join_preview(&merged, &join_id)?;
     Ok(GeneratedMerge {
         heads,
-        base,
+        base: comparison.base,
+        base_fallbacks: comparison.fallbacks,
         arms: arms
             .into_iter()
             .map(GeneratedMigration::new)
@@ -327,6 +342,73 @@ pub fn generate_merge_migration(
         report,
         opaque_transplants,
     })
+}
+
+fn preview_routes(
+    graph: &MigrationHistoryGraph,
+    heads: &[MigrationId; 2],
+    arms: &[MigrationId; 2],
+    join: &VerifiedSchemaMigrationManifest,
+    workspace: &DeclaredSchema,
+    ctx: &ManagedDeltaContext,
+) -> Result<(), Diagnostic> {
+    let binding = SchemaLoweringBinding::for_context(ctx)
+        .map_err(|e| Diagnostic::new(e.code(), e.message()))?;
+    let target = MigrationApplyTarget::Explicit(BTreeSet::from([join.id().clone()]));
+    let state = managed_schema_state(workspace, ctx).map_err(delta_diagnostic)?;
+    let preview = |applied: &BTreeSet<MigrationId>| {
+        let plan = build_verified_migration_apply_preview(graph, applied, &target, ctx, &binding)
+            .map_err(|error| match error {
+            MigrationApplyPlanError::Contract(d) => d,
+            MigrationApplyPlanError::Schema(e) => delta_diagnostic(e),
+            MigrationApplyPlanError::Lowering(e) => Diagnostic::new(e.code(), e.message()),
+        })?;
+        if plan.target_state() != Some(&state) {
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_APPLY_STATE_CHAIN_MISMATCH,
+                "planned join does not reach the exact workspace state",
+            ));
+        }
+        Ok(plan)
+    };
+    let fresh = preview(&BTreeSet::new())?;
+    let mut fresh_paths = Vec::new();
+    for (head, arm) in heads.iter().zip(arms) {
+        let prefix = graph.plan_apply(&BTreeSet::new(), &BTreeSet::from([head.clone()]))?;
+        let applied = prefix.iter().cloned().collect();
+        let plan = preview(&applied)?;
+        let expected = join
+            .parents()
+            .contains(arm)
+            .then_some(arm)
+            .into_iter()
+            .chain([join.id()])
+            .cloned()
+            .collect::<Vec<_>>();
+        if !plan
+            .migrations()
+            .iter()
+            .map(|m| m.manifest().id())
+            .eq(expected.iter())
+        {
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE,
+                "the planned merge does not follow the receiving head's arm",
+            )
+            .with_detail("head", display_id(head)));
+        }
+        fresh_paths.push(prefix.into_iter().chain(expected).collect::<Vec<_>>());
+    }
+    if !fresh_paths
+        .iter()
+        .any(|p| fresh.migrations().iter().map(|m| m.manifest().id()).eq(p))
+    {
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE,
+            "fresh apply does not follow a complete merge entry",
+        ));
+    }
+    Ok(())
 }
 
 /// Inputs moving an unpublished branch onto another head.
@@ -576,6 +658,7 @@ pub fn generate_rebase(
     let base_schema = match &base {
         MigrationMergeBase::Genesis => request.genesis_source,
         MigrationMergeBase::Migration(id) => manifest(id).target_schema(),
+        MigrationMergeBase::Combined(_) => unreachable!("real-node base query"),
     };
     let start = manifest(onto).target_schema();
     let report = merge_declared_schemas(
@@ -586,15 +669,16 @@ pub fn generate_rebase(
         request.accepted_drops,
         request.context,
     )?;
-    let unkept = report.unkept();
+    let workspace_keys = report.unkept();
     let transplant = Transplant {
         graph,
         base: base_schema,
         workspace: request.desired,
-        unkept: &unkept,
+        workspace_keys: &workspace_keys,
         context: request.context,
         head: onto,
         start,
+        protected_frontier: None,
     };
 
     let mut ordinal = next_ordinal(graph);
@@ -604,7 +688,14 @@ pub fn generate_rebase(
         (Vec::new(), Vec::new(), Vec::new());
     for id in &removed {
         let mut opaque = Vec::new();
-        let steps = transplant.replay(id, "", &mut current, &mut opaque, None)?;
+        let steps = transplant.replay(
+            &Replay::whole(id),
+            "",
+            &mut current,
+            &mut opaque,
+            None,
+            &mut None,
+        )?;
         if steps.is_empty() {
             skipped.push(id.clone());
             continue;
@@ -703,7 +794,7 @@ pub fn render_join_preview(
             Ok(MigrationMergeBase::Migration(id)) => {
                 lines.push(format!("-- base: {}", display_id(&id)));
             }
-            Err(_) => {}
+            Ok(MigrationMergeBase::Combined(_)) | Err(_) => {}
         }
         lines.push(format!("-- ours: {}", display_id(ours)));
         lines.push(format!("-- theirs: {}", display_id(theirs)));
@@ -734,12 +825,13 @@ struct Transplant<'a> {
     graph: &'a MigrationHistoryGraph,
     base: &'a DeclaredSchema,
     workspace: &'a DeclaredSchema,
-    /// The changes the workspace does not keep and no step re-applies.
-    unkept: &'a BTreeSet<SchemaMergeKey>,
+    /// Keys for which every projection takes the workspace value.
+    workspace_keys: &'a BTreeSet<SchemaMergeKey>,
     context: &'a ManagedDeltaContext,
     /// The head the replayed steps continue, and its target schema.
     head: &'a MigrationId,
     start: &'a DeclaredSchema,
+    protected_frontier: Option<&'a [MigrationId]>,
 }
 
 impl Transplant<'_> {
@@ -747,7 +839,7 @@ impl Transplant<'_> {
     fn onto(
         &self,
         arm_id: &MigrationId,
-        path: &[MigrationId],
+        path: &[Replay],
         opaque: &mut Vec<MigrationStepId>,
     ) -> Result<Option<VerifiedSchemaMigrationManifest>, Diagnostic> {
         let mut current = self.start.clone();
@@ -756,14 +848,17 @@ impl Transplant<'_> {
             segments: Vec::with_capacity(path.len()),
             step_sources: Vec::new(),
         };
-        for (ordinal, id) in path.iter().enumerate() {
+        let mut pending = None;
+        for (ordinal, replay) in path.iter().enumerate() {
+            let id = &replay.donor;
             let prefix = format!("t{ordinal}-");
             steps.extend(self.replay(
-                id,
+                replay,
                 &prefix,
                 &mut current,
                 opaque,
                 Some(&mut provenance.step_sources),
+                &mut pending,
             )?);
             let state = managed_schema_state(&current, self.context).map_err(delta_diagnostic)?;
             provenance.segments.push(ArmSegment {
@@ -810,12 +905,14 @@ impl Transplant<'_> {
     /// copies are added to `opaque`.
     fn replay(
         &self,
-        id: &MigrationId,
+        replay: &Replay,
         prefix: &str,
         current: &mut DeclaredSchema,
         opaque: &mut Vec<MigrationStepId>,
         mut sources: Option<&mut Vec<ArmStepSource>>,
+        pending: &mut Option<Diagnostic>,
     ) -> Result<Vec<MigrationStep>, Diagnostic> {
+        let id = &replay.donor;
         let manifest = self
             .graph
             .manifest(id)
@@ -833,7 +930,59 @@ impl Transplant<'_> {
         }
         let mut side = manifest.source_schema().clone();
         let mut steps = Vec::new();
+        if replay.project_target {
+            let Some(projected) = self.project(id, manifest.target_schema(), pending)? else {
+                return Ok(steps);
+            };
+            if let Some((segment, reached)) = author_delta_segment(
+                current,
+                &projected,
+                self.context,
+                &format!("{prefix}resolve-schema-delta"),
+            )
+            .map_err(|cause| {
+                step_failure(
+                    ErrorCode::MIGRATION_MERGE_ARM_UNREPRESENTABLE,
+                    "cannot project the joined target",
+                    id,
+                    "resolve-schema-delta",
+                    &cause,
+                )
+                .with_detail("head", display_id(self.head))
+            })? {
+                record_step_group(
+                    sources.as_mut().expect("merge target projection"),
+                    &segment,
+                    ArmStepSource::Derived {
+                        derived: ArmDerivedStep::Resolution,
+                    },
+                );
+                *current = reached;
+                steps.extend(segment);
+            }
+            return Ok(steps);
+        }
         for (index, step) in manifest.steps().iter().enumerate() {
+            if index < replay.offset {
+                if let Some(delta) = step.as_schema_delta() {
+                    side = apply_delta(&side, delta.delta(), self.context)
+                        .map_err(delta_diagnostic)?;
+                }
+                continue;
+            }
+            if let Some(cause) = pending.as_ref()
+                && sources.is_some()
+                && (step.as_data().is_some() || step.as_backfill().is_some())
+            {
+                return Err(step_failure(
+                    ErrorCode::MIGRATION_MERGE_STEP_UNBINDABLE,
+                    "an effect follows an unresolved intermediate schema projection",
+                    id,
+                    step.id().as_str(),
+                    cause,
+                )
+                .with_detail("head", display_id(self.head)));
+            }
             let start = steps.len();
             let step_id = format!("{prefix}{}", step.id().as_str());
             let refusal = |code, message, cause: Diagnostic| {
@@ -849,15 +998,7 @@ impl Transplant<'_> {
             };
             if let Some(delta) = step.as_schema_delta() {
                 side = apply_delta(&side, delta.delta(), self.context).map_err(delta_diagnostic)?;
-                let Some(target) = merged_schema(
-                    self.base,
-                    self.start,
-                    &side,
-                    self.workspace,
-                    self.unkept,
-                    self.context,
-                )?
-                else {
+                let Some(target) = self.project(id, &side, pending)? else {
                     continue;
                 };
                 let segment = author_delta_segment(current, &target, self.context, &step_id)
@@ -893,6 +1034,41 @@ impl Transplant<'_> {
             }
         }
         Ok(steps)
+    }
+
+    /// A later donor schema step can repair an invalid intermediate. Save
+    /// the validator cause so any intervening effect fails at its own step.
+    fn project(
+        &self,
+        donor: &MigrationId,
+        side: &DeclaredSchema,
+        pending: &mut Option<Diagnostic>,
+    ) -> Result<Option<DeclaredSchema>, Diagnostic> {
+        let target = match merged_schema(
+            self.base,
+            self.start,
+            side,
+            self.workspace,
+            self.workspace_keys,
+            self.context,
+        )? {
+            Ok(schema) => schema,
+            Err(cause) => {
+                *pending = Some(delta_diagnostic(cause));
+                return Ok(None);
+            }
+        };
+        *pending = None;
+        if let Some(frontier) = self.protected_frontier
+            && !preserves_retained(self.start, self.workspace, &target)?
+        {
+            return Err(routes::cut(
+                donor,
+                frontier,
+                "the transplant would change a retained receiver fact",
+            ));
+        }
+        Ok(Some(target))
     }
 
     fn projected_source(

@@ -1139,7 +1139,7 @@ codes! {
     MIGRATION_MERGE_AMBIGUOUS_BASE = "migration_merge_ambiguous_base", Integrity, "the merged heads have several latest common ancestors with different schemas";
     MIGRATION_MERGE_AMBIGUOUS_KEY = "migration_merge_ambiguous_key", InvalidContract, "a merged schema declares one label twice or one type with two supertypes";
     MIGRATION_MERGE_ARM_UNREPRESENTABLE = "migration_merge_arm_unrepresentable", InvalidContract, "no schema delta can bring the arm to the workspace schema";
-    MIGRATION_MERGE_COMMON_CUT_UNPROVEN = "migration_merge_common_cut_unproven", Integrity, "copying a migration across a join could repeat a data step or backfill on the receiving head";
+    MIGRATION_MERGE_COMMON_CUT_UNPROVEN = "migration_merge_common_cut_unproven", Integrity, "the verified common history has no safe supported split";
     MIGRATION_MERGE_DROPPED_CHANGE = "migration_merge_dropped_change", InvalidContract, "the workspace schema loses changes of the merged heads it was not proven unable to keep";
     MIGRATION_MERGE_HEADS_REQUIRED = "migration_merge_heads_required", InvalidContract, "a merge joins exactly two distinct history heads";
     MIGRATION_MERGE_JOIN_PROVENANCE_UNVERIFIED = "migration_merge_join_provenance_unverified", Integrity, "the recorded history cannot establish the origin of work in a merge arm";

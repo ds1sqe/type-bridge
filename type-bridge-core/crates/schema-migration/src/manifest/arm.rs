@@ -56,7 +56,7 @@ impl From<&ManagedSchemaState> for ArmBoundaryState {
 }
 
 /// The ordinary migration and local step that first defined a copied step.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArmStepOrigin {
     /// Defining migration identity.

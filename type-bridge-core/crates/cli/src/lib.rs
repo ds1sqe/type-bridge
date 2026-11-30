@@ -561,9 +561,19 @@ fn run_migration_merge(
             report,
         } => (heads, base, report.as_ref(), None),
     };
-    let base = match base {
-        type_bridge_schema_migration::MigrationMergeBase::Genesis => None,
-        type_bridge_schema_migration::MigrationMergeBase::Migration(id) => Some(id),
+    let (base, base_text) = match base {
+        type_bridge_schema_migration::MigrationMergeBase::Genesis => (None, "genesis".to_owned()),
+        type_bridge_schema_migration::MigrationMergeBase::Migration(id) => {
+            (Some(id), migration_id_text(id))
+        }
+        type_bridge_schema_migration::MigrationMergeBase::Combined([a, b]) => (
+            None,
+            format!(
+                "combined {} and {}",
+                migration_id_text(a),
+                migration_id_text(b)
+            ),
+        ),
     };
     match output {
         ReportOutput::Text => {
@@ -576,7 +586,7 @@ fn run_migration_merge(
                 },
                 migration_id_text(&heads[0]),
                 migration_id_text(&heads[1]),
-                base.map_or_else(|| "genesis".to_owned(), migration_id_text),
+                base_text,
             );
             if let Some(merge) = merge {
                 for arm in merge.arms() {
@@ -834,6 +844,9 @@ fn run_migration_rebase(
     let base = match base {
         type_bridge_schema_migration::MigrationMergeBase::Genesis => None,
         type_bridge_schema_migration::MigrationMergeBase::Migration(id) => Some(id),
+        type_bridge_schema_migration::MigrationMergeBase::Combined(_) => {
+            unreachable!("rebase queries a real-node base")
+        }
     };
     match output {
         ReportOutput::Text => {

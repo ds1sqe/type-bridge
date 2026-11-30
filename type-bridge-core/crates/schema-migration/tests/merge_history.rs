@@ -11,7 +11,9 @@ use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticDetailValue};
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
 use type_bridge_contract::managed_scope::ManagedScopeId;
-use type_bridge_contract::migration::{MigrationFormat, MigrationId, MigrationStepId};
+use type_bridge_contract::migration::{
+    MigrationFormat, MigrationId, MigrationStep, MigrationStepId,
+};
 use type_bridge_contract::migration_assertion::{AssertionBinding, BindingId, QueryVariable};
 use type_bridge_contract::migration_backfill::{
     AttributeBackfillPlan, BackfillPartition, BackfillReverseProgram,
@@ -28,9 +30,10 @@ use type_bridge_schema_migration::{
     BackfillMigrationGenerationRequest, GeneratedMerge, GeneratedRebase,
     MigrationGenerationOutcome, MigrationGenerationRequest, MigrationHistoryGraph,
     MigrationMergeBase, MigrationMergeError, MigrationMergeRequest, MigrationRebaseRequest,
-    SchemaConflictKind, SchemaMergeOutcome, SchemaMergeSide, VerifiedSchemaMigrationManifest,
-    discover_verified_migration_chain, encode_verified_manifest, generate_backfill_migration,
-    generate_data_migration, generate_merge_migration, generate_next_migration, generate_rebase,
+    SchemaConflictKind, SchemaMergeOutcome, SchemaMergeSide, SchemaMigrationDraft,
+    VerifiedSchemaMigrationManifest, build_verified_manifest, discover_verified_migration_chain,
+    encode_verified_manifest, generate_backfill_migration, generate_data_migration,
+    generate_merge_migration, generate_next_migration, generate_rebase,
     migration_runtime_capability_vocabulary, render_join_preview, select_merge_heads,
     select_rebase_branch,
 };
@@ -1167,23 +1170,118 @@ fn rebase_heads_are_selected_and_branches_must_be_linear() {
     assert_eq!(code(&error), "migration_rebase_nonlinear_branch");
 }
 
-/// Two independent merges of the same two branches, whose tips declare one
-/// schema, leave common ancestors with two frontier members. Each arm of the
-/// other head's join continues only one of them, so joining the two merges
-/// fails closed rather than replay a branch the head already holds.
+/// Enumerate physical prefixes independently of the planner. A database
+/// takes exactly one parent at each join, including joins nested in a parent.
+fn entries_to(graph: &MigrationHistoryGraph, head: &MigrationId) -> Vec<Vec<MigrationId>> {
+    let parents = graph.manifest(head).unwrap().parents();
+    let mut paths = if parents.is_empty() {
+        vec![vec![]]
+    } else {
+        parents
+            .iter()
+            .flat_map(|parent| entries_to(graph, parent))
+            .collect()
+    };
+    for path in &mut paths {
+        path.push(head.clone());
+    }
+    paths
+}
+
+/// Check every entry, the deterministic fresh entry, and removal of just the
+/// new manifests. The expected effects come from the authored branch fixtures.
+fn assert_routes(
+    history: &History,
+    merged: &GeneratedMerge,
+    needs_arm: [bool; 2],
+    expected: &[(&str, &str)],
+) {
+    let join = merged.join().manifest();
+    let graph = MigrationHistoryGraph::from_verified(
+        history
+            .0
+            .iter()
+            .cloned()
+            .chain(merged.arms().iter().map(|a| a.manifest().clone()))
+            .chain([join.clone()]),
+    )
+    .unwrap();
+    let target = BTreeSet::from([join.id().clone()]);
+    let expected_effects = expected
+        .iter()
+        .map(|(m, s)| (id(m), MigrationStepId::new(*s).unwrap()))
+        .collect::<BTreeSet<_>>();
+    let check_effects = |path: &[MigrationId]| {
+        let mut seen = BTreeSet::new();
+        for m in path.iter().map(|id| graph.manifest(id).unwrap()) {
+            for (i, s) in m
+                .steps()
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.as_data().is_some() || s.as_backfill().is_some())
+            {
+                let origin = if let Some(records) = m.arm_provenance() {
+                    let ArmStepSource::Copied { origin, .. } = &records.step_sources[i] else {
+                        panic!("effect needs an origin")
+                    };
+                    (origin.migration_id.clone(), origin.step_id.clone())
+                } else {
+                    (m.id().clone(), s.id().clone())
+                };
+                assert!(
+                    seen.insert(origin.clone()),
+                    "duplicate {origin:?} on {path:?}"
+                );
+            }
+        }
+        assert_eq!(seen, expected_effects, "effects on {path:?}");
+    };
+    let mut expected_parents = vec![];
+    for (i, head) in merged.heads().iter().enumerate() {
+        let arm = id(&format!("{}-arm-{}", join.id().name().as_str(), i + 1));
+        expected_parents.push(if needs_arm[i] { &arm } else { head }.clone());
+        let tail: Vec<_> = needs_arm[i]
+            .then_some(arm)
+            .into_iter()
+            .chain([join.id().clone()])
+            .collect();
+        for mut path in entries_to(&graph, head) {
+            let applied = path.iter().cloned().collect();
+            assert_eq!(graph.plan_apply(&applied, &target).unwrap(), tail);
+            path.extend_from_slice(&tail);
+            check_effects(&path);
+            let mut complete = path.into_iter().collect();
+            let undo = graph
+                .plan_rollback(&complete, &tail.iter().cloned().collect())
+                .unwrap();
+            assert!(undo.iter().eq(tail.iter().rev()));
+            for m in undo {
+                complete.remove(&m);
+            }
+            assert_eq!(complete, applied);
+        }
+    }
+    expected_parents.sort();
+    assert_eq!(join.parents(), expected_parents);
+    let fresh = graph.plan_apply(&BTreeSet::new(), &target).unwrap();
+    assert_eq!(fresh, entries_to(&graph, join.id())[0]);
+    check_effects(&fresh);
+}
+
 #[test]
-fn joining_two_merges_of_equal_branch_tips_fails_closed() {
+fn joining_two_merges_of_equal_branch_tips_succeeds() {
     let mut history = History::default();
     let base = history.make(None, "base", "entity person;");
-    let tip = "entity person; entity company;";
-    history.make(Some(&base), "left", tip);
-    history.make(Some(&base), "right", tip);
-    let merged = "entity person; entity company; entity unit;";
-    push_independent_merges(&mut history, merged, 2);
-    let Err(MigrationMergeError::Contract(error)) = history.merge(merged, &[]) else {
-        panic!("the criss-cross join is refused");
-    };
-    assert_eq!(error.code().as_str(), "migration_apply_join_unreachable");
+    history.make(Some(&base), "left", COMPANY);
+    history.make(Some(&base), "right", COMPANY);
+    let workspace = "entity person; entity company; entity unit;";
+    push_independent_merges(&mut history, workspace, 2);
+    let merged = history.merge(workspace, &[]).unwrap();
+    assert_routes(&history, &merged, [false, false], &[]);
+    assert_eq!(
+        code(&history.merge(COMPANY, &[]).unwrap_err().diagnostic()),
+        "migration_merge_dropped_change"
+    );
 }
 
 fn push_independent_merges(history: &mut History, merged: &str, expected_arms: usize) {
@@ -1212,8 +1310,7 @@ fn push_independent_merges(history: &mut History, merged: &str, expected_arms: u
     }
 }
 
-#[test]
-fn merging_two_joins_with_a_common_seed_refuses_instead_of_copying_it() {
+fn common_seed_joins() -> History {
     let mut history = History::default();
     let g = history.make(None, "g", "entity person;");
     let tip = "entity person; entity company;";
@@ -1241,12 +1338,352 @@ fn merging_two_joins_with_a_common_seed_refuses_instead_of_copying_it() {
     history.push(seed.manifest().clone());
     push_independent_merges(&mut history, tip, 1);
 
-    let error = history.merge(tip, &[]).unwrap_err().diagnostic();
-    assert_eq!(code(&error), "migration_merge_common_cut_unproven");
+    history
+}
+
+#[test]
+fn merging_two_joins_with_a_common_seed_needs_no_new_copy() {
+    let history = common_seed_joins();
+    let merged = history.merge(COMPANY, &[]).unwrap();
+    assert_routes(
+        &history,
+        &merged,
+        [false, false],
+        &[("0003_a-seed", "seed")],
+    );
+}
+
+#[test]
+fn merging_two_joins_with_a_common_backfill_needs_no_new_copy() {
+    let mut history = History::default();
+    let base = history.make(None, "initial", BASE);
+    let a = history.make(Some(&base), "a", EXPAND);
+    history.make(Some(&base), "b", EXPAND);
+    copy_name_backfill(&mut history, &a);
+    push_independent_merges(&mut history, EXPAND, 1);
+
+    let merged = history.merge(EXPAND, &[]).unwrap();
+    assert_routes(
+        &history,
+        &merged,
+        [false, false],
+        &[("0003_copy-name", "backfill")],
+    );
+}
+
+#[test]
+fn joining_independent_company_and_team_merges_uses_the_combined_base() {
+    let mut history = History::default();
+    let g = history.make(None, "g", "entity person;");
+    history.make(Some(&g), "a", "entity person; entity company;");
+    history.make(Some(&g), "b", "entity person; entity team;");
+    let workspace = "entity person; entity company; entity team;";
+    push_independent_merges(&mut history, workspace, 2);
+    let graph = history.graph();
+    let heads = select_merge_heads(&graph, None).unwrap();
+    assert_eq!(
+        code(&graph.merge_base(&heads[0], &heads[1]).unwrap_err()),
+        "migration_merge_ambiguous_base"
+    );
+    let merged = history.merge(workspace, &[]).unwrap();
+    assert_eq!(
+        merged.base(),
+        &MigrationMergeBase::Combined([id("0002_a"), id("0002_b")])
+    );
+    assert_routes(&history, &merged, [false, false], &[]);
+    assert_eq!(
+        code(&history.merge(COMPANY, &[]).unwrap_err().diagnostic()),
+        "migration_merge_dropped_change"
+    );
+    let accepted = history.merge(COMPANY, &["declaration team"]).unwrap();
+    let accepted_entries = accepted
+        .report()
+        .entries()
+        .iter()
+        .filter(|e| matches!(e.outcome(), SchemaMergeOutcome::Accepted(_)))
+        .count();
+    assert_eq!(accepted_entries, 2);
+    assert_routes(&history, &accepted, [true, true], &[]);
+}
+
+/// Give each ordinary branch a distinguishable data program and backfill
+/// destination, with deliberately repeated local step IDs.
+fn fixture_schema(entities: &str) -> String {
+    let fields = ["alpha", "beta", "gamma", "delta"];
+    let mut s = String::from("entity person, owns person-id @key, owns name");
+    for field in fields {
+        s.push_str(&format!(", owns copy-{field}"));
+    }
+    s.push_str("; attribute person-id, value string; attribute name, value string;");
+    for field in fields {
+        s.push_str(&format!(" attribute copy-{field}, value string;"));
+    }
+    for entity in entities.split_whitespace() {
+        s.push_str(&format!(" entity {entity};"));
+    }
+    s
+}
+
+fn branch_effects(
+    h: &mut History,
+    parent: &str,
+    name: &str,
+    entities: &str,
+    field: &str,
+) -> String {
+    let new = h.make(Some(parent), name, &fixture_schema(entities));
+    let schema_change = h.0.pop().unwrap();
+    let plan = AttributeBackfillPlan::new(
+        TypeId::new(TypeKind::Entity, "person").unwrap(),
+        AttributeId::new("name").unwrap(),
+        AttributeId::new(format!("copy-{field}")).unwrap(),
+        TypeMatchMode::Isa,
+        BackfillPartition::new(128, AttributeId::new("person-id").unwrap()).unwrap(),
+        schema_change
+            .target_state()
+            .managed_semantic_schema()
+            .clone(),
+        Some(BackfillReverseProgram::RemoveEqualCopiedDestination),
+    )
+    .unwrap();
+    let mut steps = schema_change.steps().to_vec();
+    steps.push(MigrationStep::Data(
+        DataStep::new(
+            MigrationStepId::new("seed").unwrap(),
+            DataProgram::Typeql {
+                text: format!(
+                    "insert $x isa {};",
+                    entities.split_whitespace().last().unwrap()
+                ),
+            },
+            None,
+        )
+        .unwrap(),
+    ));
+    steps.push(MigrationStep::backfill(MigrationStepId::new("fill").unwrap(), plan).unwrap());
+    let draft =
+        SchemaMigrationDraft::new(id(&new), schema_change.parents().to_vec(), steps).unwrap();
+    h.push(build_verified_manifest(draft, (schema_change.source_schema(), &context())).unwrap())
+}
+
+/// Generate against exactly these two checkouts, independent of other joins
+/// in the test history, as two developers merging locally would do.
+fn pair(
+    h: &History,
+    a: &str,
+    b: &str,
+    name: &str,
+    workspace: &str,
+    accept: &[&str],
+) -> Result<GeneratedMerge, MigrationMergeError> {
+    let keep: BTreeSet<_> = [a, b]
+        .iter()
+        .flat_map(|s| h.branch(Some(s)).topological_order().to_vec())
+        .collect();
+    let graph =
+        MigrationHistoryGraph::from_verified(h.0.iter().filter(|m| keep.contains(m.id())).cloned())
+            .unwrap();
+    generate_merge_migration(
+        &graph,
+        &MigrationMergeRequest {
+            app_label: "example",
+            base_name: name,
+            heads: &[id(a), id(b)],
+            genesis_source: &schema(""),
+            desired: &schema(workspace),
+            accepted_drops: &accept.iter().map(|s| (*s).to_owned()).collect(),
+            context: &context(),
+        },
+    )
+}
+
+fn join_pair(h: &mut History, a: &str, b: &str, name: &str, workspace: &str) -> String {
+    let merge = pair(h, a, b, name, workspace, &[]).unwrap();
+    for arm in merge.arms() {
+        h.push(arm.manifest().clone());
+    }
+    h.push(merge.join().manifest().clone())
+}
+
+fn check_branches(h: &History, merged: &GeneratedMerge, arms: [bool; 2], branches: &[&str]) {
+    let effects: Vec<_> = branches
+        .iter()
+        .flat_map(|b| [(*b, "seed"), (*b, "fill")])
+        .collect();
+    assert_routes(h, merged, arms, &effects);
+}
+
+fn two_effect_branches() -> (History, String, String, String) {
+    let mut h = History::default();
+    let g = h.make(None, "initial", &fixture_schema(""));
+    let a = branch_effects(&mut h, &g, "a", "company", "alpha");
+    let b = branch_effects(&mut h, &g, "b", "team", "beta");
+    (h, g, a, b)
+}
+
+#[test]
+fn joins_with_one_shared_input_replay_only_the_third_branch() {
+    let (mut h, g, a, b) = two_effect_branches();
+    let c = branch_effects(&mut h, &g, "c", "site", "gamma");
+    let x = join_pair(&mut h, &a, &b, "x", &fixture_schema("company team office"));
+    let y = join_pair(&mut h, &a, &c, "y", &fixture_schema("company site league"));
+    let merged = pair(
+        &h,
+        &x,
+        &y,
+        "z",
+        &fixture_schema("company team site office league"),
+        &[],
+    )
+    .unwrap();
+    check_branches(&h, &merged, [true, true], &[&a, &b, &c]);
+}
+
+#[test]
+fn a_join_and_a_plain_head_replay_only_their_missing_effects() {
+    let (mut h, _, a, b) = two_effect_branches();
+    let x = join_pair(&mut h, &a, &b, "x", &fixture_schema("company team office"));
+    let d = branch_effects(&mut h, &b, "d", "team site", "gamma");
+    let merged = pair(
+        &h,
+        &x,
+        &d,
+        "z",
+        &fixture_schema("company team site office"),
+        &[],
+    )
+    .unwrap();
+    check_branches(&h, &merged, [true, true], &[&a, &b, &d]);
+}
+
+#[test]
+fn different_join_resolutions_precede_the_ordinary_followups() {
+    let (mut h, _, a, b) = two_effect_branches();
+    let x = join_pair(&mut h, &a, &b, "x", &fixture_schema("company team office"));
+    let y = join_pair(&mut h, &a, &b, "y", &fixture_schema("company team league"));
+    let p = branch_effects(&mut h, &x, "p", "company team office site", "gamma");
+    let q = branch_effects(&mut h, &y, "q", "company team league club", "delta");
+    let merged = pair(
+        &h,
+        &p,
+        &q,
+        "z",
+        &fixture_schema("company team office site league club"),
+        &[],
+    )
+    .unwrap();
+    check_branches(&h, &merged, [true, true], &[&a, &b, &p, &q]);
+    for (arm, (resolution, followup)) in merged.arms().iter().zip([(&y, &q), (&x, &p)]) {
+        let segments = &provenance(arm.manifest()).segments;
+        assert_eq!(
+            segments.iter().map(|s| s.donor.clone()).collect::<Vec<_>>(),
+            [id(resolution), id(followup)]
+        );
+        assert!(segments[0].end > 0);
+        assert!(
+            arm.manifest().steps()[..segments[0].end]
+                .iter()
+                .any(|s| s.as_schema_delta().is_some())
+        );
+    }
+}
+
+#[test]
+fn partial_overlap_replays_only_b2_after_the_recorded_b_boundary() {
+    let (mut h, _, a, b) = two_effect_branches();
+    let b2 = branch_effects(&mut h, &b, "b2", "team site", "gamma");
+    let x = join_pair(&mut h, &a, &b, "x", &fixture_schema("company team office"));
+    let y = join_pair(
+        &mut h,
+        &a,
+        &b2,
+        "y",
+        &fixture_schema("company team site league"),
+    );
+    let merged = pair(
+        &h,
+        &x,
+        &y,
+        "z",
+        &fixture_schema("company team site office league"),
+        &[],
+    )
+    .unwrap();
+    check_branches(&h, &merged, [true, true], &[&a, &b, &b2]);
+    let arm = merged
+        .arms()
+        .iter()
+        .map(|a| a.manifest())
+        .find(|arm| arm.parents() == [id(&x)])
+        .unwrap();
+    let segments = &provenance(arm).segments;
+    assert_eq!(segments[0].donor, id(&format!("{y}-arm-1")));
+    assert_eq!(segments[1].donor, id(&y));
+    let sources: Vec<_> = arm
+        .steps()
+        .iter()
+        .zip(&provenance(arm).step_sources)
+        .filter_map(|(s, label)| {
+            if s.as_data().is_some() || s.as_backfill().is_some() {
+                let ArmStepSource::Copied { origin, .. } = label else {
+                    panic!()
+                };
+                Some((origin.migration_id.clone(), origin.step_id.as_str()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(sources, [(id(&b2), "seed"), (id(&b2), "fill")]);
+}
+
+#[test]
+fn a_join_with_two_direct_parents_can_receive_another_joins_resolution() {
+    let mut h = History::default();
+    let g = h.make(None, "g", "entity person;");
+    let a = h.make(Some(&g), "a", COMPANY);
+    let b = h.make(Some(&g), "b", COMPANY);
+    let p = join_pair(&mut h, &a, &b, "p", COMPANY);
+    let y = join_pair(&mut h, &a, &b, "y", COMPANY_TEAM);
+    let merged = pair(&h, &p, &y, "z", COMPANY_TEAM, &[]).unwrap();
+    assert_routes(&h, &merged, [true, false], &[]);
+}
+
+#[test]
+fn an_already_duplicated_seed_fails_proof_even_on_the_unpreferred_entry() {
+    let mut h = common_seed_joins();
+    let graph = h.graph();
+    let donor = graph.manifest(&id("0004_q-arm-1")).unwrap();
+    let state = ArmBoundaryState::from(donor.target_state());
+    // Reconstruct the pre-guard copy from Q's actual arm, retaining the
+    // truthful original label. A direct Q entry has the correct count.
+    let extra = SchemaMigrationDraft::arm(
+        id("0005_bad-arm-1"),
+        id("0004_p"),
+        donor.steps().to_vec(),
+        ArmProvenance {
+            segments: vec![
+                segment("0004_q-arm-1", 1, state),
+                segment("0004_q", 1, state),
+            ],
+            step_sources: vec![copied("t1-seed", "0003_a-seed", "seed")],
+        },
+    )
+    .unwrap();
+    let extra = h.push(build_verified_manifest(extra, (&schema(COMPANY), &context())).unwrap());
+    let join = SchemaMigrationDraft::join(id("0005_bad"), vec![id(&extra), id("0004_q")]).unwrap();
+    let bad = h.push(build_verified_manifest(join, (&schema(COMPANY), &context())).unwrap());
+    let sibling = h.make(Some("0004_q"), "site", COMPANY_TEAM_SITE);
+    let error = pair(&h, &bad, &sibling, "z", COMPANY_TEAM_SITE, &[])
+        .unwrap_err()
+        .diagnostic();
+    assert_eq!(code(&error), "migration_merge_join_provenance_unverified");
+    assert!(error.message().contains("twice"));
     for (key, value) in [
-        ("join", "example/0004_q"),
-        ("migration_id", "example/0004_q-arm-1"),
-        ("head", "example/0004_p"),
+        ("join", "example/0005_bad"),
+        ("arm", "example/0005_bad-arm-1"),
+        ("origin", "example/0003_a-seed"),
+        ("step", "seed"),
     ] {
         assert_eq!(
             error.details().get(key),
@@ -1256,29 +1693,410 @@ fn merging_two_joins_with_a_common_seed_refuses_instead_of_copying_it() {
 }
 
 #[test]
-fn merging_two_joins_with_a_common_backfill_refuses_instead_of_copying_it() {
-    let mut history = History::default();
-    let base = history.make(None, "initial", BASE);
-    let a = history.make(Some(&base), "a", EXPAND);
-    history.make(Some(&base), "b", EXPAND);
-    copy_name_backfill(&mut history, &a);
-    push_independent_merges(&mut history, EXPAND, 1);
+fn repeated_binary_and_three_way_crosses_keep_every_entry_sound() {
+    let (mut h, _, a, b) = two_effect_branches();
+    let x = join_pair(&mut h, &a, &b, "x", &fixture_schema("company team office"));
+    let y = join_pair(&mut h, &a, &b, "y", &fixture_schema("company team league"));
+    let t = join_pair(&mut h, &a, &b, "t", &fixture_schema("company team site"));
+    let u = join_pair(
+        &mut h,
+        &x,
+        &y,
+        "u",
+        &fixture_schema("company team office league unit"),
+    );
+    let v = join_pair(
+        &mut h,
+        &x,
+        &y,
+        "v",
+        &fixture_schema("company team office league club"),
+    );
+    let w = join_pair(
+        &mut h,
+        &y,
+        &t,
+        "w",
+        &fixture_schema("company team league site hall"),
+    );
+    for (other, entities) in [
+        (&v, "company team office league unit club"),
+        (&w, "company team office league unit site hall"),
+    ] {
+        let workspace = fixture_schema(entities);
+        let merged = pair(&h, &u, other, "z", &workspace, &[]).unwrap();
+        check_branches(&h, &merged, [true, true], &[&a, &b]);
+        let reversed = pair(&h, other, &u, "z", &workspace, &[]).unwrap();
+        for (one, two) in merged.arms().iter().zip(reversed.arms()) {
+            assert_eq!(
+                encode_verified_manifest(one.manifest()).unwrap(),
+                encode_verified_manifest(two.manifest()).unwrap()
+            );
+        }
+    }
+}
 
-    let error = history.merge(EXPAND, &[]).unwrap_err();
+#[test]
+fn grouping_three_common_members_differently_refuses_the_cut() {
+    let (mut h, g, a, b) = two_effect_branches();
+    let c = branch_effects(&mut h, &g, "c", "site", "gamma");
+    let x = join_pair(&mut h, &a, &b, "x", &fixture_schema("company team"));
+    let y = join_pair(&mut h, &b, &c, "y", &fixture_schema("team site"));
+    let workspace = fixture_schema("company team site");
+    let u = join_pair(&mut h, &x, &c, "u", &workspace);
+    let v = join_pair(&mut h, &a, &y, "v", &workspace);
+    let err = pair(&h, &u, &v, "z", &workspace, &[])
+        .unwrap_err()
+        .diagnostic();
+    assert_eq!(code(&err), "migration_merge_common_cut_unproven");
+    assert!(err.message().contains("more than two"));
+}
+
+#[test]
+fn projecting_a_join_may_not_remove_a_retained_entity_before_a_followup_restores_it() {
+    let mut h = History::default();
+    let g = h.make(None, "g", "entity person;");
+    let a = h.make(Some(&g), "a", COMPANY);
+    let b = h.make(Some(&g), "b", "entity person; entity team;");
+    let x = join_pair(&mut h, &a, &b, "x", COMPANY_TEAM);
+    let y = pair(
+        &h,
+        &a,
+        &b,
+        "y",
+        "entity person; entity team;",
+        &["declaration company"],
+    )
+    .unwrap();
+    for arm in y.arms() {
+        h.push(arm.manifest().clone());
+    }
+    let y = h.push(y.join().manifest().clone());
+    let q = h.make(Some(&y), "restore", COMPANY_TEAM);
+    let err = pair(&h, &x, &q, "z", COMPANY_TEAM, &[])
+        .unwrap_err()
+        .diagnostic();
+    assert_eq!(code(&err), "migration_merge_common_cut_unproven");
+    assert!(err.message().contains("retained"));
+}
+
+fn card(n: u8, extra: &str) -> String {
+    format!("entity person, owns name @card(0..{n}); attribute name, value string; {extra}")
+}
+
+#[test]
+fn a_partial_prefix_with_the_right_effects_but_wrong_state_is_not_a_cut() {
+    let mut h = History::default();
+    let g = h.make(None, "g", &card(1, ""));
+    let a = h.make(Some(&g), "a", &card(2, ""));
+    let b = h.make(Some(&g), "b", &card(4, ""));
+    let b2 = h.make(Some(&b), "b2", &card(4, "entity league;"));
+    let x = join_pair(&mut h, &a, &b, "x", &card(2, ""));
+    let y = join_pair(&mut h, &a, &b2, "y", &card(2, "entity league;"));
+    let err = pair(&h, &x, &y, "z", &card(2, "entity league;"), &[])
+        .unwrap_err()
+        .diagnostic();
+    assert_eq!(code(&err), "migration_merge_common_cut_unproven");
+    assert!(err.message().contains("prefix"));
+}
+
+#[test]
+fn conflicting_old_choices_project_the_workspaces_third_value_on_both_entries() {
+    let mut h = History::default();
+    let g = h.make(None, "g", &card(1, ""));
+    let a = h.make(Some(&g), "a", &card(2, ""));
+    let b = h.make(Some(&g), "b", &card(4, ""));
+    let x = join_pair(&mut h, &a, &b, "x", &card(2, ""));
+    let y = join_pair(&mut h, &a, &b, "y", &card(4, ""));
+    let desired = card(3, "");
+    let merged = pair(&h, &x, &y, "z", &desired, &[]).unwrap();
+    assert_routes(&h, &merged, [true, true], &[]);
+    for arm in merged.arms() {
+        let m = arm.manifest();
+        assert_eq!(
+            m.target_schema().declared_identity_fingerprint(),
+            schema(&desired).declared_identity_fingerprint()
+        );
+        assert_eq!(provenance(m).segments[0].end, m.steps().len());
+    }
+}
+
+#[test]
+fn a_direct_entry_cannot_omit_the_other_inputs_seed() {
+    let mut h = common_seed_joins();
+    let join =
+        SchemaMigrationDraft::join(id("0004_lost"), vec![id("0003_a-seed"), id("0002_b")]).unwrap();
+    let lost = h.push(build_verified_manifest(join, (&schema(COMPANY), &context())).unwrap());
+    let err = pair(&h, &lost, "0004_p", "z", COMPANY, &[])
+        .unwrap_err()
+        .diagnostic();
+    assert_eq!(code(&err), "migration_merge_join_provenance_unverified");
+    assert!(err.message().contains("omits"));
     assert_eq!(
-        code(&error.diagnostic()),
-        "migration_merge_common_cut_unproven"
+        err.details().get("step"),
+        Some(&DiagnosticDetailValue::Text("seed".to_owned()))
     );
 }
 
 #[test]
-fn merging_independent_company_and_team_joins_refuses_ambiguous_base() {
-    let mut history = History::default();
-    let g = history.make(None, "g", "entity person;");
-    history.make(Some(&g), "a", "entity person; entity company;");
-    history.make(Some(&g), "b", "entity person; entity team;");
-    let workspace = "entity person; entity company; entity team;";
-    push_independent_merges(&mut history, workspace, 2);
-    let error = history.merge(workspace, &[]).unwrap_err();
-    assert_eq!(code(&error.diagnostic()), "migration_merge_ambiguous_base");
+fn a_route_with_truthful_origins_in_the_wrong_order_is_refused() {
+    let (mut h, _, a, b) = two_effect_branches();
+    let x = join_pair(&mut h, &a, &b, "x", &fixture_schema("company team"));
+    let m =
+        h.0.iter_mut()
+            .find(|m| m.id() == &id(&format!("{x}-arm-2")))
+            .unwrap();
+    let mut steps = m.steps().to_vec();
+    let mut labels = provenance(m).clone();
+    let n = steps.len();
+    assert!(steps[n - 1].as_backfill().is_some() && steps[n - 2].as_data().is_some());
+    steps.swap(n - 1, n - 2);
+    labels.step_sources.swap(n - 1, n - 2);
+    let draft =
+        SchemaMigrationDraft::arm(m.id().clone(), m.parents()[0].clone(), steps, labels).unwrap();
+    *m = build_verified_manifest(draft, (m.source_schema(), &context())).unwrap();
+    let c = h.make(Some(&a), "c", &fixture_schema("company site"));
+    let err = pair(&h, &x, &c, "z", &fixture_schema("company team site"), &[])
+        .unwrap_err()
+        .diagnostic();
+    assert_eq!(code(&err), "migration_merge_join_provenance_unverified");
+    assert!(err.details().contains_key("step"));
+}
+
+#[test]
+fn an_ordinary_migration_requiring_both_joins_cannot_assume_the_seed_ran_once() {
+    let mut h = common_seed_joins();
+    let p = id("0004_p");
+    let q = id("0004_q");
+    let parents = vec![p.clone(), q.clone()];
+    let m = SchemaMigrationDraft::new(
+        id("0005_both"),
+        parents,
+        vec![MigrationStep::Data(
+            DataStep::new(
+                MigrationStepId::new("another").unwrap(),
+                DataProgram::Typeql {
+                    text: "insert $c isa company;".into(),
+                },
+                None,
+            )
+            .unwrap(),
+        )],
+    )
+    .unwrap();
+    let both = h.push(build_verified_manifest(m, (&schema(COMPANY), &context())).unwrap());
+    // Starting from b forces both b-arms on one actual apply. Starting
+    // from empty instead prefers the direct seed entry for both joins.
+    let graph = h.graph();
+    let at_b = graph
+        .plan_apply(&BTreeSet::new(), &BTreeSet::from([id("0002_b")]))
+        .unwrap()
+        .into_iter()
+        .collect();
+    let plan = graph
+        .plan_apply(&at_b, &BTreeSet::from([id(&both)]))
+        .unwrap();
+    for arm in ["0004_p-arm-1", "0004_q-arm-1"] {
+        assert!(plan.contains(&id(arm)));
+    }
+    let sibling = h.make(Some("0004_q"), "site", COMPANY_TEAM_SITE);
+    let err = pair(&h, &both, &sibling, "z", COMPANY_TEAM_SITE, &[])
+        .unwrap_err()
+        .diagnostic();
+    assert_eq!(code(&err), "migration_merge_join_provenance_unverified");
+    assert_eq!(
+        err.details().get("origin"),
+        Some(&DiagnosticDetailValue::Text(
+            "example/0003_a-seed".to_owned()
+        ))
+    );
+}
+
+#[test]
+fn an_ordinary_multi_parent_migration_can_share_one_applied_join_checkpoint() {
+    let mut h = common_seed_joins();
+    let node = |h: &mut History, name: &str, parents: &[&str]| {
+        let draft = SchemaMigrationDraft::new(
+            id(name),
+            parents.iter().map(|n| id(n)).collect(),
+            vec![MigrationStep::Data(
+                DataStep::new(
+                    MigrationStepId::new("mark").unwrap(),
+                    DataProgram::Typeql {
+                        text: "insert $c isa company;".into(),
+                    },
+                    None,
+                )
+                .unwrap(),
+            )],
+        )
+        .unwrap();
+        h.push(build_verified_manifest(draft, (&schema(COMPANY), &context())).unwrap())
+    };
+    let s = node(&mut h, "0005_left", &["0004_p"]);
+    let t = node(&mut h, "0005_right", &["0004_p"]);
+    let both = node(&mut h, "0006_both", &[&s, &t]);
+    let sibling = h.make(Some("0001_g"), "site", "entity person; entity site;");
+    let merged = pair(
+        &h,
+        &both,
+        &sibling,
+        "z",
+        "entity person; entity company; entity site;",
+        &[],
+    )
+    .unwrap();
+    let arm = merged
+        .arms()
+        .iter()
+        .map(|a| a.manifest())
+        .find(|a| a.parents() == [id(&sibling)])
+        .unwrap();
+    let actual: Vec<_> = arm
+        .steps()
+        .iter()
+        .zip(&provenance(arm).step_sources)
+        .filter(|(step, _)| step.as_data().is_some())
+        .map(|(_, source)| match source {
+            ArmStepSource::Copied { origin, .. } => origin.migration_id.clone(),
+            _ => panic!(),
+        })
+        .collect();
+    assert_eq!(actual, [id("0003_a-seed"), id(&s), id(&t), id(&both)]);
+}
+
+#[test]
+fn a_branch_continuing_an_exposed_arm_is_refused() {
+    let mut h = common_seed_joins();
+    let c = h.make(Some("0004_p-arm-1"), "side", COMPANY_TEAM_SITE);
+    // Include the owning join even though it is not a selected head.
+    let g = h.graph();
+    let e = generate_merge_migration(
+        &g,
+        &MigrationMergeRequest {
+            app_label: "example",
+            base_name: "z",
+            heads: &[id(&c), id("0004_q")],
+            genesis_source: &schema(""),
+            desired: &schema(COMPANY_TEAM_SITE),
+            accepted_drops: &BTreeSet::new(),
+            context: &context(),
+        },
+    )
+    .unwrap_err()
+    .diagnostic();
+    assert_eq!(code(&e), "migration_merge_common_cut_unproven");
+}
+
+#[test]
+fn ordinary_forks_after_a_shared_legacy_join_need_no_historical_arm_proof() {
+    let mut h = common_seed_joins();
+    let arm =
+        h.0.iter_mut()
+            .find(|m| m.id() == &id("0004_p-arm-1"))
+            .unwrap();
+    let mut wire: serde_json::Value =
+        serde_json::from_slice(&encode_verified_manifest(arm).unwrap()).unwrap();
+    wire["format"] = "typebridge.migration/v1".into();
+    wire.as_object_mut().unwrap().remove("arm_provenance");
+    *arm = type_bridge_schema_migration::decode_verified_manifest(
+        &serde_json::to_vec(&wire).unwrap(),
+        (arm.source_schema(), &context()),
+    )
+    .unwrap();
+    let a = h.make(Some("0004_p"), "team", COMPANY_TEAM);
+    let b = h.make(
+        Some("0004_p"),
+        "site",
+        "entity person; entity company; entity site;",
+    );
+    let merged = pair(&h, &a, &b, "z", COMPANY_TEAM_SITE, &[]).unwrap();
+    assert!(
+        merged.arms().iter().all(|arm| arm
+            .manifest()
+            .steps()
+            .iter()
+            .all(|s| s.as_data().is_none()))
+    );
+}
+
+#[test]
+fn an_invalid_combined_schema_uses_the_whole_fork_and_keeps_the_validation_cause() {
+    let mut h = History::default();
+    let g = h.make(None, "g", "entity person; attribute name, value string;");
+    let a = h.make(
+        Some(&g),
+        "a",
+        "entity person, owns name; attribute name, value string;",
+    );
+    let b = h.make(Some(&g), "b", "entity person; entity team;");
+    // Combining the added ownership with deletion of its attribute cannot
+    // produce a valid base. Both historic joins kept the ownership.
+    let workspace = "entity person, owns name; attribute name, value string; entity team;";
+    let mut heads = vec![];
+    for name in ["p", "q"] {
+        let merge = pair(&h, &a, &b, name, workspace, &["value name"]).unwrap();
+        for arm in merge.arms() {
+            h.push(arm.manifest().clone());
+        }
+        heads.push(h.push(merge.join().manifest().clone()));
+    }
+    let merged = pair(&h, &heads[0], &heads[1], "z", workspace, &[]).unwrap();
+    assert_eq!(merged.base_fallbacks().len(), 1);
+    assert_routes(&h, &merged, [false, false], &[]);
+}
+
+#[test]
+fn an_invalid_intermediate_join_projection_must_be_resolved_before_any_effect() {
+    let mut h = History::default();
+    let g = h.make(None, "g", "entity person; attribute name, value string;");
+    let a = h.make(
+        Some(&g),
+        "a",
+        "entity person; attribute name, value string; entity company;",
+    );
+    let b = h.make(
+        Some(&g),
+        "b",
+        "entity person; attribute name, value string; entity team;",
+    );
+    let x = join_pair(
+        &mut h,
+        &a,
+        &b,
+        "x",
+        "entity person, owns name; attribute name, value string; entity company; entity team;",
+    );
+    let y = join_pair(&mut h, &a, &b, "y", COMPANY_TEAM);
+    // Y removes the attribute required by X's ownership. Its follow-up
+    // restores the attribute. No invalid intermediate schema may execute.
+    let restored =
+        "entity person; attribute name, value string; entity company; entity team; entity site;";
+    let w = "entity person, owns name; attribute name, value string; entity company; entity team; entity site;";
+    let q = h.make(Some(&y), "restore", restored);
+    let merged = pair(&h, &x, &q, "z", w, &[]).unwrap();
+    assert_routes(&h, &merged, [true, true], &[]);
+    let data = SchemaMigrationDraft::new(
+        id("0004_early"),
+        vec![id(&y)],
+        vec![MigrationStep::Data(
+            DataStep::new(
+                MigrationStepId::new("seed").unwrap(),
+                DataProgram::Typeql {
+                    text: "insert $p isa person;".into(),
+                },
+                None,
+            )
+            .unwrap(),
+        )],
+    )
+    .unwrap();
+    let early = h.push(build_verified_manifest(data, (&schema(COMPANY_TEAM), &context())).unwrap());
+    let late = h.make(Some(&early), "late", restored);
+    let err = pair(&h, &x, &late, "z", w, &[]).unwrap_err().diagnostic();
+    assert_eq!(code(&err), "migration_merge_step_unbindable");
+    assert_eq!(
+        err.details().get("step"),
+        Some(&DiagnosticDetailValue::Text("seed".to_owned()))
+    );
 }
