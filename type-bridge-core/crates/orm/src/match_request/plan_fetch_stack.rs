@@ -2271,7 +2271,13 @@ pub(crate) fn model_document_roles(
         .iter()
         .find(|model| model.descriptor() == declared)
         .ok_or_else(refusal)?;
-    super::descriptor_plan::document_roles(model, authority)
+    let mut roles = super::descriptor_plan::document_roles(model, authority)?;
+    // A role with multiple players belongs inside the root document. An
+    // outer role match would turn each player into another model occurrence.
+    for (document, role) in roles.iter_mut().zip(model.roles()) {
+        document.collect = !role.ordered() && role.cardinality().max().is_none_or(|n| n > 1);
+    }
+    Ok(roles)
 }
 
 pub(crate) struct FetchPrefix<'a> {

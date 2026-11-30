@@ -736,6 +736,10 @@ first stage. Reading a created thing is a dependency even when the original
 match did not bind it. An insert reading a created note runs for each
 note and answers its models as rows.
 
+A written relation with several unordered players in one role returns
+those players within its model document. Updating or deleting one such
+relation answers one model, including its deletion snapshot.
+
 The proof treats a created thing retained across a later put as potentially
 many, even when a literal insert created it. It also treats a schema
 function result as potentially many. A write that skips either retained

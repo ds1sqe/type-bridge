@@ -826,6 +826,41 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
         println!("{name}: {actual}");
     }
 
+    for terminal in ["models", "one", "delete"] {
+        reset(db).await?;
+        db.execute_raw(r#"match $n isa note, has pid "N"; $b isa person, has pid "B"; insert $n links (peer: $b);"#, TxType::Write).await?;
+        let write = note.set(vec![(field("note", "status"), text("written"))]);
+        let s = match terminal {
+            "one" => write.one(),
+            "delete" => note.delete(),
+            _ => write,
+        };
+        let result = db
+            .write_step(&build(s).unwrap(), Default::default())
+            .await
+            .unwrap();
+        let StepOutcome::Models(models) = result else {
+            panic!("expected relation models")
+        };
+        assert_eq!(models.row_count(), 1);
+        let type_bridge_orm::session::staged::PlanAnswer::Documents(docs) = models.selection()
+        else {
+            panic!("expected documents")
+        };
+        let peers = docs[0]["_role_1_players"].as_array().unwrap();
+        assert_eq!(peers.len(), 2);
+        assert_ne!(peers[0]["_iid"], peers[1]["_iid"]);
+        assert_eq!(
+            staged_live::row_count(db, r#"match $n isa note, has status "written"; select $n;"#)
+                .await,
+            usize::from(terminal != "delete")
+        );
+        assert_eq!(
+            staged_live::row_count(db, "match $n isa note; select $n;").await,
+            if terminal == "delete" { 1 } else { 2 }
+        );
+        println!("two-peers-{terminal}: one model with two peers");
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
 }
