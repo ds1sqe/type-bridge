@@ -107,10 +107,15 @@ pub(super) struct StatementReads {
     pub lone_insert: bool,
 }
 
-fn check_value(value: &Value, earlier: &[Stage], flatten: &mut Flatten) -> Result<(), Diagnostic> {
+fn check_value(
+    value: &Value,
+    earlier: &[Stage],
+    flatten: &mut Flatten,
+    writing: bool,
+) -> Result<(), Diagnostic> {
     match value.0.as_ref() {
         ValueNode::Field { thing, attribute } => {
-            if matches!(thing.root.as_ref(), Root::Created { .. }) {
+            if writing && matches!(thing.root.as_ref(), Root::Created { .. }) {
                 return Err(Diagnostic::new(
                     ErrorCode::QUERY_PLAN_WRITE_BINDING_NOT_FRESH,
                     "pass the value that was written instead of reading a newly created field",
@@ -137,18 +142,19 @@ fn check_value(value: &Value, earlier: &[Stage], flatten: &mut Flatten) -> Resul
             }
             flatten.builder.step_field(
                 OwnsFactId::new(thing.type_id().clone(), attribute.clone()).expect("thing owner"),
+                writing,
             );
         }
         ValueNode::Arith { lhs, rhs, .. } => {
-            check_value(lhs, earlier, flatten)?;
-            check_value(rhs, earlier, flatten)?;
+            check_value(lhs, earlier, flatten, writing)?;
+            check_value(rhs, earlier, flatten, writing)?;
         }
-        ValueNode::Call { args, .. } => {
+        ValueNode::Function { .. } if writing => return Err(split_statement()),
+        ValueNode::Call { args, .. } | ValueNode::Function { args, .. } => {
             for arg in args {
-                check_value(arg, earlier, flatten)?;
+                check_value(arg, earlier, flatten, writing)?;
             }
         }
-        ValueNode::Function { .. } => return Err(split_statement()),
         _ => {}
     }
     Ok(())
@@ -202,8 +208,8 @@ impl StatementReads {
             let stage = node.stages.get(*i);
             let mut dependencies = Vec::new();
             for value in &read.values {
-                if writing {
-                    check_value(value, &node.stages[..*i], flatten)?;
+                if writing || matches!(stage, Some(Stage::Sort(_))) {
+                    check_value(value, &node.stages[..*i], flatten, writing)?;
                 }
                 owners(value, &mut dependencies);
                 if !matches!(value.0.as_ref(), ValueNode::Literal(_))

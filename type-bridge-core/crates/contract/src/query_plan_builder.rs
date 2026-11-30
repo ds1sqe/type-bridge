@@ -98,7 +98,7 @@ pub struct PlanBuilder {
     _clone_probe: CloneProbe,
     limits: QueryLimits,
     step_keys: BTreeSet<OwnsFactId>,
-    step_fields: BTreeSet<OwnsFactId>,
+    step_fields: BTreeSet<(OwnsFactId, bool)>,
     bindings: Vec<AssertionBinding>,
     origins: Vec<Origin>,
     types: BTreeMap<BindingId, TypeId>,
@@ -811,8 +811,8 @@ impl PlanBuilder {
         }
     }
 
-    pub(crate) fn step_field(&mut self, field: OwnsFactId) {
-        self.step_fields.insert(field);
+    pub(crate) fn step_field(&mut self, field: OwnsFactId, writing: bool) {
+        self.step_fields.insert((field, writing));
     }
 
     fn check_step_columns(
@@ -837,15 +837,22 @@ impl PlanBuilder {
             .semantic_profile()
             .map(crate::semantic_profile::SemanticProfile::resolve)
             .transpose()?;
-        if self.step_fields.iter().any(|field| {
-            !profile.as_ref().is_some_and(|p| {
+        for (field, writing) in &self.step_fields {
+            if !profile.as_ref().is_some_and(|p| {
                 index
                     .type_ownership_bounds(field.owner(), field.attribute(), p)
                     .1
                     .is_some_and(|max| max <= 1)
-            })
-        }) {
-            return Err(crate::query_steps::split_statement());
+            }) {
+                return Err(if *writing {
+                    crate::query_steps::split_statement()
+                } else {
+                    builder_error(
+                        ErrorCode::NON_SCALAR_ORDER_FIELD,
+                        ErrorCode::NON_SCALAR_ORDER_FIELD.message(),
+                    )
+                });
+            }
         }
         Ok(())
     }

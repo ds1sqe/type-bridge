@@ -189,6 +189,19 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
             "{shape}"
         );
     }
+    let sorted = other
+        .step()
+        .sort(vec![(other.field(attr("tag")), OrderDirection::Ascending)]);
+    for step in [sorted.clone(), sorted.count()] {
+        assert_eq!(
+            build(step)
+                .err()
+                .expect("multi-valued sort")
+                .code()
+                .as_str(),
+            "non_scalar_order_field"
+        );
+    }
     let deleted = build(plan(&[set.clone(), other.delete()]))
         .err()
         .expect("a deletion snapshot requires a read-only prefix");
