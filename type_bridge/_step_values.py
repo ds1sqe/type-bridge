@@ -81,14 +81,6 @@ class _Scalar(_PlanDisplay):
         domain = _steps._numeric_domain(other, self._domain)
 
         def evaluate() -> bool:
-            if (
-                op in ("equal", "not_equal")
-                and isinstance(other, _Scalar)
-                and type(self) is not type(other)
-                and hasattr(self, "__tb_registry__")
-                and hasattr(other, "__tb_registry__")
-            ):
-                return op == "not_equal"
             if self._domain in {"date", "datetime", "datetime_tz", "duration"}:
                 return _steps._compare_temporal(op, self, other)
             return _COMPARE[op](cast(float, _raw(self)), cast(float, _raw(other)))

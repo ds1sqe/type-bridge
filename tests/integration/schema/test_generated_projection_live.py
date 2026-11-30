@@ -3696,6 +3696,29 @@ def inheritance_models(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Mod
         yield models
 
 
+def test_generated_step_loaded_equality_live(
+    clean_db: Database, inheritance_models: ModuleType
+) -> None:
+    m = inheritance_models
+    clean_db.execute_query(
+        (ACCEPTANCE_DIRECTORY / "schema-python-step-inheritance.tql").read_text(),
+        transaction_type="schema",
+    )
+    clean_db.write(m.Person.insert(code="P", n=3, big=3))
+    person = m.Person.get("P")
+    equal = clean_db.read(person)
+    assert equal.n >= equal.big
+    assert equal.n == equal.big
+    assert not (equal.n != equal.big)
+    assert clean_db.read(m.Person.where(m.Person.n == m.Person.big)) == [equal]
+
+    clean_db.write(person.set(big=4))
+    (different,) = clean_db.read(m.Person.where(m.Person.n != m.Person.big))
+    assert different.n != different.big
+    assert not (different.n == different.big)
+    assert different.iid == equal.iid and different != equal
+
+
 @pytest.mark.parametrize("transport", ["direct", "proxy"])
 def test_generated_step_inherited_writes_live(
     clean_db: Database, inheritance_models: ModuleType, tmp_path: Path, transport: str

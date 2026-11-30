@@ -112,8 +112,8 @@ model operations such as `model_dump()` on a binding raise
 
 An `ItemQuery` from `get` exposes `item.stock` as `Stock`. On a scan it is
 `Many[Stock]`. Both are references until the query runs. A loaded
-optional stock is `Stock | None`, and comparisons on loaded values can
-be used in an `if`.
+optional stock is `Stock | None`. Operators on loaded attributes use Python
+semantics on their `.value` operands, so comparisons can be used in an `if`.
 
 Each scan introduces a distinct variable. A class field refers to the
 receiver of `where`. A field taken from a binding retains that variable,
