@@ -184,12 +184,15 @@ type Players<F> = {
 }[keyof F];
 type Literal<D> = D extends Role<unknown, boolean> ? never : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D>;
 type Input<D> = D extends Role<infer P, boolean> ? Thing<P> : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D> | Expr<never, InputOf<D>>;
-type LiteralInput<F> = {
+type FieldObject = {
+    readonly [Symbol.unscopables]?: never;
+};
+type LiteralInput<F> = FieldObject & {
     readonly [N in keyof F as N extends Required<F> ? N : never]: Literal<F[N]>;
 } & {
     readonly [N in keyof F as N extends Required<F> ? never : N]?: Literal<F[N]>;
 };
-type AnyInput<F> = {
+type AnyInput<F> = FieldObject & {
     readonly [N in keyof F as N extends Required<F> ? N : never]: Input<F[N]>;
 } & {
     readonly [N in keyof F as N extends Required<F> ? never : N]?: Input<F[N]>;
@@ -204,6 +207,10 @@ type KeyName<F> = {
     [N in keyof F]: F[N] extends Key<unknown, unknown> ? N : never;
 }[keyof F];
 type SingleKey<F> = [KeyName<F>] extends [never] ? never : [KeyName<F>] extends [infer K] ? (K extends keyof F ? ([Exclude<KeyName<F>, K>] extends [never] ? K : never) : never) : never;
+type BulkWrites<M, F> = Extract<F[keyof F], Many<unknown, unknown> | Role<unknown, boolean>> extends never ? {
+    insert(rows: readonly LiteralInput<F>[]): Plan<M[], "write">;
+    put(rows: readonly LiteralInput<F>[]): Plan<M[], "write">;
+} : {};
 /** A matched binding of model `M` with fields `F`. */
 export type Binding<M, F> = {
     where(...conditions: Pred<M>[]): Binding<M, F>;
@@ -226,7 +233,7 @@ export type Binding<M, F> = {
 /** A generated model's value: field references and the ways to bind it. */
 export type Model<M, F, K extends keyof F | null = SingleKey<F>, Concrete extends boolean = false> = {
     readonly [N in keyof F]: FieldOn<M, F[N]>;
-} & {
+} & BulkWrites<M, F> & {
     /** Things of this model (or a subtype) satisfying every condition. */
     where(...conditions: Pred<M>[]): Binding<M, F>;
     /** Every thing of this model (or a subtype). */

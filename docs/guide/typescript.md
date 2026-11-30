@@ -194,6 +194,7 @@ A group key is the field's attribute wrapper (`Price`).
 ```ts
 const pen = await db.write(Item.insert({ sku: "pen", price: 3n, stock: 10n })); // Item
 const lamps = await db.write(Item.put({ sku: "lamp", price: 10n, stock: 1n })); // Item[]
+const mugs = await db.write(Item.insert([{ sku: "mug", price: 4n, stock: 2n }])); // Item[]
 
 const mug = Item.get("mug");
 await db.write(mug.set({ stock: mug.stock.sub(1n) })); // Item[], as written
@@ -204,7 +205,13 @@ const cleared = await db.write(Item.where(Item.stock.eq(0n)).delete().count()); 
 await db.write(OrderLine.insert({ orderId: "O1", quantity: 1n, buyer: Account.get("A1"), item: Item.get("pen") })); // OrderLine[]
 ```
 
-An insert of literal values answers its model. An insert that reads a
+Pass an array of literal field objects to `insert` or `put` for a standalone
+write. This form is available only on entities whose declared and inherited
+ownerships are all single-valued. Each row needs the model's required fields
+and may omit optional fields. The result is an array of models in input order,
+including an empty array for an empty input.
+
+An insert of one literal object answers its model. An insert that reads a
 binding, as a player or a field value, inserts once per match and answers the
 models. `put` returns the matching models, inserting one if none exists
 (TypeQL `put`). `set`

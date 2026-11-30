@@ -557,6 +557,7 @@ export interface NativeStepProgram {
   stage(transaction: NativeStagedTransaction): NativeStagedStep;
 }
 type NativeStepCreate = (type: string, owns: string[], values: NativeStepValue[], roles: string[], things: NativeStepThing[]) => { step: NativeStep; thing: NativeStepThing };
+type NativeStepCreateMany = (type: string, owns: string[][], values: NativeStepValue[][]) => NativeStep;
 export interface NativeStepModule {
   NodeStepThing: {
     exact(type: string): NativeStepThing;
@@ -576,6 +577,8 @@ export interface NativeStepModule {
   };
   stepInsert: NativeStepCreate;
   stepPut: NativeStepCreate;
+  stepInsertMany: NativeStepCreateMany;
+  stepPutMany: NativeStepCreateMany;
   stepSelect(kinds: string[], things: (NativeStepThing | null)[], values: (NativeStepValue | null)[]): NativeStep;
   stepCross(left: NativeStepThing, right: NativeStepThing): NativeStep;
   stepPlan(steps: NativeStep[]): NativeStep;

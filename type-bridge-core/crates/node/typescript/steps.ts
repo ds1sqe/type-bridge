@@ -188,14 +188,21 @@ type Required<F> = { [N in keyof F]: F[N] extends Key<unknown, unknown> | One<un
 type Players<F> = { [N in keyof F]: F[N] extends Role<unknown, boolean> ? N : never }[keyof F];
 type Literal<D> = D extends Role<unknown, boolean> ? never : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D>;
 type Input<D> = D extends Role<infer P, boolean> ? Thing<P> : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D> | Expr<never, InputOf<D>>;
-type LiteralInput<F> = { readonly [N in keyof F as N extends Required<F> ? N : never]: Literal<F[N]> }
+// Arrays can otherwise satisfy a field object with no required members.
+type FieldObject = { readonly [Symbol.unscopables]?: never };
+type LiteralInput<F> = FieldObject & { readonly [N in keyof F as N extends Required<F> ? N : never]: Literal<F[N]> }
   & { readonly [N in keyof F as N extends Required<F> ? never : N]?: Literal<F[N]> };
-type AnyInput<F> = { readonly [N in keyof F as N extends Required<F> ? N : never]: Input<F[N]> }
+type AnyInput<F> = FieldObject & { readonly [N in keyof F as N extends Required<F> ? N : never]: Input<F[N]> }
   & { readonly [N in keyof F as N extends Required<F> ? never : N]?: Input<F[N]> };
 type SetInput<M, F> = { readonly [N in Settable<F>]?: InputOf<F[N]> | Expr<M, InputOf<F[N]>> };
 type PlayerInput<F> = { readonly [N in Players<F>]?: F[N] extends Role<infer P, boolean> ? Thing<P> : never };
 type KeyName<F> = { [N in keyof F]: F[N] extends Key<unknown, unknown> ? N : never }[keyof F];
 type SingleKey<F> = [KeyName<F>] extends [never] ? never : [KeyName<F>] extends [infer K] ? (K extends keyof F ? ([Exclude<KeyName<F>, K>] extends [never] ? K : never) : never) : never;
+
+type BulkWrites<M, F> = Extract<F[keyof F], Many<unknown, unknown> | Role<unknown, boolean>> extends never ? {
+  insert(rows: readonly LiteralInput<F>[]): Plan<M[], "write">;
+  put(rows: readonly LiteralInput<F>[]): Plan<M[], "write">;
+} : {};
 
 /** A matched binding of model `M` with fields `F`. */
 export type Binding<M, F> = {
@@ -216,7 +223,7 @@ export type Binding<M, F> = {
 } & ReadRows<M> & Thing<M> & { readonly [N in keyof F]: FieldOn<never, F[N]> };
 
 /** A generated model's value: field references and the ways to bind it. */
-export type Model<M, F, K extends keyof F | null = SingleKey<F>, Concrete extends boolean = false> = { readonly [N in keyof F]: FieldOn<M, F[N]> } & {
+export type Model<M, F, K extends keyof F | null = SingleKey<F>, Concrete extends boolean = false> = { readonly [N in keyof F]: FieldOn<M, F[N]> } & BulkWrites<M, F> & {
   /** Things of this model (or a subtype) satisfying every condition. */
   where(...conditions: Pred<M>[]): Binding<M, F>;
   /** Every thing of this model (or a subtype). */
@@ -720,6 +727,8 @@ class StepInsertedRows extends StepRows {
   }
 }
 
+type InputRow = Readonly<Record<string, unknown>>;
+
 /** A generated model's runtime. */
 class StepModel {
   readonly fieldNames: ReadonlySet<string>;
@@ -771,7 +780,7 @@ class StepModel {
     return this.binding(call(() => native().NodeStepThing.get(this.spec.type, field.attribute, value)));
   }
 
-  create(values: Readonly<Record<string, unknown>>, put: boolean): StepInserted | StepInsertedRows {
+  private input(values: InputRow) {
     const owns: string[] = [];
     const fieldValues: NativeStepValue[] = [];
     const roles: string[] = [];
@@ -792,7 +801,24 @@ class StepModel {
         fieldValues.push(operand(this.pkg, field.kind, item, null));
       }
     }
+    return { owns, fieldValues, roles, things, matched };
+  }
+
+  create(values: InputRow | InputRow[], put: boolean): StepPlan {
     const module = native();
+    if (Array.isArray(values)) {
+      const owns: string[][] = [];
+      const literals: NativeStepValue[][] = [];
+      for (const row of values) {
+        const input = this.input(row);
+        if (input.matched) throw tableError("query_plan_step_rows_literal", "insert and put rows hold literal fields only");
+        owns.push(input.owns);
+        literals.push(input.fieldValues);
+      }
+      const step = call(() => (put ? module.stepPutMany : module.stepInsertMany)(this.spec.type, owns, literals));
+      return new StepPlan(this.pkg, () => step, rows([modelCell], false), "rows");
+    }
+    const { owns, fieldValues, roles, things, matched } = this.input(values);
     const created = call(() => (put ? module.stepPut : module.stepInsert)(this.spec.type, owns, fieldValues, roles, things));
     return put || matched
       ? new StepInsertedRows(this.pkg, created.step, created.thing)
@@ -812,8 +838,8 @@ export function defineModel<M, F, K extends keyof F | null = SingleKey<F>, Concr
     ...members,
     where: (...conditions: StepPred[]) => model.matching(conditions),
     all: () => model.matching([]),
-    insert: (values: Readonly<Record<string, unknown>>) => model.create(values, false),
-    put: (values: Readonly<Record<string, unknown>>) => model.create(values, true),
+    insert: (values: InputRow | InputRow[]) => model.create(values, false),
+    put: (values: InputRow | InputRow[]) => model.create(values, true),
   };
   if (spec.concrete) value["exact"] = () => model.binding(call(() => native().NodeStepThing.exact(spec.type)));
   if (spec.key !== null) value["get"] = (key: unknown) => model.get(key);

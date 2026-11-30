@@ -2595,6 +2595,7 @@ test("generated step models hydrate concrete subtypes and role players directly 
     await defineSchema(database, await readFile(resolve(fixture, "provider.tql"), "utf8"));
     server = await smokeServer(await readFile(resolve(stage, "typebridge/authority.json"), "utf8"));
     const proxy = await connectProxy(`http://127.0.0.1:${server.port}`);
+    await assert.rejects(database.write(Vendor.insert([])), { code: "plan_builder_bulk_scalar_ownerships" });
     for (const [target, route] of [[database, "direct"], [proxy, "proxy"]] as const) {
       const code = `${route}-chief`;
       const at = new Date("2026-01-02T00:00:00Z");
@@ -2662,7 +2663,24 @@ test("generated step models hydrate concrete subtypes and role players directly 
       await target.write(Observation.insert({ recordedAt, exact_: route }));
       const observed = await target.read(Observation.where(Observation.recordedAt.eq(recordedAt)).one());
       assert.equal(observed.exact_.value, route);
-      const robot = await target.write(Robot.insert({ badge: route }));
+      assert.deepEqual(await target.write(Observation.insert([])), []);
+      assert.deepEqual(await target.write(Observation.put([])), []);
+      const date = route === "direct" ? "2026-03-01" : "2026-03-02";
+      const inserted = await target.write(Observation.insert([
+        { recordedAt: `${date}T12:00:00Z`, exact_: "z" },
+        { recordedAt: `${date}T09:00:00Z` },
+        { recordedAt: `${date}T10:00:00Z`, exact_: "a" },
+      ]));
+      assert.deepEqual(inserted.map((row: typeof observed) => row.exact_?.value ?? null), ["z", null, "a"]);
+      const [robot] = await target.write(Robot.insert([{ badge: route }]));
+      assert.equal(robot.badge.value, route);
+      const fresh = { badge: `fresh-${route}` };
+      const put = await target.write(Robot.put([fresh, { badge: route }, fresh]));
+      assert.deepEqual(put.map((row: typeof robot) => row.badge.value), [fresh.badge, route, fresh.badge]);
+      assert.ok(put[1].iid.equals(robot.iid));
+      assert.ok(put[0].iid.equals(put[2].iid));
+      const [again] = await target.write(Robot.put([fresh]));
+      assert.ok(again.iid.equals(put[0].iid));
       for (const [player, expected] of [[Chief.get(code), chief], [Robot.get(route), robot]]) {
         await target.write(Roster.insert({ member: player }));
         const { member } = await target.read(Roster.exact().where(Roster.member.eq(player)).one());

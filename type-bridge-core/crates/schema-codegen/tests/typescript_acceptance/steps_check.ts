@@ -2,7 +2,8 @@
 // equality, and every wrong call rejected (`@ts-expect-error`). Type-checked
 // only; the live suite runs the same shapes.
 import type { Database } from "@type-bridge/node";
-import { Actor, Employee, Interaction, Manager, Membership, Party, Person, Robot, Score, count, cross, max, optional, plan, select, sum } from "./generated_package/src/index.js";
+import { Many } from "./generated_plan_idioms/src/index.js";
+import { Actor, BaseActivity, Employee, Interaction, Manager, Membership, Party, Person, Robot, Score, count, cross, max, optional, plan, select, sum } from "./generated_package/src/index.js";
 // The package root names every row type, attribute wrappers included.
 import type * as Models from "./generated_package/src/index.js";
 
@@ -53,6 +54,28 @@ export async function steps(): Promise<void> {
   is<typeof g, Models.Employee>(true);
   const employees = await db.write(Employee.put({ identifier: "E1", partyName: "Eve", rank: 1n }));
   is<typeof employees, Models.Employee[]>(true);
+  const input = [{ identifier: "E1", partyName: "Eve", rank: 1n }] as const;
+  const inserted = await db.write(Employee.insert(input));
+  const put = await db.write(Employee.put(input));
+  is<typeof inserted, Models.Employee[]>(true);
+  is<typeof put, Models.Employee[]>(true);
+  // @ts-expect-error Person owns the multi-valued aliases field
+  Person.insert([]);
+  // @ts-expect-error Many owns only optional tags, but [] is still a list put
+  Many.put([]);
+  Many.put({});
+  // @ts-expect-error every input row needs the required fields
+  Employee.insert([{ identifier: "E1", partyName: "Eve" }]);
+  // @ts-expect-error input rows accept literal values only
+  Employee.put([{ ...input[0], rank: actor.score }]);
+  // @ts-expect-error a relation with a required player cannot be inserted from literal rows
+  Interaction.insert([{ identifier: "X1", target }]);
+  // @ts-expect-error even a relation with only an optional role has no list insert
+  BaseActivity.insert([{}]);
+  // @ts-expect-error a list write is a standalone plan
+  plan(Employee.insert(input), actor);
+  // @ts-expect-error a list write has no window
+  Employee.put(input).first();
   const g2 = await db.write(plan(actor.set({ score: 0n }), Employee.insert({ identifier: "E2", partyName: "Ed", rank: 2n })));
   is<typeof g2, Models.Employee | null>(true);
   const lines = Interaction.where(Interaction.target.eq(target), Interaction.nickname.startsWith("f"));
