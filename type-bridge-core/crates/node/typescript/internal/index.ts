@@ -13,6 +13,7 @@ export * from "./eager.js";
 export {
   defineModel,
   fireSteps,
+  stepFunction,
   type StepConnection,
   type StepFieldSpec,
   type StepModelSpec,

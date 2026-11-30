@@ -46,6 +46,7 @@ pub(super) fn render(
     tsconfig_json: &[u8],
 ) -> Result<GeneratedPackage, Diagnostic> {
     validate_projection(projection)?;
+    let (functions, legacy) = render_functions(projection)?;
     GeneratedPackage::try_new([
         ("package.json".to_owned(), package_json.to_vec()),
         ("src/authority.ts".to_owned(), render_authority().into_bytes()),
@@ -59,13 +60,13 @@ pub(super) fn render(
         ),
         (
             "src/functions.ts".to_owned(),
-            render_functions(projection)?.into_bytes(),
+            functions.into_bytes(),
         ),
         (
             "src/index.ts".to_owned(),
             render_index().into_bytes(),
         ),
-        ("src/legacy.ts".to_owned(), render_legacy().into_bytes()),
+        ("src/legacy.ts".to_owned(), legacy.into_bytes()),
         (
             "src/models.ts".to_owned(),
             render_models(projection)?.into_bytes(),
@@ -104,7 +105,7 @@ fn header() -> &'static str {
 fn render_index() -> String {
     let install = "__installOrderedRuntimeProjectionPackage";
     format!(
-        "{}import {{ readFileSync as _readFileSync }} from \"node:fs\";\nimport {{ MigrationCatalog, openMigrationCatalog as _openMigrationCatalog }} from \"@type-bridge/node\";\nimport type {{ PlanAuthority }} from \"@type-bridge/node\";\nimport {{ installGeneratedSchemaAuthority as _installGeneratedSchemaAuthority }} from \"@type-bridge/node/internal\";\nimport {{ SCHEMA_AUTHORITY_JSON }} from \"./authority.js\";\nimport {{ {install} }} from \"./runtime.js\";\nimport \"./models.js\";\nimport {{ PROJECTION_FINGERPRINT_JSON, RUNTIME_PROJECTION_JSON, SEMANTIC_SCHEMA_FINGERPRINT_JSON }} from \"./schema.js\";\n\n{install}(\n  RUNTIME_PROJECTION_JSON,\n  SEMANTIC_SCHEMA_FINGERPRINT_JSON,\n  PROJECTION_FINGERPRINT_JSON,\n  SCHEMA_AUTHORITY_JSON,\n);\n\nexport {{ MigrationCatalog }};\nexport const MIGRATION_HISTORY_RESOURCE = \"typebridge/migration-history.json\" as const;\nexport function openMigrationCatalog(): MigrationCatalog {{\n  const authority = new TextEncoder().encode(SCHEMA_AUTHORITY_JSON);\n  const history = _readFileSync(new URL(`../${{MIGRATION_HISTORY_RESOURCE}}`, import.meta.url));\n  return _openMigrationCatalog(authority, history);\n}}\n\nlet _schemaAuthority: PlanAuthority | undefined;\n/** This package's verified schema authority. */\nexport function schemaAuthority(): PlanAuthority {{\n  _schemaAuthority ??= _installGeneratedSchemaAuthority({{\n    schemaAuthorityJson: SCHEMA_AUTHORITY_JSON,\n    semanticFingerprintJson: SEMANTIC_SCHEMA_FINGERPRINT_JSON,\n  }});\n  return _schemaAuthority;\n}}\n\nexport {{\n  DirectConnectionPolicy,\n  Iid,\n  ProxyConnection,\n  QueryCancellation,\n  QueryExecutionResourceLimits,\n  QueryLimits,\n  connect,\n  connectProxy,\n  type DirectConnectionPolicyOptions,\n  type DirectTlsMode,\n  type ProxyConnectionOptions,\n  type ProxyTlsMode,\n}} from \"./runtime.js\";\nexport * from \"./steps.js\";\nexport * from \"./structs.js\";\nexport * from \"./schema.js\";\n",
+        "{}import {{ readFileSync as _readFileSync }} from \"node:fs\";\nimport {{ MigrationCatalog, openMigrationCatalog as _openMigrationCatalog }} from \"@type-bridge/node\";\nimport type {{ PlanAuthority }} from \"@type-bridge/node\";\nimport {{ installGeneratedSchemaAuthority as _installGeneratedSchemaAuthority }} from \"@type-bridge/node/internal\";\nimport {{ SCHEMA_AUTHORITY_JSON }} from \"./authority.js\";\nimport {{ {install} }} from \"./runtime.js\";\nimport \"./models.js\";\nimport {{ PROJECTION_FINGERPRINT_JSON, RUNTIME_PROJECTION_JSON, SEMANTIC_SCHEMA_FINGERPRINT_JSON }} from \"./schema.js\";\n\n{install}(\n  RUNTIME_PROJECTION_JSON,\n  SEMANTIC_SCHEMA_FINGERPRINT_JSON,\n  PROJECTION_FINGERPRINT_JSON,\n  SCHEMA_AUTHORITY_JSON,\n);\n\nexport {{ MigrationCatalog }};\nexport const MIGRATION_HISTORY_RESOURCE = \"typebridge/migration-history.json\" as const;\nexport function openMigrationCatalog(): MigrationCatalog {{\n  const authority = new TextEncoder().encode(SCHEMA_AUTHORITY_JSON);\n  const history = _readFileSync(new URL(`../${{MIGRATION_HISTORY_RESOURCE}}`, import.meta.url));\n  return _openMigrationCatalog(authority, history);\n}}\n\nlet _schemaAuthority: PlanAuthority | undefined;\n/** This package's verified schema authority. */\nexport function schemaAuthority(): PlanAuthority {{\n  _schemaAuthority ??= _installGeneratedSchemaAuthority({{\n    schemaAuthorityJson: SCHEMA_AUTHORITY_JSON,\n    semanticFingerprintJson: SEMANTIC_SCHEMA_FINGERPRINT_JSON,\n  }});\n  return _schemaAuthority;\n}}\n\nexport {{\n  DirectConnectionPolicy,\n  Iid,\n  ProxyConnection,\n  QueryCancellation,\n  QueryExecutionResourceLimits,\n  QueryLimits,\n  connect,\n  connectProxy,\n  type DirectConnectionPolicyOptions,\n  type DirectTlsMode,\n  type ProxyConnectionOptions,\n  type ProxyTlsMode,\n}} from \"./runtime.js\";\nexport * from \"./steps.js\";\nexport * from \"./functions.js\";\nexport * from \"./structs.js\";\nexport * from \"./schema.js\";\n",
         header(),
     )
 }
@@ -114,7 +115,7 @@ fn render_index() -> String {
 /// for the conformance producers until they re-record on step values.
 fn render_legacy() -> String {
     format!(
-        "{}// Not public: the 2.x surfaces, kept for the conformance producers.\nexport {{ MigrationCatalog, MIGRATION_HISTORY_RESOURCE, openMigrationCatalog, schemaAuthority }} from \"./index.js\";\nexport * from \"./runtime.js\";\nexport * from \"./models.js\";\nexport * from \"./structs.js\";\nexport * from \"./functions.js\";\nexport * from \"./schema.js\";\n",
+        "{}// Not public: the 2.x surfaces, kept for the conformance producers.\nexport {{ MigrationCatalog, MIGRATION_HISTORY_RESOURCE, openMigrationCatalog, schemaAuthority }} from \"./index.js\";\nexport * from \"./runtime.js\";\nexport * from \"./models.js\";\nexport * from \"./structs.js\";\nexport * from \"./schema.js\";\n",
         header(),
     )
 }
@@ -198,11 +199,7 @@ fn render_model_shell(
         } else {
             ""
         };
-        let input = if temporal && value != "string" {
-            format!("{value} | string")
-        } else {
-            value.to_owned()
-        };
+        let input = scalar_input_type(value_type);
         let _ = writeln!(
             output,
             "export interface {name} extends CompleteFacet<{id}>, QueryAttribute<\"{domain}\"> {{\n  readonly value: {value};\n{canonical}}}\n\nexport type {name}Create = {input};\n"
@@ -760,8 +757,12 @@ fn render_structs(projection: &RuntimeProjection) -> Result<String, Diagnostic> 
     Ok(output)
 }
 
-fn render_functions(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
-    let mut output = String::from(header());
+fn render_functions(projection: &RuntimeProjection) -> Result<(String, String), Diagnostic> {
+    let mut steps = String::from(header());
+    steps.push_str(
+        "import type { Expr, Thing } from \"@type-bridge/node\";\nimport { stepFunction as _stepFunction } from \"@type-bridge/node/internal\";\nimport { __stepPackage } from \"./runtime.js\";\nimport type * as Models from \"./models.js\";\n\n",
+    );
+    let mut output = render_legacy();
     output.push_str(
         "import { defineFunctionToken, type BoundVar, type FunctionCall, type FunctionInput, type FunctionToken, type QueryMatchMode, type QueryConnection, QuerySession } from \"./runtime.js\";\nimport type * as Models from \"./models.js\";\nimport type * as Structs from \"./structs.js\";\n\n",
     );
@@ -866,6 +867,8 @@ fn render_functions(projection: &RuntimeProjection) -> Result<String, Diagnostic
         let mut generics = Vec::new();
         let mut parameters = vec!["session: QuerySession<QueryConnection>".to_owned()];
         let mut arguments_expr = Vec::new();
+        let mut step_parameters = Vec::new();
+        let mut step_arguments = Vec::new();
         for (index, parameter) in function.parameters().iter().enumerate() {
             let parameter_name = parameter.target_name().as_str();
             match parameter.type_ref() {
@@ -876,21 +879,41 @@ fn render_functions(projection: &RuntimeProjection) -> Result<String, Diagnostic
                         .ok_or_else(|| facet_error("function parameter references absent model"))?
                         .target_name()
                         .as_str();
+                    step_parameters.push(format!("{parameter_name}: Thing<Models.{model_name}>"));
+                    step_arguments.push(format!("[null, {parameter_name}]"));
                     generics.push(format!("Model{index} extends Models.{model_name}"));
                     generics.push(format!("Mode{index} extends QueryMatchMode"));
                     parameters.push(format!(
                         "{parameter_name}: BoundVar<Model{index}, Mode{index}>"
                     ));
                 }
-                ProjectedTypeRef::Scalar(domain) => parameters.push(format!(
-                    "{parameter_name}: {}Input | FunctionCall<{}>",
-                    scalar_domain_name(*domain),
-                    scalar_type(*domain)
-                )),
+                ProjectedTypeRef::Scalar(domain) => {
+                    let value = scalar_type(*domain);
+                    let literal = scalar_input_type(*domain);
+                    step_parameters.push(format!(
+                        "{parameter_name}: {literal} | Expr<never, {value}>"
+                    ));
+                    step_arguments.push(format!("[\"{}\", {parameter_name}]", step_kind(*domain)));
+                    parameters.push(format!(
+                        "{parameter_name}: {}Input | FunctionCall<{value}>",
+                        scalar_domain_name(*domain),
+                    ));
+                }
                 ProjectedTypeRef::Struct(_) => unreachable!("struct parameters were filtered"),
             }
             arguments_expr.push(parameter_name.to_owned());
         }
+        if let Some(documentation) = documentation_annotation(function.annotations()) {
+            render_jsdoc(&mut steps, documentation);
+        }
+        let _ = writeln!(
+            steps,
+            "export function {name}({}): Expr<never, {}> {{\n  return _stepFunction(__stepPackage, {id}, \"{}\", [{}]);\n}}\n",
+            step_parameters.join(", "),
+            scalar_type(return_domain),
+            step_kind(return_domain),
+            step_arguments.join(", "),
+        );
         let generic_clause = if generics.is_empty() {
             String::new()
         } else {
@@ -903,7 +926,15 @@ fn render_functions(projection: &RuntimeProjection) -> Result<String, Diagnostic
             arguments_expr.join(", "),
         );
     }
-    Ok(output)
+    Ok((steps, output))
+}
+
+fn step_kind(tag: ValueTypeTag) -> &'static str {
+    if tag == ValueTypeTag::Long {
+        "integer"
+    } else {
+        tag.as_str()
+    }
 }
 
 fn scalar_domain_name(tag: ValueTypeTag) -> &'static str {
@@ -1196,6 +1227,13 @@ fn scalar_type(tag: ValueTypeTag) -> &'static str {
         ValueTypeTag::Boolean => "boolean",
         ValueTypeTag::Date | ValueTypeTag::DateTime | ValueTypeTag::DateTimeTz => "Date",
         ValueTypeTag::Decimal | ValueTypeTag::Duration => "string",
+    }
+}
+
+fn scalar_input_type(tag: ValueTypeTag) -> &'static str {
+    match tag {
+        ValueTypeTag::Date | ValueTypeTag::DateTime | ValueTypeTag::DateTimeTz => "Date | string",
+        _ => scalar_type(tag),
     }
 }
 

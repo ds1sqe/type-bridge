@@ -351,17 +351,24 @@ functions:
 "#;
 
 #[test]
-fn schema_functions_named_like_public_reducers_are_escaped() {
+fn schema_functions_named_like_package_exports_are_escaped() {
     let emitter = TypeScriptEmitter::new();
     let resources = emitter.code_resources().unwrap();
-    let (projection, authority) = projected(REDUCER_NAMED_FUNCTIONS, &resources);
-    let names = projection
-        .functions()
-        .values()
-        .map(|function| function.target_name().as_str().to_owned())
-        .collect::<Vec<_>>();
-    assert_eq!(names, ["count_", "sum_"]);
-    emitter.emit(&projection, &authority).unwrap();
+    for (label, expected) in [
+        ("sum", "sum_"),
+        ("select", "select_"),
+        ("open-migration-catalog", "openMigrationCatalog_"),
+    ] {
+        let schema = REDUCER_NAMED_FUNCTIONS.replace("  sum:", &format!("  {label}:"));
+        let (projection, authority) = projected(&schema, &resources);
+        let names = projection
+            .functions()
+            .values()
+            .map(|function| function.target_name().as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["count_", expected]);
+        emitter.emit(&projection, &authority).unwrap();
+    }
 }
 
 /// The projection and authority grow with the schema; as resources they are

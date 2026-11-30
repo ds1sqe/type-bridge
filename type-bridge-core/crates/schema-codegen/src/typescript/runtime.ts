@@ -2475,7 +2475,7 @@ function stepModelClass(typeKey: string, form: "root" | "complete" | "reference"
   return Model;
 }
 
-const stepPackage: StepPackage = {
+export const __stepPackage: StepPackage = {
   projection: () => requireProjection().nativeHandle(),
   literal: (kind, value) => encodePlanScalar(kind as Exclude<ScalarValueType, "long"> | "integer", value),
   value: (kind, raw) => stepScalar(kind === "integer" ? "long" : kind as ScalarValueType, raw),
@@ -2526,7 +2526,7 @@ export function __stepModel<Model, Fields, Token extends object, K extends (keyo
     const role = roleTokenStates.get(issued);
     if (role !== undefined) roles[name] = { role: role.role };
   }
-  return defineStepModel<Model, Fields, K, Concrete>(stepPackage, {
+  return defineStepModel<Model, Fields, K, Concrete>(__stepPackage, {
     type: entry.token.typeKey,
     key,
     concrete,

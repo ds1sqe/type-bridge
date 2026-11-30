@@ -1326,6 +1326,10 @@ pub const TYPESCRIPT_PUBLIC_RUNTIME_NAMES: &[&str] = &[
     "WriteResult",
     "connect",
     "connectProxy",
+    "cross",
+    "optional",
+    "plan",
+    "select",
     "count",
     "max",
     "mean",
@@ -1370,6 +1374,7 @@ pub const TYPESCRIPT_PUBLIC_SCHEMA_NAMES: &[&str] = &[
     "SEMANTIC_SCHEMA_FINGERPRINT",
     "SEMANTIC_SCHEMA_FINGERPRINT_JSON",
     "schemaAuthority",
+    "openMigrationCatalog",
 ];
 
 /// Fixed C query type suffixes sharing the package's nominal namespace.

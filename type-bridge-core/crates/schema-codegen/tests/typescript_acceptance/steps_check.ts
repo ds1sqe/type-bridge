@@ -3,7 +3,7 @@
 // only; the live suite runs the same shapes.
 import type { Database } from "@type-bridge/node";
 import { Many } from "./generated_plan_idioms/src/index.js";
-import { Actor, BaseActivity, Employee, Interaction, Manager, Membership, Party, Person, Robot, Score, count, cross, max, min, optional, plan, select, sum } from "./generated_package/src/index.js";
+import { Actor, BaseActivity, Employee, Interaction, Manager, Membership, Party, Person, Robot, Score, count, cross, max, min, optional, plan, qualifyingScore, select, sum } from "./generated_package/src/index.js";
 // The package root names every row type, attribute wrappers included.
 import type * as Models from "./generated_package/src/index.js";
 
@@ -95,6 +95,17 @@ export async function steps(): Promise<void> {
   await db.read(update);
   const i = await db.read(select(target, optional(lines), target.score, lines.nickname, target.valDatetime).limit(10));
   is<typeof i, [Models.Person, Models.Interaction | null, bigint | null, string | null, Date | null][]>(true);
+  const call = qualifyingScore(target, 1n);
+  const qualified = await db.read(select(call, qualifyingScore(target, call)));
+  is<typeof qualified, [bigint, bigint][]>(true);
+  // @ts-expect-error the function's first argument is a Person binding
+  qualifyingScore(Robot.get(1n), 1n);
+  // @ts-expect-error a loaded Person is not a binding
+  qualifyingScore(d[0]!, 1n);
+  // @ts-expect-error the minimum is an integer
+  qualifyingScore(target, "1");
+  // @ts-expect-error a stream-returning schema function has no step callable
+  type StreamFunction = typeof import("./generated_package/src/index.js").findEvents;
   const values = await db.read(select(target.score, target.score.add(1n), target.valDate, target.valDatetime, target.valDatetimeTz));
   is<typeof values, [bigint, bigint, Date, Date, Date][]>(true);
   const numeric = await db.read(select(target.score.div(2n).add(0.25), target.valDecimal.mod("2"), target.score.mod(2n)));

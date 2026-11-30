@@ -339,6 +339,8 @@ export interface StepModelSpec {
     readonly fields: Readonly<Record<string, StepFieldSpec>>;
     readonly roles: Readonly<Record<string, StepRoleSpec>>;
 }
+/** @internal A generated schema function with thing or scalar operands. */
+export declare function stepFunction<V>(pkg: StepPackage, name: string, kind: string, args: readonly (readonly [string | null, unknown])[]): Expr<never, V>;
 /** The number of rows. */
 export declare function count(): Agg<bigint, never>;
 /** The sum of a numeric value; 0 over no rows. */

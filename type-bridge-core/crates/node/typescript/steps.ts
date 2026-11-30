@@ -447,7 +447,19 @@ function isThing(value: unknown): value is StepBinding | StepInserted | StepInse
 
 function thingOf(value: unknown): NativeStepThing {
   if (isThing(value)) return value.thing;
-  throw new TypeError("a player is a binding or an insert of a model");
+  throw new TypeError("expected a model binding or insert");
+}
+
+/** @internal A generated schema function with thing or scalar operands. */
+export function stepFunction<V>(
+  pkg: StepPackage, name: string, kind: string, args: readonly (readonly [string | null, unknown])[],
+): Expr<never, V> {
+  return new StepExpr(pkg, kind, (self) => call(() => {
+    const values = args.map(([domain, value]) => domain === null
+      ? native().NodeStepValue.thing(thingOf(value))
+      : operand(pkg, domain, value, self));
+    return native().NodeStepValue.function(name, values);
+  })) as unknown as Expr<never, V>;
 }
 
 /** The program a plan builds, once. */

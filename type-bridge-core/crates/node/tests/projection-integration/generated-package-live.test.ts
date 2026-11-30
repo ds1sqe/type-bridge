@@ -2488,6 +2488,22 @@ test("generated step values read, write and stage directly and over the proxy", 
         assert.equal(model.deleted, false);
       }
 
+      const scored = Person.get(first);
+      const qualified = generated.qualifyingScore(scored, 1n);
+      const scores = select(qualified, generated.qualifyingScore(scored, qualified));
+      assert.match(String(scores.explain()), /qualifying-score\(/);
+      const raw: any = await database.executeQuery(
+        `match $p isa person, has identifier "${first}"; let $minimum = 1; let $score = qualifying-score($p, $minimum); fetch {"score": $score};`,
+      );
+      assert.equal(raw.answers.length, 1);
+      const expected = BigInt(raw.answers[0].score);
+      assert.deepEqual(await target.read(scores), [[expected, expected]]);
+      if (target === database) {
+        // Expected failure, core 12.2d: a bare field needs a value binding in TypeQL.
+        await assert.rejects(target.read(select(generated.qualifyingScore(scored, scored.score))),
+          (error: TypeBridgeError) => error.code === "provider_operation_failed" && error.failure?.code === "REP35");
+      }
+
       // The purchase: take a point from the first person and record that it acted on the second.
       const actor = Person.get(first).where(Person.score.gt(0n));
       const purchase = plan(

@@ -104,7 +104,7 @@ fn every_annotatable_doc_subject_reaches_safe_cross_target_documentation() {
     let typescript_models = std::str::from_utf8(typescript.get("src/models.ts").unwrap()).unwrap();
     let typescript_schema = std::str::from_utf8(typescript.get("src/schema.ts").unwrap()).unwrap();
     let typescript_functions =
-        std::str::from_utf8(typescript.get("src/functions.ts").unwrap()).unwrap();
+        std::str::from_utf8(typescript.get("src/legacy.ts").unwrap()).unwrap();
     assert!(typescript_models.contains(
         " * Type *\\/ documentation.\n * \n * Direct subtype of `actor`:\n * Sub *\\/ documentation."
     ));

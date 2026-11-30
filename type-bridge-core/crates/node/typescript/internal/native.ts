@@ -566,6 +566,8 @@ export interface NativeStepModule {
     get(type: string, key: string, value: NativeStepValue): NativeStepThing;
   };
   NodeStepValue: {
+    thing(thing: NativeStepThing): NativeStepValue;
+    function(name: string, args: NativeStepValue[]): NativeStepValue;
     literal(kind: string, value: unknown): NativeStepValue;
     arith(op: string, lhs: NativeStepValue, rhs: NativeStepValue): NativeStepValue;
   };

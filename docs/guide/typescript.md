@@ -179,6 +179,13 @@ even when its model is present. Without an optional column, value cells
 have their native read types, such as `bigint` for an integer and `Date`
 for a datetime.
 
+A schema function with a single required scalar result and model or scalar
+parameters is available from the generated package. Pass a binding for a
+model parameter and a literal or bound expression for a scalar parameter.
+For example, `select(qualifyingScore(person, 1n))` selects the integer
+returned by the schema's `qualifying-score` function as a `bigint`. Passing
+a bare field as a scalar argument currently raises TypeDB error `REP35`.
+
 Division returns a `number`. A remainder is a `bigint` for integer
 operands and a `number` for decimal or double operands.
 
