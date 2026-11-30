@@ -38,16 +38,18 @@ impl StepProjection {
         program: &type_bridge_orm::step_program::StepProgram,
         outcome: &type_bridge_orm::step_program::StepOutcome,
         origin: type_bridge_orm::ProjectedQueryOrigin,
+        limits: type_bridge_orm::QueryExecutionResourceLimits,
         layout: Option<&[StepSlot]>,
     ) -> PyResult<Py<PyAny>> {
-        use type_bridge_orm::step_rows::{RowModels, step_rows};
+        use type_bridge_orm::step_rows::{RowModels, step_rows_with_limits};
         let registry = self.registry()?;
         let proof = RowModels {
             installed: &self.0.projection,
             registry: &registry,
             origin,
         };
-        let wire = step_rows(program, outcome, Some(proof)).map_err(py_sdk_diagnostic)?;
+        let wire = step_rows_with_limits(program, outcome, Some(proof), limits.projected())
+            .map_err(py_sdk_diagnostic)?;
         if matches!(program.result(), StepResult::Count | StepResult::Exists) {
             return Ok(pythonize(py, wire.get("value").ok_or_else(step_cell_shape)?)?.unbind());
         }

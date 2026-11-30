@@ -663,16 +663,13 @@ impl PyStepProgram {
         transaction: PyRef<'_, crate::staged_transaction_runtime::PyStagedTransaction>,
     ) -> PyResult<PyStagedStep> {
         transaction
-            .with(|inner| {
-                self.program
-                    .stage(inner, Default::default())
-                    .map_err(|error| crate::staged_transaction_runtime::pending_error(&error))
-            })
+            .stage_step(&self.program)
             .map(|pending| PyStagedStep {
                 pending,
                 program: Arc::clone(&self.program),
                 projection: self.projection.clone(),
                 origin: transaction.origin(),
+                limits: transaction.step_limits(),
             })
     }
 }
@@ -684,6 +681,7 @@ pub(crate) struct PyStagedStep {
     program: Arc<StepProgram>,
     projection: Option<StepProjection>,
     origin: type_bridge_orm::ProjectedQueryOrigin,
+    limits: type_bridge_orm::QueryExecutionResourceLimits,
 }
 
 #[pymethods]
@@ -707,6 +705,7 @@ impl PyStagedStep {
             &self.program,
             &outcome,
             self.origin.clone(),
+            self.limits,
             layout.as_deref(),
         )
     }

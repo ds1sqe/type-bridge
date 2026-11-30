@@ -27,6 +27,8 @@ if TYPE_CHECKING:
         MigrationCancellation,
         PyManagedDatabaseDeletionPlan,
         PyTransactionContext,
+        QueryCancellation,
+        QueryExecutionResourceLimits,
         QueryLimits,
         RawTransaction,
         _CustomRootCaSnapshot,
@@ -716,8 +718,15 @@ class Database(StepConnection):
         )
         return TransactionContext(self, tx_type)
 
-    def _open_step_transaction(self, kind: Literal["read", "write"]) -> StagedTransaction:
-        return self.staged_transaction(kind)
+    def _open_step_transaction(
+        self,
+        kind: Literal["read", "write"],
+        limits: tuple[QueryExecutionResourceLimits, ...],
+        tokens: tuple[QueryCancellation, ...],
+    ) -> StagedTransaction:
+        from type_bridge._native import core_database_for
+
+        return core_database_for(self)._step_transaction(kind, limits, tokens)
 
     def staged_transaction(
         self,

@@ -1147,8 +1147,8 @@ pub(super) fn emit(
     } else {
         ""
     };
-    init.push_str("from .._runtime import connect as _native_direct, DirectConnectionPolicy as DirectConnectionPolicy, DirectTlsMode as DirectTlsMode\nfrom .._query import connect_proxy as _native_proxy\nfrom type_bridge._step_connection import _direct_factory, _proxy_factory  # pyright: ignore[reportPrivateUsage]\n");
-    let factories = "connect = _direct_factory(_native_direct, _registry)\nconnect_proxy = _proxy_factory(_native_proxy, _registry)\n";
+    init.push_str("from .._runtime import connect as _native_direct, DirectConnectionPolicy as DirectConnectionPolicy, DirectTlsMode as DirectTlsMode\nfrom .._query import connect_proxy as _native_proxy\nfrom type_bridge._step_connection import _async_factory, _direct_factory, _proxy_factory  # pyright: ignore[reportPrivateUsage]\n");
+    let factories = "connect = _direct_factory(_native_direct, _registry)\nconnect_proxy = _proxy_factory(_native_proxy, _registry)\nconnect_async = _async_factory(connect)\nconnect_proxy_async = _async_factory(connect_proxy)\n";
     let registry_stub = "from type_bridge_core import _ModelRegistry  # pyright: ignore[reportPrivateUsage]\n_registry: _ModelRegistry\n";
     files.push((
         "models/__init__.pyi".into(),

@@ -271,6 +271,8 @@ pub(crate) fn explanation_json(
 #[derive(Clone)]
 pub(crate) struct PyQueryExecutionResourceLimits {
     inner: QueryExecutionResourceLimits,
+    // Unspecified constructor dimensions inherit from a derived handle's parent.
+    ceiling: QueryExecutionResourceLimits,
 }
 
 impl PyQueryExecutionResourceLimits {
@@ -279,7 +281,17 @@ impl PyQueryExecutionResourceLimits {
     }
 
     pub(crate) const fn from_inner(inner: QueryExecutionResourceLimits) -> Self {
-        Self { inner }
+        Self {
+            inner,
+            ceiling: inner,
+        }
+    }
+
+    pub(crate) fn apply_to(
+        &self,
+        parent: QueryExecutionResourceLimits,
+    ) -> QueryExecutionResourceLimits {
+        self.ceiling.constrained_by(parent)
     }
 }
 
@@ -356,7 +368,20 @@ impl PyQueryExecutionResourceLimits {
         }
         .validate()
         .map_err(|refusal| PyValueError::new_err(refusal.to_string()))?;
-        Ok(Self { inner })
+        let ceiling = QueryExecutionResourceLimits {
+            timeout_milliseconds: timeout_milliseconds
+                .map_or(type_bridge_orm::QueryTimeout::NONE, |_| {
+                    inner.timeout_milliseconds
+                }),
+            items: items.map_or(u64::MAX, |_| inner.items),
+            bytes: bytes.map_or(u64::MAX, |_| inner.bytes),
+            graph_nodes: graph_nodes.map_or(u64::MAX, |_| inner.graph_nodes),
+            attribute_values: attribute_values.map_or(u64::MAX, |_| inner.attribute_values),
+            collection_members: collection_members.map_or(u64::MAX, |_| inner.collection_members),
+            role_players: role_players.map_or(u64::MAX, |_| inner.role_players),
+            ..inner
+        };
+        Ok(Self { inner, ceiling })
     }
 
     #[getter]
@@ -409,12 +434,31 @@ impl PyQueryExecutionResourceLimits {
 #[pyclass(name = "QueryCancellation", frozen, from_py_object)]
 #[derive(Clone)]
 pub(crate) struct PyQueryCancellation {
-    inner: AnswerCancellation,
+    inner: Arc<AnswerCancellation>,
+    // Only live transactions which combined this token with another subscribe.
+    listeners: Arc<std::sync::Mutex<Vec<std::sync::Weak<AnswerCancellation>>>>,
 }
 
 impl PyQueryCancellation {
     pub(crate) fn inner(&self) -> AnswerCancellation {
-        self.inner.clone()
+        self.inner.as_ref().clone()
+    }
+
+    pub(crate) fn combined(tokens: &[Self]) -> Arc<AnswerCancellation> {
+        if let [only] = tokens {
+            return Arc::clone(&only.inner);
+        }
+        let signal = Arc::new(AnswerCancellation::default());
+        for token in tokens {
+            let mut listeners = token.listeners.lock().expect("cancellation lock poisoned");
+            if token.inner.is_cancelled() {
+                signal.cancel();
+                break;
+            }
+            listeners.retain(|entry| entry.strong_count() != 0);
+            listeners.push(Arc::downgrade(&signal));
+        }
+        signal
     }
 }
 
@@ -423,12 +467,17 @@ impl PyQueryCancellation {
     #[new]
     pub(crate) fn new() -> Self {
         Self {
-            inner: AnswerCancellation::default(),
+            inner: Arc::default(),
+            listeners: Arc::default(),
         }
     }
 
     pub(crate) fn cancel(&self) {
+        let mut listeners = self.listeners.lock().expect("cancellation lock poisoned");
         self.inner.cancel();
+        for signal in listeners.drain(..).filter_map(|entry| entry.upgrade()) {
+            signal.cancel();
+        }
     }
 
     #[getter]
@@ -2560,6 +2609,37 @@ mod tests {
             assert_eq!(
                 details["execution_timeline"],
                 expected["details"]["execution_timeline"]
+            );
+        });
+    }
+
+    #[test]
+    fn derived_limits_inherit_omitted_dimensions_even_above_the_constructor_defaults() {
+        crate::test_python::initialize();
+        Python::attach(|py| {
+            let parent = QueryExecutionResourceLimits {
+                bytes: QueryExecutionResourceLimits::default().bytes + 1,
+                graph_nodes: 7,
+                statements: Some(12),
+                collect_phase_timestamps: true,
+                ..Default::default()
+            };
+            let high = 9u32.into_pyobject(py).unwrap();
+            let patch = PyQueryExecutionResourceLimits::new(
+                None,
+                Some(high.as_any()),
+                None,
+                Some(high.as_any()),
+                None,
+                None,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+            assert_eq!(
+                patch.apply_to(parent),
+                QueryExecutionResourceLimits { items: 9, ..parent }
             );
         });
     }

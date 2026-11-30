@@ -292,6 +292,12 @@ class PyDatabase:
     ) -> PyManagedDatabaseDeletionPlan: ...
     def server_version(self) -> str | None: ...
     def transaction(self, transaction_type: str = "read") -> PyTransactionContext: ...
+    def _step_transaction(
+        self,
+        kind: Literal["read", "write"],
+        limits: tuple[QueryExecutionResourceLimits, ...],
+        tokens: tuple[QueryCancellation, ...],
+    ) -> Transaction: ...
     def staged_transaction(
         self,
         kind: Literal["read", "write", "schema"] | None = None,
@@ -1126,7 +1132,12 @@ class ProxyConnection:
     def answer_limits(self) -> QueryExecutionResourceLimits: ...
     @property
     def query_limits(self) -> QueryLimits: ...
-    def _step_transaction(self, kind: Literal["read", "write"]) -> Transaction: ...
+    def _step_transaction(
+        self,
+        kind: Literal["read", "write"],
+        limits: tuple[QueryExecutionResourceLimits, ...],
+        tokens: tuple[QueryCancellation, ...],
+    ) -> Transaction: ...
     def transaction(
         self,
         kind: Literal["read", "write", "schema"] | None = None,

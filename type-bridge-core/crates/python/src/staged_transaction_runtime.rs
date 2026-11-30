@@ -21,7 +21,7 @@ use type_bridge_orm::ProviderRuntimeOwner;
 use type_bridge_orm::plan_authority::QueryAuthority;
 use type_bridge_orm::session::staged::{
     CommitError, Pending, PendingError, PlanAnswer, Transaction, TransactionKind,
-    merge_plan_answers,
+    TransactionOptions, merge_plan_answers,
 };
 
 /// Shared transaction configuration; absent timeout inherits the connection.
@@ -29,9 +29,8 @@ pub(crate) fn staged_options(
     kind: Option<&str>,
     timeout: Option<Bound<'_, PyAny>>,
     collect: bool,
-) -> PyResult<type_bridge_orm::session::staged::TransactionOptions> {
-    let mut options = type_bridge_orm::session::staged::TransactionOptions::default()
-        .with_collect_phase_timestamps(collect);
+) -> PyResult<TransactionOptions> {
+    let mut options = TransactionOptions::default().with_collect_phase_timestamps(collect);
     if let Some(kind) = kind {
         options = options.with_kind(parse_kind(kind)?);
     }
@@ -91,6 +90,54 @@ fn busy() -> PyErr {
     crate::errors::table_error(type_bridge_contract::error_code::ErrorCode::TRANSACTION_BUSY)
 }
 
+/// Captured once per step block, shared with its proofs and atomic commit.
+pub(crate) struct StepPolicy {
+    pub(crate) limits: QueryExecutionResourceLimits,
+    pub(crate) deadline: QueryExecutionDeadline,
+    pub(crate) cancellation: Arc<AnswerCancellation>,
+    statements: std::sync::atomic::AtomicUsize,
+}
+
+impl StepPolicy {
+    pub(crate) fn new(
+        parent: QueryExecutionResourceLimits,
+        patches: &[crate::match_runtime::PyQueryExecutionResourceLimits],
+        tokens: &[crate::match_runtime::PyQueryCancellation],
+    ) -> PyResult<Self> {
+        let limits = patches.iter().fold(parent, |p, patch| patch.apply_to(p));
+        let deadline = QueryExecutionDeadline::for_limits(limits);
+        let cancellation = crate::match_runtime::PyQueryCancellation::combined(tokens);
+        deadline.check(&cancellation).map_err(py_sdk_diagnostic)?;
+        Ok(Self {
+            limits,
+            deadline,
+            cancellation,
+            statements: Default::default(),
+        })
+    }
+
+    pub(crate) fn options(&self, kind: &str) -> PyResult<TransactionOptions> {
+        use type_bridge_orm::session::backend::{AnswerLimits, BoundedAnswerLimits};
+        let p = self.limits;
+        Ok(TransactionOptions::default()
+            .with_kind(parse_kind(kind)?)
+            .with_timeout(p.timeout_milliseconds)
+            .with_collect_phase_timestamps(p.collect_phase_timestamps)
+            .with_answer_limits(AnswerLimits {
+                answer: BoundedAnswerLimits {
+                    max_items: p.items,
+                    max_bytes: p.bytes,
+                    deadline: None,
+                    cancellation: self.cancellation.as_ref().clone(),
+                },
+                max_graph_nodes: p.graph_nodes,
+                max_attribute_values: p.attribute_values,
+                max_collection_members: p.collection_members,
+                max_role_players: p.role_players,
+            }))
+    }
+}
+
 /// A logical transaction: stage plans, then commit them as one provider
 /// transaction. Reusable after commit or rollback until closed.
 #[pyclass(name = "Transaction", frozen)]
@@ -101,6 +148,7 @@ pub(crate) struct PyStagedTransaction {
     // Decodes staged plan bytes; a direct transaction stages built plans only.
     authority: Option<Arc<QueryAuthority>>,
     commit_on_exit: bool,
+    step_policy: Option<StepPolicy>,
     origin: type_bridge_orm::ProjectedQueryOrigin,
 }
 
@@ -116,8 +164,67 @@ impl PyStagedTransaction {
             runtime,
             authority,
             commit_on_exit,
+            step_policy: None,
             origin: type_bridge_orm::ProjectedQueryOrigin::remote_unbound(),
         }
+    }
+
+    pub(crate) fn with_step_policy(mut self, policy: StepPolicy) -> Self {
+        self.step_policy = Some(policy);
+        self
+    }
+
+    pub(crate) fn step_limits(&self) -> QueryExecutionResourceLimits {
+        self.step_policy
+            .as_ref()
+            .map(|policy| policy.limits)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn stage_step(
+        &self,
+        program: &type_bridge_orm::step_program::StepProgram,
+    ) -> PyResult<type_bridge_orm::step_program::StagedStep> {
+        use std::sync::atomic::Ordering;
+        self.with(|transaction| {
+            let limits = self.step_limits();
+            // Model groups enforce their own ceiling. Count the whole step block,
+            // including raw count/reduction plans, under the same transaction lock.
+            let mut count = None;
+            if let Some(policy) = &self.step_policy {
+                policy
+                    .deadline
+                    .check(&policy.cancellation)
+                    .map_err(py_sdk_diagnostic)?;
+                if let Some(cap) = limits.statements {
+                    let total = program.plans().iter().fold(
+                        policy.statements.load(Ordering::Relaxed),
+                        |n, p| {
+                            let (read, write) = p.statement_counts();
+                            n.saturating_add(read + write)
+                        },
+                    );
+                    if total > cap as usize {
+                        return Err(crate::errors::contract_error(
+                            &type_bridge_contract::execution_limits::diagnostic(
+                                type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
+                                type_bridge_contract::execution_limits::scope::STAGED_MODEL_STACK,
+                                total as u64,
+                                u64::from(cap),
+                            ),
+                        ));
+                    }
+                    count = Some((&policy.statements, total));
+                }
+            }
+            let pending = program
+                .stage(transaction, limits)
+                .map_err(|e| pending_error(&e))?;
+            if let Some((counter, total)) = count {
+                counter.store(total, Ordering::Relaxed);
+            }
+            Ok(pending)
+        })
     }
 
     pub(crate) fn with_origin(mut self, origin: type_bridge_orm::ProjectedQueryOrigin) -> Self {
@@ -195,7 +302,17 @@ impl PyStagedTransaction {
             py,
             self.runtime.as_ref(),
             async {
-                let result = transaction.commit().await;
+                let result = if let Some(policy) = &self.step_policy {
+                    let limits = policy.limits.direct_with_deadline(
+                        policy.cancellation.as_ref().clone(),
+                        policy.deadline,
+                    );
+                    transaction
+                        .commit_with_policy(policy.deadline, &limits)
+                        .await
+                } else {
+                    transaction.commit().await
+                };
                 (transaction, result)
             }
             // The provider may poll on another thread; the span follows it.

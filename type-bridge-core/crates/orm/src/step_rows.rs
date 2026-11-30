@@ -72,6 +72,17 @@ pub fn step_rows(
     outcome: &StepOutcome,
     models: Option<RowModels<'_>>,
 ) -> Result<Json, SdkExecutionDiagnostic> {
+    step_rows_with_limits(program, outcome, models, Default::default())
+}
+
+/// Serialize a committed answer using the same materialization ceilings as its proof.
+#[doc(hidden)]
+pub fn step_rows_with_limits(
+    program: &StepProgram,
+    outcome: &StepOutcome,
+    models: Option<RowModels<'_>>,
+    limits: crate::projected_query::ProjectedQueryMaterializationLimits,
+) -> Result<Json, SdkExecutionDiagnostic> {
     match outcome {
         StepOutcome::Count(count) => Ok(json!({"kind": "count", "value": count})),
         StepOutcome::Exists(exists) => Ok(json!({"kind": "exists", "value": exists})),
@@ -95,7 +106,7 @@ pub fn step_rows(
                 registry,
                 proof.request(),
                 proof.result(),
-                Default::default(),
+                limits,
                 &AnswerCancellation::default(),
                 None,
             )?;
@@ -109,7 +120,7 @@ pub fn step_rows(
                     registry,
                     column.request(),
                     column.result(),
-                    Default::default(),
+                    limits,
                     &AnswerCancellation::default(),
                     None,
                 )?;

@@ -984,6 +984,30 @@ impl PyDatabase {
         })
     }
 
+    fn _step_transaction(
+        &self,
+        kind: &str,
+        limits: Vec<crate::match_runtime::PyQueryExecutionResourceLimits>,
+        tokens: Vec<crate::match_runtime::PyQueryCancellation>,
+    ) -> PyResult<crate::staged_transaction_runtime::PyStagedTransaction> {
+        use crate::staged_transaction_runtime::{PyStagedTransaction, StepPolicy};
+        let policy = StepPolicy::new(
+            self.db.answer_limits().unwrap_or_default(),
+            &limits,
+            &tokens,
+        )?;
+        Ok(PyStagedTransaction::new(
+            self.db.transaction(policy.options(kind)?),
+            Arc::clone(&self.runtime),
+            None,
+            true,
+        )
+        .with_origin(type_bridge_orm::ProjectedQueryOrigin::for_database(
+            &self.db,
+        ))
+        .with_step_policy(policy))
+    }
+
     /// Create a deferred staged transaction; nothing opens until commit.
     /// An omitted kind is inferred from the staged writes. The released
     /// `transaction()` keeps its eager context. Timeout defaults to 60000 ms;

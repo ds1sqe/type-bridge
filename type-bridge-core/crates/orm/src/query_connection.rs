@@ -535,14 +535,27 @@ impl ProxyQueryConnection {
         options: TransactionOptions,
         cancellation: &AnswerCancellation,
     ) -> Result<Transaction, QueryTargetError> {
+        self.staged_transaction_with_deadline(
+            options,
+            cancellation,
+            QueryExecutionDeadline::for_limits(self.answer_limits),
+        )
+        .await
+    }
+
+    /// Share a call's deadline with capability discovery and the later commit.
+    #[doc(hidden)]
+    pub async fn staged_transaction_with_deadline(
+        &self,
+        options: TransactionOptions,
+        cancellation: &AnswerCancellation,
+        deadline: QueryExecutionDeadline,
+    ) -> Result<Transaction, QueryTargetError> {
         let route = self.route.clone().ok_or_else(|| {
             SdkExecutionDiagnostic::provider_failure(SdkProviderOperation::Connect)
         })?;
         let advertisement = self
-            .ensure_staged_advertisement(
-                QueryExecutionDeadline::for_limits(self.answer_limits),
-                cancellation,
-            )
+            .ensure_staged_advertisement(deadline, cancellation)
             .await?;
         self.staged(route, &advertisement, options)
             .map_err(Into::into)

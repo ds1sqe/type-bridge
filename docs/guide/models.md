@@ -218,3 +218,26 @@ staged statements in order on clean exit. Read each handle with
 `result()` after the block succeeds. An exception in the block discards
 the staged work. Models returned by a delete have `deleted == True` and
 retain their fields and IID from before deletion.
+
+Use `db.with_limits(QueryExecutionResourceLimits(...))` to tighten the
+budget for a call or a block. Each supplied dimension is clamped to its
+parent’s ceiling. Omitted dimensions inherit that ceiling. The derived
+handle shares the connection, so other callers keep their own budgets.
+`db.with_cancellation(token)` accepts a `QueryCancellation` and retains
+any parent tokens. Both policy classes are available from `type_bridge_core`.
+
+For asyncio, await the generated `models.connect_async(policy)` or
+`models.connect_proxy_async(endpoint, ...)`. Await individual reads and
+writes. In an async block, stage locally and read the committed results
+after exit.
+
+```python
+adb = await connect_async(policy)
+try:
+    async with adb.read() as tx:
+        found = tx.stage(Item.get("ABC"))
+        total = tx.stage(Item.all().count())
+    item, size = found.result(), total.result()
+finally:
+    await adb.close()
+```

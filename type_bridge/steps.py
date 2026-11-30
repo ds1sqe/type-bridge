@@ -26,7 +26,7 @@ from type_bridge_core import (
     _StepValue,
 )
 
-from ._step_connection import Staged, StagedTransaction, StepConnection
+from ._step_connection import AsyncStepConnection, Staged, StagedTransaction, StepConnection
 from ._step_results import (
     Group,
     Plan,
@@ -51,6 +51,7 @@ from ._step_results import (
 )
 
 __all__ = [
+    "AsyncStepConnection",
     "Column",
     "Condition",
     "Cross",

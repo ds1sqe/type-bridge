@@ -2059,7 +2059,10 @@ impl Transaction {
         self.commit_controlled(deadline, None).await
     }
 
-    pub(crate) async fn commit_with_policy(
+    /// Commit a staged stack with its caller's answer policy and cancellation.
+    /// A dispatched write without a verified reply retains its unknown outcome.
+    #[doc(hidden)]
+    pub async fn commit_with_policy(
         &mut self,
         deadline: crate::QueryExecutionDeadline,
         limits: &MatchExecutionLimits,

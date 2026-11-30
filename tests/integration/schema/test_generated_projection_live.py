@@ -3521,6 +3521,131 @@ def test_generated_step_firing_live(
         assert db.read(empty.reduce(m.count(), m.min_(empty.counter_value))) == (0, None)
 
 
+@pytest.mark.parametrize("transport", ["direct", "proxy"])
+def test_generated_step_async_policy_live(
+    clean_db: Database, generated_package: ModuleType, tmp_path: Path, transport: str
+) -> None:
+    _, schema, _ = _acceptance_contract(clean_db)
+    clean_db.execute_query(schema.read_text(), transaction_type="schema")
+    m = importlib.import_module(f"{generated_package.__name__}.models")
+    counts = m.Counter.all()
+    with ExitStack() as stack:
+        if transport == "direct":
+            policy = m.DirectConnectionPolicy(
+                clean_db.address,
+                clean_db.database_name,
+                http_port=clean_db.http_port,
+                username=clean_db.username,
+                password=clean_db.password,
+            )
+            sync = m.connect(policy)
+            stack.callback(sync.close)
+            connect = functools.partial(m.connect_async, policy)
+        else:
+            endpoint = stack.enter_context(
+                _generated_proxy_server(
+                    clean_db, generated_package, tmp_path, tmp_path / "requests.jsonl"
+                )
+            )
+            sync = m.connect_proxy(endpoint)
+            connect = functools.partial(m.connect_proxy_async, endpoint)
+
+        async def check() -> None:
+            db = await connect()
+            try:
+                first = await db.write(m.Counter.insert(counter_value=1))
+                async with db.write() as tx:
+                    second = tx.stage(m.Counter.insert(counter_value=2))
+                    both = tx.stage(counts.count())
+                    with pytest.raises(TypeBridgeError) as unavailable:
+                        second.result()
+                    assert unavailable.value.code == "transaction_not_committed"
+                assert both.result() == 2
+                assert await db.read(counts.sort(m.Counter.counter_value)) == [
+                    first,
+                    second.result(),
+                ]
+                assert sync.read(counts.sort(m.Counter.counter_value)) == [first, second.result()]
+
+                # A looser item request cannot widen the parent. A separately
+                # tightened statement budget also applies to scalar-only blocks.
+                parent = db.with_limits(QueryExecutionResourceLimits(items=1))
+                child = parent.with_limits(QueryExecutionResourceLimits(items=100, statements=1))
+                with pytest.raises(TypeBridgeError) as refused:
+                    await child.read(m.select(counts.counter_value))
+                assert refused.value.code == "processed_item_limit"
+                with pytest.raises(TypeBridgeError) as refused:
+                    async with child.read() as tx:
+                        tx.stage(counts.count())
+                        tx.stage(counts.count())
+                assert refused.value.code == "statement_count_limit"
+                # A deadline begins when the block opens. A child cannot
+                # disable that deadline by requesting an unbounded timeout.
+                timed = db.with_limits(
+                    QueryExecutionResourceLimits(timeout_milliseconds=150)
+                ).with_limits(QueryExecutionResourceLimits(timeout_milliseconds=0))
+                with pytest.raises(TypeBridgeError) as expired:
+                    async with timed.write() as tx:
+                        tx.stage(m.Counter.insert(counter_value=9))
+                        await asyncio.sleep(0.2)
+                assert expired.value.code == "transaction_deadline_exceeded"
+                sibling = db.with_limits(QueryExecutionResourceLimits(statements=1))
+                assert await sibling.read(counts.count()) == 2
+
+                # Both the inherited and the local cancellation can veto an
+                # already-staged write, without cancelling the other token.
+                for cancel_parent in (True, False):
+                    inherited, local = QueryCancellation(), QueryCancellation()
+                    view = db.with_cancellation(inherited).with_cancellation(local)
+                    pending = None
+                    with pytest.raises(TypeBridgeError) as cancelled:
+                        async with view.write() as tx:
+                            pending = tx.stage(m.Counter.insert(counter_value=3))
+                            (inherited if cancel_parent else local).cancel()
+                    assert cancelled.value.code == "provider_cancelled"
+                    assert pending is not None
+                    with pytest.raises(TypeBridgeError) as failed:
+                        pending.result()
+                    assert failed.value.code == "provider_cancelled"
+                    assert inherited.is_cancelled != local.is_cancelled
+                    with pytest.raises(TypeBridgeError) as early:
+                        await view.read(counts)
+                    assert early.value.code == "provider_cancelled"
+
+                with pytest.raises(TypeBridgeError) as refused:
+                    await parent.write(counts.set(counter_value=4))
+                assert refused.value.code == "processed_item_limit"
+                with pytest.raises(LookupError):
+                    async with db.write() as tx:
+                        tx.stage(m.Counter.insert(counter_value=5))
+                        raise LookupError
+
+                # Commit makes a pending result independent of subsequent
+                # cancellation and of its opening view's lifetime.
+                token = QueryCancellation()
+                view = db.with_cancellation(token)
+                async with view.read() as tx:
+                    resolved = tx.stage(counts.sort(m.Counter.counter_value))
+                token.cancel()
+                await view.close()
+                assert resolved.result() == [first, second.result()]
+                assert await db.read(counts.count()) == 2
+                with pytest.raises(TypeBridgeError) as sync_refused:
+                    sync.with_limits(QueryExecutionResourceLimits(bytes=1)).read(counts)
+                assert sync_refused.value.code == "response_byte_limit"
+                with pytest.raises(TypeBridgeError) as sync_cancelled:
+                    sync.with_cancellation(token).write(m.Counter.insert(counter_value=6))
+                assert sync_cancelled.value.code == "provider_cancelled"
+                assert sync.read(counts.count()) == 2
+            finally:
+                await db.close()
+            with pytest.raises(TypeBridgeError) as closed:
+                await db.read(counts)
+            assert closed.value.code == "query_resource_closed"
+
+        asyncio.run(check())
+
+
 def test_generated_temporal_fidelity_live(
     clean_db: Database,
     generated_package: ModuleType,

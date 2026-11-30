@@ -1,15 +1,19 @@
 """Projection columns, terminal result types and read/write composition."""
 
+import asyncio
 from decimal import Decimal
 from typing import assert_type
 
 from input_models.models import (
+    DirectConnectionPolicy,
     Item,
     Purchase,
     Sample,
     Sku,
     Stock,
     collect,
+    connect_async,
+    connect_proxy_async,
     count,
     cross,
     max_,
@@ -21,9 +25,10 @@ from input_models.models import (
     std,
     sum_,
 )
+from type_bridge_core import QueryCancellation, QueryExecutionResourceLimits
 
 from type_bridge.plan import ExecutionProgramExplanation
-from type_bridge.steps import Staged, StepConnection
+from type_bridge.steps import AsyncStepConnection, Staged, StepConnection
 
 
 def result_types(db: StepConnection) -> None:
@@ -122,3 +127,26 @@ def rejected(db: StepConnection) -> None:
     i.sort(Sample.span)  # E: duration_sort:reportArgumentType
     i.sort(Sample.all().span)  # E: many_duration_sort:reportArgumentType
     sum_(i.sku)  # E: text_sum:reportCallIssue,reportArgumentType
+
+
+async def asynchronous(policy: DirectConnectionPolicy) -> None:
+    direct = assert_type(await connect_async(policy), AsyncStepConnection)
+    db = assert_type(
+        await connect_proxy_async("http://localhost", headers=[("X-Test", "1")]),
+        AsyncStepConnection,
+    )
+    view = direct.with_limits(QueryExecutionResourceLimits(items=3)).with_cancellation(
+        QueryCancellation()
+    )
+    assert_type(await asyncio.create_task(view.read(Item.get("a"))), Item | None)
+    assert_type(await db.write(Item.insert(sku="b", stock=1)), Item)
+    async with db.write() as tx:
+        inserted = assert_type(tx.stage(Item.insert(sku="c", stock=1)), Staged[Item])
+    assert_type(inserted.result(), Item)
+    async with view.read() as reader:
+        counted = reader.stage(Item.all().count())
+        reader.stage(Item.insert(sku="d", stock=1))  # E: async_read_stage_write:reportArgumentType
+    assert_type(counted.result(), int)
+    await db.read(Item.insert(sku="d", stock=1))  # E: async_read_write:reportArgumentType
+    await direct.close()
+    await db.close()

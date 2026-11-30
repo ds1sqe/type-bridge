@@ -231,14 +231,44 @@ impl PyProxyConnection {
 
     /// The positional step serializer needs this authenticated target's
     /// identity to materialize pre-delete snapshots.
-    fn _step_transaction(&self, py: Python<'_>, kind: &str) -> PyResult<PyStagedTransaction> {
+    fn _step_transaction(
+        &self,
+        py: Python<'_>,
+        kind: &str,
+        limits: Vec<PyQueryExecutionResourceLimits>,
+        tokens: Vec<PyQueryCancellation>,
+    ) -> PyResult<PyStagedTransaction> {
+        let policy = crate::staged_transaction_runtime::StepPolicy::new(
+            self.connection.answer_limits(),
+            &limits,
+            &tokens,
+        )?;
+        let transaction = provider_block_on(
+            py,
+            self.runtime.as_ref(),
+            self.connection.staged_transaction_with_deadline(
+                policy.options(kind)?,
+                &policy.cancellation,
+                policy.deadline,
+            ),
+        )
+        .map_err(|e| {
+            py_sdk_diagnostic(e.into_diagnostic(
+                type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Connect,
+            ))
+        })?;
         let origin = type_bridge_orm::ProjectedQueryOrigin::for_target(
             &type_bridge_orm::QueryTarget::Proxy(self.connection()),
         )
         .map_err(py_sdk_diagnostic)?;
-        Ok(self
-            .transaction(py, Some(kind), None, true)?
-            .with_origin(origin))
+        Ok(PyStagedTransaction::new(
+            transaction,
+            Arc::clone(&self.runtime),
+            Some(Arc::clone(&self.authority)),
+            true,
+        )
+        .with_origin(origin)
+        .with_step_policy(policy))
     }
 
     /// Fetch the server's schema-authority fingerprint on demand: the 64-hex
