@@ -52,6 +52,14 @@ def generated(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ModuleType]:
         yield importlib.import_module("input_models.models")
 
 
+def test_step_scalar_function_operands(generated: ModuleType) -> None:
+    item = generated.Item.all()
+    increment = generated.functions.increment
+    for predicate in (increment(generated.Item.stock) > 0, increment(item.stock) <= item.stock):
+        stmt = _StepProgram(item.where(predicate)._thing.step(), generated.Item.__tb_registry__)
+        assert json.loads(stmt.explain_json())["steps"]
+
+
 def test_step_program_uses_installed_model_authority(generated: ModuleType) -> None:
     registry = generated.Item.__tb_registry__
     managed = importlib.import_module("input_models._runtime")._package_runtime_projection
@@ -76,6 +84,13 @@ def test_step_program_uses_installed_model_authority(generated: ModuleType) -> N
     assert program.plan_bytes() == legacy.plan_bytes()
     assert program.explain_json() == legacy.explain_json()
     assert json.loads(program.explain_json())["steps"]
+
+    assert not hasattr(generated.AlternateItem, "get")
+    assert not hasattr(generated.AbstractItem, "all")
+    assert not hasattr(generated.AbstractItem, "get")
+    assert generated.FinalItem.get("A")._thing.step()
+    with pytest.raises(TypeBridgeError, match="field_value_attribute_mismatch"):
+        generated.Item.get(generated.Code("A"))
 
     unknown = _StepThing.exact('{"kind":"entity","label":"uninstalled"}')
     with pytest.raises(TypeBridgeError) as caught:

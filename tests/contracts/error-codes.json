@@ -1431,6 +1431,11 @@
       "message": "A role player has no complete hydrated row"
     },
     {
+      "category": "invalid_input",
+      "code": "condition_used_as_bool",
+      "message": "a step condition has no truth value; combine conditions with &, | or ~"
+    },
+    {
       "category": "invalid_contract",
       "code": "conflicting_typeql_kind",
       "message": "Conflicting typeql kind"
@@ -10164,6 +10169,11 @@
       "category": "resource_limit",
       "code": "statement_size_limit",
       "message": "One indivisible input or plan cannot fit in a single statement"
+    },
+    {
+      "category": "invalid_input",
+      "code": "step_class_field_owner_mismatch",
+      "message": "a class-level step field must belong to the model being refined"
     },
     {
       "category": "integrity",

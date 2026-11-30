@@ -10,6 +10,7 @@ attributes:
   stamp: { value: datetime }
   zoned: { value: datetime-tz }
   span: { value: duration }
+  code: { value: string }
   get: { value: string }
   model-dump: { value: string }
 entities:
@@ -20,6 +21,15 @@ entities:
       tags: { card: { min: 0, max: 2 } }
       get: { card: { min: 0, max: 1 } }
       model-dump: { card: { min: 0, max: 1 } }
+  alternate-item:
+    sub: item
+    owns:
+      code: { key: true }
+  abstract-item:
+    sub: item
+    abstract: true
+  final-item:
+    sub: abstract-item
   sample:
     owns:
       flag: { card: 1 }
@@ -37,3 +47,13 @@ plays:
   item:
     purchase:
       product: {}
+functions:
+  increment:
+    parameters:
+      - { name: input, type: integer }
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          let $answer = $input + 1;
+        return first $answer;

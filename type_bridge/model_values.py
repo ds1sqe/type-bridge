@@ -198,14 +198,14 @@ class FieldToken[V]:
     name: str
 
 
-class FieldDescriptor[R, W, V]:
+class StepDescriptor[R, W, V]:
     """Return the schema token on a class and the stored field on an instance."""
 
-    def __init__(self, owner: type[object], name: str, projected: str) -> None:
+    def __init__(self, name: str, token: V) -> None:
         self.name = name
-        self.token = FieldToken[V](owner, projected)
+        self.token = token
 
-    def __get__(self, obj: object, owner: type[object]) -> FieldToken[V] | R:
+    def __get__(self, obj: object, owner: type[object]) -> V | R:
         if obj is None:
             return self.token
         return cast(R, vars(obj)[self.name])
@@ -215,9 +215,17 @@ class FieldDescriptor[R, W, V]:
         setattr(obj, self.name, value)
 
 
+class FieldDescriptor[R, W, V](StepDescriptor[R, W, FieldToken[V]]):
+    """A plain field token for references and previously generated packages."""
+
+    def __init__(self, owner: type[object], name: str, projected: str) -> None:
+        super().__init__(name, FieldToken[V](owner, projected))
+
+
 class Model(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, validate_assignment=True)
     __tb_registry__: ClassVar[_ModelRegistry]
+    __tb_step_members__: ClassVar[dict[str, tuple[str, str, str]]] = {}
     __tb_field_names__: ClassVar[dict[str, str]] = {}
     __model_form__: ClassVar[str] = "complete"
     __type_id__: ClassVar[str]
@@ -340,7 +348,9 @@ def _install(  # pyright: ignore[reportUnusedFunction]
     authority: bytes,
     models: list[tuple[type[object], type[Model] | None]],
     structs: list[type[object]],
-) -> None:
+) -> _ModelRegistry:
+    from .steps import IidDescriptor, _member  # pyright: ignore[reportPrivateUsage]
+
     namespace = {c.__name__: c for pair in models for c in pair if c is not None}
     for cls in namespace.values():
         if issubclass(cls, Model):
@@ -355,6 +365,12 @@ def _install(  # pyright: ignore[reportUnusedFunction]
             projected_names = {name: raw for raw, name in cls.__tb_field_names__.items()}
             for name in cls.model_fields:
                 token_name = projected_names.get(name, name)
-                type.__setattr__(
-                    cls, name, FieldDescriptor[object, object, object](cls, name, token_name)
+                descriptor = (
+                    StepDescriptor[object, object, object](name, _member(cls, name))
+                    if name in cls.__tb_step_members__
+                    else FieldDescriptor[object, object, object](cls, name, token_name)
                 )
+                type.__setattr__(cls, name, descriptor)
+            if issubclass(cls, _Thing):
+                type.__setattr__(cls, "iid", IidDescriptor())
+    return registry

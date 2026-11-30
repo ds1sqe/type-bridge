@@ -1,13 +1,16 @@
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal as DecimalValue
-from typing import Self, overload
+from typing import ClassVar, Self, overload
 
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
-from type_bridge_core import Iid
+from type_bridge_core import Iid, _ModelRegistry  # pyright: ignore[reportPrivateUsage]
+
+from .steps import IidDescriptor
 
 class Attribute[V]:
+    __tb_registry__: ClassVar[_ModelRegistry]
     @property
     def value(self) -> V: ...
     @property
@@ -50,20 +53,29 @@ class FieldToken[V]:
     owner: type[object]
     name: str
 
-class FieldDescriptor[R, W, V]:
-    def __init__(self, owner: type[object], name: str, projected: str) -> None: ...
+class StepDescriptor[R, W, V]:
+    def __init__(self, name: str, token: V) -> None: ...
     @overload
-    def __get__(self, obj: None, owner: type[object]) -> FieldToken[V]: ...
+    def __get__(self, obj: None, owner: type[object]) -> V: ...
     @overload
     def __get__(self, obj: object, owner: type[object]) -> R: ...
     def __set__(self, obj: object, value: W) -> None: ...
 
+class FieldDescriptor[R, W, V](StepDescriptor[R, W, FieldToken[V]]):
+    def __init__(self, owner: type[object], name: str, projected: str) -> None: ...
+
 class Model(BaseModel):
+    __tb_registry__: ClassVar[_ModelRegistry]
+    __tb_step_members__: ClassVar[dict[str, tuple[str, str, str]]]
+    __type_id__: ClassVar[str]
+    @property
+    def _iid(self) -> Iid | None: ...
     def runtime_values(self) -> dict[str, object]: ...
     @property
     def iid(self) -> Iid | None: ...
 
 class _Thing(Model):
+    iid: ClassVar[IidDescriptor] = ...  # pyright: ignore[reportIncompatibleMethodOverride]
     def encode_create(self) -> bytes: ...
     def encode_snapshot(self) -> bytes: ...
     @classmethod
@@ -90,4 +102,4 @@ def _install(
     authority: bytes,
     models: list[tuple[type[object], type[Model] | None]],
     structs: list[type[object]],
-) -> None: ...
+) -> _ModelRegistry: ...

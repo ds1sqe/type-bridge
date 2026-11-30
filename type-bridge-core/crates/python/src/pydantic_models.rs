@@ -64,6 +64,17 @@ impl ModelRegistry {
         self.codec.attribute_canonical_text(py, model, value)
     }
 
+    /// Preserve the registry's zone marker and the instant's effective offset
+    /// when a Python datetime becomes a step operand.
+    fn zoned_literal_text(&self, py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<String> {
+        canonical_python_datetime_tz(py, value, self.codec.package.named_zone_marker.as_ref())
+            .map_err(|_| {
+                crate::errors::contract_error(
+                    &type_bridge_orm::plan_scalar::plan_scalar_host_type_error(),
+                )
+            })
+    }
+
     fn validate_create(
         &self,
         py: Python<'_>,

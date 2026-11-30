@@ -13,8 +13,10 @@ from decimal import Decimal
 from pathlib import Path
 
 import generated_identical as identical
+import generated_identical.models
 import generated_package._query as generated_query_module
 import generated_variant as variant
+import generated_variant.models
 import type_bridge_core
 from generated_ordered import CrudHook as OrderedCrudHook
 from generated_ordered import DirectConnectionPolicy as OrderedDirectConnectionPolicy
@@ -2366,3 +2368,19 @@ for invalid_duration in ("P1Y", "PT1H", "P0D", "-PT0S", "PT0.000000000S", "PT1.0
         raise AssertionError(f"noncanonical duration accepted: {invalid_duration}")
 assert ValDuration("-PT1S").value == timedelta(seconds=-1)
 assert ValDuration(timedelta(seconds=-1)).canonical == "-PT1S"
+
+
+def check_step_registry_isolation() -> None:
+    for condition in (
+        identical.models.Person.score > 0,
+        identical.models.Person.get("A").score > 0,
+    ):
+        try:
+            variant.models.Person.where(condition)
+        except TypeBridgeError as exc:
+            assert exc.code == "generated_token_package_mismatch"
+        else:
+            raise AssertionError("step accepted an operand from another registry")
+
+
+check_step_registry_isolation()

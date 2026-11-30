@@ -79,3 +79,26 @@ TypeDB labels and canonical records retain their schema identities.
 - [Immutable generated queries](typed-queries.md)
 - [Workspace generation](generator.md)
 - [Split-YAML reference](split-yaml-v1.md)
+
+## Python bindings
+
+`Item.get("ABC")` binds at most one item by its key. A generated model
+has `get` when it has exactly one key. `Item.all()` and
+`Item.where(...)` scan that exact concrete type. Use `Item.subtypes()`
+to include descendants, or to start from an abstract type.
+
+```python
+from inventory.models import Item, OrderLine
+
+item = Item.get("ABC").where(Item.stock > 0)
+other = Item.where(Item.stock > item.stock)
+lines = OrderLine.where(OrderLine.product == item)
+```
+
+Each scan introduces a distinct variable. A class field refers to the
+receiver of `where`. A field taken from a binding retains that variable,
+including across roles and scalar schema function calls. Refining a
+binding preserves its identity. Use `present()` or `absent()` for
+ownership and `is_(ConcreteType)` for a type test. Combine predicates
+with `&`, `|` and `~`, parenthesizing comparisons. Building a binding
+requires no connection.

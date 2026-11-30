@@ -301,6 +301,7 @@ codes! {
     COMMIT_OUTCOME_UNKNOWN = "commit_outcome_unknown", Transaction, "The transaction commit outcome is unknown and state must be reconciled before retry";
     COMPLETE_RELATION_ROLE_PLAYER_UNSUPPORTED = "complete_relation_role_player_unsupported", Integrity, "A complete nonrecursive role player must be an entity";
     COMPLETE_ROLE_PLAYER_EVIDENCE_MISSING = "complete_role_player_evidence_missing", Integrity, "A role player has no complete hydrated row";
+    CONDITION_USED_AS_BOOL = "condition_used_as_bool", InvalidInput, "a step condition has no truth value; combine conditions with &, | or ~";
     CONFLICTING_TYPEQL_KIND = "conflicting_typeql_kind", InvalidContract, "Conflicting typeql kind";
     CONNECTION_CREDENTIALS_INVALID = "connection_credentials_invalid", InvalidInput, "The username and password must both be nonempty when supplied";
     COUNT_ROOT_MISMATCH = "count_root_mismatch", ResultDecode, "provider aggregate root does not match the validated operation";
@@ -2316,6 +2317,7 @@ codes! {
     STALE_SCHEMA = "stale_schema", StaleSchema, "The provider schema no longer matches the schema authority; regenerate or refresh it";
     STATEMENT_COUNT_LIMIT = "statement_count_limit", ResourceLimit, "Statement count limit exceeded";
     STATEMENT_SIZE_LIMIT = "statement_size_limit", ResourceLimit, "One indivisible input or plan cannot fit in a single statement";
+    STEP_CLASS_FIELD_OWNER_MISMATCH = "step_class_field_owner_mismatch", InvalidInput, "a class-level step field must belong to the model being refined";
     STORED_VALUE_CONSTRAINT_VIOLATION = "stored_value_constraint_violation", Integrity, "A value read from the database violates its projected rule";
     STRING_LIMIT_EXCEEDED = "string_limit_exceeded", InvalidInput, "String limit exceeded";
     STRUCTURAL_LIMIT_EXCEEDED = "structural_limit_exceeded", ResourceLimit, "request structure exceeds a canonical protocol ceiling";

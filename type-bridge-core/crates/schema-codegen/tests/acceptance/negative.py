@@ -290,3 +290,17 @@ def reject_model_inputs(robot: inputs.Robot) -> None:
     inputs.Counter()  # E: pydantic_missing_field:reportCallIssue
     inputs.Employment(employee=robot)  # E: pydantic_wrong_player:reportArgumentType
     inputs.Container(item=[robot])  # E: pydantic_wrong_list_element:reportArgumentType
+
+
+def reject_step_operands() -> None:
+    c, r, p, e = inputs.Counter, inputs.Robot, inputs.Person, inputs.Employment
+    c.where(r.robot_id > 1)  # E: step_receiver:reportArgumentType
+    c.where(c.counter_value > "x")  # E: step_value:reportOperatorIssue,reportUnknownArgumentType
+    e.where(e.employee == r.all())  # E: step_role_player:reportArgumentType
+    p.get(42)  # E: step_wrong_key:reportArgumentType
+    inputs.Actor.all()  # E: step_abstract_exact:reportUnknownMemberType,reportAttributeAccessIssue
+    d = p.val_duration
+    p.where(d < d)  # E: step_duration:reportOperatorIssue,reportUnknownArgumentType
+    stamp, zone = p.val_datetime, p.val_datetime_tz
+    p.where(stamp < zone)  # E: step_temporal_domain:reportOperatorIssue,reportUnknownArgumentType
+    p.all().is_(r)  # E: step_unrelated_type:reportArgumentType

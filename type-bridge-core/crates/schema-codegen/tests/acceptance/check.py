@@ -104,6 +104,7 @@ def main() -> None:
         HERE / "projected_parity_check.py",
         HERE / "reserved_runtime_check.py",
         HERE / "negative_standard.py",
+        HERE / "step_functions.py",
         DOCUMENTED_EXAMPLES,
     ]
     for fixture in fixtures:
@@ -130,6 +131,7 @@ def main() -> None:
         "projected_parity_check.py",
         "reserved_runtime_check.py",
         "negative_standard.py",
+        "step_functions.py",
         "pyrightconfig.json",
     ):
         shutil.copy2(HERE / fixture, STAGE / fixture)
@@ -159,22 +161,26 @@ def main() -> None:
 
     command(["bash", str(ROOT / "scripts/ci/run_maturin.sh"), "develop"], cwd=CORE)
 
-    command(
-        [
-            "cargo",
-            "run",
-            "--quiet",
-            "--manifest-path",
-            str(CORE / "Cargo.toml"),
-            "--package",
-            "type-bridge-schema-codegen",
-            "--example",
-            "emit_python_acceptance",
-            "--",
-            str(HERE / "schema.yaml"),
-            str(STAGE / "generated_package"),
-        ]
-    )
+    for schema, package in (
+        (HERE / "schema.yaml", "generated_package"),
+        (ROOT / "tests/unit/core_engine/fixtures/pydantic-models.yaml", "input_models"),
+    ):
+        command(
+            [
+                "cargo",
+                "run",
+                "--quiet",
+                "--manifest-path",
+                str(CORE / "Cargo.toml"),
+                "--package",
+                "type-bridge-schema-codegen",
+                "--example",
+                "emit_python_acceptance",
+                "--",
+                str(schema),
+                str(STAGE / package),
+            ]
+        )
     shutil.copytree(STAGE / "generated_package", STAGE / "generated_identical")
     command(
         [
@@ -373,6 +379,10 @@ def main() -> None:
     for replacement in ("is_missing()", "is_present()"):
         if not any(replacement in message for message in deprecations):
             raise AssertionError(f"no None comparison points to {replacement}: {deprecations}")
+
+    step_functions = STAGE / "step_functions.py"
+    check_negative(pyright(step_functions, expected_exit=1), step_functions)
+    command([sys.executable, str(step_functions)])
 
     standard_path = STAGE / "negative_standard.py"
     standard = pyright(standard_path, expected_exit=1, config="pyrightconfig-standard.json")
