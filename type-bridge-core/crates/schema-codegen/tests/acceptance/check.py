@@ -107,6 +107,7 @@ def main() -> None:
         HERE / "step_functions.py",
         HERE / "step_writes.py",
         HERE / "step_plans.py",
+        HERE / "step_purchase.py",
         DOCUMENTED_EXAMPLES,
     ]
     for fixture in fixtures:
@@ -136,6 +137,7 @@ def main() -> None:
         "step_functions.py",
         "step_writes.py",
         "step_plans.py",
+        "step_purchase.py",
         "pyrightconfig.json",
     ):
         shutil.copy2(HERE / fixture, STAGE / fixture)
@@ -167,6 +169,7 @@ def main() -> None:
 
     for schema, package in (
         (HERE / "schema.yaml", "generated_package"),
+        (HERE / "schema-python-step-shop.yaml", "shop"),
         (ROOT / "tests/unit/core_engine/fixtures/pydantic-models.yaml", "input_models"),
     ):
         command(
@@ -389,6 +392,8 @@ def main() -> None:
     command([sys.executable, str(step_functions)])
     step_writes = STAGE / "step_writes.py"
     check_negative(pyright(step_writes, expected_exit=1), step_writes)
+
+    pyright(STAGE / "step_purchase.py", expected_exit=0)
 
     step_plans = STAGE / "step_plans.py"
     check_negative(pyright(step_plans, expected_exit=1), step_plans)

@@ -135,10 +135,10 @@ remove = item.delete()
 ```
 
 Use `set` for scalar non-key fields. Its source must be single-valued.
-In a bulk update, use the class field for the target row, as in SQL
-`UPDATE order_line SET total = quantity * 2`:
-`lines.set(total=OrderLine.quantity * 2)`. Writing `lines.quantity`
-has the many type, just like a field from another scan. Each `link` or `unlink` changes one
+In a bulk update, `lines.set(total=OrderLine.quantity * 2)` reads each target
+row’s own quantity, like SQL `UPDATE order_line SET total = quantity * 2`.
+The binding field `lines.quantity` has type `Many[Quantity]`.
+Each `link` or `unlink` changes one
 edge between the relation and a player binding. A delete returns the
 target’s pre-delete snapshot when fired.
 
@@ -189,6 +189,29 @@ For example, a raw insert after a matching prefix returns a model or
 `explain()` returns an `ExecutionProgramExplanation` built offline from
 the core’s program JSON. Its fingerprint, ordered steps and statement
 bounds describe the compiled program for the installed schema.
+
+## An atomic purchase
+
+With a connected shop handle `db`, bind the item and the buyer, then fire
+one write. Both updates and the order line commit together.
+
+```python
+from shop.models import Account, Item, OrderLine, plan
+
+item = Item.get("I1").where(Item.stock > 0)
+buyer = Account.get("A1").where(Account.balance >= item.price)
+purchase = plan(
+    item.set(stock=item.stock - 1),
+    buyer.set(balance=buyer.balance - item.price),
+    OrderLine.insert(order_id="O1", quantity=1, buyer=buyer, item=item),
+).first()
+line = db.write(purchase)
+```
+
+A successful purchase returns the new `OrderLine`. If stock is zero or
+the buyer cannot cover the price, the match is empty, stock and balance stay
+as they were and `line` is `None`. A cardinality violation rolls back all
+three writes and raises a database error.
 
 ## Firing Python steps
 

@@ -20,7 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import make_dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -41,6 +41,7 @@ from type_bridge_core import (
 )
 
 from type_bridge import Database, Iid
+from type_bridge.steps import AsyncStepConnection, StepConnection
 
 pytestmark = pytest.mark.integration
 
@@ -3646,6 +3647,202 @@ def test_generated_step_async_policy_live(
         asyncio.run(check())
 
 
+@pytest.fixture(scope="module")
+def step_shop(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ModuleType]:
+    stage = tmp_path_factory.mktemp("step-shop")
+    subprocess.run(
+        [
+            "cargo",
+            "run",
+            "--quiet",
+            "--locked",
+            "--manifest-path",
+            str(CORE / "Cargo.toml"),
+            "-p",
+            "type-bridge-schema-codegen",
+            "--example",
+            "emit_python_acceptance",
+            "--",
+            str(ACCEPTANCE_DIRECTORY / "schema-python-step-shop.yaml"),
+            str(stage / "shop"),
+        ],
+        check=True,
+    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.syspath_prepend(str(stage))
+        patch.syspath_prepend(str(ACCEPTANCE_DIRECTORY))
+        try:
+            yield importlib.import_module("step_purchase")
+        finally:
+            for name in tuple(sys.modules):
+                if name in ("shop", "step_purchase") or name.startswith("shop."):
+                    del sys.modules[name]
+
+
+@pytest.fixture(params=["direct", "proxy"])
+def shop_connections(
+    clean_db: Database, step_shop: ModuleType, tmp_path: Path, request: pytest.FixtureRequest
+) -> Iterator[tuple[ModuleType, StepConnection, Callable[[], Awaitable[AsyncStepConnection]]]]:
+    # Each item may be sold once. A second purchase can match both guards
+    # and still fail at commit, after the stock and balance updates ran.
+    clean_db.execute_query(
+        """define
+        attribute account-id, value string; attribute balance, value integer;
+        attribute sku, value string; attribute price, value integer; attribute stock, value integer;
+        attribute order-id, value string; attribute quantity, value integer;
+        entity account, owns account-id @key, owns balance @card(0..1), plays order-line:buyer;
+        entity item, owns sku @key, owns price @card(0..1), owns stock @card(0..1),
+            plays order-line:item @card(0..1);
+        relation order-line, relates buyer, relates item,
+            owns order-id @card(0..1), owns quantity @card(0..1);""",
+        transaction_type="schema",
+    )
+    shop = importlib.import_module("shop")
+    m = importlib.import_module("shop.models")
+    with ExitStack() as stack:
+        if request.param == "direct":
+            policy = m.DirectConnectionPolicy(
+                clean_db.address,
+                clean_db.database_name,
+                http_port=clean_db.http_port,
+                username=clean_db.username,
+                password=clean_db.password,
+            )
+            db = m.connect(policy)
+            stack.callback(db.close)
+            open_async = functools.partial(m.connect_async, policy)
+        else:
+            endpoint = stack.enter_context(
+                _generated_proxy_server(clean_db, shop, tmp_path, tmp_path / "requests.jsonl")
+            )
+            db = m.connect_proxy(endpoint)
+            open_async = functools.partial(m.connect_proxy_async, endpoint)
+        yield m, db, open_async
+
+
+@pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
+def test_generated_step_purchase_live(
+    step_shop: ModuleType,
+    shop_connections: tuple[
+        ModuleType, StepConnection, Callable[[], Awaitable[AsyncStepConnection]]
+    ],
+    asynchronous: bool,
+) -> None:
+    m, db, open_async = shop_connections
+    db.write(m.Item.insert(sku="I1", price=3, stock=0))
+    db.write(m.Account.insert(account_id="A1", balance=9))
+    item, buyer = m.Item.get("I1"), m.Account.get("A1")
+
+    def state() -> tuple[int, int, int]:
+        return (
+            db.read(item).stock.value,
+            db.read(buyer).balance.value,
+            db.read(m.OrderLine.all().count()),
+        )
+
+    async def check() -> None:
+        adb = await open_async() if asynchronous else None
+
+        async def buy() -> Any:
+            return step_shop.buy(db) if adb is None else await step_shop.buy_async(adb)
+
+        try:
+            assert await buy() is None
+            assert state() == (0, 9, 0)
+            db.write(item.set(stock=2))
+            db.write(buyer.set(balance=2))
+            assert await buy() is None
+            assert state() == (2, 2, 0)
+            db.write(buyer.set(balance=9))
+            line = await buy()
+            assert type(line) is m.OrderLine and line.iid is not None
+            assert (line.order_id.value, line.quantity.value) == ("O1", 1)
+            assert (line.buyer.account_id.value, line.item.sku.value) == ("A1", "I1")
+            assert state() == (1, 6, 1)
+            with pytest.raises(TypeBridgeError) as refused:
+                await buy()
+            assert refused.value.code == "commit_definitely_aborted"
+            assert (
+                refused.value.failure is not None and refused.value.failure.reason == "cardinality"
+            )
+            assert state() == (1, 6, 1)
+        finally:
+            if adb is not None:
+                await adb.close()
+
+    asyncio.run(check())
+
+
+def test_generated_step_collect_live(
+    shop_connections: tuple[
+        ModuleType, StepConnection, Callable[[], Awaitable[AsyncStepConnection]]
+    ],
+) -> None:
+    m, db, open_async = shop_connections
+    for name in ("C", "A", "B"):
+        db.write(m.Account.insert(account_id=name))
+    expected: dict[str, list[str]] = {"A": [], "B": [], "C": []}
+    for order, customer in (("C3", "C"), ("B1", "B"), ("C1", "C"), ("C2", "C")):
+        db.write(m.Item.insert(sku=order))
+        (line,) = db.write(
+            m.OrderLine.insert(
+                order_id=order, buyer=m.Account.get(customer), item=m.Item.get(order)
+            )
+        )
+        expected[customer].append(str(line.iid))
+    parents = m.Account.all().sort(m.Account.account_id)
+    page = parents.offset(1).limit(2)
+
+    def columns(root: Any) -> Any:
+        lines = m.OrderLine.where(m.OrderLine.buyer == root)
+        others = m.OrderLine.where(m.OrderLine.buyer == root, m.OrderLine.order_id != "C1")
+        # Two independent many columns repeat a member across join rows.
+        return m.select(root, m.collect(lines), m.collect(others))
+
+    all_rows, page_rows = columns(parents), columns(page)
+    lines = m.OrderLine.where(m.OrderLine.buyer == parents)
+    only = m.OrderLine.where(m.OrderLine.buyer == parents, m.OrderLine.order_id == "C1")
+    mixed = m.select(parents, m.optional(only), m.collect(lines))
+
+    def verify(rows: Any, names: list[str]) -> None:
+        assert [p.account_id.value for p, _, _ in rows] == names
+        for p, members, others in rows:
+            assert [str(member.iid) for member in members] == sorted(expected[p.account_id.value])
+            assert others == [member for member in members if member.order_id.value != "C1"]
+
+    rows = db.read(all_rows)
+    verify(rows, ["A", "B", "C"])
+    window = db.read(page_rows)
+    verify(window, ["B", "C"])
+    mixed_rows = db.read(mixed)
+    assert [(p.account_id.value, o.order_id.value if o else None) for p, o, _ in mixed_rows] == [
+        ("A", None),
+        ("B", None),
+        ("C", "C1"),
+    ]
+    assert [members for _, _, members in mixed_rows] == [members for _, members, _ in rows]
+    assert (db.read(parents.count()), db.read(page.count())) == (3, 2)
+    budget = QueryExecutionResourceLimits(collection_members=5)
+    with pytest.raises(TypeBridgeError) as refused:
+        db.with_limits(budget).read(all_rows)
+    assert refused.value.code == "collected_concept_limit"
+
+    async def check() -> None:
+        adb = await open_async()
+        try:
+            assert await adb.read(all_rows) == rows
+            assert await adb.read(page_rows) == window
+            assert await adb.read(mixed) == mixed_rows
+            assert (await adb.read(parents.count()), await adb.read(page.count())) == (3, 2)
+            with pytest.raises(TypeBridgeError) as refused:
+                await adb.with_limits(budget).read(all_rows)
+            assert refused.value.code == "collected_concept_limit"
+        finally:
+            await adb.close()
+
+    asyncio.run(check())
+
+
 def test_generated_temporal_fidelity_live(
     clean_db: Database,
     generated_package: ModuleType,
@@ -5083,7 +5280,7 @@ def _generated_proxy_server(
     authority = (
         Path(generated.__file__)
         .resolve()
-        .parent.parent.joinpath("schema-authority.json")
+        .parent.joinpath("typebridge", "authority.json")
         .read_bytes()
     )
     port = _free_port()
