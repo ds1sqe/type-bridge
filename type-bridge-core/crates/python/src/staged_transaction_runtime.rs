@@ -125,6 +125,10 @@ impl PyStagedTransaction {
         self
     }
 
+    pub(crate) fn origin(&self) -> type_bridge_orm::ProjectedQueryOrigin {
+        self.origin.clone()
+    }
+
     pub(crate) fn with<T>(
         &self,
         operation: impl FnOnce(&mut Transaction) -> PyResult<T>,

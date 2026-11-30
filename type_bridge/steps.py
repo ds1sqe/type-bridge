@@ -1,4 +1,8 @@
-"""Schema-typed operands for the native step recorder."""
+"""Schema-typed operands for the native step recorder.
+
+Generated model scans and key lookups include descendants. Concrete models
+also provide `exact()` to restrict a scan to the named type.
+"""
 
 # pyright: strict, reportPrivateUsage=false
 from __future__ import annotations
@@ -230,10 +234,20 @@ def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
     return WriteRows(model, thing, step) if scope.rows else Inserted(model, thing, step)
 
 
-def _scan_root[B: _Bound](binding: type[B], model: type[mv.Model], *, subtypes: bool = False) -> B:  # pyright: ignore[reportUnusedFunction]
-    """Both class scan entry points use this default."""
-    scan = _StepThing.subtypes if subtypes else _StepThing.exact
-    return binding._bind(model, scan(model.__type_id__))
+def _scan_root[B: _Bound](  # pyright: ignore[reportUnusedFunction]
+    binding: type[B],
+    model: type[mv.Model],
+    *,
+    exact: bool = False,
+    key: tuple[str, _StepValue] | None = None,
+) -> B:
+    """A model root includes descendants unless the caller requests exact()."""
+    if key is not None:
+        thing = _StepThing.get(model.__type_id__, *key, subtypes=not exact)
+    else:
+        scan = _StepThing.exact if exact else _StepThing.subtypes
+        thing = scan(model.__type_id__)
+    return binding._bind(model, thing)
 
 
 def _lookup[B: _Bound](  # pyright: ignore[reportUnusedFunction]
@@ -245,10 +259,7 @@ def _lookup[B: _Bound](  # pyright: ignore[reportUnusedFunction]
         if not isinstance(value, attribute):
             raise _error("field_value_attribute_mismatch")
     _, domain, label = model.__tb_step_members__[key]
-    return binding._bind(
-        model,
-        _StepThing.get(model.__type_id__, label, _literal(model.__tb_registry__, domain, value)),
-    )
+    return _scan_root(binding, model, key=(label, _literal(model.__tb_registry__, domain, value)))
 
 
 def _literal(

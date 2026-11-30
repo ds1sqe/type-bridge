@@ -3254,6 +3254,90 @@ def test_sdk_serialization_live(
     person_manager.delete(person)
 
 
+def test_generated_step_subtype_default_live(
+    clean_db: Database, generated_package: ModuleType
+) -> None:
+    _, provider_schema, _ = _acceptance_contract(clean_db)
+    clean_db.execute_query(provider_schema.read_text(), transaction_type="schema")
+    clean_db.execute_query(
+        'insert $e isa employee, has identifier "E", has party_name "Staff", has rank 1; '
+        '$m isa manager, has identifier "M", has party_name "Staff", has rank 2, '
+        'has manager_note "Lead";',
+        transaction_type="write",
+    )
+    models = importlib.import_module(f"{generated_package.__name__}.models")
+    employee = models.Employee
+    registry = employee.__tb_registry__
+    family = employee.where(employee.party_name == "Staff")
+    pin = models.Party.get("M")
+    pinned = _StepProgram(pin._thing.step(), registry)
+    assert json.loads(pinned.result_json())["kind"] == "optional"
+    with clean_db.staged_transaction("read") as tx:
+        inclusive = _StepProgram(family._thing.step(), registry).stage(tx)
+        exact = _StepProgram(employee.exact()._thing.step(), registry).stage(tx)
+        lookup = pinned.stage(tx)
+        missing = _StepProgram(models.Party.get("missing")._thing.step(), registry).stage(tx)
+
+    rows = inclusive.model_rows()
+    assert len(rows) == 2 and {type(row) for row in rows} == {employee, models.Manager}
+    (direct,) = exact.model_rows()
+    assert type(direct) is employee
+    (manager,) = lookup.model_rows()
+    assert type(manager) is models.Manager
+    assert isinstance(manager, employee)
+    assert getattr(manager, "manager_note").value == "Lead"
+    assert missing.model_rows() == []
+    assert {getattr(row, "iid") for row in rows} == {
+        getattr(direct, "iid"),
+        getattr(manager, "iid"),
+    }
+
+    with clean_db.staged_transaction("write") as tx:
+        updated = _StepProgram(employee.all().set(rank=employee.rank + 1)._step, registry).stage(tx)
+    assert json.loads(updated.outcome_json())["rows"] == 2
+    with clean_db.staged_transaction("read") as tx:
+        current = _StepProgram(employee.all()._thing.step(), registry).stage(tx)
+    assert {type(row): getattr(row, "rank").value for row in current.model_rows()} == {
+        employee: 2,
+        models.Manager: 3,
+    }
+
+
+def test_generated_step_relation_subtype_default_live(
+    clean_db: Database, generated_package: ModuleType
+) -> None:
+    _, provider_schema, _ = _acceptance_contract(clean_db)
+    clean_db.execute_query(provider_schema.read_text(), transaction_type="schema")
+    person = _make_generated_person(generated_package, "member", 42)
+    generated_package.Person.manager(clean_db).insert(person)
+    clean_db.execute_query(
+        'match $p isa person, has identifier "member"; '
+        "insert $m isa membership, links (member: $p); "
+        "$e isa employment, links (employee: $p); "
+        "$event isa event, links (subject: $p); "
+        "$container isa container, links (item: $event);",
+        transaction_type="write",
+    )
+    models = importlib.import_module(f"{generated_package.__name__}.models")
+    relation = models.Membership
+    with clean_db.staged_transaction("read") as tx:
+        family = _StepProgram(relation.all()._thing.step(), relation.__tb_registry__).stage(tx)
+        exact = _StepProgram(relation.exact()._thing.step(), relation.__tb_registry__).stage(tx)
+        references = _StepProgram(
+            models.Container.all()._thing.step(), relation.__tb_registry__
+        ).stage(tx)
+    (container,) = references.model_rows()
+    (event,) = getattr(container, "item")
+    assert type(event) is models.EventRef and event.iid is not None
+    rows = family.model_rows()
+    assert len(rows) == 2 and {type(row) for row in rows} == {relation, models.Employment}
+    (membership,) = exact.model_rows()
+    assert type(membership) is relation
+    for row in rows:
+        player = getattr(row, "employee" if type(row) is models.Employment else "member")
+        assert type(player) is models.Person and player.identifier.value == "member"
+
+
 def test_generated_step_bulk_update_uses_target_row_live(
     clean_db: Database, generated_package: ModuleType
 ) -> None:
@@ -3316,6 +3400,13 @@ def test_generated_temporal_fidelity_live(
     models = importlib.import_module(f"{generated.__name__}.models")
     projected = models.Person.decode_snapshot(stored.encode_snapshot())
     assert projected.model_copy(deep=True) == projected
+    read = models.Person.get("temporal-fidelity")
+    with clean_db.staged_transaction("read") as tx:
+        pending = _StepProgram(read._thing.step(), models.Person.__tb_registry__).stage(tx)
+    (from_step,) = pending.model_rows()
+    assert from_step == projected
+    assert getattr(from_step, "model_dump")() == projected.model_dump()
+    assert math.copysign(1.0, getattr(from_step, "val_double").value) == -1.0
     dumped = projected.model_dump()
     assert dumped["score"] == 2**63 - 1
     assert math.copysign(1.0, dumped["val_double"]) == -1.0

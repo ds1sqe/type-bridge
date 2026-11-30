@@ -87,10 +87,13 @@ TypeDB labels and canonical records retain their schema identities.
 
 ## Python bindings
 
-`Item.get("ABC")` binds at most one item by its key. A generated model
-has `get` when it has exactly one key. `Item.all()` and
-`Item.where(...)` scan that exact concrete type. Use `Item.subtypes()`
-to include descendants, or to start from an abstract type.
+`Item.where(...)`, `Item.all()` and `Item.get("ABC")` match items and
+their subtypes. Each result has its concrete generated class. A write
+through the same binding updates or deletes matching descendants too.
+Use `Item.exact()` to restrict a scan to the concrete `Item` type.
+Abstract models expose `all()` and `where(...)`. A model exposes `get`
+when it declares or inherits one key, which pins at most one result
+across its subtree.
 
 ```python
 from inventory.models import Item, OrderLine

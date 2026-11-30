@@ -86,7 +86,18 @@ impl Thing {
     /// Generated code names the type's key attribute.
     #[must_use]
     pub fn get(type_id: TypeId, key: AttributeId, value: Value) -> Self {
-        Self::matched(type_id, false, Some((key, value)))
+        Self::get_with_subtypes(type_id, key, value, false)
+    }
+
+    /// Lookup by a key owned by the named type, optionally including its descendants.
+    #[must_use]
+    pub fn get_with_subtypes(
+        type_id: TypeId,
+        key: AttributeId,
+        value: Value,
+        subtypes: bool,
+    ) -> Self {
+        Self::matched(type_id, subtypes, Some((key, value)))
     }
 
     /// The same thing, also satisfying `condition`.

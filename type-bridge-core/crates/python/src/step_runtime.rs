@@ -10,6 +10,9 @@
 //! projection's model registry, explains them without a connection and
 //! stages them on a staged transaction; its outcome is the core's JSON.
 
+use std::sync::Arc;
+
+use crate::runtime_projection::StepProjection;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use type_bridge_contract::diagnostic::Diagnostic;
@@ -108,11 +111,18 @@ impl PyStepThing {
 
     /// The thing whose key attribute `key` equals `value`.
     #[staticmethod]
-    fn get(type_json: &str, key: &str, value: PyRef<'_, PyStepValue>) -> PyResult<Self> {
-        Ok(Self(Thing::get(
+    #[pyo3(signature = (type_json, key, value, *, subtypes=false))]
+    fn get(
+        type_json: &str,
+        key: &str,
+        value: PyRef<'_, PyStepValue>,
+        subtypes: bool,
+    ) -> PyResult<Self> {
+        Ok(Self(Thing::get_with_subtypes(
             type_id(type_json)?,
             attribute(key)?,
             value.0.clone(),
+            subtypes,
         )))
     }
 
@@ -569,7 +579,10 @@ fn result_json(result: &StepResult) -> serde_json::Value {
 /// A statement built for one schema: its plans and the statements that
 /// fetch its models.
 #[pyclass(name = "_StepProgram", module = "type_bridge_core", frozen)]
-pub(crate) struct PyStepProgram(StepProgram);
+pub(crate) struct PyStepProgram {
+    program: Arc<StepProgram>,
+    projection: Option<StepProjection>,
+}
 
 #[pymethods]
 impl PyStepProgram {
@@ -578,27 +591,38 @@ impl PyStepProgram {
     #[new]
     fn new(step: PyRef<'_, PyStep>, schema: &Bound<'_, PyAny>) -> PyResult<Self> {
         let recorded = step.0.record().map_err(|error| contract_error(&error))?;
-        let program = if let Ok(authority) = schema.cast::<crate::plan_runtime::PyPlanAuthority>() {
-            StepProgram::without_models(&authority.get().authority(), recorded)
-        } else {
-            StepProgram::new(crate::runtime_projection::step_registry(schema)?, recorded)
-        };
-        program.map(Self).map_err(|error| contract_error(&error))
+        let (program, projection) =
+            if let Ok(authority) = schema.cast::<crate::plan_runtime::PyPlanAuthority>() {
+                (
+                    StepProgram::without_models(&authority.get().authority(), recorded),
+                    None,
+                )
+            } else {
+                let projection = StepProjection::from_schema(schema)?;
+                (
+                    StepProgram::new(projection.registry()?, recorded),
+                    Some(projection),
+                )
+            };
+        Ok(Self {
+            program: Arc::new(program.map_err(|e| contract_error(&e))?),
+            projection,
+        })
     }
 
     /// What the statement answers, as JSON.
     fn result_json(&self) -> String {
-        result_json(self.0.result()).to_string()
+        result_json(self.program.result()).to_string()
     }
 
     /// Whether the statement writes.
     fn writes(&self) -> bool {
-        self.0.writes()
+        self.program.writes()
     }
 
     /// The canonical bytes of each plan, in execution order.
     fn plan_bytes<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyBytes>>> {
-        self.0
+        self.program
             .plans()
             .iter()
             .map(|plan| {
@@ -613,7 +637,10 @@ impl PyStepProgram {
     /// The program every target runs, without a connection, as canonical
     /// JSON.
     fn explain_json(&self) -> PyResult<String> {
-        let explanation = self.0.explain().map_err(|error| contract_error(&error))?;
+        let explanation = self
+            .program
+            .explain()
+            .map_err(|error| contract_error(&error))?;
         let bytes = explanation
             .canonical_bytes()
             .map_err(|error| contract_error(&error))?;
@@ -623,7 +650,7 @@ impl PyStepProgram {
     /// The program's provider statements as text, the same in every SDK.
     fn explain_text(&self) -> PyResult<String> {
         Ok(self
-            .0
+            .program
             .explain()
             .map_err(|error| contract_error(&error))?
             .text())
@@ -636,24 +663,60 @@ impl PyStepProgram {
     ) -> PyResult<PyStagedStep> {
         transaction
             .with(|inner| {
-                self.0
+                self.program
                     .stage(inner, Default::default())
                     .map_err(|error| crate::staged_transaction_runtime::pending_error(&error))
             })
-            .map(PyStagedStep)
+            .map(|pending| PyStagedStep {
+                pending,
+                program: Arc::clone(&self.program),
+                projection: self.projection.clone(),
+                origin: transaction.origin(),
+            })
     }
 }
 
 /// A staged statement.
 #[pyclass(name = "_StagedStep", module = "type_bridge_core", frozen)]
-pub(crate) struct PyStagedStep(StagedStep);
+pub(crate) struct PyStagedStep {
+    pending: StagedStep,
+    program: Arc<StepProgram>,
+    projection: Option<StepProjection>,
+    origin: type_bridge_orm::ProjectedQueryOrigin,
+}
 
 #[pymethods]
 impl PyStagedStep {
+    /// Materialize a single read binding using the concrete type of each row.
+    fn model_rows(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
+        let result = self.program.result();
+        if self.program.writes()
+            || !matches!(result, StepResult::Rows(shape) | StepResult::Optional(shape) | StepResult::One(shape) if matches!(shape.as_slice(), [ResultColumn::Model { optional: false, .. }]))
+        {
+            return Err(invalid(
+                ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
+                "model rows require a single selected model",
+            ));
+        }
+        let projection = self.projection.as_ref().ok_or_else(|| {
+            invalid(
+                ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
+                "model rows require an installed projection",
+            )
+        })?;
+        projection.read_models(py, &self.program, &self.outcome()?, self.origin.clone())
+    }
+
     /// The committed outcome as JSON; raises the staged failure.
     fn outcome_json(&self) -> PyResult<String> {
-        match self.0.outcome() {
-            Ok(outcome) => Ok(outcome.to_json().to_string()),
+        Ok(self.outcome()?.to_json().to_string())
+    }
+}
+
+impl PyStagedStep {
+    fn outcome(&self) -> PyResult<type_bridge_orm::step_program::StepOutcome> {
+        match self.pending.outcome() {
+            Ok(outcome) => Ok(outcome),
             Err(StepError::Pending(error)) => {
                 Err(crate::staged_transaction_runtime::pending_error(&error))
             }

@@ -96,8 +96,9 @@ def test_step_program_uses_installed_model_authority(generated: ModuleType) -> N
     assert json.loads(program.explain_json())["steps"]
 
     assert not hasattr(generated.AlternateItem, "get")
-    assert not hasattr(generated.AbstractItem, "all")
-    assert not hasattr(generated.AbstractItem, "get")
+    assert not hasattr(generated.AbstractItem, "exact")
+    assert generated.AbstractItem.get("A")._thing.step()
+    assert generated.FinalItem.exact()._thing.step()
     assert generated.FinalItem.get("A")._thing.step()
     with pytest.raises(TypeBridgeError, match="field_value_attribute_mismatch"):
         generated.Item.get(generated.Code("A"))

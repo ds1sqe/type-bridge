@@ -49,7 +49,9 @@ def test_roots_refinements_and_key(models: ModuleType) -> None:
     assert refined._thing.same(other._thing)
     assert not other._thing.same(person._thing)
     assert not other._thing.same(models.Person.all()._thing)
-    assert not hasattr(models.Actor, "all")
+    assert not hasattr(models.Actor, "exact")
+    assert not hasattr(models.Person, "subtypes")
+    assert not hasattr(models.Actor, "get")
     assert not hasattr(models.Counter, "get")
 
     selection = _step_select([("model", person._thing), ("model", refined._thing)])
@@ -58,7 +60,7 @@ def test_roots_refinements_and_key(models: ModuleType) -> None:
     query = json.loads(program.plan_bytes()[0])
     patterns = query["pipeline"][0]["patterns"]
     roots = [p for p in patterns if p["kind"] == "isa"]
-    assert len(roots) == 2 and all(not p["include_subtypes"] for p in roots)
+    assert len(roots) == 2 and all(p["include_subtypes"] for p in roots)
     assert query["given_rows"] == [[{"kind": "string", "value": "A"}]]
     assert {p["owner"] for p in patterns if p.get("attribute_id") == "score"} == {
         root["binding"] for root in roots
@@ -68,7 +70,12 @@ def test_roots_refinements_and_key(models: ModuleType) -> None:
         stmt = _StepProgram(thing.step().count(), models.Person.__tb_registry__)
         return json.loads(stmt.plan_bytes()[0])["pipeline"][0]["patterns"]
 
-    family = models.Actor.subtypes()
+    assert [
+        p["include_subtypes"]
+        for p in patterns_of(models.Person.exact()._thing)
+        if p["kind"] == "isa"
+    ] == [False]
+    family = models.Actor.all()
     assert json.loads(
         _StepProgram(family._thing.step(), models.Person.__tb_registry__).explain_json()
     )["steps"]

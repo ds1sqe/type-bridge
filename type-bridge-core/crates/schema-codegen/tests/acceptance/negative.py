@@ -297,7 +297,7 @@ def reject_step_operands() -> None:
     c.where(c.counter_value > "x")  # E: step_value:reportOperatorIssue,reportUnknownArgumentType
     e.where(e.employee == r.all())  # E: step_role_player:reportArgumentType
     p.get(42)  # E: step_wrong_key:reportArgumentType
-    inputs.Actor.all()  # E: step_abstract_exact:reportUnknownMemberType,reportAttributeAccessIssue
+    inputs.Actor.exact()  # E: step_abstract_exact:reportUnknownMemberType,reportAttributeAccessIssue
     d = p.val_duration
     p.where(d < d)  # E: step_duration:reportOperatorIssue,reportUnknownArgumentType
     stamp, zone = p.val_datetime, p.val_datetime_tz

@@ -719,7 +719,7 @@ impl Module<'_> {
                 .any(|id| !self.projection.models()[id].declaration().is_abstract())
         });
         let mut method = |method: &str, params: &str, result: &str, call: &str| {
-            let hint = if restores_exact && method != "subtypes" {
+            let hint = if restores_exact && method == "exact" {
                 "  # pyright: ignore[reportIncompatibleVariableOverride]"
             } else if parent.is_some() {
                 "  # pyright: ignore[reportIncompatibleMethodOverride]"
@@ -735,38 +735,38 @@ impl Module<'_> {
             }
         };
         method(
-            "subtypes",
+            "all",
             "",
             &format!("list[{name}]"),
-            &format!(
-                "_scan_root(_cast('type[{binding}[list[{name}]]]', {binding}), cls, subtypes=True)"
-            ),
+            &format!("_scan_root(_cast('type[{binding}[list[{name}]]]', {binding}), cls)"),
+        );
+        method(
+            "where",
+            ", *conditions: _s.Condition",
+            &format!("list[{name}]"),
+            "cls.all().where(*conditions)",
         );
         if !m.declaration().is_abstract() {
             method(
-                "all",
+                "exact",
                 "",
                 &format!("list[{name}]"),
-                &format!("_scan_root(_cast('type[{binding}[list[{name}]]]', {binding}), cls)"),
+                &format!(
+                    "_scan_root(_cast('type[{binding}[list[{name}]]]', {binding}), cls, exact=True)"
+                ),
             );
+        }
+        if let [(field, attr, tag)] = keys.as_slice() {
+            let params = format!(", value: {attr} | {}, /", input(*tag));
             method(
-                "where",
-                ", *conditions: _s.Condition",
-                &format!("list[{name}]"),
-                "cls.all().where(*conditions)",
+                "get",
+                &params,
+                &format!("{name} | None"),
+                &format!(
+                    "_lookup(_cast('type[{binding}[{name} | None]]', {binding}), cls, {}, {attr}, value)",
+                    python_string(field)?
+                ),
             );
-            if let [(field, attr, tag)] = keys.as_slice() {
-                let params = format!(", value: {attr} | {}, /", input(*tag));
-                method(
-                    "get",
-                    &params,
-                    &format!("{name} | None"),
-                    &format!(
-                        "_lookup(_cast('type[{binding}[{name} | None]]', {binding}), cls, {}, {attr}, value)",
-                        python_string(field)?
-                    ),
-                );
-            }
         }
         if m.create().enabled() {
             // A schema subtype can add required keywords or replace a role.
@@ -879,17 +879,15 @@ impl Module<'_> {
             if !p.declaration().is_abstract() && m.declaration().is_abstract() {
                 hide("insert");
                 hide("put");
-                hide("all");
-                hide("where");
+                hide("exact");
             }
-            if !p.declaration().is_abstract()
-                && p.query_tokens()
-                    .fields()
-                    .values()
-                    .filter(|f| f.is_key())
-                    .count()
-                    == 1
-                && (m.declaration().is_abstract() || keys.len() != 1)
+            if p.query_tokens()
+                .fields()
+                .values()
+                .filter(|f| f.is_key())
+                .count()
+                == 1
+                && keys.len() != 1
             {
                 hide("get");
             }
@@ -910,15 +908,10 @@ impl Module<'_> {
                 }
             }
         }
-        let hint = if m.declaration().is_abstract() {
-            "reportIncompatibleVariableOverride"
-        } else {
-            "reportIncompatibleMethodOverride"
-        };
         let refine = if self.stub {
-            format!(" ...  # pyright: ignore[{hint}]")
+            " ...  # pyright: ignore[reportIncompatibleMethodOverride]"
         } else {
-            format!("  # pyright: ignore[{hint}]\n        return self._where(*conditions)")
+            "  # pyright: ignore[reportIncompatibleMethodOverride]\n        return self._where(*conditions)"
         };
         // On a query instance where refines the same variable. The inherited
         // classmethod starts a new scan, so its binding is intentionally different.
