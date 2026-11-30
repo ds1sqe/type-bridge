@@ -14,6 +14,16 @@ use crate::plan::PlanSchema;
 use crate::schema::Schema;
 use crate::staged::{PendingError, Transaction};
 
+/// The thing with this key, including subtypes of the named type.
+#[must_use]
+pub fn get(
+    model: type_bridge_contract::id::TypeId,
+    key: type_bridge_contract::id::AttributeId,
+    value: Value,
+) -> Thing {
+    Thing::get_with_subtypes(model, key, value, true)
+}
+
 /// Build `step` under `S`'s generated package: its plans, and the
 /// statements that fetch its models.
 ///

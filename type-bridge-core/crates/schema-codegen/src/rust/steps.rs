@@ -1,5 +1,5 @@
 //! The generated step layer: each model's field kinds, `get`, `all`,
-//! `where_`, `subtypes`, `insert` and `put`, and the per-model traits that
+//! `where_`, `exact`, `insert` and `put`, and the per-model traits that
 //! give a binding its field values and an insert its setters.
 //!
 //! `Binding` and `Insert` belong to the `type_bridge` crate, so per-model
@@ -14,6 +14,7 @@ use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::projection::{ModelProjection, ProjectedContainer, RuntimeProjection};
 use type_bridge_contract::schema::OwnsFactId;
+use type_bridge_contract::value::ValueTypeTag;
 
 /// The library names a consumer of the package uses with `use <package>::*`.
 pub(super) const REEXPORTS: &[&str] = &[
@@ -22,16 +23,15 @@ pub(super) const REEXPORTS: &[&str] = &[
 ];
 
 /// The canonical value domain of a field, as `type_bridge::step` names it.
-fn domain(projection: &RuntimeProjection, field: &OwnsFactId) -> Result<&'static str, Diagnostic> {
+fn domain(projection: &RuntimeProjection, field: &OwnsFactId) -> Result<ValueTypeTag, Diagnostic> {
     let id = TypeId::new(TypeKind::Attribute, field.attribute().label().as_str())?;
-    let tag = projection.models()[&id]
+    projection.models()[&id]
         .declaration()
         .value_type()
-        .ok_or_else(|| facet_error("step field has no scalar domain"))?;
-    Ok(scalar_type(tag))
+        .ok_or_else(|| facet_error("step field has no scalar domain"))
 }
 
-/// The family type a model's `subtypes()` reads as, when it has one.
+/// The family type a model's inclusive binding reads as, when it has one.
 fn family(
     projection: &RuntimeProjection,
     model: &ModelProjection,
@@ -110,7 +110,8 @@ fn render_model(
 
     // Class-level bindings.
     let _ = writeln!(output, "impl {name} {{");
-    if concrete {
+    if concrete || family.is_some() {
+        let row = family.as_deref().unwrap_or(name);
         let keys = tokens
             .fields()
             .iter()
@@ -119,21 +120,24 @@ fn render_model(
         if let [(key_id, key)] = keys.as_slice() {
             let key_name = key.target_name().as_str();
             let token = key_name.to_ascii_uppercase();
-            let ty = domain(projection, key_id)?;
-            let _ = writeln!(
-                output,
-                "/// The `{name}` whose key `{key_name}` equals `{key_name}`: at most one.\npub fn get({key_name}: impl type_bridge::step::Arg<{ty}, crate::AppSchema, Card = type_bridge::step::One>) -> type_bridge::step::Binding<{name}, type_bridge::step::AtMostOne> {{ type_bridge::step::Binding::__get(Self::{token}, {key_name}) }}"
-            );
+            let tag = domain(projection, key_id)?;
+            if tag != ValueTypeTag::DateTimeTz {
+                let ty = scalar_type(tag);
+                let _ = writeln!(
+                    output,
+                    "/// The `{name}` or subtype whose key `{key_name}` equals `{key_name}`: at most one.\npub fn get({key_name}: impl type_bridge::step::Arg<{ty}, crate::AppSchema, Card = type_bridge::step::One>) -> type_bridge::step::Binding<{row}, type_bridge::step::AtMostOne> {{ type_bridge::step::Binding::__get(Self::{token}, {key_name}) }}"
+                );
+            }
         }
         let _ = writeln!(
             output,
-            "/// Every `{name}`, of exactly this type.\npub fn all() -> type_bridge::step::Binding<{name}> {{ type_bridge::step::Binding::__all() }}\n/// Every `{name}` satisfying `condition`.\npub fn where_(condition: type_bridge::step::Cond<{name}>) -> type_bridge::step::Binding<{name}> {{ Self::all().where_(condition) }}"
+            "/// Every `{name}` and its subtypes, read as [`{row}`].\npub fn all() -> type_bridge::step::Binding<{row}> {{ type_bridge::step::Binding::__all() }}\n/// Every matching `{name}` or subtype.\npub fn where_(condition: type_bridge::step::Cond<{name}>) -> type_bridge::step::Binding<{row}> {{ Self::all().where_(condition) }}"
         );
     }
-    if let Some(family) = &family {
+    if concrete && family.is_some() {
         let _ = writeln!(
             output,
-            "/// Every `{name}` and every thing of a subtype, read as [`{family}`].\npub fn subtypes() -> type_bridge::step::Binding<{family}> {{ type_bridge::step::Binding::__subtypes() }}"
+            "/// Every thing of exactly [`{name}`].\npub fn exact() -> type_bridge::step::Binding<{name}> {{ type_bridge::step::Binding::__exact() }}"
         );
     }
     let setters = if concrete && crate::supports_step_inserts(model) {
@@ -172,9 +176,12 @@ fn render_model(
         let mut declarations = String::new();
         let mut bodies = String::new();
         for (id, field) in tokens.fields() {
+            if field.multiplicity().container() != ProjectedContainer::Scalar {
+                continue;
+            }
             let field_name = field.target_name().as_str();
             let token = field_name.to_ascii_uppercase();
-            let ty = domain(projection, id)?;
+            let ty = scalar_type(domain(projection, id)?);
             let _ = writeln!(
                 declarations,
                 "  /// The binding's `{field_name}`.\n  fn {field_name}(&self) -> type_bridge::step::Expr<{ty}, crate::AppSchema>;"
@@ -235,7 +242,7 @@ fn render_creates(
             token: field_name.to_ascii_uppercase(),
             required: field.multiplicity().required(),
             sequence: field.multiplicity().container() != ProjectedContainer::Scalar,
-            kind: MemberKind::Field(domain(projection, field.token())?),
+            kind: MemberKind::Field(scalar_type(domain(projection, field.token())?)),
         });
     }
     let mut required_players = BTreeSet::new();

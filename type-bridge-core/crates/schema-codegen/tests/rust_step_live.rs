@@ -18,6 +18,7 @@ attributes:
   balance: { value: decimal }
   title: { value: string }
   subtitle: { value: string }
+  starts: { value: datetime-tz }
 entities:
   person:
     owns:
@@ -25,10 +26,19 @@ entities:
       nickname: { card: { min: 0, max: 5 } }
       tag: { card: { min: 1, max: 3 } }
       balance: { card: { min: 0, max: 1 } }
+  employee:
+    sub: person
+  company:
+    owns:
+      person-id: { key: true }
+  appointment:
+    owns:
+      starts: { key: true }
   document:
     abstract: true
     owns:
       title: { key: true }
+      nickname: {}
   report:
     sub: document
     owns:
@@ -36,12 +46,17 @@ entities:
       tag: { card: { min: 1, max: 3 } }
   memo:
     sub: document
+  letter:
+    sub: memo
 relations:
   ownership:
     relates:
       owner: { card: 1 }
       owned: { card: 1 }
 plays:
+  company:
+    ownership:
+      owner: {}
   person:
     ownership:
       owner: {}
@@ -51,12 +66,13 @@ plays:
 ";
 const DEFINE: &str = "define attribute person-id, value string; attribute nickname, value string; \
     attribute tag, value string; attribute balance, value decimal; attribute title, value string; \
-    attribute subtitle, value string; \
+    attribute subtitle, value string; attribute starts, value datetime-tz; \
     entity person, owns person-id @key, owns nickname @card(0..5), owns tag @card(1..3), \
     owns balance @card(0..1), plays ownership:owner; \
-    entity document @abstract, owns title @key, plays ownership:owned; \
+    entity employee sub person; entity company, owns person-id @key, plays ownership:owner; \
+    entity appointment, owns starts @key; entity document @abstract, owns title @key, owns nickname, plays ownership:owned; \
     entity report sub document, owns subtitle @card(1..1), owns tag @card(1..3); \
-    entity memo sub document; \
+    entity memo sub document; entity letter sub memo; \
     relation ownership, relates owner @card(1..1), relates owned @card(1..1);";
 const PROFILE: &str = "typedb-3.13.6/v1";
 
@@ -68,6 +84,7 @@ fn options() -> type_bridge::ConnectionOptions {
     let port = std::env::var("TYPEDB_HTTP_PORT").unwrap_or_else(|_| "8000".into());
     let name = std::env::var("TB_STEP_LIVE_DATABASE")
         .unwrap_or_else(|_| format!("type_bridge_step_live_{}", std::process::id()));
+    let name = std::env::args().nth(1).map_or(name.clone(), |case| format!("{name}_{case}"));
     type_bridge::ConnectionOptions::new(address, name).http_port(port.parse().unwrap())
 }
 
@@ -119,17 +136,53 @@ async fn run(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
     let stored: Report = db.write(report.tag(["reviewed"])).await?;
     assert_eq!(values(stored.tag(), |v| v.value()), ["reviewed"]);
 
-    // A family plays a role: one ownership per document of either subtype.
+    // The grandchild writes the root's fields using their declaring ownerships.
+    assert_eq!(Letter::TITLE.owns_id_json(), Document::TITLE.owns_id_json());
+    assert_eq!(Letter::NICKNAME.owns_id_json(), Document::NICKNAME.owns_id_json());
     db.write(Memo::insert("m1")).await?;
+    let letter = Letter::insert("l1").nickname("draft");
+    assert!(letter.explain()?.text().contains("has nickname"));
+    db.write(letter).await?;
+    let rename = Letter::get("l1").set(Letter::NICKNAME, "signed");
+    assert!(rename.explain()?.text().contains("has nickname"));
+    db.write(rename).await?;
+    let letter = db.read(Letter::get("l1").one()).await?;
+    assert_eq!(letter.nickname().unwrap().value(), "signed");
+    assert!(matches!(db.read(Document::get("l1")).await?, Some(DocumentFamily::Letter(_))));
+    assert!(matches!(db.read(Memo::get("l1")).await?, Some(MemoFamily::Letter(_))));
+    assert_eq!(db.read(Memo::exact().where_(Memo::TITLE.eq("m1"))).await?.len(), 1);
+    assert_eq!(db.read(Memo::exact().count()).await?, 1);
+    let mut documents: Vec<_> = db.read(Document::all()).await?.iter().map(|d| d.exact_type()).collect();
+    documents.sort_unstable();
+    assert_eq!(documents, ["letter", "memo", "report"]);
+    let memos = db.read(Memo::all().sort(Memo::TITLE)).await?;
+    assert!(matches!(&memos[..], [MemoFamily::Letter(_), MemoFamily::Memo(_)]));
+    assert_eq!(db.read(Letter::all()).await?, [letter]);
+    let updated: Vec<MemoFamily> = db.write(Memo::all().set(Memo::NICKNAME, "indexed")).await?;
+    let mut types: Vec<_> = updated.iter().map(MemoFamily::exact_type).collect();
+    types.sort_unstable();
+    assert_eq!(types, ["letter", "memo"]);
+    assert_eq!(db.write(Document::all().set(Document::NICKNAME, "filed").count()).await?, 3);
+    assert_eq!(db.read(Document::where_(Document::NICKNAME.eq("filed")).count()).await?, 3);
+
+    let starts = DateTimeTz::try_new("2026-11-30T09:00:00Z").unwrap();
+    let appointment = db.write(Appointment::insert(starts.clone())).await?;
+    db.write(Appointment::insert(DateTimeTz::try_new("2026-11-30T10:00:00Z").unwrap())).await?;
+    assert_eq!(db.read(Appointment::where_(Appointment::STARTS.eq(starts))).await?, [appointment]);
+
+    // Either player can own a document. A condition on the owner role also
+    // accepts a family binding.
+    db.write(Company::insert("c1")).await?;
     let owner = Person::get("p1");
-    let owned: Vec<Ownership> = db
-        .write(Ownership::insert(&Document::subtypes(), &owner))
-        .await?;
-    assert_eq!(owned.len(), 2);
-    let linked = db
-        .read(Ownership::where_(Ownership::OWNED.eq(&Document::subtypes())).count())
-        .await?;
-    assert_eq!(linked, 2);
+    let owned: Vec<Ownership> = db.write(Ownership::insert(&Document::all(), &owner)).await?;
+    assert_eq!(owned.len(), 3);
+    db.write(Ownership::insert(&Memo::get("m1"), &Company::get("c1"))).await?;
+    assert_eq!(db.read(Ownership::where_(Ownership::OWNER.eq(&Person::all())).count()).await?, 3);
+    assert_eq!(db.read(Ownership::where_(Ownership::OWNER.eq(&Company::all())).count()).await?, 1);
+
+    assert_eq!(db.write(Ownership::all().delete().count()).await?, 4);
+    assert_eq!(db.write(Memo::all().delete().count()).await?, 2);
+    assert_eq!(db.read(Document::all().count()).await?, 1);
     Ok(())
 }
 
@@ -139,9 +192,33 @@ async fn main() -> type_bridge::Result<()> {
     unbound.create_database().await?;
     unbound.execute_query(DEFINE, TransactionKind::Schema).await?;
     let db = unbound.with_schema(SCHEMA)?;
-    let outcome = run(&db).await;
+    let case = std::env::args().nth(1);
+    let outcome = tokio::spawn(async move {
+        match case.as_deref() {
+            Some("abstract-write") => {
+                db.write(Memo::insert("m1")).await?;
+                let rows: Vec<DocumentFamily> = db.write(Document::all().set(Document::NICKNAME, "revised")).await?;
+                assert!(matches!(&rows[..], [DocumentFamily::Memo(_)]));
+            }
+            Some("optional-sort") => {
+                db.write(Person::insert("p1", ["t1"]).balance(Decimal::try_new("1").unwrap())).await?;
+                db.write(Person::insert("p2", ["t2"])).await?;
+                assert_eq!(db.read(Person::all().sort(Person::BALANCE)).await?.len(), 2);
+            }
+            Some("multiple-sort") => {
+                db.write(Person::insert("p1", ["t1", "t2"])).await?;
+                db.write(Person::insert("p2", ["t3"])).await?;
+                let rows = db.read(Person::all().sort(Person::TAG)).await?;
+                let ids: Vec<_> = rows.iter().map(|row| row.person_id().value().as_str()).collect();
+                assert_eq!(ids, ["p1", "p2"]);
+            }
+            None => run(&db).await?,
+            other => panic!("unknown case {other:?}"),
+        }
+        Ok::<_, type_bridge::Error>(())
+    }).await;
     type_bridge::Database::connect(options()).await?.delete_database().await?;
-    outcome?;
+    outcome.unwrap()?;
     println!("step plans answered");
     Ok(())
 }
@@ -176,6 +253,28 @@ fn write_consumer(root: &Path) {
 #[test]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 fn generated_step_plans_answer_live() {
+    run_consumer(&[]);
+}
+
+#[test]
+#[ignore = "waiting on 12.2d: returning models written through an abstract parent"]
+fn abstract_write_models_waiting_on_12_2d() {
+    run_consumer(&["abstract-write"]);
+}
+
+#[test]
+#[ignore = "waiting on 12.2d: sorting by an optional field drops missing rows"]
+fn optional_sort_waiting_on_12_2d() {
+    run_consumer(&["optional-sort"]);
+}
+
+#[test]
+#[ignore = "waiting on 12.2d: sorting by a multi-valued field repeats rows"]
+fn multiple_sort_waiting_on_12_2d() {
+    run_consumer(&["multiple-sort"]);
+}
+
+fn run_consumer(args: &[&str]) {
     let stage = Stage::new();
     let authority = support::authority_with(SOURCE, "rust-step-live", PROFILE);
     let package = RustEmitter::new()
@@ -187,15 +286,16 @@ fn generated_step_plans_answer_live() {
     write_package(&package, &stage.path().join("generated"));
     let consumer = stage.path().join("consumer");
     write_consumer(&consumer);
-    let output = cargo_with_env(
-        &[
-            "run",
-            "--quiet",
-            "--manifest-path",
-            consumer.join("Cargo.toml").to_str().unwrap(),
-        ],
-        &[],
-    );
+    let manifest = consumer.join("Cargo.toml");
+    let mut command = vec![
+        "run",
+        "--quiet",
+        "--manifest-path",
+        manifest.to_str().unwrap(),
+        "--",
+    ];
+    command.extend_from_slice(args);
+    let output = cargo_with_env(&command, &[]);
     assert!(
         output.status.success()
             && String::from_utf8_lossy(&output.stdout).contains("step plans answered"),

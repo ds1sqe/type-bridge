@@ -21,6 +21,10 @@ and the plans are the same for both. The
 [crate API](https://docs.rs/type-bridge/3.0.0) documents the step values
 (`type_bridge::step`), `read`, `write` and the typed transactions, limits and
 remote transport.
+Generated `all()`, `where_(..)` and keyed `get(..)` include subtypes.
+A parent returns its family enum, with a variant for the concrete model.
+Use `exact()` on a concrete parent to read only its own model.
+
 The generated crate embeds its verified authority and never reads the separate
 generic-server authority artifact.
 

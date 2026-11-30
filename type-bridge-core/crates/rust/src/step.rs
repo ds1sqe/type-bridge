@@ -44,8 +44,8 @@ pub use type_bridge_orm::execution_program::ExecutionProgramExplanation;
 
 use crate::__codegen::{
     CanonicalDouble, Date, DateTime, DateTimeTz, Decimal, Duration, EncodedScalar, FieldKind,
-    FieldToken, Model, ModelFamily, NominalUpcast, OrderedValued, Playing, QueryValued,
-    RolePlayerBinding, RoleToken, RoleWritePlayer, TextValued, ThingModel, ValidationPath,
+    FieldToken, Model, NominalUpcast, OrderedValued, Playing, QueryValued, RolePlayerBinding,
+    RoleToken, RoleWritePlayer, TextValued, ThingModel, ValidationPath,
 };
 use crate::ErrorCode;
 use crate::plan::recording::{Scalar, ScalarInput};
@@ -653,13 +653,13 @@ impl<M, C> Binding<M, C> {
     }
 }
 
-impl<M: ThingModel> Binding<M, AtMostOne> {
+impl<M: Playing> Binding<M, AtMostOne> {
     /// The thing whose key field `key` equals the literal `value`;
     /// generated `get`. A key read from another binding is a join, which
     /// may match several: `where_(KEY.eq(..))`.
     #[doc(hidden)]
     pub fn __get<A: QueryValued>(
-        key: FieldToken<M, A>,
+        key: FieldToken<M::Root, A>,
         value: impl Arg<A::Domain, M::Schema, Card = One>,
     ) -> Self {
         let (type_id, fault) = type_of::<M>();
@@ -667,31 +667,30 @@ impl<M: ThingModel> Binding<M, AtMostOne> {
         let (value, value_fault) = value.__value();
         let fault = fault.and(&token_fault).and(&value_fault);
         let thing = match owns {
-            Some(owns) => Thing::get(type_id, owns.attribute().clone(), value),
+            Some(owns) => crate::__steps::get(type_id, owns.attribute().clone(), value),
             None => Thing::exact(type_id),
         };
         Self::from_thing(thing, fault)
     }
 }
 
-impl<M: ThingModel> Binding<M, Many> {
-    /// Every thing of exactly `M`; generated `all`.
+impl<M: Model> Binding<M, Many> {
+    /// Every thing of `M` or a subtype.
     #[doc(hidden)]
     #[must_use]
     pub fn __all() -> Self {
         let (type_id, fault) = type_of::<M>();
-        Self::from_thing(Thing::exact(type_id), fault)
+        Self::from_thing(Thing::subtypes(type_id), fault)
     }
 }
 
-impl<F: ModelFamily + Model> Binding<F, Many> {
-    /// Every thing of the family's root or its subtypes, read as the
-    /// family; generated `subtypes`.
+impl<M: ThingModel> Binding<M, Many> {
+    /// Every thing of exactly `M`.
     #[doc(hidden)]
     #[must_use]
-    pub fn __subtypes() -> Self {
-        let (type_id, fault) = type_of::<F>();
-        Self::from_thing(Thing::subtypes(type_id), fault)
+    pub fn __exact() -> Self {
+        let (type_id, fault) = type_of::<M>();
+        Self::from_thing(Thing::exact(type_id), fault)
     }
 }
 

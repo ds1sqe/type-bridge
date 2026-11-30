@@ -31,7 +31,7 @@ exact matching.
 | Python | `db.read(Party.all())` returns concrete descendants. |
 | Node | `Party.manager(db)` or `session.subtypes(Party)` returns concrete descendants. |
 | C | `<pkg>_party_all` selects concrete descendants. Read the variant through `<pkg>_party_at`. |
-| Rust | `Party::subtypes()` reads the closed `PartyFamily`; an abstract model has no `get`, `all` or `where_`. |
+| Rust | `Party::all()` reads the closed `PartyFamily`. Use `exact()` on a concrete parent to read its own model. |
 
 The session APIs and generic recordings require an explicit subtype binding for abstract
 types. Dynamic exact bindings report `query_plan_abstract_exact_read` before

@@ -74,6 +74,7 @@ fn every_result_type_fits_what_the_core_records() {
     check!(purchase("O1").first() => Option<Purchase>, "Optional");
     check!(purchase("O1").count() => u64, "Count");
 
+    check!(Item::all() => Vec<Item>, "Rows");
     check!(Item::get("I1") => Option<Item>, "Optional");
     check!(Item::get("I1").one() => Item, "One");
     check!(Item::where_(Item::PRICE.ge(10)).limit(10) => Vec<Item>, "Rows");
@@ -151,4 +152,15 @@ fn the_purchase_records_the_core_calls_it_spells() {
         native_purchase::native_purchase::<Shop>("O1"),
         "the typed purchase is the native step purchase"
     );
+}
+
+#[test]
+#[ignore = "waiting on 12.2d: apply a window before grouping the matched rows"]
+fn window_before_group_by_waiting_on_12_2d() {
+    let accounts = Account::all();
+    let groups = plan((
+        accounts.clone().limit(1),
+        accounts.group_by(Account::BALANCE).reduce((count(),)),
+    ));
+    fits(&groups, "group the first account");
 }

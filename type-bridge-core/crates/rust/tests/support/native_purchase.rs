@@ -2,7 +2,7 @@
 //! typed purchase must lower to, byte for byte. The Rust guide's example is
 //! checked against it too.
 
-use type_bridge::__steps::{Thing, Value, insert, plan, program};
+use type_bridge::__steps::{Value, get, insert, plan, program};
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::ValueComparator;
 use type_bridge_contract::query_plan::ArithOp;
@@ -19,12 +19,12 @@ pub fn native_purchase<S: type_bridge::schema::PlanSchema>(order: &str) -> Vec<u
     let text =
         |value: &str| Value::literal(CanonicalValue::String(CanonicalString::new(value).unwrap()));
     let long = |value| Value::literal(CanonicalValue::Long(value));
-    let item = Thing::get(entity("item"), attribute("item-id"), text("I1"));
+    let item = get(entity("item"), attribute("item-id"), text("I1"));
     let item = item.and(
         item.field(attribute("stock"))
             .compare(ValueComparator::Greater, &long(0)),
     );
-    let buyer = Thing::get(entity("account"), attribute("account-id"), text("A1"));
+    let buyer = get(entity("account"), attribute("account-id"), text("A1"));
     let buyer = buyer.and(buyer.field(attribute("balance")).compare(
         ValueComparator::GreaterOrEqual,
         &item.field(attribute("price")),

@@ -391,7 +391,7 @@ on, back up and restore the managed database with `<database>__tb_journal`.
 ## Rust plans as step values
 
 Rust plans are typed step values (`type_bridge::step`, generated
-`Item::get`, `all`, `where_`, `insert`, `put`, `subtypes`), fired by
+`Item::get`, `all`, `where_`, `insert`, `put`, `exact`), fired by
 `db.read(plan)`, `db.write(plan)` or a typed transaction block. The
 entity and relation managers, the query session, recorded plans, staged
 `Transaction` and `Pending` answers, lifecycle hooks and `SelectedRow`
@@ -400,6 +400,8 @@ are no longer part of the public API. See [Rust Client](rust.md#plans).
 | Before | After |
 |---|---|
 | `Plan::build(\|p\| Item::matching(p, "I1").where_(..).models())?` | `Item::get("I1").where_(..)` |
+| `Item::subtypes()` | `Item::all()` |
+| `Item::all()` for exactly a concrete parent | `Item::exact()` |
 | `item.set().stock(item.stock() - 1_i64)` in a recording | `item.set(Item::STOCK, item.stock() - 1)` |
 | `Item::insert(p, Item::new("M1").price(3))` | `Item::insert("M1").price(3)` |
 | `db.entities::<Item>().insert(x).await?` | `db.write(Item::insert(..)).await?` |
@@ -1418,7 +1420,7 @@ Python reads descendants with `Party.all()`. Replace TypeScript
 `session.exact(Party)` with `session.subtypes(Party)` when `Party` is abstract.
 C callers use `<pkg>_party_all` and read each concrete variant with
 `<pkg>_party_at`. There is no `<pkg>_party_exact`.
-Rust callers use `session.subtypes::<Party>()`. Abstract managers continue
+Rust step plans use `Party::all()`. Abstract managers continue
 to return concrete descendants, including through the proxy.
 
 A new server receiving a raw exact match request for an abstract type from

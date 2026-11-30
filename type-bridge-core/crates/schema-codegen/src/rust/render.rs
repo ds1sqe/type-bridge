@@ -2790,7 +2790,6 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
                 "get",
                 "all",
                 "where_",
-                "subtypes",
             ] {
                 reserve_rust_name(
                     &mut reservations,
@@ -2925,6 +2924,14 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
                 format!("model family {id:?}"),
             )?;
             if matches!(id.kind(), TypeKind::Entity | TypeKind::Relation) {
+                if !model.declaration().is_abstract() {
+                    reserve_rust_name(
+                        &mut reservations,
+                        model_name,
+                        "exact",
+                        format!("exact plan factory for {id:?}"),
+                    )?;
+                }
                 reserve_rust_name(
                     &mut reservations,
                     &family_name,

@@ -39,7 +39,7 @@ type-bridge --manifest typebridge.yaml schema generate
 
 The Rust output is an ordinary application-owned crate. It contains the model
 types and their step functions (`get`, `all`, `where_`, `insert`, `put`,
-`subtypes`), type/field/role tokens, schema fingerprints, canonical compiled
+`exact`), type/field/role tokens, schema fingerprints, canonical compiled
 authority, and the owner-branded `SCHEMA` package used at connection time.
 Its plans need no external JSON authority.
 Regenerate the crate whenever the canonical Split-YAML schema changes; do not
@@ -122,13 +122,21 @@ let any = db.read(Item::all().exists()).await?;
 Field tokens compare with `eq` and `ne`; ordered fields also with `lt`,
 `le`, `gt` and `ge`; text fields with `contains`, `starts_with`,
 `ends_with` and `like`. A comparison takes a literal or another binding's
-field (`Account::BALANCE.ge(item.price())`), and numbers take `+` and `-`.
+single-valued field (`Account::BALANCE.ge(item.price())`), and numbers take `+` and `-`.
 `sort` takes a token (ascending), `token.desc()`, or a tuple of them.
 `get` takes a literal key: a key read from another binding is a join,
 which may match several, and is spelled `Item::where_(Item::ITEM_ID.eq(..))`.
 `first()` answers `Option<M>`; `one()` answers `M` and refuses no row or
-several with `query_model_exactly_one`. An abstract root reads its concrete
-models through `Party::subtypes()`, typed as the generated family enum.
+several with `query_model_exactly_one`.
+
+`all()`, `where_(condition)` and `get(key)` include subtypes. For example,
+`Party::all()` returns rows of `PartyFamily`, with one variant per concrete
+type. A concrete parent also has `exact()`, which returns its own
+model and accepts `where_(condition)`. Updates and deletes follow the
+binding's selection.
+
+A keyed lookup needs a key declared on the model or inherited from its
+parent. For a zoned datetime key, use `Model::where_(Model::KEY.eq(value))`.
 
 Writes answer what they wrote:
 

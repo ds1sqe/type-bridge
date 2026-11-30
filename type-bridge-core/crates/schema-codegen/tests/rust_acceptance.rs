@@ -4661,7 +4661,11 @@ fn refuses_abstract_attribute_ownership_with_a_source_diagnostic() {
 #[test]
 fn generated_step_layer_types_plans_and_refuses_misuse() {
     let stage = Stage::new();
-    let package = emit();
+    let source = include_str!("acceptance/schema.yaml").replace(
+        "entities:\n",
+        "entities:\n  clock:\n    owns:\n      val_datetime_tz: { key: true }\n      score: { card: { min: 0, max: 3 } }\n",
+    );
+    let package = emit_from_source(&source);
     write_package(&package, &stage.path().join("generated"));
     // A second package with the same models: the package fence.
     let foreign = stage.path().join("foreign");
@@ -4801,17 +4805,45 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "cannot be written to a",
         ),
         (
-            "subtypes-without-a-family",
-            "let _ = Counter::subtypes();",
+            "removed-subtypes",
+            "let _ = Employee::subtypes();",
             "no function or associated item named `subtypes`",
         ),
         (
             "family-with-a-subtype-condition",
-            "let _ = Party::subtypes().where_(Employee::RANK.gt(1));",
+            "let _ = Party::all().where_(Employee::RANK.gt(1));",
             "mismatched types",
         ),
-        // rustc suggests `Iterator::all` here; the code is what is stable.
-        ("all-of-an-abstract-model", "let _ = Party::all();", "E0599"),
+        (
+            "exact-without-a-family",
+            "let _ = Counter::exact();",
+            "E0599",
+        ),
+        (
+            "keys-owned-only-by-descendants",
+            "let _ = Actor::get(1);",
+            "E0599",
+        ),
+        (
+            "zoned-key-does-not-pin",
+            "let _ = Clock::get(todo!());",
+            "E0599",
+        ),
+        (
+            "multi-valued-set-input",
+            "let other = Person::all(); let _ = person.set(Person::NICKNAME, other.aliases());",
+            "no method named `aliases`",
+        ),
+        (
+            "multi-valued-arithmetic",
+            "let _ = Clock::all().score() + 1;",
+            "no method named `score`",
+        ),
+        (
+            "exact-of-an-abstract-model",
+            "let _ = Party::exact();",
+            "E0599",
+        ),
         (
             "exists-after-a-write",
             "let _ = counter.delete().exists();",
@@ -4869,7 +4901,7 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
         ),
         (
             "write-a-family-whose-root-does-not-play",
-            "let _ = Membership::insert(&Actor::subtypes());",
+            "let _ = Membership::insert(&Actor::all());",
             "cannot be written in this role",
         ),
         (

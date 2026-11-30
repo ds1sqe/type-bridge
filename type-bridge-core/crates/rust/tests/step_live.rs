@@ -156,6 +156,31 @@ async fn joined_writes_return_and_store_their_models_on_both_routes() -> type_br
             stocks.iter().map(|i| i.stock).collect::<Vec<_>>(),
             [Some(1), Some(6)]
         );
+        // The independent unpinned scan cannot supply a single set value.
+        let refused = db
+            .write(Item::all().set(Item::STOCK, Item::all().stock()))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), "query_plan_step_write_multiplies");
+        assert_eq!(db.read(Item::all().sort(Item::ITEM_ID)).await?, stocks);
+
+        // TypeDB checks the required account key at commit. The purchase
+        // fixture also lets us construct an insert that omits it.
+        let mut tx = db.write_transaction().await?;
+        tx.stage(Item::all().set(Item::STOCK, 99).count())?;
+        tx.stage(Account::insert().balance(200).count())?;
+        let refused = tx
+            .commit()
+            .await
+            .expect_err("account without a required key");
+        assert_eq!(
+            refused.code(),
+            "commit_definitely_aborted",
+            "{route}: {refused:?}"
+        );
+        assert_eq!(db.read(Item::all().sort(Item::ITEM_ID)).await?, stocks);
+        assert_eq!(db.read(Account::get("A2").one()).await?, inserted[0]);
+        assert_eq!(db.read(Account::all().count()).await?, 2);
         drop_database(raw).await;
     }
     Ok(())
@@ -379,4 +404,23 @@ async fn sdk_derived_proxy_limits_bound_value_plans_waiting_on_12_2d() {
             .as_str(),
         "processed_item_limit"
     );
+}
+
+#[tokio::test]
+#[ignore = "waiting on 12.2d: proxy read one() must preserve the cardinality error"]
+async fn proxy_one_of_two_reports_cardinality_waiting_on_12_2d() {
+    let (name, raw) = seeded("sdk-proxy-one").await;
+    let db = database(name.clone()).await;
+    db.write(Account::insert().account_id("A2").balance(5))
+        .await
+        .unwrap();
+    let direct = db.read(Account::all().one()).await.unwrap_err();
+    let remote = proxy_database(&name)
+        .await
+        .read(Account::all().one())
+        .await
+        .unwrap_err();
+    drop_database(raw).await;
+    assert_eq!(direct.code(), "query_model_exactly_one");
+    assert_eq!(remote.code(), direct.code());
 }

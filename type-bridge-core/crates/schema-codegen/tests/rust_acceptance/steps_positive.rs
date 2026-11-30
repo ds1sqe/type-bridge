@@ -39,13 +39,22 @@ fn main() {
     explained(&ranked);
 
     // A family reads every subtype; its root's conditions apply.
-    let parties = Party::subtypes()
+    let parties = Party::all()
         .where_(Party::PARTY_NAME.starts_with("A"))
         .limit(10);
     let _: PhantomData<Vec<PartyFamily>> = out(&parties);
     explained(&parties);
-    let named: PhantomData<Option<PartyFamily>> = out(&Party::subtypes().first());
+    let named: PhantomData<Option<PartyFamily>> = out(&Party::all().first());
     let _ = named;
+
+    let _: PhantomData<Option<PartyFamily>> = out(&Party::get("E1"));
+    let _: PhantomData<Vec<EmployeeFamily>> = out(&Employee::all());
+    let _: PhantomData<Vec<EmployeeFamily>> = out(&Employee::where_(Employee::RANK.gt(1)));
+    let _: PhantomData<Option<EmployeeFamily>> = out(&Employee::get("E1"));
+    let _: PhantomData<Vec<Employee>> = out(&Employee::exact().where_(Employee::RANK.gt(1)));
+    let _: PhantomData<Vec<Person>> = out(&Person::all());
+    assert!(Employee::all().explain().unwrap().text().contains(" isa employee"));
+    assert!(Employee::exact().explain().unwrap().text().contains(" isa! employee"));
 
     // Required members are arguments; literal inserts are one model.
     let counter = Counter::insert(1);
@@ -115,8 +124,8 @@ fn main() {
     let _: PhantomData<Vec<NetworkLink>> = out(&repeated);
 
     // A family binding matches a role its subtypes play.
-    let joined = Membership::where_(Membership::MEMBER.eq(&Actor::subtypes()));
-    let _: PhantomData<Vec<Membership>> = out(&joined);
+    let joined = Membership::where_(Membership::MEMBER.eq(&Actor::all()));
+    let _: PhantomData<Vec<MembershipFamily>> = out(&joined);
     explained(&joined);
 
     // A multi-valued field takes its values as a list.
