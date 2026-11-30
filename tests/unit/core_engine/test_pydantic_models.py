@@ -155,7 +155,6 @@ def test_scalar_round_trips(generated: ModuleType, zoned: str) -> None:
     assert json.loads(encoded)["zoned"] == zoned
     assert math.copysign(1, json.loads(encoded)["reading"]) == -1
     assert m.Sample.model_validate_json(encoded) == sample
-    assert m.Sample.decode_create(sample.encode_create()) == sample
     with pytest.raises(TypeBridgeError):
         m.Sample.model_validate_json(json.dumps(json.loads(encoded) | {"amount": "invalid"}))
     for wrapped in dict(sample).values():
@@ -202,7 +201,6 @@ def test_construction_and_registries(generated: ModuleType) -> None:
     )
     assert item.sku == m.Sku("abc") and item.tags == [m.Tags("a"), m.Tags("b")]
     assert item.model_dump()["field_model_dump"] == "value"
-    assert m.Item.decode_create(item.encode_create()) == item
     assert legacy.Item.decode_create(item.encode_create()).encode_create() == item.encode_create()
     assert m.Item(sku=m.Sku("def"), stock=-(2**63)).get_ is None
     purchase = m.Purchase(product=item)
@@ -246,7 +244,9 @@ def test_fill_skips_validation(
     monkeypatch.setattr(runtime, "_supports_direct_fill", lambda: direct)
     m = generated
     expected = m.Item(sku="abc", stock=7, tags=["tested"], get_="a", field_model_dump="b")
-    wire = expected.encode_create()
+    stored = expected.model_copy()
+    stored._iid = Iid("0xab")
+    wire = stored.encode_snapshot()
     calls: list[str] = []
     construct = m.Item.model_construct
 
@@ -262,57 +262,26 @@ def test_fill_skips_validation(
         importlib.reload(m)
         p.setattr(m.Item, "model_construct", reject)
         p.setattr(m.Sku, "__init__", reject)
-        actual = m.Item.decode_create(wire)
+        actual = m.Item.decode_snapshot(wire)
     importlib.reload(m)
     assert calls == ([] if direct else ["construct"])
-    assert actual == expected
+    assert actual == stored
     assert actual.model_dump() == expected.model_dump()
     assert actual.model_copy(deep=True) == actual
     assert actual.model_fields_set is not expected.model_fields_set
-    assert m.Item.model_validate(actual.model_dump()) == actual
-    assert m.Item.model_validate_json(actual.model_dump_json()) == actual
+    assert m.Item.model_validate(actual.model_dump()) == expected
+    assert m.Item.model_validate_json(actual.model_dump_json()) == expected
 
 
 def test_relation_create_player_forms(generated: ModuleType) -> None:
     m = generated
-    legacy = importlib.import_module("input_models._legacy")
     with pytest.raises(ValidationError):
         m.ItemRef()
-    a = m.Item(sku="a", stock=1)
-    b = m.Item(sku="b", stock=2)
-    p = m.Purchase(product=a, code="p", alternatives=[b, a])
-    wire = p.encode_create()
-    decoded = m.Purchase.decode_create(wire)
-    assert type(decoded) is m.PurchaseDecodedCreate and decoded.iid is None
-    assert decoded.code == m.Code("p")
-    assert type(decoded.product) is m.ItemRef and not hasattr(decoded.product, "stock")
-    assert decoded.product.sku == a.sku
-    assert [ref.sku for ref in decoded.alternatives] == [b.sku, a.sku]
-    assert decoded.encode_create() == wire
-    decoded.product = m.ItemRef(sku="other")
-    assert m.Purchase.decode_create(decoded.encode_create()).product.sku == m.Sku("other")
-    with pytest.raises((ValidationError, TypeBridgeError)):
-        decoded.product = legacy.ItemRef(Iid("0xaf"), sku=legacy.Sku("foreign"))
-
-    # Reference-only roles already admit the wire form in their instance type.
+    p = m.Purchase(product=m.Item(sku="a", stock=1))
     p._iid = Iid("0xa1")
     assert m.Basket(entry=p).encode_create() != m.Basket(entry=p, entries=[]).encode_create()
-    for basket in [m.Basket(entry=p), m.Basket(entries=[p]), m.Basket(entry=p, entries=[])]:
-        wire = basket.encode_create()
-        back = m.Basket.decode_create(wire)
-        assert type(back) is m.Basket and back.iid is None
-        ref = back.entry if back.entry is not None else back.entries[0]
-        assert type(ref) is m.PurchaseRef and ref.iid == p.iid
-        assert back.encode_create() == wire
-    # With an IID, even a player type declaring a key may carry zero keys.
-    ref = m.ItemRef.model_construct()
-    ref._iid = Iid("0xab")
-    wire = m.PurchaseDecodedCreate(product=ref).encode_create()
-    back = m.Purchase.decode_create(wire)
-    assert back.product.iid == ref.iid and back.product.sku is None
-    assert back.encode_create() == wire
     with pytest.raises((ValidationError, TypeBridgeError)):
-        m.Purchase(product=ref)
+        m.Purchase(product=m.ItemRef(sku="a"))
 
 
 def test_generated_writes_compile(generated: ModuleType) -> None:

@@ -1,18 +1,15 @@
-"""Generated single writes and canonical relation create result types."""
+"""Generated single writes and role-player types."""
 
 from typing import assert_type
 
 from input_models.models import (
     AlternateItem,
-    AlternateItemRef,
     Basket,
     FinalItem,
-    FinalItemRef,
     Item,
     ItemQuery,
     ItemRef,
     Purchase,
-    PurchaseDecodedCreate,
     PurchaseRef,
     Sample,
     Sku,
@@ -60,16 +57,9 @@ def check_writes(value: int | mv.Integer, wire: bytes) -> None:
     assert_type(purchase.link(product=item), steps.WriteRows[Purchase])
     assert_type(purchase.unlink(product=item), steps.WriteRows[Purchase])
 
-    decoded = assert_type(Purchase.decode_create(wire), PurchaseDecodedCreate)
-    assert_type(decoded.product, AlternateItemRef | FinalItemRef | ItemRef)
-    assert_type(decoded.product.sku, Sku | None)
-    assert_type(decoded.alternatives, list[AlternateItemRef | FinalItemRef | ItemRef])
-    assert_type(decoded.encode_create(), bytes)
     snapshot = Purchase.decode_snapshot(wire)
     assert_type(snapshot.product, AlternateItem | FinalItem | Item)
     assert_type(Basket(entry=PurchaseRef.decode_reference(wire)), Basket)
-    assert_type(Basket.decode_create(wire), Basket)
-    assert_type(Basket.decode_create(wire).entry, Purchase | PurchaseRef | None)
 
 
 def rejected(wire: bytes) -> None:
@@ -89,5 +79,5 @@ def rejected(wire: bytes) -> None:
     many.set(stock=many.stock * 2)  # E: set_own_many:reportArgumentType
     if many.stock > "x":  # E: many_integer_domain:reportOperatorIssue
         pass
-    ref = Purchase.decode_create(wire).product
+    ref = ItemRef.decode_reference(wire)
     Purchase(product=ref)  # E: reference_is_not_complete:reportArgumentType

@@ -36,7 +36,6 @@ __all__ = [
     "DateTime",
     "DateTimeTZ",
     "Decimal",
-    "DecodedCreate",
     "Double",
     "Duration",
     "Entity",
@@ -442,20 +441,9 @@ class _Thing(Model):
 class Entity(_Thing):
     """Generated entity model."""
 
-    @classmethod
-    def decode_create(cls, data: bytes) -> Self:
-        return cast(Self, cls.__tb_registry__.decode("create", cls, data))
-
 
 class Relation(_Thing):
     """Generated relation model with schema-typed role fields."""
-
-
-class DecodedCreate(Model):
-    """A relation create whose player references differ from snapshot players."""
-
-    def encode_create(self) -> bytes:
-        return self.__tb_registry__.encode("create", self)
 
 
 class Reference(Model):
@@ -490,12 +478,9 @@ def _install(  # pyright: ignore[reportUnusedFunction]
     authority: bytes,
     models: list[tuple[type[object], type[Model] | None]],
     structs: list[type[object]],
-    decoded_creates: dict[type[Model], type[DecodedCreate]] | None = None,
 ) -> _ModelRegistry:
 
     namespace = {c.__name__: c for pair in models for c in pair if c is not None}
-    decoded_creates = decoded_creates or {}
-    namespace.update({cls.__name__: cls for cls in decoded_creates.values()})
     for cls in namespace.values():
         if issubclass(cls, Model):
             cls.model_rebuild(force=True, _types_namespace=namespace)
@@ -507,7 +492,6 @@ def _install(  # pyright: ignore[reportUnusedFunction]
         authority,
         structs,
         _supports_direct_fill(),
-        decoded_creates,
     )
     for cls in namespace.values():
         setattr(cls, "__tb_registry__", registry)

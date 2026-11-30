@@ -547,13 +547,7 @@ class _Thing(Model):
 class Entity(_Thing):
     """Generated entity model."""
 
-    @classmethod
-    def decode_create(cls, data: bytes) -> Self: ...
-
 class Relation(_Thing): ...
-
-class DecodedCreate(Model):
-    def encode_create(self) -> bytes: ...
 
 class Reference(Model):
     def encode_reference(self) -> bytes: ...
@@ -568,5 +562,4 @@ def _install(
     authority: bytes,
     models: list[tuple[type[object], type[Model] | None]],
     structs: list[type[object]],
-    decoded_creates: dict[type[Model], type[DecodedCreate]] | None = ...,
 ) -> _ModelRegistry: ...

@@ -232,16 +232,9 @@ impl Module<'_> {
         }
     }
 
-    fn emit_model(
-        &mut self,
-        m: &ModelProjection,
-        reference: bool,
-        decoded: Option<&str>,
-    ) -> Result<(), Diagnostic> {
+    fn emit_model(&mut self, m: &ModelProjection, reference: bool) -> Result<(), Diagnostic> {
         let proj = self.projection;
-        let (name, base) = if let Some(name) = decoded {
-            (name, "_tb.DecodedCreate".to_owned())
-        } else if reference {
+        let (name, base) = if reference {
             let Some(name) = m.reference_read().target_name() else {
                 return Ok(());
             };
@@ -305,9 +298,7 @@ impl Module<'_> {
                 if escaped != raw {
                     aliases.insert(raw, escaped.clone());
                 }
-                if decoded.is_none()
-                    && let Some(parent) = m.declaration().parent()
-                {
+                if let Some(parent) = m.declaration().parent() {
                     let parent = &proj.models()[parent];
                     if parent
                         .query_tokens()
@@ -342,7 +333,7 @@ impl Module<'_> {
                             .ok_or_else(|| facet_error("attribute domain missing"))?,
                     );
                     let input = shape(&format!("{a} | {raw}"), m);
-                    let descriptor = if reference || decoded.is_some() {
+                    let descriptor = if reference {
                         format!("_StepDescriptor[{read}, {input}, None, None]")
                     } else {
                         // Every owner with the same field shape uses the same descriptor.
@@ -385,10 +376,7 @@ impl Module<'_> {
                     writeln!(body, "    {escaped}: {read}{default}{hint}").unwrap();
                 }
             }
-            if !reference
-                && decoded.is_none()
-                && let Some(parent) = m.declaration().parent()
-            {
+            if !reference && let Some(parent) = m.declaration().parent() {
                 let parent = &proj.models()[parent];
                 for inherited in parent.query_tokens().roles().values() {
                     let raw = inherited.target_name().as_str();
@@ -410,9 +398,7 @@ impl Module<'_> {
                     if raw != escaped {
                         aliases.insert(raw, escaped.clone());
                     }
-                    if decoded.is_none()
-                        && let Some(parent) = m.declaration().parent()
-                    {
+                    if let Some(parent) = m.declaration().parent() {
                         let parent = &proj.models()[parent];
                         if parent
                             .query_tokens()
@@ -428,58 +414,6 @@ impl Module<'_> {
                         {
                             continue;
                         }
-                    }
-                    if decoded.is_some() {
-                        let refs = token
-                            .accepted_players()
-                            .iter()
-                            .map(|id| {
-                                proj.models()[id]
-                                    .reference_read()
-                                    .target_name()
-                                    .map(|n| n.as_str())
-                                    .ok_or_else(|| {
-                                        facet_error("create player lacks reference facet")
-                                    })
-                            })
-                            .collect::<Result<Vec<_>, _>>()?;
-                        for ty in &refs {
-                            self.use_name(ty);
-                        }
-                        let union = if refs.is_empty() {
-                            "_Never".into()
-                        } else {
-                            refs.join(" | ")
-                        };
-                        let mult = token.multiplicity();
-                        let annotation = shape(&union, mult);
-                        let default = if mult.container() == ProjectedContainer::Sequence {
-                            format!(" = _tb.Flag({})", card(mult))
-                        } else if mult.required() {
-                            String::new()
-                        } else {
-                            " = None".into()
-                        };
-                        if self.stub {
-                            writeln!(
-                                body,
-                                "    {escaped}: _StepDescriptor[{annotation}, {annotation}, None, None]{}",
-                                if mult.required() { "" } else { " = ..." }
-                            )
-                            .unwrap();
-                        } else {
-                            writeln!(
-                                body,
-                                "    {escaped}: {annotation}{default}{}",
-                                if default.contains("_tb.Flag") {
-                                    "  # pyright: ignore[reportAssignmentType]"
-                                } else {
-                                    ""
-                                }
-                            )
-                            .unwrap();
-                        }
-                        continue;
                     }
                     let logical = token
                         .accepted_players()
@@ -572,40 +506,12 @@ impl Module<'_> {
                 body.push_str("}\n");
             }
         }
-        let binding = if !reference
-            && decoded.is_none()
-            && matches!(m.id().kind(), TypeKind::Relation | TypeKind::Entity)
-        {
-            self.emit_binding(m, &mut body)?
-        } else {
-            String::new()
-        };
-        if !reference
-            && decoded.is_none()
-            && m.id().kind() == TypeKind::Relation
-            && m.create().enabled()
-        {
-            let hint = if m
-                .declaration()
-                .parent()
-                .is_some_and(|id| proj.models()[id].create().enabled())
-            {
-                "  # pyright: ignore[reportIncompatibleMethodOverride]"
+        let binding =
+            if !reference && matches!(m.id().kind(), TypeKind::Relation | TypeKind::Entity) {
+                self.emit_binding(m, &mut body)?
             } else {
-                ""
+                String::new()
             };
-            let result = decoded_name(proj, m).unwrap_or_else(|| "_Self".into());
-            body.push_str("    @classmethod\n");
-            if self.stub {
-                writeln!(
-                    body,
-                    "    def decode_create(cls, data: bytes) -> {result}: ...{hint}"
-                )
-                .unwrap();
-            } else {
-                writeln!(body, "    def decode_create(cls, data: bytes) -> {result}:{hint}\n        return _cast({result}, cls.__tb_registry__.decode('create', cls, data))").unwrap();
-            }
-        }
         writeln!(self.code, "class {name}({base}):").unwrap();
         if body.is_empty() {
             body.push_str("    ...\n");
@@ -942,40 +848,6 @@ impl Module<'_> {
     }
 }
 
-/// A canonical create stores references even when the snapshot promises a
-/// complete entity player. Allocate a separate nominal result only in that case.
-fn decoded_name(proj: &RuntimeProjection, m: &ModelProjection) -> Option<String> {
-    if m.id().kind() != TypeKind::Relation
-        || !m.create().enabled()
-        || !m.create().roles().iter().any(|(id, role)| {
-            role.players().iter().any(|p| {
-                !m.complete_read().roles().get(id).is_some_and(|r| {
-                    r.players().contains(&ProjectedModelUse::new(
-                        p.id().clone(),
-                        ProjectedModelForm::Reference,
-                    ))
-                })
-            })
-        })
-    {
-        return None;
-    }
-    let mut name = format!("{}DecodedCreate", m.target_name().as_str());
-    while proj.models().values().any(|p| {
-        p.target_name().as_str() == name
-            || p.reference_read()
-                .target_name()
-                .is_some_and(|n| n.as_str() == name)
-    }) || proj
-        .structs()
-        .values()
-        .any(|p| p.target_name().as_str() == name)
-    {
-        name.push('_');
-    }
-    Some(name)
-}
-
 fn step_domain(tag: ValueTypeTag) -> &'static str {
     match tag {
         ValueTypeTag::Long => "integer",
@@ -1018,9 +890,6 @@ pub(super) fn emit(
         if let Some(r) = model.reference_read().target_name() {
             owners.insert(r.as_str().to_owned(), group.clone());
         }
-        if let Some(name) = decoded_name(proj, model) {
-            owners.insert(name, group.clone());
-        }
         groups.entry(group).or_default().push(model);
     }
     for m in proj
@@ -1056,11 +925,8 @@ pub(super) fn emit(
                         bases.insert(r.as_str());
                     }
                 }
-                render.emit_model(model, false, None)?;
-                render.emit_model(model, true, None)?;
-                if let Some(name) = decoded_name(proj, model) {
-                    render.emit_model(model, false, Some(&name))?;
-                }
+                render.emit_model(model, false)?;
+                render.emit_model(model, true)?;
             }
             if !render.field_types.is_empty() {
                 let mut aliases = String::new();
@@ -1191,20 +1057,7 @@ pub(super) fn emit(
         )
         .unwrap();
     }
-    let decoded = proj
-        .models()
-        .values()
-        .filter_map(|m| {
-            decoded_name(proj, m).map(|name| format!("{}: {name}", m.target_name().as_str()))
-        })
-        .collect::<Vec<_>>();
-    writeln!(
-        init,
-        "], [{}], {{{}}})",
-        structs.join(", "),
-        decoded.join(", ")
-    )
-    .unwrap();
+    writeln!(init, "], [{}])", structs.join(", ")).unwrap();
     if !structs.is_empty() {
         writeln!(init, "del {}", structs.join(", ")).unwrap();
     }

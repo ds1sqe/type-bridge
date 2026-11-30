@@ -951,7 +951,7 @@ class PyProjectedManagerFilter:
 
 @final
 class _ModelRegistry:
-    def __init__[M, C](
+    def __init__(
         self,
         projection: str,
         semantic: str,
@@ -960,7 +960,6 @@ class _ModelRegistry:
         authority: bytes,
         structs: Sequence[type[object]],
         direct_fill: bool,
-        decoded_creates: dict[type[M], type[C]] | None = ...,
     ) -> None: ...
     def validate_attribute_value(self, model: type[object], value: object) -> None: ...
     def validate_member_cardinality(self, model: type[object], name: str, count: int) -> None: ...

@@ -58,16 +58,10 @@ for a duration input. For canonical text such as `"P1M"`, use
 `pydantic.TypeAdapter(Span).validate_python("P1M")`, where `Span` is
 your generated duration attribute.
 
-The compatibility suites import the plain model family from the private
-`_legacy` entry. The two families share schema authority and exchange
-canonical create, reference or snapshot bytes. `Purchase.decode_create(data)` returns
-a value with no IID of its own. Each role holds a generated reference
-carrying the player’s recorded IID, keys, or both. A reference key may
-be absent on an IID-backed record. When all roles admit these reference
-types, the result is the relation model. When a snapshot role promises a
-complete player, the generator emits a separate result such as
-`PurchaseDecodedCreate`. Both results support `encode_create()`. Use
-`decode_snapshot(data)` to read the projected snapshot players.
+Use `encode_create()` to serialize an authored entity or relation. To restore a
+loaded model with its IID and projected players, use `encode_snapshot()` and
+`decode_snapshot(data)`. The compatibility suites use the plain models in
+`_legacy` for their create round trips.
 Package-root archive codecs accept records from either family.
 Struct codecs remain at the package root.
 

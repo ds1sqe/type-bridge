@@ -118,6 +118,7 @@ def check_root_surface() -> None:
         "query",
         "filter",
         "get_by_iid",
+        "decode_create",
         "delete_returning",
         "delete_many_returning",
         "put_many",
@@ -144,6 +145,8 @@ def check_root_surface() -> None:
             (
                 "import generated_package as api\n"
                 "from generated_package import models, _legacy\n"
+                "from input_models import Purchase, Basket\n"
+                "assert all(not hasattr(cls, 'decode_create') for cls in (Purchase, Basket))\n"
                 "assert api.Person is not _legacy.Person and api.connect is not _legacy.connect\n"
                 "names = {n for n in vars(models) if not n.startswith('_')}\n"
                 "assert all(getattr(api, n) is getattr(models, n) for n in names)\n"
@@ -162,17 +165,24 @@ def check_root_surface() -> None:
     pyright(positive, expected_exit=0)
     import_rules = "reportAttributeAccessIssue,reportUnknownVariableType,reportUnusedImport"
     imports = "".join(
-        f"try:\n    from generated_package import {name} as _{name}  # E: removed:{import_rules}\n"
+        f"try:\n    from {module} import {name} as _{module.split('.')[-1]}_{name}  # E: removed:{import_rules}\n"
         f"except ImportError:\n    pass\nelse:\n    raise AssertionError({name!r})\n"
-        for name in retired
+        for module, name in [
+            *(("generated_package", n) for n in retired),
+            ("input_models", "PurchaseDecodedCreate"),
+            ("input_models.models", "PurchaseDecodedCreate"),
+            ("type_bridge.model_values", "DecodedCreate"),
+        ]
     )
     command([sys.executable, "-c", imports], cwd=STAGE)
     negative = STAGE / "removed_root.py"
     names = [*retired, *(f"Person.{name}" for name in members)]
     rules = "reportAttributeAccessIssue,reportUnknownArgumentType,reportUnknownMemberType"
     negative.write_text(
-        "import generated_package as api\n"
+        "import generated_package as api\nfrom input_models import Purchase, Basket\n"
         + imports
+        + f"print(Purchase.decode_create)  # E: removed:{rules}\n"
+        + f"print(Basket.decode_create)  # E: removed:{rules}\n"
         + "".join(f"print(api.{name})  # E: removed:{rules}\n" for name in names)
     )
     check_negative(pyright(negative, expected_exit=1), negative)

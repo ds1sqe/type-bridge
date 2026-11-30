@@ -5327,7 +5327,7 @@ fn install_projection_with_structs(
     models: Vec<(Py<PyType>, Option<Py<PyType>>)>,
     structs: Vec<Py<PyType>>,
     schema_authority: Option<&[u8]>,
-    pydantic_fill: Option<(bool, Option<&Bound<'_, PyDict>>)>,
+    pydantic_fill: Option<bool>,
 ) -> PyResult<Arc<InstalledPackage>> {
     let (runtime, managed_scope_id, schema_authority_evidence) = match schema_authority {
         Some(schema_authority) => {
@@ -5456,9 +5456,7 @@ fn install_projection_with_structs(
         );
     }
     let pydantic_fill = pydantic_fill
-        .map(|(direct, decoded)| {
-            pydantic_models::FillRegistry::capture(py, &runtime, &registered, direct, decoded)
-        })
+        .map(|direct| pydantic_models::FillRegistry::capture(py, &runtime, &registered, direct))
         .transpose()?;
     if !expected.is_empty() {
         return Err(py_value_error(
@@ -6241,14 +6239,6 @@ fn hydrate_projected_create(
             role.multiplicity(),
         )?;
     }
-    if let Some(layouts) = &package.pydantic_fill {
-        return layouts.fill_create(
-            py,
-            id,
-            package.class(id, ProjectedModelForm::Complete)?,
-            &values,
-        );
-    }
     let instance = allocate(py, package.class(id, ProjectedModelForm::Complete)?)?;
     instance.call_method1("initialize_runtime_values", (&values,))?;
     Ok(instance.unbind())
@@ -6269,12 +6259,7 @@ fn project_create_at(
     let values = py_getattr_cstr(py, instance, method)?;
     let values = values.bind(py).call0()?;
     let values = values.cast::<PyDict>()?;
-    let decoded = package.pydantic_fill.as_ref().is_some_and(|layouts| {
-        layouts
-            .create_owner(&instance.get_type().unbind())
-            .is_some()
-    });
-    project_create_from_values_at(py, package, id, values, operation_path, None, decoded)
+    project_create_from_values_at(py, package, id, values, operation_path, None)
 }
 
 fn project_create_from_snapshot_at(
@@ -6298,15 +6283,7 @@ fn project_create_from_snapshot_at(
                 &values_path,
             ))
         })?;
-    project_create_from_values_at(
-        py,
-        package,
-        id,
-        values,
-        operation_path,
-        Some(batch_budget),
-        false,
-    )
+    project_create_from_values_at(py, package, id, values, operation_path, Some(batch_budget))
 }
 
 fn project_create_from_values_at(
@@ -6316,7 +6293,6 @@ fn project_create_from_values_at(
     values: &Bound<'_, PyDict>,
     operation_path: &[SdkDiagnosticPathSegment],
     batch_budget: Option<&ProjectedBatchBindingBudget<'_>>,
-    decoded: bool,
 ) -> PyResult<ProjectedCreate> {
     let projection = package.projection.projection();
     let model = projection
@@ -6407,17 +6383,6 @@ fn project_create_from_values_at(
                 SdkDiagnosticPathSegment::Role(role_id.clone()),
             ],
         )?;
-        let reference_forms;
-        let players = if decoded {
-            reference_forms = role
-                .players()
-                .iter()
-                .map(|p| ProjectedModelUse::new(p.id().clone(), ProjectedModelForm::Reference))
-                .collect();
-            &reference_forms
-        } else {
-            role.players()
-        };
         let mut projected = Vec::new();
         visit_projected_items(
             value.as_ref(),
@@ -6431,7 +6396,7 @@ fn project_create_from_values_at(
                     &collection_path,
                     [SdkDiagnosticPathSegment::Index(projected_index(index))],
                 )?;
-                let reference = project_reference(py, package, &value, players, &path)?;
+                let reference = project_reference(py, package, &value, role.players(), &path)?;
                 create_budget
                     .try_add_role_reference(&package.projection, role_id, index, &reference)
                     .map_err(|diagnostic| {
