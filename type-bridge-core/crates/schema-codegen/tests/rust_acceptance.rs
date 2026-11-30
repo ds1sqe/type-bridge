@@ -4790,6 +4790,26 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "a `Multiple` field cannot be set",
         ),
         (
+            "clear-required",
+            "let _ = counter.set(Counter::COUNTER_VALUE, None);",
+            "Required",
+        ),
+        (
+            "clear-key",
+            "let _ = person.set(Person::IDENTIFIER, None);",
+            "a `Key` field cannot be set",
+        ),
+        (
+            "clear-multiple",
+            "let _ = person.set(Person::ALIASES, None);",
+            "a `Multiple` field cannot be set",
+        ),
+        (
+            "set-with-some",
+            "let _ = person.set(Person::FOO__BAR, Some(3));",
+            "cannot be written to a",
+        ),
+        (
             "sum-of-a-string",
             "let _ = Person::all().reduce((sum(Person::IDENTIFIER),));",
             "values cannot be summed",

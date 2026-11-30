@@ -31,6 +31,9 @@ fn main() {
     let person = Person::get("P1");
     let _: PhantomData<Option<Person>> = out(&person);
     explained(&person);
+    let clear = person.set(Person::NICKNAME, None);
+    let _: PhantomData<Vec<Person>> = out(&clear);
+    explained(&clear);
 
     let ranked = Person::where_(Person::SCORE.ge(10).and(!Person::VAL_BOOL.eq(true)))
         .sort((Person::SCORE.desc(), Person::IDENTIFIER))

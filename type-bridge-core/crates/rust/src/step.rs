@@ -55,6 +55,11 @@ mod sealed {
     pub trait Sealed {}
     impl Sealed for () {}
 
+    // A clear is a set input, but cannot be an Arg in a downstream package.
+    pub trait SetInput {}
+    impl<T: Sealed> SetInput for T {}
+    impl SetInput for Option<std::convert::Infallible> {}
+
     /// An insert column whose insert must occur earlier in the same plan.
     pub struct NeedsPriorInsert;
     impl Sealed for NeedsPriorInsert {}
@@ -418,18 +423,24 @@ impl<D: Numeric, S, R: Arg<D, S>> Add<R> for Expr<D, S> {
 }
 
 /// What `set` writes into a field of domain `D` and kind `W` of package
-/// `S`.
+/// `S`. An optional field also accepts `None` to clear it.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be written to a `{W}` field of type `{D}` of package `{S}`",
     label = "expected a `{D}`, or an expression of a `{D}` field of the same package"
 )]
-pub trait SetValue<D, W, S>: sealed::Sealed {
+pub trait SetValue<D, W, S>: sealed::SetInput {
     #[doc(hidden)]
-    fn __assigned(self) -> (Value, Fault);
+    fn __assigned(self) -> (Option<Value>, Fault);
 }
 impl<D, W: Settable, S, T: Arg<D, S>> SetValue<D, W, S> for T {
-    fn __assigned(self) -> (Value, Fault) {
-        self.__value()
+    fn __assigned(self) -> (Option<Value>, Fault) {
+        let (value, fault) = self.__value();
+        (Some(value), fault)
+    }
+}
+impl<D, S> SetValue<D, Optional, S> for Option<std::convert::Infallible> {
+    fn __assigned(self) -> (Option<Value>, Fault) {
+        (None, Fault::default())
     }
 }
 
@@ -719,7 +730,7 @@ impl<M: Model, C> Binding<M, C> {
     }
 
     /// Write `field` on every matched thing; the plan answers the models
-    /// it wrote.
+    /// it wrote. Pass `None` to clear an optional field.
     pub fn set<O: Model, A: QueryValued + FieldKind<O>>(
         &self,
         field: FieldToken<O, A>,
@@ -732,6 +743,7 @@ impl<M: Model, C> Binding<M, C> {
         Set {
             thing: self.thing.clone(),
             fields: Vec::new(),
+            clears: Vec::new(),
             fault: self.fault.clone(),
             marker: PhantomData,
         }
@@ -1038,10 +1050,11 @@ impl<R, K, S> Clone for Groups<R, K, S> {
     }
 }
 
-/// One update stage: `binding.set(F, v).set(G, w)`.
+/// A chain of assignments to one binding. Clears follow the value updates.
 pub struct Set<M> {
     thing: Thing,
     fields: Vec<(OwnsFactId, Value)>,
+    clears: Vec<OwnsFactId>,
     fault: Fault,
     marker: PhantomData<fn() -> M>,
 }
@@ -1051,6 +1064,7 @@ impl<M> Clone for Set<M> {
         Self {
             thing: self.thing.clone(),
             fields: self.fields.clone(),
+            clears: self.clears.clone(),
             fault: self.fault.clone(),
             marker: PhantomData,
         }
@@ -1058,7 +1072,7 @@ impl<M> Clone for Set<M> {
 }
 
 impl<M: Model> Set<M> {
-    /// Also write `field` in the same update stage.
+    /// Also write or clear `field` in the same statement.
     #[must_use]
     pub fn set<O: Model, A: QueryValued + FieldKind<O>>(
         mut self,
@@ -1073,7 +1087,10 @@ impl<M: Model> Set<M> {
         let (value, value_fault) = value.__assigned();
         self.fault = self.fault.and(&token_fault).and(&value_fault);
         if let Some(owns) = owns {
-            self.fields.push((owns, value));
+            match value {
+                Some(value) => self.fields.push((owns, value)),
+                None => self.clears.push(owns),
+            }
         }
         self
     }
@@ -1082,7 +1099,14 @@ impl<M: Model> Set<M> {
 impl<M: Model> Stage for Set<M> {
     type Schema = M::Schema;
     fn __step(&self) -> (Step, Fault) {
-        (self.thing.set(self.fields.clone()), self.fault.clone())
+        let mut step = self.thing.step();
+        if !self.fields.is_empty() {
+            step = step.set(&self.thing, self.fields.clone());
+        }
+        if !self.clears.is_empty() {
+            step = step.unset(&self.thing, self.clears.clone());
+        }
+        (step, self.fault.clone())
     }
 }
 impl<M: Model> RowStage for Set<M> {

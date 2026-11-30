@@ -186,6 +186,59 @@ async fn joined_writes_return_and_store_their_models_on_both_routes() -> type_br
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn clears_optional_fields_on_both_routes() -> type_bridge::Result<()> {
+    use type_bridge::Connection;
+
+    for route in ["direct", "proxy"] {
+        let (name, raw) = seeded(&format!("sdk-clear-{route}")).await;
+        let db = if route == "direct" {
+            Connection::Direct(database(name).await)
+        } else {
+            Connection::Proxy(proxy_database(&name).await)
+        };
+        db.write(Item::insert().item_id("I2").price(20).stock(5))
+            .await?;
+        let items = Item::all();
+        let before = db.read(items.clone().sort(Item::ITEM_ID)).await?;
+        assert_eq!(before.len(), 2);
+        assert!(
+            before
+                .iter()
+                .all(|item| item.price.is_some() && item.stock.is_some())
+        );
+
+        // The answer proof must roll back the clear on both items.
+        let error = db
+            .write(items.set(Item::PRICE, None).one())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "query_model_exactly_one");
+        assert_eq!(db.read(items.clone().sort(Item::ITEM_ID)).await?, before);
+
+        let first = Item::get("I1");
+        let changed = db
+            .write(first.set(Item::PRICE, None).set(Item::STOCK, 3))
+            .await?;
+        let stored = db.read(first.one()).await?;
+        assert_eq!((stored.stock, stored.price), (Some(3), None));
+        assert_eq!(changed, [stored]);
+
+        let cleared = items.set(Item::STOCK, None).set(Item::PRICE, None);
+        assert_eq!(db.write(cleared.count()).await?, 2);
+        let stored = db.read(items.sort(Item::ITEM_ID)).await?;
+        assert_eq!(stored.len(), 2);
+        assert!(
+            stored
+                .iter()
+                .all(|item| item.stock.is_none() && item.price.is_none())
+        );
+        drop_database(raw).await;
+    }
+    Ok(())
+}
+
 /// Reads, reductions, selections and writes answer the types the plans
 /// promise, including empty columns and a reduction over no rows.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

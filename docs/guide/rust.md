@@ -151,6 +151,8 @@ let person: Person = db.write(Person::insert("ada").aliases(["Ada", "Countess"])
 // set and delete answer the models they changed; `.count()` the number.
 let item = Item::get("I1");
 let sold: Vec<Item> = db.write(item.set(Item::STOCK, item.stock() - 1)).await?;
+// None clears an optional field. In a chain, clears run after assignments.
+let updated: Vec<Item> = db.write(item.set(Item::STOCK, 3).set(Item::PRICE, None)).await?;
 let gone: u64 = db.write(Item::where_(Item::STOCK.eq(0)).delete().count()).await?;
 ```
 
@@ -261,8 +263,7 @@ Call every required setter on a named `insert` or `put` before using it as
 a step, column or plan. Omitting a required setter is a compile error.
 A required list given no values is refused with `missing_required_member`
 at that field before any I/O.
-The Rust step API does not yet expose clearing an optional field or bulk
-`insert_many` / `put_many`.
+The Rust step API does not yet expose bulk `insert_many` / `put_many`.
 
 ## Transactions
 

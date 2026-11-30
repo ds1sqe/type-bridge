@@ -155,6 +155,35 @@ fn the_purchase_records_the_core_calls_it_spells() {
 }
 
 #[test]
+fn clearing_an_optional_field_records_unset_after_assignments() {
+    use type_bridge::__steps::{Thing, Value, program};
+    use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
+    use type_bridge_contract::schema::OwnsFactId;
+    use type_bridge_contract::value::CanonicalValue;
+
+    let items = Item::all();
+    check!(items.set(Item::PRICE, None) => Vec<Item>, "Rows");
+    check!(items.set(Item::PRICE, None).count() => u64, "Count");
+
+    let item = TypeId::new(TypeKind::Entity, "item").unwrap();
+    let thing = Thing::subtypes(item.clone());
+    let field = |name| OwnsFactId::new(item.clone(), AttributeId::new(name).unwrap()).unwrap();
+    let native = thing
+        .set(vec![(
+            field("stock"),
+            Value::literal(CanonicalValue::Long(3)),
+        )])
+        .unset(&thing, vec![field("price")]);
+    let expected = program::<Shop>(&native).unwrap().explain().unwrap();
+    for update in [
+        items.set(Item::STOCK, 3).set(Item::PRICE, None),
+        items.set(Item::PRICE, None).set(Item::STOCK, 3),
+    ] {
+        assert_eq!(update.explain().unwrap(), expected);
+    }
+}
+
+#[test]
 #[ignore = "waiting on 12.2d: apply a window before grouping the matched rows"]
 fn window_before_group_by_waiting_on_12_2d() {
     let accounts = Account::all();

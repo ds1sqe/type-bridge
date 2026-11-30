@@ -403,6 +403,7 @@ are no longer part of the public API. See [Rust Client](rust.md#plans).
 | `Item::subtypes()` | `Item::all()` |
 | `Item::all()` for exactly a concrete parent | `Item::exact()` |
 | `item.set().stock(item.stock() - 1_i64)` in a recording | `item.set(Item::STOCK, item.stock() - 1)` |
+| `handle.unset(Item::PRICE)` | `item.set(Item::PRICE, None)` |
 | `Item::insert(p, Item::new("M1").price(3))` | `Item::insert("M1").price(3)` |
 | `db.entities::<Item>().insert(x).await?` | `db.write(Item::insert(..)).await?` |
 | `db.entities::<Item>().filter()?.iid(i)?.all()` | `db.read(Item::where_(..))` |
