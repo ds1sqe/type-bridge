@@ -1631,12 +1631,39 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   recorded through the one plan builder. The last step decides the
   result (rows, at most one, exactly one, count, exists, reduced values,
   or the models a write wrote); a step that decides a result anywhere
-  else is refused. A write stage runs once per distinct combination of
-  the things and values it reads, and the rest of the match only
-  filters; an insert that reads no matched thing runs at most once. The
-  ORM builds a step list into a program that explains without a
-  connection, traces the same program when staged, and runs alike
-  directly and over a proxy. SDK surfaces follow.
+  else is refused. The ORM builds a step list into a program that
+  explains without a connection, traces the same program when staged,
+  and runs alike directly and over a proxy. SDK surfaces follow.
+- A writing statement follows one rule. Its write stages run in order,
+  once per distinct combination of the matched things they read, and
+  every stage reads the same unpinned things; a stage that reads none
+  runs once, after the others. A thing is pinned by `get` on a `@key`
+  with a literal or an input, or by an IID literal; `get` on a field
+  that is not a key is refused (`query_plan_step_get_non_key`). Every
+  value a write reads is single, and a `set` value comes from a literal,
+  an input, its target or a pinned thing. A `put` is a statement of its
+  own; a field clear or an unlink is the last write. A window goes
+  before the first write or after the last. The statement answers the
+  models it wrote, read or created, `first`, `one`, a count (the rows it
+  ends with) or a reduce. Any other shape is refused when the plan is
+  built (`query_plan_step_write_multiplies`): split it into several
+  statements in one transaction. Over a proxy every result check that
+  can fail on data is proved before commit, so a statement commits,
+  refuses and answers the same on both routes.
+- Steps gain `insert_many` and `put_many` rows (equal rows of a bulk put
+  put one thing), `unset` (removes fields and keeps the thing), a write
+  ending in a `select` of several models, optional values and optional
+  model columns in reads, IID lookups (`query_plan_invalid_iid` for text
+  that is not an IID), and a thing as a schema function's argument. A
+  step read matches its selection once and hydrates each model column
+  by IID. `execute(context, ..)` runs a program in a
+  `TransactionContext` its caller owns, such as a migration callback's,
+  and `ExecutionProgramExplanation::text()` gives the explanation as
+  text; the native layers return the same text. In a raw plan, a
+  deletion snapshot may be followed by `sort`, `offset` and `limit`:
+  the window shapes the snapshots returned and the delete still removes
+  every match (an unsorted truncation is
+  `query_plan_unordered_truncation`).
 - Plan builders accept read stages (`select`, `require`, `distinct`,
   `sort`, `offset`, `limit`) before a write, with the
   `query.pipeline.write-projection` capability, and `count()` on a write
