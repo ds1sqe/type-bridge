@@ -549,7 +549,6 @@ impl Module<'_> {
             .map(|id| &self.projection.models()[id]);
         let mut members = String::new();
         let mut metadata = String::new();
-        let mut keys = Vec::new();
         let mut write_fields = String::new();
         let mut literals = Vec::new();
         let mut expressions = Vec::new();
@@ -613,9 +612,6 @@ impl Module<'_> {
                     python_string(&canonical_text!(token.declaring_id()))?
                 )
                 .unwrap();
-            }
-            if token.is_key() {
-                keys.push((field, attr_name, tag));
             }
         }
         for (id, token) in m.query_tokens().roles() {
@@ -696,15 +692,17 @@ impl Module<'_> {
                 ),
             );
         }
-        if let [(field, attr, tag)] = keys.as_slice() {
-            let params = format!(", value: {attr} | {}, /", input(*tag));
+        let key = lookup_key(self.projection, m)?;
+        if let Some((raw, attr, tag)) = key {
+            let field = member_name(raw, self.occupied);
+            let params = format!(", value: {attr} | {}, /", input(tag));
             method(
                 "get",
                 &params,
                 &format!("{name} | None"),
                 &format!(
                     "_lookup(_cast('type[{binding}[{name} | None]]', {binding}), cls, {}, {attr}, value)",
-                    python_string(field)?
+                    python_string(&field)?
                 ),
             );
         }
@@ -829,14 +827,7 @@ impl Module<'_> {
                 hide("put");
                 hide("exact");
             }
-            if p.query_tokens()
-                .fields()
-                .values()
-                .filter(|f| f.is_key())
-                .count()
-                == 1
-                && keys.len() != 1
-            {
+            if key.is_none() && lookup_key(self.projection, p)?.is_some() {
                 hide("get");
             }
         }
@@ -861,6 +852,27 @@ impl Module<'_> {
             "class {binding}({model_base}_Query[{name}, _R]):\n{members}\n"
         ))
     }
+}
+
+fn lookup_key<'a>(
+    projection: &'a RuntimeProjection,
+    model: &'a ModelProjection,
+) -> Result<Option<(&'a str, &'a str, ValueTypeTag)>, Diagnostic> {
+    let [id] = model.reference_read().key_fields() else {
+        return Ok(None);
+    };
+    let attr =
+        &projection.models()[&TypeId::new(TypeKind::Attribute, id.attribute().label().as_str())?];
+    let tag = attr
+        .declaration()
+        .value_type()
+        .ok_or_else(|| facet_error("attribute domain missing"))?;
+    // Zoned equality compares instants; a key can store that instant in several zones.
+    Ok((tag != ValueTypeTag::DateTimeTz).then_some((
+        model.query_tokens().fields()[id].target_name().as_str(),
+        attr.target_name().as_str(),
+        tag,
+    )))
 }
 
 fn step_domain(tag: ValueTypeTag) -> &'static str {

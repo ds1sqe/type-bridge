@@ -20,6 +20,8 @@ entities:
   meeting:
     owns:
       zoned: { key: true }
+  webinar:
+    sub: meeting
   party:
     abstract: true
     owns:

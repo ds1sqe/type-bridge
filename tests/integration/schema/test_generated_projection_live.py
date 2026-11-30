@@ -3816,6 +3816,31 @@ def test_generated_step_bulk_put_zones_live(
     assert db.read(m.Meeting.all().count()) == 2
 
 
+def test_generated_step_zoned_key_lookup_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    for model in (m.Meeting, m.Webinar):
+        assert not hasattr(model, "get")
+    webinar = db.write(m.Webinar.insert(zoned="2026-01-01T00:00:00Z"))
+    assert db.read(m.Meeting.where(m.Meeting.zoned == webinar.zoned)) == [webinar]
+    assert db.read(m.Webinar.where(m.Webinar.zoned == "2026-02-01T00:00:00Z")) == []
+
+
+def test_generated_step_iid_lookup_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    employee = db.write(m.Employee.insert(code="E"))
+    seller = m.Employee.get("E")
+    assert db.read(seller) == employee
+    (deal,) = db.write(m.Deal.insert(seller=seller))
+    people = m.Person.where(m.Person.iid == employee.iid)
+    assert db.read(people) == [employee] and type(db.read(people.first())) is m.Employee
+    assert db.read(m.Deal.where(m.Deal.iid == deal.iid).first()) == deal
+    assert db.read(m.Person.where(m.Person.iid == deal.iid).first()) is None
+
+
 def test_generated_step_clear_optional_fields_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:

@@ -65,6 +65,17 @@ def generated(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ModuleType]:
         yield importlib.import_module("input_models.models")
 
 
+def test_step_iid_literal_uses_core_pin(generated: ModuleType) -> None:
+    item = generated.Item
+    iid = Iid("0x1e00000000000000000000")
+    step = item.where(item.iid == iid).explain().steps[0]
+    assert step["kind"] == "bound"
+    assert "query.pattern.iid" in step["plan"]["required_capabilities"]
+    assert f"$item iid {iid};" in step["plan"]["statements"][0]
+    with pytest.raises(TypeBridgeError, match="query_plan_invalid_iid"):
+        item.where(item.iid == Iid("0xab")).explain()
+
+
 def test_step_scalar_function_operands(generated: ModuleType) -> None:
     item = generated.Item.all()
     increment = generated.functions.increment

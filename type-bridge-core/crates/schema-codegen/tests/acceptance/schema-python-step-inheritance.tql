@@ -6,6 +6,7 @@ attribute ratio, value double; attribute day, value date; attribute stamp, value
 attribute zoned, value datetime-tz; attribute span, value duration;
 attribute get, value string; attribute value, value string;
 entity meeting, owns zoned @key;
+entity webinar sub meeting;
 entity party @abstract, owns name @card(0..1);
 entity person sub party, owns code @key, owns tag @card(0..3), owns n @card(0..1),
   owns big @card(0..1), owns flag @card(0..1), owns amount @card(0..1), owns ratio @card(0..1),

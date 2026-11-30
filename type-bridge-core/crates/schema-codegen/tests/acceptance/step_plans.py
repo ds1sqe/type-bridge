@@ -30,6 +30,7 @@ from input_models.models import (
     sum_,
 )
 from pydantic import TypeAdapter
+from rv import Employee, Meeting, Webinar
 from type_bridge_core import QueryCancellation, QueryExecutionResourceLimits
 
 from type_bridge import ExecutionProgramExplanation, Iid
@@ -49,6 +50,10 @@ def result_types(db: StepConnection) -> None:
     p = Purchase.where(Purchase.product == i)
     a = Item.get("A")
     assert_type(a.iid, Iid)
+    iid = Iid("0x1e00000000000000000000")
+    assert_type(db.read(Item.where(Item.iid == iid).first()), Item | None)
+    assert_type(db.read(Meeting.where(Meeting.zoned == "2026-01-01T00:00:00Z")), list[Meeting])
+    assert_type(db.read(Employee.get("E")), Employee | None)
     assert_type(db.read(i.one()).iid, Iid | None)
     assert_type(db.read(select(a.iid)), list[tuple[Iid]])
     assert_type(db.read(i.group_by(i.iid).reduce(count())), list[tuple[Iid, tuple[int]]])
@@ -141,6 +146,9 @@ def result_types(db: StepConnection) -> None:
 
 
 def rejected(db: StepConnection) -> None:
+    stamp = "2026-01-01T00:00:00Z"
+    Meeting.get(stamp)  # E: zoned_key:reportAttributeAccessIssue,reportUnknownMemberType
+    Webinar.get(stamp)  # E: inherited_zoned_key:reportAttributeAccessIssue,reportUnknownMemberType
     i = Item.all()
     w = i.set(stock=0)
     with db.read() as tx:

@@ -89,8 +89,9 @@ their subtypes. Each result has its concrete generated class. A write
 through the same binding updates or deletes matching descendants too.
 Use `Item.exact()` to restrict a scan to the concrete `Item` type.
 Abstract models expose `all()` and `where(...)`. A model exposes `get`
-when it declares or inherits one key, which pins at most one result
-across its subtree.
+when its single declared or inherited key pins at most one result across
+its subtree. For a `datetime-tz` key, use `Meeting.where(Meeting.zoned == value)`.
+Different stored zones can represent the same instant, so this lookup returns a list.
 
 ```python
 from inventory import Item, OrderLine
@@ -195,6 +196,8 @@ binding for the total across all pages.
 On a binding, `item.iid` is an `Iid` plan operand. A selected IID and the
 IID on a loaded model are both `type_bridge.Iid` values. You can compare
 them directly or use either one to look up the same dictionary key.
+Use `db.read(Item.where(Item.iid == iid).first())` to look up one stored
+item by IID. It returns the concrete model or `None`.
 
 Selected fields and group keys keep their attribute class. Expressions and numeric
 reductions return their value-domain class. Counts are Python `int`s. A global

@@ -270,6 +270,7 @@ def main() -> None:
     for schema, package in (
         (HERE / "schema.yaml", "generated_package"),
         (HERE / "schema-python-step-shop.yaml", "shop"),
+        (HERE / "schema-python-step-inheritance.yaml", "rv"),
         (ROOT / "tests/unit/core_engine/fixtures/pydantic-models.yaml", "input_models"),
     ):
         command(
