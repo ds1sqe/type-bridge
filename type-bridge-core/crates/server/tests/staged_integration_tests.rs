@@ -3780,11 +3780,53 @@ async fn step_programs_execute_in_the_callers_transaction_context() {
         .transaction_context(TxType::Write)
         .await
         .expect("context");
-    let broken = restock
-        .execute(&context, limits(), &cancellation, deadline())
+    // Pause at the provider with the lease held. Poll commit into the
+    // FIFO mutex queue before allowing the answer check to finish.
+    use std::sync::{Mutex, mpsc};
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::layer::SubscriberExt;
+    let ready = Arc::new(tokio::sync::Notify::new());
+    let notified = Arc::clone(&ready);
+    let (release, gate) = mpsc::channel();
+    let gate = Mutex::new(Some(gate));
+    let dispatch = type_bridge_orm::debug::scoped(tracing_subscriber::registry().with(
+        type_bridge_orm::debug::DebugLayer(Arc::new(move |event| {
+            if event.name == "type_bridge.io.provider.statement"
+                && let Some(gate) = gate.lock().unwrap().take()
+            {
+                notified.notify_one();
+                gate.recv_timeout(std::time::Duration::from_secs(30))
+                    .expect("released provider");
+            }
+        })),
+    ));
+    let worker = context.clone();
+    let run = tokio::spawn(
+        async move {
+            restock
+                .execute(
+                    &worker,
+                    limits(),
+                    &AnswerCancellation::default(),
+                    QueryExecutionDeadline::for_limits(limits()),
+                )
+                .await
+        }
+        .with_subscriber(dispatch),
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(15), ready.notified())
         .await
-        .unwrap_err();
+        .expect("write lease held");
+    let mut commit = Box::pin(context.commit());
+    let queued = futures::poll!(&mut commit).is_pending();
+    release.send(()).unwrap();
+    let (execution, committed) = tokio::join!(run, commit);
+    let broken = execution.unwrap().unwrap_err();
     assert!(broken.to_string().contains("exactly one"), "{broken}");
+    assert!(
+        queued && committed.is_err(),
+        "a commit queued during execution observes rollback-only"
+    );
     // The refusal is the context's rollback cause, taken in its lease.
     assert_eq!(
         context
@@ -3793,10 +3835,6 @@ async fn step_programs_execute_in_the_callers_transaction_context() {
             .map(|cause| cause.code().as_str().to_owned())
             .as_deref(),
         Some("query_model_exactly_one")
-    );
-    assert!(
-        context.commit().await.is_err(),
-        "the restock must not commit"
     );
     context.rollback().await.expect("rollback");
     context.close().await.expect("close");
