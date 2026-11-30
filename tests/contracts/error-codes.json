@@ -5026,6 +5026,11 @@
       "message": "a merge joins exactly two distinct history heads"
     },
     {
+      "category": "integrity",
+      "code": "migration_merge_join_provenance_unverified",
+      "message": "the recorded history cannot establish the origin of work in a merge arm"
+    },
+    {
       "category": "invalid_contract",
       "code": "migration_merge_not_divergent",
       "message": "the history has at most one head; there is nothing to merge"

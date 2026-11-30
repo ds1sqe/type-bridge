@@ -14,7 +14,8 @@ use type_bridge_contract::limits::StructuralLimits;
 use type_bridge_contract::managed_scope::SemanticProfileBinding;
 use type_bridge_contract::migration::MigrationStep;
 use type_bridge_contract::migration::{
-    MigrationAppLabel, MigrationId, MigrationName, MigrationStepId, SchemaDeltaStep,
+    MigrationAppLabel, MigrationFormat, MigrationId, MigrationName, MigrationStepId,
+    SchemaDeltaStep,
 };
 use type_bridge_contract::migration_assertion::AssertionExpectation;
 use type_bridge_contract::schema::{
@@ -30,9 +31,10 @@ use type_bridge_schema::{
 use type_bridge_schema_compat::{MANAGED_FENCE_SCHEMA_TYPEQL, typeql_to_declared};
 use type_bridge_schema_migration::{
     LeaseHolderId, MigrationApplyApproval, MigrationApplyTarget, MigrationDriftFinding,
-    MigrationExecutionOutcome, MigrationProfile, MigrationRollbackOutcome, MigrationSafetyPolicy,
-    SchemaLoweringBinding, SchemaMigrationDraft, VerifiedSchemaMigrationManifest,
-    build_verified_manifest, encode_verified_manifest,
+    MigrationExecutionOutcome, MigrationHistoryGraph, MigrationMergeRequest, MigrationProfile,
+    MigrationRollbackOutcome, MigrationSafetyPolicy, SchemaLoweringBinding, SchemaMigrationDraft,
+    VerifiedSchemaMigrationManifest, build_verified_manifest, encode_verified_manifest,
+    generate_merge_migration,
 };
 use type_bridge_schema_migration_typedb::{
     MigrationDirectoryApplyError, MigrationDirectoryApplyOutcome,
@@ -670,18 +672,29 @@ async fn databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head()
     );
     let head_a = manifest("0002_company", &base, &base_target, &company);
     let head_b = manifest("0002_team", &base, &base_target, &team);
-    // Each arm brings one head to the merged schema; the join names both.
-    let arm_a = manifest("0003_sync-arm-1", &head_a, &company, &merged);
-    let arm_b = manifest("0003_sync-arm-2", &head_b, &team, &merged);
-    let join = build_verified_manifest(
-        SchemaMigrationDraft::join(
-            migration_id("0003_sync"),
-            vec![arm_a.id().clone(), arm_b.id().clone()],
-        )
-        .expect("join draft"),
-        (arm_a.target_schema(), &context),
+    let graph =
+        MigrationHistoryGraph::from_verified([base.clone(), head_a.clone(), head_b.clone()])
+            .unwrap();
+    let merge = generate_merge_migration(
+        &graph,
+        &MigrationMergeRequest {
+            app_label: "live-runner",
+            base_name: "sync",
+            heads: &[head_a.id().clone(), head_b.id().clone()],
+            genesis_source: &genesis,
+            desired: &merged,
+            accepted_drops: &BTreeSet::new(),
+            context: &context,
+        },
     )
-    .expect("verified join");
+    .expect("generate both merge arms");
+    let [arm_a, arm_b] = merge.arms() else {
+        panic!("both heads need an arm")
+    };
+    let (arm_a, arm_b, join) = (arm_a.manifest(), arm_b.manifest(), merge.join().manifest());
+    for arm in [arm_a, arm_b] {
+        assert_eq!(arm.format(), &MigrationFormat::V3);
+    }
 
     let directory = TempDirectory::new();
     for manifest in [&base, &head_a, &head_b] {
@@ -690,8 +703,8 @@ async fn databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head()
     let holder = LeaseHolderId::new("live-join").expect("holder");
     let mut environments = Vec::new();
     for (head, arm, other_arm, absent) in [
-        (&head_a, &arm_a, &arm_b, "entity team"),
-        (&head_b, &arm_b, &arm_a, "entity company"),
+        (&head_a, arm_a, arm_b, "entity team"),
+        (&head_b, arm_b, arm_a, "entity company"),
     ] {
         let (managed, journal) = databases().await;
         let runner = TypeDbMigrationRunner::new(
@@ -734,7 +747,7 @@ async fn databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head()
         "{two_heads}"
     );
 
-    for manifest in [&arm_a, &arm_b, &join] {
+    for manifest in [arm_a, arm_b, join] {
         write_manifest(directory.path(), manifest);
     }
     for (managed, _, runner, _, _, _, _) in &environments {

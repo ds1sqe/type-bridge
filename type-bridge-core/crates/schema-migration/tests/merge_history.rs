@@ -11,7 +11,7 @@ use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticDetailValue};
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
 use type_bridge_contract::managed_scope::ManagedScopeId;
-use type_bridge_contract::migration::{MigrationId, MigrationStepId};
+use type_bridge_contract::migration::{MigrationFormat, MigrationId, MigrationStepId};
 use type_bridge_contract::migration_assertion::{AssertionBinding, BindingId, QueryVariable};
 use type_bridge_contract::migration_backfill::{
     AttributeBackfillPlan, BackfillPartition, BackfillReverseProgram,
@@ -24,6 +24,7 @@ use type_bridge_contract::schema::{DeclaredSchema, DocumentId, SourcedSchemaFact
 use type_bridge_schema::{ManagedDeltaContext, SafetyClass, managed_schema_state};
 use type_bridge_schema_compat::typeql_to_declared;
 use type_bridge_schema_migration::{
+    ArmBoundaryState, ArmDerivedStep, ArmProvenance, ArmSegment, ArmStepOrigin, ArmStepSource,
     BackfillMigrationGenerationRequest, GeneratedMerge, GeneratedRebase,
     MigrationGenerationOutcome, MigrationGenerationRequest, MigrationHistoryGraph,
     MigrationMergeBase, MigrationMergeError, MigrationMergeRequest, MigrationRebaseRequest,
@@ -232,6 +233,29 @@ fn step_ids(manifest: &VerifiedSchemaMigrationManifest) -> Vec<String> {
         .collect()
 }
 
+fn provenance(arm: &VerifiedSchemaMigrationManifest) -> &ArmProvenance {
+    assert_eq!(arm.format(), &MigrationFormat::V3);
+    arm.arm_provenance().unwrap()
+}
+
+fn copied(donor_step: &str, ordinary: &str, original_step: &str) -> ArmStepSource {
+    ArmStepSource::Copied {
+        donor_step: MigrationStepId::new(donor_step).unwrap(),
+        origin: ArmStepOrigin {
+            migration_id: id(ordinary),
+            step_id: MigrationStepId::new(original_step).unwrap(),
+        },
+    }
+}
+
+fn segment(donor: &str, end: usize, state_after: ArmBoundaryState) -> ArmSegment {
+    ArmSegment {
+        donor: id(donor),
+        end,
+        state_after,
+    }
+}
+
 fn code(diagnostic: &Diagnostic) -> &str {
     diagnostic.code().as_str()
 }
@@ -259,6 +283,28 @@ fn each_head_gets_an_arm_that_transplants_the_other_branch_step_by_step() {
     assert_eq!(
         step_ids(arm1),
         ["t0-schema-delta", "t1-backfill", "t2-schema-delta"]
+    );
+    let expanded = arm1.steps()[0]
+        .as_schema_delta()
+        .unwrap()
+        .delta()
+        .target()
+        .into();
+    assert_eq!(
+        provenance(arm1).segments,
+        [
+            segment("0002_full-name", 1, expanded),
+            segment("0003_copy-name", 2, expanded),
+            segment("0004_drop-name", 3, arm1.target_state().into()),
+        ]
+    );
+    assert_eq!(
+        provenance(arm1).step_sources,
+        [
+            copied("schema-delta", "0002_full-name", "schema-delta"),
+            copied("backfill", "0003_copy-name", "backfill"),
+            copied("schema-delta", "0004_drop-name", "schema-delta"),
+        ]
     );
     // The verified arm proves the plan binds its exact intermediate schema,
     // which is neither the original branch's nor the arm's source.
@@ -292,6 +338,29 @@ fn each_head_gets_an_arm_that_transplants_the_other_branch_step_by_step() {
     assert!(
         ids.len() > 1,
         "the narrowed cardinality is asserted: {ids:?}"
+    );
+
+    assert_eq!(
+        provenance(arm2).segments,
+        [segment(
+            "0002_company",
+            ids.len(),
+            arm2.target_state().into()
+        )]
+    );
+    let (delta, assertions) = provenance(arm2).step_sources.split_last().unwrap();
+    assert_eq!(
+        delta,
+        &copied("schema-delta", "0002_company", "schema-delta")
+    );
+    assert_eq!(
+        assertions,
+        vec![
+            ArmStepSource::Derived {
+                derived: ArmDerivedStep::Assertion
+            };
+            ids.len() - 1
+        ]
     );
 
     let workspace = managed_schema_state(&schema(MERGED), &context()).unwrap();
@@ -348,6 +417,15 @@ fn the_merged_history_is_discovered_and_each_head_applies_its_own_arm() {
     let graph = discover_verified_migration_chain(directory.path(), &schema(""), &context())
         .expect("arms and join re-verify from their exact sources");
     assert_eq!(graph.heads(), [id("0005_sync")]);
+    for generated in merge.arms() {
+        let written = generated.manifest();
+        let read = graph.manifest(written.id()).unwrap();
+        assert_eq!(provenance(read), provenance(written));
+        assert_eq!(
+            encode_verified_manifest(read).unwrap(),
+            encode_verified_manifest(written).unwrap()
+        );
+    }
     let target = BTreeSet::from([id("0005_sync")]);
     for (head, arm) in [
         ("0002_company", "0005_sync-arm-1"),
@@ -385,6 +463,29 @@ fn the_merged_history_is_discovered_and_each_head_applies_its_own_arm() {
         "accepted undecided theirs (schema_delta_missing_dependency): value name",
     ] {
         assert!(report.contains(expected), "{expected}\n{report}");
+    }
+
+    // Try to split a generated assertion group, then try recording the donor's
+    // schema instead of the receiver's. Discovery must reject both files.
+    let arm = merge.arms()[1].manifest();
+    let path = directory
+        .path()
+        .join(format!("{}.tbmigration.json", arm.id().name()));
+    let bytes = encode_verified_manifest(arm).unwrap();
+    let mut split: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    split["arm_provenance"]["segments"][0]["end"] = serde_json::json!(1);
+    let mut wrong_state: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let donor = graph.manifest(&id("0002_company")).unwrap();
+    wrong_state["arm_provenance"]["segments"][0]["state_after"] =
+        serde_json::json!(ArmBoundaryState::from(donor.target_state()));
+    for (wire, refusal) in [
+        (split, "migration_manifest_arm_boundary"),
+        (wrong_state, "migration_manifest_arm_boundary_state"),
+    ] {
+        fs::write(&path, serde_json::to_vec(&wire).unwrap()).unwrap();
+        let error = discover_verified_migration_chain(directory.path(), &schema(""), &context())
+            .unwrap_err();
+        assert_eq!(code(&error), refusal);
     }
 }
 
@@ -443,6 +544,10 @@ fn a_head_already_at_the_merged_schema_gets_no_arm_unless_the_other_side_has_dat
     };
     assert_eq!(arm.manifest().parents(), [id("0002_a")]);
     assert_eq!(
+        provenance(arm.manifest()).step_sources,
+        [copied("schema-delta", "0002_b", "schema-delta")]
+    );
+    assert_eq!(
         merge.join().manifest().parents(),
         [id("0002_b"), id("0003_sync-arm-1")]
     );
@@ -496,6 +601,17 @@ fn a_head_already_at_the_merged_schema_gets_no_arm_unless_the_other_side_has_dat
     let arm1 = arm1.manifest();
     assert_eq!(arm1.parents(), [id("0002_a")]);
     assert_eq!(step_ids(arm1), ["t0-plan", "t0-raw"]);
+    assert_eq!(
+        provenance(arm1).step_sources,
+        [
+            copied("plan", "0002_seed", "plan"),
+            copied("raw", "0002_seed", "raw")
+        ]
+    );
+    assert_eq!(
+        provenance(arm1).segments,
+        [segment("0002_seed", 2, arm1.source_state().into())]
+    );
     assert_eq!(arm1.safety(), SafetyClass::Opaque);
     // The query plan is re-bound to the arm's schema; TypeQL is copied.
     let DataProgram::Plan { plan } = arm1.steps()[0].as_data().unwrap().forward() else {
@@ -676,6 +792,27 @@ fn a_second_merge_transplants_only_the_other_side_of_an_earlier_join() {
     let arm_d = arm_d.manifest();
     assert_eq!(arm_d.parents(), [id("0004_d")]);
     assert_eq!(step_ids(arm_d), ["t0-t0-schema-delta", "t2-schema-delta"]);
+    let intermediate = arm_d.steps()[0]
+        .as_schema_delta()
+        .unwrap()
+        .delta()
+        .target()
+        .into();
+    assert_eq!(
+        provenance(arm_d).segments,
+        [
+            segment("0004_sync-arm-2", 1, intermediate),
+            segment("0004_sync", 1, intermediate),
+            segment("0005_c", 2, arm_d.target_state().into()),
+        ]
+    );
+    assert_eq!(
+        provenance(arm_d).step_sources,
+        [
+            copied("t0-schema-delta", "0002_a", "schema-delta"),
+            copied("schema-delta", "0005_c", "schema-delta")
+        ]
+    );
     assert!(arm_d.steps().iter().all(|step| step.as_data().is_none()));
     let preview =
         type_bridge_schema_migration::render_migration_preview(arm_d, &context()).unwrap();
@@ -683,6 +820,133 @@ fn a_second_merge_transplants_only_the_other_side_of_an_earlier_join() {
     assert!(!preview.contains("insert"), "{preview}");
     assert_eq!(step_ids(arm_c.manifest()), ["t0-schema-delta"]);
     assert!(second.opaque_transplants().is_empty());
+}
+
+const COMPANY: &str = "entity person; entity company;";
+const COMPANY_TEAM: &str = "entity person; entity company; entity team;";
+const COMPANY_TEAM_SITE: &str = "entity person; entity company; entity team; entity site;";
+
+/// A and B independently add company; B then seeds it. Their merge adds team
+/// in the final resolution. A second branch forks from A and needs both steps.
+fn nested_seed_history() -> History {
+    let mut history = History::default();
+    let base = history.make(None, "initial", "entity person;");
+    let a = history.make(Some(&base), "a", COMPANY);
+    let b = history.make(Some(&base), "b", COMPANY);
+    let seed = generate_data_migration(
+        &history.branch(Some(&b)),
+        &MigrationGenerationRequest {
+            app_label: "example",
+            base_name: "seed",
+            genesis_source: &schema(""),
+            desired: &schema(COMPANY),
+            context: &context(),
+        },
+        &[DataStep::new(
+            MigrationStepId::new("seed").unwrap(),
+            DataProgram::Typeql {
+                text: "insert $c isa company;".to_owned(),
+            },
+            None,
+        )
+        .unwrap()],
+    )
+    .unwrap();
+    history.push(seed.manifest().clone());
+    let first = history.merge(COMPANY_TEAM, &[]).unwrap();
+    for arm in first.arms() {
+        history.push(arm.manifest().clone());
+    }
+    history.push(first.join().manifest().clone());
+    history.make(
+        Some(&a),
+        "site",
+        "entity person; entity company; entity site;",
+    );
+    history
+}
+
+#[test]
+fn nested_arm_keeps_the_seeds_ordinary_origin_and_reauthors_the_inner_resolution() {
+    let history = nested_seed_history();
+    let graph = history.graph();
+    let inner = graph.manifest(&id("0004_sync-arm-1")).unwrap();
+    let company = inner.source_state().into();
+    assert_eq!(
+        provenance(inner).segments,
+        [
+            segment("0002_b", 0, company),
+            segment("0003_seed", 1, company)
+        ]
+    );
+    let resolution = ArmStepSource::Derived {
+        derived: ArmDerivedStep::Resolution,
+    };
+    assert_eq!(
+        provenance(inner).step_sources,
+        [copied("seed", "0003_seed", "seed"), resolution.clone()]
+    );
+    let merged = history.merge(COMPANY_TEAM_SITE, &[]).unwrap();
+    let outer = merged.arms()[0].manifest();
+    assert_eq!(outer.parents(), [id("0003_site")]);
+    assert_eq!(step_ids(outer), ["t0-t1-seed", "t0-resolve-schema-delta"]);
+    assert_eq!(
+        provenance(outer).step_sources,
+        [copied("t1-seed", "0003_seed", "seed"), resolution]
+    );
+    let reached = outer.target_state().into();
+    assert_eq!(
+        provenance(outer).segments,
+        [
+            segment("0004_sync-arm-1", 2, reached),
+            segment("0004_sync", 2, reached)
+        ]
+    );
+}
+
+#[test]
+fn copying_a_legacy_arm_or_an_origin_naming_an_arm_is_refused() {
+    use type_bridge_schema_migration::decode_verified_manifest;
+    for legacy in [true, false] {
+        let mut history = nested_seed_history();
+        let inner = history
+            .0
+            .iter_mut()
+            .find(|m| m.id() == &id("0004_sync-arm-1"))
+            .unwrap();
+        let mut wire: serde_json::Value =
+            serde_json::from_slice(&encode_verified_manifest(inner).unwrap()).unwrap();
+        if legacy {
+            wire["format"] = serde_json::json!("typebridge.migration/v1");
+            wire.as_object_mut().unwrap().remove("arm_provenance");
+        } else {
+            wire["arm_provenance"]["step_sources"][0]["origin"] =
+                serde_json::json!({"migration_id": inner.id(), "step_id": inner.steps()[0].id()});
+        }
+        *inner = decode_verified_manifest(
+            &serde_json::to_vec(&wire).unwrap(),
+            (inner.source_schema(), &context()),
+        )
+        .unwrap();
+        let error = history
+            .merge(COMPANY_TEAM_SITE, &[])
+            .unwrap_err()
+            .diagnostic();
+        assert_eq!(code(&error), "migration_merge_join_provenance_unverified");
+        assert_eq!(
+            error.details().get("join"),
+            Some(&DiagnosticDetailValue::Text("example/0004_sync".to_owned()))
+        );
+        assert_eq!(
+            error.details().get("arm"),
+            Some(&DiagnosticDetailValue::Text(
+                "example/0004_sync-arm-1".to_owned()
+            ))
+        );
+        if legacy {
+            assert!(error.message().contains("regenerate this merge"));
+        }
+    }
 }
 
 #[test]
@@ -711,6 +975,8 @@ fn a_rebase_replays_each_branch_migration_onto_the_other_head() {
         .iter()
         .map(|rebased| {
             let manifest = rebased.migration().manifest();
+            assert_eq!(manifest.format(), &MigrationFormat::V1);
+            assert!(manifest.arm_provenance().is_none());
             (
                 manifest.id().name().as_str().to_owned(),
                 manifest.parents()[0].name().as_str().to_owned(),
@@ -939,6 +1205,7 @@ fn push_independent_merges(history: &mut History, merged: &str, expected_arms: u
         .unwrap();
         assert_eq!(merge.arms().len(), expected_arms);
         for arm in merge.arms() {
+            assert_eq!(arm.manifest().format(), &MigrationFormat::V3);
             history.push(arm.manifest().clone());
         }
         history.push(merge.join().manifest().clone());

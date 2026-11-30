@@ -1142,6 +1142,7 @@ codes! {
     MIGRATION_MERGE_COMMON_CUT_UNPROVEN = "migration_merge_common_cut_unproven", Integrity, "copying a migration across a join could repeat a data step or backfill on the receiving head";
     MIGRATION_MERGE_DROPPED_CHANGE = "migration_merge_dropped_change", InvalidContract, "the workspace schema loses changes of the merged heads it was not proven unable to keep";
     MIGRATION_MERGE_HEADS_REQUIRED = "migration_merge_heads_required", InvalidContract, "a merge joins exactly two distinct history heads";
+    MIGRATION_MERGE_JOIN_PROVENANCE_UNVERIFIED = "migration_merge_join_provenance_unverified", Integrity, "the recorded history cannot establish the origin of work in a merge arm";
     MIGRATION_MERGE_NOT_DIVERGENT = "migration_merge_not_divergent", InvalidContract, "the history has at most one head; there is nothing to merge";
     MIGRATION_MERGE_PROFILE_DIVERGENCE = "migration_merge_profile_divergence", InvalidContract, "a merged head is on another semantic profile than the workspace";
     MIGRATION_MERGE_STEP_UNBINDABLE = "migration_merge_step_unbindable", InvalidContract, "a transplanted step cannot be bound to the merged schema";

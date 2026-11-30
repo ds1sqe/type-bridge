@@ -1025,6 +1025,7 @@ type ErrorCode = Literal[
     "migration_merge_common_cut_unproven",
     "migration_merge_dropped_change",
     "migration_merge_heads_required",
+    "migration_merge_join_provenance_unverified",
     "migration_merge_not_divergent",
     "migration_merge_profile_divergence",
     "migration_merge_step_unbindable",

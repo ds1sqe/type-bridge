@@ -22,7 +22,10 @@ use crate::generate::{
     require_app_label, unnumbered_name, verify_steps,
 };
 use crate::history::{MigrationHistoryGraph, MigrationMergeBase, display_id};
-use crate::manifest::{SchemaMigrationDraft, build_verified_manifest, delta_diagnostic};
+use crate::manifest::{
+    ArmDerivedStep, ArmProvenance, ArmSegment, ArmStepOrigin, ArmStepSource, SchemaMigrationDraft,
+    VerifiedSchemaMigrationManifest, build_verified_manifest, delta_diagnostic,
+};
 use crate::merge::{
     MigrationMergeError, SchemaMergeKey, SchemaMergeReport, merge_declared_schemas, merged_schema,
 };
@@ -181,7 +184,11 @@ pub fn select_merge_heads(
 /// `NNNN_<base>-arm-<i>` and the join `NNNN_<base>`, `NNNN` allocated once. A
 /// head that needs no step gets no arm. Every arm and the join are verified
 /// from their exact source states and the merged history is validated as a
-/// graph. A step that cannot be re-bound is `migration_merge_step_unbindable`;
+/// graph. A nonempty arm is v3. It records every donor boundary (including
+/// zero-output donors) and carries the ordinary origin of each copied step.
+/// Replaying a legacy arm without records refuses with
+/// `migration_merge_join_provenance_unverified`.
+/// A step that cannot be re-bound is `migration_merge_step_unbindable`;
 /// a move no delta can express is `migration_merge_arm_unrepresentable`; heads
 /// on another semantic profile than `context` are
 /// `migration_merge_profile_divergence`. Pure: nothing is written.
@@ -279,19 +286,15 @@ pub fn generate_merge_migration(
             head,
             start: targets[index],
         };
-        let (steps, opaque) = transplant.onto(&paths[index])?;
-        if steps.is_empty() {
+        let arm_id = &arm_ids[index];
+        let mut opaque = Vec::new();
+        let Some(arm) = transplant.onto(arm_id, &paths[index], &mut opaque)? else {
             parents.push(head.clone());
             continue;
-        }
-        let arm_id = arm_ids[index].clone();
-        let draft = SchemaMigrationDraft::new(arm_id.clone(), vec![head.clone()], steps)?;
-        arms.push(build_verified_manifest(
-            draft,
-            (targets[index], request.context),
-        )?);
+        };
+        arms.push(arm);
         opaque_transplants.extend(opaque.into_iter().map(|step| (arm_id.clone(), step)));
-        parents.push(arm_id);
+        parents.push(arm_id.clone());
     }
 
     let first = parents.iter().min().expect("a merge has two parents");
@@ -601,7 +604,7 @@ pub fn generate_rebase(
         (Vec::new(), Vec::new(), Vec::new());
     for id in &removed {
         let mut opaque = Vec::new();
-        let steps = transplant.replay(id, "", &mut current, &mut opaque)?;
+        let steps = transplant.replay(id, "", &mut current, &mut opaque, None)?;
         if steps.is_empty() {
             skipped.push(id.clone());
             continue;
@@ -669,19 +672,11 @@ pub fn render_join_preview(
                 "join preview requested for a migration that is not a join in history",
             )
         })?;
-    let arm_prefix = format!("{}-arm-", join.name().as_str());
     let mut parents = Vec::new();
     let mut heads = Vec::new();
     for parent in manifest.parents() {
-        let ordinal = parent.name().as_str().strip_prefix(&arm_prefix);
         let arm_head = match graph.manifest(parent).map(|arm| arm.parents()) {
-            Some([head])
-                if ordinal.is_some_and(|ordinal| {
-                    !ordinal.is_empty() && ordinal.bytes().all(|byte| byte.is_ascii_digit())
-                }) =>
-            {
-                Some(head)
-            }
+            Some([head]) if arm_join_name(parent) == Some(join.name().as_str()) => Some(head),
             _ => None,
         };
         parents.push(match arm_head {
@@ -717,6 +712,23 @@ pub fn render_join_preview(
     Ok(format!("{}\n", lines.join("\n")))
 }
 
+/// Recognize the same arm suffix for preview rendering and legacy provenance.
+fn arm_join_name(arm: &MigrationId) -> Option<&str> {
+    let (join, ordinal) = arm.name().as_str().rsplit_once("-arm-")?;
+    (!ordinal.is_empty() && ordinal.bytes().all(|b| b.is_ascii_digit())).then_some(join)
+}
+
+fn owning_join<'a>(
+    graph: &'a MigrationHistoryGraph,
+    arm: &VerifiedSchemaMigrationManifest,
+) -> Option<&'a VerifiedSchemaMigrationManifest> {
+    let [_] = arm.parents() else { return None };
+    let join_id = MigrationId::new(arm.id().app_label().as_str(), arm_join_name(arm.id())?).ok()?;
+    graph
+        .manifest(&join_id)
+        .filter(|join| join.is_join() && join.parents().contains(arm.id()))
+}
+
 /// Replays one side's migrations onto another head (5.5 of the spec).
 struct Transplant<'a> {
     graph: &'a MigrationHistoryGraph,
@@ -731,19 +743,34 @@ struct Transplant<'a> {
 }
 
 impl Transplant<'_> {
-    /// Return the steps bringing the head through `path` to the workspace
-    /// schema, the `k`-th manifest's steps prefixed `t<k>-`, and the steps
-    /// copied verbatim.
+    /// Build the arm and record each donor boundary on the receiving route.
     fn onto(
         &self,
+        arm_id: &MigrationId,
         path: &[MigrationId],
-    ) -> Result<(Vec<MigrationStep>, Vec<MigrationStepId>), Diagnostic> {
+        opaque: &mut Vec<MigrationStepId>,
+    ) -> Result<Option<VerifiedSchemaMigrationManifest>, Diagnostic> {
         let mut current = self.start.clone();
         let mut steps = Vec::new();
-        let mut opaque = Vec::new();
+        let mut provenance = ArmProvenance {
+            segments: Vec::with_capacity(path.len()),
+            step_sources: Vec::new(),
+        };
         for (ordinal, id) in path.iter().enumerate() {
             let prefix = format!("t{ordinal}-");
-            steps.extend(self.replay(id, &prefix, &mut current, &mut opaque)?);
+            steps.extend(self.replay(
+                id,
+                &prefix,
+                &mut current,
+                opaque,
+                Some(&mut provenance.step_sources),
+            )?);
+            let state = managed_schema_state(&current, self.context).map_err(delta_diagnostic)?;
+            provenance.segments.push(ArmSegment {
+                donor: id.clone(),
+                end: steps.len(),
+                state_after: (&state).into(),
+            });
         }
         let resolve = author_delta_segment(
             &current,
@@ -761,9 +788,21 @@ impl Transplant<'_> {
             .with_detail("cause", cause.code().as_str().to_owned())
         })?;
         if let Some((segment, _)) = resolve {
+            record_step_group(
+                &mut provenance.step_sources,
+                &segment,
+                ArmStepSource::Derived {
+                    derived: ArmDerivedStep::Resolution,
+                },
+            );
             steps.extend(segment);
         }
-        Ok((steps, opaque))
+        if steps.is_empty() {
+            return Ok(None);
+        }
+        let draft =
+            SchemaMigrationDraft::arm(arm_id.clone(), self.head.clone(), steps, provenance)?;
+        build_verified_manifest(draft, (self.start, self.context)).map(Some)
     }
 
     /// Return the steps replaying manifest `id` from `current`, which they
@@ -775,14 +814,27 @@ impl Transplant<'_> {
         prefix: &str,
         current: &mut DeclaredSchema,
         opaque: &mut Vec<MigrationStepId>,
+        mut sources: Option<&mut Vec<ArmStepSource>>,
     ) -> Result<Vec<MigrationStep>, Diagnostic> {
         let manifest = self
             .graph
             .manifest(id)
             .expect("a replayed migration is in history");
+        if sources.is_some()
+            && manifest.arm_provenance().is_none()
+            && let Some(join) = owning_join(self.graph, manifest)
+        {
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MERGE_JOIN_PROVENANCE_UNVERIFIED,
+                "the donor arm has no step origins; regenerate this merge",
+            )
+            .with_detail("join", display_id(join.id()))
+            .with_detail("arm", display_id(id)));
+        }
         let mut side = manifest.source_schema().clone();
         let mut steps = Vec::new();
-        for step in manifest.steps() {
+        for (index, step) in manifest.steps().iter().enumerate() {
+            let start = steps.len();
             let step_id = format!("{prefix}{}", step.id().as_str());
             let refusal = |code, message, cause: Diagnostic| {
                 step_failure(code, message, id, step.id().as_str(), &cause)
@@ -832,9 +884,59 @@ impl Transplant<'_> {
                 }
                 steps.push(rebound);
             }
-            // Assertions are re-derived for every delta the transplant authors.
+            // A donor assertion emits nothing. Its delta authors a whole new group.
+            if let Some(labels) = sources.as_deref_mut()
+                && steps.len() > start
+            {
+                let source = self.projected_source(manifest, index)?;
+                record_step_group(labels, &steps[start..], source);
+            }
         }
         Ok(steps)
+    }
+
+    fn projected_source(
+        &self,
+        donor: &VerifiedSchemaMigrationManifest,
+        index: usize,
+    ) -> Result<ArmStepSource, Diagnostic> {
+        let step_id = donor.steps()[index].id();
+        let origin = match donor
+            .arm_provenance()
+            .map(|records| &records.step_sources[index])
+        {
+            None => ArmStepOrigin {
+                migration_id: donor.id().clone(),
+                step_id: step_id.clone(),
+            },
+            Some(ArmStepSource::Derived { derived }) => {
+                return Ok(ArmStepSource::Derived { derived: *derived });
+            }
+            Some(ArmStepSource::Copied { origin, .. }) => {
+                if !self.graph.manifest(&origin.migration_id).is_some_and(|m| {
+                    !m.steps().is_empty()
+                        && m.arm_provenance().is_none()
+                        && owning_join(self.graph, m).is_none()
+                }) {
+                    let mut error = Diagnostic::new(
+                        ErrorCode::MIGRATION_MERGE_JOIN_PROVENANCE_UNVERIFIED,
+                        "the copied step's origin must name an ordinary migration in history",
+                    )
+                    .with_detail("arm", display_id(donor.id()))
+                    .with_detail("step", step_id.as_str().to_owned())
+                    .with_detail("origin", display_id(&origin.migration_id));
+                    if let Some(join) = owning_join(self.graph, donor) {
+                        error = error.with_detail("join", display_id(join.id()));
+                    }
+                    return Err(error);
+                }
+                origin.clone()
+            }
+        };
+        Ok(ArmStepSource::Copied {
+            donor_step: step_id.clone(),
+            origin,
+        })
     }
 
     fn rebind_backfill(
@@ -889,6 +991,23 @@ impl Transplant<'_> {
         verify_steps(vec![step.clone()], current, self.context)?;
         Ok((step, verbatim))
     }
+}
+
+/// An authored group is a data/backfill step or a delta preceded by its assertions.
+fn record_step_group(
+    labels: &mut Vec<ArmStepSource>,
+    steps: &[MigrationStep],
+    source: ArmStepSource,
+) {
+    labels.extend(steps.iter().map(|step| {
+        if step.as_assertion().is_some() {
+            ArmStepSource::Derived {
+                derived: ArmDerivedStep::Assertion,
+            }
+        } else {
+            source.clone()
+        }
+    }));
 }
 
 fn step_failure(
