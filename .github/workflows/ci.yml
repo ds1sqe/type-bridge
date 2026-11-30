@@ -1276,6 +1276,17 @@ jobs:
           -p type-bridge-server
           --test staged_integration_tests -- --ignored
 
+      - name: Compare staged writes with the oracle
+        env:
+          TYPEDB_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+          STEP_DIFF_N: "3"
+          STEP_DIFF_REPORT: ${{ runner.temp }}/step-differential.jsonl
+        run: >-
+          bash scripts/ci/run_exact_ignored_rust_test.sh step_differential
+          --manifest-path type-bridge-core/Cargo.toml --locked
+          -p type-bridge-server --test step_differential
+
       - name: Run Rust SDK plan builder over the staged proxy
         env:
           TYPEDB_ADDRESS: localhost:1729

@@ -1067,6 +1067,7 @@
     "Staged plans live (typedb/typedb:3.13.6)": {
       "Apply and verify the unchanged documented initial constraints": "success",
       "Checkout code": "success",
+      "Compare staged writes with the oracle": "success",
       "Fetch the locked Rust graph": "success",
       "Install Node dependencies": "success",
       "Install Rust toolchain": "success",
@@ -1098,6 +1099,7 @@
     "Staged plans live (typedb/typedb:3.14.0)": {
       "Apply and verify the unchanged documented initial constraints": "success",
       "Checkout code": "success",
+      "Compare staged writes with the oracle": "success",
       "Fetch the locked Rust graph": "success",
       "Install Node dependencies": "success",
       "Install Rust toolchain": "success",
@@ -1189,7 +1191,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "f1d21d78bd6f2f8a33aad751c09e0d5e404096032e689b66bfaa2ab88c120d21",
+  "ci_workflow_sha256": "ced1ad2a6d6dac7c3f4a959cc6f4bc7ccba62fd11d31f4f6083d1c60002f923b",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",

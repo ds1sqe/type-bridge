@@ -132,12 +132,12 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
     }
 
     # Two V1 commit probes are replaced by exact staged binary and raw gates.
-    # CI also gates generated Rust, generated C, C runtime, TLS probes, and
+    # CI also gates generated Rust, generated C, C runtime, TLS, the step differential, and
     # the 3.13.6 lane's selectors exactly.
     assert workflow.count(gate_call) == (
         len(positive_tests)
         + len(migration_recovery_tests)
-        + 7
+        + 8
         + len(profile_upgrade_tests)
         + len(lane_3_13_6_tests)
     )
@@ -300,6 +300,10 @@ def test_profile_lane_steps_run_on_their_own_profile_job() -> None:
     assert 'test "$version" = "${{ matrix.typedb }}"' in wait
 
     gated = {
+        "Compare staged writes with the oracle": (
+            "step_differential",
+            "-p type-bridge-server --test step_differential",
+        ),
         "Run concurrency guide TypeQL snippets": (
             "concurrency_guide_snippets_run_on_3_13_6",
             "-p type-bridge-typedb-runtime --test concurrency_documentation_live",
@@ -332,7 +336,7 @@ def test_profile_lane_steps_run_on_their_own_profile_job() -> None:
     for name, (test_name, target) in gated.items():
         command = " ".join(steps[name]["run"].replace("\\\n", " ").split())
         assert command.count("scripts/ci/run_exact_ignored_rust_test.sh") == 1
-        assert command.count(test_name) == 1
+        assert f"scripts/ci/run_exact_ignored_rust_test.sh {test_name} " in command
         assert target in command
         assert steps[name]["env"]["TYPEDB_HTTP_PORT"] == "8000"
     for name in (
