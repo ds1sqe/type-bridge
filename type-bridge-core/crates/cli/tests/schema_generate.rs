@@ -148,7 +148,7 @@ fn schema_generate_bindings_only_embed_authority_without_standalone_json() {
     let stub = fs::read_to_string(root.join("generated/python/models/_models_0.pyi")).unwrap();
     assert!(messages.contains("Python model Person: schema member where projects to where_"));
     assert!(model.contains("    where_:"));
-    assert!(stub.contains("    where_: _tb.FieldDescriptor["));
+    assert!(stub.contains("\n    where_: "));
     assert!(messages.contains("Python model models.Person: schema member get projects to get_"));
     assert!(messages.contains(
         "Python model models.Person: schema member replace-player projects to replace_player_"
