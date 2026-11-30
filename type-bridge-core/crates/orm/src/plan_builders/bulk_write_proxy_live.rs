@@ -703,7 +703,7 @@ async fn benchmark_count(
     }
     let events = trace(path);
     assert_eq!(events.len() - before, 44 * 3);
-    for group in events[before..].chunks_exact(3) {
+    for group in events[before..].as_chunks::<3>().0 {
         assert_transaction(group, 1, true);
         assert_eq!(group[1]["writes"], false);
         assert_eq!(group[2]["kind"], "read");

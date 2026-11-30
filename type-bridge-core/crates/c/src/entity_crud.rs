@@ -1357,8 +1357,8 @@ functions:
             );
             let queries = state.queries.lock().unwrap();
             assert_eq!(queries.len(), 6);
-            for pair in queries.chunks_exact(2) {
-                assert_eq!(pair[0].as_bytes(), pair[1].as_bytes());
+            for [first, second] in queries.as_chunks::<2>().0 {
+                assert_eq!(first.as_bytes(), second.as_bytes());
             }
             assert_eq!(state.commits.load(Ordering::Acquire), 4);
             assert_eq!(state.closes.load(Ordering::Acquire), 2);

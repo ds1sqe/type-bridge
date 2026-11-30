@@ -1695,12 +1695,13 @@ impl<R: FnMut(&AnswerItem) + Send> Consumer<'_, R> {
                     unreachable!("row output")
                 };
                 if matches!(self.reply, Reply::ReferenceResolution) {
-                    if columns.len() % 2 != 0 {
+                    let (pairs, remainder) = columns.as_chunks::<2>();
+                    if !remainder.is_empty() {
                         return Err(OrmError::ExecutionDiagnostic(Box::new(
                             SdkExecutionDiagnostic::internal_failure(),
                         )));
                     }
-                    for pair in columns.chunks_exact(2) {
+                    for &[ordinal_column, identity_column] in pairs {
                         let value =
                             |column: type_bridge_contract::migration_assertion::BindingId| {
                                 let name = self.plan.bindings()[usize::from(column.get())]
@@ -1710,18 +1711,18 @@ impl<R: FnMut(&AnswerItem) + Send> Consumer<'_, R> {
                             };
                         let RemoteValue::Value {
                             value: type_bridge_contract::value::CanonicalValue::Long(ordinal),
-                        } = value(pair[0])?
+                        } = value(ordinal_column)?
                         else {
                             return Err(OrmError::ExecutionDiagnostic(Box::new(
                                 SdkExecutionDiagnostic::internal_failure(),
                             )));
                         };
-                        match value(pair[1])? {
+                        match value(identity_column)? {
                             RemoteValue::Absent => {}
                             RemoteValue::Thing { iid, type_id } => {
                                 if !self
                                     .plan
-                                    .binding_types(pair[1])
+                                    .binding_types(identity_column)
                                     .is_some_and(|types| types.contains(&type_id))
                                 {
                                     return Err(OrmError::ExecutionDiagnostic(Box::new(

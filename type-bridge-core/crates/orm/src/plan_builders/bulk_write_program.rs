@@ -440,7 +440,8 @@ impl WriteStep {
         let QueryOutput::Rows { columns } = self.plan.local().output() else {
             return Err(identity_error());
         };
-        if columns.len() % 2 != 0 {
+        let (binding_pairs, remainder) = columns.as_chunks::<2>();
+        if !remainder.is_empty() {
             return Err(identity_error());
         }
         let mut identities = Vec::new();
@@ -448,20 +449,22 @@ impl WriteStep {
             if row.len() != columns.len() {
                 return Err(identity_error());
             }
-            for (cells, bindings) in row.chunks_exact(2).zip(columns.chunks_exact(2)) {
+            for ([ordinal_cell, identity], [_, binding]) in
+                row.as_chunks::<2>().0.iter().zip(binding_pairs)
+            {
                 let RemoteValue::Value {
                     value: CanonicalValue::Long(ordinal),
-                } = &cells[0]
+                } = ordinal_cell
                 else {
                     return Err(identity_error());
                 };
-                match &cells[1] {
+                match identity {
                     RemoteValue::Absent if self.reference_resolution.is_some() => {}
                     RemoteValue::Thing { iid, type_id } => {
                         if !self
                             .plan
                             .local()
-                            .binding_types(bindings[1])
+                            .binding_types(*binding)
                             .is_some_and(|types| types.contains(type_id))
                         {
                             return Err(identity_error());

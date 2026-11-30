@@ -95,8 +95,8 @@ fn reference_proof_row(
         .map(|name| name.trim().trim_start_matches('$'))
         .collect::<Vec<_>>();
     let mut row = serde_json::Map::new();
-    for pair in names.chunks_exact(2) {
-        let marker = format!("let ${} = ", pair[0]);
+    for &[ordinal_name, identity_name] in names.as_chunks::<2>().0 {
+        let marker = format!("let ${ordinal_name} = ");
         let ordinal: usize = source
             .split(&marker)
             .nth(1)
@@ -108,13 +108,13 @@ fn reference_proof_row(
             .parse()
             .unwrap();
         row.insert(
-            pair[0].into(),
+            ordinal_name.into(),
             json!({"kind":"value", "value":CanonicalValue::Long(ordinal as i64)}),
         );
         let identity = documents
             .iter()
             .find(|document| document["ordinal"].as_u64() == Some(ordinal as u64));
-        row.insert(pair[1].into(), identity.map_or_else(|| json!({"kind":"absent"}), |document| json!({"kind":"thing", "iid":document["iid"], "type_id":{"kind":"entity", "label":document["_type"]}})));
+        row.insert(identity_name.into(), identity.map_or_else(|| json!({"kind":"absent"}), |document| json!({"kind":"thing", "iid":document["iid"], "type_id":{"kind":"entity", "label":document["_type"]}})));
     }
     type_bridge_orm::session::backend::AnswerItem::Row(row.into())
 }

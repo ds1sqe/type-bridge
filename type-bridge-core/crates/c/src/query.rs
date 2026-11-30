@@ -8187,7 +8187,9 @@ mod tests {
                 let hex = foreign["plans"][0]["plan_bytes"].as_str().unwrap();
                 let bytes = hex
                     .as_bytes()
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
                     .collect::<Vec<_>>();
                 let mut plan: serde_json::Value = serde_json::from_slice(&bytes).unwrap();

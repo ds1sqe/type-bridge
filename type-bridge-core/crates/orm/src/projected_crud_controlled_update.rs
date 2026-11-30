@@ -1415,11 +1415,11 @@ mod tests {
                         })
                     {
                         let mut cells = Vec::new();
-                        for pair in columns.chunks_exact(2) {
+                        for &[ordinal_binding, identity_binding] in columns.as_chunks::<2>().0 {
                             let ordinal = plan.pipeline().iter().find_map(|stage| {
                                 let type_bridge_contract::query_plan::Stage::Match { patterns } = stage else { return None; };
                                 patterns.iter().find_map(|pattern| match pattern {
-                                    type_bridge_contract::query_plan::Pattern::Let { binding, expr: type_bridge_contract::query_plan::Expr::Operand(type_bridge_contract::query_plan::QueryOperand::Literal { value: CanonicalValue::Long(ordinal) }) } if *binding == pair[0] => Some(*ordinal),
+                                    type_bridge_contract::query_plan::Pattern::Let { binding, expr: type_bridge_contract::query_plan::Expr::Operand(type_bridge_contract::query_plan::QueryOperand::Literal { value: CanonicalValue::Long(ordinal) }) } if *binding == ordinal_binding => Some(*ordinal),
                                     _ => None,
                                 })
                             }).unwrap();
@@ -1441,7 +1441,7 @@ mod tests {
                                             format!("0x{:02x}", 0x10 + ordinal)
                                         },
                                         type_id: plan
-                                            .binding_types(pair[1])
+                                            .binding_types(identity_binding)
                                             .unwrap()
                                             .iter()
                                             .next()
