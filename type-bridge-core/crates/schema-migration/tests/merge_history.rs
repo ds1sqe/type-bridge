@@ -189,7 +189,13 @@ fn diverged() -> History {
     let base = history.make(None, "initial", BASE);
     history.make(Some(&base), "company", OURS);
     let expand = history.make(Some(&base), "full-name", EXPAND);
-    let semantics = managed_schema_state(&history.target(&expand), &context())
+    let backfill = copy_name_backfill(&mut history, &expand);
+    history.make(Some(&backfill), "drop-name", CONTRACT);
+    history
+}
+
+fn copy_name_backfill(history: &mut History, expand: &str) -> String {
+    let semantics = managed_schema_state(&history.target(expand), &context())
         .unwrap()
         .managed_semantic_schema()
         .clone();
@@ -204,7 +210,7 @@ fn diverged() -> History {
     )
     .unwrap();
     let backfill = generate_backfill_migration(
-        &history.branch(Some(&expand)),
+        &history.branch(Some(expand)),
         &BackfillMigrationGenerationRequest {
             app_label: "example",
             base_name: "copy-name",
@@ -215,9 +221,7 @@ fn diverged() -> History {
         },
     )
     .unwrap();
-    let backfill = history.push(backfill.manifest().clone());
-    history.make(Some(&backfill), "drop-name", CONTRACT);
-    history
+    history.push(backfill.manifest().clone())
 }
 
 fn step_ids(manifest: &VerifiedSchemaMigrationManifest) -> Vec<String> {
@@ -908,11 +912,19 @@ fn joining_two_merges_of_equal_branch_tips_fails_closed() {
     let tip = "entity person; entity company;";
     history.make(Some(&base), "left", tip);
     history.make(Some(&base), "right", tip);
+    let merged = "entity person; entity company; entity unit;";
+    push_independent_merges(&mut history, merged, 2);
+    let Err(MigrationMergeError::Contract(error)) = history.merge(merged, &[]) else {
+        panic!("the criss-cross join is refused");
+    };
+    assert_eq!(error.code().as_str(), "migration_apply_join_unreachable");
+}
+
+fn push_independent_merges(history: &mut History, merged: &str, expected_arms: usize) {
     let graph = history.graph();
     let heads = select_merge_heads(&graph, None).unwrap();
-    let merged = "entity person; entity company; entity unit;";
-    let merges = ["align", "sync"].map(|name| {
-        generate_merge_migration(
+    for name in ["p", "q"] {
+        let merge = generate_merge_migration(
             &graph,
             &MigrationMergeRequest {
                 app_label: "example",
@@ -924,17 +936,82 @@ fn joining_two_merges_of_equal_branch_tips_fails_closed() {
                 context: &context(),
             },
         )
-        .unwrap()
-    });
-    for merge in &merges {
-        assert_eq!(merge.arms().len(), 2);
+        .unwrap();
+        assert_eq!(merge.arms().len(), expected_arms);
         for arm in merge.arms() {
             history.push(arm.manifest().clone());
         }
         history.push(merge.join().manifest().clone());
     }
-    let Err(MigrationMergeError::Contract(error)) = history.merge(merged, &[]) else {
-        panic!("the criss-cross join is refused");
-    };
-    assert_eq!(error.code().as_str(), "migration_apply_join_unreachable");
+}
+
+#[test]
+fn merging_two_joins_with_a_common_seed_refuses_instead_of_copying_it() {
+    let mut history = History::default();
+    let g = history.make(None, "g", "entity person;");
+    let tip = "entity person; entity company;";
+    let a = history.make(Some(&g), "a", tip);
+    history.make(Some(&g), "b", tip);
+    let seed = generate_data_migration(
+        &history.branch(Some(&a)),
+        &MigrationGenerationRequest {
+            app_label: "example",
+            base_name: "a-seed",
+            genesis_source: &schema(""),
+            desired: &schema(tip),
+            context: &context(),
+        },
+        &[DataStep::new(
+            MigrationStepId::new("seed").unwrap(),
+            DataProgram::Typeql {
+                text: "insert $p isa person;".to_owned(),
+            },
+            None,
+        )
+        .unwrap()],
+    )
+    .unwrap();
+    history.push(seed.manifest().clone());
+    push_independent_merges(&mut history, tip, 1);
+
+    let error = history.merge(tip, &[]).unwrap_err().diagnostic();
+    assert_eq!(code(&error), "migration_merge_common_cut_unproven");
+    for (key, value) in [
+        ("join", "example/0004_q"),
+        ("migration_id", "example/0004_q-arm-1"),
+        ("head", "example/0004_p"),
+    ] {
+        assert_eq!(
+            error.details().get(key),
+            Some(&DiagnosticDetailValue::Text(value.to_owned()))
+        );
+    }
+}
+
+#[test]
+fn merging_two_joins_with_a_common_backfill_refuses_instead_of_copying_it() {
+    let mut history = History::default();
+    let base = history.make(None, "initial", BASE);
+    let a = history.make(Some(&base), "a", EXPAND);
+    history.make(Some(&base), "b", EXPAND);
+    copy_name_backfill(&mut history, &a);
+    push_independent_merges(&mut history, EXPAND, 1);
+
+    let error = history.merge(EXPAND, &[]).unwrap_err();
+    assert_eq!(
+        code(&error.diagnostic()),
+        "migration_merge_common_cut_unproven"
+    );
+}
+
+#[test]
+fn merging_independent_company_and_team_joins_refuses_ambiguous_base() {
+    let mut history = History::default();
+    let g = history.make(None, "g", "entity person;");
+    history.make(Some(&g), "a", "entity person; entity company;");
+    history.make(Some(&g), "b", "entity person; entity team;");
+    let workspace = "entity person; entity company; entity team;";
+    push_independent_merges(&mut history, workspace, 2);
+    let error = history.merge(workspace, &[]).unwrap_err();
+    assert_eq!(code(&error.diagnostic()), "migration_merge_ambiguous_base");
 }

@@ -170,6 +170,11 @@ pub fn select_merge_heads(
 ///   [`GeneratedMerge::opaque_transplants`];
 /// - assertions are dropped and re-derived for every delta the arm authors.
 ///
+/// When the common ancestors have multiple maximal members, a path crossing
+/// a join can contain work the receiving head already ran. A deliberately
+/// conservative guard refuses such a path if it carries data or backfills,
+/// pending a proof of which steps the two histories share (07.25).
+///
 /// A final `resolve-schema-delta` brings the arm to the workspace schema.
 /// The `k`-th transplanted manifest's steps are named `t<k>-<step id>`, a
 /// delta's assertions `<delta id>-assert-<operation>-<n>`. Arms are named
@@ -233,16 +238,38 @@ pub fn generate_merge_migration(
     let mut arms = Vec::new();
     let mut parents = Vec::new();
     let mut opaque_transplants = Vec::new();
-    // The common ancestors are parent-closed and end at the base, so the
-    // walk from there passes an earlier join through the parent above the
-    // base, never through a branch this head already holds.
     let common = graph
         .lineage(&heads[0])
         .intersection(&graph.lineage(&heads[1]))
         .cloned()
         .collect::<BTreeSet<_>>();
+    let multiple_common_tips = graph.applied_frontier(&common)?.len() >= 2;
+    let exclusive_path = |donor: &MigrationId, head: &MigrationId| -> Result<_, Diagnostic> {
+        let path = graph.plan_apply(&common, &BTreeSet::from([donor.clone()]))?;
+        if multiple_common_tips
+            && let Some(join) = path.iter().find(|id| manifest(id).is_join())
+            && let Some(effect) = path.iter().find(|id| {
+                manifest(id)
+                    .steps()
+                    .iter()
+                    .any(|step| step.as_data().is_some() || step.as_backfill().is_some())
+            })
+        {
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MERGE_COMMON_CUT_UNPROVEN,
+                "copying this migration across the join could run a data step or backfill that the head already ran",
+            )
+            .with_detail("join", display_id(join))
+            .with_detail("migration_id", display_id(effect))
+            .with_detail("head", display_id(head)));
+        }
+        Ok(path)
+    };
+    let paths = [
+        exclusive_path(&heads[1], &heads[0])?,
+        exclusive_path(&heads[0], &heads[1])?,
+    ];
     for (index, head) in heads.iter().enumerate() {
-        let path = graph.plan_apply(&common, &BTreeSet::from([heads[1 - index].clone()]))?;
         let transplant = Transplant {
             graph,
             base: base_schema,
@@ -252,7 +279,7 @@ pub fn generate_merge_migration(
             head,
             start: targets[index],
         };
-        let (steps, opaque) = transplant.onto(&path)?;
+        let (steps, opaque) = transplant.onto(&paths[index])?;
         if steps.is_empty() {
             parents.push(head.clone());
             continue;

@@ -1018,6 +1018,7 @@ type ErrorCode = Literal[
     "migration_merge_ambiguous_base",
     "migration_merge_ambiguous_key",
     "migration_merge_arm_unrepresentable",
+    "migration_merge_common_cut_unproven",
     "migration_merge_dropped_change",
     "migration_merge_heads_required",
     "migration_merge_not_divergent",

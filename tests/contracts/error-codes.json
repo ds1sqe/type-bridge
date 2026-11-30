@@ -4991,6 +4991,11 @@
       "message": "no schema delta can bring the arm to the workspace schema"
     },
     {
+      "category": "integrity",
+      "code": "migration_merge_common_cut_unproven",
+      "message": "copying a migration across a join could repeat a data step or backfill on the receiving head"
+    },
+    {
       "category": "invalid_contract",
       "code": "migration_merge_dropped_change",
       "message": "the workspace schema loses changes of the merged heads it was not proven unable to keep"
