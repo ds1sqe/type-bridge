@@ -129,7 +129,7 @@ export interface Agg<V, S> {
 /** An insert that reads nothing matched: one model alone, at most one after a match. */
 export interface Inserted<M> extends Plan<M, "write">, Stage<"write", false>, Thing<M> {
 }
-/** An insert that reads a matched value or player: a model per match. */
+/** A put, or an insert that reads a matched value or player: a model per match. */
 export interface InsertedRows<M> extends Rows<M, "write">, Thing<M> {
 }
 /** The key field. */
@@ -234,7 +234,6 @@ export type Model<M, F> = {
     insert(values: LiteralInput<F>): Inserted<M>;
     insert(values: AnyInput<F>): InsertedRows<M>;
     /** Insert unless an equal thing exists (TypeQL `put`). */
-    put(values: LiteralInput<F>): Inserted<M>;
     put(values: AnyInput<F>): InsertedRows<M>;
 } & KeyAccess<M, F>;
 type AnyStage = Stage<Kind, boolean>;

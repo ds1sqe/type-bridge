@@ -50,7 +50,7 @@ const db = Database.connect("127.0.0.1:1729", "example", {
   httpPort: 8000,
   serverVersion: "3.14.0",
 });
-await db.write(Person.put({ personId: "ada", age: 36n })); // Person
+await db.write(Person.put({ personId: "ada", age: 36n })); // Person[]
 const adults = await db.read(Person.where(Person.age.ge(18n)).limit(100)); // Person[]
 ```
 

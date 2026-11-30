@@ -174,7 +174,7 @@ A group key is the field's attribute wrapper (`Price`).
 
 ```ts
 const pen = await db.write(Item.insert({ sku: "pen", price: 3n, stock: 10n })); // Item
-const lamp = await db.write(Item.put({ sku: "lamp", price: 10n, stock: 1n })); // Item
+const lamps = await db.write(Item.put({ sku: "lamp", price: 10n, stock: 1n })); // Item[]
 
 const mug = Item.get("mug");
 await db.write(mug.set({ stock: mug.stock.sub(1n) })); // Item[], as written
@@ -187,7 +187,8 @@ await db.write(OrderLine.insert({ orderId: "O1", quantity: 1n, buyer: Account.ge
 
 An insert of literal values answers its model. An insert that reads a
 binding, as a player or a field value, inserts once per match and answers the
-models. `put` inserts unless an equal thing exists (TypeQL `put`). `set`
+models. `put` returns the matching models, inserting one if none exists
+(TypeQL `put`). `set`
 writes the given fields on every matched thing and answers the models as
 written; the type checker refuses a key or a many-valued field. `delete`
 answers the deleted models, marked `deleted`; `count()` after a write answers

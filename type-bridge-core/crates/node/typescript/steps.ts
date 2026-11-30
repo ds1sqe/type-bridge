@@ -154,7 +154,7 @@ export interface Agg<V, S> { readonly [out]: V; readonly [selfOf]: S }
 /** An insert that reads nothing matched: one model alone, at most one after a match. */
 export interface Inserted<M> extends Plan<M, "write">, Stage<"write", false>, Thing<M> {}
 
-/** An insert that reads a matched value or player: a model per match. */
+/** A put, or an insert that reads a matched value or player: a model per match. */
 export interface InsertedRows<M> extends Rows<M, "write">, Thing<M> {}
 
 // Field descriptors, one per generated field: `A` the attribute model, `I`
@@ -215,7 +215,6 @@ export type Model<M, F> = { readonly [N in keyof F]: FieldOn<M, F[N]> } & {
   insert(values: LiteralInput<F>): Inserted<M>;
   insert(values: AnyInput<F>): InsertedRows<M>;
   /** Insert unless an equal thing exists (TypeQL `put`). */
-  put(values: LiteralInput<F>): Inserted<M>;
   put(values: AnyInput<F>): InsertedRows<M>;
 } & KeyAccess<M, F>;
 
@@ -408,8 +407,12 @@ class StepRole {
   }
 }
 
+function isThing(value: unknown): value is StepBinding | StepInserted | StepInsertedRows {
+  return value instanceof StepBinding || value instanceof StepInserted || value instanceof StepInsertedRows;
+}
+
 function thingOf(value: unknown): NativeStepThing {
-  if (value instanceof StepBinding || value instanceof StepInserted) return value.thing;
+  if (isThing(value)) return value.thing;
   throw new TypeError("a player is a binding or an insert of a model");
 }
 
@@ -669,15 +672,17 @@ class StepBinding extends StepRows {
   unlink(players: Readonly<Record<string, unknown>>): StepRows { return this.players(players, true); }
 }
 
-/** An insert or put and the thing it creates. */
+/** A literal insert and the thing it creates. */
 class StepInserted extends StepPlan {
-  constructor(
-    pkg: StepPackage,
-    readonly step: NativeStep,
-    readonly thing: NativeStepThing,
-    readonly matched: boolean,
-  ) {
-    super(pkg, () => step, matched ? rows([modelCell], false) : narrowed(rows([modelCell], false), "one"), matched ? "rows" : "one");
+  constructor(pkg: StepPackage, step: NativeStep, readonly thing: NativeStepThing) {
+    super(pkg, () => step, narrowed(rows([modelCell], false), "one"), "one");
+  }
+}
+
+/** A put or matched insert keeps its thing as a column and answers rows. */
+class StepInsertedRows extends StepRows {
+  constructor(pkg: StepPackage, step: NativeStep, readonly thing: NativeStepThing) {
+    super(pkg, () => step, [modelCell], false);
   }
 }
 
@@ -732,7 +737,7 @@ class StepModel {
     return this.binding(call(() => native().NodeStepThing.get(this.spec.type, field.attribute, value)));
   }
 
-  create(values: Readonly<Record<string, unknown>>, put: boolean): StepInserted {
+  create(values: Readonly<Record<string, unknown>>, put: boolean): StepInserted | StepInsertedRows {
     const owns: string[] = [];
     const fieldValues: NativeStepValue[] = [];
     const roles: string[] = [];
@@ -755,7 +760,9 @@ class StepModel {
     }
     const module = native();
     const created = call(() => (put ? module.stepPut : module.stepInsert)(this.spec.type, owns, fieldValues, roles, things));
-    return new StepInserted(this.pkg, created.step, created.thing, matched);
+    return put || matched
+      ? new StepInsertedRows(this.pkg, created.step, created.thing)
+      : new StepInserted(this.pkg, created.step, created.thing);
   }
 }
 
@@ -796,8 +803,7 @@ export function plan(...steps: readonly unknown[]): unknown {
   if (last instanceof StepInserted) {
     // Inserts that read nothing matched answer one model alone, at most
     // one after a matching step.
-    const matched = plans.slice(0, -1).some((step) => !(step instanceof StepInserted) || step.matched);
-    if (last.matched) return new StepRows(last.pkg, build, [modelCell], false);
+    const matched = plans.slice(0, -1).some((step) => !(step instanceof StepInserted));
     return new StepPlan(last.pkg, build, narrowed(rows([modelCell], false), matched ? "first" : "one"), matched ? "optional" : "one");
   }
   if (last instanceof StepRows) return new StepRows(last.pkg, build, last.columns, last.tuple);
@@ -814,7 +820,7 @@ export function optional<M>(binding: Thing<M> & ReadRows<M>): Optional<M> {
   return new StepOptional(binding) as unknown as Optional<M>;
 }
 
-type ColumnValue = StepBinding | StepInserted | StepOptional | StepExpr;
+type ColumnValue = StepBinding | StepInserted | StepInsertedRows | StepOptional | StepExpr;
 
 function columnsOf(columns: readonly unknown[]): { kinds: string[]; things: (NativeStepThing | null)[]; values: (NativeStepValue | null)[]; decoders: CellDecoder[]; pkg: StepPackage } {
   let pkg: StepPackage | undefined;
@@ -826,7 +832,7 @@ function columnsOf(columns: readonly unknown[]): { kinds: string[]; things: (Nat
     if (column instanceof StepOptional) {
       kinds.push("optional"); things.push(column.binding.thing); values.push(null);
       decoders.push(optionalModelCell); pkg ??= column.binding.pkg;
-    } else if (column instanceof StepBinding || column instanceof StepInserted) {
+    } else if (isThing(column)) {
       kinds.push("model"); things.push(column.thing); values.push(null);
       decoders.push(modelCell); pkg ??= column.pkg;
     } else if (column instanceof StepExpr) {

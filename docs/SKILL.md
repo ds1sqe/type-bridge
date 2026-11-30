@@ -165,7 +165,7 @@ import { Person } from "./generated/app-models/index.js";
 import { Database } from "@type-bridge/node";
 
 const db = Database.connect("localhost:1729", "example");
-await db.write(Person.put({ name_: "ada", age: 36n })); // Person
+await db.write(Person.put({ name_: "ada", age: 36n })); // Person[]
 const adults = await db.read(Person.where(Person.age.ge(18n)).limit(100)); // Person[]
 ```
 

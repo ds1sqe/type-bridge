@@ -55,6 +55,7 @@ import {
   schemaAuthority,
 } from "./generated_package/dist/legacy.js";
 import * as Foreign from "./generated_foreign/dist/legacy.js";
+import { Employee as StepEmployee } from "./generated_package/dist/index.js";
 import {
   DirectConnectionPolicy as OrderedDirectConnectionPolicy,
   Identifier as OrderedIdentifier,
@@ -68,6 +69,10 @@ import {
   ValDouble as OrderedValDouble,
   connect as orderedConnect,
 } from "./generated_ordered/dist/legacy.js";
+
+const putEmployee = StepEmployee.put({ identifier: "E1", partyName: "Eve", rank: 1n });
+assert.doesNotThrow(() => putEmployee.explain());
+assert.doesNotThrow(() => putEmployee.first().explain());
 
 const directPolicy = new OrderedDirectConnectionPolicy(
   "hostile-endpoint:1729",

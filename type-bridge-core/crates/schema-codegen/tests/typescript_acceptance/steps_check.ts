@@ -35,6 +35,8 @@ export async function steps(): Promise<void> {
   // A literal insert answers its model alone, at most one after a match.
   const g = await db.write(Employee.insert({ identifier: "E1", partyName: "Eve", rank: 1n }));
   is<typeof g, Models.Employee>(true);
+  const employees = await db.write(Employee.put({ identifier: "E1", partyName: "Eve", rank: 1n }));
+  is<typeof employees, Models.Employee[]>(true);
   const g2 = await db.write(plan(actor.set({ score: 0n }), Employee.insert({ identifier: "E2", partyName: "Ed", rank: 2n })));
   is<typeof g2, Models.Employee | null>(true);
   const lines = Interaction.where(Interaction.target.eq(target), Interaction.nickname.startsWith("f"));

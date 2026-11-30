@@ -89,7 +89,7 @@ const db = Database.connect("localhost:1729", "example", {
   username: "admin",
   password: "password",
 });
-await db.write(Person.put({ personId: "ada", age: 36n })); // Person
+await db.write(Person.put({ personId: "ada", age: 36n })); // Person[]
 const people = await db.read(Person.where(Person.age.ge(18n)).limit(100)); // Person[]
 ```
 

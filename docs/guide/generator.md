@@ -215,7 +215,7 @@ schema/migration diff, regenerate, and run the target type checker.
     ```ts
     import { Person } from "./generated/typescript/dist/index.js";
 
-    const ada = await db.write(Person.put({ personId: "ada", age: 36n })); // Person
+    const people = await db.write(Person.put({ personId: "ada", age: 36n })); // Person[]
     ```
 
 === "Rust"
