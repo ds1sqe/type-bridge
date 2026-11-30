@@ -245,7 +245,7 @@ pub(super) fn operand_type(
         QueryOperand::Binding { binding } => bindings.get(binding).copied().ok_or_else(|| {
             invalid(
                 ErrorCode::QUERY_PLAN_EXPRESSION_BINDING,
-                "expression requires a present, already typed scalar binding",
+                ErrorCode::QUERY_PLAN_EXPRESSION_BINDING.message(),
             )
         }),
         QueryOperand::Input { column } => {

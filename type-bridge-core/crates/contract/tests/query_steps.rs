@@ -1799,3 +1799,24 @@ fn direct_iid_pins_a_write_but_nested_and_separate_refinements_do_not() {
         );
     }
 }
+
+#[test]
+fn branch_local_arithmetic_suggests_a_separate_read() {
+    let p = Thing::subtypes(entity("item"));
+    let stock = p.field(attribute("stock"));
+    let plain = stock.compare(ValueComparator::Greater, &long(1));
+    let computed =
+        Value::arith(ArithOp::Add, stock, long(1)).compare(ValueComparator::Greater, &long(1));
+    for branch in [
+        Condition::any(vec![plain, computed.clone()]),
+        computed.not(),
+    ] {
+        let step = p.and(branch).step();
+        let error = step
+            .record()
+            .and_then(|r| r.builder.build(&schema(), semantics()))
+            .unwrap_err();
+        assert_eq!(error.code().as_str(), "query_plan_expression_binding");
+        assert!(error.message().contains("separate read"), "{error}");
+    }
+}

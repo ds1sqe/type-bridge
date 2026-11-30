@@ -4259,6 +4259,13 @@ functions:
           $account has balance $balance;
           let $doubled = $balance * 2;
         return first $doubled;
+  increment:
+    parameters: [{ name: n, type: integer }]
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match let $next = $n + 1;
+        return first $next;
 ";
     const DEFINE: &str = "define
 attribute account-id, value string;
@@ -4268,7 +4275,10 @@ fun doubled-balance($account: account) -> integer:
 match
   $account has balance $balance;
   let $doubled = $balance * 2;
-return first $doubled;";
+return first $doubled;
+fun increment($n: integer) -> integer:
+match let $next = $n + 1;
+return first $next;";
     if !staged_live::given_rows_supported(
         "step_function_of_a_thing_reads_its_binding_on_every_target",
     )
@@ -4315,9 +4325,16 @@ return first $doubled;";
     );
     let program = StepProgram::new(
         Arc::clone(&registry),
-        select(vec![Column::Model(account), Column::Value(doubled)])
-            .record()
-            .unwrap(),
+        select(vec![
+            Column::Value(Value::function(
+                FunctionId::new("increment").unwrap(),
+                vec![account.field(type_bridge_contract::id::AttributeId::new("balance").unwrap())],
+            )),
+            Column::Value(doubled),
+            Column::Model(account),
+        ])
+        .record()
+        .unwrap(),
     )
     .unwrap();
     let explanation: serde_json::Value =
@@ -4360,12 +4377,17 @@ return first $doubled;";
                 origin: type_bridge_orm::ProjectedQueryOrigin::for_database(&db),
             }),
         )
-        .unwrap()["rows"][0][1]
-            .clone()
+        .unwrap()["rows"][0]
+            .as_array()
+            .unwrap()[..2]
+            .to_vec()
     };
     let limits = QueryExecutionResourceLimits::default;
     let outcome = db.read_step(&program, limits()).await.expect("direct");
-    assert_eq!(doubled_of(&outcome), "200");
+    assert_eq!(
+        doubled_of(&outcome),
+        vec![serde_json::json!("101"), serde_json::json!("200")]
+    );
     let proxy = staged_live::proxy_with(
         &name,
         LivePolicy {
@@ -4382,7 +4404,10 @@ return first $doubled;";
         .stage(&mut remote, limits())
         .expect("staged over the proxy");
     remote.commit().await.expect("proxy commit");
-    assert_eq!(doubled_of(&staged.outcome().expect("answer")), "200");
+    assert_eq!(
+        doubled_of(&staged.outcome().expect("answer")),
+        vec![serde_json::json!("101"), serde_json::json!("200")]
+    );
     drop_database(db).await;
 }
 

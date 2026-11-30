@@ -1403,6 +1403,13 @@ impl Flatten {
                         ValueNode::Thing(thing) => Ok(QueryOperand::Binding {
                             binding: self.thing(thing)?,
                         }),
+                        ValueNode::Field { .. } => {
+                            let site = self.site(arg)?;
+                            let value = self.operand(arg)?;
+                            Ok(QueryOperand::Binding {
+                                binding: self.builder.let_value(site, Expr::Operand(value)),
+                            })
+                        }
                         _ => self.operand(arg),
                     })
                     .collect::<Result<Vec<_>, _>>()?;
