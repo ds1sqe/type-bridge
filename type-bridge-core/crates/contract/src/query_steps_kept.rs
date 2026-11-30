@@ -257,5 +257,20 @@ pub(super) fn check_stage_order(node: &StepNode) -> Result<(), Diagnostic> {
     {
         return Err(split_statement());
     }
+    if let Stage::Create { put: true, .. } = &node.stages[last] {
+        let mut answer = Reads::result(&node.shape);
+        for value in &answer.values {
+            owners(value, &mut answer.things);
+        }
+        // A source identity in the answer would also enter the put's
+        // input projection and turn equal written tuples into two writes.
+        if answer
+            .things
+            .iter()
+            .any(|thing| matches!(thing.root.as_ref(), Root::Matched { .. }))
+        {
+            return Err(split_statement());
+        }
+    }
     Ok(())
 }

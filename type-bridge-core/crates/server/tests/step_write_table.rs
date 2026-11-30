@@ -17,7 +17,7 @@ use type_bridge_contract::{
 use type_bridge_orm::session::database::Database;
 use type_bridge_orm::{
     InstalledRuntimeProjection, TxType,
-    step_program::{StepOutcome, StepProgram},
+    step_program::{StepError, StepOutcome, StepProgram},
 };
 use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
 
@@ -144,6 +144,10 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
     let unlink = note.step().link(&note, role("note", "peer"), &p, true);
     for (shape, step) in [
         ("after-put", plan(&[make_note().0, stamp.clone()])),
+        (
+            "put-select-source",
+            plan(&[make_note().0, select(vec![Column::Model(p.clone())])]),
+        ),
         ("before-put", plan(&[stamp.clone(), make_note().0])),
         ("after-clear", plan(&[clear, stamp.clone()])),
         ("after-unlink", plan(&[unlink, stamp.clone()])),
@@ -185,6 +189,10 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
             "{shape}"
         );
     }
+    let deleted = build(plan(&[set.clone(), other.delete()]))
+        .err()
+        .expect("a deletion snapshot requires a read-only prefix");
+    assert_eq!(deleted.code().as_str(), "query_plan_fetch_delete_prefix");
     let literal = insert(
         ty("person"),
         vec![(field("person", "pid"), text("C"))],
@@ -234,7 +242,7 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
                     let n = note.and(note.links(role("note", "peer"), &other));
                     (n.step().link(&n, role("note", "peer"), &other, true), n)
                 }
-                _ => (make_note().0, p.clone()),
+                _ => make_note(),
             };
             let count = stage.count();
             let s = plan(&[stage, select(vec![Column::Model(model)])]);
@@ -245,7 +253,22 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
                 _ => s,
             };
             let program = build(s).unwrap();
-            let outcome = db.write_step(&program, Default::default()).await.unwrap();
+            let outcome = db.write_step(&program, Default::default()).await;
+            if expander == "put" && terminal == "one" {
+                let Err(StepError::Commit(error)) = outcome else {
+                    panic!("expected two put matches to refuse commit, got {outcome:?}");
+                };
+                assert_eq!(
+                    error.diagnostic().code().as_str(),
+                    "query_model_exactly_one"
+                );
+                assert_eq!(
+                    staged_live::row_count(db, "match $n isa note; select $n;").await,
+                    2
+                );
+                continue;
+            }
+            let outcome = outcome.unwrap();
             let rows = match outcome {
                 StepOutcome::Models(m) => m.row_count(),
                 StepOutcome::Count(n) => n as usize,
@@ -253,7 +276,7 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
             };
             assert_eq!(
                 rows,
-                if expander == "put" && terminal == "count" {
+                if expander == "put" && matches!(terminal, "count" | "select") {
                     2
                 } else {
                     1

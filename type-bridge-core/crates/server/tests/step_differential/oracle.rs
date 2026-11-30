@@ -2,7 +2,7 @@
 //! project identities per write, then project the answer. No plan types.
 use super::cases::{Case, End, Op::*, Pin, Read::*, Window};
 use super::data::{Answer, Model, Observation, seed};
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 pub enum Decision {
     Refuse(u8, &'static [&'static str]),
@@ -23,6 +23,11 @@ fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
         Clear | Unlink => i + 1 != c.ops.len(),
         _ => false,
     }) {
+        return refuse(4);
+    }
+    if matches!(c.ops.last(), Some(Put(_) | PutSale))
+        && matches!(c.end, End::Pair | End::SelectItem)
+    {
         return refuse(4);
     }
     if c.end == End::Exists {
@@ -53,6 +58,12 @@ fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
     }
     if c.end == End::Select && c.ops.last() == Some(&Delete) {
         return Some(Decision::Refuse(5, &["query_plan_fetch_not_last"]));
+    }
+    if c.ops.len() > 1
+        && c.ops.last() == Some(&Delete)
+        && matches!(c.end, End::Models | End::First | End::One)
+    {
+        return Some(Decision::Refuse(4, &["query_plan_fetch_delete_prefix"]));
     }
     None
 }
@@ -153,7 +164,7 @@ pub fn evaluate(c: &Case) -> Decision {
     let mut answer = vec![];
     let mut snapshots = db.clone();
     for (i, (&op, &(ra, rb))) in c.ops.iter().zip(&reads).enumerate() {
-        let mut written = BTreeMap::new();
+        let mut written = BTreeSet::new();
         answer.clear();
         for row in &rows {
             let (a, b, item, buyer) = (row.a, row.b, row.item, row.buyer);
@@ -171,12 +182,7 @@ pub fn evaluate(c: &Case) -> Decision {
                 PutSale => (10 + a, b, a),
                 _ => (if ra { a } else { 0 }, if rb { b } else { 0 }, 0),
             };
-            // A repeated put input still has its own source in a selected
-            // (created model, source model) tuple. Only the write collapses.
-            if let Some(&idx) = written.get(&k) {
-                if c.end == End::Pair {
-                    answer.push(vec![idx, item]);
-                }
+            if !written.insert(k) {
                 continue;
             }
             let sale = |db: &[Option<Model>], key| {
@@ -243,7 +249,6 @@ pub fn evaluate(c: &Case) -> Decision {
                     db.len() - 1
                 }
             };
-            written.insert(k, idx);
             answer.push(match c.end {
                 End::SelectItem => vec![item],
                 End::Pair => vec![idx, item],

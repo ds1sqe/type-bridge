@@ -720,12 +720,16 @@ one step agree.
    A relation with several players of one role includes those players in
    the same model.
 
-**Refused: split it.** These shapes return `query_plan_step_write_multiplies`
-at build. Split the statement into several statements in one transaction.
+**Refused: split it.** These shapes are refused at build with
+`query_plan_step_write_multiplies` unless another code is given. Split the
+statement into several statements in one transaction.
 
 - A write after a put, clear or unlink.
 - A window between writes.
 - A put alongside another write.
+- A put selecting a source model. A put answers only what it writes.
+- A delete returning its deleted models after an earlier write
+  (`query_plan_fetch_delete_prefix`).
 - A multi-valued field or a schema function result as a write, sort,
   group or reducer value.
 - A set value that can vary for the same target.
