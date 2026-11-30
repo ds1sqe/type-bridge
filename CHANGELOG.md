@@ -2560,6 +2560,13 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 - `migration rollback` works while a history has two heads; its offline
   preview no longer assumes every committed migration is applied.
 
+### Security
+
+- Remote reply signing uses ed25519-dalek 3.0.0, so every Rust dependency
+  graph resolves curve25519-dalek 5.1.0, which fixes RUSTSEC-2026-0620 (a
+  scalar multiplication bug in the AVX-512 backend). Signatures and wire
+  bytes are unchanged.
+
 ## [2.3.3] - 2026-10-27
 
 ### Fixed
