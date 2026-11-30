@@ -2600,7 +2600,22 @@ test("generated step models hydrate concrete subtypes and role players directly 
       const at = new Date("2026-01-02T00:00:00Z");
       const chief = await target.write(Chief.insert({ code, title: "old", nick: "C", tag: ["x", "y"], weight: 42n, at, badge: "boss" }));
       const vendor = await target.write(Vendor.insert({ code: `${route}-vendor`, title: "supplier" }));
-      const [written] = await target.write(Chief.get(code).set({ title: "new" }));
+      const binding = Chief.get(code);
+      for (const [value, description] of [
+        [binding, "<binding chief>"], [binding.title, "<plan field party.title>"], [Chief.title, "<plan field party.title>"],
+      ] as const) {
+        assert.equal(value.toString(), description);
+        assert.equal(String(value), description);
+        assert.equal(`${value}`, description);
+        assert.equal("" + value, description);
+        const refusal = { name: "TypeBridgeError", code: "step_binding_requires_loaded_model" };
+        assert.throws(() => Number(value), refusal);
+        assert.throws(() => JSON.stringify({ value }), refusal);
+      }
+      assert.ok(binding);
+      assert.notEqual(binding, Chief.get(code));
+      assert.equal(JSON.parse(JSON.stringify(vendor)).title.value, "supplier");
+      const [written] = await target.write(binding.set({ title: "new" }));
       const family = await target.read(Party.where(Party.code.startsWith(route)).sort(Party.code));
       assert.equal(family.length, 2);
       const [leaf, sibling] = family;

@@ -125,6 +125,12 @@ and `limit`. Use `Item.price.desc()` to sort largest first. Read a binding as
 rows, or use `first()` (at most one row), `one()` (requires exactly one row),
 `count()` or `exists()`.
 
+A binding is a plan step, so `if (binding)` tests the object's truthiness and
+`===` tests object identity even when two bindings use the same key. String
+conversion describes a binding or plan field. Numeric conversion and JSON
+serialization raise `step_binding_requires_loaded_model`. Read the binding
+to inspect the model and its field values.
+
 Conditions compare a field with a value or another field: `eq`, `ne`, `lt`,
 `le`, `gt` and `ge`; strings add `contains`, `startsWith`, `endsWith` and
 `like`; `isPresent()` tests that the thing owns a value of the field. Combine

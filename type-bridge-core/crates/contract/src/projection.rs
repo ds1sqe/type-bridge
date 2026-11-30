@@ -91,6 +91,7 @@ pub const TYPESCRIPT_MODEL_RESERVED_NAMES: &[&str] = &[
     "setFields",
     "subtypes",
     "thing",
+    "toJSON",
     "toLocaleString",
     "toString",
     "typeKey",

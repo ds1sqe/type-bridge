@@ -379,6 +379,10 @@ class StepField extends StepExpr {
       return call(() => owner.field(spec.attribute));
     });
   }
+  toString(): string {
+    const { owner, attribute } = JSON.parse(this.spec.owns) as { owner: { label: string }; attribute: string };
+    return `<plan field ${owner.label}.${attribute}>`;
+  }
   isPresent(): StepPred {
     return new StepPred((self) => {
       const owner = this.thing ?? self;
@@ -618,6 +622,11 @@ class StepBinding extends StepRows {
     super(model.pkg, () => windows.reduce((step, apply) => apply(step), call(() => thing.step())), [modelCell], false);
   }
 
+  toString(): string {
+    const { label } = JSON.parse(this.model.spec.type) as { label: string };
+    return `<binding ${label}>`;
+  }
+
   where(...conditions: readonly StepPred[]): StepBinding {
     let thing = this.thing;
     for (const condition of conditions) {
@@ -670,6 +679,21 @@ class StepBinding extends StepRows {
   }
   link(players: Readonly<Record<string, unknown>>): StepRows { return this.players(players, false); }
   unlink(players: Readonly<Record<string, unknown>>): StepRows { return this.players(players, true); }
+}
+
+function requiresLoadedModel(): never {
+  throw tableError("step_binding_requires_loaded_model");
+}
+
+for (const prototype of [StepBinding.prototype, StepField.prototype]) {
+  Object.defineProperties(prototype, {
+    [Symbol.toPrimitive]: {
+      value(this: StepBinding | StepField, hint: string) {
+        return hint === "number" ? requiresLoadedModel() : this.toString();
+      },
+    },
+    toJSON: { value: requiresLoadedModel },
+  });
 }
 
 /** A literal insert and the thing it creates. */

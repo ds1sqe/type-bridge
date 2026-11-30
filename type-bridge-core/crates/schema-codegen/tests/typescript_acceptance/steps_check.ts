@@ -77,6 +77,12 @@ export async function steps(): Promise<void> {
   is<typeof q, bigint | undefined>(true);
   // Step models carry the canonical codecs and factories of their tokens.
   const bytes: Uint8Array = Person.encodeSnapshot(d[0]!);
+  // @ts-expect-error a snapshot needs a loaded person
+  Person.encodeSnapshot(actor);
+  // @ts-expect-error the binding and the loaded model have different types
+  void (actor === d[0]!);
+  // @ts-expect-error a plan field has no loaded scalar value
+  actor.score.value;
   is<ReturnType<typeof Person.decodeSnapshot>, Models.Person>(true);
   void bytes;
   const score = Score.create(3n);
