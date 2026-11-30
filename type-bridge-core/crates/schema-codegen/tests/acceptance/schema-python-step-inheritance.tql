@@ -15,3 +15,6 @@ entity company sub party, owns cid @key, plays deal:seller;
 entity product, owns code @key, owns n @card(0..1), plays deal:goods;
 relation deal, relates seller @card(0..1), relates goods @card(0..2), owns n @card(0..1);
 relation special-deal sub deal;
+fun echo-span($x: duration) -> duration:
+  match let $span = $x;
+  return first $span;

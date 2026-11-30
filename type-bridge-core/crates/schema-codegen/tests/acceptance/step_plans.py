@@ -1,7 +1,6 @@
 """Projection columns, terminal result types and read/write composition."""
 
 import asyncio
-from decimal import Decimal
 from typing import assert_type
 
 from input_models.models import (
@@ -28,6 +27,7 @@ from input_models.models import (
 from type_bridge_core import QueryCancellation, QueryExecutionResourceLimits
 
 from type_bridge import ExecutionProgramExplanation
+from type_bridge.model_values import Decimal, Double, Integer
 from type_bridge.steps import AsyncStepConnection, Staged, StepConnection
 
 
@@ -67,43 +67,43 @@ def result_types(db: StepConnection) -> None:
     assert_type(db.read(select(a.where(Item.stock > 0))), tuple[Item] | None)
     assert_type(db.read(plan(i, select(a))), tuple[Item] | None)
     assert_type(db.write(plan(write, select(a))), tuple[Item] | None)
-    assert_type(db.read(select(a.stock)), list[tuple[int]])
+    assert_type(db.read(select(a.stock)), list[tuple[Stock]])
     assert_type(db.read(select(optional(a))), list[tuple[Item | None]])
     assert_type(db.write(select(i, write)), list[tuple[Item, Item]])
-    assert_type(db.read(select(i.sku, a.stock)), list[tuple[str, int]])
+    assert_type(db.read(select(i.sku, a.stock)), list[tuple[Sku, Stock]])
     assert_type(
         db.read(i.group_by(i.sku, a.stock).reduce(count())),
         list[tuple[tuple[Sku, Stock], tuple[int]]],
     )
     assert_type(
         db.read(i.group_by(Item.sku).reduce(mean(i.stock), max_(a.stock))),
-        list[tuple[Sku, tuple[float | None, int | None]]],
+        list[tuple[Sku, tuple[Double | None, Integer | None]]],
     )
-    assert_type(db.read(i.reduce(count(), sum_(i.stock))), tuple[int, int])
+    assert_type(db.read(i.reduce(count(), sum_(i.stock))), tuple[int, Integer])
     decimal = Sample.all().amount
     assert_type(
         db.read(Sample.all().reduce(median(decimal), mean(decimal), std(decimal))),
-        tuple[Decimal | None, Decimal | None, float | None],
+        tuple[Decimal | None, Decimal | None, Double | None],
     )
     assert_type(db.read(select(i)), list[tuple[Item]])
     assert_type(db.read(select(i, p)), list[tuple[Item, Purchase]])
-    assert_type(db.read(select(i, p, i.sku)), list[tuple[Item, Purchase, str]])
-    assert_type(db.read(select(i, p, i.sku, i.stock)), list[tuple[Item, Purchase, str, int]])
+    assert_type(db.read(select(i, p, i.sku)), list[tuple[Item, Purchase, Sku]])
+    assert_type(db.read(select(i, p, i.sku, i.stock)), list[tuple[Item, Purchase, Sku, Stock]])
     assert_type(
         db.read(select(i, p, i.sku, i.stock, optional(p))),
-        list[tuple[Item, Purchase, str, int, Purchase | None]],
+        list[tuple[Item, Purchase, Sku, Stock, Purchase | None]],
     )
     assert_type(
         db.read(select(i, p, i.sku, i.stock, optional(p), collect(p))),
-        list[tuple[Item, Purchase, str, int, Purchase | None, list[Purchase]]],
+        list[tuple[Item, Purchase, Sku, Stock, Purchase | None, list[Purchase]]],
     )
     assert_type(
         db.read(select(i, p, i.sku, i.stock, optional(p), collect(p), a.stock - 1)),
-        list[tuple[Item, Purchase, str, int, Purchase | None, list[Purchase], int]],
+        list[tuple[Item, Purchase, Sku, Stock, Purchase | None, list[Purchase], Integer]],
     )
     assert_type(
         db.read(select(i, p, i.sku, i.stock, optional(p), collect(p), a.stock - 1, a)),
-        list[tuple[Item, Purchase, str, int, Purchase | None, list[Purchase], int, Item]],
+        list[tuple[Item, Purchase, Sku, Stock, Purchase | None, list[Purchase], Integer, Item]],
     )
     assert_type(
         db.read(select(i, p, i.sku, i.stock, optional(p), collect(p), a.stock - 1, a, p)),

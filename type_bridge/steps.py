@@ -388,7 +388,7 @@ def _literal(
     registry: _ModelRegistry, domain: str, value: object, owns: str | None = None
 ) -> _StepValue:
     if isinstance(value, mv.Attribute):
-        if hasattr(value, "__tb_registry__"):
+        if hasattr(type(value), "__tb_registry__"):
             _package(registry, value.__tb_registry__)
         value = value.canonical or value.runtime_attribute_value()
     domain = domain.replace("_", "-")
@@ -619,14 +619,9 @@ from . import model_values as mv  # noqa: E402
 from ._step_values import _Scalar  # noqa: E402
 
 
-class _Value[T](Protocol):
-    @property
-    def value(self) -> T: ...
-
-
 class _Projected[T](Protocol):
     @property
-    def _attribute_type(self) -> type[_Value[T]]: ...
+    def _attribute_type(self) -> type[T]: ...
 
 
 type _ReadArg[T] = _ReadColumn[T] | _Projected[T]

@@ -51,7 +51,7 @@ impl ModelRegistry {
     fn attribute_native_value(
         &self,
         py: Python<'_>,
-        model: Py<PyType>,
+        model: &Bound<'_, PyAny>,
         value: Bound<'_, PyAny>,
     ) -> PyResult<Py<PyAny>> {
         self.codec.attribute_native_value(py, model, value)
@@ -60,7 +60,7 @@ impl ModelRegistry {
     fn attribute_canonical_text(
         &self,
         py: Python<'_>,
-        model: Py<PyType>,
+        model: &Bound<'_, PyAny>,
         value: Bound<'_, PyAny>,
     ) -> PyResult<Option<String>> {
         self.codec.attribute_canonical_text(py, model, value)

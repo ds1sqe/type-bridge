@@ -6,7 +6,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from copy import copy
 from dataclasses import dataclass
-from decimal import Decimal
 from typing import Self, cast, overload
 
 from type_bridge_core import _error, _Step, _step_plan, _StepProgram, _StepValue
@@ -48,78 +47,81 @@ def count() -> Reduction[int]:
 
 
 @overload
-def sum_(field: s.mv.Integer | s.mv.Many[s.mv.Integer]) -> Reduction[int]: ...
+def sum_(field: s.mv.Integer | s.mv.Many[s.mv.Integer]) -> Reduction[s.mv.Integer]: ...
 @overload
-def sum_(field: s.mv.Double | s.mv.Many[s.mv.Double]) -> Reduction[float]: ...
+def sum_(field: s.mv.Double | s.mv.Many[s.mv.Double]) -> Reduction[s.mv.Double]: ...
 @overload
-def sum_(field: s.mv.Decimal | s.mv.Many[s.mv.Decimal]) -> Reduction[Decimal]: ...
+def sum_(field: s.mv.Decimal | s.mv.Many[s.mv.Decimal]) -> Reduction[s.mv.Decimal]: ...
 def sum_(field: _Number) -> Reduction[object]:
     return Reduction("sum", field)
 
 
 @overload
-def min_(field: s.mv.Integer | s.mv.Many[s.mv.Integer]) -> Reduction[int | None]: ...
+def min_(field: s.mv.Integer | s.mv.Many[s.mv.Integer]) -> Reduction[s.mv.Integer | None]: ...
 @overload
-def min_(field: s.mv.Double | s.mv.Many[s.mv.Double]) -> Reduction[float | None]: ...
+def min_(field: s.mv.Double | s.mv.Many[s.mv.Double]) -> Reduction[s.mv.Double | None]: ...
 @overload
-def min_(field: s.mv.Decimal | s.mv.Many[s.mv.Decimal]) -> Reduction[Decimal | None]: ...
+def min_(field: s.mv.Decimal | s.mv.Many[s.mv.Decimal]) -> Reduction[s.mv.Decimal | None]: ...
 def min_(field: _Number) -> Reduction[object]:
     return Reduction("min", field)
 
 
 @overload
-def max_(field: s.mv.Integer | s.mv.Many[s.mv.Integer]) -> Reduction[int | None]: ...
+def max_(field: s.mv.Integer | s.mv.Many[s.mv.Integer]) -> Reduction[s.mv.Integer | None]: ...
 @overload
-def max_(field: s.mv.Double | s.mv.Many[s.mv.Double]) -> Reduction[float | None]: ...
+def max_(field: s.mv.Double | s.mv.Many[s.mv.Double]) -> Reduction[s.mv.Double | None]: ...
 @overload
-def max_(field: s.mv.Decimal | s.mv.Many[s.mv.Decimal]) -> Reduction[Decimal | None]: ...
+def max_(field: s.mv.Decimal | s.mv.Many[s.mv.Decimal]) -> Reduction[s.mv.Decimal | None]: ...
 def max_(field: _Number) -> Reduction[object]:
     return Reduction("max", field)
 
 
 @overload
-def mean(field: s.mv.Decimal | s.mv.Many[s.mv.Decimal]) -> Reduction[Decimal | None]: ...
+def mean(field: s.mv.Decimal | s.mv.Many[s.mv.Decimal]) -> Reduction[s.mv.Decimal | None]: ...
 @overload
 def mean(
     field: s.mv.Integer | s.mv.Double | s.mv.Many[s.mv.Integer | s.mv.Double],
-) -> Reduction[float | None]: ...
+) -> Reduction[s.mv.Double | None]: ...
 def mean(field: _Number) -> Reduction[object]:
     return Reduction("mean", field)
 
 
 @overload
-def median(field: s.mv.Decimal | s.mv.Many[s.mv.Decimal]) -> Reduction[Decimal | None]: ...
+def median(field: s.mv.Decimal | s.mv.Many[s.mv.Decimal]) -> Reduction[s.mv.Decimal | None]: ...
 @overload
 def median(
     field: s.mv.Integer | s.mv.Double | s.mv.Many[s.mv.Integer | s.mv.Double],
-) -> Reduction[float | None]: ...
+) -> Reduction[s.mv.Double | None]: ...
 def median(field: _Number) -> Reduction[object]:
     return Reduction("median", field)
 
 
-def std(field: _Number) -> Reduction[float | None]:
+def std(field: _Number) -> Reduction[s.mv.Double | None]:
     return Reduction("std", field)
 
 
 # None denotes a bare model. A projection carries a slot for each column.
-type _Layout = tuple[tuple[str, type[object] | None] | None, ...] | None
+type _Layout = tuple[tuple[str, type[object]] | None, ...] | None
 
 
-def _slot(field: _Scalar, *, nominal: bool = False) -> tuple[str, type[object] | None]:
+def _slot(field: _Scalar) -> tuple[str, type[object]]:
     if not isinstance(field, (s.mv.Attribute, s.mv.Many)):
         raise _error("query_plan_step_value_unbound")
     cls = cast(s.mv.Attribute | s.mv.Many[s.mv.Attribute], field)._attribute_type
     domain = "iid" if cls is s.mv._Iid else field._domain
-    return domain, cls if nominal else None
+    return domain, cls
 
 
 def _reduction_layout(keys: tuple[_Scalar, ...], terms: tuple[Reduction[object], ...]) -> _Layout:
-    slots = [_slot(key, nominal=True) for key in keys]
+    slots: list[tuple[str, type[object]] | None] = [_slot(key) for key in keys]
     for term in terms:
-        domain = term._field._domain if term._field is not None else "integer"
+        if term._field is None:  # count
+            slots.append(None)
+            continue
+        domain = term._field._domain
         if term._name == "std" or (term._name in ("mean", "median") and domain != "decimal"):
             domain = "double"
-        slots.append((domain, None))
+        slots.append((domain, s._domain_class(domain)))
     return tuple(slots)
 
 

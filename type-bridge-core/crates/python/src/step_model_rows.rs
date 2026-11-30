@@ -2,27 +2,28 @@
 use super::*;
 use type_bridge_contract::query_steps::{ResultColumn, StepResult};
 
-/// Only host-specific column information: a scalar's domain and nominal group-key
-/// class. The recorded result determines multiplicity, collection and grouping.
-pub(crate) type StepSlot = Option<(String, Option<Py<PyType>>)>;
+/// Scalar domain and result class. Models and count need no host metadata.
+pub(crate) type StepSlot = Option<(String, Py<PyType>)>;
 
 /// Retain the same installed model classes for compilation and result hydration.
 #[derive(Clone)]
-pub(crate) struct StepProjection(Arc<InstalledPackage>);
+pub(crate) struct StepProjection(Arc<InstalledPackage>, Arc<Py<PyAny>>);
 
 impl StepProjection {
     pub(crate) fn from_schema(schema: &Bound<'_, PyAny>) -> PyResult<Self> {
-        if let Ok(projection) = schema.cast::<PyRuntimeProjection>() {
-            return Ok(Self(Arc::clone(&projection.borrow().package)));
-        }
-        let registry = schema
-            .cast::<pydantic_models::ModelRegistry>()
-            .map_err(|_| {
-                py_type_error(
-                    "a step program requires a plan authority or an installed model registry",
-                )
-            })?;
-        Ok(Self(Arc::clone(&registry.borrow().codec.package)))
+        let package = if let Ok(projection) = schema.cast::<PyRuntimeProjection>() {
+            Arc::clone(&projection.borrow().package)
+        } else {
+            let registry = schema
+                .cast::<pydantic_models::ModelRegistry>()
+                .map_err(|_| {
+                    py_type_error(
+                        "a step program requires a plan authority or an installed model registry",
+                    )
+                })?;
+            Arc::clone(&registry.borrow().codec.package)
+        };
+        Ok(Self(package, Arc::new(schema.clone().unbind())))
     }
 
     pub(crate) fn registry(&self) -> PyResult<Arc<DescriptorRegistry>> {
@@ -91,16 +92,23 @@ impl StepProjection {
         for (i, (cell, slot)) in cells.iter().zip(slots).enumerate() {
             let value = if cell.is_null() {
                 py.None()
-            } else if let Some((domain, nominal)) = slot {
-                // A computed group key has a domain class but no generated
-                // attribute codec. Its .value exposes the native scalar directly.
-                match nominal {
-                    Some(class) if !class.bind(py).hasattr("__tb_registry__")? => {
-                        let scalar = self.0.step_scalar(py, cell, domain, None)?;
-                        materialize_attribute(py, &self.0, class, scalar)?
-                    }
-                    _ => self.0.step_scalar(py, cell, domain, nominal.as_ref())?,
+            } else if let Some((domain, class)) = slot {
+                let value = self.0.step_scalar(py, cell, domain, class)?;
+                // Schema functions return domain classes with no class-level registry.
+                if matches!(
+                    domain.as_str(),
+                    "date" | "datetime" | "datetime_tz" | "duration"
+                ) && !class.bind(py).hasattr("__tb_registry__")?
+                {
+                    value.bind(py).setattr("__tb_registry__", self.1.bind(py))?;
                 }
+                value
+            } else if matches!(result, StepResult::Values { .. }) {
+                let count: i64 = cell
+                    .as_str()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or_else(step_cell_shape)?;
+                count.into_pyobject(py)?.into_any().unbind()
             } else if matches!(columns.get(i), Some(ResultColumn::Collect { .. })) {
                 let members = cell
                     .as_array()
@@ -147,33 +155,24 @@ impl InstalledPackage {
         py: Python<'_>,
         cell: &serde_json::Value,
         domain: &str,
-        nominal: Option<&Py<PyType>>,
+        class: &Py<PyType>,
     ) -> PyResult<Py<PyAny>> {
-        let text = || cell.as_str().ok_or_else(step_cell_shape);
-        if domain == "iid" {
-            let iid = type_bridge_contract::id::Iid::new(text()?.to_owned())
+        let storage = if domain == "iid" {
+            let text = cell.as_str().ok_or_else(step_cell_shape)?;
+            let iid = type_bridge_contract::id::Iid::new(text.to_owned())
                 .map_err(|_| step_cell_shape())?;
-            let scalar = Py::new(py, crate::iid::PyIid { inner: iid })?.into_any();
-            return match nominal {
-                Some(class) => materialize_attribute(py, self, class, scalar),
-                None => Ok(scalar),
-            };
-        }
-        // Positional rows encode integers and negative zero as text. A
-        // floating reducer can also promote an integer or decimal wire cell.
-        let value = match (domain, cell.as_str()) {
-            ("double", Some(s)) => s.parse().ok().map(AttributeValue::Double),
-            ("datetime_tz", _) => AttributeValue::from_json(cell, "datetime-tz"),
-            _ => AttributeValue::from_json(cell, domain),
-        }
-        .ok_or_else(step_cell_shape)?;
-        let zone = self.named_zone_marker.as_ref();
-        match nominal {
-            Some(class) => {
-                materialize_attribute(py, self, class, attribute_storage_to_py(py, &value, zone)?)
+            Py::new(py, crate::iid::PyIid { inner: iid })?.into_any()
+        } else {
+            // A floating reducer can promote an integer or decimal wire cell.
+            let value = match (domain, cell.as_str()) {
+                ("double", Some(s)) => s.parse().ok().map(AttributeValue::Double),
+                ("datetime_tz", _) => AttributeValue::from_json(cell, "datetime-tz"),
+                _ => AttributeValue::from_json(cell, domain),
             }
-            None => attribute_value_to_py(py, &value, zone),
-        }
+            .ok_or_else(step_cell_shape)?;
+            attribute_storage_to_py(py, &value, self.named_zone_marker.as_ref())?
+        };
+        materialize_attribute(py, self, class, storage)
     }
 
     /// A top-level model carries a concrete label, IID and deletion flag. A
@@ -226,7 +225,7 @@ impl InstalledPackage {
                 .ok_or_else(step_cell_shape)?;
             let cell = items.next().ok_or_else(step_cell_shape)?;
             let value = step_member(py, cell, token.multiplicity(), |scalar| {
-                self.step_scalar(py, scalar, domain.as_str(), Some(class))
+                self.step_scalar(py, scalar, domain.as_str(), class)
             })?;
             values.set_item(token.target_name().as_str(), value)
         };

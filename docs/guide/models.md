@@ -179,10 +179,10 @@ list for it. Collected members are distinct and ordered by IID. Apply
 windows, counts and reductions to the source binding. Use the original
 binding for the total across all pages.
 
-A global reduction returns a tuple of scalar values. Grouped reductions
-return pairs of the group key and the result tuple. A single field key
-retains its nominal attribute type. Multiple keys form a tuple. Pyright
-tracks up to three keys and three reducers precisely.
+Selected fields and group keys keep their attribute class. Expressions and numeric
+reductions return their value-domain class. Counts are Python `int`s. A global
+reduction returns a tuple. Grouped reductions pair each key (a tuple for multiple
+keys) with its result tuple. Pyright tracks up to three keys and three reducers.
 
 Use `cross(left, right)` to declare an intentional Cartesian product.
 On a binding, place `sort`, `offset` and `limit` before a write to

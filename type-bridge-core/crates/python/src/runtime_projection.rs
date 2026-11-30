@@ -1505,6 +1505,41 @@ mod step_model_rows;
 pub(crate) use step_model_rows::{StepProjection, StepSlot};
 
 impl PyRuntimeProjection {
+    fn attribute_domain(
+        &self,
+        py: Python<'_>,
+        model: &Bound<'_, PyType>,
+    ) -> PyResult<(TypeId, ValueType)> {
+        let id = self.package.model_id_for_class(py, model.as_unbound())?;
+        let domain = self
+            .package
+            .projection
+            .projection()
+            .models()
+            .get(&id)
+            .and_then(|model| model.declaration().value_type())
+            .ok_or_else(|| py_type_error("expected an exact attribute class"))?;
+        Ok((id, ValueType::from(domain)))
+    }
+
+    fn view_domain(
+        &self,
+        py: Python<'_>,
+        model: &Bound<'_, PyAny>,
+    ) -> PyResult<(String, ValueType)> {
+        if self.package.pydantic_fill.is_some()
+            && let Ok(name) = model.cast::<PyString>()
+        {
+            let name = name.extract::<String>()?;
+            let domain = name
+                .parse()
+                .map_err(|_| py_type_error("unknown scalar domain"))?;
+            return Ok((name, domain));
+        }
+        let (id, domain) = self.attribute_domain(py, model.cast::<PyType>()?)?;
+        Ok((id.label().as_str().to_owned(), domain))
+    }
+
     pub(crate) fn prepare_authored_plan(
         &self,
         plans: type_bridge_contract::query_plan::BuiltPlans,
@@ -1780,27 +1815,11 @@ impl PyRuntimeProjection {
         model: Py<PyType>,
         value: Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        let id = self.package.model_id_for_class(py, &model)?;
-        if id.kind() != TypeKind::Attribute {
-            return Err(py_type_error(
-                "generated scalar validation requires an exact attribute class",
-            ));
-        }
-        let model = self
-            .package
-            .projection
-            .projection()
-            .models()
-            .get(&id)
-            .ok_or_else(|| py_runtime_error("projection attribute model is absent"))?;
-        let value_type = model
-            .declaration()
-            .value_type()
-            .ok_or_else(|| py_runtime_error("projection attribute has no scalar domain"))?;
+        let (id, domain) = self.attribute_domain(py, model.bind(py))?;
         let value = canonical_attribute_value_from_py(
             py,
             &value,
-            ValueType::from(value_type),
+            domain,
             self.package.named_zone_marker.as_ref(),
         )?;
         ProjectedAttributeValue::try_from_attribute_value(&self.package.projection, id, &value)
@@ -1815,19 +1834,11 @@ impl PyRuntimeProjection {
         model: Py<PyType>,
         value: Bound<'_, PyAny>,
     ) -> PyResult<PyDynamicValue> {
-        let id = self.package.model_id_for_class(py, &model)?;
-        let domain = self
-            .package
-            .projection
-            .projection()
-            .models()
-            .get(&id)
-            .and_then(|model| model.declaration().value_type())
-            .ok_or_else(|| py_type_error("query input requires an attribute class"))?;
+        let (_, domain) = self.attribute_domain(py, model.bind(py))?;
         canonical_attribute_value_from_py(
             py,
             &value,
-            ValueType::from(domain),
+            domain,
             self.package.named_zone_marker.as_ref(),
         )
         .map(PyDynamicValue::from_attribute_value)
@@ -1837,23 +1848,14 @@ impl PyRuntimeProjection {
     fn attribute_native_value(
         &self,
         py: Python<'_>,
-        model: Py<PyType>,
+        model: &Bound<'_, PyAny>,
         value: Bound<'_, PyAny>,
     ) -> PyResult<Py<PyAny>> {
-        let id = self.package.model_id_for_class(py, &model)?;
-        let domain = self
-            .package
-            .projection
-            .projection()
-            .models()
-            .get(&id)
-            .and_then(|model| model.declaration().value_type())
-            .ok_or_else(|| py_type_error("native attribute view requires an attribute class"))?;
-        if !is_temporal_domain(ValueType::from(domain)) || !value.is_exact_instance_of::<PyString>()
-        {
+        let (label, domain) = self.view_domain(py, model)?;
+        if !is_temporal_domain(domain) || !value.is_exact_instance_of::<PyString>() {
             return Ok(value.unbind());
         }
-        let canonical = parse_temporal_text(ValueType::from(domain), value.extract::<String>()?)?;
+        let canonical = parse_temporal_text(domain, value.extract::<String>()?)?;
         let native = if matches!(&canonical, CanonicalValue::DateTimeTz(_))
             && self.package.scalar_hydration.is_none()
         {
@@ -1891,7 +1893,7 @@ impl PyRuntimeProjection {
         };
         native.map_err(|error| {
             if error.is_instance_of::<pyo3::exceptions::PyValueError>(py) {
-                py_value_error(format!("{}: {error}", id.label().as_str()))
+                py_value_error(format!("{label}: {error}"))
             } else {
                 error
             }
@@ -1902,25 +1904,17 @@ impl PyRuntimeProjection {
     fn attribute_canonical_text(
         &self,
         py: Python<'_>,
-        model: Py<PyType>,
+        model: &Bound<'_, PyAny>,
         value: Bound<'_, PyAny>,
     ) -> PyResult<Option<String>> {
-        let id = self.package.model_id_for_class(py, &model)?;
-        let domain = self
-            .package
-            .projection
-            .projection()
-            .models()
-            .get(&id)
-            .and_then(|model| model.declaration().value_type())
-            .ok_or_else(|| py_type_error("canonical attribute view requires an attribute class"))?;
-        if !is_temporal_domain(ValueType::from(domain)) {
+        let (_, domain) = self.view_domain(py, model)?;
+        if !is_temporal_domain(domain) {
             return Ok(None);
         }
         let value = canonical_attribute_value_from_py(
             py,
             &value,
-            ValueType::from(domain),
+            domain,
             self.package.named_zone_marker.as_ref(),
         )?;
         let canonical = canonical_struct_scalar(value)?;
@@ -10615,12 +10609,14 @@ entities:
             let runtime = PyRuntimeProjection { package };
             assert_eq!(
                 runtime
-                    .attribute_canonical_text(py, class.clone_ref(py), storage.clone())
+                    .attribute_canonical_text(py, class.bind(py), storage.clone())
                     .unwrap()
                     .unwrap(),
                 "2024-01-01T00:00:00.123456+09:00[Asia/Seoul]"
             );
-            let native = runtime.attribute_native_value(py, class, storage).unwrap();
+            let native = runtime
+                .attribute_native_value(py, class.bind(py), storage)
+                .unwrap();
             assert_eq!(
                 native
                     .bind(py)

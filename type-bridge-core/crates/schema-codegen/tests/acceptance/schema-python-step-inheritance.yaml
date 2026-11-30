@@ -68,3 +68,12 @@ plays:
   product:
     deal:
       goods: {}
+functions:
+  echo-span:
+    parameters:
+      - { name: x, type: duration }
+    returns: { scalar: duration }
+    body:
+      typeql: |-
+        match let $span = $x;
+        return first $span;

@@ -39,7 +39,7 @@ from type_bridge_core import (
     _StepProgram,
 )
 
-from type_bridge import Database, Iid
+from type_bridge import Database, Iid, model_values
 from type_bridge.steps import AsyncStepConnection, StepConnection
 
 pytestmark = pytest.mark.integration
@@ -3391,7 +3391,7 @@ def test_generated_step_firing_live(
     clean_db.execute_query(schema.read_text(), transaction_type="schema")
     m = importlib.import_module("generated_package.models")
     for name in ("A", "B"):
-        person = _make_generated_person(generated_package, name, 7)
+        person = _temporal_person(generated_package, name, 7)
         generated_package.Person.manager(clean_db).insert(person)
     clean_db.execute_query(
         'match $p isa person, has identifier "A"; insert $e isa event, links (subject: $p); '
@@ -3433,43 +3433,46 @@ def test_generated_step_firing_live(
             with pytest.raises(TypeBridgeError) as early:
                 count.result()
             assert early.value.code == "transaction_not_committed"
-        assert count.result() == 2 and exists.result() is True
-        assert global_.result() == (2, 7.0)
+        assert type(count.result()) is int and count.result() == 2 and exists.result() is True
+        n, average = global_.result()
+        assert type(n) is int and n == 2
+        assert type(average) is model_values.Double and average.value == 7.0
         assert all(
-            type(amount) is Decimal and amount == Decimal("3.5") for amount in amounts.result()
+            type(amount) is model_values.Decimal and amount.value == Decimal("1E-7")
+            for amount in amounts.result()
         )
         ((key, totals),) = grouped.result()
-        assert type(key) is m.Score and key.value == 7 and totals == (2, 14)
+        assert type(key) is m.Score and key.value == 7 and totals[0] == 2
+        assert type(totals[1]) is model_values.Integer and totals[1].value == 14
         ((computed, count_tuple),) = db.read(people.group_by(people.score * 2).reduce(m.count()))
         assert computed.value == 14 and count_tuple == (2,)
         pin = m.Person.get("A")
         (person,) = db.read(m.select(pin))
         assert type(person) is m.Person and person.iid is not None
         assert db.read(m.select(m.Person.get("missing"))) is None
-        assert db.read(m.select(pin.identifier, pin.score)) == [("A", 7)]
-        assert db.read(m.select(pin.iid)) == [(person.iid,)]
-        scalars = m.select(
-            pin.val_bool,
-            pin.val_date,
-            pin.val_datetime,
-            pin.val_datetime_tz,
-            pin.val_duration,
-            pin.val_decimal,
-            pin.val_double,
-            pin.score * 2,
+        ((iid,),) = db.read(m.select(pin.iid))
+        assert iid.value == person.iid
+        fields = (
+            "identifier",
+            "score",
+            "val_bool",
+            "val_date",
+            "val_datetime",
+            "val_datetime_tz",
+            "val_duration",
+            "val_decimal",
+            "val_double",
         )
-        assert db.read(scalars) == [
-            (
-                True,
-                date(2026, 7, 29),
-                datetime(2026, 7, 29),
-                datetime(2026, 7, 29, tzinfo=UTC),
-                timedelta(seconds=3),
-                Decimal("3.5"),
-                3.5,
-                14,
+        (values,) = db.read(m.select(*(getattr(pin, name) for name in fields), pin.score * 2))
+        for name, value in zip(fields, values[:-1], strict=True):
+            loaded = getattr(person, name)
+            assert type(value) is type(loaded)
+            assert (
+                value.canonical == loaded.canonical
+                if loaded.canonical is not None
+                else value.value == loaded.value
             )
-        ]
+        assert type(values[-1]) is model_values.Integer and values[-1].value == 14
         container = db.read(m.Container.all().one())
         (reference,) = container.item
         assert type(reference) is m.EventRef and reference.iid is not None
@@ -3719,10 +3722,13 @@ def test_generated_step_loaded_equality_live(
     assert different.iid == equal.iid and different != equal
 
 
-@pytest.mark.parametrize("transport", ["direct", "proxy"])
-def test_generated_step_inherited_writes_live(
-    clean_db: Database, inheritance_models: ModuleType, tmp_path: Path, transport: str
-) -> None:
+@pytest.fixture(params=["direct", "proxy"])
+def inheritance_connection(
+    clean_db: Database,
+    inheritance_models: ModuleType,
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+) -> Iterator[StepConnection]:
     m = inheritance_models
     clean_db.execute_query(
         (ACCEPTANCE_DIRECTORY / "schema-python-step-inheritance.tql").read_text(),
@@ -3730,24 +3736,47 @@ def test_generated_step_inherited_writes_live(
     )
     with ExitStack() as stack:
         db: StepConnection = clean_db
-        if transport == "proxy":
+        if request.param == "proxy":
             endpoint = stack.enter_context(
                 _generated_proxy_server(clean_db, m, tmp_path, tmp_path / "requests.jsonl")
             )
             db = m.connect_proxy(endpoint)
-        created = db.write(m.Employee.insert(code="E", name="before", nick="own"))
-        assert type(created) is m.Employee and created.iid is not None
-        assert (created.code.value, created.name.value, created.nick.value) == (
-            "E",
-            "before",
-            "own",
-        )
-        employee = m.Employee.get("E")
-        (updated,) = db.write(employee.set(name="after"))
-        assert type(updated) is m.Employee and updated.iid == created.iid
-        loaded = db.read(employee)
-        assert loaded == updated
-        assert (loaded.code.value, loaded.name.value, loaded.nick.value) == ("E", "after", "own")
+        yield db
+
+
+def test_generated_step_inherited_writes_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    created = db.write(m.Employee.insert(code="E", name="before", nick="own"))
+    assert type(created) is m.Employee and created.iid is not None
+    assert (created.code.value, created.name.value, created.nick.value) == (
+        "E",
+        "before",
+        "own",
+    )
+    employee = m.Employee.get("E")
+    (updated,) = db.write(employee.set(name="after"))
+    assert type(updated) is m.Employee and updated.iid == created.iid
+    loaded = db.read(employee)
+    assert loaded == updated
+    assert (loaded.code.value, loaded.name.value, loaded.nick.value) == ("E", "after", "own")
+
+
+def test_generated_step_temporal_function_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    db.write(m.Person.insert(code="P"))
+    person = m.Person.get("P")
+    for span in ("PT3S", "P1M"):
+        ((_, result),) = db.read(m.select(person.code, m.functions.echo_span(span)))
+        assert type(result) is model_values.Duration and result.canonical == span
+        if span == "PT3S":
+            assert result.value == timedelta(seconds=3)
+        else:
+            with pytest.raises(ValueError, match="canonical"):
+                _ = result.value
 
 
 @pytest.fixture(params=["direct", "proxy"])
@@ -3914,15 +3943,8 @@ def test_generated_step_collect_live(
     asyncio.run(check())
 
 
-def test_generated_temporal_fidelity_live(
-    clean_db: Database,
-    generated_package: ModuleType,
-) -> None:
-    generated = generated_package
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
-    people = generated.Person.manager(clean_db)
-    person: Any = _make_generated_person(generated, "temporal-fidelity", 2**63 - 1)
+def _temporal_person(generated: ModuleType, name: str, score: int) -> _GeneratedPerson:
+    person: Any = _make_generated_person(generated, name, score)
     person.val_double = generated.ValDouble(-0.0)
     person.val_date = generated.ValDate("-0001-01-01")
     person.val_datetime = generated.ValDatetime("2024-01-01T00:00:00.123456789")
@@ -3931,6 +3953,18 @@ def test_generated_temporal_fidelity_live(
     )
     person.val_duration = generated.ValDuration("P1M")
     person.val_decimal = generated.ValDecimal(Decimal("1E-7"))
+    return person
+
+
+def test_generated_temporal_fidelity_live(
+    clean_db: Database,
+    generated_package: ModuleType,
+) -> None:
+    generated = generated_package
+    _, provider_schema, _ = _acceptance_contract(clean_db)
+    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
+    people = generated.Person.manager(clean_db)
+    person: Any = _temporal_person(generated, "temporal-fidelity", 2**63 - 1)
     people.insert(person)
     assert person.iid is not None
     query = (

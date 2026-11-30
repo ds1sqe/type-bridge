@@ -73,7 +73,7 @@ class Attribute(_Scalar):
             raise _error("step_field_has_no_value")
         if not hasattr(self, "__tb_registry__"):
             return self._attribute_value
-        return self.__tb_registry__.attribute_native_value(type(self), self._attribute_value)
+        return self.__tb_registry__.attribute_native_value(self._view_type, self._attribute_value)
 
     @property
     def canonical(self) -> str | None:
@@ -82,7 +82,13 @@ class Attribute(_Scalar):
             raise _error("step_field_has_no_value")
         if not hasattr(self, "__tb_registry__"):
             return None
-        return self.__tb_registry__.attribute_canonical_text(type(self), self._attribute_value)
+        return self.__tb_registry__.attribute_canonical_text(self._view_type, self._attribute_value)
+
+    @property
+    def _view_type(self) -> type[Self] | str:
+        return (
+            type(self) if hasattr(type(self), "__tb_registry__") else self._domain.replace("_", "-")
+        )
 
     @property
     def _attribute_type(self) -> type[Self]:
