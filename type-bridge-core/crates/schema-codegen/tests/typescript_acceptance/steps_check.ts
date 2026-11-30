@@ -50,6 +50,11 @@ export async function steps(): Promise<void> {
   Actor.get;
   const family = await db.read(Party.get("M1"));
   is<typeof family, Models.Party[]>(true);
+  const parent = Party.where(Party.identifier.eq("M1"));
+  const updated = await db.write(parent.set({ partyName: "renamed" }));
+  const deleted = await db.write(parent.delete());
+  is<typeof updated, Models.Party[]>(true);
+  is<typeof deleted, Models.Party[]>(true);
   const exact = await db.read(Employee.exact());
   is<typeof exact, Models.Employee[]>(true);
   Membership.exact();
@@ -134,9 +139,10 @@ export async function steps(): Promise<void> {
   is<typeof j, [Models.Person, Models.Interaction][]>(true);
   const k = await db.write(plan(cross(actor, target), Interaction.insert({ identifier: "X4", actor, target })));
   is<typeof k, Models.Interaction[]>(true);
-  const l = await db.read(Person.all().reduce(count(), sum(Person.score), max(Person.score)));
+  const page = Person.all().sort(Person.nickname).limit(1);
+  const l = await db.read(page.reduce(count(), sum(Person.score), max(Person.score)));
   is<typeof l, [bigint, bigint, bigint | null]>(true);
-  const m = await db.read(Person.all().groupBy(Person.score).reduce(count()));
+  const m = await db.read(page.groupBy(Person.score).reduce(count()));
   is<typeof m, [Models.Score, [bigint]][]>(true);
   const n = await db.write(lines.delete().count());
   is<typeof n, bigint>(true);

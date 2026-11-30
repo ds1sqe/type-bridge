@@ -2642,7 +2642,7 @@ test("generated step values read, write and stage directly and over the proxy", 
   }
 });
 
-test("generated step models hydrate concrete subtypes and role players directly and over the proxy", { timeout: 360_000 }, async () => {
+test("generated step models hydrate concrete subtypes and role players directly and over the proxy", { timeout: 360_000 }, async (t) => {
   const fixture = resolve(NODE_SOURCE_PACKAGE, "tests/fixtures/step-subtypes");
   const stage = await mkdtemp(join(tmpdir(), "type-bridge-node-step-subtypes-"));
   let database: ReturnType<typeof connectIntegration> | undefined;
@@ -2655,7 +2655,7 @@ test("generated step models hydrate concrete subtypes and role players directly 
     await symlink(NODE_RUNTIME_PACKAGE, resolve(scope, "node"), process.platform === "win32" ? "junction" : "dir");
     await copyFile(resolve(fixture, "check.ts"), resolve(stage, "src/check.ts"));
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["-p", "tsconfig.json"], stage);
-    const { Party, Staff, Chief, Vendor, Robot, Observation, Roster, connectProxy, plan } = await import(pathToFileURL(resolve(stage, "dist/index.js")).href);
+    const { Party, Staff, Chief, Vendor, Robot, Observation, Roster, connectProxy, count, plan } = await import(pathToFileURL(resolve(stage, "dist/index.js")).href);
 
     assert.equal(Object.hasOwn(Party, "exact"), false);
     assert.equal(Object.hasOwn(Observation, "get"), false);
@@ -2743,11 +2743,60 @@ test("generated step models hydrate concrete subtypes and role players directly 
       assert.deepEqual(sibling, vendor);
       assert.equal(sibling.nick, null);
       assert.deepEqual(sibling.tag, []);
+
+      // These XFAILs assert the precise 12.2d outcome so a core fix turns the test red.
+      await t.test(`${route} XFAIL 12.2d multi-valued sort repeats its owner`, async () => {
+        const chiefs = Chief.where(Chief.code.startsWith(route));
+        assert.deepEqual(await target.read(chiefs.sort(chiefs.tag)), [leaf, leaf]);
+      });
+      for (const [order, key] of [["asc", parties.nick], ["desc", parties.nick.desc()]] as const) {
+        await t.test(`${route} XFAIL 12.2d optional sort ${order} drops the absent row`, async () => {
+          assert.deepEqual(await target.read(parties.sort(key)), [leaf]);
+        });
+      }
+      for (const [size, matches] of [["zero", Party.get("missing")], ["two", parties]] as const) {
+        const proxyRead = route === "proxy";
+        await t.test(`${route} ${proxyRead ? "XFAIL 12.2d " : ""}one() over ${size} rows`, async () => {
+          await assert.rejects(target.read(matches.one()), {
+            code: proxyRead ? "commit_outcome_unknown" : "query_model_exactly_one",
+          });
+        });
+      }
+      const parent = Party.where(Party.code.eq(code));
+      for (const operation of ["set", "delete"] as const) {
+        await t.test(`${route} XFAIL 12.2d abstract-parent ${operation} cannot return the written model`, async () => {
+          await assert.rejects(async () => {
+            return target.write(operation === "set" ? parent.set({ title: "changed" }) : parent.delete());
+          }, { code: "plan_returning_models_shape" });
+          assert.deepEqual(await target.read(parties.sort(parties.code)), family);
+        });
+      }
+
+      // The native type predicate has no generated TypeScript method.
+      const isChief = parties.thing.is(binding.model.spec.type, false);
+      const chiefs = parties.model.binding(parties.thing.and(isChief));
+      const others = parties.model.binding(parties.thing.and(isChief.not()));
+      assert.equal(await target.read(chiefs.count()), 1n);
+      await t.test(`${route} XFAIL 12.2d positive type test cannot fetch the model`, async () => {
+        await assert.rejects(target.read(chiefs), { code: "query_plan_fetch_untyped_thing" });
+      });
+      await t.test(`${route} negated type test returns the sibling`, async () => {
+        assert.deepEqual(await target.read(others), [vendor]);
+      });
       assert.equal(await target.write(Vendor.get(vendor.code.value).delete().count()), 1n);
       assert.equal(await target.read(Party.where(Party.iid.eq(vendor.iid)).first()), null);
 
       await target.write(Staff.insert({ code: `${route}-staff`, title: "staff", nick: "S", weight: 1n, at }));
       const firstStaff = Staff.where(Staff.code.startsWith(route)).sort(Staff.code).limit(1);
+      assert.equal(await target.read(firstStaff.count()), 1n);
+      for (const aggregate of ["reduce", "groupBy"] as const) {
+        await t.test(`${route} XFAIL 12.2d window before ${aggregate} is refused`, async () => {
+          await assert.rejects(async () => {
+            const page = aggregate === "reduce" ? firstStaff : firstStaff.groupBy(Staff.weight);
+            return target.read(page.reduce(count()));
+          }, { code: "query_plan_stage_order" });
+        });
+      }
       const updated = await target.write(firstStaff.set({ nick: null, title: "promoted" }));
       assert.equal(updated.length, 1);
       assert.ok(updated[0].iid.equals(chief.iid));
