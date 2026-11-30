@@ -192,7 +192,14 @@ found on a loaded model.
 Selected fields and group keys keep their attribute class. Expressions and numeric
 reductions return their value-domain class. Counts are Python `int`s. A global
 reduction returns a tuple. Grouped reductions pair each key (a tuple for multiple
-keys) with its result tuple. Pyright tracks up to three keys and three reducers.
+keys) with its result tuple. For example, `dict(group_rows)[3]` looks up a
+`Stock(3)` key. Printing that key gives `3`, and its repr is `Stock(3)`.
+Wrap temporal text for lookup, as in `groups[Day("2024-01-01")]`, because
+loaded temporals compare and hash by their exact Python value when available
+and otherwise by their canonical value (the instant for zoned datetimes).
+Plan fields raise `TypeError` when hashed. For JSON output, extract the
+scalar’s `.value` or its lossless temporal `.canonical` text. Pyright tracks
+up to three keys and three reducers.
 
 Use `cross(left, right)` to declare an intentional Cartesian product.
 On a binding, place `sort`, `offset` and `limit` before a write to

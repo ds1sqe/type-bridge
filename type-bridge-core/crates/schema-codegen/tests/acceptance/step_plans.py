@@ -1,9 +1,11 @@
 """Projection columns, terminal result types and read/write composition."""
 
 import asyncio
+from collections.abc import Hashable
 from typing import assert_type
 
 from input_models.models import (
+    Day,
     DirectConnectionPolicy,
     Item,
     Purchase,
@@ -52,6 +54,9 @@ def result_types(db: StepConnection) -> None:
     assert_type(i.tags, Many[Tags])
     assert_type(db.read(i.one()).tags, list[Tags])
     assert_type(db.read(select(a.tags)), list[tuple[Tags]])
+    keys: set[Hashable] = {Stock(3), Sku("I1"), Day("2024-01-01")}
+    assert_type(keys, set[Hashable])
+    assert_type(dict(db.read(i.group_by(i.stock).reduce(count()))), dict[Stock, tuple[int]])
     literal = Item.insert(sku="B", stock=4)
     write = i.set(stock=1)
     explanation = i.explain()

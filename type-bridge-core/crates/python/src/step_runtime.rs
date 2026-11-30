@@ -224,6 +224,14 @@ impl PyStepValue {
         Ok(Self(Value::literal(literal_value(value_type, value)?)))
     }
 
+    /// Offset-independent identity for a zoned value outside Python's native range.
+    #[staticmethod]
+    fn zoned_instant_nanoseconds(value: &str) -> PyResult<i128> {
+        type_bridge_schema::parse_provider_datetime_tz_evidence(value)
+            .map(|value| value.semantic_utc_nanoseconds())
+            .map_err(|error| contract_error(&error))
+    }
+
     /// Compare lossless loaded temporal values without passing through the
     /// microsecond resolution and year range of Python's datetime classes.
     #[staticmethod]

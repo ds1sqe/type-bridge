@@ -8,7 +8,7 @@ import pickle
 import subprocess
 from collections.abc import Iterator
 from dataclasses import asdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
@@ -424,6 +424,89 @@ def test_query_and_loaded_scalar_values(generated: ModuleType) -> None:
     assert type(loaded.stock - 1) is runtime.Integer and (loaded.stock - 1).value == 3
     assert loaded == loaded.model_copy(deep=True)
     assert loaded == m.Item.model_validate(loaded.model_dump())
+
+
+def test_loaded_attribute_keys_and_display(generated: ModuleType) -> None:
+    m = generated
+    stock = m.Item(sku="I1", stock=3).stock
+    assert str(stock) == "3" and repr(stock) == "Stock(3)"
+    assert {stock: "found"}[m.Reading(3.0)] == {3: "found"}[stock]
+    assert len({stock, m.Amount(Decimal("3.0")), 3}) == 1
+    assert repr(stock - 1) == "Integer(2)" and hash(stock - 1) == hash(2)
+    assert str(m.Sku("I1")) == "I1" and repr(m.Sku("I1")) == "Sku('I1')"
+    for attr in (m.Span("P1M"), m.Stamp("2024-01-01T00:00:00.000000001")):
+        assert str(attr) == attr.canonical
+        assert repr(attr) == f"{type(attr).__name__}({attr.canonical!r})"
+    for field in (m.Item.stock, m.Item.get("I1").stock, m.Item.all().stock, m.Item.stock - 1):
+        with pytest.raises(TypeError, match="unhashable"):
+            hash(field)
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "native"),
+    [
+        ("Day", "2024-01-01", date(2024, 1, 1)),
+        ("Stamp", "2024-01-01T00:00:00.123456", datetime(2024, 1, 1, microsecond=123456)),
+        (
+            "Zoned",
+            "2024-01-01T09:00:00+09:00[Asia/Seoul]",
+            datetime(2024, 1, 1, tzinfo=UTC),
+        ),
+        ("Span", "PT1.000001S", timedelta(seconds=1, microseconds=1)),
+    ],
+)
+def test_native_temporal_keys(generated: ModuleType, name: str, text: str, native: object) -> None:
+    wrap = getattr(generated, name)
+    key = wrap(text)
+    assert key == native and native == key and key == wrap(native)
+    assert hash(key) == hash(native) == hash(wrap(native))
+    assert {key: 1}[native] == {native: 1}[key]
+    assert key != text and text != key
+
+
+@pytest.mark.parametrize(
+    ("name", "left", "right", "different"),
+    [
+        ("Day", "+10000-01-01", "+10000-01-01", "+10000-01-02"),
+        (
+            "Stamp",
+            "2024-01-01T00:00:00.000000001",
+            "2024-01-01T00:00:00.000000001",
+            "2024-01-01T00:00:00",
+        ),
+        (
+            "Zoned",
+            "2024-01-01T00:00:00.000000001Z",
+            "2024-01-01T09:00:00.000000001+09:00",
+            "2024-01-01T09:00:00.000000002+09:00",
+        ),
+        (
+            "Zoned",
+            "+10000-01-02T03:00:00Z",
+            "+10000-01-02T01:00:00-02:00",
+            "+10000-01-02T03:00:01Z",
+        ),
+        ("Span", "P1M", "P1M", "P30D"),
+        ("Span", "PT0.000000001S", "PT0.000000001S", "PT0.000000002S"),
+    ],
+)
+def test_lossless_only_temporal_keys(
+    generated: ModuleType, name: str, left: str, right: str, different: str
+) -> None:
+    wrap = getattr(generated, name)
+    a, b = wrap(left), wrap(right)
+    with pytest.raises(ValueError):
+        _ = a.value
+    assert a == b and b == a and hash(a) == hash(b)
+    assert {a: 1}[b] == 1
+    assert a != wrap(different) and a != left and left != a
+
+
+def test_zoned_key_across_python_year_boundary(generated: ModuleType) -> None:
+    outside = generated.Zoned("+10000-01-01T01:00:00+02:00")
+    native = datetime(9999, 12, 31, 23, tzinfo=UTC)
+    assert outside == generated.Zoned(native) and outside == native
+    assert hash(outside) == hash(native)
 
 
 def test_plan_field_rejects_value_access(generated: ModuleType) -> None:

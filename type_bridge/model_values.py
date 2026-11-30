@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal as DecimalValue
 from decimal import InvalidOperation
 from typing import ClassVar, Self, Unpack, cast
@@ -23,6 +24,7 @@ from type_bridge_core import (
 from type_bridge_core import (
     _error,
     _ModelRegistry,  # pyright: ignore[reportPrivateUsage]
+    _StepValue,
 )
 
 from . import steps as _s
@@ -51,6 +53,29 @@ __all__ = [
     "Role",
     "String",
 ]
+
+
+@dataclass(frozen=True)
+class _TemporalKey:
+    domain: str
+    value: str | int
+
+
+def _zoned_key(canonical: str) -> datetime | _TemporalKey:
+    instant = _StepValue.zoned_instant_nanoseconds(canonical)
+    if instant % 1000 == 0:
+        # A local year outside 1..9999 can still name a Python instant in
+        # another offset. Shift towards the interior of the datetime range.
+        epoch = _StepValue.zoned_instant_nanoseconds("1970-01-01T00:00:00Z")
+        elapsed = timedelta(microseconds=(instant - epoch) // 1000)
+        offset = timedelta(days=1) - timedelta(microseconds=1)
+        if instant > epoch:
+            offset = -offset
+        try:
+            return datetime(1970, 1, 1, tzinfo=timezone(offset)) + (elapsed + offset)
+        except OverflowError:
+            pass
+    return _TemporalKey("datetime_tz", instant)
 
 
 class Attribute(_Scalar):
@@ -84,6 +109,36 @@ class Attribute(_Scalar):
         if not hasattr(self, "__tb_registry__"):
             return None
         return self.__tb_registry__.attribute_canonical_text(self._view_type, self._attribute_value)
+
+    def _equality_key(self) -> object:
+        try:
+            return self.value
+        except ValueError:
+            canonical = self.canonical
+            if canonical is None:
+                raise
+            if self._domain == "datetime_tz":
+                return _zoned_key(canonical)
+            return _TemporalKey(self._domain, canonical)
+
+    def __hash__(self) -> int:
+        if self._reference is not None:
+            raise TypeError(f"unhashable type: '{type(self).__name__}'")
+        return hash(self._equality_key())
+
+    def _display_value(self) -> object:
+        canonical = self.canonical
+        return self.value if canonical is None else canonical
+
+    def __str__(self) -> str:
+        if self._reference is not None:
+            return super().__repr__()
+        return str(self._display_value())
+
+    def __repr__(self) -> str:
+        if self._reference is not None:
+            return super().__repr__()
+        return f"{type(self).__name__}({self._display_value()!r})"
 
     @property
     def _view_type(self) -> type[Self] | str:

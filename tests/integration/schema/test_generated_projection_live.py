@@ -3438,7 +3438,9 @@ def test_generated_step_firing_live(
             type(amount) is model_values.Decimal and amount.value == Decimal("1E-7")
             for amount in amounts.result()
         )
-        ((key, totals),) = grouped.result()
+        groups = dict(grouped.result())
+        ((key, totals),) = groups.items()
+        assert groups[7] == groups[m.Score(7)] == totals
         assert type(key) is m.Score and key.value == 7 and totals[0] == 2
         assert type(totals[1]) is model_values.Integer and totals[1].value == 14
         ((computed, count_tuple),) = db.read(people.group_by(people.score * 2).reduce(m.count()))
@@ -3813,6 +3815,17 @@ def test_generated_step_many_field_live(
     assert type(person.tag) is list and all(type(tag) is m.Tag for tag in person.tag)
     assert sorted(tag.value for tag in person.tag) == ["blue", "red"]
     assert sorted(tag.value for (tag,) in db.read(m.select(one.tag))) == ["blue", "red"]
+
+
+def test_generated_step_date_group_keys_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    db.write(m.Person.insert(code="P", day="2024-01-01"))
+    people = m.Person.where(m.Person.day == "2024-01-01")
+    groups = dict(db.read(people.group_by(people.day).reduce(m.count())))
+    assert type(next(iter(groups))) is m.Day
+    assert groups[m.Day("2024-01-01")] == groups[date(2024, 1, 1)] == (1,)
 
 
 def test_generated_step_temporal_function_live(

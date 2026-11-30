@@ -78,10 +78,17 @@ class _Scalar(_PlanDisplay):
     def value(self) -> object:
         raise _error("step_field_has_no_value")
 
+    def _equality_key(self) -> object:
+        return self.value
+
     def _compare(self, op: str, other: object) -> Condition:
         domain = _steps._numeric_domain(other, self._domain)
 
         def evaluate() -> bool:
+            if op in ("equal", "not_equal"):
+                right = other._equality_key() if isinstance(other, _Scalar) else other
+                equal = self._equality_key() == right
+                return equal if op == "equal" else not equal
             if self._domain in {"date", "datetime", "datetime_tz", "duration"}:
                 return _steps._compare_temporal(op, self, other)
             return _COMPARE[op](cast(float, _raw(self)), cast(float, _raw(other)))
