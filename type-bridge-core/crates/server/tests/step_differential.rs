@@ -1,5 +1,6 @@
 //! A black-box differential against "How often a write runs" (§13).
-//! STEP_DIFF_N bounds syntax cost (default 2). STEP_DIFF_REPORT selects
+//! The offline build test covers N=3. STEP_DIFF_N bounds live syntax cost
+//! (default 2). STEP_DIFF_REPORT selects
 //! the JSONL file. TYPEDB_ADDRESS and TYPEDB_HTTP_PORT select one server.
 #![cfg(all(feature = "typedb", feature = "axum-transport"))]
 #[path = "step_differential/cases.rs"]
@@ -141,15 +142,45 @@ struct Runner<'a> {
     registry: Arc<DescriptorRegistry>,
     before: Snapshot,
 }
+fn build(
+    c: &Case,
+    registry: &Arc<DescriptorRegistry>,
+    item_iid: &str,
+    buyer_iid: &str,
+) -> Result<StepProgram, type_bridge_contract::diagnostic::Diagnostic> {
+    let recorded = statements::statement(c, item_iid, buyer_iid).record()?;
+    StepProgram::new(registry.clone(), recorded)
+}
+
+#[test]
+fn build_decisions_match_the_oracle() {
+    let (installed, _) = fixture::projection();
+    let registry = installed.manager_registry().unwrap();
+    for case in cases::cases(3) {
+        let actual = build(
+            &case,
+            &registry,
+            "0x1e00000000000000000001",
+            "0x1e00000000000000000002",
+        )
+        .err()
+        .map(|d| d.code().as_str());
+        match oracle::evaluate(&case) {
+            Decision::Refuse(_, codes) => assert!(
+                actual.is_some_and(|code| codes.contains(&code)),
+                "{}: expected {codes:?}, got {actual:?}",
+                case.name
+            ),
+            Decision::Run(_) | Decision::FirstByIid(_) => assert_eq!(actual, None, "{}", case.name),
+        }
+    }
+}
+
 impl Runner<'_> {
     async fn run(&mut self, c: &Case, proxy: bool, expected: &mut Actual, by_iid: bool) -> Actual {
         let a = self.before.iid(|m| matches!(m, Model::Item { id: 1, .. }));
         let b = self.before.iid(|m| matches!(m, Model::Buyer { id: 1, .. }));
-        let s = statements::statement(c, a, b);
-        let program = match s
-            .record()
-            .and_then(|r| StepProgram::new(self.registry.clone(), r))
-        {
+        let program = match build(c, &self.registry, a, b) {
             Ok(p) => p,
             Err(d) => return Actual::Build(d.code().as_str().into()),
         };
