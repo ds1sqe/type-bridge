@@ -2,6 +2,9 @@
 //! the other (backfills and data steps included), the join, head selection,
 //! the join preview and the two-head refusal hint.
 
+#[path = "merge_history/reviewer_histories.rs"]
+mod reviewer_histories;
+
 #[path = "../../../../tests/support/historical_manifest.rs"]
 mod historical_manifest;
 use historical_manifest::historical_manifest;
