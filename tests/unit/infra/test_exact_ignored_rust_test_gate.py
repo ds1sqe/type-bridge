@@ -102,6 +102,7 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
         "documented_examples_initial_constraints_apply_and_verify_live",
         "verify_never_creates_databases_live",
         "divergent_histories_merge_then_apply_and_verify_live",
+        "independently_merged_environments_converge_and_rollback_live",
         "unpublished_branch_rebase_then_apply_and_verify_live",
     }
 
@@ -109,6 +110,8 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
         "runner_rolls_back_the_applied_head_and_reapplies",
         "control_schema_and_fenced_lease_round_trip",
         "databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head",
+        "independent_merges_apply_each_origin_once_and_restore_each_head",
+        "legacy_v1_arms_apply_and_roll_back_from_both_heads",
     }
     # A 2.3.x-bridged 3.12 history replays and records its bridge on one server.
     profile_upgrade_tests = {

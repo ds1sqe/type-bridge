@@ -784,6 +784,17 @@ jobs:
           --manifest-path type-bridge-core/Cargo.toml
           -p type-bridge-cli --test e2e_workspace_live
 
+      - name: Run CLI independent merge lifecycle
+        if: matrix.typedb-server == 'typedb/typedb:3.13.6'
+        env:
+          TYPEDB_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+        run: >-
+          bash scripts/ci/run_exact_ignored_rust_test.sh
+          independently_merged_environments_converge_and_rollback_live
+          --manifest-path type-bridge-core/Cargo.toml
+          -p type-bridge-cli --test e2e_workspace_live
+
       - name: Run CLI unpublished-branch rebase lifecycle
         if: matrix.typedb-server == 'typedb/typedb:3.13.6'
         env:
@@ -816,6 +827,30 @@ jobs:
         run: >-
           bash scripts/ci/run_exact_ignored_rust_test.sh
           databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head
+          --manifest-path type-bridge-core/Cargo.toml --locked
+          -p type-bridge-schema-migration-typedb --test live_runner
+
+      - name: Run independent merges on opposite database routes
+        if: matrix.typedb-server == 'typedb/typedb:3.13.6'
+        env:
+          TYPEDB_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+          TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE: type_bridge_ci_join
+        run: >-
+          bash scripts/ci/run_exact_ignored_rust_test.sh
+          independent_merges_apply_each_origin_once_and_restore_each_head
+          --manifest-path type-bridge-core/Cargo.toml --locked
+          -p type-bridge-schema-migration-typedb --test live_runner
+
+      - name: Run legacy v1 arms on both heads
+        if: matrix.typedb-server == 'typedb/typedb:3.13.6'
+        env:
+          TYPEDB_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+          TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE: type_bridge_ci_join
+        run: >-
+          bash scripts/ci/run_exact_ignored_rust_test.sh
+          legacy_v1_arms_apply_and_roll_back_from_both_heads
           --manifest-path type-bridge-core/Cargo.toml --locked
           -p type-bridge-schema-migration-typedb --test live_runner
 

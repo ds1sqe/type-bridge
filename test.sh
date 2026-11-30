@@ -625,6 +625,7 @@ run_live_migration_steps() {
         documented_examples_initial_constraints_apply_and_verify_live \
         verify_never_creates_databases_live \
         divergent_histories_merge_then_apply_and_verify_live \
+        independently_merged_environments_converge_and_rollback_live \
         unpublished_branch_rebase_then_apply_and_verify_live; do
         if [[ "$cli_live_test" == documented_examples_initial_constraints_apply_and_verify_live \
             && "$lane_profile" != typedb-3.13.6/v1 ]]; then
@@ -661,15 +662,20 @@ run_live_migration_steps() {
             runner_rolls_back_the_applied_head_and_reapplies \
             --manifest-path type-bridge-core/Cargo.toml --locked \
             -p type-bridge-schema-migration-typedb --test live_runner
-    run_step "joined history applies and rolls back from both heads" \
-        run_with_timeout 10m \
-        env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
-            TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE="type_bridge_local_join_${$}" \
-            "${migration_profile_env[@]}" \
-        bash scripts/ci/run_exact_ignored_rust_test.sh \
-            databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head \
-            --manifest-path type-bridge-core/Cargo.toml --locked \
-            -p type-bridge-schema-migration-typedb --test live_runner
+    for merge_live_test in \
+        databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head \
+        independent_merges_apply_each_origin_once_and_restore_each_head \
+        legacy_v1_arms_apply_and_roll_back_from_both_heads; do
+        run_step "joined history: $merge_live_test" \
+            run_with_timeout 10m \
+            env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+                TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE="type_bridge_local_join_${$}" \
+                "${migration_profile_env[@]}" \
+            bash scripts/ci/run_exact_ignored_rust_test.sh \
+                "$merge_live_test" \
+                --manifest-path type-bridge-core/Cargo.toml --locked \
+                -p type-bridge-schema-migration-typedb --test live_runner
+    done
     run_step "interrupted-plan fenced recovery lifecycle" \
         run_with_timeout 10m \
         env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \

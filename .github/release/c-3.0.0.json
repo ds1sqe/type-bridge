@@ -1181,6 +1181,7 @@
       "Run CLI completed legacy history then evolve lifecycle": "success",
       "Run CLI divergent-history merge lifecycle": "success",
       "Run CLI empty-workspace replay lifecycle": "success",
+      "Run CLI independent merge lifecycle": "success",
       "Run CLI unpublished-branch rebase lifecycle": "success",
       "Run Rust ORM integration suite": "success",
       "Run compiled C runtime transaction live smoke": "success",
@@ -1189,8 +1190,10 @@
       "Run generated C entity and relation CRUD live smoke": "success",
       "Run generated C17 and C++17 ordered live smoke": "success",
       "Run generated Rust projection live smoke": "success",
+      "Run independent merges on opposite database routes": "success",
       "Run interrupted-plan fenced recovery lifecycle": "success",
       "Run joined-history apply and rollback from both heads": "success",
+      "Run legacy v1 arms on both heads": "success",
       "Run negated given role IID regression": "success",
       "Run production staged server live smoke": "success",
       "Run specialized relation manager role matching regression": "success",
@@ -1517,7 +1520,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "10854076ac1e0c207d2f30743034431dde41c68dfdca75fe3a8b248ca6d772eb",
+  "ci_workflow_sha256": "7690e1f8782f25a29395764c2a9730f00ae89c6b7b047a10977456ccf2169f28",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",

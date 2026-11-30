@@ -983,6 +983,23 @@ fn mixed_format_history_discovers_bundles_applies_and_rolls_back_both_arms() {
         encode_verified_migration_history_bundle(&decoded).unwrap()
     );
 
+    let history = decoded.history_graph().unwrap();
+    for entry in decoded.entries() {
+        let original = manifests
+            .iter()
+            .find(|m| m.id() == entry.manifest().id())
+            .unwrap();
+        assert_eq!(
+            entry.manifest_digest(),
+            type_bridge_schema_migration::verified_manifest_digest(original).unwrap()
+        );
+        assert_eq!(entry.manifest().arm_provenance(), original.arm_provenance());
+        assert_eq!(
+            entry.manifest().plan_fingerprint(),
+            original.plan_fingerprint()
+        );
+    }
+
     let lowering = SchemaLoweringBinding::for_context(&ctx).unwrap();
     for (head, arm, format) in [
         ("0002_a", "0003_sync-arm-1", MigrationFormat::V3),

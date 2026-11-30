@@ -1628,3 +1628,181 @@ async fn unpublished_branch_rebase_then_apply_and_verify_live() {
         database.delete_database().await.expect("managed cleanup");
     }
 }
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn independently_merged_environments_converge_and_rollback_live() {
+    let address = std::env::var("TYPEDB_ADDRESS").unwrap_or_else(|_| "localhost:1730".into());
+    let port = std::env::var("TYPEDB_HTTP_PORT").unwrap_or_else(|_| "8000".into());
+    let user = std::env::var("TYPEDB_USERNAME").unwrap_or_else(|_| "admin".into());
+    let password = std::env::var("TYPEDB_PASSWORD").unwrap_or_else(|_| "password".into());
+    let names = [
+        support::live_database_name("cross_x"),
+        support::live_database_name("cross_y"),
+    ];
+    let roots = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let [left, right] = roots.each_ref().map(|d| d.path());
+    let run = |dir: &Path, args: &[&str], success| {
+        let out = Command::new(env!("CARGO_BIN_EXE_type-bridge"))
+            .current_dir(dir)
+            .env("TYPEDB_USERNAME", &user)
+            .env("TYPEDB_PASSWORD", &password)
+            .arg("migration")
+            .args(args)
+            .output()
+            .unwrap();
+        if success {
+            assert_success(&out, &args.join(" "));
+        } else {
+            assert_failure_contains(&out, "merge refusal", "migration_merge_dropped_change");
+        }
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let schema = |dir: &Path, entities: &str| {
+        let entries = entities
+            .split_whitespace()
+            .map(|e| format!("  {e}: {{}}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(
+            dir.join("schema/model.yaml"),
+            format!("format: typebridge.schema/v2\nentities:\n{entries}\n"),
+        )
+        .unwrap();
+    };
+    let files = |dir: &Path| {
+        fs::read_dir(dir.join("migrations/v2"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let copy = |from: &Path, to: &Path, prefix: &str| {
+        for file in files(from) {
+            if file.to_str().unwrap().starts_with(prefix) {
+                fs::copy(
+                    from.join("migrations/v2").join(&file),
+                    to.join("migrations/v2").join(file),
+                )
+                .unwrap();
+            }
+        }
+    };
+    for (dir, branch, env) in [(left, "company", "x"), (right, "team", "y")] {
+        fs::create_dir(dir.join("schema")).unwrap();
+        fs::write(
+            dir.join("schema/schema.yaml"),
+            "format: typebridge.schema-set/v1\nsources: [model.yaml]\n",
+        )
+        .unwrap();
+        write_manifest(dir, &address, &port, &[("x", &names[0]), ("y", &names[1])]);
+        schema(dir, "person");
+        run(dir, &["make", "--name", "person"], true);
+        schema(dir, &format!("person {branch}"));
+        run(dir, &["make", "--name", branch], true);
+        run(dir, &["apply", "--environment", env], true);
+    }
+    copy(left, right, "0002_company");
+    copy(right, left, "0002_team");
+    let joined = [(left, "x", "office"), (right, "y", "league")];
+    for (dir, env, extra) in joined {
+        schema(dir, &format!("person company team {extra}"));
+        let report = run(dir, &["merge", "--name", env, "--output", "json"], true);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&report).unwrap()["format"],
+            "typebridge.migration-merge-report/v1"
+        );
+        run(dir, &["apply", "--environment", env], true);
+        assert!(
+            run(dir, &["verify", "--environment", env], true)
+                .contains(&format!("applied frontier: smoke/0003_{env}"))
+        );
+    }
+    copy(left, right, "0003_x");
+    copy(right, left, "0003_y");
+    schema(left, "person company office league");
+    let before = files(left);
+    let refused = run(left, &["merge", "--name", "z", "--output", "json"], false);
+    let refusal: serde_json::Value = serde_json::from_str(&refused).unwrap();
+    assert_eq!(refusal["format"], "typebridge.migration-merge-report/v2");
+    assert_eq!(
+        refusal["blocking_keys"],
+        serde_json::json!(["declaration team"])
+    );
+    assert_eq!(files(left), before);
+    for (dir, env, extra) in joined {
+        schema(dir, "person company team office league");
+        let output = if env == "x" { "text" } else { "json" };
+        let merged = run(dir, &["merge", "--name", "z", "--output", output], true);
+        if output == "text" {
+            assert!(merged.contains("comparison:"), "{merged}");
+        } else {
+            let report: serde_json::Value = serde_json::from_str(&merged).unwrap();
+            assert_eq!(report["base"], refusal["base"]);
+            assert_eq!(report["format"], refusal["format"]);
+            assert_eq!(report["blocking_keys"], serde_json::json!([]));
+        }
+        run(dir, &["regenerate-previews", "--check"], true);
+        run(dir, &["apply", "--environment", env], true);
+        assert!(
+            run(dir, &["verify", "--environment", env], true)
+                .contains("applied frontier: smoke/0004_z")
+        );
+        let arm = if env == "x" {
+            "smoke/0004_z-arm-1"
+        } else {
+            "smoke/0004_z-arm-2"
+        };
+        run(
+            dir,
+            &[
+                "rollback",
+                "--environment",
+                env,
+                "--remove",
+                "smoke/0004_z",
+                "--remove",
+                arm,
+                "--approve",
+                arm,
+                "--execute",
+            ],
+            true,
+        );
+        // Verify against this environment's original checkout. Its retired
+        // Z records may remain in the journal after the successful reversal.
+        let original = tempfile::tempdir().unwrap();
+        let root = original.path();
+        fs::create_dir(root.join("schema")).unwrap();
+        fs::create_dir_all(root.join("migrations/v2")).unwrap();
+        for file in ["typebridge.yaml", "schema/schema.yaml"] {
+            fs::copy(dir.join(file), root.join(file)).unwrap();
+        }
+        schema(root, &format!("person company team {extra}"));
+        for prefix in ["0001_", "0002_", &format!("0003_{env}")] {
+            copy(dir, root, prefix);
+        }
+        assert!(
+            run(root, &["verify", "--environment", env], true)
+                .contains(&format!("applied frontier: smoke/0003_{env}"))
+        );
+        let db = &names[usize::from(env == "y")];
+        let managed =
+            Database::connect_with_options(&address, db, &user, &password, connect_options(&port))
+                .await
+                .unwrap();
+        let journal = type_bridge_schema_migration_typedb::derived_journal_database_name(db);
+        Database::connect_with_options(
+            &address,
+            &journal,
+            &user,
+            &password,
+            connect_options(&port),
+        )
+        .await
+        .unwrap()
+        .delete_database()
+        .await
+        .unwrap();
+        managed.delete_database().await.unwrap();
+    }
+}

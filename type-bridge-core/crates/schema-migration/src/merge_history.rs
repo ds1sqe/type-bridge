@@ -381,15 +381,19 @@ fn preview_routes(
 ) -> Result<(), Diagnostic> {
     let binding = SchemaLoweringBinding::for_context(ctx)
         .map_err(|e| Diagnostic::new(e.code(), e.message()))?;
-    let target = MigrationApplyTarget::Explicit(BTreeSet::from([join.id().clone()]));
     let state = managed_schema_state(workspace, ctx).map_err(delta_diagnostic)?;
-    let preview = |applied: &BTreeSet<MigrationId>| {
-        let plan = build_verified_migration_apply_preview(graph, applied, &target, ctx, &binding)
-            .map_err(|error| match error {
-            MigrationApplyPlanError::Contract(d) => d,
-            MigrationApplyPlanError::Schema(e) => delta_diagnostic(e),
-            MigrationApplyPlanError::Lowering(e) => Diagnostic::new(e.code(), e.message()),
-        })?;
+    let preview_to = |applied: &BTreeSet<MigrationId>, id: &MigrationId| {
+        let target = MigrationApplyTarget::Explicit(BTreeSet::from([id.clone()]));
+        build_verified_migration_apply_preview(graph, applied, &target, ctx, &binding).map_err(
+            |error| match error {
+                MigrationApplyPlanError::Contract(d) => d,
+                MigrationApplyPlanError::Schema(e) => delta_diagnostic(e),
+                MigrationApplyPlanError::Lowering(e) => Diagnostic::new(e.code(), e.message()),
+            },
+        )
+    };
+    let preview_join = |applied: &BTreeSet<MigrationId>| {
+        let plan = preview_to(applied, join.id())?;
         if plan.target_state() != Some(&state) {
             return Err(Diagnostic::new(
                 ErrorCode::MIGRATION_APPLY_STATE_CHAIN_MISMATCH,
@@ -398,12 +402,18 @@ fn preview_routes(
         }
         Ok(plan)
     };
-    let fresh = preview(&BTreeSet::new())?;
+    let fresh = preview_join(&BTreeSet::new())?;
     let mut fresh_paths = Vec::new();
     for (head, arm) in heads.iter().zip(arms) {
-        let prefix = graph.plan_apply(&BTreeSet::new(), &BTreeSet::from([head.clone()]))?;
-        let applied = prefix.iter().cloned().collect();
-        let plan = preview(&applied)?;
+        // A topological prefix may contain two transitions that both need
+        // the same source schema. Replay it before using it as an applied set.
+        let prefix_plan = preview_to(&BTreeSet::new(), head)?;
+        let prefix = prefix_plan
+            .migrations()
+            .iter()
+            .map(|m| m.manifest().id().clone());
+        let applied = prefix.clone().collect();
+        let plan = preview_join(&applied)?;
         let expected = join
             .parents()
             .contains(arm)
@@ -424,7 +434,7 @@ fn preview_routes(
             )
             .with_detail("head", display_id(head)));
         }
-        fresh_paths.push(prefix.into_iter().chain(expected).collect::<Vec<_>>());
+        fresh_paths.push(prefix.chain(expected).collect::<Vec<_>>());
     }
     if !fresh_paths
         .iter()

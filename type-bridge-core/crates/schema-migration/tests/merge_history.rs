@@ -2,7 +2,7 @@
 //! the other (backfills and data steps included), the join, head selection,
 //! the join preview and the two-head refusal hint.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
 use type_bridge_contract::capability::CapabilitySet;
@@ -27,13 +27,14 @@ use type_bridge_schema::{ManagedDeltaContext, SafetyClass, managed_schema_state}
 use type_bridge_schema_compat::typeql_to_declared;
 use type_bridge_schema_migration::{
     ArmBoundaryState, ArmDerivedStep, ArmProvenance, ArmSegment, ArmStepOrigin, ArmStepSource,
-    BackfillMigrationGenerationRequest, GeneratedMerge, GeneratedRebase,
+    BackfillMigrationGenerationRequest, GeneratedMerge, GeneratedRebase, MigrationApplyTarget,
     MigrationGenerationOutcome, MigrationGenerationRequest, MigrationHistoryGraph,
     MigrationMergeBase, MigrationMergeError, MigrationMergeRequest, MigrationRebaseRequest,
-    SchemaConflictKind, SchemaMergeOutcome, SchemaMergeSide, SchemaMigrationDraft,
-    VerifiedSchemaMigrationManifest, build_verified_manifest, discover_verified_migration_chain,
-    encode_verified_manifest, generate_backfill_migration, generate_data_migration,
-    generate_merge_migration, generate_next_migration, generate_rebase,
+    SchemaConflictKind, SchemaLoweringBinding, SchemaMergeOutcome, SchemaMergeSide,
+    SchemaMigrationDraft, VerifiedSchemaMigrationManifest, build_verified_manifest,
+    build_verified_migration_apply_preview, build_verified_migration_rollback_preview,
+    discover_verified_migration_chain, encode_verified_manifest, generate_backfill_migration,
+    generate_data_migration, generate_merge_migration, generate_next_migration, generate_rebase,
     migration_runtime_capability_vocabulary, render_join_preview, select_merge_heads,
     select_rebase_branch,
 };
@@ -80,9 +81,11 @@ impl History {
         let mut keep = BTreeSet::new();
         let mut pending = head.map(id).into_iter().collect::<Vec<_>>();
         while let Some(next) = pending.pop() {
+            if !keep.insert(next.clone()) {
+                continue;
+            }
             let manifest = self.0.iter().find(|m| m.id() == &next).unwrap();
             pending.extend(manifest.parents().iter().cloned());
-            keep.insert(next);
         }
         MigrationHistoryGraph::from_verified(
             self.0.iter().filter(|m| keep.contains(m.id())).cloned(),
@@ -871,7 +874,7 @@ fn nested_seed_history() -> History {
 
 #[test]
 fn nested_arm_keeps_the_seeds_ordinary_origin_and_reauthors_the_inner_resolution() {
-    let history = nested_seed_history();
+    let mut history = nested_seed_history();
     let graph = history.graph();
     let inner = graph.manifest(&id("0004_sync-arm-1")).unwrap();
     let company = inner.source_state().into();
@@ -904,6 +907,26 @@ fn nested_arm_keeps_the_seeds_ordinary_origin_and_reauthors_the_inner_resolution
             segment("0004_sync-arm-1", 2, reached),
             segment("0004_sync", 2, reached)
         ]
+    );
+    // Independently merge the same heads again. Proving the outer arm now
+    // reads its copied copy and must recognize the seed on every old entry.
+    let sibling = join_pair(
+        &mut history,
+        "0003_site",
+        "0004_sync",
+        "other",
+        COMPANY_TEAM_SITE,
+    );
+    for arm in merged.arms() {
+        history.push(arm.manifest().clone());
+    }
+    let head = history.push(merged.join().manifest().clone());
+    let final_merge = pair(&history, &head, &sibling, "z", COMPANY_TEAM_SITE, &[]).unwrap();
+    assert_routes(
+        &history,
+        &final_merge,
+        [false, false],
+        &[("0003_seed", "seed")],
     );
 }
 
@@ -1213,6 +1236,7 @@ fn assert_routes(
         .collect::<BTreeSet<_>>();
     let check_effects = |path: &[MigrationId]| {
         let mut seen = BTreeSet::new();
+        let mut ordered = BTreeMap::<_, Vec<_>>::new();
         for m in path.iter().map(|id| graph.manifest(id).unwrap()) {
             for (i, s) in m
                 .steps()
@@ -1228,6 +1252,10 @@ fn assert_routes(
                 } else {
                     (m.id().clone(), s.id().clone())
                 };
+                ordered
+                    .entry(origin.0.clone())
+                    .or_default()
+                    .push(origin.1.clone());
                 assert!(
                     seen.insert(origin.clone()),
                     "duplicate {origin:?} on {path:?}"
@@ -1235,6 +1263,38 @@ fn assert_routes(
             }
         }
         assert_eq!(seen, expected_effects, "effects on {path:?}");
+        for (author, sequence) in ordered {
+            let authored = graph
+                .manifest(&author)
+                .unwrap()
+                .steps()
+                .iter()
+                .filter(|s| s.as_data().is_some() || s.as_backfill().is_some())
+                .map(MigrationStep::id);
+            assert!(
+                authored.eq(&sequence),
+                "effect order of {author:?} on {path:?}"
+            );
+        }
+    };
+    let ctx = context();
+    let binding = SchemaLoweringBinding::for_context(&ctx).unwrap();
+    let preview = |applied: &BTreeSet<MigrationId>, expected_ids: &[MigrationId]| {
+        let plan = build_verified_migration_apply_preview(
+            &graph,
+            applied,
+            &MigrationApplyTarget::Explicit(target.clone()),
+            &ctx,
+            &binding,
+        )
+        .unwrap();
+        assert_eq!(plan.target_state(), Some(join.target_state()));
+        assert!(
+            plan.migrations()
+                .iter()
+                .map(|m| m.manifest().id())
+                .eq(expected_ids)
+        );
     };
     let mut expected_parents = vec![];
     for (i, head) in merged.heads().iter().enumerate() {
@@ -1248,6 +1308,7 @@ fn assert_routes(
         for mut path in entries_to(&graph, head) {
             let applied = path.iter().cloned().collect();
             assert_eq!(graph.plan_apply(&applied, &target).unwrap(), tail);
+            preview(&applied, &tail);
             path.extend_from_slice(&tail);
             check_effects(&path);
             let mut complete = path.into_iter().collect();
@@ -1255,6 +1316,38 @@ fn assert_routes(
                 .plan_rollback(&complete, &tail.iter().cloned().collect())
                 .unwrap();
             assert!(undo.iter().eq(tail.iter().rev()));
+            let rollback = build_verified_migration_rollback_preview(
+                &graph,
+                &complete,
+                &tail.iter().cloned().collect(),
+                &ctx,
+                &binding,
+            );
+            if tail
+                .iter()
+                .any(|id| !graph.manifest(id).unwrap().reversible())
+            {
+                let Err(type_bridge_schema_migration::MigrationApplyPlanError::Contract(d)) =
+                    rollback
+                else {
+                    panic!("a manifest without its reverse must refuse rollback");
+                };
+                assert_eq!(code(&d), "migration_rollback_irreversible");
+            } else {
+                let rollback = rollback.unwrap();
+                assert_eq!(
+                    rollback.target_state(),
+                    graph.manifest(head).unwrap().target_state()
+                );
+                assert!(rollback.remaining_applied().iter().eq(&applied));
+                assert!(
+                    rollback
+                        .rollbacks()
+                        .iter()
+                        .map(|m| m.manifest().id())
+                        .eq(&undo)
+                );
+            }
             for m in undo {
                 complete.remove(&m);
             }
@@ -1265,6 +1358,7 @@ fn assert_routes(
     assert_eq!(join.parents(), expected_parents);
     let fresh = graph.plan_apply(&BTreeSet::new(), &target).unwrap();
     assert_eq!(fresh, entries_to(&graph, join.id())[0]);
+    preview(&BTreeSet::new(), &fresh);
     check_effects(&fresh);
 }
 
@@ -1592,7 +1686,18 @@ fn different_join_resolutions_precede_the_ordinary_followups() {
 #[test]
 fn partial_overlap_replays_only_b2_after_the_recorded_b_boundary() {
     let (mut h, _, a, b) = two_effect_branches();
-    let b2 = branch_effects(&mut h, &b, "b2", "team site", "gamma");
+    let b2 = branch_effects(&mut h, &b, "b2", "site team", "gamma");
+    let graph = h.graph();
+    let data = |name| {
+        graph
+            .manifest(&id(name))
+            .unwrap()
+            .steps()
+            .iter()
+            .find_map(MigrationStep::as_data)
+            .unwrap()
+    };
+    assert_eq!(data(&b), data(&b2));
     let x = join_pair(&mut h, &a, &b, "x", &fixture_schema("company team office"));
     let y = join_pair(
         &mut h,
@@ -1735,6 +1840,37 @@ fn repeated_binary_and_three_way_crosses_keep_every_entry_sound() {
             );
         }
     }
+    let common = "company team office league unit club";
+    let twice = join_pair(
+        &mut h,
+        &u,
+        &v,
+        "second",
+        &fixture_schema(&format!("{common} shop")),
+    );
+    let again = join_pair(
+        &mut h,
+        &u,
+        &v,
+        "again",
+        &fixture_schema(&format!("{common} mall")),
+    );
+    let workspace = fixture_schema(&format!("{common} shop mall"));
+    let deep = pair(&h, &twice, &again, "deep", &workspace, &[]).unwrap();
+    check_branches(&h, &deep, [true, true], &[&a, &b]);
+    let reverse = pair(&h, &again, &twice, "deep", &workspace, &[]).unwrap();
+    assert_eq!(deep.arms().len(), reverse.arms().len());
+    for (one, two) in deep
+        .arms()
+        .iter()
+        .chain([deep.join()])
+        .zip(reverse.arms().iter().chain([reverse.join()]))
+    {
+        assert_eq!(
+            encode_verified_manifest(one.manifest()).unwrap(),
+            encode_verified_manifest(two.manifest()).unwrap()
+        );
+    }
 }
 
 #[test]
@@ -1805,11 +1941,11 @@ fn a_partial_prefix_with_the_right_effects_but_wrong_state_is_not_a_cut() {
 fn conflicting_old_choices_project_the_workspaces_third_value_on_both_entries() {
     let mut h = History::default();
     let g = h.make(None, "g", &card(1, ""));
-    let a = h.make(Some(&g), "a", &card(2, ""));
-    let b = h.make(Some(&g), "b", &card(4, ""));
-    let x = join_pair(&mut h, &a, &b, "x", &card(2, ""));
-    let y = join_pair(&mut h, &a, &b, "y", &card(4, ""));
-    let desired = card(3, "");
+    let a = h.make(Some(&g), "a", &card(2, "entity team;"));
+    let b = h.make(Some(&g), "b", &card(4, "entity team;"));
+    let x = join_pair(&mut h, &a, &b, "x", &card(2, "entity team;"));
+    let y = join_pair(&mut h, &a, &b, "y", &card(4, "entity team;"));
+    let desired = card(3, "entity team;");
     let merged = pair(&h, &x, &y, "z", &desired, &[]).unwrap();
     assert_routes(&h, &merged, [true, true], &[]);
     let report = serde_json::to_value(merged.migration_report()).unwrap();
@@ -1839,6 +1975,18 @@ fn conflicting_old_choices_project_the_workspaces_third_value_on_both_entries() 
         );
         assert_eq!(provenance(m).segments[0].end, m.steps().len());
     }
+    let drops_team = card(3, "");
+    let error = pair(&h, &x, &y, "drop-team", &drops_team, &[]).unwrap_err();
+    let MigrationMergeError::Refused(report) = error else {
+        panic!("expected a workspace report");
+    };
+    let refused = serde_json::to_value(report.refused_migration_report().unwrap()).unwrap();
+    assert_eq!(
+        refused["blocking_keys"],
+        serde_json::json!(["declaration team"])
+    );
+    let accepted = pair(&h, &x, &y, "drop-team", &drops_team, &["declaration team"]).unwrap();
+    assert!(accepted.migration_report().blocking_keys().is_empty());
 }
 
 #[test]
@@ -2247,4 +2395,192 @@ fn genesis_has_a_null_v1_base_and_a_named_v2_comparison() {
             .iter()
             .any(|c| c["bases"] == serde_json::json!([{"kind":"genesis","sources":[]}]))
     );
+}
+
+#[test]
+fn a_missing_backfill_on_the_unused_entry_is_not_a_schema_resolution() {
+    let (mut h, _, a, b) = two_effect_branches();
+    let x = join_pair(&mut h, &a, &b, "x", &fixture_schema("company team"));
+    let m =
+        h.0.iter_mut()
+            .find(|m| m.id() == &id(&format!("{x}-arm-2")))
+            .unwrap();
+    let mut records = provenance(m).clone();
+    let mut steps = m.steps().to_vec();
+    let last = steps.len() - 1;
+    assert!(steps[last].as_backfill().is_some());
+    records.step_sources[last] = ArmStepSource::Derived {
+        derived: ArmDerivedStep::Resolution,
+    };
+    let draft = |steps, records| {
+        SchemaMigrationDraft::arm(m.id().clone(), m.parents()[0].clone(), steps, records).unwrap()
+    };
+    let err = build_verified_manifest(
+        draft(steps.clone(), records.clone()),
+        (m.source_schema(), &context()),
+    )
+    .unwrap_err();
+    assert_eq!(code(&err), "migration_manifest_arm_step_source");
+    steps.pop();
+    records.step_sources.pop();
+    records.segments.last_mut().unwrap().end = last;
+    *m = build_verified_manifest(draft(steps, records), (m.source_schema(), &context())).unwrap();
+    let y = h.make(Some(&a), "side", &fixture_schema("company site"));
+    let err = pair(&h, &x, &y, "z", &fixture_schema("company team site"), &[])
+        .unwrap_err()
+        .diagnostic();
+    assert_eq!(code(&err), "migration_merge_join_provenance_unverified");
+    assert_eq!(
+        err.details()["origin"],
+        DiagnosticDetailValue::Text(format!("example/{a}"))
+    );
+    assert_eq!(
+        err.details()["step"],
+        DiagnosticDetailValue::Text("fill".into())
+    );
+}
+
+#[test]
+fn a_new_assertion_spelling_keeps_an_old_arm_provable() {
+    let mut h = diverged();
+    let first = h.merge(MERGED, &[KEEP_NAME]).unwrap();
+    let heads = first.heads().clone();
+    for arm in first.arms() {
+        let m = arm.manifest();
+        let mut steps = m.steps().to_vec();
+        if m.parents() == [heads[1].clone()] {
+            let (_, plan, expectation) = steps[0].as_assertion().unwrap();
+            steps[0] = MigrationStep::assertion(
+                MigrationStepId::new("older-guard-spelling").unwrap(),
+                plan.clone(),
+                expectation,
+            )
+            .unwrap();
+        }
+        let draft = SchemaMigrationDraft::arm(
+            m.id().clone(),
+            m.parents()[0].clone(),
+            steps,
+            provenance(m).clone(),
+        )
+        .unwrap();
+        h.push(build_verified_manifest(draft, (m.source_schema(), &context())).unwrap());
+    }
+    let x = h.push(first.join().manifest().clone());
+    let y = pair(
+        &h,
+        heads[0].name().as_str(),
+        heads[1].name().as_str(),
+        "other",
+        MERGED,
+        &[KEEP_NAME],
+    )
+    .unwrap();
+    for arm in y.arms() {
+        h.push(arm.manifest().clone());
+    }
+    let y = h.push(y.join().manifest().clone());
+    let z = pair(&h, &x, &y, "z", MERGED, &[]).unwrap();
+    assert_routes(&h, &z, [false, false], &[("0003_copy-name", "backfill")]);
+}
+
+#[test]
+fn a_nested_donor_cannot_be_split_inside_its_recorded_segment() {
+    let mut h = History::default();
+    let g = h.make(None, "g", "entity person;");
+    let r = h.make(Some(&g), "r", "entity person; entity shop;");
+    let common = "entity person; entity shop; entity company; entity team;";
+    let a = h.make(Some(&r), "a", common);
+    let r2 = h.make(
+        Some(&r),
+        "r2",
+        "entity person; entity shop; entity company;",
+    );
+    let b = h.make(Some(&g), "b", "entity person; entity team;");
+    let b2 = h.make(Some(&b), "b2", "entity person; entity team; entity site;");
+    let inner = join_pair(
+        &mut h,
+        &r2,
+        &b2,
+        "inner",
+        "entity person; entity shop; entity company; entity team; entity site;",
+    );
+    let x = join_pair(
+        &mut h,
+        &a,
+        &b,
+        "x",
+        "entity person; entity shop; entity company; entity team;",
+    );
+    let all = "entity person; entity shop; entity company; entity team; entity site;";
+    let y = join_pair(&mut h, &a, &inner, "y", all);
+    let arm =
+        h.0.iter()
+            .find(|m| {
+                m.id().name().as_str().starts_with(&format!("{y}-arm-")) && m.parents() == [id(&a)]
+            })
+            .unwrap();
+    // r2 adds a company that a already has. This recorded boundary has the
+    // exact base and effect count but the wrong donor. The next donor bundles
+    // b and b2, so the required prefix ends inside it.
+    assert_eq!(
+        provenance(arm).segments[0],
+        segment(&r2, 0, arm.source_state().into())
+    );
+    assert_eq!(
+        arm.source_state(),
+        h.graph().manifest(&id(&x)).unwrap().target_state()
+    );
+    assert!(
+        provenance(arm).segments[1]
+            .donor
+            .name()
+            .as_str()
+            .starts_with(&format!("{inner}-arm-"))
+    );
+    let err = pair(&h, &x, &y, "z", all, &[]).unwrap_err().diagnostic();
+    assert_eq!(code(&err), "migration_merge_common_cut_unproven");
+    assert!(err.message().contains("prefix"));
+}
+
+#[test]
+fn a_topological_route_that_cannot_apply_from_empty_refuses_generation() {
+    // The invalid input may or may not be selected by fresh apply to Z.
+    for (bad_name, other_name) in [("both", "other"), ("z-both", "a-other")] {
+        let mut h = History::default();
+        let g = h.make(None, "g", "entity person;");
+        let a = h.make(Some(&g), "a", COMPANY);
+        let b = h.make(Some(&g), "b", COMPANY);
+        let child = h.make(Some(&a), bad_name, COMPANY_TEAM);
+        let m = h.0.pop().unwrap();
+        let draft =
+            SchemaMigrationDraft::new(m.id().clone(), vec![id(&a), id(&b)], m.steps().to_vec())
+                .unwrap();
+        h.push(build_verified_manifest(draft, (m.source_schema(), &context())).unwrap());
+        let other = h.make(
+            Some(&a),
+            other_name,
+            "entity person; entity company; entity site;",
+        );
+        let ctx = context();
+        let target = MigrationApplyTarget::Explicit(BTreeSet::from([id(&child)]));
+        let graph = h.graph();
+        let err = build_verified_migration_apply_preview(
+            &graph,
+            &BTreeSet::new(),
+            &target,
+            &ctx,
+            &SchemaLoweringBinding::for_context(&ctx).unwrap(),
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("migration_apply_schema_chain_mismatch"),
+            "{err}"
+        );
+        let err = pair(&h, &child, &other, "z", COMPANY_TEAM_SITE, &[])
+            .expect_err("generation must check the real route to either input")
+            .diagnostic();
+        assert_eq!(code(&err), "migration_apply_schema_chain_mismatch");
+    }
 }

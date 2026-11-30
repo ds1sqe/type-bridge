@@ -1,3 +1,5 @@
+#[path = "support/merge_smoke.rs"]
+mod merge_smoke;
 mod support;
 
 use std::collections::BTreeSet;
@@ -649,7 +651,23 @@ async fn runner_rolls_back_the_applied_head_and_reapplies() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an isolated TypeDB server paired with TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE"]
+async fn independent_merges_apply_each_origin_once_and_restore_each_head() {
+    merge_smoke::run().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an isolated TypeDB server paired with TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE"]
+async fn legacy_v1_arms_apply_and_roll_back_from_both_heads() {
+    two_heads_round_trip(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an isolated TypeDB server paired with TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE"]
 async fn databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head() {
+    two_heads_round_trip(false).await;
+}
+
+async fn two_heads_round_trip(legacy: bool) {
     let context = context();
     let genesis = declared_facts(Vec::new());
     let base_target = declared_facts(vec![type_fact("person")]);
@@ -672,28 +690,55 @@ async fn databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head()
     );
     let head_a = manifest("0002_company", &base, &base_target, &company);
     let head_b = manifest("0002_team", &base, &base_target, &team);
-    let graph =
-        MigrationHistoryGraph::from_verified([base.clone(), head_a.clone(), head_b.clone()])
-            .unwrap();
-    let merge = generate_merge_migration(
-        &graph,
-        &MigrationMergeRequest {
-            app_label: "live-runner",
-            base_name: "sync",
-            heads: &[head_a.id().clone(), head_b.id().clone()],
-            genesis_source: &genesis,
-            desired: &merged,
-            accepted_drops: &BTreeSet::new(),
-            context: &context,
-        },
-    )
-    .expect("generate both merge arms");
-    let [arm_a, arm_b] = merge.arms() else {
-        panic!("both heads need an arm")
+    let (first, second, join) = if legacy {
+        let a = manifest("0003_sync-arm-1", &head_a, &company, &merged);
+        let b = manifest("0003_sync-arm-2", &head_b, &team, &merged);
+        let draft = SchemaMigrationDraft::join(
+            migration_id("0003_sync"),
+            vec![a.id().clone(), b.id().clone()],
+        )
+        .unwrap();
+        (
+            a,
+            b,
+            build_verified_manifest(draft, (&merged, &context)).unwrap(),
+        )
+    } else {
+        let graph =
+            MigrationHistoryGraph::from_verified([base.clone(), head_a.clone(), head_b.clone()])
+                .unwrap();
+        let merge = generate_merge_migration(
+            &graph,
+            &MigrationMergeRequest {
+                app_label: "live-runner",
+                base_name: "sync",
+                heads: &[head_a.id().clone(), head_b.id().clone()],
+                genesis_source: &genesis,
+                desired: &merged,
+                accepted_drops: &BTreeSet::new(),
+                context: &context,
+            },
+        )
+        .expect("generate both merge arms");
+        let [arm_a, arm_b] = merge.arms() else {
+            panic!("both heads need an arm")
+        };
+        (
+            arm_a.manifest().clone(),
+            arm_b.manifest().clone(),
+            merge.join().manifest().clone(),
+        )
     };
-    let (arm_a, arm_b, join) = (arm_a.manifest(), arm_b.manifest(), merge.join().manifest());
+    let (arm_a, arm_b, join) = (&first, &second, &join);
     for arm in [arm_a, arm_b] {
-        assert_eq!(arm.format(), &MigrationFormat::V3);
+        assert_eq!(
+            arm.format(),
+            if legacy {
+                &MigrationFormat::V1
+            } else {
+                &MigrationFormat::V3
+            }
+        );
     }
 
     let directory = TempDirectory::new();
