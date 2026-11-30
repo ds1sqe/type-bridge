@@ -441,25 +441,23 @@ impl PyStep {
 }
 
 /// Insert a thing of `type_json`; returns the step and the thing it creates.
-#[pyfunction(signature = (type_json, fields, players, *, rows=false))]
+#[pyfunction]
 fn _step_insert(
     type_json: &str,
     fields: Vec<(String, PyRef<'_, PyStepValue>)>,
     players: Vec<(String, PyRef<'_, PyStepThing>)>,
-    rows: bool,
 ) -> PyResult<(PyStep, PyStepThing)> {
-    create(type_json, fields, players, false, rows)
+    create(type_json, fields, players, false)
 }
 
 /// Insert a thing of `type_json` unless an equal one exists.
-#[pyfunction(signature = (type_json, fields, players, *, rows=false))]
+#[pyfunction]
 fn _step_put(
     type_json: &str,
     fields: Vec<(String, PyRef<'_, PyStepValue>)>,
     players: Vec<(String, PyRef<'_, PyStepThing>)>,
-    rows: bool,
 ) -> PyResult<(PyStep, PyStepThing)> {
-    create(type_json, fields, players, true, rows)
+    create(type_json, fields, players, true)
 }
 
 /// Insert one thing of `type_json` per row of literal fields; a statement
@@ -492,7 +490,6 @@ fn create(
     fields: Vec<(String, PyRef<'_, PyStepValue>)>,
     players: Vec<(String, PyRef<'_, PyStepThing>)>,
     put: bool,
-    rows: bool,
 ) -> PyResult<(PyStep, PyStepThing)> {
     let players = players
         .into_iter()
@@ -504,7 +501,6 @@ fn create(
         type_bridge_contract::query_steps::insert
     };
     let (step, thing) = create(type_id(type_json)?, self::fields(fields)?, players);
-    let step = if rows { step.created_rows() } else { step };
     Ok((PyStep(step), PyStepThing(thing)))
 }
 

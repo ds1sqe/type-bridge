@@ -22,9 +22,7 @@ impl Reads {
     pub(super) fn result(shape: &Shape) -> Self {
         let mut reads = Self::default();
         match shape {
-            Shape::Written(thing) | Shape::Created { thing, .. } => {
-                reads.things.push(thing.clone())
-            }
+            Shape::Written(thing) | Shape::Created(thing) => reads.things.push(thing.clone()),
             Shape::Rows(cols) | Shape::Count(cols) | Shape::Exists(cols) => reads.columns(cols),
             Shape::Reduce {
                 columns,

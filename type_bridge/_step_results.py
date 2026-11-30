@@ -191,13 +191,13 @@ class _RowOps[M, R](Plan[R]):
                 (key._field, "descending") if isinstance(key, SortKey) else (key, "ascending")
             )
             if not isinstance(field, _Scalar):  # pyright: ignore[reportUnnecessaryIsInstance]
-                raise _error("step_sort_operand")
+                raise TypeError("a sort term must be an orderable scalar or its direction")
             terms.append((_scalar(self._scope(), field), direction))
         return self._window(lambda step: step.sort(terms))
 
     def _reduce(self, keys: tuple[_Scalar, ...], terms: tuple[Reduction[object], ...]) -> _Step:
         if not all(isinstance(term, Reduction) for term in terms):  # pyright: ignore[reportUnnecessaryIsInstance]
-            raise _error("step_reduction_operand")
+            raise TypeError("a reduction term must be a step reducer")
         context = self._scope()
         return self._step.reduce(
             [_scalar(context, key) for key in keys],

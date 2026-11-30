@@ -505,11 +505,6 @@ class _RoleField(Role[object]):
         self, marker: Role[object], owner: type[Model], label: str, bound: _Bound | None
     ) -> None: ...
 
-@dataclass(frozen=True)
-class FieldToken[V]:
-    owner: type[object]
-    name: str
-
 class _StepDescriptor[R, W, V, VM]:
     def __init__(self, name: str, token: V) -> None: ...
     @overload
@@ -519,9 +514,6 @@ class _StepDescriptor[R, W, V, VM]:
     @overload
     def __get__(self, obj: object, owner: type[object]) -> R: ...
     def __set__(self, obj: object, value: W) -> None: ...
-
-class FieldDescriptor[R, W, V](_StepDescriptor[R, W, FieldToken[V], FieldToken[V]]):
-    def __init__(self, owner: type[object], name: str, projected: str) -> None: ...
 
 class Model(BaseModel):
     __tb_registry__: ClassVar[_ModelRegistry]

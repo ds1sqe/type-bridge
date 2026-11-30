@@ -3335,11 +3335,7 @@ def test_generated_step_bulk_update_uses_target_row_live(
     loaded = counter(counter_value=3)
     create = counter.insert(counter_value=loaded.counter_value)
     registry = counter.__tb_registry__
-    program = _StepProgram(create._step, registry)
-    assert json.loads(program.result_json())["kind"] == "rows"
-    with clean_db.staged_transaction() as transaction:
-        inserted = program.stage(transaction)
-    rows = json.loads(inserted.outcome_json())["models"]["rows"]
+    rows = clean_db.write(create)
     assert isinstance(rows, list) and len(rows) == 1
 
     clean_db.execute_query("insert $c isa counter, has counter_value 5;", transaction_type="write")
@@ -3492,10 +3488,12 @@ def test_generated_step_firing_live(
         counter = created.result()
         assert type(counter) is m.Counter and counter.iid is not None and not counter.deleted
         assert scan.result() == [counter]
-        assert (
-            db.write(m.Counter.insert(counter_value=counter.counter_value))[0].counter_value.value
-            == 3
-        )
+        from_attribute = m.Counter.insert(counter_value=counter.counter_value)
+        assert db.write(m.plan(m.Person.get("absent"), from_attribute)) == []
+        written = db.write(from_attribute)
+        assert isinstance(written, list)
+        (duplicate,) = written
+        assert type(duplicate) is m.Counter and duplicate.counter_value == counter.counter_value
         with pytest.raises(TypeBridgeError) as refused:
             db.read(m.Counter.all().delete())
         assert refused.value.code == "staged_read_only"

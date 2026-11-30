@@ -411,10 +411,7 @@ enum Stage {
 enum Shape {
     Rows(Vec<Column>),
     Written(Thing),
-    Created {
-        thing: Thing,
-        rows: bool,
-    },
+    Created(Thing),
     Count(Vec<Column>),
     Exists(Vec<Column>),
     Reduce {
@@ -434,7 +431,7 @@ enum Narrow {
     One,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct StepNode {
     stages: Vec<Stage>,
     shape: Shape,
@@ -481,7 +478,7 @@ fn shape_things(shape: &Shape) -> Vec<Thing> {
                 }
             }
         }
-        Shape::Written(thing) | Shape::Created { thing, .. } => things.push(thing.clone()),
+        Shape::Written(thing) | Shape::Created(thing) => things.push(thing.clone()),
         Shape::Reduce {
             columns,
             groups,
@@ -546,16 +543,6 @@ impl Step {
             is_result: self.0.is_result,
             result_early: self.0.result_early,
         }))
-    }
-
-    /// Preserve the row collection for a create even when its operands are
-    /// constants. This changes the answer shape only, including in a plan.
-    #[must_use]
-    pub fn created_rows(mut self) -> Self {
-        if let Shape::Created { rows, .. } = &mut Arc::make_mut(&mut self.0).shape {
-            *rows = true;
-        }
-        self
     }
 
     /// Order the rows.
@@ -669,7 +656,7 @@ impl Step {
             Shape::Rows(columns) | Shape::Count(columns) | Shape::Exists(columns) => {
                 columns.clone()
             }
-            Shape::Written(thing) | Shape::Created { thing, .. } => {
+            Shape::Written(thing) | Shape::Created(thing) => {
                 vec![Column::Model(thing.clone())]
             }
             Shape::Reduce { .. } => vec![],
@@ -729,7 +716,7 @@ fn create_rows(type_id: TypeId, put: bool, rows: Vec<Vec<(OwnsFactId, Value)>>) 
             put,
             rows,
         }],
-        Shape::Created { thing, rows: false },
+        Shape::Created(thing),
     )
 }
 
@@ -750,10 +737,7 @@ fn create(
             fields,
             players,
         }],
-        Shape::Created {
-            thing: thing.clone(),
-            rows: false,
-        },
+        Shape::Created(thing.clone()),
     );
     (step, thing)
 }
@@ -975,7 +959,7 @@ impl StepNode {
             || self.narrow != Narrow::All
             || self.narrowed_early
             || self.result_early
-            || !matches!(&self.shape, Shape::Created { thing: created, .. } if created.same(thing))
+            || !matches!(&self.shape, Shape::Created(created) if created.same(thing))
         {
             return Err(Diagnostic::new(
                 ErrorCode::QUERY_PLAN_STEP_ROWS_ALONE,
@@ -1903,7 +1887,7 @@ impl Step {
                     }
                 }
             }
-            Shape::Written(thing) | Shape::Created { thing, .. } => {
+            Shape::Written(thing) | Shape::Created(thing) => {
                 flatten.mention(thing, &mut pending);
             }
             Shape::Reduce {
@@ -2285,7 +2269,7 @@ impl Flatten {
                 };
                 (result, models)
             }
-            Shape::Written(thing) | Shape::Created { thing, .. } => {
+            Shape::Written(thing) | Shape::Created(thing) => {
                 if let Some(rows) = narrow_rows(node.narrow) {
                     self.builder.step_limit(rows);
                 }
@@ -2297,8 +2281,7 @@ impl Flatten {
                 // An insert answers one model when nothing is matched, at
                 // most one when it reads no input column (it runs once),
                 // and otherwise one per distinct match.
-                let explicit_rows = matches!(node.shape, Shape::Created { rows: true, .. });
-                let one = matches!(node.shape, Shape::Created { rows: false, .. }) && !self.matched;
+                let one = matches!(node.shape, Shape::Created(_)) && !self.matched;
                 let result = match node.narrow {
                     Narrow::All
                         if matches!(
@@ -2309,7 +2292,7 @@ impl Flatten {
                         StepResult::Rows(column)
                     }
                     Narrow::All if one => StepResult::One(column),
-                    Narrow::All if lone_insert && !explicit_rows => StepResult::Optional(column),
+                    Narrow::All if lone_insert => StepResult::Optional(column),
                     Narrow::All => StepResult::Rows(column),
                     Narrow::First => StepResult::Optional(column),
                     Narrow::One => StepResult::One(column),

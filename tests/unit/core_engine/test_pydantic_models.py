@@ -83,7 +83,7 @@ def test_staging_checks_read_kind_and_installed_package(generated: ModuleType) -
     native = MagicMock(spec=Transaction)
     registry = generated.Item.__tb_registry__
     block = StagedTransaction[Literal["read"]](native, "read", registry)
-    with pytest.raises(TypeBridgeError, match="step_plan_argument"):
+    with pytest.raises(TypeError):
         block.stage(object())  # pyright: ignore[reportArgumentType]
     with pytest.raises(TypeBridgeError, match="staged_read_only"):
         block.stage(generated.Item.all().delete())
@@ -347,7 +347,7 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
         loaded = m.Item(sku="loaded", stock=4)
         rows = make(sku="new", stock=loaded.stock, get_="x", tags=["a", "b"])
         assert isinstance(rows, WriteRows)
-        check(rows, step, "rows")
+        check(rows, step, "one")
         assert isinstance(make(sku="new", stock=loaded.stock.value), Inserted)
         step, _ = native(
             m.Item.__type_id__,
@@ -360,7 +360,7 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
     assert isinstance(constant, WriteRows)
     assert (
         json.loads(_StepProgram(constant._step, m.Item.__tb_registry__).result_json())["kind"]
-        == "rows"
+        == "one"
     )
     assert isinstance(m.Item.put(sku="new", stock=m.functions.increment(i.stock)), WriteRows)
     check(p.link(product=i), p._thing.step().link(p._thing, role, i._thing), "rows")
@@ -376,14 +376,19 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
     assert m.NamedMeter.all().set(code="name")
     assert hasattr(m.MeterQuery, "set") and not hasattr(m.KeyedMeterQuery, "set")
     assert not hasattr(m.AbstractItem, "insert") and not hasattr(m.AbstractItem, "put")
+    for operation in (
+        lambda: m.Item.insert(stock=1, sku="x", tags="bad"),
+        lambda: p.link(),
+        lambda: p.link(product=i, alternatives=i),
+    ):
+        with pytest.raises(TypeError):
+            operation()
     for operation, code in [
         (lambda: i.set(sku="other"), "query_plan_key_update"),
         (lambda: i.set(tags=["other"]), "query_plan_update_cardinality"),
         (lambda: i.set(), "query_plan_write_empty"),
         (lambda: i.set(stock=None), "query_builder_scalar_host_type"),
         (lambda: i.set(stock=m.Reading(1.0)), "field_value_attribute_mismatch"),
-        (lambda: p.link(), "step_link_requires_one_role"),
-        (lambda: p.link(product=i, alternatives=i), "step_link_requires_one_role"),
         (lambda: p.link(missing=i), "unknown_role"),
         (lambda: m.Purchase.insert(), "missing_required_role"),
         (lambda: p.set(code="outside"), "values_constraint_violation"),
@@ -393,7 +398,6 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
         ),
         (lambda: m.Item.insert(sku="x", stock=m.Item.stock), "step_class_field_owner_mismatch"),
         (lambda: m.Item.insert(sku="x"), "missing_required_field"),
-        (lambda: m.Item.insert(stock=1, sku="x", tags="bad"), "step_collection_requires_list"),
     ]:
         with pytest.raises(TypeBridgeError, match=code):
             operation()
@@ -568,19 +572,23 @@ def test_composed_steps_report_invalid_scopes(generated: ModuleType) -> None:
     m = generated
     items = m.Item.all()
     purchases = m.Purchase.where(m.Purchase.product == items)
+    for make in (
+        lambda: items.sort("stock"),
+        lambda: items.reduce("count"),
+        lambda: m.select("bad"),
+        lambda: m.plan(items, items.stock),
+        lambda: m.plan(12, items),
+        lambda: m.optional(m.Item(sku="a", stock=1)),
+    ):
+        with pytest.raises(TypeError):
+            make()
     for make, code in (
         (lambda: m.plan(items.count(), items).explain(), "query_plan_step_result_early"),
         (lambda: m.plan(m.select(items), items).explain(), "query_plan_step_result_early"),
-        (lambda: m.plan(items, items.stock), "step_plan_argument"),
-        (lambda: m.plan(12, items), "step_plan_argument"),
         (lambda: m.plan(items.first(), items).explain(), "query_plan_step_narrowed_early"),
-        (lambda: m.select("bad"), "step_column_invalid"),
         (lambda: m.select(), "query_plan_output_limit"),
         (lambda: items.limit(-1), "step_window_range"),
         (lambda: items.offset(1 << 64), "step_window_range"),
-        (lambda: items.sort("stock"), "step_sort_operand"),
-        (lambda: items.reduce("count"), "step_reduction_operand"),
-        (lambda: m.optional(m.Item(sku="a", stock=1)), "step_model_binding_required"),
         (lambda: m.collect(purchases.limit(1)), "step_scoped_column_window"),
         (lambda: m.select(items, m.Meter.all()).explain(), "query_plan_disconnected"),
         (

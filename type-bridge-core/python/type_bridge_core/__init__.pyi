@@ -1406,15 +1406,11 @@ def _step_insert(
     type_json: str,
     fields: list[tuple[str, _StepValue]],
     players: list[tuple[str, _StepThing]],
-    *,
-    rows: bool = False,
 ) -> tuple[_Step, _StepThing]: ...
 def _step_put(
     type_json: str,
     fields: list[tuple[str, _StepValue]],
     players: list[tuple[str, _StepThing]],
-    *,
-    rows: bool = False,
 ) -> tuple[_Step, _StepThing]: ...
 def _step_select(columns: list[tuple[str, _StepThing | _StepValue]]) -> _Step: ...
 def _step_cross(left: _StepThing, right: _StepThing) -> _Step: ...

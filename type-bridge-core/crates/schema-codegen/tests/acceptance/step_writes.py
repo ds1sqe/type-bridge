@@ -73,6 +73,7 @@ def check_writes(value: int | mv.Integer, wire: bytes) -> None:
 
 
 def rejected(wire: bytes) -> None:
+    assert_type(Basket.insert(), steps.Inserted[Basket])  # E: no_literal:reportAssertTypeFailure
     Item.insert(sku="A")  # E: insert_required:reportCallIssue
     Item.put(sku="A", stock="bad")  # E: put_domain:reportCallIssue,reportArgumentType
     Item.insert([Item(sku="A", stock=1)])  # E: bulk_unavailable:reportCallIssue

@@ -77,7 +77,6 @@ from type_bridge_core import DynamicExpr
 
 from type_bridge import Iid, steps
 from type_bridge import model_values as mv
-from type_bridge.model_values import FieldToken as InputField
 
 
 def proxy_managers(proxy: ProxyConnection) -> None:
@@ -604,7 +603,7 @@ def model_bindings(iid: Iid) -> None:
     person = inputs.Person.get(inputs.Identifier("P1"))
     assert_type(inputs.Person.nickname, inputs.Nickname)
     counter = inputs.Counter.where(inputs.Counter.counter_value > person.score)
-    assert_type(inputs.PersonRef.identifier, InputField[inputs.Identifier])
+    assert_type(inputs.PersonRef(identifier="P1").identifier, inputs.Identifier | None)
     assert_type(person.score, inputs.Score)
     assert_type(1 - person.score, mv.Integer)
     assert_type(person.score + 1, mv.Integer)

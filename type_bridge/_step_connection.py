@@ -39,13 +39,18 @@ class _Block(Enum):
 class Staged[T]:
     """The typed result of one statement, available after the block commits."""
 
-    def __init__(self, pending: _StagedStep, layout: _Layout) -> None:
+    def __init__(self, pending: _StagedStep, layout: _Layout, *, rows: bool) -> None:
         self._pending = pending
         self._layout = layout
+        self._rows = rows
 
     @cached_property
     def _value(self) -> T:
-        return cast(T, self._pending.result(self._layout))
+        value = self._pending.result(self._layout)
+        # A create from a loaded attribute has a single core answer and a rows API.
+        if self._rows and not isinstance(value, list):
+            return cast(T, [] if value is None else [value])
+        return cast(T, value)
 
     def result(self) -> T:
         return self._value
@@ -75,10 +80,10 @@ class StagedTransaction[K: _Kind]:
     @overload
     def stage[T](self: StagedTransaction[Literal["write"]], statement: Plan[T], /) -> Staged[T]: ...
     def stage[T](self, statement: Plan[T], /) -> Staged[T]:
-        from .steps import Plan, ReadPlan
+        from .steps import Plan, ReadPlan, Rows, WriteRows
 
         if not isinstance(statement, Plan):  # pyright: ignore[reportUnnecessaryIsInstance]
-            raise _error("step_plan_argument")
+            raise TypeError("a plan argument must be a step")
         if self._kind == "read" and not isinstance(statement, ReadPlan):
             raise _error("staged_read_only")
         if (
@@ -86,7 +91,11 @@ class StagedTransaction[K: _Kind]:
             and statement._scope()._model.__tb_registry__ is not self._registry
         ):
             raise _error("generated_token_package_mismatch")
-        return Staged(statement._program().stage(self._tx), statement._layout)
+        return Staged(
+            statement._program().stage(self._tx),
+            statement._layout,
+            rows=isinstance(statement, (WriteRows, Rows)),
+        )
 
 
 class StepConnection(ABC):

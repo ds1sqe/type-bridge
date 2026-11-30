@@ -10182,48 +10182,13 @@
     },
     {
       "category": "invalid_input",
-      "code": "step_collection_requires_list",
-      "message": "A collection input to a generated step requires a list"
-    },
-    {
-      "category": "invalid_input",
-      "code": "step_column_invalid",
-      "message": "a selection column must be a binding, write, scoped model column, or scalar operand"
-    },
-    {
-      "category": "invalid_input",
       "code": "step_field_has_no_value",
       "message": "a plan field has no loaded scalar value"
     },
     {
       "category": "invalid_input",
-      "code": "step_link_requires_one_role",
-      "message": "A link or unlink step changes exactly one role edge"
-    },
-    {
-      "category": "invalid_input",
-      "code": "step_model_binding_required",
-      "message": "this step operation requires a generated model binding"
-    },
-    {
-      "category": "invalid_input",
-      "code": "step_plan_argument",
-      "message": "a plan argument must be a step"
-    },
-    {
-      "category": "invalid_input",
-      "code": "step_reduction_operand",
-      "message": "a reduction term must be a step reducer"
-    },
-    {
-      "category": "invalid_input",
       "code": "step_scoped_column_window",
       "message": "an optional or collected model cannot carry an independent row window"
-    },
-    {
-      "category": "invalid_input",
-      "code": "step_sort_operand",
-      "message": "a sort term must be an orderable scalar or its direction"
     },
     {
       "category": "invalid_input",

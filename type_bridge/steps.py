@@ -248,7 +248,7 @@ class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generi
 
     def _edge(self, players: dict[str, object], *, unlink: bool) -> WriteRows[_M]:
         if len(players) != 1:
-            raise _error("step_link_requires_one_role")
+            raise TypeError("A link or unlink step changes exactly one role edge")
         ((name, player),) = players.items()
         member = self._model.__tb_step_members__.get(name)
         if member is None or member[1] != "role":
@@ -291,7 +291,7 @@ class _CreateScope:
 
     def __init__(self, model: type[mv.Model]) -> None:
         self._model = model
-        self.rows = False
+        self.rows = issubclass(model, mv.Relation)
 
 
 def _ownership(model: type[mv.Model], name: str) -> tuple[type[object], str]:
@@ -338,7 +338,7 @@ def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
             items = [value]
         else:
             if not isinstance(value, list):
-                raise _error("step_collection_requires_list")
+                raise TypeError("A collection input to a generated step requires a list")
             items = cast(list[object], value)
             model.__tb_registry__.validate_member_cardinality(model, raw, len(items))
         if domain == "role":
@@ -350,7 +350,7 @@ def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
     if values.keys() - model.model_fields.keys():
         raise _error("unknown_field")
     create = _step_put if put else _step_insert
-    step, thing = create(model.__type_id__, fields, players, rows=scope.rows)
+    step, thing = create(model.__type_id__, fields, players)
     return WriteRows(model, thing, step) if scope.rows else Inserted(model, thing, step)
 
 
@@ -632,7 +632,7 @@ class Column[T](_ReadColumn[T]):
 
     def __init__(self, binding: _Bound, kind: str) -> None:
         if not isinstance(binding, _Query):  # pyright: ignore[reportUnnecessaryIsInstance]
-            raise _error("step_model_binding_required")
+            raise TypeError("this step operation requires a generated model binding")
         if binding._windows:
             raise _error("step_scoped_column_window")
         self._binding = binding
@@ -656,7 +656,7 @@ def cross[A: mv.Model, B: mv.Model](
     left: _Query[A, object], right: _Query[B, object], /
 ) -> Cross[A, B]:
     if not isinstance(left, _Query) or not isinstance(right, _Query):  # pyright: ignore[reportUnnecessaryIsInstance]
-        raise _error("step_model_binding_required")
+        raise TypeError("this step operation requires a generated model binding")
     _package(left._model.__tb_registry__, right._model.__tb_registry__)
     windows = tuple(q._step for q in (left, right) if q._windows)
     return Cross(
@@ -803,7 +803,9 @@ def select(*columns: object) -> Plan[object]:
                 else:
                     _package(model.__tb_registry__, anchor._model.__tb_registry__)
         else:
-            raise _error("step_column_invalid")
+            raise TypeError(
+                "a selection column must be a binding, write, scoped model column, or scalar operand"
+            )
     if model is None:
         raise _error("query_plan_step_value_unbound")
     context = _CreateScope(model)
@@ -858,7 +860,7 @@ def plan[T](*stages: *tuple[*tuple[_Stage, ...], Plan[T]]) -> Plan[T]: ...
 def plan(*stages: object) -> Plan[object]:
     """Compose prefix stages in order. The final step chooses the result."""
     if not stages or not isinstance(stages[-1], Plan):
-        raise _error("step_plan_argument")
+        raise TypeError("a plan argument must be a step")
     last = cast(Plan[object], stages[-1])
     context = last._scope()
     prefix: list[_Step] = []
@@ -866,7 +868,7 @@ def plan(*stages: object) -> Plan[object]:
     pure = True
     for stage in stages[:-1]:
         if not isinstance(stage, Plan):
-            raise _error("step_plan_argument")
+            raise TypeError("a plan argument must be a step")
         part = cast(Plan[object], stage)
         _package(context._model.__tb_registry__, part._scope()._model.__tb_registry__)
         prefix.extend(dep for dep in part._prefix if dep not in prefix)

@@ -320,7 +320,7 @@ impl Module<'_> {
                     );
                     let input = shape(&format!("{a} | {raw}"), m);
                     let descriptor = if reference || decoded.is_some() {
-                        format!("_tb.FieldDescriptor[{read}, {input}, {a}]")
+                        format!("_StepDescriptor[{read}, {input}, None, None]")
                     } else {
                         // Every owner with the same field shape uses the same descriptor.
                         let many = format!("_tb.Many[{a}]");
@@ -440,7 +440,7 @@ impl Module<'_> {
                         if self.stub {
                             writeln!(
                                 body,
-                                "    {escaped}: _tb.FieldDescriptor[{annotation}, {annotation}, {union}]{}",
+                                "    {escaped}: _StepDescriptor[{annotation}, {annotation}, None, None]{}",
                                 if mult.required() { "" } else { " = ..." }
                             )
                             .unwrap();
@@ -626,7 +626,7 @@ impl Module<'_> {
         let mut expressions = Vec::new();
         let mut setters = Vec::new();
         let mut edges = Vec::new();
-        let mut literal_allowed = true;
+        let literal_allowed = m.id().kind() == TypeKind::Entity;
         for (id, token) in m.query_tokens().fields() {
             let attr = &self.projection.models()
                 [&TypeId::new(TypeKind::Attribute, id.attribute().label().as_str())?];
@@ -689,7 +689,6 @@ impl Module<'_> {
                 let player = self.query_players(token.accepted_players().iter());
                 edges.push(format!("{role}: {player}"));
                 let mult = token.multiplicity();
-                literal_allowed &= !mult.required();
                 let operand = if mult.container() == ProjectedContainer::Sequence {
                     format!("list[{player}]")
                 } else {

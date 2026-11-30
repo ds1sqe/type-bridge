@@ -38,8 +38,6 @@ __all__ = [
     "Double",
     "Duration",
     "Entity",
-    "FieldDescriptor",
-    "FieldToken",
     "Flag",
     "Integer",
     "Key",
@@ -264,14 +262,6 @@ class _RoleField(_PlanDisplay, Role[object]):  # pyright: ignore[reportUnusedCla
         )
 
 
-@dataclass(frozen=True)
-class FieldToken[V]:
-    """The owning generated class and the projected member's name."""
-
-    owner: type[object]
-    name: str
-
-
 class _StepDescriptor[R, W, V, VM]:
     """Return the schema token on a class and the stored field on an instance."""
 
@@ -290,13 +280,6 @@ class _StepDescriptor[R, W, V, VM]:
     def __set__(self, obj: object, value: W) -> None:
         # BaseModel routes assignments to known fields through its validator.
         setattr(obj, self.name, value)
-
-
-class FieldDescriptor[R, W, V](_StepDescriptor[R, W, FieldToken[V], FieldToken[V]]):
-    """A plain field token for references and previously generated packages."""
-
-    def __init__(self, owner: type[object], name: str, projected: str) -> None:
-        super().__init__(name, FieldToken[V](owner, projected))
 
 
 class Model(BaseModel):
@@ -479,14 +462,9 @@ def _install(  # pyright: ignore[reportUnusedFunction]
         setattr(cls, "__tb_registry__", registry)
         if issubclass(cls, Model):
             # Install after rebuilding so tokens never become field defaults.
-            projected_names = {name: raw for raw, name in cls.__tb_field_names__.items()}
             for name in cls.model_fields:
-                token_name = projected_names.get(name, name)
-                descriptor = (
-                    _StepDescriptor[object, object, object, object](name, _s._member(cls, name))
-                    if name in cls.__tb_step_members__
-                    else FieldDescriptor[object, object, object](cls, name, token_name)
-                )
+                token = _s._member(cls, name) if name in cls.__tb_step_members__ else None
+                descriptor = _StepDescriptor[object, object, object, object](name, token)
                 type.__setattr__(cls, name, descriptor)
             if issubclass(cls, _Thing):
                 type.__setattr__(cls, "iid", _s._IidDescriptor())
