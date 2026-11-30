@@ -3248,6 +3248,7 @@ dependencies = [
 name = "type-bridge-contract"
 version = "3.0.0"
 dependencies = [
+ "chrono-tz",
  "ed25519-dalek",
  "serde",
  "serde_json",
@@ -3514,7 +3515,6 @@ name = "type-bridge-typedb-runtime"
 version = "3.0.0"
 dependencies = [
  "chrono",
- "chrono-tz",
  "futures",
  "serde",
  "serde_json",

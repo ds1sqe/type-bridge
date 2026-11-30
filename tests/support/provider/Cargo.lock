@@ -2143,6 +2143,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 name = "type-bridge-contract"
 version = "3.0.0"
 dependencies = [
+ "chrono-tz",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2243,7 +2244,6 @@ name = "type-bridge-typedb-runtime"
 version = "3.0.0"
 dependencies = [
  "chrono",
- "chrono-tz",
  "futures",
  "serde",
  "serde_json",

@@ -210,6 +210,13 @@ impl FromStr for CanonicalDateTime {
     }
 }
 
+/// Return the IANA spelling TypeDB stores for a case-insensitive zone name.
+pub fn typedb_named_zone(name: &str) -> Option<&'static str> {
+    chrono_tz::Tz::from_str_insensitive(name)
+        .ok()
+        .map(|tz| tz.name())
+}
+
 /// A canonical timezone designator without timezone-database resolution.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TimeZoneDesignator {

@@ -4127,7 +4127,32 @@ entity reading, owns at, owns weight;";
             .await
             .expect("clean");
     }
+    let zone_row = |zone| {
+        let at = type_bridge_contract::temporal::CanonicalDateTimeTz::new_named_resolved(
+            "2026-01-01T09:00:00".parse().unwrap(),
+            zone,
+            3600,
+        )
+        .unwrap();
+        vec![(field("at"), Value::literal(CanonicalValue::DateTimeTz(at)))]
+    };
+    let put = StepProgram::new(
+        Arc::clone(&registry),
+        put_many(
+            reading.clone(),
+            vec![zone_row("europe/amsterdam"), zone_row("Europe/Amsterdam")],
+        )
+        .record()
+        .unwrap(),
+    )
+    .unwrap();
+    let outcome = db.write_step(&put, limits()).await.unwrap();
+    let answered = rows(&put, &outcome);
+    let durable = row_count(&db, "match $r isa reading; select $r;").await;
     drop_database(db).await;
+    assert_eq!(durable, 1);
+    assert_eq!(answered.as_array().unwrap().len(), 2);
+    assert_eq!(answered[0], answered[1]);
 }
 
 /// A schema function taking a thing reads the step's thing as its

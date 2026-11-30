@@ -6,8 +6,39 @@ use std::cmp::Ordering;
 use std::ops::Range;
 use std::sync::Arc;
 
+/// TypeDB stores the instant together with the canonical zone. Preserve
+/// unknown names for the provider to diagnose when it binds the row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum StoredZone<'a> {
+    Fixed(i32),
+    Named(&'a str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum StoredValue<'a> {
+    Scalar(&'a CanonicalValue),
+    Zoned(StoredZone<'a>, i128),
+}
+
+impl<'a> From<&'a CanonicalValue> for StoredValue<'a> {
+    fn from(value: &'a CanonicalValue) -> Self {
+        use crate::temporal::{TimeZoneDesignator, typedb_named_zone};
+        let CanonicalValue::DateTimeTz(datetime) = value else {
+            return Self::Scalar(value);
+        };
+        let zone = match datetime.zone() {
+            TimeZoneDesignator::Utc => StoredZone::Fixed(0),
+            TimeZoneDesignator::OffsetSeconds(seconds) => StoredZone::Fixed(*seconds),
+            TimeZoneDesignator::Named(name) => {
+                StoredZone::Named(typedb_named_zone(name).unwrap_or(name))
+            }
+        };
+        Self::Zoned(zone, datetime.semantic_utc_nanoseconds())
+    }
+}
+
 #[derive(Clone, Debug)]
-struct ScalarKey<'a>(&'a CanonicalValue);
+struct ScalarKey<'a>(StoredValue<'a>);
 
 impl PartialEq for ScalarKey<'_> {
     fn eq(&self, other: &Self) -> bool {
@@ -22,14 +53,15 @@ impl PartialOrd for ScalarKey<'_> {
 }
 impl Ord for ScalarKey<'_> {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.0
-            .value_type()
-            .cmp(&other.0.value_type())
-            .then_with(|| {
-                self.0
-                    .semantic_cmp_same_domain(other.0)
-                    .unwrap_or_else(|| self.0.cmp(other.0))
-            })
+        match (self.0, other.0) {
+            (StoredValue::Scalar(left), StoredValue::Scalar(right)) => {
+                left.value_type().cmp(&right.value_type()).then_with(|| {
+                    left.semantic_cmp_same_domain(right)
+                        .unwrap_or_else(|| left.cmp(right))
+                })
+            }
+            _ => self.0.cmp(&other.0),
+        }
     }
 }
 
@@ -588,7 +620,7 @@ impl BulkRowSlice<'_> {
                 .iter()
                 .map(
                     |field| match fields.get(field.attribute().label().as_str()) {
-                        Some(RemoteFieldValue::Scalar { value }) => Ok(value),
+                        Some(RemoteFieldValue::Scalar { value }) => Ok(StoredValue::from(value)),
                         _ => Err(result_error()),
                     },
                 )
@@ -601,14 +633,14 @@ impl BulkRowSlice<'_> {
         // Each row takes a document with its exact values first, in
         // document order, so equal instants in two zones keep their own;
         // a row the provider spelled otherwise then takes an equal one.
-        let mut exact: BTreeMap<&[&CanonicalValue], std::collections::VecDeque<usize>> =
+        let mut exact: BTreeMap<&[StoredValue<'_>], std::collections::VecDeque<usize>> =
             BTreeMap::new();
         let mut semantic: BTreeMap<Vec<ScalarKey<'_>>, std::collections::VecDeque<usize>> =
             BTreeMap::new();
         for (index, key) in keys.iter().enumerate() {
             exact.entry(key.as_slice()).or_default().push_back(index);
             semantic
-                .entry(key.iter().map(|value| ScalarKey(value)).collect())
+                .entry(key.iter().copied().map(ScalarKey).collect())
                 .or_default()
                 .push_back(index);
         }
@@ -617,7 +649,7 @@ impl BulkRowSlice<'_> {
             .values
             .iter()
             .map(|row| {
-                let row: Vec<&CanonicalValue> = row.iter().collect();
+                let row: Vec<_> = row.iter().map(StoredValue::from).collect();
                 let index = exact.get_mut(row.as_slice())?.pop_front()?;
                 taken[index] = true;
                 Some(index)
@@ -628,7 +660,12 @@ impl BulkRowSlice<'_> {
                 continue;
             }
             let candidates = semantic
-                .get_mut(&row.iter().map(ScalarKey).collect::<Vec<_>>())
+                .get_mut(
+                    &row.iter()
+                        .map(StoredValue::from)
+                        .map(ScalarKey)
+                        .collect::<Vec<_>>(),
+                )
                 .ok_or_else(result_error)?;
             while let Some(candidate) = candidates.pop_front() {
                 if !taken[candidate] {
@@ -655,17 +692,18 @@ pub(super) fn distinct_bulk_rows(groups: &[BulkRows]) -> (Vec<BulkRows>, Vec<(us
         .map(|group| {
             // Structurally equal: TypeDB keeps instants in two zones, and
             // 0.0 and -0.0, apart.
-            let mut seen: BTreeMap<&[CanonicalValue], usize> = BTreeMap::new();
+            let mut seen = BTreeMap::new();
             let mut distinct = BulkRows {
                 fields: group.fields.clone(),
                 values: vec![],
                 positions: vec![],
             };
             for (row, position) in group.values.iter().zip(&group.positions) {
-                if let Some(first) = seen.get(row.as_slice()) {
+                let key: Vec<_> = row.iter().map(StoredValue::from).collect();
+                if let Some(first) = seen.get(&key) {
                     aliases.push((*position, *first));
                 } else {
-                    seen.insert(row, *position);
+                    seen.insert(key, *position);
                     distinct.values.push(row.clone());
                     distinct.positions.push(*position);
                 }
@@ -969,31 +1007,55 @@ mod correlation_tests {
         }
     }
     #[test]
-    fn correlation_uses_semantic_double_zero_and_timezone_equality() {
-        for (input, output) in [
-            (
-                CanonicalValue::Double(CanonicalDouble::new(-0.0).unwrap()),
-                CanonicalValue::Double(CanonicalDouble::new(0.0).unwrap()),
-            ),
-            (
-                CanonicalValue::DateTimeTz(
-                    "2026-01-01T09:00:00+09:00"
-                        .parse::<CanonicalDateTimeTz>()
-                        .unwrap(),
-                ),
-                CanonicalValue::DateTimeTz(
-                    "2026-01-01T00:00:00Z"
-                        .parse::<CanonicalDateTimeTz>()
-                        .unwrap(),
-                ),
-            ),
-        ] {
-            let group = BulkRows {
-                fields: vec![field()],
-                positions: vec![0],
-                values: vec![vec![input]],
-            };
-            assert_eq!(group.correlate(&[document(output)]).unwrap(), vec![0]);
+    fn correlation_falls_back_to_equal_double_zeros() {
+        let group = BulkRows {
+            fields: vec![field()],
+            positions: vec![0],
+            values: vec![vec![CanonicalValue::Double(
+                CanonicalDouble::new(-0.0).unwrap(),
+            )]],
+        };
+        let doc = document(CanonicalValue::Double(CanonicalDouble::new(0.0).unwrap()));
+        assert_eq!(group.correlate(&[doc]).unwrap(), vec![0]);
+    }
+
+    #[test]
+    fn put_and_correlation_use_the_stored_zone_and_instant() {
+        let at = |name, hour| {
+            CanonicalValue::DateTimeTz(
+                CanonicalDateTimeTz::new_named_resolved(
+                    format!("2026-01-01T{hour}:00:00").parse().unwrap(),
+                    name,
+                    3600,
+                )
+                .unwrap(),
+            )
+        };
+        let group = BulkRows {
+            fields: vec![field()],
+            positions: vec![0, 1, 2],
+            values: vec![
+                vec![at("europe/paris", "09")],
+                vec![at("Europe/Paris", "09")],
+                vec![at("Europe/Berlin", "09")],
+            ],
+        };
+        assert_eq!(
+            distinct_bulk_rows(std::slice::from_ref(&group)).1,
+            vec![(1, 0)]
+        );
+        let docs = [
+            document(at("Europe/Berlin", "09")),
+            document(at("Europe/Paris", "09")),
+            document(at("Europe/Paris", "09")),
+        ];
+        assert_eq!(group.correlate(&docs).unwrap(), vec![1, 2, 0]);
+        for wrong in [at("Europe/London", "09"), at("Europe/Paris", "10")] {
+            assert!(
+                group
+                    .correlate(&[docs[0].clone(), docs[1].clone(), document(wrong)])
+                    .is_err()
+            );
         }
     }
     #[test]

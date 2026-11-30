@@ -663,8 +663,11 @@ plan like any other:
   step, narrowed or counted they are `query_plan_step_rows_alone`, and a
   field that is not a literal is `query_plan_step_rows_literal`. Equal
   rows of a `put_many` (and of a typed bulk put) put one thing, answered
-  at each of their rows; rows equal only as instants in two zones, or as
-  `0.0` and `-0.0`, are two rows, as TypeDB keeps them. No rows answer no models without provider work.
+  at each input position. TypeDB stores IANA zone names in their canonical
+  spelling, so `europe/amsterdam` and `Europe/Amsterdam` at the same
+  instant share a put result. Different zones at one instant remain
+  distinct in both the put and its answer. TypeDB also stores `0.0` and
+  `-0.0` separately. An empty input answers no models without provider work.
 
 `Step::record` declares every matched thing the statement mentions once,
 in the leading match, just before its own conditions, in the order the

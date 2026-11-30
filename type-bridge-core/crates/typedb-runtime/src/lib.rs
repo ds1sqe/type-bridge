@@ -3598,9 +3598,10 @@ fn exact_given_datetime_tz_b9(
             == i64::from(effective_offset_seconds)
     };
     if let Some(name) = named_zone {
-        let timezone = chrono_tz::Tz::from_str_insensitive(name)
+        let timezone = type_bridge_contract::temporal::typedb_named_zone(name)
+            .and_then(|canonical| canonical.parse().ok())
             .map(B9TimeZone::IANA)
-            .map_err(|_| {
+            .ok_or_else(|| {
                 RuntimeError::QueryExecution(
                     "Invalid given exact datetime-tz named zone".to_owned(),
                 )
