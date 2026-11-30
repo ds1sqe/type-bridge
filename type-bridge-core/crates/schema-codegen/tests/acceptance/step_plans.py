@@ -1,0 +1,120 @@
+"""Projection columns, terminal result types and read/write composition."""
+
+from decimal import Decimal
+from typing import Protocol, assert_type
+
+from input_models.models import (
+    Item,
+    Purchase,
+    Sample,
+    Sku,
+    Stock,
+    collect,
+    count,
+    cross,
+    max_,
+    mean,
+    median,
+    optional,
+    plan,
+    select,
+    std,
+    sum_,
+)
+
+from type_bridge.plan import ExecutionProgramExplanation
+from type_bridge.steps import Plan, ReadPlan
+
+
+class Connection(Protocol):
+    def read[T](self, statement: ReadPlan[T]) -> T: ...
+    def write[T](self, statement: Plan[T]) -> T: ...
+
+
+def result_types(db: Connection) -> None:
+    i = Item.all()
+    p = Purchase.where(Purchase.product == i)
+    a = Item.get("A")
+    literal = Item.insert(sku="B", stock=4)
+    write = i.set(stock=1)
+    assert_type(i.explain(), ExecutionProgramExplanation)
+    assert_type(db.read(plan(a)), Item | None)
+    assert_type(db.write(plan(i, literal)), Item | None)
+    assert_type(db.write(plan(literal, Item.put(sku="Z", stock=0))), Item)
+    assert_type(db.read(i.sort(Item.sku.desc()).offset(1).limit(2)), list[Item])
+    assert_type(db.read(i.one()), Item)
+    assert_type(db.read(a.first()), Item | None)
+    assert_type(db.write(plan(write, p.delete()).first()), Purchase | None)
+    assert_type(db.write(write.count()), int)
+    assert_type(db.read(cross(i, p)), list[tuple[Item, Purchase]])
+    assert_type(db.read(plan(cross(i, p), select(i, p))), list[tuple[Item, Purchase]])
+    assert_type(
+        db.read(select(i, collect(p), optional(p))),
+        list[tuple[Item, list[Purchase], Purchase | None]],
+    )
+    assert_type(db.read(select(a)), tuple[Item] | None)
+    assert_type(db.read(select(a.where(Item.stock > 0))), tuple[Item] | None)
+    assert_type(db.read(plan(i, select(a))), tuple[Item] | None)
+    assert_type(db.write(plan(write, select(a))), tuple[Item] | None)
+    assert_type(db.read(select(a.stock)), list[tuple[int]])
+    assert_type(db.read(select(optional(a))), list[tuple[Item | None]])
+    assert_type(db.write(select(i, write)), list[tuple[Item, Item]])
+    assert_type(db.read(select(i.sku, a.stock)), list[tuple[str, int]])
+    assert_type(
+        db.read(i.group_by(i.sku, a.stock).reduce(count())),
+        list[tuple[tuple[Sku, Stock], tuple[int]]],
+    )
+    assert_type(
+        db.read(i.group_by(Item.sku).reduce(mean(i.stock), max_(a.stock))),
+        list[tuple[Sku, tuple[float | None, int | None]]],
+    )
+    assert_type(db.read(i.reduce(count(), sum_(i.stock))), tuple[int, int])
+    decimal = Sample.all().amount
+    assert_type(
+        db.read(Sample.all().reduce(median(decimal), mean(decimal), std(decimal))),
+        tuple[Decimal | None, Decimal | None, float | None],
+    )
+    assert_type(db.read(select(i)), list[tuple[Item]])
+    assert_type(db.read(select(i, p)), list[tuple[Item, Purchase]])
+    assert_type(db.read(select(i, p, i.sku)), list[tuple[Item, Purchase, str]])
+    assert_type(db.read(select(i, p, i.sku, i.stock)), list[tuple[Item, Purchase, str, int]])
+    assert_type(
+        db.read(select(i, p, i.sku, i.stock, optional(p))),
+        list[tuple[Item, Purchase, str, int, Purchase | None]],
+    )
+    assert_type(
+        db.read(select(i, p, i.sku, i.stock, optional(p), collect(p))),
+        list[tuple[Item, Purchase, str, int, Purchase | None, list[Purchase]]],
+    )
+    assert_type(
+        db.read(select(i, p, i.sku, i.stock, optional(p), collect(p), a.stock - 1)),
+        list[tuple[Item, Purchase, str, int, Purchase | None, list[Purchase], int]],
+    )
+    assert_type(
+        db.read(select(i, p, i.sku, i.stock, optional(p), collect(p), a.stock - 1, a)),
+        list[tuple[Item, Purchase, str, int, Purchase | None, list[Purchase], int, Item]],
+    )
+    assert_type(
+        db.read(select(i, p, i.sku, i.stock, optional(p), collect(p), a.stock - 1, a, p)),
+        list[tuple[object, ...]],
+    )
+    assert_type(db.write(select(i, i, i, i, i, i, i, i, write)), list[tuple[object, ...]])
+
+
+def rejected(db: Connection) -> None:
+    i = Item.all()
+    w = i.set(stock=0)
+    db.read(plan(w, i))  # E: write_prefix:reportArgumentType
+    db.read(select(i, w))  # E: write_column:reportArgumentType
+    db.read(select(i, i, i, i, i, i, i, i, w))  # E: wide_write_column:reportArgumentType
+    plan(i, 3, w)  # E: non_stage:reportCallIssue,reportArgumentType
+    plan(w, i.stock)  # E: rowless_tail:reportCallIssue,reportArgumentType
+    plan(select(i), i)  # E: terminal_prefix:reportCallIssue,reportArgumentType
+    keyed = select(Item.get("A"))
+    written = plan(w, select(i))
+    select(i).count()  # E: selection_count:reportAttributeAccessIssue,reportUnknownMemberType
+    keyed.reduce(count())  # E: keyed_reduce:reportAttributeAccessIssue,reportUnknownMemberType
+    written.count()  # E: composed_count:reportAttributeAccessIssue,reportUnknownMemberType
+    i.sort(Sample.span)  # E: duration_sort:reportArgumentType
+    i.sort(Sample.all().span)  # E: many_duration_sort:reportArgumentType
+    sum_(i.sku)  # E: text_sum:reportCallIssue,reportArgumentType

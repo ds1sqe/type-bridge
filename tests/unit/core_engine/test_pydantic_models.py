@@ -422,3 +422,115 @@ def test_query_rejected_where_loaded_model_required(generated: ModuleType) -> No
     ):
         with pytest.raises(TypeBridgeError, match="step_binding_requires_loaded_model"):
             use()
+
+
+def test_composed_steps_use_the_native_program(generated: ModuleType) -> None:
+    m = generated
+    item = m.Item.get("A")
+    items = m.Item.all()
+    purchases = m.Purchase.where(m.Purchase.product == item)
+    select = m.select
+    assert json.loads(item._program().result_json())["kind"] == "optional"
+    assert json.loads(select(item)._program().result_json())["kind"] == "optional"
+    for selection in (select(item), select(items), m.plan(items, select(item))):
+        assert not hasattr(selection, "count")
+        assert not hasattr(selection, "reduce")
+    for step, kind in (
+        (items.first(), "optional"),
+        (items.one(), "one"),
+        (m.plan(item, m.Item.insert(sku="new", stock=1)), "optional"),
+        (m.plan(m.Item.insert(sku="a", stock=1), m.Item.put(sku="b", stock=2)), "one"),
+        (items.set(stock=3).count(), "count"),
+        (select(items.stock + 1), "rows"),
+        (select(items), "rows"),
+        (m.plan(item, select(item)), "optional"),
+        (select(item, m.optional(purchases)), "rows"),
+        (item.exists(), "exists"),
+        (item.reduce(m.count()), "values"),
+        (select(item.limit(1), m.collect(purchases)), "rows"),
+        (item.limit(1).count(), "count"),
+        (m.cross(items, m.Meter.all()), "rows"),
+    ):
+        program = step._program()
+        assert json.loads(program.result_json())["kind"] == kind
+        assert step.explain().fingerprint == json.loads(program.explain_json())["fingerprint"]
+
+    assert json.loads(
+        items.group_by(items.sku).reduce(m.sum_(items.stock), m.count())._program().result_json()
+    ) == {"kind": "values", "groups": 1, "reducers": ["sum", "count"]}
+    assert json.loads(items.reduce(m.mean(items.stock))._program().result_json())["groups"] == 0
+    page = items.sort(m.Item.sku.desc()).offset(1).limit(2)
+    assert select(page.stock + 1)._program().plan_bytes() == (
+        m.plan(page, select(items.stock + 1))._program().plan_bytes()
+    )
+    filtered = page.where(items.stock > 0)
+    native = (
+        filtered._thing.step()
+        .sort([(filtered._thing.field("sku"), "descending")])
+        .offset(1)
+        .limit(2)
+    )
+    assert (
+        filtered._program().plan_bytes()
+        == _StepProgram(native, m.Item.__tb_registry__).plan_bytes()
+    )
+    assert (
+        filtered.delete()._program().plan_bytes()
+        == _StepProgram(native.delete(filtered._thing), m.Item.__tb_registry__).plan_bytes()
+    )
+
+    # A written column contributes its stage once, including when the caller
+    # explicitly puts that same write in the prefix.
+    write = items.set(stock=0)
+    projected = m.select(write)
+    assert m.plan(write, projected)._prefix == projected._prefix == (write._step,)
+
+
+def test_composed_steps_report_invalid_scopes(generated: ModuleType) -> None:
+    m = generated
+    items = m.Item.all()
+    purchases = m.Purchase.where(m.Purchase.product == items)
+    for make, code in (
+        (lambda: m.plan(items.count(), items).explain(), "query_plan_step_result_early"),
+        (lambda: m.plan(m.select(items), items).explain(), "query_plan_step_result_early"),
+        (lambda: m.plan(items, items.stock), "step_plan_argument"),
+        (lambda: m.plan(12, items), "step_plan_argument"),
+        (lambda: m.plan(items.first(), items).explain(), "query_plan_step_narrowed_early"),
+        (lambda: m.select("bad"), "step_column_invalid"),
+        (lambda: m.select(), "query_plan_output_limit"),
+        (lambda: items.limit(-1), "step_window_range"),
+        (lambda: items.offset(1 << 64), "step_window_range"),
+        (lambda: items.sort("stock"), "step_sort_operand"),
+        (lambda: items.reduce("count"), "step_reduction_operand"),
+        (lambda: m.optional(m.Item(sku="a", stock=1)), "step_model_binding_required"),
+        (lambda: m.collect(purchases.limit(1)), "step_scoped_column_window"),
+        (lambda: m.select(items, m.Meter.all()).explain(), "query_plan_disconnected"),
+        (
+            lambda: m.select(items, m.optional(purchases), purchases.iid).explain(),
+            "query_plan_step_optional_value",
+        ),
+        (
+            lambda: m.select(items.set(stock=0), m.collect(purchases)).explain(),
+            "query_plan_step_collect_write",
+        ),
+        (
+            lambda: m.select(items, m.collect(purchases), m.collect(purchases)).explain(),
+            "query_plan_step_collect_scope",
+        ),
+        (
+            lambda: m.select(items, m.collect(purchases), purchases.iid).explain(),
+            "query_plan_step_collect_scope",
+        ),
+        (lambda: m.select(m.Item.stock), "query_plan_step_value_unbound"),
+        (
+            lambda: m.plan(items, m.Item.insert(sku="new", stock=1), items).explain(),
+            "query_plan_stage_order",
+        ),
+        (
+            lambda: m.select(items.set(stock=0)).explain(),
+            "plan_returning_models_after_write",
+        ),
+    ):
+        with pytest.raises(TypeBridgeError) as caught:
+            make()
+        assert caught.value.code == code

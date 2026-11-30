@@ -10,21 +10,72 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import ClassVar, Generic, Never, Self, TypeVar, cast, overload
+from typing import ClassVar, Generic, Never, Protocol, Self, TypeVar, cast, overload
 
 from type_bridge_core import (
     Iid,
     _error,
     _ModelRegistry,
     _Step,
+    _step_cross,
     _step_insert,
     _step_put,
+    _step_select,
     _StepCondition,
     _StepThing,
     _StepValue,
 )
 
-__all__ = ["Condition", "Inserted", "Plan", "ReadPlan", "WriteRows", "reachable"]
+from ._step_results import (
+    Group,
+    Plan,
+    ReadGroup,
+    ReadPlan,
+    ReadRows,
+    Reduction,
+    Rows,
+    SortKey,
+    _ReadOps,
+    _RowOps,
+    _scalar,
+    _Window,
+    count,
+    max_,
+    mean,
+    median,
+    min_,
+    std,
+    sum_,
+)
+
+__all__ = [
+    "Column",
+    "Condition",
+    "Cross",
+    "Group",
+    "Inserted",
+    "Plan",
+    "ReadGroup",
+    "ReadPlan",
+    "ReadRows",
+    "Reduction",
+    "Rows",
+    "SortKey",
+    "WriteRows",
+    "collect",
+    "count",
+    "cross",
+    "max_",
+    "mean",
+    "median",
+    "min_",
+    "optional",
+    "plan",
+    "reachable",
+    "select",
+    "std",
+    "sum_",
+]
 
 
 def _package(expected: _ModelRegistry, actual: _ModelRegistry) -> None:
@@ -78,40 +129,70 @@ class _Unavailable:  # pyright: ignore[reportUnusedClass]
         raise AttributeError(self.name)
 
 
-class Plan[R]:
-    """A statement with a statically known result."""
+class _Stage:
+    """A prefix that can precede another result in a pipeline."""
 
 
-class ReadPlan[R](Plan[R]):
-    """A statement accepted by a read transaction."""
+class _ReadStage(_Stage):
+    pass
+
+
+class _Column[T]:
+    """A model-bearing projection column."""
+
+
+class _ReadColumn[T](_Column[T]):
+    pass
 
 
 _M = TypeVar("_M", bound="mv.Model", covariant=True)
 _R = TypeVar("_R", covariant=True)
 
 
-class _Query(ReadPlan[_R], Generic[_M, _R]):  # noqa: UP046 - both parameters are covariant
+class _Query(_ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generic[_M, _R]):  # noqa: UP046 - both parameters are covariant
     _model: type[_M]
     _thing: _StepThing
     _many: bool
+    _windows: tuple[_Window, ...]
     __tb_query__: ClassVar[bool] = True
 
     @classmethod
-    def _bind(cls, model: type[mv.Model], thing: _StepThing, *, many: bool) -> Self:
+    def _bind(
+        cls,
+        model: type[mv.Model],
+        thing: _StepThing,
+        *,
+        many: bool,
+        windows: tuple[_Window, ...] = (),
+    ) -> Self:
         query = object.__new__(cls)
         object.__setattr__(query, "_model", model)
         object.__setattr__(query, "_thing", thing)
         object.__setattr__(query, "_many", many)
+        step = thing.step()
+        for apply in windows:
+            step = apply(step)
+        object.__setattr__(query, "_windows", windows)
+        object.__setattr__(query, "_step", step)
+        object.__setattr__(query, "_prefix", ())
         return query
+
+    def _scope(self) -> _Bound:
+        return self
+
+    def _window(self, apply: _Window) -> Self:
+        return self._bind(
+            self._model, self._thing, many=self._many, windows=(*self._windows, apply)
+        )
 
     def _where(self, *conditions: Condition) -> Self:
         thing = self._thing
         for condition in conditions:
             thing = thing.and_(condition._resolve(self))
-        return self._bind(self._model, thing, many=self._many)
+        return self._bind(self._model, thing, many=self._many, windows=self._windows)
 
     def delete(self) -> WriteRows[_M]:
-        return WriteRows(self._model, self._thing, self._thing.delete())
+        return WriteRows(self._model, self._thing, self._step.delete(self._thing))
 
     def _set(self, values: dict[str, object]) -> WriteRows[_M]:
         if not values:
@@ -125,7 +206,7 @@ class _Query(ReadPlan[_R], Generic[_M, _R]):  # noqa: UP046 - both parameters ar
             if any(isinstance(marker, mv.Card) for marker in info.metadata):
                 raise _error("query_plan_update_cardinality")
             fields.append((owns, _write_operand(self, name, attr, owns, value)))
-        return WriteRows(self._model, self._thing, self._thing.set(fields))
+        return WriteRows(self._model, self._thing, self._step.set(self._thing, fields))
 
     def _edge(self, players: dict[str, object], *, unlink: bool) -> WriteRows[_M]:
         if len(players) != 1:
@@ -134,7 +215,7 @@ class _Query(ReadPlan[_R], Generic[_M, _R]):  # noqa: UP046 - both parameters ar
         member = self._model.__tb_step_members__.get(name)
         if member is None or member[1] != "role":
             raise _error("unknown_role")
-        step = self._thing.step().link(self._thing, member[2], _player(self, player), unlink)
+        step = self._step.link(self._thing, member[2], _player(self, player), unlink)
         return WriteRows(self._model, self._thing, step)
 
     @property
@@ -152,11 +233,11 @@ class _Query(ReadPlan[_R], Generic[_M, _R]):  # noqa: UP046 - both parameters ar
         return self._thing
 
 
-class _Write[M: mv.Model, R](Plan[R]):
+class _Write[M: mv.Model, R](_RowOps[M, R], _Stage, _Column[M]):
     def __init__(self, model: type[M], thing: _StepThing, step: _Step) -> None:
         self._model = model
         self._thing = thing
-        self._step = step
+        super().__init__(_Query[mv.Model, object]._bind(model, thing, many=True), step)
 
 
 class WriteRows[M: mv.Model](_Write[M, list[M]]):
@@ -335,7 +416,7 @@ def _receiver(owner: type[object], context: _Context, bound: _Bound | None) -> _
 
 class _IidDescriptor:  # pyright: ignore[reportUnusedClass]
     @overload
-    def __get__(self, obj: _Bound | None, owner: type[mv.Model]) -> mv.Attribute: ...
+    def __get__(self, obj: _Bound | None, owner: type[mv.Model]) -> mv._Iid: ...
     @overload
     def __get__(self, obj: mv.Model, owner: type[mv.Model]) -> Iid | None: ...
 
@@ -346,7 +427,9 @@ class _IidDescriptor:  # pyright: ignore[reportUnusedClass]
         if isinstance(obj, mv.Model) and bound is None:
             return obj._iid
         model = bound._model if bound is not None else owner
-        return _reference(mv._Iid, lambda b: _receiver(model, b, bound).iid())
+        field = _reference(mv._Iid, lambda b: _receiver(model, b, bound).iid())
+        field._anchors = (bound,) if bound is not None else ()
+        return field
 
 
 def _reference[A: mv.Attribute](cls: type[A], resolve: Callable[[_Context], _StepValue]) -> A:
@@ -361,6 +444,7 @@ def _many_reference[A: mv.Attribute](
     attr = cast(mv.Many[A], object.__new__(mv.Many))
     object.__setattr__(attr, "_domain", cls._domain)
     attr._reference = resolve
+    object.__setattr__(attr, "_attribute_type", cls)
     return attr
 
 
@@ -382,9 +466,24 @@ def _expression(  # pyright: ignore[reportUnusedFunction]
     domain: str, resolve: Callable[[_Context], _StepValue], *operands: object
 ) -> _Scalar:
     cls = _domain_class(domain)
-    if any(isinstance(v, mv.Many) for v in operands):
-        return _many_reference(cls, resolve)
-    return _reference(cls, resolve)
+    return _derived(cls, resolve, operands)
+
+
+def _derived[A: mv.Attribute](
+    cls: type[A], resolve: Callable[[_Context], _StepValue], operands: tuple[object, ...]
+) -> A | mv.Many[A]:
+    result = (
+        _many_reference(cls, resolve)
+        if any(isinstance(v, mv.Many) for v in operands)
+        else _reference(cls, resolve)
+    )
+    result._anchors = tuple(
+        binding
+        for operand in operands
+        if isinstance(operand, _Scalar)
+        for binding in operand._anchors
+    )
+    return result
 
 
 def _computed(domain: str, value: object) -> mv.Attribute:  # pyright: ignore[reportUnusedFunction]
@@ -416,6 +515,7 @@ def _member(  # pyright: ignore[reportUnusedFunction]
         if bound is not None and bound._many
         else _reference(attr, resolve)
     )
+    field._anchors = (bound,) if bound is not None else ()
     field._presence = lambda b, yes: (
         _receiver(owner, b, bound).has(label) if yes else _receiver(owner, b, bound).lacks(label)
     )
@@ -469,10 +569,285 @@ def _function[E: mv.Attribute](  # pyright: ignore[reportUnusedFunction]
             name, [_operand(b, arg_domain, value) for arg_domain, value in args]
         )
 
-    if any(isinstance(v, mv.Many) for _, v in args):
-        return _many_reference(result, resolve)
-    return _reference(result, resolve)
+    return _derived(result, resolve, tuple(v for _, v in args))
 
 
 from . import model_values as mv  # noqa: E402
 from ._step_values import _Scalar  # noqa: E402
+
+
+class _Value[T](Protocol):
+    @property
+    def value(self) -> T: ...
+
+
+class _Projected[T](Protocol):
+    @property
+    def _attribute_type(self) -> type[_Value[T]]: ...
+
+
+type _ReadArg[T] = _ReadColumn[T] | _Projected[T]
+type _Arg[T] = _Column[T] | _Projected[T]
+
+
+class Column[T](_ReadColumn[T]):
+    """A related model projected as an optional cell or a collected list."""
+
+    def __init__(self, binding: _Bound, kind: str) -> None:
+        if not isinstance(binding, _Query):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise _error("step_model_binding_required")
+        if binding._windows:
+            raise _error("step_scoped_column_window")
+        self._binding = binding
+        self._kind = kind
+
+
+def optional[M: mv.Model](binding: _Query[M, object], /) -> Column[M | None]:
+    return Column(binding, "optional")
+
+
+def collect[M: mv.Model](binding: _Query[M, object], /) -> Column[list[M]]:
+    """Keep each outer row, including those with no members."""
+    return Column(binding, "collect")
+
+
+class Cross[A, B](ReadRows[tuple[A, B]], _ReadStage):
+    """A Cartesian pair, also usable as a pipeline prefix."""
+
+
+def cross[A: mv.Model, B: mv.Model](
+    left: _Query[A, object], right: _Query[B, object], /
+) -> Cross[A, B]:
+    if not isinstance(left, _Query) or not isinstance(right, _Query):  # pyright: ignore[reportUnnecessaryIsInstance]
+        raise _error("step_model_binding_required")
+    _package(left._model.__tb_registry__, right._model.__tb_registry__)
+    windows = tuple(q._step for q in (left, right) if q._windows)
+    return Cross(_CreateScope(left._model), _step_cross(left._thing, right._thing), windows)
+
+
+@overload
+def select[M: mv.Model](a: _Query[M, M | None], /) -> ReadPlan[tuple[M] | None]: ...
+@overload
+def select[M: mv.Model](a: _Query[M, list[M]], /) -> ReadPlan[list[tuple[M]]]: ...
+@overload
+def select[M: mv.Model](a: _Query[M, object], /) -> ReadPlan[tuple[M] | list[tuple[M]] | None]: ...
+@overload
+def select[A](a: Column[A] | _Projected[A], /) -> ReadPlan[list[tuple[A]]]: ...
+@overload
+def select[A, B](a: _ReadArg[A], b: _ReadArg[B], /) -> ReadPlan[list[tuple[A, B]]]: ...
+@overload
+def select[A, B, C](
+    a: _ReadArg[A], b: _ReadArg[B], c: _ReadArg[C], /
+) -> ReadPlan[list[tuple[A, B, C]]]: ...
+@overload
+def select[A, B, C, D](
+    a: _ReadArg[A], b: _ReadArg[B], c: _ReadArg[C], d: _ReadArg[D], /
+) -> ReadPlan[list[tuple[A, B, C, D]]]: ...
+@overload
+def select[A, B, C, D, E](
+    a: _ReadArg[A], b: _ReadArg[B], c: _ReadArg[C], d: _ReadArg[D], e: _ReadArg[E], /
+) -> ReadPlan[list[tuple[A, B, C, D, E]]]: ...
+@overload
+def select[A, B, C, D, E, F](
+    a: _ReadArg[A],
+    b: _ReadArg[B],
+    c: _ReadArg[C],
+    d: _ReadArg[D],
+    e: _ReadArg[E],
+    f: _ReadArg[F],
+    /,
+) -> ReadPlan[list[tuple[A, B, C, D, E, F]]]: ...
+@overload
+def select[A, B, C, D, E, F, G](
+    a: _ReadArg[A],
+    b: _ReadArg[B],
+    c: _ReadArg[C],
+    d: _ReadArg[D],
+    e: _ReadArg[E],
+    f: _ReadArg[F],
+    g: _ReadArg[G],
+    /,
+) -> ReadPlan[list[tuple[A, B, C, D, E, F, G]]]: ...
+@overload
+def select[A, B, C, D, E, F, G, H](
+    a: _ReadArg[A],
+    b: _ReadArg[B],
+    c: _ReadArg[C],
+    d: _ReadArg[D],
+    e: _ReadArg[E],
+    f: _ReadArg[F],
+    g: _ReadArg[G],
+    h: _ReadArg[H],
+    /,
+) -> ReadPlan[list[tuple[A, B, C, D, E, F, G, H]]]: ...
+@overload
+def select(
+    a: _ReadArg[object],
+    b: _ReadArg[object],
+    c: _ReadArg[object],
+    d: _ReadArg[object],
+    e: _ReadArg[object],
+    f: _ReadArg[object],
+    g: _ReadArg[object],
+    h: _ReadArg[object],
+    i: _ReadArg[object],
+    /,
+    *rest: _ReadArg[object],
+) -> ReadPlan[list[tuple[object, ...]]]: ...
+@overload
+def select[M: mv.Model](a: _Write[M, object], /) -> Plan[list[tuple[M]]]: ...
+@overload
+def select[A, B](a: _Arg[A], b: _Arg[B], /) -> Plan[list[tuple[A, B]]]: ...
+@overload
+def select[A, B, C](a: _Arg[A], b: _Arg[B], c: _Arg[C], /) -> Plan[list[tuple[A, B, C]]]: ...
+@overload
+def select[A, B, C, D](
+    a: _Arg[A], b: _Arg[B], c: _Arg[C], d: _Arg[D], /
+) -> Plan[list[tuple[A, B, C, D]]]: ...
+@overload
+def select[A, B, C, D, E](
+    a: _Arg[A], b: _Arg[B], c: _Arg[C], d: _Arg[D], e: _Arg[E], /
+) -> Plan[list[tuple[A, B, C, D, E]]]: ...
+@overload
+def select[A, B, C, D, E, F](
+    a: _Arg[A], b: _Arg[B], c: _Arg[C], d: _Arg[D], e: _Arg[E], f: _Arg[F], /
+) -> Plan[list[tuple[A, B, C, D, E, F]]]: ...
+@overload
+def select[A, B, C, D, E, F, G](
+    a: _Arg[A], b: _Arg[B], c: _Arg[C], d: _Arg[D], e: _Arg[E], f: _Arg[F], g: _Arg[G], /
+) -> Plan[list[tuple[A, B, C, D, E, F, G]]]: ...
+@overload
+def select[A, B, C, D, E, F, G, H](
+    a: _Arg[A],
+    b: _Arg[B],
+    c: _Arg[C],
+    d: _Arg[D],
+    e: _Arg[E],
+    f: _Arg[F],
+    g: _Arg[G],
+    h: _Arg[H],
+    /,
+) -> Plan[list[tuple[A, B, C, D, E, F, G, H]]]: ...
+@overload
+def select(
+    a: _Arg[object],
+    b: _Arg[object],
+    c: _Arg[object],
+    d: _Arg[object],
+    e: _Arg[object],
+    f: _Arg[object],
+    g: _Arg[object],
+    h: _Arg[object],
+    i: _Arg[object],
+    /,
+    *rest: _Arg[object],
+) -> Plan[list[tuple[object, ...]]]: ...
+def select(*columns: object) -> Plan[object]:
+    """End a statement with tuple columns. A lone keyed binding projects an optional tuple."""
+    if not columns:
+        raise _error("query_plan_output_limit")
+    operands: list[_Bound | _Write[mv.Model, object] | Column[object] | _Scalar] = []
+    model = None
+    for column in columns:
+        if isinstance(column, (_Query, _Write, Column, _Scalar)):
+            operand = cast(_Bound | _Write[mv.Model, object] | Column[object] | _Scalar, column)
+            operands.append(operand)
+            if isinstance(operand, Column):
+                anchors = (operand._binding,)
+            elif isinstance(operand, _Scalar):
+                anchors = operand._anchors
+            else:
+                anchors = (operand,)
+            for anchor in anchors:
+                if model is None:
+                    model = anchor._model
+                else:
+                    _package(model.__tb_registry__, anchor._model.__tb_registry__)
+        else:
+            raise _error("step_column_invalid")
+    if model is None:
+        raise _error("query_plan_step_value_unbound")
+    context = _CreateScope(model)
+    native: list[tuple[str, _StepThing | _StepValue]] = []
+    prefix: list[_Step] = []
+    writes = False
+    for operand in operands:
+        if isinstance(operand, Column):
+            native.append((operand._kind, operand._binding._thing))
+        elif isinstance(operand, _Scalar):
+            native.append(("value", _scalar(context, operand)))
+            for binding in operand._anchors:
+                if binding._windows and binding._step not in prefix:
+                    prefix.append(binding._step)
+        else:
+            native.append(("model", operand._thing))
+            if isinstance(operand, _Write):
+                writes = True
+            if isinstance(operand, _Write) or operand._windows:
+                for part in (*operand._prefix, operand._step):
+                    if part not in prefix:
+                        prefix.append(part)
+    step = _step_select(native)
+    return Plan(context, step, tuple(prefix)) if writes else ReadPlan(context, step, tuple(prefix))
+
+
+@overload
+def plan[M: mv.Model](
+    *stages: *tuple[*tuple[Inserted[mv.Model], ...], Inserted[M]],
+) -> Inserted[M]: ...
+@overload
+def plan[M: mv.Model](*stages: *tuple[*tuple[_Stage, ...], Inserted[M]]) -> Plan[M | None]: ...
+@overload
+def plan[T](*stages: *tuple[*tuple[_ReadStage, ...], ReadRows[T]]) -> ReadRows[T]: ...
+@overload
+def plan[M: mv.Model](
+    *stages: *tuple[*tuple[_ReadStage, ...], _Query[M, list[M]]],
+) -> ReadRows[M]: ...
+@overload
+def plan[T](*stages: *tuple[*tuple[_ReadStage, ...], ReadPlan[T]]) -> ReadPlan[T]: ...
+@overload
+def plan[M: mv.Model](*stages: *tuple[*tuple[_Stage, ...], WriteRows[M]]) -> Rows[M]: ...
+@overload
+def plan[T](*stages: *tuple[*tuple[_Stage, ...], Rows[T]]) -> Rows[T]: ...
+@overload
+def plan[M: mv.Model](*stages: *tuple[*tuple[_Stage, ...], _Query[M, list[M]]]) -> Rows[M]: ...
+@overload
+def plan[T](*stages: *tuple[*tuple[_Stage, ...], Plan[T]]) -> Plan[T]: ...
+def plan(*stages: object) -> Plan[object]:
+    """Compose prefix stages in order. The final step chooses the result."""
+    if not stages or not isinstance(stages[-1], Plan):
+        raise _error("step_plan_argument")
+    last = cast(Plan[object], stages[-1])
+    context = last._scope()
+    prefix: list[_Step] = []
+    read = isinstance(last, ReadPlan)
+    pure = True
+    for stage in stages[:-1]:
+        if not isinstance(stage, Plan):
+            raise _error("step_plan_argument")
+        part = cast(Plan[object], stage)
+        _package(context._model.__tb_registry__, part._scope()._model.__tb_registry__)
+        prefix.extend(dep for dep in part._prefix if dep not in prefix)
+        prefix.append(part._step)
+        read = read and isinstance(stage, ReadPlan)
+        pure = pure and isinstance(stage, Inserted)
+    prefix.extend(dep for dep in last._prefix if dep not in prefix)
+    if isinstance(last, Inserted):
+        if pure:
+            from copy import copy
+
+            inserted = copy(cast(Inserted[mv.Model], last))
+            inserted._prefix = tuple(prefix)
+            return inserted
+        return Plan(context, last._step, tuple(prefix))
+    if not isinstance(last, _RowOps) or (isinstance(last, _Query) and not last._many):
+        return (
+            ReadPlan(context, last._step, tuple(prefix))
+            if read
+            else Plan(context, last._step, tuple(prefix))
+        )
+    return (
+        ReadRows[object](context, last._step, tuple(prefix))
+        if read
+        else Rows[object](context, last._step, tuple(prefix))
+    )

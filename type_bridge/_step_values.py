@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, ClassVar, cast
 from type_bridge_core import _error, _StepCondition, _StepValue
 
 if TYPE_CHECKING:
-    from .steps import Condition, _Context
+    from .steps import Condition, SortKey, _Bound, _Context
 
 _ARITHMETIC: dict[str, Callable[[float, float], object]] = {
     "add": operator.add,
@@ -46,6 +46,7 @@ def _raw(value: object) -> object:
 
 class _Scalar:
     _domain: ClassVar[str]
+    _anchors: tuple[_Bound, ...] = ()
     _reference: Callable[[_Context], _StepValue] | None = None
     _presence: Callable[[_Context, bool], _StepCondition] | None = None
 
@@ -119,7 +120,12 @@ def _builtin(name: str, values: list[object]) -> object:
     return {"abs": abs, "ceil": math.ceil, "floor": math.floor, "round": round}[name](numbers[0])
 
 
-class _Ordered(_Scalar):
+class _Sortable(_Scalar):
+    def desc(self) -> SortKey:
+        return _steps.SortKey(self)
+
+
+class _Ordered(_Sortable):
     def __lt__(self, other: object) -> Condition:
         return self._compare("less", other)
 
@@ -214,7 +220,7 @@ class _Fraction(_Numeric):  # pyright: ignore[reportUnusedClass]
         return self._call("round", "integer")
 
 
-class _Text(_Scalar):  # pyright: ignore[reportUnusedClass]
+class _Text(_Sortable):  # pyright: ignore[reportUnusedClass]
     def contains(self, other: object) -> Condition:
         return self._compare("contains", other)
 

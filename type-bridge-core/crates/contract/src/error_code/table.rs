@@ -2320,8 +2320,15 @@ codes! {
     STEP_BINDING_REQUIRES_LOADED_MODEL = "step_binding_requires_loaded_model", InvalidInput, "a query binding cannot supply a loaded model";
     STEP_CLASS_FIELD_OWNER_MISMATCH = "step_class_field_owner_mismatch", InvalidInput, "a class-level step field must belong to the model being refined";
     STEP_COLLECTION_REQUIRES_LIST = "step_collection_requires_list", InvalidInput, "A collection input to a generated step requires a list";
+    STEP_COLUMN_INVALID = "step_column_invalid", InvalidInput, "a selection column must be a binding, write, scoped model column, or scalar operand";
     STEP_FIELD_HAS_NO_VALUE = "step_field_has_no_value", InvalidInput, "a plan field has no loaded scalar value";
     STEP_LINK_REQUIRES_ONE_ROLE = "step_link_requires_one_role", InvalidInput, "A link or unlink step changes exactly one role edge";
+    STEP_MODEL_BINDING_REQUIRED = "step_model_binding_required", InvalidInput, "this step operation requires a generated model binding";
+    STEP_PLAN_ARGUMENT = "step_plan_argument", InvalidInput, "a plan argument must be a step";
+    STEP_REDUCTION_OPERAND = "step_reduction_operand", InvalidInput, "a reduction term must be a step reducer";
+    STEP_SCOPED_COLUMN_WINDOW = "step_scoped_column_window", InvalidInput, "an optional or collected model cannot carry an independent row window";
+    STEP_SORT_OPERAND = "step_sort_operand", InvalidInput, "a sort term must be an orderable scalar or its direction";
+    STEP_WINDOW_RANGE = "step_window_range", InvalidInput, "a step window size must be an unsigned 64-bit integer";
     STORED_VALUE_CONSTRAINT_VIOLATION = "stored_value_constraint_violation", Integrity, "A value read from the database violates its projected rule";
     STRING_LIMIT_EXCEEDED = "string_limit_exceeded", InvalidInput, "String limit exceeded";
     STRUCTURAL_LIMIT_EXCEEDED = "structural_limit_exceeded", ResourceLimit, "request structure exceeds a canonical protocol ceiling";

@@ -141,3 +141,51 @@ In a bulk update, use the class field for the target row, as in SQL
 has the many type, just like a field from another scan. Each `link` or `unlink` changes one
 edge between the relation and a player binding. A delete returns the
 target’s pre-delete snapshot when fired.
+
+## Composing and explaining Python steps
+
+Import `plan`, `select`, `optional`, `collect`, `cross` and the reducer
+functions from the generated package’s `models` module. They are also
+available from `type_bridge.steps`.
+
+```python
+from inventory.models import Item, OrderLine, collect, count, mean, plan, select
+
+item = Item.get("ABC")
+lines = OrderLine.where(OrderLine.product == item)
+items = Item.all()
+page = items.sort(Item.sku).limit(10)
+orders = OrderLine.where(OrderLine.product == page)
+selected = select(page, collect(orders))
+total = items.count()
+explanation = selected.explain()
+summary = items.group_by(Item.sku).reduce(count(), mean(Item.stock))
+update = plan(item, lines.delete()).count()
+```
+
+A selection ends a plan. Selecting only a keyed binding returns a
+one-tuple or `None`. Selecting a scan or a scalar field returns a list
+of one-tuples. Pyright preserves each column’s type through width eight.
+Wider selections use `tuple[object, ...]` for each row. Use
+`optional(lines)` for a model or `None`.
+`collect(lines)` keeps an outer row with no members and returns an empty
+list for it. Collected members are distinct and ordered by IID. Apply
+windows, counts and reductions to the source binding. Use the original
+binding for the total across all pages.
+
+A global reduction returns a tuple of scalar values. Grouped reductions
+return pairs of the group key and the result tuple. A single field key
+retains its nominal attribute type. Multiple keys form a tuple. Pyright
+tracks up to three keys and three reducers precisely.
+
+Use `cross(left, right)` to declare an intentional Cartesian product.
+On a binding, place `sort`, `offset` and `limit` before a write to
+choose its targets. On a write, they window its results. A final
+`first()` yields a value or `None`. `one()` requires exactly one row.
+A write in a prefix or a projected column makes the whole plan a write.
+For example, a raw insert after a matching prefix returns a model or
+`None`, while consecutive unconditional raw inserts return the last model.
+
+`explain()` returns an `ExecutionProgramExplanation` built offline from
+the core’s program JSON. Its fingerprint, ordered steps and statement
+bounds describe the compiled program for the installed schema.

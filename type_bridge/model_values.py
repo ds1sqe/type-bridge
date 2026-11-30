@@ -24,7 +24,7 @@ from type_bridge_core import (
 )
 
 from . import steps as _s
-from ._step_values import _Fraction, _Numeric, _Ordered, _Scalar, _Text
+from ._step_values import _Fraction, _Numeric, _Ordered, _Scalar, _Sortable, _Text
 
 __all__ = [
     "Attribute",
@@ -84,6 +84,10 @@ class Attribute(_Scalar):
             return None
         return self.__tb_registry__.attribute_canonical_text(type(self), self._attribute_value)
 
+    @property
+    def _attribute_type(self) -> type[Self]:
+        return type(self)
+
     def runtime_attribute_value(self) -> object:
         if self._reference is not None:
             raise _error("step_field_has_no_value")
@@ -142,7 +146,7 @@ class String(_Text, Attribute):
     _domain = "string"
 
 
-class Boolean(Attribute):
+class Boolean(_Sortable, Attribute):
     _domain = "boolean"
 
 
@@ -191,8 +195,10 @@ class Duration(Attribute):
 class Many[A: Attribute](_Fraction, _Text):
     """A field or computed value from a query that can match several things."""
 
+    _attribute_type: type[A]
 
-class _Iid(Attribute):  # pyright: ignore[reportUnusedClass]
+
+class _Iid(_Sortable, Attribute):  # pyright: ignore[reportUnusedClass]
     _domain = "string"
 
 

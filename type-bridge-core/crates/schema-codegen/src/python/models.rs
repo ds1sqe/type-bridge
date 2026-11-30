@@ -1124,7 +1124,23 @@ pub(super) fn emit(
             ));
         }
     }
-    init.push_str("from type_bridge.steps import reachable as reachable\n");
+    for name in [
+        "plan",
+        "select",
+        "optional",
+        "collect",
+        "cross",
+        "count",
+        "sum_",
+        "min_",
+        "max_",
+        "mean",
+        "median",
+        "std",
+        "reachable",
+    ] {
+        writeln!(init, "from type_bridge.steps import {name} as {name}").unwrap();
+    }
     let functions = emit_step_functions(proj, &mut files)?;
     let functions_import = if functions {
         "from . import functions as functions\n"

@@ -3365,6 +3365,34 @@ def test_generated_step_bulk_update_uses_target_row_live(
     assert sorted(c.counter_value.value for c in stored) == [6, 10]
 
 
+def test_generated_step_composition_live(clean_db: Database, generated_package: ModuleType) -> None:
+    _, provider_schema, _ = _acceptance_contract(clean_db)
+    clean_db.execute_query(provider_schema.read_text(), transaction_type="schema")
+    models = importlib.import_module(f"{generated_package.__name__}.models")
+    for name in ("A", "B"):
+        person = _make_generated_person(generated_package, name, 1)
+        generated_package.Person.manager(clean_db).insert(person)
+    clean_db.execute_query(
+        'match $p isa person, has identifier "A"; insert $e isa event, links (subject: $p);',
+        transaction_type="write",
+    )
+    people = models.Person.all()
+    events = models.Event.where(models.Event.subject == people)
+    page = people.sort(people.identifier.desc()).limit(1)
+    projection = models.select(page, models.collect(events))
+    with clean_db.staged_transaction("read") as tx:
+        selected = projection._program().stage(tx)
+        total = people.count()._program().stage(tx)
+        window = page.count()._program().stage(tx)
+        present = page.exists()._program().stage(tx)
+        summary = people.reduce(models.count())._program().stage(tx)
+    assert json.loads(selected.outcome_json())["rows"] == 1
+    assert json.loads(total.outcome_json()) == {"kind": "count", "value": 2}
+    assert json.loads(window.outcome_json()) == {"kind": "count", "value": 1}
+    assert json.loads(present.outcome_json()) == {"kind": "exists", "value": True}
+    assert len(json.loads(summary.outcome_json())["rows"]) == 1
+
+
 def test_generated_temporal_fidelity_live(
     clean_db: Database,
     generated_package: ModuleType,
