@@ -100,6 +100,12 @@ other = Item.where(Item.stock > item.stock)
 lines = OrderLine.where(OrderLine.product == item)
 ```
 
+A binding is a subclass of its generated model. For example, an
+`ItemQuery` from `get` exposes `item.stock` as `Stock`. On a scan it is
+`Stock[Many]`. Both are references until the query runs. A loaded
+optional stock is `Stock | None`, and comparisons on loaded values can
+be used in an `if`.
+
 Each scan introduces a distinct variable. A class field refers to the
 receiver of `where`. A field taken from a binding retains that variable,
 including across roles and scalar schema function calls. Refining a
@@ -111,11 +117,10 @@ requires no connection.
 ## Python write steps
 
 `Item.insert(sku="ABC", stock=4)` and `Item.put(sku="ABC", stock=4)`
-record a single model write. Bind a player or read a matched field to
-produce one result per written match. Pyright selects the row-producing
-signature for an argument typed as a scalar or an expression. The runtime
-follows the actual inputs. A scalar or a function of literals alone
-produces a single model in a standalone create.
+record a single model write. Raw keyword values produce one model.
+Passing an attribute object (loaded, computed, or a plan field) or a
+player binding produces rows. A loaded attribute produces a list of one.
+Use its `.value` to request the single-model form.
 
 ```python
 item = Item.get("ABC")
@@ -126,6 +131,10 @@ detach = OrderLine.all().unlink(product=item)
 remove = item.delete()
 ```
 
-Use `set` for scalar non-key fields. Each `link` or `unlink` changes one
+Use `set` for scalar non-key fields. Its source must be single-valued.
+In a bulk update, use the class field for the target row, as in SQL
+`UPDATE order_line SET total = quantity * 2`:
+`lines.set(total=OrderLine.quantity * 2)`. Writing `lines.quantity`
+has the many type, just like a field from another scan. Each `link` or `unlink` changes one
 edge between the relation and a player binding. A delete returns the
 target’s pre-delete snapshot when fired.

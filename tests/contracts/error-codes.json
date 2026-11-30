@@ -10172,6 +10172,11 @@
     },
     {
       "category": "invalid_input",
+      "code": "step_binding_requires_loaded_model",
+      "message": "a query binding cannot supply a loaded model"
+    },
+    {
+      "category": "invalid_input",
       "code": "step_class_field_owner_mismatch",
       "message": "a class-level step field must belong to the model being refined"
     },
@@ -10179,6 +10184,11 @@
       "category": "invalid_input",
       "code": "step_collection_requires_list",
       "message": "A collection input to a generated step requires a list"
+    },
+    {
+      "category": "invalid_input",
+      "code": "step_field_has_no_value",
+      "message": "a plan field has no loaded scalar value"
     },
     {
       "category": "invalid_input",

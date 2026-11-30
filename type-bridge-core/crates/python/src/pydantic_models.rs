@@ -108,6 +108,7 @@ impl ModelRegistry {
         model: Py<PyType>,
         value: Bound<'_, PyAny>,
     ) -> PyResult<()> {
+        require_loaded(&value)?;
         if let Some(owner) = self
             .codec
             .package
@@ -127,6 +128,7 @@ impl ModelRegistry {
     }
 
     fn encode(&self, py: Python<'_>, kind: &str, value: Bound<'_, PyAny>) -> PyResult<Py<PyBytes>> {
+        require_loaded(&value)?;
         let class = value.get_type().unbind();
         let owner = self
             .codec
@@ -356,4 +358,16 @@ impl FillLayout {
         }
         Ok(instance.unbind())
     }
+}
+
+fn require_loaded(value: &Bound<'_, PyAny>) -> PyResult<()> {
+    if value.get_type().hasattr("__tb_query__")? {
+        return Err(crate::errors::contract_error(
+            &type_bridge_contract::diagnostic::Diagnostic::new(
+                type_bridge_contract::error_code::ErrorCode::STEP_BINDING_REQUIRES_LOADED_MODEL,
+                "a query binding cannot supply a loaded model",
+            ),
+        ));
+    }
+    Ok(())
 }

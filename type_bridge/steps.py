@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Never, Self, cast
+from typing import ClassVar, Generic, Never, Self, TypeVar, cast, overload
 
 from type_bridge_core import (
     Iid,
@@ -20,8 +20,7 @@ from type_bridge_core import (
     _StepValue,
 )
 
-from . import model_values as mv
-from .model_values import Model
+__all__ = ["Condition", "Inserted", "Plan", "ReadPlan", "WriteRows", "reachable"]
 
 
 def _package(expected: _ModelRegistry, actual: _ModelRegistry) -> None:
@@ -29,24 +28,39 @@ def _package(expected: _ModelRegistry, actual: _ModelRegistry) -> None:
         raise _error("generated_token_package_mismatch")
 
 
-type _Bound = Binding[object, object]
+type _Bound = _Query[mv.Model, object]
 type _Context = _Bound | _CreateScope
 
 
-class Condition[S]:
-    def __init__(self, resolve: Callable[[_Context], _StepCondition]) -> None:
+class Condition:
+    def __init__(
+        self,
+        resolve: Callable[[_Context], _StepCondition],
+        evaluate: Callable[[], bool] | None = None,
+    ) -> None:
         self._resolve = resolve
+        self._evaluate = evaluate
 
-    def __and__(self, other: Condition[object]) -> Condition[object]:
-        return Condition(lambda b: _StepCondition.all_([self._resolve(b), other._resolve(b)]))
+    def __and__(self, other: Condition) -> Condition:
+        return Condition(
+            lambda b: _StepCondition.all_([self._resolve(b), other._resolve(b)]),
+            (lambda: bool(self) and bool(other)) if self._evaluate and other._evaluate else None,
+        )
 
-    def __or__(self, other: Condition[object]) -> Condition[object]:
-        return Condition(lambda b: _StepCondition.any_([self._resolve(b), other._resolve(b)]))
+    def __or__(self, other: Condition) -> Condition:
+        return Condition(
+            lambda b: _StepCondition.any_([self._resolve(b), other._resolve(b)]),
+            (lambda: bool(self) or bool(other)) if self._evaluate and other._evaluate else None,
+        )
 
-    def __invert__(self) -> Condition[object]:
-        return Condition(lambda b: self._resolve(b).not_())
+    def __invert__(self) -> Condition:
+        return Condition(
+            lambda b: self._resolve(b).not_(), (lambda: not bool(self)) if self._evaluate else None
+        )
 
-    def __bool__(self) -> Never:
+    def __bool__(self) -> bool:
+        if self._evaluate is not None:
+            return self._evaluate()
         raise _error("condition_used_as_bool")
 
 
@@ -60,31 +74,40 @@ class _Unavailable:  # pyright: ignore[reportUnusedClass]
         raise AttributeError(self.name)
 
 
-class Many:
-    """Cardinality of a scan."""
+class Plan[R]:
+    """A statement with a statically known result."""
 
 
-class ByKey:
-    """Cardinality of a unique key lookup."""
+class ReadPlan[R](Plan[R]):
+    """A statement accepted by a read transaction."""
 
 
-class Binding[M, R]:
-    """A model variable. Refinements retain the core variable's identity."""
+_M = TypeVar("_M", bound="mv.Model", covariant=True)
+_R = TypeVar("_R", covariant=True)
 
-    def __init__(self, model: type[Model], thing: _StepThing) -> None:
-        self._model = model
-        self._thing = thing
 
-    def where(self, *conditions: Condition[object]) -> Self:
+class _Query(ReadPlan[_R], Generic[_M, _R]):  # noqa: UP046 - both parameters are covariant
+    _model: type[_M]
+    _thing: _StepThing
+    __tb_query__: ClassVar[bool] = True
+
+    @classmethod
+    def _bind(cls, model: type[mv.Model], thing: _StepThing) -> Self:
+        query = object.__new__(cls)
+        object.__setattr__(query, "_model", model)
+        object.__setattr__(query, "_thing", thing)
+        return query
+
+    def _where(self, *conditions: Condition) -> Self:
         thing = self._thing
         for condition in conditions:
             thing = thing.and_(condition._resolve(self))
-        return type(self)(self._model, thing)
+        return self._bind(self._model, thing)
 
-    def delete(self) -> WriteRows[M]:
+    def delete(self) -> WriteRows[_M]:
         return WriteRows(self._model, self._thing, self._thing.delete())
 
-    def _set(self, values: dict[str, object]) -> WriteRows[M]:
+    def _set(self, values: dict[str, object]) -> WriteRows[_M]:
         if not values:
             raise _error("query_plan_write_empty")
         fields: list[tuple[str, _StepValue]] = []
@@ -98,7 +121,7 @@ class Binding[M, R]:
             fields.append((owns, _write_operand(self, name, attr, owns, value)))
         return WriteRows(self._model, self._thing, self._thing.set(fields))
 
-    def _edge(self, players: dict[str, object], *, unlink: bool) -> WriteRows[M]:
+    def _edge(self, players: dict[str, object], *, unlink: bool) -> WriteRows[_M]:
         if len(players) != 1:
             raise _error("step_link_requires_one_role")
         ((name, player),) = players.items()
@@ -108,50 +131,45 @@ class Binding[M, R]:
         step = self._thing.step().link(self._thing, member[2], _player(self, player), unlink)
         return WriteRows(self._model, self._thing, step)
 
-    def is_(self, model: type[Model]) -> Condition[object]:
+    @property
+    def is_(self) -> Callable[[type[_M]], Condition]:
+        return self._is_type
+
+    def _is_type(self, model: type[mv.Model]) -> Condition:
         _package(self._model.__tb_registry__, model.__tb_registry__)
         return Condition(lambda b: self._in(b).is_(model.__type_id__, False))
 
     def _in(self, context: _Context) -> _StepThing:
         _package(self._model.__tb_registry__, context._model.__tb_registry__)
         if isinstance(context, _CreateScope):
-            context.matched = True
+            context.rows = True
         return self._thing
 
-    @property
-    def iid(self) -> IidExpr[object]:
-        return IidExpr("string", lambda b: self._in(b).iid())
 
-    def __getattr__(self, name: str) -> Member:
-        if name not in self._model.__tb_step_members__:
-            raise AttributeError(name)
-        return _member(self._model, name, self)
-
-
-class _Write[M]:
-    def __init__(self, model: type[Model], thing: _StepThing, step: _Step) -> None:
+class _Write[M: mv.Model, R](Plan[R]):
+    def __init__(self, model: type[M], thing: _StepThing, step: _Step) -> None:
         self._model = model
         self._thing = thing
         self._step = step
 
 
-class WriteRows[M](_Write[M]):
+class WriteRows[M: mv.Model](_Write[M, list[M]]):
     """One result model per written match."""
 
 
-class Inserted[M](_Write[M]):
-    """A literal create with no input binding."""
+class Inserted[M: mv.Model](_Write[M, M]):
+    """One model created entirely from raw Python values."""
 
 
 class _CreateScope:
     """A create has package authority but no implicit input row."""
 
-    def __init__(self, model: type[Model]) -> None:
+    def __init__(self, model: type[mv.Model]) -> None:
         self._model = model
-        self.matched = False
+        self.rows = False
 
 
-def _ownership(model: type[Model], name: str) -> tuple[type[object], str]:
+def _ownership(model: type[mv.Model], name: str) -> tuple[type[object], str]:
     field = model.__tb_write_fields__.get(name)
     if field is None:
         raise _error("unknown_field")
@@ -161,23 +179,24 @@ def _ownership(model: type[Model], name: str) -> tuple[type[object], str]:
 def _write_operand(
     b: _Context, name: str, attr: type[object], owns: str, value: object
 ) -> _StepValue:
-    if isinstance(value, Expr):
-        return value._resolve(b)
     if isinstance(value, mv.Attribute):
-        _package(b._model.__tb_registry__, value.__tb_registry__)
         value = cast(mv.Attribute[object], value)
-        if type(value) is not attr:
+        if isinstance(b, _CreateScope):
+            b.rows = True
+        if value._reference is not None:
+            return value._reference(b)
+        if value._domain != cast(type[mv.Attribute[object]], attr)._domain:
             raise _error("field_value_attribute_mismatch")
     return _literal(b._model.__tb_registry__, b._model.__tb_step_members__[name][1], value, owns)
 
 
 def _player(b: _Context, value: object) -> _StepThing:
-    if not isinstance(value, Binding):
+    if not isinstance(value, _Query):
         raise _error("incompatible_role_player")
     return cast(_Bound, value)._in(b)
 
 
-def _create[M: Model](  # pyright: ignore[reportUnusedFunction]
+def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
     model: type[M], values: dict[str, object], *, put: bool
 ) -> Inserted[M] | WriteRows[M]:
     scope = _CreateScope(model)
@@ -207,18 +226,18 @@ def _create[M: Model](  # pyright: ignore[reportUnusedFunction]
     if values.keys() - model.model_fields.keys():
         raise _error("unknown_field")
     create = _step_put if put else _step_insert
-    step, thing = create(model.__type_id__, fields, players)
-    return WriteRows(model, thing, step) if scope.matched else Inserted(model, thing, step)
+    step, thing = create(model.__type_id__, fields, players, rows=scope.rows)
+    return WriteRows(model, thing, step) if scope.rows else Inserted(model, thing, step)
 
 
-def _scan_root[B: _Bound](binding: type[B], model: type[Model], *, subtypes: bool = False) -> B:  # pyright: ignore[reportUnusedFunction]
+def _scan_root[B: _Bound](binding: type[B], model: type[mv.Model], *, subtypes: bool = False) -> B:  # pyright: ignore[reportUnusedFunction]
     """Both class scan entry points use this default."""
     scan = _StepThing.subtypes if subtypes else _StepThing.exact
-    return binding(model, scan(model.__type_id__))
+    return binding._bind(model, scan(model.__type_id__))
 
 
 def _lookup[B: _Bound](  # pyright: ignore[reportUnusedFunction]
-    binding: type[B], model: type[Model], key: str, attribute: type[object], value: object
+    binding: type[B], model: type[mv.Model], key: str, attribute: type[object], value: object
 ) -> B:
     if isinstance(value, mv.Attribute):
         _package(model.__tb_registry__, value.__tb_registry__)
@@ -226,7 +245,7 @@ def _lookup[B: _Bound](  # pyright: ignore[reportUnusedFunction]
         if not isinstance(value, attribute):
             raise _error("field_value_attribute_mismatch")
     _, domain, label = model.__tb_step_members__[key]
-    return binding(
+    return binding._bind(
         model,
         _StepThing.get(model.__type_id__, label, _literal(model.__tb_registry__, domain, value)),
     )
@@ -236,8 +255,11 @@ def _literal(
     registry: _ModelRegistry, domain: str, value: object, owns: str | None = None
 ) -> _StepValue:
     if isinstance(value, mv.Attribute):
-        _package(registry, value.__tb_registry__)
+        value = cast(mv.Attribute[object], value)
+        if hasattr(value, "__tb_registry__"):
+            _package(registry, value.__tb_registry__)
         value = value.canonical or value.runtime_attribute_value()
+    domain = domain.replace("_", "-")
     if isinstance(value, datetime) and domain == "datetime-tz":
         value = registry.zoned_literal_text(value)
     elif isinstance(value, date):
@@ -255,15 +277,35 @@ def _literal(
     return _StepValue.literal(domain, value)
 
 
+def _compare_temporal(op: str, left: object, right: object) -> bool:  # pyright: ignore[reportUnusedFunction]
+    if not isinstance(left, mv.Attribute):
+        return False
+    attr = cast(mv.Attribute[object], left)
+    domain = attr._domain.replace("_", "-")
+    if isinstance(right, mv.Attribute):
+        right = right.canonical
+    if isinstance(right, datetime) and domain == "datetime-tz":
+        right = attr.__tb_registry__.zoned_literal_text(right)
+    elif isinstance(right, date):
+        right = right.isoformat()
+    elif not isinstance(right, (str, timedelta)):
+        return op == "not_equal"
+    return _StepValue.compare_temporal(domain, attr.canonical, op, right)
+
+
 def _operand(b: _Context, domain: str, value: object) -> _StepValue:
-    if isinstance(value, Expr):
-        return value._resolve(b)
+    if isinstance(value, mv.Attribute):
+        value = cast(mv.Attribute[object], value)
+        if value._reference is not None:
+            return value._reference(b)
     return _literal(b._model.__tb_registry__, domain, value)
 
 
-def _numeric_domain(value: object, default: str) -> str:
-    if isinstance(value, Expr):
-        return value._domain
+def _numeric_domain(value: object, default: str) -> str:  # pyright: ignore[reportUnusedFunction]
+    if default not in ("decimal", "double", "integer"):
+        return default
+    if isinstance(value, mv.Attribute):
+        return value._domain.replace("_", "-")
     if isinstance(value, (mv.Integer, int)) and not isinstance(value, bool):
         return "integer"
     if isinstance(value, (mv.Double, float)):
@@ -273,172 +315,9 @@ def _numeric_domain(value: object, default: str) -> str:
     return default
 
 
-class Expr[S]:
-    def __init__(self, domain: str, resolve: Callable[[_Context], _StepValue]) -> None:
-        self._domain = domain
-        self._resolve = resolve
-
-    def _compare(self, op: str, other: object) -> Condition[object]:
-        domain = self._domain
-        if domain in ("integer", "double", "decimal"):
-            domain = _numeric_domain(other, domain)
-        return Condition(lambda b: self._resolve(b).compare(op, _operand(b, domain, other)))
-
-    def __eq__(self, other: object) -> Condition[object]:  # pyright: ignore[reportIncompatibleMethodOverride]
-        return self._compare("equal", other)
-
-    def __ne__(self, other: object) -> Condition[object]:  # pyright: ignore[reportIncompatibleMethodOverride]
-        return self._compare("not_equal", other)
-
-    def _call(self, name: str, result: str, *others: object) -> Expr[object]:
-        return _EXPRS[result](
-            result,
-            lambda b: _StepValue.call(
-                name, [self._resolve(b), *(_operand(b, self._domain, v) for v in others)]
-            ),
-        )
-
-
-class OrderedExpr[S](Expr[S]):
-    def __lt__(self, other: object) -> Condition[object]:
-        return self._compare("less", other)
-
-    def __le__(self, other: object) -> Condition[object]:
-        return self._compare("less_or_equal", other)
-
-    def __gt__(self, other: object) -> Condition[object]:
-        return self._compare("greater", other)
-
-    def __ge__(self, other: object) -> Condition[object]:
-        return self._compare("greater_or_equal", other)
-
-
-class NumericExpr[S](OrderedExpr[S]):
-    def _arith(self, op: str, other: object, *, reflected: bool = False) -> Expr[object]:
-        domain = _numeric_domain(other, self._domain)
-        domains = (self._domain, domain)
-        if op in ("div", "pow") or "double" in domains or (op == "mod" and "decimal" in domains):
-            result = "double"
-        else:
-            result = "decimal" if "decimal" in domains else "integer"
-
-        def resolve(b: _Context) -> _StepValue:
-            lhs, rhs = self._resolve(b), _operand(b, domain, other)
-            return _StepValue.arith(op, rhs, lhs) if reflected else _StepValue.arith(op, lhs, rhs)
-
-        return _EXPRS[result](result, resolve)
-
-    def __add__(self, other: object) -> Expr[object]:
-        return self._arith("add", other)
-
-    def __sub__(self, other: object) -> Expr[object]:
-        return self._arith("sub", other)
-
-    def __mul__(self, other: object) -> Expr[object]:
-        return self._arith("mul", other)
-
-    def __truediv__(self, other: object) -> Expr[object]:
-        return self._arith("div", other)
-
-    def __mod__(self, other: object) -> Expr[object]:
-        return self._arith("mod", other)
-
-    def __pow__(self, other: object) -> Expr[object]:
-        return self._arith("pow", other)
-
-    def __radd__(self, other: object) -> Expr[object]:
-        return self._arith("add", other, reflected=True)
-
-    def __rsub__(self, other: object) -> Expr[object]:
-        return self._arith("sub", other, reflected=True)
-
-    def __rmul__(self, other: object) -> Expr[object]:
-        return self._arith("mul", other, reflected=True)
-
-    def __rtruediv__(self, other: object) -> Expr[object]:
-        return self._arith("div", other, reflected=True)
-
-    def __rmod__(self, other: object) -> Expr[object]:
-        return self._arith("mod", other, reflected=True)
-
-    def __rpow__(self, other: object) -> Expr[object]:
-        return self._arith("pow", other, reflected=True)
-
-    def abs(self) -> Expr[object]:
-        return self._call("abs", self._domain)
-
-    __abs__ = abs
-
-    def min(self, other: object) -> Expr[object]:
-        return self._call("min", self._domain, other)
-
-    def max(self, other: object) -> Expr[object]:
-        return self._call("max", self._domain, other)
-
-
-class FractionExpr[S](NumericExpr[S]):
-    def ceil(self) -> Expr[object]:
-        return self._call("ceil", "integer")
-
-    def floor(self) -> Expr[object]:
-        return self._call("floor", "integer")
-
-    def round(self) -> Expr[object]:
-        return self._call("round", "integer")
-
-
-class StringExpr[S](Expr[S]):
-    def contains(self, other: object) -> Condition[object]:
-        return self._compare("contains", other)
-
-    def starts_with(self, other: object) -> Condition[object]:
-        return self._compare("starts_with", other)
-
-    def ends_with(self, other: object) -> Condition[object]:
-        return self._compare("ends_with", other)
-
-    def like(self, other: object) -> Condition[object]:
-        return self._compare("like", other)
-
-    def length(self) -> Expr[object]:
-        return self._call("length", "integer")
-
-
-class IidExpr[S](Expr[S]): ...
-
-
-class BooleanExpr[S](Expr[S]): ...
-
-
-class IntegerExpr[S](NumericExpr[S]): ...
-
-
-class DecimalExpr[S](FractionExpr[S]): ...
-
-
-class DoubleExpr[S](FractionExpr[S]): ...
-
-
-class DurationExpr[S](Expr[S]): ...
-
-
-class DateExpr[S](OrderedExpr[S]): ...
-
-
-class DateTimeExpr[S](OrderedExpr[S]): ...
-
-
-class DateTimeTZExpr[S](OrderedExpr[S]): ...
-
-
-class IidDescriptor:
-    def __get__(self, obj: Model | None, owner: type[Model]) -> Iid | None | IidExpr[object]:
-        if obj is not None:
-            return obj._iid
-        return IidExpr("string", lambda b: _receiver(owner, b, None).iid())
-
-
-def _receiver(owner: type[Model], context: _Context, bound: _Bound | None) -> _StepThing:
+def _receiver(owner: type[object], context: _Context, bound: _Bound | None) -> _StepThing:
+    if not issubclass(owner, mv.Model):
+        raise _error("invalid_model_identity")
     _package(context._model.__tb_registry__, owner.__tb_registry__)
     if bound is not None:
         return bound._in(context)
@@ -447,115 +326,91 @@ def _receiver(owner: type[Model], context: _Context, bound: _Bound | None) -> _S
     return context._thing
 
 
-class Member:
-    def __init__(self, owner: type[Model], name: str, label: str, bound: _Bound | None) -> None:
-        self._owner = owner
-        self._name = name
-        self._label = label
-        self._bound = bound
+class _IidDescriptor:  # pyright: ignore[reportUnusedClass]
+    @overload
+    def __get__(self, obj: _Bound | None, owner: type[mv.Model]) -> mv.Attribute[Iid]: ...
+    @overload
+    def __get__(self, obj: mv.Model, owner: type[mv.Model]) -> Iid | None: ...
 
-    @property
-    def owner(self) -> type[Model]:
-        return self._owner
-
-    @property
-    def name(self) -> str:
-        return self._name
-
-    def _receiver(self, b: _Context) -> _StepThing:
-        return _receiver(self.owner, b, self._bound)
+    def __get__(
+        self, obj: mv.Model | _Bound | None, owner: type[mv.Model]
+    ) -> Iid | None | mv.Attribute[Iid]:
+        bound = obj if isinstance(obj, _Query) else None
+        if isinstance(obj, mv.Model) and bound is None:
+            return obj._iid
+        model = bound._model if bound is not None else owner
+        return _reference(mv._Iid, lambda b: _receiver(model, b, bound).iid())
 
 
-class RoleExpr[S, P](Member):
-    def __eq__(self, player: _Bound) -> Condition[object]:  # pyright: ignore[reportIncompatibleMethodOverride]
-        return Condition(lambda b: self._receiver(b).links(self._label, player._in(b)))
+def _reference[A: mv.Attribute[object]](
+    cls: type[A], resolve: Callable[[_Context], _StepValue]
+) -> A:
+    attr = object.__new__(cls)
+    attr._reference = resolve
+    return attr
 
 
-class Field[S, A](Expr[S], Member):
-    def __init__(
-        self, owner: type[Model], name: str, domain: str, label: str, bound: _Bound | None
-    ) -> None:
-        Member.__init__(self, owner, name, label, bound)
-        super().__init__(domain, lambda b: self._receiver(b).field(label))
-
-    def present(self) -> Condition[object]:
-        return Condition(lambda b: self._receiver(b).has(self._label))
-
-    def absent(self) -> Condition[object]:
-        return Condition(lambda b: self._receiver(b).lacks(self._label))
-
-
-class StringField[S, A](Field[S, A], StringExpr[S]): ...
+def _domain_class(domain: str) -> type[mv.Attribute[object]]:
+    return {
+        "integer": mv.Integer,
+        "decimal": mv.Decimal,
+        "double": mv.Double,
+        "string": mv.String,
+        "boolean": mv.Boolean,
+        "date": mv.Date,
+        "datetime": mv.DateTime,
+        "datetime-tz": mv.DateTimeTZ,
+        "duration": mv.Duration,
+    }[domain]
 
 
-class BooleanField[S, A](Field[S, A], BooleanExpr[S]): ...
+def _expression(domain: str, resolve: Callable[[_Context], _StepValue]) -> mv.Attribute[object]:  # pyright: ignore[reportUnusedFunction]
+    return _reference(_domain_class(domain), resolve)
 
 
-class IntegerField[S, A](Field[S, A], IntegerExpr[S]): ...
+def _computed(domain: str, value: object) -> mv.Attribute[object]:  # pyright: ignore[reportUnusedFunction]
+    attr = object.__new__(_domain_class(domain))
+    attr._attribute_value = value
+    return attr
 
 
-class DecimalField[S, A](Field[S, A], DecimalExpr[S]): ...
-
-
-class DoubleField[S, A](Field[S, A], DoubleExpr[S]): ...
-
-
-class DurationField[S, A](Field[S, A], DurationExpr[S]): ...
-
-
-class DateField[S, A](Field[S, A], DateExpr[S]): ...
-
-
-class DateTimeField[S, A](Field[S, A], DateTimeExpr[S]): ...
-
-
-class DateTimeTZField[S, A](Field[S, A], DateTimeTZExpr[S]): ...
-
-
-_EXPRS: dict[str, type[Expr[object]]] = {
-    "string": StringExpr,
-    "boolean": BooleanExpr,
-    "integer": IntegerExpr,
-    "decimal": DecimalExpr,
-    "double": DoubleExpr,
-    "duration": DurationExpr,
-    "date": DateExpr,
-    "datetime": DateTimeExpr,
-    "datetime-tz": DateTimeTZExpr,
-}
-_FIELDS: dict[str, type[Field[object, object]]] = {
-    "string": StringField,
-    "boolean": BooleanField,
-    "integer": IntegerField,
-    "decimal": DecimalField,
-    "double": DoubleField,
-    "duration": DurationField,
-    "date": DateField,
-    "datetime": DateTimeField,
-    "datetime-tz": DateTimeTZField,
-}
-
-
-def _member(owner: type[object], name: str, bound: _Bound | None = None) -> Member:
+def _member(  # pyright: ignore[reportUnusedFunction]
+    owner: type[object], name: str, bound: _Bound | None = None
+) -> mv.Attribute[object] | mv.Role[object]:
     if not issubclass(owner, mv.Model):
         raise _error("invalid_model_identity")
-    projected, domain, label = owner.__tb_step_members__[name]
+    _, domain, label = owner.__tb_step_members__[name]
     if domain == "role":
-        return RoleExpr[object, object](owner, projected, label, bound)
-    return _FIELDS[domain](owner, projected, domain, label, bound)
+        marker = next(
+            cast(mv.Role[object], m)
+            for m in owner.model_fields[name].metadata
+            if isinstance(m, mv.Role)
+        )
+        return mv._RoleField(marker, owner, label, bound)
+    attr = cast(type[mv.Attribute[object]], owner.__tb_write_fields__[name][0])
+    field = _reference(attr, lambda b: _receiver(owner, b, bound).field(label))
+    field._presence = lambda b, yes: (
+        _receiver(owner, b, bound).has(label) if yes else _receiver(owner, b, bound).lacks(label)
+    )
+    return field
 
 
-def reachable(
-    source: _Bound,
-    target: _Bound,
-    relation: type[Model],
-    from_role: RoleExpr[object, object],
-    to_role: RoleExpr[object, object],
+def reachable[A: mv.Model, B: mv.Model](
+    source: A,
+    target: B,
+    relation: type[mv.Relation],
+    from_role: mv.Role[A],
+    to_role: mv.Role[B],
     *,
     minimum: int,
     maximum: int,
-) -> Condition[object]:
-    if from_role.owner is not relation or to_role.owner is not relation:
+) -> Condition:
+    if (
+        not isinstance(from_role, mv._RoleField)
+        or not isinstance(to_role, mv._RoleField)
+        or from_role._owner is not relation
+        or to_role._owner is not relation
+    ):
         raise _error("reachable_role_owner_mismatch")
     if not (0 <= minimum <= maximum <= 255):
         raise _error("query_plan_reachable_depth")
@@ -563,8 +418,8 @@ def reachable(
     def resolve(b: _Context) -> _StepCondition:
         _package(b._model.__tb_registry__, relation.__tb_registry__)
         return _StepCondition.reachable(
-            source._in(b),
-            target._in(b),
+            _player(b, source),
+            _player(b, target),
             relation.__type_id__,
             from_role._label,
             to_role._label,
@@ -575,11 +430,10 @@ def reachable(
     return Condition(resolve)
 
 
-def _function[E: Expr[object]](  # pyright: ignore[reportUnusedFunction]
+def _function[E: mv.Attribute[object]](  # pyright: ignore[reportUnusedFunction]
     registry: _ModelRegistry,
     name: str,
     result: type[E],
-    domain: str,
     args: tuple[tuple[str, object], ...],
 ) -> E:
     def resolve(b: _Context) -> _StepValue:
@@ -588,17 +442,7 @@ def _function[E: Expr[object]](  # pyright: ignore[reportUnusedFunction]
             name, [_operand(b, arg_domain, value) for arg_domain, value in args]
         )
 
-    return result(domain, resolve)
+    return _reference(result, resolve)
 
 
-type StringOperand[S] = str | StringExpr[S] | mv.String
-type BooleanOperand[S] = bool | BooleanExpr[S] | mv.Boolean
-type IntegerOperand[S] = int | IntegerExpr[S] | mv.Integer
-type DecimalOperand[S] = Decimal | DecimalExpr[S] | mv.Decimal
-type DoubleOperand[S] = float | DoubleExpr[S] | mv.Double
-type DurationOperand[S] = timedelta | str | DurationExpr[S] | mv.Duration
-type DateOperand[S] = date | str | DateExpr[S] | mv.Date
-type DateTimeOperand[S] = datetime | str | DateTimeExpr[S] | mv.DateTime
-type DateTimeTZOperand[S] = datetime | str | DateTimeTZExpr[S] | mv.DateTimeTZ
-type IidOperand[S] = Iid | IidExpr[S]
-type NumericOperand[S] = IntegerOperand[S] | DecimalOperand[S] | DoubleOperand[S]
+from . import model_values as mv  # noqa: E402

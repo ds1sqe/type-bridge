@@ -176,6 +176,20 @@ fn input(tag: ValueTypeTag) -> String {
         .join(" | ")
 }
 
+/// Generated query names share the public namespace with all model forms.
+fn query_name(projection: &RuntimeProjection, model: &ModelProjection) -> String {
+    let mut name = format!("{}Query", model.target_name().as_str());
+    while projection.models().values().any(|m| {
+        m.target_name().as_str() == name
+            || m.reference_read()
+                .target_name()
+                .is_some_and(|n| n.as_str() == name)
+    }) {
+        name.push('_');
+    }
+    name
+}
+
 struct Module<'a> {
     projection: &'a RuntimeProjection,
     owners: &'a BTreeMap<String, String>,
@@ -236,6 +250,11 @@ impl Module<'_> {
         if !base.starts_with("_tb.") {
             self.use_name(&base);
         }
+        let base = if m.id().kind() == TypeKind::Attribute {
+            format!("{base}[_C]")
+        } else {
+            base
+        };
         let mut body = String::new();
         if !self.stub {
             writeln!(
@@ -312,10 +331,7 @@ impl Module<'_> {
                     let descriptor = if reference || decoded.is_some() {
                         format!("_tb.FieldDescriptor[{read}, {input}, {a}]")
                     } else {
-                        format!(
-                            "_tb.StepDescriptor[{read}, {input}, _s.{}Field[_Self, {a}]]",
-                            attr_base(attr.declaration().value_type().expect("attribute domain"))
-                        )
+                        format!("_StepDescriptor[{read}, {input}, {a}, {a}[_tb.Many]]")
                     };
                     writeln!(
                         body,
@@ -477,9 +493,10 @@ impl Module<'_> {
                             .transpose()?
                             .unwrap_or_else(|| player.clone());
                         let input = if input == "Never" { "_Never" } else { &input };
+                        let players = self.query_players(token.accepted_players().iter());
                         writeln!(
                             body,
-                            "    {escaped}: _tb.StepDescriptor[{}, {}, _s.RoleExpr[_Self, {player}]]{}",
+                            "    {escaped}: _StepDescriptor[{}, {}, _tb.Role[{players}], _tb.Role[{players}]]{}",
                             shape(&accessed, mult),
                             shape(input, mult),
                             if mult.required() { "" } else { " = ..." }
@@ -571,24 +588,31 @@ impl Module<'_> {
         self.seen.insert(name.to_owned());
         Ok(())
     }
+    fn query_players<'b>(&mut self, players: impl Iterator<Item = &'b TypeId>) -> String {
+        let mut queries = Vec::new();
+        for player in players {
+            let name = query_name(self.projection, &self.projection.models()[player]);
+            self.use_name(&name);
+            queries.push(format!("{name}[object]"));
+        }
+        if queries.is_empty() {
+            "_Never".into()
+        } else {
+            queries.join(" | ")
+        }
+    }
+
     fn emit_binding(
         &mut self,
         m: &ModelProjection,
         model: &mut String,
     ) -> Result<String, Diagnostic> {
         let name = m.target_name().as_str();
-        let binding = format!("_{name}Binding");
+        let binding = query_name(self.projection, m);
         let parent = m
             .declaration()
             .parent()
             .map(|id| &self.projection.models()[id]);
-        let base = if let Some(parent) = parent {
-            let ty = format!("_{}Binding", parent.target_name().as_str());
-            self.use_name(&ty);
-            ty
-        } else {
-            "_s.Binding".into()
-        };
         let mut members = String::new();
         let mut metadata = String::new();
         let mut keys = Vec::new();
@@ -610,12 +634,6 @@ impl Module<'_> {
             let field = member_name(raw, self.occupied);
             if self.stub {
                 self.use_name(attr_name);
-                writeln!(
-                    members,
-                    "    @property\n    def {field}(self) -> _s.{}Field[object, {attr_name}]: ...",
-                    attr_base(tag)
-                )
-                .unwrap();
             } else {
                 writeln!(
                     metadata,
@@ -628,23 +646,22 @@ impl Module<'_> {
                 .unwrap();
             }
             let mult = token.multiplicity();
-            let scalar = format!("{attr_name} | {}", input(tag));
-            let expr = format!("{scalar} | _s.{}Expr[object]", attr_base(tag));
+            let raw_input = input(tag);
+            let domain = attr_base(tag);
+            let scalar = format!("{attr_name} | _tb.{domain} | {raw_input}");
+            let expr = format!("_tb.{domain}[_tb.One | _tb.Many] | {raw_input}");
             let many = mult.container() == ProjectedContainer::Sequence;
             let literal = if many {
-                format!("list[{scalar}]")
+                format!("list[{raw_input}]")
             } else {
-                scalar.clone()
+                raw_input
             };
-            let operand = if many { literal.clone() } else { expr };
+            let operand = if many { format!("list[{expr}]") } else { expr };
             let default = if mult.required() { "" } else { " = ..." };
             literals.push(format!("{field}: {literal}{default}"));
             expressions.push(format!("{field}: {operand}{default}"));
             if !many && !token.is_key() {
-                setters.push(format!(
-                    "{field}: {scalar} | _s.{}Expr[_M] = ...",
-                    attr_base(tag)
-                ));
+                setters.push(format!("{field}: {scalar} = ..."));
             }
             if !self.stub {
                 self.use_name(attr_name);
@@ -664,18 +681,7 @@ impl Module<'_> {
             let raw = token.target_name().as_str();
             let role = member_name(raw, self.occupied);
             if self.stub {
-                let mut players = Vec::new();
-                for player in token.accepted_players() {
-                    let ty = self.projection.models()[player].target_name().as_str();
-                    self.use_name(ty);
-                    players.push(ty);
-                }
-                let players = if players.is_empty() {
-                    "_Never".to_owned()
-                } else {
-                    players.join(" | ")
-                };
-                let player = format!("_s.Binding[{players}, object]");
+                let player = self.query_players(token.accepted_players().iter());
                 edges.push(format!("{role}: {player}"));
                 let mult = token.multiplicity();
                 literal_allowed &= !mult.required();
@@ -688,11 +694,6 @@ impl Module<'_> {
                     "{role}: {operand}{}",
                     if mult.required() { "" } else { " = ..." }
                 ));
-                writeln!(
-                    members,
-                    "    @property\n    def {role}(self) -> _s.RoleExpr[object, {players}]: ..."
-                )
-                .unwrap();
             } else {
                 writeln!(
                     metadata,
@@ -720,11 +721,13 @@ impl Module<'_> {
         let mut method = |method: &str, params: &str, result: &str, call: &str| {
             let hint = if restores_exact && method != "subtypes" {
                 "  # pyright: ignore[reportIncompatibleVariableOverride]"
+            } else if parent.is_some() {
+                "  # pyright: ignore[reportIncompatibleMethodOverride]"
             } else {
                 ""
             };
             writeln!(model, "    @classmethod").unwrap();
-            let signature = format!("    def {method}(cls{params}) -> {binding}[_Self, {result}]:");
+            let signature = format!("    def {method}(cls{params}) -> {binding}[{result}]:");
             if self.stub {
                 writeln!(model, "{signature} ...{hint}").unwrap();
             } else {
@@ -734,20 +737,22 @@ impl Module<'_> {
         method(
             "subtypes",
             "",
-            "_s.Many",
-            &format!("_scan_root({binding}[_Self, _s.Many], cls, subtypes=True)"),
+            &format!("list[{name}]"),
+            &format!(
+                "_scan_root(_cast('type[{binding}[list[{name}]]]', {binding}), cls, subtypes=True)"
+            ),
         );
         if !m.declaration().is_abstract() {
             method(
                 "all",
                 "",
-                "_s.Many",
-                &format!("_scan_root({binding}[_Self, _s.Many], cls)"),
+                &format!("list[{name}]"),
+                &format!("_scan_root(_cast('type[{binding}[list[{name}]]]', {binding}), cls)"),
             );
             method(
                 "where",
-                ", *conditions: _s.Condition[_Self]",
-                "_s.Many",
+                ", *conditions: _s.Condition",
+                &format!("list[{name}]"),
                 "cls.all().where(*conditions)",
             );
             if let [(field, attr, tag)] = keys.as_slice() {
@@ -755,9 +760,9 @@ impl Module<'_> {
                 method(
                     "get",
                     &params,
-                    "_s.ByKey",
+                    &format!("{name} | None"),
                     &format!(
-                        "_lookup({binding}[_Self, _s.ByKey], cls, {}, {attr}, value)",
+                        "_lookup(_cast('type[{binding}[{name} | None]]', {binding}), cls, {}, {attr}, value)",
                         python_string(field)?
                     ),
                 );
@@ -826,50 +831,16 @@ impl Module<'_> {
                 }
             }
         }
-        let writable = |model: &ModelProjection| {
-            model
-                .query_tokens()
-                .fields()
-                .values()
-                .filter(|f| {
-                    !f.is_key() && f.multiplicity().container() == ProjectedContainer::Scalar
-                })
-                .map(|f| f.target_name().as_str().to_owned())
-                .collect::<BTreeSet<_>>()
-        };
-        let inherited = parent.map_or_else(BTreeSet::new, writable);
-        let loses_setter = !inherited.is_subset(&writable(m));
-        let restores_setter = !setters.is_empty()
-            && inherited.is_empty()
-            && parent.is_some_and(|p| {
-                std::iter::successors(p.declaration().parent(), |id| {
-                    self.projection.models()[id].declaration().parent()
-                })
-                .any(|id| !writable(&self.projection.models()[id]).is_empty())
-            });
         if !setters.is_empty() {
-            let hint = if restores_setter {
-                "  # pyright: ignore[reportIncompatibleVariableOverride]"
-            } else if self.stub && loses_setter {
-                "  # pyright: ignore[reportIncompatibleMethodOverride]"
-            } else {
-                ""
-            };
             if self.stub {
                 writeln!(
                     members,
-                    "    def set(self, *, {}) -> _s.WriteRows[_M]: ...{hint}",
+                    "    def set(self, *, {}) -> _s.WriteRows[{name}]: ...",
                     setters.join(", ")
                 )
                 .unwrap();
             } else {
-                writeln!(members, "    def set(self, **values: object) -> _s.WriteRows[_M]:{hint}\n        return self._set(values)").unwrap();
-            }
-        } else if loses_setter {
-            if self.stub {
-                members.push_str("    set: _ClassVar[None] = None  # pyright: ignore[reportIncompatibleMethodOverride]\n");
-            } else {
-                members.push_str("    set: _ClassVar[_Unavailable] = _Unavailable('set')  # pyright: ignore[reportIncompatibleMethodOverride]\n");
+                writeln!(members, "    def set(self, **values: object) -> _s.WriteRows[{name}]:\n        return self._set(values)").unwrap();
             }
         }
         if !m.query_tokens().roles().is_empty() {
@@ -888,12 +859,12 @@ impl Module<'_> {
                         }
                         writeln!(
                             members,
-                            "    def {verb}(self, *, {edge}) -> _s.WriteRows[_M]: ...{hint}"
+                            "    def {verb}(self, *, {edge}) -> _s.WriteRows[{name}]: ...{hint}"
                         )
                         .unwrap();
                     }
                 } else {
-                    writeln!(members, "    def {verb}(self, **players: object) -> _s.WriteRows[_M]:\n        return self._edge(players, unlink={unlink})").unwrap();
+                    writeln!(members, "    def {verb}(self, **players: object) -> _s.WriteRows[{name}]:\n        return self._edge(players, unlink={unlink})").unwrap();
                 }
             }
         }
@@ -922,23 +893,43 @@ impl Module<'_> {
             {
                 hide("get");
             }
-            for inherited in p.query_tokens().roles().values() {
+        }
+        if !self.stub
+            && let Some(parent) = parent
+        {
+            for role in parent.query_tokens().roles().values() {
+                let raw = role.target_name().as_str();
                 if !m
                     .query_tokens()
                     .roles()
                     .values()
-                    .any(|r| r.target_name() == inherited.target_name())
-                    && self.stub
+                    .any(|r| r.target_name().as_str() == raw)
                 {
-                    let role = member_name(inherited.target_name().as_str(), self.occupied);
-                    writeln!(members,"    {role}: _ClassVar[None] = None  # pyright: ignore[reportIncompatibleMethodOverride]").unwrap();
+                    let field = member_name(raw, self.occupied);
+                    writeln!(members,"    {field}: _ClassVar[_Unavailable] = _Unavailable({})  # pyright: ignore[reportIncompatibleVariableOverride]", python_string(raw)?).unwrap();
                 }
             }
         }
-        if members.is_empty() {
-            members.push_str("    ...\n");
-        }
-        Ok(format!("class {binding}({base}[_M, _R]):\n{members}\n"))
+        let hint = if m.declaration().is_abstract() {
+            "reportIncompatibleVariableOverride"
+        } else {
+            "reportIncompatibleMethodOverride"
+        };
+        let refine = if self.stub {
+            format!(" ...  # pyright: ignore[{hint}]")
+        } else {
+            format!("  # pyright: ignore[{hint}]\n        return self._where(*conditions)")
+        };
+        // On a query instance where refines the same variable. The inherited
+        // classmethod starts a new scan, so its binding is intentionally different.
+        writeln!(
+            members,
+            "    def where(self, *conditions: _s.Condition) -> _Self:{refine}"
+        )
+        .unwrap();
+        Ok(format!(
+            "class {binding}({name}, _Query[{name}, _R]):\n{members}\n"
+        ))
     }
 }
 
@@ -1023,17 +1014,17 @@ pub(super) fn emit(
         }
         groups.entry(group).or_default().push(model);
     }
-    let mut init = String::new();
-    for (name, group) in &owners {
-        writeln!(init, "from .{group} import {name} as {name}").unwrap();
-    }
     for m in proj
         .models()
         .values()
         .filter(|m| matches!(m.id().kind(), TypeKind::Entity | TypeKind::Relation))
     {
         let name = m.target_name().as_str();
-        owners.insert(format!("_{name}Binding"), owners[name].clone());
+        owners.insert(query_name(proj, m), owners[name].clone());
+    }
+    let mut init = String::new();
+    for (name, group) in &owners {
+        writeln!(init, "from .{group} import {name} as {name}").unwrap();
     }
     for (group, models) in &groups {
         for stub in [false, true] {
@@ -1091,13 +1082,12 @@ pub(super) fn emit(
                     writeln!(out, "from {module} import {ty} as {alias}").unwrap();
                 }
             }
+            if render.code.contains("_StepDescriptor[") {
+                out.push_str("from type_bridge.model_values import _StepDescriptor  # pyright: ignore[reportPrivateUsage]\n");
+            }
             let mut deferred = Vec::new();
             for dep in render.deps {
-                if stub
-                    || (dep.starts_with('_') && dep.ends_with("Binding"))
-                    || bases.contains(dep.as_str())
-                    || owners[&dep].starts_with("_attributes")
-                {
+                if stub || bases.contains(dep.as_str()) || owners[&dep].starts_with("_attributes") {
                     let hint = if dep.starts_with('_') {
                         "  # pyright: ignore[reportPrivateUsage]"
                     } else {
@@ -1118,8 +1108,11 @@ pub(super) fn emit(
                 out.push('\n');
             }
             out.push('\n');
-            if render.code.contains("Binding(") {
-                out.push_str("from typing import TypeVar as _TypeVar\n_M = _TypeVar('_M', bound=_tb.Model, covariant=True)\n_R = _TypeVar('_R', covariant=True)\n\n");
+            if render.code.contains("_Query[") {
+                out.push_str("from type_bridge.steps import _Query  # pyright: ignore[reportPrivateUsage]\nfrom typing import TypeVar as _TypeVar\n_R = _TypeVar('_R', covariant=True)\n\n");
+            }
+            if render.code.contains("[_C]") {
+                out.push_str("from typing_extensions import TypeVar as _TypeVar\n_C = _TypeVar('_C', bound=_tb.One | _tb.Many, default=_tb.One, covariant=True)\n\n");
             }
             out.push_str(&render.code);
             files.push((
@@ -1211,7 +1204,11 @@ fn emit_step_functions(
                 break;
             };
             let name = p.target_name().as_str();
-            typed.push(format!("{name}: _s.{}Operand[_Scope]", attr_base(*tag)));
+            typed.push(format!(
+                "{name}: _tb.{}[_tb.One | _tb.Many] | {}",
+                attr_base(*tag),
+                input(*tag)
+            ));
             args.push(format!("({}, {name}),", python_string(step_domain(*tag))?));
         }
         if args.len() != f.parameters().len() {
@@ -1219,26 +1216,37 @@ fn emit_step_functions(
         }
         let name = f.target_name().as_str();
         let params = typed.join(", ");
-        let scope = if args.is_empty() { "object" } else { "_Scope" };
-        let expr = format!("_s.{}Expr[{scope}]", attr_base(*result));
+        let expr = format!("_tb.{}", attr_base(*result));
         let signature = format!("def {name}({params}) -> {expr}");
         writeln!(
             code,
-            "{signature}:\n    from . import _registry  # pyright: ignore[reportPrivateUsage]\n    return _function(_registry, {}, {expr}, {}, ({}))\n",
+            "{signature}:\n    from . import _registry  # pyright: ignore[reportPrivateUsage]\n    return _function(_registry, {}, {expr}, ({}))\n",
             python_string(f.id().label().as_str())?,
-            python_string(step_domain(*result))?,
             args.join(" ")
         )
         .unwrap();
-        writeln!(stub, "{signature}: ...").unwrap();
+        if args.is_empty() {
+            writeln!(stub, "{signature}: ...").unwrap();
+        } else {
+            let single = params.replace("[_tb.One | _tb.Many]", "");
+            writeln!(stub,"@_overload\ndef {name}({single}) -> {expr}: ...  # pyright: ignore[reportOverlappingOverload]\n@_overload\ndef {name}({params}) -> {expr}[_tb.Many]: ...").unwrap();
+        }
     }
     if code.is_empty() {
         return Ok(false);
     }
-    let mut header =
-        String::from("from __future__ import annotations\nfrom type_bridge import steps as _s\n");
-    if stub.contains("[_Scope]") {
-        header.push_str("from typing_extensions import TypeVar as _TypeVar\n_Scope = _TypeVar('_Scope', default=object)\n");
+    let mut header = String::from(
+        "from __future__ import annotations\nfrom type_bridge import model_values as _tb\n",
+    );
+    for (ty, module) in [
+        ("date", "datetime"),
+        ("datetime", "datetime"),
+        ("timedelta", "datetime"),
+        ("Decimal", "decimal"),
+    ] {
+        if stub.contains(&format!("_{ty}")) {
+            writeln!(header, "from {module} import {ty} as _{ty}").unwrap();
+        }
     }
     files.push((
         "models/functions.py".into(),
@@ -1248,7 +1256,14 @@ fn emit_step_functions(
     ));
     files.push((
         "models/functions.pyi".into(),
-        finish(format!("{header}\n{stub}")),
+        finish(format!(
+            "{header}{}\n{stub}",
+            if stub.contains("@_overload") {
+                "from typing import overload as _overload\n"
+            } else {
+                ""
+            }
+        )),
     ));
     Ok(true)
 }

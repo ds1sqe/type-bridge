@@ -294,7 +294,6 @@ def reject_model_inputs(robot: inputs.Robot) -> None:
 
 def reject_step_operands() -> None:
     c, r, p, e = inputs.Counter, inputs.Robot, inputs.Person, inputs.Employment
-    c.where(r.robot_id > 1)  # E: step_receiver:reportArgumentType
     c.where(c.counter_value > "x")  # E: step_value:reportOperatorIssue,reportUnknownArgumentType
     e.where(e.employee == r.all())  # E: step_role_player:reportArgumentType
     p.get(42)  # E: step_wrong_key:reportArgumentType

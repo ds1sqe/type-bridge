@@ -35,6 +35,7 @@ from type_bridge_core import (
     QueryCancellation,
     QueryExecutionResourceLimits,
     TypeBridgeError,
+    _StepProgram,
     blocking,
 )
 
@@ -3251,6 +3252,33 @@ def test_sdk_serialization_live(
     )
     employment_manager.delete(employment)
     person_manager.delete(person)
+
+
+def test_generated_step_bulk_update_uses_target_row_live(
+    clean_db: Database, generated_package: ModuleType
+) -> None:
+    _, provider_schema, _ = _acceptance_contract(clean_db)
+    clean_db.execute_query(provider_schema.read_text(), transaction_type="schema")
+    models = importlib.import_module(f"{generated_package.__name__}.models")
+    counter = models.Counter
+    loaded = counter(counter_value=3)
+    create = counter.insert(counter_value=loaded.counter_value)
+    registry = counter.__tb_registry__
+    program = _StepProgram(create._step, registry)
+    assert json.loads(program.result_json())["kind"] == "rows"
+    with clean_db.staged_transaction() as transaction:
+        inserted = program.stage(transaction)
+    rows = json.loads(inserted.outcome_json())["models"]["rows"]
+    assert isinstance(rows, list) and len(rows) == 1
+
+    clean_db.execute_query("insert $c isa counter, has counter_value 5;", transaction_type="write")
+    counters = counter.all()
+    update = counters.set(counter_value=counter.counter_value * 2)
+    with clean_db.staged_transaction() as transaction:
+        updated = _StepProgram(update._step, registry).stage(transaction)
+    assert json.loads(updated.outcome_json())["rows"] == 2
+    stored = generated_package.Counter.manager(clean_db).all()
+    assert sorted(c.counter_value.value for c in stored) == [6, 10]
 
 
 def test_generated_temporal_fidelity_live(

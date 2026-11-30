@@ -75,6 +75,7 @@ from type_bridge_core import DynamicExpr, Pending
 from type_bridge_core import Transaction as StagedTransaction
 
 from type_bridge import Iid, steps
+from type_bridge import model_values as mv
 from type_bridge.model_values import FieldToken as InputField
 from type_bridge.session import Database
 
@@ -591,9 +592,7 @@ assert_type(DynamicExpr.iid(Iid("0xa1")), DynamicExpr)
 def pydantic_constructors(person: inputs.Person) -> None:
     assert_type(inputs.Counter(counter_value=7).counter_value, inputs.CounterValue)
     assert_type(inputs.Counter(counter_value=inputs.CounterValue(7)), inputs.Counter)
-    assert_type(
-        inputs.Counter.counter_value, steps.IntegerField[inputs.Counter, inputs.CounterValue]
-    )
+    assert_type(inputs.Counter.counter_value, inputs.CounterValue)
     assert_type(inputs.Employment(employee=person).employee, inputs.Person)
     assert_type(
         inputs.Container(item=[inputs.Event(subject=person)]).item,
@@ -603,18 +602,18 @@ def pydantic_constructors(person: inputs.Person) -> None:
 
 def model_bindings(iid: Iid) -> None:
     person = inputs.Person.get(inputs.Identifier("P1"))
-    assert_type(inputs.Person.nickname, steps.StringField[inputs.Person, inputs.Nickname])
+    assert_type(inputs.Person.nickname, inputs.Nickname)
     counter = inputs.Counter.where(inputs.Counter.counter_value > person.score)
     assert_type(inputs.PersonRef.identifier, InputField[inputs.Identifier])
-    assert_type(person.score, steps.IntegerField[object, inputs.Score])
-    assert_type(1 - person.score, steps.IntegerExpr[object])
-    assert_type(person.score + 1, steps.IntegerExpr[object])
-    assert_type(person.score * person.val_decimal, steps.DecimalExpr[object])
-    assert_type(person.val_decimal % 2, steps.DoubleExpr[object])
-    assert_type(person.val_double.ceil(), steps.IntegerExpr[object])
-    assert_type(person.identifier.length(), steps.IntegerExpr[object])
-    assert_type(inputs.Counter.iid == iid, steps.Condition[inputs.Counter])
-    assert_type(person.iid == iid, steps.Condition[object])
+    assert_type(person.score, inputs.Score)
+    assert_type(1 - person.score, mv.Integer)
+    assert_type(person.score + 1, mv.Integer)
+    assert_type(person.score * person.val_decimal, mv.Decimal)
+    assert_type(person.val_decimal % 2, mv.Double)
+    assert_type(person.val_double.ceil(), mv.Integer)
+    assert_type(person.identifier.length(), mv.Integer)
+    assert_type(inputs.Counter.iid == iid, steps.Condition)
+    assert_type(person.iid == iid, steps.Condition)
     counter.where((inputs.Counter.counter_value > 0) & ~(person.score == 1))
     inputs.Actor.subtypes().where(inputs.Actor.nickname.present())
     person.where(person.is_(inputs.Person), inputs.Person.aliases.absent())

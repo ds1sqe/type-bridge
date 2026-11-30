@@ -166,8 +166,8 @@ def test_construction_and_registries(generated: ModuleType) -> None:
     item = m.Item(
         sku="abc", stock=2**63 - 1, tags=["a", "b"], get_="method", field_model_dump="value"
     )
-    assert m.Item.sku.name == "sku" and m.Item.sku.owner is m.Item
-    assert m.Item.get_.name == "get"
+    assert type(m.Item.sku) is m.Sku
+    assert type(m.Item.get_) is m.Get
     assert runtime.Key in m.Item.model_fields["sku"].metadata
     assert runtime.Card(0, 2) in m.Item.model_fields["tags"].metadata
     assert any(
@@ -316,7 +316,12 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
             (owns("tags"), text("b")),
         ]
         step, _ = native(m.Item.__type_id__, fields, [])
-        check(make(sku="new", stock=m.Stock(4), get_="x", tags=["a", "b"]), step, "one")
+        check(make(sku="new", stock=4, get_="x", tags=["a", "b"]), step, "one")
+        loaded = m.Item(sku="loaded", stock=4)
+        rows = make(sku="new", stock=loaded.stock, get_="x", tags=["a", "b"])
+        assert isinstance(rows, WriteRows)
+        check(rows, step, "rows")
+        assert isinstance(make(sku="new", stock=loaded.stock.value), Inserted)
         step, _ = native(
             m.Item.__type_id__,
             [(owns("sku"), text("new")), (owns("stock"), i._thing.field("stock"))],
@@ -325,10 +330,10 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
         check(make(sku="new", stock=i.stock), step, "rows")
     # A schema function can have a computed value with no matched input.
     constant = m.Item.insert(sku="new", stock=m.functions.increment(1))
-    assert isinstance(constant, Inserted)
+    assert isinstance(constant, WriteRows)
     assert (
         json.loads(_StepProgram(constant._step, m.Item.__tb_registry__).result_json())["kind"]
-        == "one"
+        == "rows"
     )
     assert isinstance(m.Item.put(sku="new", stock=m.functions.increment(i.stock)), WriteRows)
     check(p.link(product=i), p._thing.step().link(p._thing, role, i._thing), "rows")
@@ -365,3 +370,47 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
     ]:
         with pytest.raises(TypeBridgeError, match=code):
             operation()
+
+
+def test_query_and_loaded_scalar_values(generated: ModuleType) -> None:
+    m = generated
+    query = m.Item.get("x")
+    loaded = m.Item(sku="x", stock=4)
+    assert m.Purchase.product.card == runtime.Card(1, 1)
+    assert type(query) is m.ItemQuery and isinstance(query, m.Item)
+    assert type(m.Item.stock) is type(query.stock) is type(loaded.stock) is m.Stock
+    assert loaded.stock > 0 and not (loaded.stock < 0)
+    assert type(loaded.stock - 1) is runtime.Integer and (loaded.stock - 1).value == 3
+    assert loaded == loaded.model_copy(deep=True)
+    assert loaded == m.Item.model_validate(loaded.model_dump())
+
+
+def test_plan_field_rejects_value_access(generated: ModuleType) -> None:
+    with pytest.raises(TypeBridgeError, match="step_field_has_no_value"):
+        _ = generated.Item.get("x").stock.value
+
+
+def test_plan_condition_rejects_truth_testing(generated: ModuleType) -> None:
+    with pytest.raises(TypeBridgeError, match="condition_used_as_bool"):
+        bool(generated.Item.get("x").stock > 0)
+
+
+def test_class_field_requires_its_owner(generated: ModuleType) -> None:
+    with pytest.raises(TypeBridgeError, match="step_class_field_owner_mismatch"):
+        generated.Item.where(generated.Meter.stock > 0)
+
+
+def test_query_rejected_where_loaded_model_required(generated: ModuleType) -> None:
+    m = generated
+    query = m.Item.get("x")
+    for use in (
+        query.model_dump,
+        query.model_dump_json,
+        query.encode_create,
+        query.encode_snapshot,
+        lambda: m.Purchase(product=query),
+        lambda: m.Item.model_validate(query),
+        lambda: m.Item.__tb_registry__.validate_create(m.Item, query),
+    ):
+        with pytest.raises(TypeBridgeError, match="step_binding_requires_loaded_model"):
+            use()

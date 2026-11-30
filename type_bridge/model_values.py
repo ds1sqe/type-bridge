@@ -1,4 +1,4 @@
-# pyright: strict
+# pyright: strict, reportPrivateUsage=false
 """Schema-independent building blocks of a generated package's models submodule."""
 
 from __future__ import annotations
@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal as DecimalValue
 from decimal import InvalidOperation
-from typing import ClassVar, Self, Unpack, cast
+from typing import ClassVar, Generic, Self, Unpack, cast
 
 from pydantic import (
     BaseModel,
@@ -20,11 +20,54 @@ from pydantic.fields import FieldInfo
 from pydantic_core import core_schema
 from type_bridge_core import (
     Iid,
+    _error,
     _ModelRegistry,  # pyright: ignore[reportPrivateUsage]
 )
+from typing_extensions import TypeVar
+
+from . import steps as _s
+from ._step_values import _Fraction, _Numeric, _Ordered, _Scalar, _Text
 
 
-class Attribute[V]:
+class One:
+    """Cardinality of a class field or a field of a unique binding."""
+
+
+class Many:
+    """Cardinality of a field read from a scan."""
+
+
+__all__ = [
+    "Attribute",
+    "Boolean",
+    "Card",
+    "Date",
+    "DateTime",
+    "DateTimeTZ",
+    "Decimal",
+    "DecodedCreate",
+    "Double",
+    "Duration",
+    "Entity",
+    "FieldDescriptor",
+    "FieldToken",
+    "Flag",
+    "Integer",
+    "Key",
+    "Many",
+    "Model",
+    "One",
+    "Reference",
+    "Relation",
+    "Role",
+    "String",
+]
+
+
+_C = TypeVar("_C", bound=One | Many, covariant=True, default=One)
+
+
+class Attribute[V](_Scalar):
     """Nominal scalar validated by its package's native projection codec."""
 
     __slots__ = ("_attribute_value",)
@@ -41,6 +84,10 @@ class Attribute[V]:
     @property
     def value(self) -> V:
         """Return the exact Python value, raising on a lossy temporal conversion."""
+        if self._reference is not None:
+            raise _error("step_field_has_no_value")
+        if not hasattr(self, "__tb_registry__"):
+            return cast(V, self._attribute_value)
         return cast(
             V, self.__tb_registry__.attribute_native_value(type(self), self._attribute_value)
         )
@@ -48,24 +95,25 @@ class Attribute[V]:
     @property
     def canonical(self) -> str | None:
         """Return lossless temporal text, including month or nanosecond precision."""
+        if self._reference is not None:
+            raise _error("step_field_has_no_value")
+        if not hasattr(self, "__tb_registry__"):
+            return None
         return self.__tb_registry__.attribute_canonical_text(type(self), self._attribute_value)
 
     def runtime_attribute_value(self) -> object:
+        if self._reference is not None:
+            raise _error("step_field_has_no_value")
         return self._attribute_value
 
     def encode_attribute(self) -> bytes:
+        if self._reference is not None:
+            raise _error("step_field_has_no_value")
         return self.__tb_registry__.encode("attribute", self)
 
     @classmethod
     def decode_attribute(cls, data: bytes) -> Self:
         return cast(Self, cls.__tb_registry__.decode("attribute", cls, data))
-
-    def __eq__(self, other: object) -> bool:
-        if type(other) is not type(self):
-            return False
-        return (self.canonical or self._attribute_value) == (
-            other.canonical or other._attribute_value
-        )
 
     @classmethod
     def __get_pydantic_core_schema__(
@@ -73,6 +121,7 @@ class Attribute[V]:
     ) -> core_schema.CoreSchema:
         def validate(value: object, info: core_schema.ValidationInfo) -> Self:
             if type(value) is cls:
+                value.runtime_attribute_value()
                 return value
             if info.mode == "json" and cls._domain == "decimal" and isinstance(value, str):
                 try:
@@ -106,19 +155,19 @@ class Attribute[V]:
         )
 
 
-class String(Attribute[str]):
+class String(_Text, Attribute[str], Generic[_C]):  # noqa: UP046 - default on Python 3.12
     _domain = "string"
 
 
-class Boolean(Attribute[bool]):
+class Boolean(Attribute[bool], Generic[_C]):  # noqa: UP046 - default on Python 3.12
     _domain = "boolean"
 
 
-class Integer(Attribute[int]):
+class Integer(_Numeric, Attribute[int], Generic[_C]):  # noqa: UP046 - default on Python 3.12
     _domain = "integer"
 
 
-class Double(Attribute[float]):
+class Double(_Fraction, Attribute[float], Generic[_C]):  # noqa: UP046 - default on Python 3.12
     _domain = "double"
 
     def __init__(self, value: object) -> None:
@@ -136,24 +185,28 @@ class Double(Attribute[float]):
         super().__init__(value)
 
 
-class Decimal(Attribute[DecimalValue]):
+class Decimal(_Fraction, Attribute[DecimalValue], Generic[_C]):  # noqa: UP046 - default on Python 3.12
     _domain = "decimal"
 
 
-class Date(Attribute[date]):
+class Date(_Ordered, Attribute[date], Generic[_C]):  # noqa: UP046 - default on Python 3.12
     _domain = "date"
 
 
-class DateTime(Attribute[datetime]):
+class DateTime(_Ordered, Attribute[datetime], Generic[_C]):  # noqa: UP046 - default on Python 3.12
     _domain = "datetime"
 
 
-class DateTimeTZ(Attribute[datetime]):
+class DateTimeTZ(_Ordered, Attribute[datetime], Generic[_C]):  # noqa: UP046 - default on Python 3.12
     _domain = "datetime_tz"
 
 
-class Duration(Attribute[timedelta]):
+class Duration(Attribute[timedelta], Generic[_C]):  # noqa: UP046 - default on Python 3.12
     _domain = "duration"
+
+
+class _Iid(Attribute[Iid]):  # pyright: ignore[reportUnusedClass]
+    _domain = "string"
 
 
 @dataclass(frozen=True)
@@ -190,6 +243,25 @@ class Role[P]:
     read: str | None = None
 
 
+class _RoleField(Role[object]):  # pyright: ignore[reportUnusedClass]
+    """Role metadata bound to an occurrence in a step."""
+
+    def __init__(
+        self, marker: Role[object], owner: type[Model], label: str, bound: _s._Bound | None
+    ):
+        super().__init__(marker.name, marker.player, marker.card, marker.sequence, marker.read)
+        self._owner = owner
+        self._label = label
+        self._bound = bound
+
+    def __eq__(self, other: object) -> _s.Condition:  # pyright: ignore[reportIncompatibleMethodOverride]
+        return _s.Condition(
+            lambda b: _s._receiver(self._owner, b, self._bound).links(
+                self._label, _s._player(b, other)
+            )
+        )
+
+
 @dataclass(frozen=True)
 class FieldToken[V]:
     """The owning generated class and the projected member's name."""
@@ -198,7 +270,7 @@ class FieldToken[V]:
     name: str
 
 
-class StepDescriptor[R, W, V]:
+class _StepDescriptor[R, W, V, VM]:
     """Return the schema token on a class and the stored field on an instance."""
 
     def __init__(self, name: str, token: V) -> None:
@@ -208,6 +280,9 @@ class StepDescriptor[R, W, V]:
     def __get__(self, obj: object, owner: type[object]) -> V | R:
         if obj is None:
             return self.token
+        if isinstance(obj, _s._Query):
+            query = cast(_s._Bound, obj)
+            return cast(V, _s._member(query._model, self.name, query))
         return cast(R, vars(obj)[self.name])
 
     def __set__(self, obj: object, value: W) -> None:
@@ -215,7 +290,7 @@ class StepDescriptor[R, W, V]:
         setattr(obj, self.name, value)
 
 
-class FieldDescriptor[R, W, V](StepDescriptor[R, W, FieldToken[V]]):
+class FieldDescriptor[R, W, V](_StepDescriptor[R, W, FieldToken[V], FieldToken[V]]):
     """A plain field token for references and previously generated packages."""
 
     def __init__(self, owner: type[object], name: str, projected: str) -> None:
@@ -236,7 +311,19 @@ class Model(BaseModel):
     def iid(self) -> Iid | None:
         return self._iid
 
+    def model_dump(self, **kwargs: object) -> dict[str, object]:
+        if isinstance(self, _s._Query):
+            raise _error("step_binding_requires_loaded_model")
+        return super().model_dump(**kwargs)  # pyright: ignore[reportArgumentType]
+
+    def model_dump_json(self, **kwargs: object) -> str:
+        if isinstance(self, _s._Query):
+            raise _error("step_binding_requires_loaded_model")
+        return super().model_dump_json(**kwargs)  # pyright: ignore[reportArgumentType]
+
     def runtime_values(self) -> dict[str, object]:
+        if isinstance(self, _s._Query):
+            raise _error("step_binding_requires_loaded_model")
         aliases = {escaped: original for original, escaped in self.__tb_field_names__.items()}
         return {
             aliases.get(name, name): tuple(cast(list[object], value))
@@ -272,6 +359,8 @@ class Model(BaseModel):
 
     @model_validator(mode="after")
     def _validate_projected_input(self) -> Self:
+        if isinstance(self, _s._Query):
+            raise _error("step_binding_requires_loaded_model")
         if self.__model_form__ == "complete":
             self.__tb_registry__.validate_create(type(self), self)
         return self
@@ -368,7 +457,6 @@ def _install(  # pyright: ignore[reportUnusedFunction]
     structs: list[type[object]],
     decoded_creates: dict[type[Model], type[DecodedCreate]] | None = None,
 ) -> _ModelRegistry:
-    from .steps import IidDescriptor, _member  # pyright: ignore[reportPrivateUsage]
 
     namespace = {c.__name__: c for pair in models for c in pair if c is not None}
     decoded_creates = decoded_creates or {}
@@ -394,11 +482,11 @@ def _install(  # pyright: ignore[reportUnusedFunction]
             for name in cls.model_fields:
                 token_name = projected_names.get(name, name)
                 descriptor = (
-                    StepDescriptor[object, object, object](name, _member(cls, name))
+                    _StepDescriptor[object, object, object, object](name, _s._member(cls, name))
                     if name in cls.__tb_step_members__
                     else FieldDescriptor[object, object, object](cls, name, token_name)
                 )
                 type.__setattr__(cls, name, descriptor)
             if issubclass(cls, _Thing):
-                type.__setattr__(cls, "iid", IidDescriptor())
+                type.__setattr__(cls, "iid", _s._IidDescriptor())
     return registry

@@ -1061,7 +1061,7 @@ def test_root_artifacts_require_complete_source_inventory(tmp_path: Path) -> Non
     assert {"type_bridge/model_values.py", "type_bridge/model_values.pyi"} <= SPECS[
         "root"
     ].wheel_members
-    assert {"type_bridge/steps.py", "type_bridge/steps.pyi"} <= SPECS["root"].wheel_members
+    assert {"type_bridge/steps.py", "type_bridge/_step_values.py"} <= SPECS["root"].wheel_members
     assert "type_bridge/plan/core.py" in SPECS["root"].wheel_members
     assert "type_bridge/debug.py" in SPECS["root"].wheel_members
     assert "type_bridge/query_v2.py" not in SPECS["root"].wheel_members

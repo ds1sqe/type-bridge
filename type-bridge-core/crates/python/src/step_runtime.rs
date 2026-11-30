@@ -213,6 +213,34 @@ impl PyStepValue {
         Ok(Self(Value::literal(literal_value(value_type, value)?)))
     }
 
+    /// Compare lossless loaded temporal values without passing through the
+    /// microsecond resolution and year range of Python's datetime classes.
+    #[staticmethod]
+    fn compare_temporal(
+        domain: &str,
+        left: &Bound<'_, PyAny>,
+        comparator: &str,
+        right: &Bound<'_, PyAny>,
+    ) -> PyResult<bool> {
+        let left = literal_value(domain, left)?;
+        let right = literal_value(domain, right)?;
+        let order = left.semantic_cmp_same_domain(&right);
+        Ok(match comparator {
+            "equal" => order.map_or(left == right, |o| o.is_eq()),
+            "not_equal" => order.map_or(left != right, |o| !o.is_eq()),
+            "less" => order.is_some_and(|o| o.is_lt()),
+            "less_or_equal" => order.is_some_and(|o| o.is_le()),
+            "greater" => order.is_some_and(|o| o.is_gt()),
+            "greater_or_equal" => order.is_some_and(|o| o.is_ge()),
+            _ => {
+                return Err(invalid(
+                    ErrorCode::PLAN_BUILDER_EXPR_INVALID,
+                    "unknown temporal comparator",
+                ));
+            }
+        })
+    }
+
     /// `lhs op rhs`, `op` one of `add`, `sub`, `mul`, `div`, `mod`, `pow`.
     #[staticmethod]
     fn arith(op: &str, lhs: PyRef<'_, Self>, rhs: PyRef<'_, Self>) -> PyResult<Self> {
@@ -402,23 +430,25 @@ impl PyStep {
 }
 
 /// Insert a thing of `type_json`; returns the step and the thing it creates.
-#[pyfunction]
+#[pyfunction(signature = (type_json, fields, players, *, rows=false))]
 fn _step_insert(
     type_json: &str,
     fields: Vec<(String, PyRef<'_, PyStepValue>)>,
     players: Vec<(String, PyRef<'_, PyStepThing>)>,
+    rows: bool,
 ) -> PyResult<(PyStep, PyStepThing)> {
-    create(type_json, fields, players, false)
+    create(type_json, fields, players, false, rows)
 }
 
 /// Insert a thing of `type_json` unless an equal one exists.
-#[pyfunction]
+#[pyfunction(signature = (type_json, fields, players, *, rows=false))]
 fn _step_put(
     type_json: &str,
     fields: Vec<(String, PyRef<'_, PyStepValue>)>,
     players: Vec<(String, PyRef<'_, PyStepThing>)>,
+    rows: bool,
 ) -> PyResult<(PyStep, PyStepThing)> {
-    create(type_json, fields, players, true)
+    create(type_json, fields, players, true, rows)
 }
 
 /// Insert one thing of `type_json` per row of literal fields; a statement
@@ -451,6 +481,7 @@ fn create(
     fields: Vec<(String, PyRef<'_, PyStepValue>)>,
     players: Vec<(String, PyRef<'_, PyStepThing>)>,
     put: bool,
+    rows: bool,
 ) -> PyResult<(PyStep, PyStepThing)> {
     let players = players
         .into_iter()
@@ -462,6 +493,7 @@ fn create(
         type_bridge_contract::query_steps::insert
     };
     let (step, thing) = create(type_id(type_json)?, self::fields(fields)?, players);
+    let step = if rows { step.created_rows() } else { step };
     Ok((PyStep(step), PyStepThing(thing)))
 }
 

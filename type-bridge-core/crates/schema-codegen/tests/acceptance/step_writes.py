@@ -9,21 +9,38 @@ from input_models.models import (
     FinalItem,
     FinalItemRef,
     Item,
+    ItemQuery,
     ItemRef,
     Purchase,
     PurchaseDecodedCreate,
     PurchaseRef,
     Sample,
     Sku,
+    Stock,
 )
 
+from type_bridge import model_values as mv
 from type_bridge import steps
 
 
-def check_writes(value: int | steps.IntegerExpr[object], wire: bytes) -> None:
+def check_writes(value: int | mv.Integer, wire: bytes) -> None:
     item = Item.get("A")
+    assert_type(item, ItemQuery[Item | None])
+    assert_type(item.stock, Stock)
+    assert_type(Item.stock, Stock)
+    assert_type(Item.all().stock, Stock[mv.Many])
+    assert_type(Item.all().stock * 2, mv.Integer[mv.Many])
+    assert_type(2 * Item.all().stock, mv.Integer[mv.Many])
+    assert_type(item.stock - 1, mv.Integer)
+    assert_type(item.stock - Item.all().stock, mv.Integer[mv.Many])
     purchase = Purchase.all()
     assert_type(Item.insert(sku="A", stock=1), steps.Inserted[Item])
+    loaded = Item(sku="L", stock=1)
+    assert_type(Item.put(sku="B", stock=loaded.stock), steps.WriteRows[Item])
+    assert_type(Item.put(sku="B", stock=loaded.stock.value), steps.Inserted[Item])
+    assert_type(Item.put(sku="B", stock=Item.all().stock), steps.WriteRows[Item])
+    assert_type(Item.all().set(stock=Item.stock * 2), steps.WriteRows[Item])
+    assert_type(Item.put(sku="A", stock=value), steps.WriteRows[Item])
     assert_type(Item.put(sku=Sku("A"), stock=value), steps.WriteRows[Item])
     assert_type(Item.insert(sku="B", stock=item.stock), steps.WriteRows[Item])
     assert_type(Purchase.insert(product=item), steps.WriteRows[Purchase])
@@ -55,5 +72,9 @@ def rejected(wire: bytes) -> None:
     Purchase.insert(product=Sample.all())  # E: insert_player:reportArgumentType
     Purchase.all().link(product=Sample.all())  # E: link_player:reportArgumentType
     Purchase.all().unlink(product=Item(sku="A", stock=1))  # E: unlink_instance:reportArgumentType
+    many = Item.all()
+    Item.get("L").set(stock=many.stock)  # E: set_many_value:reportArgumentType
+    Item.get("L").set(stock=many.stock * 2)  # E: set_many_computation:reportArgumentType
+    many.set(stock=many.stock * 2)  # E: set_own_many:reportArgumentType
     ref = Purchase.decode_create(wire).product
     Purchase(product=ref)  # E: reference_is_not_complete:reportArgumentType
