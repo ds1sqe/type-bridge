@@ -157,6 +157,13 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
             receipt(&p, None, Some(p.field(attr("tag")))),
         ),
         (
+            "set-from-multi-valued-field",
+            get("person", "A").set(vec![(
+                field("person", "status"),
+                get("person", "A").field(attr("tag")),
+            )]),
+        ),
+        (
             "multi-valued-sort",
             set.clone()
                 .sort(vec![(other.field(attr("tag")), OrderDirection::Ascending)]),
