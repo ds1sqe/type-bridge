@@ -35,6 +35,7 @@ _debug_flush = type_bridge_core._debug_flush
 # The error for a table code, raised by host code.
 _error = type_bridge_core._error
 # The plan builder's native seam; `type_bridge.plan` is its public surface.
+_ModelRegistry = type_bridge_core._ModelRegistry
 _PlanBuilderCore = type_bridge_core._PlanBuilderCore
 _Plan = type_bridge_core._Plan
 # Statements written as steps: the native layer under the typed step surface.

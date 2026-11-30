@@ -35,6 +35,14 @@ impl PyIid {
             .is_ok_and(|other| self.inner == other.inner)
     }
 
+    fn __copy__(slf: Py<Self>) -> Py<Self> {
+        slf
+    }
+
+    fn __deepcopy__(slf: Py<Self>, _memo: &Bound<'_, PyAny>) -> Py<Self> {
+        slf
+    }
+
     fn __hash__(&self) -> u64 {
         let mut state = std::collections::hash_map::DefaultHasher::new();
         self.inner.hash(&mut state);

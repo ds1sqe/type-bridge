@@ -1,0 +1,360 @@
+# pyright: strict
+"""Schema-independent building blocks of a generated package's models submodule."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from decimal import Decimal as DecimalValue
+from decimal import InvalidOperation
+from typing import ClassVar, Self, Unpack, cast
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    GetCoreSchemaHandler,
+    PrivateAttr,
+    model_validator,
+)
+from pydantic.fields import FieldInfo
+from pydantic_core import core_schema
+from type_bridge_core import (
+    Iid,
+    _ModelRegistry,  # pyright: ignore[reportPrivateUsage]
+)
+
+
+class Attribute[V]:
+    """Nominal scalar validated by its package's native projection codec."""
+
+    __slots__ = ("_attribute_value",)
+    __tb_registry__: ClassVar[_ModelRegistry]
+    __model_form__: ClassVar[str] = "complete"
+    __type_id__: ClassVar[str]
+    _attribute_value: object
+    _domain: ClassVar[str]
+
+    def __init__(self, value: object) -> None:
+        self.__tb_registry__.validate_attribute_value(type(self), value)
+        self._attribute_value = value
+
+    @property
+    def value(self) -> V:
+        """Return the exact Python value, raising on a lossy temporal conversion."""
+        return cast(
+            V, self.__tb_registry__.attribute_native_value(type(self), self._attribute_value)
+        )
+
+    @property
+    def canonical(self) -> str | None:
+        """Return lossless temporal text, including month or nanosecond precision."""
+        return self.__tb_registry__.attribute_canonical_text(type(self), self._attribute_value)
+
+    def runtime_attribute_value(self) -> object:
+        return self._attribute_value
+
+    def encode_attribute(self) -> bytes:
+        return self.__tb_registry__.encode("attribute", self)
+
+    @classmethod
+    def decode_attribute(cls, data: bytes) -> Self:
+        return cast(Self, cls.__tb_registry__.decode("attribute", cls, data))
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not type(self):
+            return False
+        return (self.canonical or self._attribute_value) == (
+            other.canonical or other._attribute_value
+        )
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source: object, handler: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        def validate(value: object, info: core_schema.ValidationInfo) -> Self:
+            if type(value) is cls:
+                return value
+            if info.mode == "json" and cls._domain == "decimal" and isinstance(value, str):
+                try:
+                    value = DecimalValue(value)
+                except InvalidOperation:
+                    pass  # Let the projection reject malformed decimal text.
+            return cls(value)
+
+        def dump(value: Self, info: core_schema.SerializationInfo) -> object:
+            canonical = value.canonical
+            if canonical is not None:
+                if info.mode == "json":
+                    return canonical
+                try:
+                    return value.value
+                except ValueError:
+                    return canonical
+            if info.mode == "json" and cls._domain == "decimal":
+                return str(value._attribute_value)
+            return value._attribute_value
+
+        json_schema = {
+            "integer": core_schema.int_schema(),
+            "double": core_schema.float_schema(),
+            "boolean": core_schema.bool_schema(),
+        }.get(cls._domain, core_schema.str_schema())
+        return core_schema.with_info_plain_validator_function(
+            validate,
+            json_schema_input_schema=json_schema,
+            serialization=core_schema.plain_serializer_function_ser_schema(dump, info_arg=True),
+        )
+
+
+class String(Attribute[str]):
+    _domain = "string"
+
+
+class Boolean(Attribute[bool]):
+    _domain = "boolean"
+
+
+class Integer(Attribute[int]):
+    _domain = "integer"
+
+
+class Double(Attribute[float]):
+    _domain = "double"
+
+    def __init__(self, value: object) -> None:
+        # Python admits integers where a float is annotated. Convert only
+        # losslessly. The projection validates the resulting scalar or rejects
+        # the original out-of-domain input with its standard diagnostic.
+        if type(value) is int:
+            try:
+                candidate = float(value)
+            except OverflowError:
+                pass
+            else:
+                if candidate == value:
+                    value = candidate
+        super().__init__(value)
+
+
+class Decimal(Attribute[DecimalValue]):
+    _domain = "decimal"
+
+
+class Date(Attribute[date]):
+    _domain = "date"
+
+
+class DateTime(Attribute[datetime]):
+    _domain = "datetime"
+
+
+class DateTimeTZ(Attribute[datetime]):
+    _domain = "datetime_tz"
+
+
+class Duration(Attribute[timedelta]):
+    _domain = "duration"
+
+
+@dataclass(frozen=True)
+class Card:
+    """Bounds declared by an owned field or role in the generated schema."""
+
+    minimum: int
+    maximum: int | None
+
+
+class Key:
+    """Marker for a schema key."""
+
+
+def Flag(marker: type[Key] | Card) -> FieldInfo:
+    """Declare a required key or a cardinality-constrained list."""
+    field = (
+        FieldInfo(default_factory=list)
+        if isinstance(marker, Card) and marker.minimum == 0
+        else FieldInfo()
+    )
+    field.metadata.append(marker)
+    return field
+
+
+@dataclass(frozen=True)
+class Role[P]:
+    """A generated relation role with its player type and declared cardinality."""
+
+    name: str
+    player: type[P] | str
+    card: Card = Card(0, 1)
+    sequence: bool = False
+    read: str | None = None
+
+
+@dataclass(frozen=True)
+class FieldToken[V]:
+    """The owning generated class and the projected member's name."""
+
+    owner: type[object]
+    name: str
+
+
+class FieldDescriptor[R, W, V]:
+    """Return the schema token on a class and the stored field on an instance."""
+
+    def __init__(self, owner: type[object], name: str, projected: str) -> None:
+        self.name = name
+        self.token = FieldToken[V](owner, projected)
+
+    def __get__(self, obj: object, owner: type[object]) -> FieldToken[V] | R:
+        if obj is None:
+            return self.token
+        return cast(R, vars(obj)[self.name])
+
+    def __set__(self, obj: object, value: W) -> None:
+        # BaseModel routes assignments to known fields through its validator.
+        setattr(obj, self.name, value)
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, validate_assignment=True)
+    __tb_registry__: ClassVar[_ModelRegistry]
+    __tb_field_names__: ClassVar[dict[str, str]] = {}
+    __model_form__: ClassVar[str] = "complete"
+    __type_id__: ClassVar[str]
+    _iid: Iid | None = PrivateAttr(default=None)
+
+    @property
+    def iid(self) -> Iid | None:
+        return self._iid
+
+    def runtime_values(self) -> dict[str, object]:
+        aliases = {escaped: original for original, escaped in self.__tb_field_names__.items()}
+        return {
+            aliases.get(name, name): tuple(cast(list[object], value))
+            if isinstance(value, list)
+            else value
+            for name, value in self.__dict__.items()
+        }
+
+    def __setattr__(self, name: str, value: object) -> None:
+        if name not in type(self).model_fields:
+            super().__setattr__(name, value)
+            return
+        # Pydantic publishes a field before running the after validator. Preserve
+        # the previous model when the projection rejects an owner constraint.
+        previous = self.__dict__.copy()
+        supplied = self.__pydantic_fields_set__.copy()
+        try:
+            super().__setattr__(name, value)
+        except BaseException:
+            object.__setattr__(self, "__dict__", previous)
+            object.__setattr__(self, "__pydantic_fields_set__", supplied)
+            raise
+
+    @model_validator(mode="after")
+    def _validate_projected_input(self) -> Self:
+        if self.__model_form__ == "complete":
+            self.__tb_registry__.validate_create(type(self), self)
+        return self
+
+    @classmethod
+    def __init_subclass__(cls, **kwargs: Unpack[ConfigDict]) -> None:
+        # Runs before Pydantic collects fields. Keep the declaration's Role[P]
+        # spelling while giving the validator its projected player/container.
+        annotations: dict[str, object] = cls.__dict__.get("__annotations__", {})
+        for name in annotations:
+            marker = cls.__dict__.get(name)
+            if not isinstance(marker, Role):
+                continue
+            marker = cast(Role[object], marker)
+            player = marker.player if isinstance(marker.player, str) else marker.player.__name__
+            if marker.read and marker.read != player:
+                player += " | " + marker.read
+            if marker.sequence:
+                annotations[name] = f"list[{player}]"
+                field = Flag(marker.card)
+            elif marker.card.minimum == 0:
+                annotations[name] = player + " | None"
+                field = FieldInfo(default=None)
+            else:
+                annotations[name] = player
+                field = FieldInfo()
+            field.metadata.append(marker)
+            setattr(cls, name, field)
+        super().__init_subclass__(**kwargs)
+
+
+class _Thing(Model):
+    def encode_create(self) -> bytes:
+        return self.__tb_registry__.encode("create", self)
+
+    def encode_snapshot(self) -> bytes:
+        return self.__tb_registry__.encode("snapshot", self)
+
+    @classmethod
+    def decode_snapshot(cls, data: bytes) -> Self:
+        return cast(Self, cls.__tb_registry__.decode("snapshot", cls, data))
+
+
+class Entity(_Thing):
+    """Generated entity model."""
+
+    @classmethod
+    def decode_create(cls, data: bytes) -> Self:
+        return cast(Self, cls.__tb_registry__.decode("create", cls, data))
+
+
+class Relation(_Thing):
+    """Generated relation model with schema-typed role fields."""
+
+
+class Reference(Model):
+    __model_form__ = "reference"
+
+    def encode_reference(self) -> bytes:
+        return self.__tb_registry__.encode("reference", self)
+
+    @classmethod
+    def decode_reference(cls, data: bytes) -> Self:
+        return cast(Self, cls.__tb_registry__.decode("reference", cls, data))
+
+
+def _supports_direct_fill() -> bool:
+    # Probe the installed Pydantic, including the state initialized by its
+    # public constructor. Unknown layouts use model_construct for every row.
+    probe = Model.model_construct()
+    return (
+        set(BaseModel.__slots__)
+        == {"__dict__", "__pydantic_fields_set__", "__pydantic_extra__", "__pydantic_private__"}
+        and not vars(probe)
+        and probe.__pydantic_fields_set__ == set()
+        and probe.__pydantic_extra__ is None
+        and probe.__pydantic_private__ == {"_iid": None}
+    )
+
+
+def _install(  # pyright: ignore[reportUnusedFunction]
+    projection: str,
+    semantic: str,
+    fingerprint: str,
+    authority: bytes,
+    models: list[tuple[type[object], type[Model] | None]],
+    structs: list[type[object]],
+) -> None:
+    namespace = {c.__name__: c for pair in models for c in pair if c is not None}
+    for cls in namespace.values():
+        if issubclass(cls, Model):
+            cls.model_rebuild(force=True, _types_namespace=namespace)
+    registry = _ModelRegistry(
+        projection, semantic, fingerprint, models, authority, structs, _supports_direct_fill()
+    )
+    for cls in namespace.values():
+        setattr(cls, "__tb_registry__", registry)
+        if issubclass(cls, Model):
+            # Install after rebuilding so tokens never become field defaults.
+            projected_names = {name: raw for raw, name in cls.__tb_field_names__.items()}
+            for name in cls.model_fields:
+                token_name = projected_names.get(name, name)
+                type.__setattr__(
+                    cls, name, FieldDescriptor[object, object, object](cls, name, token_name)
+                )

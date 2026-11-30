@@ -25,6 +25,7 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
+    "pydantic>=2.14.4,<3",
     # The facade and native semantic engine are one release unit.
     "type-bridge-core==3.0.0",
     "typing-extensions>=4.12",

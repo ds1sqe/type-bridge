@@ -256,7 +256,11 @@ struct RegisteredModel {
     batch_reference_slots: Option<Arc<ProjectedFacadeSlots>>,
 }
 
+#[path = "pydantic_models.rs"]
+mod pydantic_models;
+
 struct InstalledPackage {
+    pydantic_fill: Option<pydantic_models::FillRegistry>,
     projection: Arc<InstalledRuntimeProjection>,
     managed_scope_id: Option<ManagedScopeId>,
     models: BTreeMap<TypeId, RegisteredModel>,
@@ -1626,6 +1630,7 @@ impl PyRuntimeProjection {
             models,
             structs,
             schema_authority.map(|authority| authority.as_bytes()),
+            None,
         )
         .map(|package| Self { package })
     }
@@ -2064,7 +2069,7 @@ impl PyRuntimeProjection {
             &value.to_attribute_value(),
             self.package.named_zone_marker.as_ref(),
         )?;
-        model.bind(py).call1((scalar,)).map(Bound::unbind)
+        materialize_attribute(py, &self.package, &model, scalar)
     }
 
     /// Validate one complete generated create payload through the common Rust contract.
@@ -5319,9 +5324,11 @@ fn install_projection(
         models,
         Vec::new(),
         schema_authority,
+        None,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn install_projection_with_structs(
     py: Python<'_>,
     projection_json: &str,
@@ -5330,6 +5337,7 @@ fn install_projection_with_structs(
     models: Vec<(Py<PyType>, Option<Py<PyType>>)>,
     structs: Vec<Py<PyType>>,
     schema_authority: Option<&[u8]>,
+    pydantic_fill: Option<bool>,
 ) -> PyResult<Arc<InstalledPackage>> {
     let (runtime, managed_scope_id, schema_authority_evidence) = match schema_authority {
         Some(schema_authority) => {
@@ -5411,7 +5419,7 @@ fn install_projection_with_structs(
             (Some(_), None) => return Err(py_value_error("projection reference class is missing")),
             (None, Some(_)) => return Err(py_value_error("unexpected projection reference class")),
         }
-        let batch_slots = successor_batch
+        let batch_slots = (successor_batch && pydantic_fill.is_none())
             .then(|| {
                 ProjectedFacadeSlots::capture(
                     py,
@@ -5426,7 +5434,7 @@ fn install_projection_with_structs(
             })
             .transpose()?
             .map(Arc::new);
-        let batch_reference_slots = successor_batch
+        let batch_reference_slots = (successor_batch && pydantic_fill.is_none())
             .then(|| {
                 reference
                     .as_ref()
@@ -5457,6 +5465,9 @@ fn install_projection_with_structs(
             },
         );
     }
+    let pydantic_fill = pydantic_fill
+        .map(|direct| pydantic_models::FillRegistry::capture(py, &runtime, &registered, direct))
+        .transpose()?;
     if !expected.is_empty() {
         return Err(py_value_error(
             "projection model registration coverage is incomplete",
@@ -5517,6 +5528,7 @@ fn install_projection_with_structs(
         .then(|| ProjectedScalarHydration::capture(py))
         .transpose()?;
     Ok(Arc::new(InstalledPackage {
+        pydantic_fill,
         projection: installed,
         managed_scope_id,
         models: registered,
@@ -6249,6 +6261,14 @@ fn hydrate_projected_create(
             role.multiplicity(),
         )?;
     }
+    if let Some(layouts) = &package.pydantic_fill {
+        return layouts.fill(
+            py,
+            package.class(id, ProjectedModelForm::Complete)?,
+            &values,
+            None,
+        );
+    }
     let instance = allocate(py, package.class(id, ProjectedModelForm::Complete)?)?;
     instance.call_method1("initialize_runtime_values", (&values,))?;
     Ok(instance.unbind())
@@ -6475,19 +6495,23 @@ fn project_attribute_value(
         .declaration()
         .value_type()
         .ok_or_else(|| py_runtime_error("projection field attribute has no scalar domain"))?;
-    let slots = package.batch_slots_for(&attribute_id, ProjectedModelForm::Complete)?;
-    let scalar = slots
-        .attribute_value
-        .as_ref()
-        .ok_or_else(|| py_runtime_error("successor attribute storage slot was not installed"))?
-        .get(py, value)
-        .map_err(|_| {
-            py_sdk_diagnostic(batch_input_shape_diagnostic(
-                ErrorCode::PROJECTED_ATTRIBUTE_VALUE_SLOT_UNINITIALIZED,
-                "Projected field attribute storage is not initialized",
-                operation_path,
-            ))
-        })?;
+    let scalar = if package.pydantic_fill.is_some() {
+        value.getattr("_attribute_value")?.unbind()
+    } else {
+        let slots = package.batch_slots_for(&attribute_id, ProjectedModelForm::Complete)?;
+        slots
+            .attribute_value
+            .as_ref()
+            .ok_or_else(|| py_runtime_error("successor attribute storage slot was not installed"))?
+            .get(py, value)
+            .map_err(|_| {
+                py_sdk_diagnostic(batch_input_shape_diagnostic(
+                    ErrorCode::PROJECTED_ATTRIBUTE_VALUE_SLOT_UNINITIALIZED,
+                    "Projected field attribute storage is not initialized",
+                    operation_path,
+                ))
+            })?
+    };
     let scalar = scalar.bind(py);
     let scalar_hydration = package
         .scalar_hydration
@@ -6542,16 +6566,24 @@ fn project_reference(
         .models()
         .get(&id)
         .ok_or_else(|| py_runtime_error("projection role-player model is absent"))?;
-    let slots = package.batch_slots_for(&id, form)?;
+    let slots = if package.pydantic_fill.is_some() {
+        None
+    } else {
+        Some(package.batch_slots_for(&id, form)?)
+    };
     let values_path =
         extended_projected_path(operation_path, [SdkDiagnosticPathSegment::Type(id.clone())])?;
-    let values = slots.values.get(py, value).map_err(|_| {
-        py_sdk_diagnostic(batch_input_shape_diagnostic(
-            ErrorCode::PROJECTED_ROLE_PLAYER_VALUES_SLOT_UNINITIALIZED,
-            "Projected role-player runtime values storage is not initialized",
-            &values_path,
-        ))
-    })?;
+    let values = if let Some(slots) = &slots {
+        slots.values.get(py, value).map_err(|_| {
+            py_sdk_diagnostic(batch_input_shape_diagnostic(
+                ErrorCode::PROJECTED_ROLE_PLAYER_VALUES_SLOT_UNINITIALIZED,
+                "Projected role-player runtime values storage is not initialized",
+                &values_path,
+            ))
+        })?
+    } else {
+        value.call_method0("runtime_values")?.unbind()
+    };
     let values = values.bind(py);
     let values = values.cast_exact::<PyDict>().map_err(|_| {
         py_sdk_diagnostic(batch_input_shape_diagnostic(
@@ -6599,7 +6631,10 @@ fn project_reference(
             },
         )?;
     }
-    let iid = projected_reference_iid(py, value, &id, slots.as_ref(), operation_path)?;
+    let iid = match slots {
+        Some(slots) => projected_reference_iid(py, value, &id, slots.as_ref(), operation_path)?,
+        None => projected_iid(value)?,
+    };
     let proof = package.facade_origins.proof(value);
     let Some(proof) = proof else {
         return ProjectedReference::try_new(&package.projection, id, iid, keys).map_err(
@@ -7794,6 +7829,14 @@ fn allocate_projected_complete(
     values: &Bound<'_, PyDict>,
     iid: &str,
 ) -> PyResult<Py<PyAny>> {
+    if let Some(layouts) = &package.pydantic_fill {
+        return layouts.fill(
+            py,
+            package.class(id, ProjectedModelForm::Complete)?,
+            values,
+            Some(hydrate_iid(py, package, id, iid)?),
+        );
+    }
     let instance = allocate(py, package.class(id, ProjectedModelForm::Complete)?)?;
     instance.call_method1("initialize_runtime_values", (values,))?;
     instance.call_method1("attach_runtime_iid", (hydrate_iid(py, package, id, iid)?,))?;
@@ -7820,6 +7863,14 @@ fn allocate_projected_reference(
     values: &Bound<'_, PyDict>,
     iid: &str,
 ) -> PyResult<Py<PyAny>> {
+    if let Some(layouts) = &package.pydantic_fill {
+        return layouts.fill(
+            py,
+            package.class(id, ProjectedModelForm::Reference)?,
+            values,
+            Some(hydrate_iid(py, package, id, iid)?),
+        );
+    }
     let instance = allocate(py, package.class(id, ProjectedModelForm::Reference)?)?;
     instance.call_method1(
         "initialize_runtime_reference",
@@ -7835,6 +7886,14 @@ fn allocate_projected_detached_reference(
     values: &Bound<'_, PyDict>,
     iid: Option<&str>,
 ) -> PyResult<Py<PyAny>> {
+    if let Some(layouts) = &package.pydantic_fill {
+        return layouts.fill(
+            py,
+            package.class(id, ProjectedModelForm::Reference)?,
+            values,
+            iid.map(|s| hydrate_iid(py, package, id, s)).transpose()?,
+        );
+    }
     let instance = allocate(py, package.class(id, ProjectedModelForm::Reference)?)?;
     instance.call_method1(
         "initialize_runtime_reference",
@@ -8230,7 +8289,9 @@ fn hydrate_attribute(
 ) -> PyResult<Py<PyAny>> {
     ensure_attribute_type(value, descriptor.value_type)?;
     let id = package.type_by_label(&descriptor.attr_name, TypeKind::Attribute)?;
-    if projection_uses_ordered_collections(package.projection.projection()) {
+    if package.pydantic_fill.is_none()
+        && projection_uses_ordered_collections(package.projection.projection())
+    {
         ProjectedAttributeValue::try_from_hydrated_attribute_value(
             &package.projection,
             id.clone(),
@@ -8240,6 +8301,20 @@ fn hydrate_attribute(
     }
     let class = package.class(id, ProjectedModelForm::Complete)?;
     let scalar = attribute_storage_to_py(py, value, package.named_zone_marker.as_ref())?;
+    materialize_attribute(py, package, class, scalar)
+}
+
+fn materialize_attribute(
+    py: Python<'_>,
+    package: &InstalledPackage,
+    class: &Py<PyType>,
+    scalar: Py<PyAny>,
+) -> PyResult<Py<PyAny>> {
+    if let Some(layouts) = &package.pydantic_fill {
+        let value = layouts.attribute_new.bind(py).call1((class.bind(py),))?;
+        value.setattr("_attribute_value", scalar)?;
+        return Ok(value.unbind());
+    }
     class.bind(py).call1((scalar,)).map(Bound::unbind)
 }
 
@@ -9293,6 +9368,7 @@ fn py_runtime_error(message: impl Into<String>) -> PyErr {
 
 /// Register verified runtime projection classes on the Python extension module.
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<pydantic_models::ModelRegistry>()?;
     module.add_class::<PyRuntimeProjection>()?;
     module.add_class::<PyProjectedModelManager>()?;
     module.add_class::<PyProjectedManagerFilter>()?;
@@ -12931,6 +13007,7 @@ class StructBase:
                 classes(py, &projection),
                 structures,
                 Some(&authority_bytes),
+                None,
             )
             .unwrap();
             let kwargs = PyDict::new(py);
