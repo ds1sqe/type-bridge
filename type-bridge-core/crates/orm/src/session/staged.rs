@@ -21,7 +21,9 @@ pub use crate::query_plan_exec::{PlanAnswer, merge_plan_answers};
 use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::failure::Failure;
 use type_bridge_contract::query_plan::QueryPlan;
-use type_bridge_contract::query_remote::{SdkDiagnosticProjection, StagedPlan, StagedRequest};
+use type_bridge_contract::query_remote::{
+    SdkDiagnosticProjection, StagedAnswerRows, StagedPlan, StagedRequest,
+};
 use type_bridge_contract::sdk_diagnostic::{
     FailureContext, SdkExecutionDiagnostic, SdkProviderOperation,
 };
@@ -1605,6 +1607,17 @@ impl Transaction {
         self.stage_plan_source(PlanSource::Owned(Arc::new(plan.clone())))
     }
 
+    pub(crate) fn stage_plan_rows(
+        &mut self,
+        plan: &QueryPlan,
+        rows: Option<StagedAnswerRows>,
+    ) -> Result<Pending<PlanAnswer>, PendingError> {
+        let start = self.stack.0.len();
+        let pending = self.stage_plan(plan)?;
+        self.require_rows(start, start, rows)?;
+        Ok(pending)
+    }
+
     /// Retain one chunk of a shared canonical plan source without copying it.
     ///
     /// The source can be one plan or a generated plan batch implementing
@@ -1707,22 +1720,7 @@ impl Transaction {
                 return Err(error);
             }
         }
-        // The server must prove the same range as the local fetch group
-        // while it can still roll back the write.
-        if stack.writes()
-            && let Some(rows) = stack.rows
-        {
-            let row_plan = start + stack.selection.unwrap_or(0);
-            if let Some(entry) = self.stack.0[row_plan].remote.take() {
-                match entry.with_answer_rows(rows) {
-                    Ok(entry) => self.stack.0[row_plan].remote = Some(entry),
-                    Err(error) => {
-                        self.stack.0.truncate(start);
-                        return Err(PendingError::InvalidPlan(Box::new(error)));
-                    }
-                }
-            }
-        }
+        self.require_rows(start, start + stack.selection.unwrap_or(0), stack.rows)?;
         let state = Arc::new(PendingState::new());
         self.stack.1.push(FetchGroup {
             source,
@@ -1734,6 +1732,28 @@ impl Transaction {
             answer: None,
         });
         Ok(Pending { state })
+    }
+
+    // Apply the same check while each route can still roll back preceding writes.
+    fn require_rows(
+        &mut self,
+        start: usize,
+        row_plan: usize,
+        rows: Option<StagedAnswerRows>,
+    ) -> Result<(), PendingError> {
+        if let Some(rows) = rows {
+            self.stack.0[row_plan].answer_rows = Some(rows);
+            if let Some(entry) = self.stack.0[row_plan].remote.take() {
+                match entry.with_answer_rows(rows) {
+                    Ok(entry) => self.stack.0[row_plan].remote = Some(entry),
+                    Err(error) => {
+                        self.stack.0.truncate(start);
+                        return Err(PendingError::InvalidPlan(Box::new(error)));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Whether a fetch group's literal-IID hydrations stage as such: always
@@ -2674,11 +2694,31 @@ impl Transaction {
         limits: Option<&MatchExecutionLimits>,
     ) -> Result<(), CommitError> {
         let (request, bytes) = encoded;
-        // Anything short of a verified reply may have committed.
-        let unknown = CommitError::unknown;
+        let writes = request.kind() == type_bridge_contract::query_remote::StagedKind::Write;
+        let unverified = |message| {
+            if writes {
+                CommitError::unknown(message)
+            } else {
+                CommitError::new(
+                    OrmError::ExecutionDiagnostic(Box::new(
+                        SdkExecutionDiagnostic::provider_failure(SdkProviderOperation::Read),
+                    ))
+                    .into(),
+                    None,
+                    Default::default(),
+                )
+            }
+        };
+        let projection_error = |(index, error): (usize, OrmError)| {
+            if writes {
+                CommitError::unknown("proxy model projection failed after commit")
+            } else {
+                CommitError::new(error.into(), Some(index), Default::default())
+            }
+        };
         // Unknown from before the first byte is sent: a cancelled commit
         // leaves its handles unknown.
-        execution.fail(unknown("the proxy commit outcome is not known").pending());
+        execution.fail(unverified("the proxy commit outcome is not known").pending());
         let sent = {
             let mut cancellations = limits
                 .into_iter()
@@ -2711,12 +2751,12 @@ impl Transaction {
         };
         let outcome = match sent {
             Err(cause) => {
-                let mut error = unknown("the proxy reply was not received");
+                let mut error = unverified("the proxy reply was not received");
                 error.source_error = Some(Box::new(cause));
                 Err(error)
             }
             Ok(reply) => match proxy.verify(&reply, &request) {
-                Err(_) => Err(unknown("the proxy reply could not be verified")),
+                Err(_) => Err(unverified("the proxy reply could not be verified")),
                 Ok(verified) => match verified.diagnostic() {
                     Some(projection) => {
                         let mut failure = proxy_failure(projection);
@@ -2734,7 +2774,7 @@ impl Transaction {
                         {
                             let Some(answers) = verified.answers().get(cursor..cursor + count)
                             else {
-                                error = Some(unknown("proxy model answer ranges are invalid"));
+                                error = Some(unverified("proxy model answer ranges are invalid"));
                                 break;
                             };
                             cursor += count;
@@ -2771,10 +2811,8 @@ impl Transaction {
                             };
                             match result {
                                 Ok(answer) => resolved.push(answer),
-                                Err(_) => {
-                                    let _ = index;
-                                    error =
-                                        Some(unknown("proxy model projection failed after commit"));
+                                Err(cause) => {
+                                    error = Some(projection_error((index, cause)));
                                     break;
                                 }
                             }
@@ -2784,7 +2822,7 @@ impl Transaction {
                             None => execution
                                 .resolve_groups(&resolved)
                                 .map(|()| resolved)
-                                .map_err(|_| unknown("proxy model projection failed after commit")),
+                                .map_err(projection_error),
                         }
                     }
                 },
@@ -2797,7 +2835,7 @@ impl Transaction {
                         .deadline()
                         .is_some_and(|deadline| tokio::time::Instant::now().into_std() >= deadline)
             }) {
-                Err(unknown(
+                Err(unverified(
                     "proxy answer processing exceeded the invocation budget",
                 ))
             } else {
@@ -3360,8 +3398,11 @@ mod tests {
     #[tokio::test]
     async fn proxy_match_publishes_all_or_keeps_every_projection_unknown() {
         for bad in [false, true] {
-            let (mut tx, registry, committed) =
-                proxy_match_fixture(TransactionOptions::default(), bad, None);
+            let (mut tx, registry, committed) = proxy_match_fixture(
+                TransactionOptions::default().with_kind(TransactionKind::Write),
+                bad,
+                None,
+            );
             let first = tx
                 .stage_match(&registry, proxy_count_request(&registry))
                 .unwrap();
@@ -3408,7 +3449,7 @@ mod tests {
             }
         }
         let (mut tx, registry, _) = proxy_match_fixture_with_transport(
-            TransactionOptions::default(),
+            TransactionOptions::default().with_kind(TransactionKind::Write),
             false,
             None,
             Some(Arc::new(Fails)),
@@ -3448,7 +3489,7 @@ mod tests {
         for cancel in [true, false] {
             let entered = Arc::new(tokio::sync::Notify::new());
             let (mut tx, registry, committed) = proxy_match_fixture(
-                TransactionOptions::default(),
+                TransactionOptions::default().with_kind(TransactionKind::Write),
                 false,
                 Some(Arc::clone(&entered)),
             );
@@ -4910,7 +4951,11 @@ mod tests {
     #[tokio::test]
     async fn proxy_fetch_groups_publish_together_or_leave_all_pending_unknown() {
         for fail in [false, true] {
-            let (mut tx, registry, committed) = proxy_match_fixture(Default::default(), fail, None);
+            let (mut tx, registry, committed) = proxy_match_fixture(
+                TransactionOptions::default().with_kind(TransactionKind::Write),
+                fail,
+                None,
+            );
             let registry = Arc::new(registry);
             let source = model_fetch_stack(&registry);
             let ordinary = tx

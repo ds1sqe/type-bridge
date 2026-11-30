@@ -1382,8 +1382,9 @@ again: a read is refused with `query_remote_replay`, and a write answers
 `commit_outcome_unknown`, because its first copy may have committed. Every
 other signed refusal applied nothing.
 
-A reply that is lost or fails verification leaves the outcome unknown; the
+A lost or unverifiable write reply leaves the commit outcome unknown. The
 application reconciles by reading the database, as after a lost direct commit.
+For a read, the same transport failure reports `provider_operation_failed`.
 A server restart forgets spent nonces, and its executor epoch and
 advertisement change, so a request bound to the old advertisement is refused.
 TypeBridge reports the outcome; retries, locks and concurrency limits are the

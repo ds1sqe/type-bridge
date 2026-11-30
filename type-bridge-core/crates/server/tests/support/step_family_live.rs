@@ -53,17 +53,21 @@ struct Route<'a> {
 }
 
 impl Route<'_> {
+    fn transaction(&self, kind: TransactionKind) -> type_bridge_orm::session::staged::Transaction {
+        let options = TransactionOptions::default().with_kind(kind);
+        match self.proxy {
+            Some(proxy) => proxy.transaction(options),
+            None => self.db.transaction(options),
+        }
+    }
+
     async fn run(&self, step: Step, kind: TransactionKind) -> Result<Json, String> {
         let registry = self.installed.manager_registry().unwrap();
         let program = step
             .record()
             .and_then(|r| StepProgram::new(registry.clone(), r))
             .map_err(|d| d.code().as_str().to_owned())?;
-        let options = TransactionOptions::default().with_kind(kind);
-        let mut tx = match self.proxy {
-            Some(proxy) => proxy.transaction(options),
-            None => self.db.transaction(options),
-        };
+        let mut tx = self.transaction(kind);
         let pending = program.stage(&mut tx, Default::default()).unwrap();
         tx.commit()
             .await
@@ -272,6 +276,61 @@ async fn aggregates_consume_the_window() {
             .await
             .unwrap();
         assert_eq!(grouped["rows"], json!([["B", "1"]]));
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn a_failed_one_reports_its_check_in_read_and_write_transactions() {
+    each_route(async |r| {
+        for kind in [TransactionKind::Read, TransactionKind::Write] {
+            let read = Thing::subtypes(ty("person")).step().one();
+            assert_eq!(
+                r.run(read, kind).await.unwrap_err(),
+                "query_model_exactly_one",
+                "proxy={} kind={kind:?}",
+                r.proxy.is_some()
+            );
+        }
+        // A cardinality check can follow a separate write in the same block.
+        let registry = r.installed.manager_registry().unwrap();
+        let program =
+            |step: Step| StepProgram::new(registry.clone(), step.record().unwrap()).unwrap();
+        let p = Thing::subtypes(ty("person"));
+        let name =
+            type_bridge_contract::schema::OwnsFactId::new(ty("party"), attr("name")).unwrap();
+        let write = program(
+            p.set(vec![(
+                name,
+                type_bridge_contract::query_steps::Value::literal(
+                    super::text("tentative").unwrap(),
+                ),
+            )])
+            .count(),
+        );
+        for column in [
+            Column::Model(p.clone()),
+            Column::Value(p.field(attr("code"))),
+        ] {
+            let mut tx = r.transaction(TransactionKind::Write);
+            write.stage(&mut tx, Default::default()).unwrap();
+            program(select(vec![column]).one())
+                .stage(&mut tx, Default::default())
+                .unwrap();
+            assert_eq!(
+                tx.commit().await.unwrap_err().diagnostic().code().as_str(),
+                "query_model_exactly_one"
+            );
+            assert_eq!(
+                staged_live::row_count(
+                    r.db,
+                    r#"match $p isa party, has name "tentative"; select $p;"#
+                )
+                .await,
+                0
+            );
+        }
     })
     .await
 }

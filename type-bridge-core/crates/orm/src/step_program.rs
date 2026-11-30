@@ -17,6 +17,7 @@ use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::query_plan::{QueryOutput, QueryPlan};
+use type_bridge_contract::query_remote::StagedAnswerRows;
 use type_bridge_contract::query_steps::{DEFAULT_ROWS, Models, Recorded, ResultColumn, StepResult};
 
 use crate::_registry::DescriptorRegistry;
@@ -67,6 +68,14 @@ pub struct StepProgram {
     body: Body,
 }
 
+fn answer_rows(result: &StepResult) -> Option<StagedAnswerRows> {
+    match result {
+        StepResult::One(_) => Some(StagedAnswerRows { min: 1, max: 1 }),
+        StepResult::Optional(_) => Some(StagedAnswerRows { min: 0, max: 1 }),
+        _ => None,
+    }
+}
+
 impl StepProgram {
     /// Build `recorded` under `registry`'s installed schema authority.
     ///
@@ -87,14 +96,7 @@ impl StepProgram {
             models,
             default_window,
         } = recorded;
-        // One and at-most-one model results are proved with the models,
-        // so a write that answers otherwise is refused before it commits.
-        use type_bridge_contract::query_remote::StagedAnswerRows;
-        let rows = match &result {
-            StepResult::One(_) => Some(StagedAnswerRows { min: 1, max: 1 }),
-            StepResult::Optional(_) => Some(StagedAnswerRows { min: 0, max: 1 }),
-            _ => None,
-        };
+        let rows = answer_rows(&result);
         let body = match models {
             Models::None => Body::Plan(Box::new(builder.build(authority.declared(), semantics)?)),
             Models::Columns => {
@@ -391,7 +393,9 @@ impl StepProgram {
                 .map_err(|error| error.code().as_str().to_owned())
         });
         let pending = match &self.body {
-            Body::Plan(plan) => StagedPending::Plan(transaction.stage_plan(plan)?),
+            Body::Plan(plan) => {
+                StagedPending::Plan(transaction.stage_plan_rows(plan, answer_rows(&self.result))?)
+            }
             Body::Models(models, registry) => StagedPending::Models(transaction.stage_plan_fetch(
                 Arc::clone(models),
                 Arc::clone(registry),

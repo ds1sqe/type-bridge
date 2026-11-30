@@ -778,8 +778,9 @@ impl<S: Schema> ProxyDatabase<S> {
     /// [`Database::transaction`](crate::Database::transaction): `stage`
     /// queues [`Plan`](crate::plan::Plan)s, and `commit` sends them as one
     /// signed `query-remote/v3` envelope with a fresh nonce and verifies the
-    /// signed reply. A lost reply is `commit_outcome_unknown`: the stack may
-    /// have applied, and the caller reads the database. The staged advertisement is
+    /// signed reply. A lost write reply is `commit_outcome_unknown` because the
+    /// stack may have applied. A lost read reply reports a read failure.
+    /// The staged advertisement is
     /// pinned on the policy, or fetched on first use and verified against
     /// the connection's executor and reply key, then reused; nothing else is
     /// sent until commit.
@@ -2419,21 +2420,9 @@ mod tests {
             .unwrap();
         let pending = transaction.stage(&plan).unwrap();
         let error = transaction.commit().await.unwrap_err();
-        assert_eq!(error.code(), "commit_outcome_unknown");
-        assert_eq!(
-            error.commit_failure(),
-            Some(crate::CommitFailure::OutcomeUnknown)
-        );
-        assert_eq!(error.category(), crate::ErrorCategory::Transaction);
-        assert_eq!(error.category().as_str(), "transaction");
-        assert!(matches!(
-            error.failure(),
-            Some(type_bridge_contract::failure::Failure::Indeterminate { .. })
-        ));
-        assert!(matches!(
-            pending.get().unwrap_err().failure(),
-            Some(type_bridge_contract::failure::Failure::Indeterminate { .. })
-        ));
+        assert_eq!(error.code(), crate::ErrorCode::PROVIDER_OPERATION_FAILED);
+        assert_eq!(error.commit_failure(), None);
+        assert_eq!(pending.get().unwrap_err().code(), error.code());
         let source = std::error::Error::source(&error).unwrap();
         assert!(source.is::<type_bridge_orm::session::staged::CommitError>());
         let mut cause = Some(source);
