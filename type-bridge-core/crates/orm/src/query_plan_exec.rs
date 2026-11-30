@@ -3587,12 +3587,33 @@ mod tests {
                 race::purchase_template().managed_semantics().clone(),
             )
             .unwrap();
+        let plan = type_bridge_contract::query_plan::decode_query_plan(
+            &plan.canonical_bytes().unwrap(),
+            &race::schema(),
+        )
+        .unwrap();
+        assert!(matches!(
+            plan.pipeline(),
+            [
+                ..,
+                Stage::Fetch(_),
+                Stage::Delete { .. },
+                Stage::Sort { .. },
+                Stage::Offset { rows: 1 },
+                Stage::Limit { rows: 2 }
+            ]
+        ));
         let lowered = lower(&plan).unwrap();
         let capture = tql::render(&lowered.snapshot.unwrap()).unwrap();
-        assert!(capture.contains("offset 1; limit 2;"), "{capture}");
+        assert!(
+            capture.contains("sort ") && capture.contains("offset 1; limit 2;"),
+            "{capture}"
+        );
         let deletion = tql::render(&lowered.query).unwrap();
         assert!(
-            !deletion.contains("offset") && !deletion.contains("limit"),
+            !deletion.contains("sort ")
+                && !deletion.contains("offset")
+                && !deletion.contains("limit"),
             "{deletion}"
         );
         assert!(plan.fetched_thing_is_deleted());

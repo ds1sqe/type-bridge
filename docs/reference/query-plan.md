@@ -302,6 +302,11 @@ write, a `delete`, with `write` returning `rows` and empty output columns
 capabilities. Its answer is validated against the environment before deletion;
 the deleted binding remains unavailable afterward. The delete must remove
 exactly the fetched thing (`query_plan_fetch_delete_target` otherwise).
+Only `sort`, `offset` and `limit` may follow this delete, in that order.
+An offset or limit requires a sort on a binding still in scope
+(`query_plan_unordered_truncation`).
+These stages shape the snapshots returned. The delete still removes every
+thing matched by its prefix.
 Write prefixes are refused with `query_plan_fetch_delete_prefix` because
 executing the prefix for both capture and deletion would repeat mutations.
 Existing plain delete plans, answers and fingerprints are unchanged.
@@ -463,8 +468,8 @@ produce a different plan digest.
 Recompute the sorted union from syntax. staged includes `query.plan.v3`; released
 read syntax also derives `query.plan`. New stages add `query.write.insert`,
 `query.write.put`, `query.write.update`, `query.write.delete`,
-`query.write.attach` and `query.fetch.thing`. A fetch immediately before its
-terminal delete also requires `query.write.delete-snapshot`. Let adds `query.let`; an iid
+`query.write.attach` and `query.fetch.thing`. A deletion snapshot also requires
+`query.write.delete-snapshot`. Let adds `query.let`; an iid
 pattern adds `query.pattern.iid`; expression operators/builtins add
 `query.expr.` plus their exact wire name, including `query.expr.length`.
 

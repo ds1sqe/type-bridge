@@ -158,7 +158,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn snapshot_counts_keep_the_existing_contract_and_fetch_delete_must_be_terminal() {
+    fn snapshot_counts_stay_one_read_and_one_write_and_an_unordered_limit_is_refused() {
         let plan = crate::query_plan_exec::race::delete_doctors_returning();
         assert_eq!(plan.statement_counts(), (1, 1));
         let explanation = explain(&plan).unwrap();
@@ -176,7 +176,7 @@ mod tests {
             &crate::query_plan_exec::race::schema(),
         )
         .unwrap_err();
-        assert_eq!(error.code().as_str(), "query_plan_fetch_not_last");
+        assert_eq!(error.code().as_str(), "query_plan_unordered_truncation");
     }
 
     #[test]
