@@ -365,9 +365,8 @@ impl PyMigrationPreview {
 
     fn authorize(&self, approvals: &PyMigrationApprovalSet) -> PyResult<PyMigrationPlan> {
         if !Arc::ptr_eq(&self.inner, &approvals.preview) {
-            return Err(py_catalog_code(
+            return Err(crate::errors::table_error(
                 type_bridge_contract::error_code::ErrorCode::MIGRATION_APPROVAL_PLAN_MISMATCH,
-                String::new(),
             ));
         }
         Ok(PyMigrationPlan {
@@ -818,7 +817,7 @@ fn authorize_plan(
             .catalog
             .authorize_apply(
                 &plan.applied_migrations().iter().cloned().collect(),
-                &MigrationApplyTarget::Explicit(plan.target_frontier().iter().cloned().collect()),
+                plan.requested_target(),
                 &policy,
                 approvals,
             )
@@ -1054,6 +1053,7 @@ mod tests {
 
     #[test]
     fn python_preview_owns_exact_approval_and_authorization_chain() {
+        crate::test_python::initialize();
         let graph = MigrationHistoryGraph::from_verified(std::iter::empty()).unwrap();
         let bundle = VerifiedMigrationHistoryBundle::from_graph(&graph).unwrap();
         let bytes = encode_verified_migration_history_bundle(&bundle).unwrap();
@@ -1069,11 +1069,11 @@ mod tests {
         let preview = catalog.preview_apply(Vec::new(), None).unwrap();
         let approvals = preview.approval_builder().finish().unwrap();
         assert_eq!(approvals.__len__(), 0);
+        let authorized = preview.authorize(&approvals).unwrap();
+        assert!(authorized.execution_authorized());
         assert!(
-            preview
-                .authorize(&approvals)
-                .unwrap()
-                .execution_authorized()
+            matches!(authorized.plan, super::PyMigrationPreviewInner::Apply(plan)
+            if plan.requested_target() == &super::MigrationApplyTarget::DefaultHead)
         );
         let foreign = catalog.preview_apply(Vec::new(), None).unwrap();
         assert!(foreign.authorize(&approvals).is_err());

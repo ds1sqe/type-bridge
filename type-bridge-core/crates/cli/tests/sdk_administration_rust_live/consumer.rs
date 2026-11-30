@@ -104,7 +104,7 @@ async fn merged_history() -> (serde_json::Value, bool) {
         .identity("administration", "0002_south")
         .expect("south identity constructs");
     let preview = catalog
-        .preview_apply(Vec::new(), Some(vec![south]))
+        .preview_apply(Vec::new(), Some(vec![south.clone()]))
         .expect("south preview builds");
     preview
         .authorize(&preview.approval_builder().finish().expect("approvals freeze"))
@@ -126,16 +126,31 @@ async fn merged_history() -> (serde_json::Value, bool) {
         .execute(&database, "administration-rust-merged-join")
         .await
         .expect("arm and join apply");
+    let joined = catalog.applied_migrations(&database).await.expect("joined ledger reads");
     let remaining = catalog
-        .preview_apply(
-            catalog
-                .applied_migrations(&database)
-                .await
-                .expect("applied ledger reads"),
-            None,
-        )
+        .preview_apply(joined.clone(), None)
         .expect("remaining preview builds")
         .len();
+    let sync = catalog.identity("administration", "0003_sync").unwrap();
+    let rollback = catalog
+        .preview_rollback(joined, vec![sync.clone()])
+        .expect("join-only rollback previews");
+    rollback
+        .authorize(&rollback.approval_builder().finish().unwrap())
+        .expect("join rollback authorizes")
+        .execute(&database, "administration-rust-join-only-rollback")
+        .await
+        .expect("join rolls back");
+    let on_arm = catalog.applied_migrations(&database).await.expect("rolled-back ledger reads");
+    let arm = catalog.identity("administration", "0003_sync-arm-2").unwrap();
+    assert!(on_arm.contains(&arm) && !on_arm.contains(&sync));
+    let noop = catalog
+        .preview_apply(on_arm, Some(vec![south]))
+        .expect("applied south head previews");
+    assert!(noop.is_empty());
+    let authorized = noop.authorize(&noop.approval_builder().finish().unwrap())
+        .expect("the original head authorizes even with the arm at the frontier");
+    assert!(authorized.execution_authorized());
     database
         .plan_database_delete()
         .await

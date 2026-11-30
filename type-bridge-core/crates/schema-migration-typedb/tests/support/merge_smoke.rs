@@ -443,6 +443,13 @@ fn a_join_with_an_applied_parent_skips_the_bonus_arm() {
     let graph = MigrationHistoryGraph::from_verified(history.iter().cloned()).unwrap();
     let target = BTreeSet::from([join.id().clone()]);
     let both = BTreeSet::from([west.id().clone(), bonus.id().clone()]);
+    let arm_target = BTreeSet::from([migration_id("0004_bonus"), migration_id("0005_cross-arm-1")]);
+    let err = graph.plan_apply(&BTreeSet::new(), &arm_target).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::MIGRATION_APPLY_ARM_TARGET);
+    assert_eq!(
+        err.details()["migration_id"],
+        "live-runner/0005_cross-arm-1".into()
+    );
     let held = graph
         .plan_apply(&BTreeSet::new(), &both)
         .unwrap()
@@ -461,11 +468,16 @@ fn a_join_with_an_applied_parent_skips_the_bonus_arm() {
     // The west arm already copied bonus. Its ledger contains an applied
     // parent of east, but east cannot continue this frontier. Entering east
     // on that old parent would let the ordinary bonus run a second time.
-    let on_west_arm = graph
-        .plan_apply(&BTreeSet::new(), &BTreeSet::from([arm.id().clone()]))
+    let mut on_west_arm = graph
+        .plan_apply(&BTreeSet::new(), &BTreeSet::from([west.id().clone()]))
         .unwrap()
         .into_iter()
         .collect();
+    assert_eq!(
+        graph.plan_apply(&on_west_arm, &target).unwrap(),
+        [arm.id().clone(), join.id().clone()]
+    );
+    on_west_arm.insert(arm.id().clone());
     assert_eq!(
         graph
             .plan_apply(&on_west_arm, &BTreeSet::from([bonus.id().clone()]))
@@ -526,16 +538,24 @@ fn a_split_frontier_cannot_enter_an_unapplied_arm_or_request_it_directly() {
     };
     // Neither arm is applied. Each would copy the other head's private work.
     let held = plan_to(&[bonus, &follow]);
-    for target in [&join, &first, &second] {
+    for (target, code) in [
+        (&join, ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE),
+        (&first, ErrorCode::MIGRATION_APPLY_ARM_TARGET),
+        (&second, ErrorCode::MIGRATION_APPLY_ARM_TARGET),
+    ] {
         let diagnostic = graph
             .plan_apply(&held, &BTreeSet::from([target.id().clone()]))
             .unwrap_err();
-        assert_eq!(
-            diagnostic.code(),
-            ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE
-        );
+        assert_eq!(diagnostic.code(), code);
     }
-    let on_arm = plan_to(&[&first]);
+    let mut on_arm = plan_to(&[bonus]);
+    assert_eq!(
+        graph
+            .plan_apply(&on_arm, &BTreeSet::from([join.id().clone()]))
+            .unwrap(),
+        [first.id().clone(), join.id().clone()]
+    );
+    on_arm.insert(first.id().clone());
     assert_eq!(
         graph
             .plan_apply(&on_arm, &BTreeSet::from([final_join.id().clone()]))

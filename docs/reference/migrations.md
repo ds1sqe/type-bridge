@@ -708,6 +708,10 @@ an SDK `preview_apply` without targets use the default head.
 
 ### Apply
 
+An arm is never an explicit apply target, even if already applied
+(`migration_apply_arm_target`). Target its join to let the planner select
+the entry for the database's frontier.
+
 To bring applied set `A` to targets `T`, walk down from each target:
 
 - at a manifest in `A`, stop;
@@ -730,11 +734,10 @@ of discovery. A target outside history is
 states: the first planned manifest starts at the frontier's state (or
 genesis), each next one at the previous target
 (`migration_apply_state_chain_mismatch`, `migration_apply_schema_chain_mismatch`).
-An unapplied arm must continue the whole frontier even when requested as
-an explicit target or through an ordinary child. Otherwise copying its
-steps could repeat work the database already holds
-(`migration_apply_join_unreachable`). Apply executes the physical steps on
-the selected route.
+An unapplied arm must continue the whole frontier even when reached
+through an ordinary child. Otherwise copying its steps could repeat work
+the database already holds (`migration_apply_join_unreachable`). Apply
+executes the physical steps on the selected route.
 The same walk serves `verify`'s pending check and SDK authorization; during
 `verify` a walk refusal is an applied-ledger finding.
 

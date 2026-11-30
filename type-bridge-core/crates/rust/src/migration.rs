@@ -282,9 +282,7 @@ impl<S: Schema> MigrationPreview<S> {
                 .catalog
                 .authorize_apply(
                     &plan.applied_migrations().iter().cloned().collect(),
-                    &type_bridge_schema_migration::MigrationApplyTarget::Explicit(
-                        plan.target_frontier().iter().cloned().collect(),
-                    ),
+                    plan.requested_target(),
                     &policy,
                     &approvals.approvals,
                 )

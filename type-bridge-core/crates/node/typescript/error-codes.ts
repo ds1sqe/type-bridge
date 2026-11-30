@@ -686,6 +686,7 @@ export type ErrorCode =
   | "migration_adoption_authority_incomplete"
   | "migration_adoption_authority_presence_unreadable"
   | "migration_apply_approval_required"
+  | "migration_apply_arm_target"
   | "migration_apply_assertion_before_backfill"
   | "migration_apply_assertion_before_data"
   | "migration_apply_capability_context_mismatch"

@@ -573,10 +573,15 @@ fn a_join_may_name_a_join_as_a_parent() {
 fn a_superseded_branch_and_an_unreachable_join_are_refused() {
     let via_a = ids(&["0001_base", "0002_a", "0003_sync-arm-1", "0003_sync"]);
     let history = graph(merged());
-    for target in ["0002_b", "0003_sync-arm-2"] {
+    assert_eq!(
+        code(history.plan_apply(&via_a, &ids(&["0002_b"]))),
+        "migration_apply_target_superseded"
+    );
+    // Even a covered arm or the arm already taken is an invalid target.
+    for arm in ["0003_sync-arm-2", "0003_sync-arm-1"] {
         assert_eq!(
-            code(history.plan_apply(&via_a, &ids(&[target]))),
-            "migration_apply_target_superseded"
+            code(history.plan_apply(&via_a, &ids(&[arm]))),
+            "migration_apply_arm_target"
         );
     }
     // A database that moved past head a on a branch no arm continues.
@@ -659,11 +664,14 @@ fn apply_plans_from_either_head_reach_the_join_and_reauthorize_identically() {
         assert_eq!(preview.target_frontier(), list(&["0003_sync"]));
         assert_eq!(preview.target_state(), Some(&w));
         assert!(preview.migrations()[1].transaction_groups().is_empty());
-        // The SDK re-plans with the preview's target frontier.
+        assert_eq!(
+            preview.requested_target(),
+            &MigrationApplyTarget::DefaultHead
+        );
         let authorized = build_verified_migration_apply_plan(
             &history,
             &applied,
-            &MigrationApplyTarget::Explicit(preview.target_frontier().iter().cloned().collect()),
+            preview.requested_target(),
             &context,
             &lowering,
             &MigrationSafetyPolicy::default_policy(),
@@ -783,6 +791,38 @@ fn rolling_back_a_join_and_its_arm_returns_to_the_head() {
 }
 
 #[test]
+fn authorizing_an_applied_head_after_join_only_rollback_keeps_the_arm_frontier() {
+    let context = context();
+    let bundle = VerifiedMigrationHistoryBundle::from_graph(&graph(merged())).unwrap();
+    let catalog = MigrationCatalog::open(
+        &encode_verified_migration_history_bundle(&bundle).unwrap(),
+        &context,
+    )
+    .unwrap();
+    let via_b = ids(&["0001_base", "0002_b", "0003_sync-arm-2", "0003_sync"]);
+    let rollback = catalog
+        .preview_rollback(&via_b, &ids(&["0003_sync"]))
+        .unwrap();
+    let applied = rollback.remaining_applied().iter().cloned().collect();
+    let target = MigrationApplyTarget::Explicit(ids(&["0002_b"]));
+    let preview = catalog.preview_apply(&applied, &target).unwrap();
+    assert_eq!(preview.requested_target(), &target);
+    let authorized = catalog
+        .authorize_apply(
+            &preview.applied_migrations().iter().cloned().collect(),
+            preview.requested_target(),
+            &MigrationSafetyPolicy::default_policy(),
+            &[],
+        )
+        .unwrap();
+    assert!(authorized.execution_authorized());
+    for plan in [preview, authorized] {
+        assert!(plan.migrations().is_empty());
+        assert_eq!(plan.target_frontier(), list(&["0003_sync-arm-2"]));
+    }
+}
+
+#[test]
 fn the_rollback_preview_basis_is_the_removals_own_path() {
     // Two heads before any merge: the whole history has no single frontier.
     let two_heads = graph(merged().into_iter().take(3).collect());
@@ -869,7 +909,7 @@ fn history_bundles_carry_joins_and_the_graph_rules() {
     let authorized = catalog
         .authorize_apply(
             &at_b,
-            &MigrationApplyTarget::Explicit(preview.target_frontier().iter().cloned().collect()),
+            preview.requested_target(),
             &MigrationSafetyPolicy::default_policy(),
             &[],
         )

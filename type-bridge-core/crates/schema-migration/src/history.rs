@@ -417,9 +417,9 @@ impl MigrationHistoryGraph {
     /// parent when the join continues the whole frontier, otherwise (with
     /// no applied parent) the smallest parent continuing the whole frontier.
     /// No reachable entry is `migration_apply_join_unreachable`. An arm
-    /// requested directly must also continue the frontier. Each non-join continues
-    /// through all its parents. Reaching a manifest an applied join
-    /// superseded (covered but not applied) is
+    /// is never an explicit target (`migration_apply_arm_target`). Each
+    /// non-join continues through all its parents. Reaching a manifest an
+    /// applied join superseded (covered but not applied) is
     /// `migration_apply_target_superseded`. The result is in deterministic
     /// topological order. Without joins this is the missing ancestor closure.
     pub fn plan_apply(
@@ -427,13 +427,21 @@ impl MigrationHistoryGraph {
         applied: &BTreeSet<MigrationId>,
         targets: &BTreeSet<MigrationId>,
     ) -> Result<Vec<MigrationId>, Diagnostic> {
+        for target in targets {
+            if self.manifest(target).is_some_and(|m| self.is_merge_arm(m)) {
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_APPLY_ARM_TARGET,
+                    ErrorCode::MIGRATION_APPLY_ARM_TARGET.message(),
+                )
+                .with_detail("migration_id", display_id(target)));
+            }
+        }
         let covered = self.covered(applied)?;
         let frontier = self.maximal(&covered);
         let required = self.walk_apply(targets, applied, &covered, |join| {
             self.reachable_join_parent(join, applied, &frontier)
         })?;
-        // An explicit target (or an ordinary child) can request an arm
-        // without ever visiting its join. Use the same entry condition there.
+        // An ordinary child can reach an arm without visiting its join.
         if !frontier.is_empty() {
             for id in &required {
                 if self.is_merge_arm(&self.manifests[id]) && !self.continues_frontier(id, &frontier)

@@ -535,22 +535,17 @@ impl MigrationPlanState {
             ));
         }
         let policy = MigrationSafetyPolicy::default_policy();
+        let catalog = &self.catalog.catalog;
         let plan = match &self.plan {
-            MigrationPlanKind::Apply(plan) => self
-                .catalog
-                .catalog
+            MigrationPlanKind::Apply(plan) => catalog
                 .authorize_apply(
                     &plan.applied_migrations().iter().cloned().collect(),
-                    &MigrationApplyTarget::Explicit(
-                        plan.target_frontier().iter().cloned().collect(),
-                    ),
+                    plan.requested_target(),
                     &policy,
                     &approvals.approvals,
                 )
                 .map(MigrationPlanKind::Apply),
-            MigrationPlanKind::Rollback(plan) => self
-                .catalog
-                .catalog
+            MigrationPlanKind::Rollback(plan) => catalog
                 .authorize_rollback(
                     &plan.applied_basis(),
                     &plan
@@ -1045,5 +1040,9 @@ mod tests {
         let executable = preview.authorize(&approvals).unwrap();
         assert!(executable.execution_authorized());
         assert_eq!(executable.len(), 1);
+        assert!(
+            matches!(&executable.plan, super::MigrationPlanKind::Apply(plan)
+            if plan.requested_target() == &super::MigrationApplyTarget::DefaultHead)
+        );
     }
 }
