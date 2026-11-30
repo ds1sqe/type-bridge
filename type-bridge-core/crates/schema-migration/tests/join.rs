@@ -274,8 +274,19 @@ fn the_join_shape_is_closed() {
         )),
         "migration_manifest_verification_mismatch"
     );
+    let resolution_arm = rewrite(arm1, &|wire| {
+        wire["format"] = json!("typebridge.migration/v3");
+        wire["arm_provenance"] =
+            json!({"segments": [], "step_sources": [{"derived": "resolution"}]});
+    });
+    assert_eq!(
+        decode_verified_manifest(&resolution_arm, (a.target_schema(), &context()))
+            .unwrap()
+            .format(),
+        &MigrationFormat::V3
+    );
     let future = rewrite(sync, &|wire| {
-        wire["format"] = json!("typebridge.migration/v3")
+        wire["format"] = json!("typebridge.migration/v4")
     });
     assert_eq!(
         code(decode_verified_manifest(
@@ -919,4 +930,181 @@ fn history_bundles_carry_joins_and_the_graph_rules() {
         )),
         "migration_history_parent_state_mismatch"
     );
+}
+
+#[test]
+fn mixed_format_history_discovers_bundles_applies_and_rolls_back_both_arms() {
+    use type_bridge_schema_migration::{ArmProvenance, ArmSegment, ArmStepOrigin, ArmStepSource};
+
+    // Keep B's 07.22 v1 arm byte-for-byte. Give A's arm the record of
+    // copying B's schema delta. Both still terminate at the same v2 join.
+    let mut manifests = merged();
+    let old_arm = &manifests[3];
+    let donor = &manifests[2];
+    let donor_step = donor.steps()[0].id().clone();
+    let draft = SchemaMigrationDraft::arm(
+        old_arm.id().clone(),
+        old_arm.parents()[0].clone(),
+        old_arm.steps().to_vec(),
+        ArmProvenance {
+            segments: vec![ArmSegment {
+                donor: donor.id().clone(),
+                end: 1,
+                state_after: old_arm.target_state().into(),
+            }],
+            step_sources: vec![ArmStepSource::Copied {
+                donor_step: donor_step.clone(),
+                origin: ArmStepOrigin {
+                    migration_id: donor.id().clone(),
+                    step_id: donor_step,
+                },
+            }],
+        },
+    )
+    .unwrap();
+    manifests[3] = build_verified_manifest(draft, (old_arm.source_schema(), &context())).unwrap();
+    let directory = TempDirectory::new("mixed-formats");
+    for manifest in &manifests {
+        fs::write(
+            directory
+                .0
+                .join(format!("{}.tbmigration.json", manifest.id().name())),
+            encode_verified_manifest(manifest).unwrap(),
+        )
+        .unwrap();
+    }
+    let ctx = context();
+    let history = discover_verified_migration_chain(&directory.0, &declared(&[]), &ctx).unwrap();
+    let bundle = VerifiedMigrationHistoryBundle::from_graph(&history).unwrap();
+    let bytes = encode_verified_migration_history_bundle(&bundle).unwrap();
+    let decoded = decode_verified_migration_history_bundle(&bytes, &ctx).unwrap();
+    assert_eq!(
+        bytes,
+        encode_verified_migration_history_bundle(&decoded).unwrap()
+    );
+
+    let lowering = SchemaLoweringBinding::for_context(&ctx).unwrap();
+    for (head, arm, format) in [
+        ("0002_a", "0003_sync-arm-1", MigrationFormat::V3),
+        ("0002_b", "0003_sync-arm-2", MigrationFormat::V1),
+    ] {
+        let before = ids(&["0001_base", head]);
+        let applied = build_verified_migration_apply_plan(
+            &history,
+            &before,
+            &MigrationApplyTarget::DefaultHead,
+            &ctx,
+            &lowering,
+            &MigrationSafetyPolicy::default_policy(),
+            &[],
+        )
+        .unwrap();
+        let route: Vec<_> = applied
+            .migrations()
+            .iter()
+            .map(|entry| entry.manifest().id().clone())
+            .collect();
+        assert_eq!(route, list(&[arm, "0003_sync"]));
+        assert_eq!(applied.migrations()[0].manifest().format(), &format);
+        let after = before
+            .iter()
+            .cloned()
+            .chain(route.iter().cloned())
+            .collect();
+        let rollback = build_verified_migration_rollback_preview(
+            &history,
+            &after,
+            &route.into_iter().collect(),
+            &ctx,
+            &lowering,
+        )
+        .unwrap();
+        assert_eq!(
+            rollback.target_state(),
+            history.manifest(&id(head)).unwrap().target_state()
+        );
+        assert_eq!(rollback.remaining_applied(), list(&["0001_base", head]));
+    }
+}
+
+#[test]
+fn discovery_checks_all_three_intermediate_digests_even_at_repeated_offsets() {
+    use type_bridge_schema_migration::{ArmDerivedStep, ArmProvenance, ArmSegment, ArmStepSource};
+
+    let directory = TempDirectory::new("v3-boundaries");
+    let parent = manifest("0001_base", &[], &[], &["person"]);
+    let company = manifest(
+        "0002_company",
+        &["0001_base"],
+        &["person"],
+        &["company", "person"],
+    );
+    let team = manifest("0003_team", &["0002_company"], &["company", "person"], W);
+    let provenance = ArmProvenance {
+        segments: vec![
+            ArmSegment {
+                donor: id("0002_zero"),
+                end: 0,
+                state_after: parent.target_state().into(),
+            },
+            ArmSegment {
+                donor: company.id().clone(),
+                end: 1,
+                state_after: company.target_state().into(),
+            },
+            ArmSegment {
+                donor: id("0003_zero"),
+                end: 1,
+                state_after: company.target_state().into(),
+            },
+        ],
+        // One resolution projected from a donor, then the arm's final resolution.
+        step_sources: vec![
+            ArmStepSource::Derived {
+                derived: ArmDerivedStep::Resolution
+            };
+            2
+        ],
+    };
+    let draft = SchemaMigrationDraft::arm(
+        id("0004_sync-arm-1"),
+        parent.id().clone(),
+        vec![company.steps()[0].clone(), team.steps()[0].clone()],
+        provenance,
+    )
+    .unwrap();
+    let arm = build_verified_manifest(draft, (parent.target_schema(), &context())).unwrap();
+    fs::write(
+        directory.0.join("0001_base.tbmigration.json"),
+        encode_verified_manifest(&parent).unwrap(),
+    )
+    .unwrap();
+    let path = directory.0.join("0004_sync-arm-1.tbmigration.json");
+    let bytes = encode_verified_manifest(&arm).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    let discover = || discover_verified_migration_chain(&directory.0, &declared(&[]), &context());
+    discover().unwrap();
+    let original: Value = serde_json::from_slice(&bytes).unwrap();
+    for offset in 0..3 {
+        for key in ["declared_identity", "resolution_identity", "semantics"] {
+            let mut forged = original.clone();
+            forged["arm_provenance"]["segments"][offset]["state_after"][key] =
+                original["fingerprints"]["target"][key]["digest"].clone();
+            fs::write(&path, to_canonical_json(&forged).unwrap()).unwrap();
+            assert_eq!(
+                code(discover()),
+                "migration_manifest_arm_boundary_state",
+                "{offset} {key}"
+            );
+        }
+    }
+    let mut two_final_resolutions = original.clone();
+    two_final_resolutions["arm_provenance"]["segments"] = json!([]);
+    fs::write(&path, to_canonical_json(&two_final_resolutions).unwrap()).unwrap();
+    assert_eq!(code(discover()), "migration_manifest_arm_step_source");
+
+    let mut reversed = original;
+    reversed["arm_provenance"]["segments"][2]["end"] = json!(0);
+    fs::write(path, to_canonical_json(&reversed).unwrap()).unwrap();
+    assert_eq!(code(discover()), "migration_manifest_arm_boundary");
 }

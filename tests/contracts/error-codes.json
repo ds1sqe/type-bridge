@@ -4712,6 +4712,26 @@
     },
     {
       "category": "invalid_contract",
+      "code": "migration_manifest_arm_boundary",
+      "message": "arm segment ends must be ordered step offsets outside assertion groups"
+    },
+    {
+      "category": "integrity",
+      "code": "migration_manifest_arm_boundary_state",
+      "message": "recorded arm boundary state differs from the replayed schema"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_manifest_arm_shape",
+      "message": "only a nonempty single-parent v3 arm carries arm provenance"
+    },
+    {
+      "category": "invalid_contract",
+      "code": "migration_manifest_arm_step_source",
+      "message": "arm step sources must describe each step and the final resolution"
+    },
+    {
+      "category": "invalid_contract",
       "code": "migration_manifest_assertion_before_backfill",
       "message": "assertion steps must be immediately followed by a schema delta"
     },

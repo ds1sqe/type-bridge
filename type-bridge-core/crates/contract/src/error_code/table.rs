@@ -1076,6 +1076,10 @@ codes! {
     MIGRATION_LEGACY_V2_BASIS_CHANGED = "migration_legacy_v2_basis_changed", InvalidContract, "companion-journal applied basis changed across the guarded boundary";
     MIGRATION_LEGACY_V2_BASIS_DUPLICATE = "migration_legacy_v2_basis_duplicate", InvalidContract, "companion journal contains a duplicate active migration identity";
     MIGRATION_LEGACY_VERIFY_MIXED_TIME = "migration_legacy_verify_mixed_time", InvalidContract, "migration authority changed while the live schema was exported";
+    MIGRATION_MANIFEST_ARM_BOUNDARY = "migration_manifest_arm_boundary", InvalidContract, "arm segment ends must be ordered step offsets outside assertion groups";
+    MIGRATION_MANIFEST_ARM_BOUNDARY_STATE = "migration_manifest_arm_boundary_state", Integrity, "recorded arm boundary state differs from the replayed schema";
+    MIGRATION_MANIFEST_ARM_SHAPE = "migration_manifest_arm_shape", InvalidContract, "only a nonempty single-parent v3 arm carries arm provenance";
+    MIGRATION_MANIFEST_ARM_STEP_SOURCE = "migration_manifest_arm_step_source", InvalidContract, "arm step sources must describe each step and the final resolution";
     MIGRATION_MANIFEST_ASSERTION_BEFORE_BACKFILL = "migration_manifest_assertion_before_backfill", InvalidContract, "assertion steps must be immediately followed by a schema delta";
     MIGRATION_MANIFEST_ASSERTION_BEFORE_DATA = "migration_manifest_assertion_before_data", InvalidContract, "assertion steps must be immediately followed by a schema delta";
     // Several sites use this code with different texts.

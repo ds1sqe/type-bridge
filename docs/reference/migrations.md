@@ -571,6 +571,8 @@ checksum rules are those of v1. A reader that does not know v2 refuses a
 history containing one (`migration_discovery_unknown_format`, or
 `unsupported_migration_format` with the `supported` list when decoding).
 
+An arm may carry [v3 provenance](#merge-arm-manifest-v3).
+
 `0003_sync` joins the two arms of the merge of `0002_company` and
 `0002_team` (both branches of `0001_person` above):
 
@@ -581,6 +583,64 @@ history containing one (`migration_discovery_unknown_format`, or
 ```
 
 Checksum: `16e2f655babc60867b6c35f4f4fc6fa48226038c19d388daf61e156537663789`
+
+## Merge arm manifest (v3)
+
+A v3 arm executes as an ordinary migration from exactly one parent. It
+has at least one step, the ordinary v1 members, no bridge members, and
+one required object, `arm_provenance`. Its `format` is
+`"typebridge.migration/v3"`. A v1 manifest or v2 join carrying this
+object, or a v3 manifest missing it or violating the single-parent,
+nonempty arm shape, is refused (`migration_manifest_arm_shape`).
+
+| Member of `arm_provenance` | Rule |
+| --- | --- |
+| `segments` | Array in donor replay order. Each object has `donor` (a migration identity), `end` (exclusive offset into the arm's `steps`), and `state_after` (the receiver's state at that offset). |
+| `step_sources` | Array in execution order with exactly one object for each physical step. |
+
+The first segment starts at zero and each subsequent segment starts at the
+preceding end. Equal offsets record donors that produced no steps, including
+at zero. Ends must lie within the step array, in nondecreasing order. An
+assertion and the delta it guards belong to one group. Ending between them
+or inside a group of assertions is `migration_manifest_arm_boundary`.
+
+Each `state_after` has exactly three lowercase SHA-256 hex strings,
+`declared_identity`, `resolution_identity` and `semantics`, with the
+[endpoint meanings](#fingerprints-and-states) in the arm's scope and
+profile. Starting from the verified parent target, replay the physical
+steps. Compare all three digests at every segment end, including repeated
+ends (`migration_manifest_arm_boundary_state`). Check the final target
+and re-encode the complete manifest byte for byte.
+
+A copied step has `{"donor_step":S,"origin":{"migration_id":ID,"step_id":S}}`.
+The first ID names the step in the segment's donor. The origin names the
+ordinary migration and step that first defined it, including through
+nested arms. A derived step has exactly `{"derived":"assertion"}` for an
+assertion or `{"derived":"resolution"}` for a schema delta. Every data
+step and backfill requires a copy record. After the last segment, only
+the arm's own final resolution and its preceding derived assertions may
+appear. A resolution-only arm may have empty `segments`. A source count
+or step-kind mismatch, or an invalid tail, is
+`migration_manifest_arm_step_source`. Discovery checks local records.
+Checking the donor schedule and original effects on both routes requires
+the history of the two merge inputs.
+
+All objects are closed. Migration and step IDs have the ordinary spelling
+and 255-byte limit. Both arrays have the canonical 65,536-member ceiling
+(`canonical_collection_too_large`). Malformed fields, tags or digest
+strings are `invalid_canonical_value`. The external checksum includes the
+provenance. The plan fingerprint still covers only the ordered steps.
+
+This arm copies the `seed` insert from `example/0002_seed` onto
+`example/0001_person`. The insert leaves the schema at the parent's state.
+
+<!-- migration-example: arm-v3.json -->
+
+```json
+{"arm_provenance":{"segments":[{"donor":{"app_label":"example","name":"0002_seed"},"end":1,"state_after":{"declared_identity":"7cb0058ce4bc5b85e2c6d69084bc9dd9cf5110f0453ce5be52b2019f773cbbe4","resolution_identity":"6fc5a546b6700b950a932ffa8c2f179bf8b3b09c70751702bfbcc00f2cd69057","semantics":"f3db4f70427ba8bef62c2f65ee96f2a914d3b311dcac931eecb655726fc4e0a9"}}],"step_sources":[{"donor_step":"seed","origin":{"migration_id":{"app_label":"example","name":"0002_seed"},"step_id":"seed"}}]},"contract":{"canonicalization":"typebridge.schema-c14n/v2","codec":"typebridge.canonical-json/v1","delta_ir":"typebridge.schema-delta/v1","lowering_profile":{"fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.schema-lowering-profile/v1","digest":"ca44485552f75206a9acb6ea8620dd2c3e0b93a3ade797a5557f0f94076906e7","domain":"typebridge.schema.lowering-profile","semantic_profile":"typedb-3.13.6-schema-lowering/v1"},"id":"typedb-3.13.6-schema-lowering/v1"},"semantic_profile":{"fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.semantic-profile/v1","digest":"4c6420b8f04f41f45e0f22157037ebdc1fbff65400e6e8294fb25da0780d1ec6","domain":"typebridge.schema.semantic-profile"},"id":"typedb-3.13.6/v1"}},"fingerprints":{"plan":{"algorithm":"sha256","canonicalization":"typebridge.migration-plan/v1","digest":"0455836842b5ad100fd614a7209246a8ade2d92361b98aa76f530a64306c9329","domain":"typebridge.migration.plan"},"source":{"declared_identity":{"algorithm":"sha256","canonicalization":"typebridge.managed-declared/v1","digest":"7cb0058ce4bc5b85e2c6d69084bc9dd9cf5110f0453ce5be52b2019f773cbbe4","domain":"typebridge.schema.managed-declared-identity"},"resolution_identity":{"algorithm":"sha256","canonicalization":"typebridge.schema-canonical-json/v1","digest":"6fc5a546b6700b950a932ffa8c2f179bf8b3b09c70751702bfbcc00f2cd69057","domain":"typebridge.schema.declared-identity"},"semantics":{"algorithm":"sha256","canonicalization":"typebridge.managed-semantic/v1","digest":"f3db4f70427ba8bef62c2f65ee96f2a914d3b311dcac931eecb655726fc4e0a9","domain":"typebridge.schema.managed-semantic","semantic_profile":"typedb-3.13.6/v1"}},"target":{"declared_identity":{"algorithm":"sha256","canonicalization":"typebridge.managed-declared/v1","digest":"7cb0058ce4bc5b85e2c6d69084bc9dd9cf5110f0453ce5be52b2019f773cbbe4","domain":"typebridge.schema.managed-declared-identity"},"resolution_identity":{"algorithm":"sha256","canonicalization":"typebridge.schema-canonical-json/v1","digest":"6fc5a546b6700b950a932ffa8c2f179bf8b3b09c70751702bfbcc00f2cd69057","domain":"typebridge.schema.declared-identity"},"semantics":{"algorithm":"sha256","canonicalization":"typebridge.managed-semantic/v1","digest":"f3db4f70427ba8bef62c2f65ee96f2a914d3b311dcac931eecb655726fc4e0a9","domain":"typebridge.schema.managed-semantic","semantic_profile":"typedb-3.13.6/v1"}}},"format":"typebridge.migration/v3","id":{"app_label":"example","name":"0003_sync-arm-1"},"managed_scope":{"id":"example-schema","profile":{"fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.managed-scope-profile/v1","digest":"833c78025a775fdad6803a4f399a9edc4c7dd6b79fdb2efd3f48b6e1f751cf74","domain":"typebridge.schema.managed-scope-profile"},"id":"typebridge.managed-scope/exclusive/v1"}},"parents":[{"app_label":"example","name":"0001_person"}],"required_capabilities":[],"resources":[],"safety":{"classification":"opaque","reversible":false},"steps":[{"kind":"data","step":{"forward":{"kind":"typeql","text":"insert $p isa person;"},"id":"t1-seed"}}]}
+```
+
+Checksum: `268f5604193262e388cdec24a757491c62cbeec1edc9833d4e1e1e0b34dced80`
 
 ## Previews
 
@@ -622,8 +682,8 @@ lock; an existing manifest name is `migration_generation_write_conflict`.
 
 ### Discovery
 
-1. Collect candidates and require `format` `typebridge.migration/v1` or
-   `typebridge.migration/v2` (`migration_discovery_unknown_format`).
+1. Collect candidates and require `format` to be `typebridge.migration/v1`,
+   `typebridge.migration/v2`, or `typebridge.migration/v3` (`migration_discovery_unknown_format`).
 2. Read each untrusted header (`id`, `parents`): an identity twice is
    `migration_discovery_duplicate_id`, a parent not in the directory
    `migration_discovery_unknown_parent`.
@@ -633,7 +693,8 @@ lock; an existing manifest name is `migration_generation_write_conflict`.
    parentless manifest from the genesis, any other from its first parent's
    verified target. Require the file-name binding; a v1 multi-parent manifest
    or a join whose parents reach different states is
-   `migration_discovery_divergent_merge_sources`.
+   `migration_discovery_divergent_merge_sources`. Replay each
+   [v3 arm](#merge-arm-manifest-v3) and verify its recorded boundaries.
 5. Build and validate the graph, then require every head to be on the
    workspace profile.
 
@@ -754,8 +815,9 @@ has domain `typebridge.migration.history-bundle` and canonicalization
 Ceiling 16 MiB. Decoding checks the format
 (`unsupported_migration_history_bundle_format`), the fingerprint and each
 checksum, replays each manifest under its own profile, checks each target,
-validates the graph (joins included) and re-encodes byte for byte. A bundle
-carries its declared schemas, so it is self-contained.
+checks [v3 arm boundaries](#merge-arm-manifest-v3), validates the graph
+and re-encodes byte for byte. A bundle carries its declared schemas, so it
+is self-contained.
 
 ## Three-way merge
 
@@ -995,6 +1057,9 @@ keys the report found structural or accepted (the changes `W` does not keep). `c
 - **data**: a `plan` program is re-bound to `current`; `typeql` and `user`
   programs are copied verbatim and reported as opaque transplants.
 
+The [v3 arm format](#merge-arm-manifest-v3) records donor boundaries and the
+source of each transplanted step.
+
 A step that cannot be re-bound is `migration_merge_step_unbindable`; a move
 no delta can express (a function redefinition, function metadata, structs,
 collection-mode or `@distinct` transitions) is
@@ -1028,9 +1093,9 @@ is offline:
    `k`-th manifest of the path are named `t<k>-<step id>`; a delta's
    assertions are `<delta id>-assert-<operation>-<n>`. When the result has
    steps it is the arm `NNNN_N-arm-<i>` with parent head `i`, verified from
-   head `i`'s target; a head with no step gets no arm (only when the other
-   side has no backfill or data step to replay and the head already reaches
-   `W`).
+   head `i`'s target (see [Merge arm manifest](#merge-arm-manifest-v3)). A
+   head with no step gets no arm (only when the other side has no backfill
+   or data step to replay and the head already reaches `W`).
 4. The join `NNNN_N` has the arms (and arm-less heads) as parents. The merged
    history is validated as a graph.
 5. Publish under the same lock: each arm's preview and manifest, then the
@@ -1479,12 +1544,14 @@ defined only by the reference engine (paths under `type-bridge-core/crates/`):
 
 ## Compatibility
 
-- v1 bytes and rules are unchanged by v2; a history without joins plans,
-  applies, verifies and rolls back as before.
+- v1 ordinary migrations and bridges, and v2 joins, retain their wire
+  formats. Historical v1 merge arms still discover, apply and roll back.
+  A v1/v2-only directory reader refuses a [v3 arm](#merge-arm-manifest-v3)
+  with `migration_discovery_unknown_format`.
 - The journal format is unchanged by merge and rebase; the retired-pair rule
   only accepts rows an older reader refuses.
 - The history-bundle format stays `typebridge.migration-history-bundle/v1`;
-  its entries may include joins.
+  its entries may include v2 joins and v3 arms.
 - A history crossing a profile bridge on one branch only cannot be merged
   (the unbridged head is refused by discovery); bridge both branches first.
 - Two branches that allocate one `NNNN_<base>` cannot coexist in one history;

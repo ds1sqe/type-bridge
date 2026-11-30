@@ -22,6 +22,8 @@ use crate::schema_fingerprint::ManagedSemanticSchemaFingerprint;
 pub const MIGRATION_FORMAT_V1: &str = "typebridge.migration/v1";
 /// Exact discriminator of the join manifest format.
 pub const MIGRATION_FORMAT_V2: &str = "typebridge.migration/v2";
+/// Exact discriminator of a merge arm with recorded step origins.
+pub const MIGRATION_FORMAT_V3: &str = "typebridge.migration/v3";
 // Pre-release wire ledger: migration/v1 gained assertion steps and the manifest
 // lowering-profile binding while legacy schema-only canonical bytes stay unchanged.
 /// Fingerprint domain for compound migration ledger keys.
@@ -160,13 +162,15 @@ impl MigrationId {
 /// The closed canonical migration formats admitted by this contract revision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MigrationFormat {
-    /// Every manifest except a join: ordinary migrations and both bridges.
+    /// Ordinary migrations, including historical merge arms, and both bridges.
     V1,
     /// A step-free join of two or more parents that reach one state.
     ///
     /// The version exists so readers that do not know the join's
     /// applied-set rule refuse a history containing one.
     V2,
+    /// A single-parent merge arm with replay-checked donor boundaries.
+    V3,
 }
 
 impl MigrationFormat {
@@ -175,6 +179,7 @@ impl MigrationFormat {
         match value {
             MIGRATION_FORMAT_V1 => Ok(Self::V1),
             MIGRATION_FORMAT_V2 => Ok(Self::V2),
+            MIGRATION_FORMAT_V3 => Ok(Self::V3),
             _ => Err(Diagnostic::new(
                 crate::error_code::ErrorCode::UNSUPPORTED_MIGRATION_FORMAT,
                 "canonical migration format is not supported",
@@ -185,6 +190,7 @@ impl MigrationFormat {
                 vec![
                     MIGRATION_FORMAT_V1.to_owned(),
                     MIGRATION_FORMAT_V2.to_owned(),
+                    MIGRATION_FORMAT_V3.to_owned(),
                 ],
             )),
         }
@@ -195,6 +201,7 @@ impl MigrationFormat {
         match self {
             Self::V1 => MIGRATION_FORMAT_V1,
             Self::V2 => MIGRATION_FORMAT_V2,
+            Self::V3 => MIGRATION_FORMAT_V3,
         }
     }
 }

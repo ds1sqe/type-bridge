@@ -10,16 +10,20 @@ use type_bridge_contract::capability::CapabilitySet;
 use type_bridge_contract::codec::FormatVersion;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::managed_scope::ManagedScopeId;
+use type_bridge_contract::migration::{MigrationId, MigrationStep, MigrationStepId};
+use type_bridge_contract::migration_data::{DataProgram, DataStep};
 use type_bridge_contract::reserved::{JOURNAL_CONTROL_SCHEMA_TYPEQL, MANAGED_FENCE_SCHEMA_TYPEQL};
 use type_bridge_contract::schema::{DeclaredSchema, DocumentId, SourcedSchemaFact};
 use type_bridge_schema::ManagedDeltaContext;
 use type_bridge_schema_compat::typeql_to_declared;
 use type_bridge_schema_migration::{
+    ArmBoundaryState, ArmProvenance, ArmSegment, ArmStepOrigin, ArmStepSource,
     MigrationGenerationOutcome, MigrationGenerationRequest, MigrationHistoryGraph,
-    MigrationMergeRequest, VerifiedMigrationHistoryBundle, VerifiedSchemaMigrationManifest,
-    decode_verified_manifest, encode_verified_manifest, encode_verified_migration_history_bundle,
-    generate_merge_migration, generate_next_migration, migration_runtime_capability_vocabulary,
-    select_merge_heads, verified_manifest_digest,
+    MigrationMergeRequest, SchemaMigrationDraft, VerifiedMigrationHistoryBundle,
+    VerifiedSchemaMigrationManifest, build_verified_manifest, decode_verified_manifest,
+    encode_verified_manifest, encode_verified_migration_history_bundle, generate_merge_migration,
+    generate_next_migration, migration_runtime_capability_vocabulary, select_merge_heads,
+    verified_manifest_digest,
 };
 
 fn root() -> PathBuf {
@@ -115,6 +119,41 @@ fn example_history() -> (
     (person, merge.join().manifest().clone(), history)
 }
 
+/// Copy a donor's seed onto the receiver that already declares person.
+fn example_arm(person: &VerifiedSchemaMigrationManifest) -> VerifiedSchemaMigrationManifest {
+    let donor = MigrationId::new("example", "0002_seed").unwrap();
+    let seed = MigrationStepId::new("seed").unwrap();
+    let step = DataStep::new(
+        MigrationStepId::new("t1-seed").unwrap(),
+        DataProgram::Typeql {
+            text: "insert $p isa person;".to_owned(),
+        },
+        None,
+    )
+    .unwrap();
+    let draft = SchemaMigrationDraft::arm(
+        MigrationId::new("example", "0003_sync-arm-1").unwrap(),
+        person.id().clone(),
+        vec![MigrationStep::Data(step)],
+        ArmProvenance {
+            segments: vec![ArmSegment {
+                donor: donor.clone(),
+                end: 1,
+                state_after: ArmBoundaryState::from(person.target_state()),
+            }],
+            step_sources: vec![ArmStepSource::Copied {
+                donor_step: seed.clone(),
+                origin: ArmStepOrigin {
+                    migration_id: donor,
+                    step_id: seed,
+                },
+            }],
+        },
+    )
+    .unwrap();
+    build_verified_manifest(draft, (person.target_schema(), &context())).unwrap()
+}
+
 /// Return each `<!-- migration-example: NAME -->` block of the reference with
 /// the checksum line that may follow it.
 fn documented() -> Vec<(String, String, Option<String>)> {
@@ -139,7 +178,12 @@ fn documented() -> Vec<(String, String, Option<String>)> {
 #[test]
 fn documented_manifests_are_re_derived_and_decode_byte_for_byte() {
     let (person, join, _) = example_history();
-    for (name, manifest) in [("manifest-v1.json", &person), ("join-v2.json", &join)] {
+    let arm = example_arm(&person);
+    for (name, manifest) in [
+        ("manifest-v1.json", &person),
+        ("join-v2.json", &join),
+        ("arm-v3.json", &arm),
+    ] {
         let bytes = fs::read(fixtures().join(name)).unwrap();
         assert_eq!(bytes, encode_verified_manifest(manifest).unwrap(), "{name}");
     }
@@ -160,6 +204,15 @@ fn documented_manifests_are_re_derived_and_decode_byte_for_byte() {
         encode_verified_manifest(&join).unwrap()
     );
 
+    assert_eq!(
+        decode_verified_manifest(
+            &fs::read(fixtures().join("arm-v3.json")).unwrap(),
+            (person.target_schema(), &context())
+        )
+        .unwrap(),
+        arm
+    );
+
     let examples = documented();
     let names = examples
         .iter()
@@ -170,6 +223,7 @@ fn documented_manifests_are_re_derived_and_decode_byte_for_byte() {
         [
             "manifest-v1.json",
             "join-v2.json",
+            "arm-v3.json",
             "merge-report.json",
             "rebase-report.json",
             "applied-record.json"
@@ -184,6 +238,7 @@ fn documented_manifests_are_re_derived_and_decode_byte_for_byte() {
         if let Some(manifest) = match name.as_str() {
             "manifest-v1.json" => Some(&person),
             "join-v2.json" => Some(&join),
+            "arm-v3.json" => Some(&arm),
             _ => None,
         } {
             assert_eq!(
@@ -206,7 +261,12 @@ fn documented_manifests_are_re_derived_and_decode_byte_for_byte() {
 fn regenerate_migration_reference_manifests() {
     let (person, join, _) = example_history();
     fs::create_dir_all(fixtures()).unwrap();
-    for (name, manifest) in [("manifest-v1.json", &person), ("join-v2.json", &join)] {
+    let arm = example_arm(&person);
+    for (name, manifest) in [
+        ("manifest-v1.json", &person),
+        ("join-v2.json", &join),
+        ("arm-v3.json", &arm),
+    ] {
         fs::write(
             fixtures().join(name),
             encode_verified_manifest(manifest).unwrap(),
