@@ -10,7 +10,7 @@ from type_bridge import model_values as mv
 
 item = Item.all()
 assert_type(functions.increment(Item.stock), mv.Integer)
-assert_type(functions.increment(item.stock), mv.Integer[mv.Many])
+assert_type(functions.increment(item.stock), mv.Many[mv.Integer])
 item.where(item.stock < functions.increment(1))
 
 try:

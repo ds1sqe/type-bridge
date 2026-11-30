@@ -105,7 +105,7 @@ lines = OrderLine.where(OrderLine.product == item)
 
 A binding is a subclass of its generated model. For example, an
 `ItemQuery` from `get` exposes `item.stock` as `Stock`. On a scan it is
-`Stock[Many]`. Both are references until the query runs. A loaded
+`Many[Stock]`. Both are references until the query runs. A loaded
 optional stock is `Stock | None`, and comparisons on loaded values can
 be used in an `if`.
 

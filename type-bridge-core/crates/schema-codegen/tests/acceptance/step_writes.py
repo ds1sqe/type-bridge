@@ -28,11 +28,18 @@ def check_writes(value: int | mv.Integer, wire: bytes) -> None:
     assert_type(item, ItemQuery[Item | None])
     assert_type(item.stock, Stock)
     assert_type(Item.stock, Stock)
-    assert_type(Item.all().stock, Stock[mv.Many])
-    assert_type(Item.all().stock * 2, mv.Integer[mv.Many])
-    assert_type(2 * Item.all().stock, mv.Integer[mv.Many])
+    assert_type(Item.all().stock, mv.Many[Stock])
+    assert_type(Item.all().stock * 2, mv.Many[mv.Integer])
+    assert_type(2 * Item.all().stock, mv.Many[mv.Integer])
     assert_type(item.stock - 1, mv.Integer)
-    assert_type(item.stock - Item.all().stock, mv.Integer[mv.Many])
+    assert_type(item.stock - Item.all().stock, mv.Many[mv.Integer])
+    sample = Sample.all()
+    assert_type(sample.amount + item.stock, mv.Many[mv.Decimal])
+    assert_type(item.stock + sample.reading, mv.Many[mv.Double])
+    assert_type(sample.span == Sample.span, steps.Condition)
+    assert_type(sample.day <= Sample.day, steps.Condition)
+    assert_type(Item.all().sku.contains(item.sku), steps.Condition)
+    assert_type(Item.all().sku.length(), mv.Many[mv.Integer])
     purchase = Purchase.all()
     assert_type(Item.insert(sku="A", stock=1), steps.Inserted[Item])
     loaded = Item(sku="L", stock=1)
@@ -76,5 +83,7 @@ def rejected(wire: bytes) -> None:
     Item.get("L").set(stock=many.stock)  # E: set_many_value:reportArgumentType
     Item.get("L").set(stock=many.stock * 2)  # E: set_many_computation:reportArgumentType
     many.set(stock=many.stock * 2)  # E: set_own_many:reportArgumentType
+    if many.stock > "x":  # E: many_integer_domain:reportOperatorIssue
+        pass
     ref = Purchase.decode_create(wire).product
     Purchase(product=ref)  # E: reference_is_not_complete:reportArgumentType

@@ -93,20 +93,22 @@ _R = TypeVar("_R", covariant=True)
 class _Query(ReadPlan[_R], Generic[_M, _R]):  # noqa: UP046 - both parameters are covariant
     _model: type[_M]
     _thing: _StepThing
+    _many: bool
     __tb_query__: ClassVar[bool] = True
 
     @classmethod
-    def _bind(cls, model: type[mv.Model], thing: _StepThing) -> Self:
+    def _bind(cls, model: type[mv.Model], thing: _StepThing, *, many: bool) -> Self:
         query = object.__new__(cls)
         object.__setattr__(query, "_model", model)
         object.__setattr__(query, "_thing", thing)
+        object.__setattr__(query, "_many", many)
         return query
 
     def _where(self, *conditions: Condition) -> Self:
         thing = self._thing
         for condition in conditions:
             thing = thing.and_(condition._resolve(self))
-        return self._bind(self._model, thing)
+        return self._bind(self._model, thing, many=self._many)
 
     def delete(self) -> WriteRows[_M]:
         return WriteRows(self._model, self._thing, self._thing.delete())
@@ -183,13 +185,12 @@ def _ownership(model: type[mv.Model], name: str) -> tuple[type[object], str]:
 def _write_operand(
     b: _Context, name: str, attr: type[object], owns: str, value: object
 ) -> _StepValue:
-    if isinstance(value, mv.Attribute):
-        value = cast(mv.Attribute[object], value)
+    if isinstance(value, _Scalar):
         if isinstance(b, _CreateScope):
             b.rows = True
         if value._reference is not None:
             return value._reference(b)
-        if value._domain != cast(type[mv.Attribute[object]], attr)._domain:
+        if value._domain != cast(type[mv.Attribute], attr)._domain:
             raise _error("field_value_attribute_mismatch")
     return _literal(b._model.__tb_registry__, b._model.__tb_step_members__[name][1], value, owns)
 
@@ -247,7 +248,7 @@ def _scan_root[B: _Bound](  # pyright: ignore[reportUnusedFunction]
     else:
         scan = _StepThing.exact if exact else _StepThing.subtypes
         thing = scan(model.__type_id__)
-    return binding._bind(model, thing)
+    return binding._bind(model, thing, many=key is None)
 
 
 def _lookup[B: _Bound](  # pyright: ignore[reportUnusedFunction]
@@ -255,7 +256,6 @@ def _lookup[B: _Bound](  # pyright: ignore[reportUnusedFunction]
 ) -> B:
     if isinstance(value, mv.Attribute):
         _package(model.__tb_registry__, value.__tb_registry__)
-        value = cast(mv.Attribute[object], value)
         if not isinstance(value, attribute):
             raise _error("field_value_attribute_mismatch")
     _, domain, label = model.__tb_step_members__[key]
@@ -266,7 +266,6 @@ def _literal(
     registry: _ModelRegistry, domain: str, value: object, owns: str | None = None
 ) -> _StepValue:
     if isinstance(value, mv.Attribute):
-        value = cast(mv.Attribute[object], value)
         if hasattr(value, "__tb_registry__"):
             _package(registry, value.__tb_registry__)
         value = value.canonical or value.runtime_attribute_value()
@@ -291,37 +290,34 @@ def _literal(
 def _compare_temporal(op: str, left: object, right: object) -> bool:  # pyright: ignore[reportUnusedFunction]
     if not isinstance(left, mv.Attribute):
         return False
-    attr = cast(mv.Attribute[object], left)
-    domain = attr._domain.replace("_", "-")
+    domain = left._domain.replace("_", "-")
     if isinstance(right, mv.Attribute):
         right = right.canonical
     if isinstance(right, datetime) and domain == "datetime-tz":
-        right = attr.__tb_registry__.zoned_literal_text(right)
+        right = left.__tb_registry__.zoned_literal_text(right)
     elif isinstance(right, date):
         right = right.isoformat()
     elif not isinstance(right, (str, timedelta)):
         return op == "not_equal"
-    return _StepValue.compare_temporal(domain, attr.canonical, op, right)
+    return _StepValue.compare_temporal(domain, left.canonical, op, right)
 
 
 def _operand(b: _Context, domain: str, value: object) -> _StepValue:
-    if isinstance(value, mv.Attribute):
-        value = cast(mv.Attribute[object], value)
-        if value._reference is not None:
-            return value._reference(b)
+    if isinstance(value, _Scalar) and value._reference is not None:
+        return value._reference(b)
     return _literal(b._model.__tb_registry__, domain, value)
 
 
 def _numeric_domain(value: object, default: str) -> str:  # pyright: ignore[reportUnusedFunction]
     if default not in ("decimal", "double", "integer"):
         return default
-    if isinstance(value, mv.Attribute):
+    if isinstance(value, _Scalar):
         return value._domain.replace("_", "-")
-    if isinstance(value, (mv.Integer, int)) and not isinstance(value, bool):
+    if isinstance(value, int) and not isinstance(value, bool):
         return "integer"
-    if isinstance(value, (mv.Double, float)):
+    if isinstance(value, float):
         return "double"
-    if isinstance(value, (mv.Decimal, Decimal)):
+    if isinstance(value, Decimal):
         return "decimal"
     return default
 
@@ -339,13 +335,13 @@ def _receiver(owner: type[object], context: _Context, bound: _Bound | None) -> _
 
 class _IidDescriptor:  # pyright: ignore[reportUnusedClass]
     @overload
-    def __get__(self, obj: _Bound | None, owner: type[mv.Model]) -> mv.Attribute[Iid]: ...
+    def __get__(self, obj: _Bound | None, owner: type[mv.Model]) -> mv.Attribute: ...
     @overload
     def __get__(self, obj: mv.Model, owner: type[mv.Model]) -> Iid | None: ...
 
     def __get__(
         self, obj: mv.Model | _Bound | None, owner: type[mv.Model]
-    ) -> Iid | None | mv.Attribute[Iid]:
+    ) -> Iid | None | mv.Attribute:
         bound = obj if isinstance(obj, _Query) else None
         if isinstance(obj, mv.Model) and bound is None:
             return obj._iid
@@ -353,15 +349,22 @@ class _IidDescriptor:  # pyright: ignore[reportUnusedClass]
         return _reference(mv._Iid, lambda b: _receiver(model, b, bound).iid())
 
 
-def _reference[A: mv.Attribute[object]](
-    cls: type[A], resolve: Callable[[_Context], _StepValue]
-) -> A:
+def _reference[A: mv.Attribute](cls: type[A], resolve: Callable[[_Context], _StepValue]) -> A:
     attr = object.__new__(cls)
     attr._reference = resolve
     return attr
 
 
-def _domain_class(domain: str) -> type[mv.Attribute[object]]:
+def _many_reference[A: mv.Attribute](
+    cls: type[A], resolve: Callable[[_Context], _StepValue]
+) -> mv.Many[A]:
+    attr = cast(mv.Many[A], object.__new__(mv.Many))
+    object.__setattr__(attr, "_domain", cls._domain)
+    attr._reference = resolve
+    return attr
+
+
+def _domain_class(domain: str) -> type[mv.Attribute]:
     return {
         "integer": mv.Integer,
         "decimal": mv.Decimal,
@@ -375,11 +378,16 @@ def _domain_class(domain: str) -> type[mv.Attribute[object]]:
     }[domain]
 
 
-def _expression(domain: str, resolve: Callable[[_Context], _StepValue]) -> mv.Attribute[object]:  # pyright: ignore[reportUnusedFunction]
-    return _reference(_domain_class(domain), resolve)
+def _expression(  # pyright: ignore[reportUnusedFunction]
+    domain: str, resolve: Callable[[_Context], _StepValue], *operands: object
+) -> _Scalar:
+    cls = _domain_class(domain)
+    if any(isinstance(v, mv.Many) for v in operands):
+        return _many_reference(cls, resolve)
+    return _reference(cls, resolve)
 
 
-def _computed(domain: str, value: object) -> mv.Attribute[object]:  # pyright: ignore[reportUnusedFunction]
+def _computed(domain: str, value: object) -> mv.Attribute:  # pyright: ignore[reportUnusedFunction]
     attr = object.__new__(_domain_class(domain))
     attr._attribute_value = value
     return attr
@@ -387,7 +395,7 @@ def _computed(domain: str, value: object) -> mv.Attribute[object]:  # pyright: i
 
 def _member(  # pyright: ignore[reportUnusedFunction]
     owner: type[object], name: str, bound: _Bound | None = None
-) -> mv.Attribute[object] | mv.Role[object]:
+) -> _Scalar | mv.Role[object]:
     if not issubclass(owner, mv.Model):
         raise _error("invalid_model_identity")
     _, domain, label = owner.__tb_step_members__[name]
@@ -398,8 +406,16 @@ def _member(  # pyright: ignore[reportUnusedFunction]
             if isinstance(m, mv.Role)
         )
         return mv._RoleField(marker, owner, label, bound)
-    attr = cast(type[mv.Attribute[object]], owner.__tb_write_fields__[name][0])
-    field = _reference(attr, lambda b: _receiver(owner, b, bound).field(label))
+    attr = cast(type[mv.Attribute], owner.__tb_write_fields__[name][0])
+
+    def resolve(b: _Context) -> _StepValue:
+        return _receiver(owner, b, bound).field(label)
+
+    field = (
+        _many_reference(attr, resolve)
+        if bound is not None and bound._many
+        else _reference(attr, resolve)
+    )
     field._presence = lambda b, yes: (
         _receiver(owner, b, bound).has(label) if yes else _receiver(owner, b, bound).lacks(label)
     )
@@ -441,19 +457,22 @@ def reachable[A: mv.Model, B: mv.Model](
     return Condition(resolve)
 
 
-def _function[E: mv.Attribute[object]](  # pyright: ignore[reportUnusedFunction]
+def _function[E: mv.Attribute](  # pyright: ignore[reportUnusedFunction]
     registry: _ModelRegistry,
     name: str,
     result: type[E],
     args: tuple[tuple[str, object], ...],
-) -> E:
+) -> E | mv.Many[E]:
     def resolve(b: _Context) -> _StepValue:
         _package(b._model.__tb_registry__, registry)
         return _StepValue.function(
             name, [_operand(b, arg_domain, value) for arg_domain, value in args]
         )
 
+    if any(isinstance(v, mv.Many) for _, v in args):
+        return _many_reference(result, resolve)
     return _reference(result, resolve)
 
 
 from . import model_values as mv  # noqa: E402
+from ._step_values import _Scalar  # noqa: E402

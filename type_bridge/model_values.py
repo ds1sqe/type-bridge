@@ -4,10 +4,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
 from decimal import Decimal as DecimalValue
 from decimal import InvalidOperation
-from typing import ClassVar, Generic, Self, Unpack, cast
+from typing import ClassVar, Self, Unpack, cast
 
 from pydantic import (
     BaseModel,
@@ -23,19 +22,9 @@ from type_bridge_core import (
     _error,
     _ModelRegistry,  # pyright: ignore[reportPrivateUsage]
 )
-from typing_extensions import TypeVar
 
 from . import steps as _s
 from ._step_values import _Fraction, _Numeric, _Ordered, _Scalar, _Text
-
-
-class One:
-    """Cardinality of a class field or a field of a unique binding."""
-
-
-class Many:
-    """Cardinality of a field read from a scan."""
-
 
 __all__ = [
     "Attribute",
@@ -56,7 +45,6 @@ __all__ = [
     "Key",
     "Many",
     "Model",
-    "One",
     "Reference",
     "Relation",
     "Role",
@@ -64,10 +52,7 @@ __all__ = [
 ]
 
 
-_C = TypeVar("_C", bound=One | Many, covariant=True, default=One)
-
-
-class Attribute[V](_Scalar):
+class Attribute(_Scalar):
     """Nominal scalar validated by its package's native projection codec."""
 
     __slots__ = ("_attribute_value",)
@@ -82,15 +67,13 @@ class Attribute[V](_Scalar):
         self._attribute_value = value
 
     @property
-    def value(self) -> V:
+    def value(self) -> object:
         """Return the exact Python value, raising on a lossy temporal conversion."""
         if self._reference is not None:
             raise _error("step_field_has_no_value")
         if not hasattr(self, "__tb_registry__"):
-            return cast(V, self._attribute_value)
-        return cast(
-            V, self.__tb_registry__.attribute_native_value(type(self), self._attribute_value)
-        )
+            return self._attribute_value
+        return self.__tb_registry__.attribute_native_value(type(self), self._attribute_value)
 
     @property
     def canonical(self) -> str | None:
@@ -155,19 +138,19 @@ class Attribute[V](_Scalar):
         )
 
 
-class String(_Text, Attribute[str], Generic[_C]):  # noqa: UP046 - default on Python 3.12
+class String(_Text, Attribute):
     _domain = "string"
 
 
-class Boolean(Attribute[bool], Generic[_C]):  # noqa: UP046 - default on Python 3.12
+class Boolean(Attribute):
     _domain = "boolean"
 
 
-class Integer(_Numeric, Attribute[int], Generic[_C]):  # noqa: UP046 - default on Python 3.12
+class Integer(_Numeric, Attribute):
     _domain = "integer"
 
 
-class Double(_Fraction, Attribute[float], Generic[_C]):  # noqa: UP046 - default on Python 3.12
+class Double(_Fraction, Attribute):
     _domain = "double"
 
     def __init__(self, value: object) -> None:
@@ -185,27 +168,31 @@ class Double(_Fraction, Attribute[float], Generic[_C]):  # noqa: UP046 - default
         super().__init__(value)
 
 
-class Decimal(_Fraction, Attribute[DecimalValue], Generic[_C]):  # noqa: UP046 - default on Python 3.12
+class Decimal(_Fraction, Attribute):
     _domain = "decimal"
 
 
-class Date(_Ordered, Attribute[date], Generic[_C]):  # noqa: UP046 - default on Python 3.12
+class Date(_Ordered, Attribute):
     _domain = "date"
 
 
-class DateTime(_Ordered, Attribute[datetime], Generic[_C]):  # noqa: UP046 - default on Python 3.12
+class DateTime(_Ordered, Attribute):
     _domain = "datetime"
 
 
-class DateTimeTZ(_Ordered, Attribute[datetime], Generic[_C]):  # noqa: UP046 - default on Python 3.12
+class DateTimeTZ(_Ordered, Attribute):
     _domain = "datetime_tz"
 
 
-class Duration(Attribute[timedelta], Generic[_C]):  # noqa: UP046 - default on Python 3.12
+class Duration(Attribute):
     _domain = "duration"
 
 
-class _Iid(Attribute[Iid]):  # pyright: ignore[reportUnusedClass]
+class Many[A: Attribute](_Fraction, _Text):
+    """A field or computed value from a query that can match several things."""
+
+
+class _Iid(Attribute):  # pyright: ignore[reportUnusedClass]
     _domain = "string"
 
 

@@ -103,6 +103,8 @@ class _Scalar:
             lambda b: _StepValue.call(
                 name, [_steps._operand(b, self._domain, v) for v in (self, *others)]
             ),
+            self,
+            *others,
         )
 
 
@@ -151,7 +153,7 @@ class _Numeric(_Ordered):
             if result == "double":
                 left, right = float(cast(float, left)), float(cast(float, right))
             return _steps._computed(result, _ARITHMETIC[op](cast(float, left), cast(float, right)))
-        return _steps._expression(result, resolve)
+        return _steps._expression(result, resolve, self, other)
 
     def __add__(self, other: object) -> _Scalar:
         return self._arith("add", other)

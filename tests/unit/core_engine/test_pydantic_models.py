@@ -380,6 +380,13 @@ def test_query_and_loaded_scalar_values(generated: ModuleType) -> None:
     assert m.Purchase.product.card == runtime.Card(1, 1)
     assert type(query) is m.ItemQuery and isinstance(query, m.Item)
     assert type(m.Item.stock) is type(query.stock) is type(loaded.stock) is m.Stock
+    many = m.Item.all().where(m.Item.stock > 0)
+    assert type(many.stock) is runtime.Many
+    assert type(query.where(m.Item.stock > 0).stock) is m.Stock
+    assert type(query.stock - many.stock) is type(many.stock * 2) is runtime.Many
+    assert type(m.functions.increment(many.stock)) is runtime.Many
+    assert type(m.functions.increment(query.stock)) is runtime.Integer
+    assert not getattr(m.Stock, "__parameters__", ())
     assert loaded.stock > 0 and not (loaded.stock < 0)
     assert type(loaded.stock - 1) is runtime.Integer and (loaded.stock - 1).value == 3
     assert loaded == loaded.model_copy(deep=True)

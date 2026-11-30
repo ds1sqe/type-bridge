@@ -2,12 +2,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal as DecimalValue
-from typing import ClassVar, Generic, Self, overload
+from typing import ClassVar, Self, overload
 
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 from type_bridge_core import Iid, _ModelRegistry  # pyright: ignore[reportPrivateUsage]
-from typing_extensions import TypeVar
 
 from ._step_values import _Scalar  # pyright: ignore[reportPrivateUsage]
 from .steps import (  # pyright: ignore[reportPrivateUsage]
@@ -17,422 +16,455 @@ from .steps import (  # pyright: ignore[reportPrivateUsage]
     _IidDescriptor,  # pyright: ignore[reportPrivateUsage]
 )
 
-class One: ...
-class Many: ...
-
-_C = TypeVar("_C", bound=One | Many, covariant=True, default=One)
-
-class Attribute[V](_Scalar):
+class Attribute(_Scalar):
     _attribute_value: object
     __tb_registry__: ClassVar[_ModelRegistry]
     @property
-    def value(self) -> V: ...
+    def value(self) -> object: ...
     @property
     def canonical(self) -> str | None: ...
-    def __init__(self, value: V, /) -> None: ...
+    def __init__(self, value: object, /) -> None: ...
     def runtime_attribute_value(self) -> object: ...
     def encode_attribute(self) -> bytes: ...
     @classmethod
     def decode_attribute(cls, data: bytes) -> Self: ...
 
-class String(Attribute[str], Generic[_C]):  # noqa: UP046 - default on Python 3.12
-    def __eq__(self, other: String[One | Many] | str) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
-    def __ne__(self, other: String[One | Many] | str) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
-    def contains(self, other: String[One | Many] | str) -> Condition: ...
-    def starts_with(self, other: String[One | Many] | str) -> Condition: ...
-    def ends_with(self, other: String[One | Many] | str) -> Condition: ...
-    def like(self, other: String[One | Many] | str) -> Condition: ...
-    def length(self) -> Integer[_C]: ...
+class String(Attribute):
+    @property
+    def value(self) -> str: ...
+    def __init__(self, value: str, /) -> None: ...
+    def __eq__(self, other: String | str | Many[String]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
+    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+    def contains(self, other: String | str | Many[String]) -> Condition: ...
+    starts_with = contains
+    ends_with = contains
+    like = contains
+    def length(self) -> Integer: ...
 
-class Integer(Attribute[int], Generic[_C]):  # noqa: UP046 - default on Python 3.12
+class Integer(Attribute):
+    @property
+    def value(self) -> int: ...
+    def __init__(self, value: int, /) -> None: ...
     def __eq__(  # pyright: ignore[reportIncompatibleMethodOverride]
         self,
-        other: Integer[One | Many]
-        | Decimal[One | Many]
-        | Double[One | Many]
+        other: Integer
+        | Decimal
+        | Double
         | int
         | DecimalValue
-        | float,
+        | float
+        | Many[Integer | Decimal | Double],
     ) -> Condition: ...
-    def __ne__(  # pyright: ignore[reportIncompatibleMethodOverride]
-        self,
-        other: Integer[One | Many]
-        | Decimal[One | Many]
-        | Double[One | Many]
-        | int
-        | DecimalValue
-        | float,
-    ) -> Condition: ...
+    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
     def __gt__(
         self,
-        other: Integer[One | Many]
-        | Decimal[One | Many]
-        | Double[One | Many]
+        other: Integer
+        | Decimal
+        | Double
         | int
         | DecimalValue
-        | float,
+        | float
+        | Many[Integer | Decimal | Double],
     ) -> Condition: ...
-    def __ge__(
-        self,
-        other: Integer[One | Many]
-        | Decimal[One | Many]
-        | Double[One | Many]
-        | int
-        | DecimalValue
-        | float,
-    ) -> Condition: ...
-    def __lt__(
-        self,
-        other: Integer[One | Many]
-        | Decimal[One | Many]
-        | Double[One | Many]
-        | int
-        | DecimalValue
-        | float,
-    ) -> Condition: ...
-    def __le__(
-        self,
-        other: Integer[One | Many]
-        | Decimal[One | Many]
-        | Double[One | Many]
-        | int
-        | DecimalValue
-        | float,
-    ) -> Condition: ...
+    __ge__ = __gt__
+    __lt__ = __gt__
+    __le__ = __gt__
     @overload
-    def __add__(self, other: Integer | int) -> Integer[_C]: ...  # pyright: ignore[reportOverlappingOverload]
+    def __add__(self, other: Integer | int) -> Integer: ...
     @overload
-    def __add__(self, other: Integer[Many]) -> Integer[Many]: ...
+    def __add__(self, other: Many[Integer]) -> Many[Integer]: ...
     @overload
-    def __add__(self, other: Decimal | DecimalValue) -> Decimal[_C]: ...
+    def __add__(self, other: Decimal | DecimalValue) -> Decimal: ...
     @overload
-    def __add__(self, other: Decimal[Many]) -> Decimal[Many]: ...
+    def __add__(self, other: Many[Decimal]) -> Many[Decimal]: ...
     @overload
-    def __add__(self, other: Double | float) -> Double[_C]: ...
+    def __add__(self, other: Double | float) -> Double: ...
     @overload
-    def __add__(self, other: Double[Many]) -> Double[Many]: ...
+    def __add__(self, other: Many[Double]) -> Many[Double]: ...
+    __sub__ = __add__
+    __mul__ = __add__
+    __radd__ = __add__
+    __rsub__ = __add__
+    __rmul__ = __add__
     @overload
-    def __sub__(self, other: Integer | int) -> Integer[_C]: ...  # pyright: ignore[reportOverlappingOverload]
+    def __mod__(self, other: Integer | int) -> Integer: ...
     @overload
-    def __sub__(self, other: Integer[Many]) -> Integer[Many]: ...
+    def __mod__(self, other: Many[Integer]) -> Many[Integer]: ...
     @overload
-    def __sub__(self, other: Decimal | DecimalValue) -> Decimal[_C]: ...
+    def __mod__(self, other: Decimal | Double | DecimalValue | float) -> Double: ...
     @overload
-    def __sub__(self, other: Decimal[Many]) -> Decimal[Many]: ...
-    @overload
-    def __sub__(self, other: Double | float) -> Double[_C]: ...
-    @overload
-    def __sub__(self, other: Double[Many]) -> Double[Many]: ...
-    @overload
-    def __mul__(self, other: Integer | int) -> Integer[_C]: ...  # pyright: ignore[reportOverlappingOverload]
-    @overload
-    def __mul__(self, other: Integer[Many]) -> Integer[Many]: ...
-    @overload
-    def __mul__(self, other: Decimal | DecimalValue) -> Decimal[_C]: ...
-    @overload
-    def __mul__(self, other: Decimal[Many]) -> Decimal[Many]: ...
-    @overload
-    def __mul__(self, other: Double | float) -> Double[_C]: ...
-    @overload
-    def __mul__(self, other: Double[Many]) -> Double[Many]: ...
-    @overload
-    def __mod__(self, other: Integer | int) -> Integer[_C]: ...  # pyright: ignore[reportOverlappingOverload]
-    @overload
-    def __mod__(self, other: Integer[Many]) -> Integer[Many]: ...
-    @overload
-    def __mod__(self, other: Decimal | Double | DecimalValue | float) -> Double[_C]: ...
-    @overload
-    def __mod__(self, other: Decimal[Many] | Double[Many]) -> Double[Many]: ...
-    @overload
-    def __pow__(
-        self, other: Integer | Decimal | Double | int | DecimalValue | float
-    ) -> Double[_C]: ...
-    @overload
-    def __pow__(self, other: Integer[Many] | Decimal[Many] | Double[Many]) -> Double[Many]: ...
+    def __mod__(self, other: Many[Decimal | Double]) -> Many[Double]: ...
+    __rmod__ = __mod__
     @overload
     def __truediv__(
         self, other: Integer | Decimal | Double | int | DecimalValue | float
-    ) -> Double[_C]: ...
+    ) -> Double: ...
     @overload
-    def __truediv__(self, other: Integer[Many] | Decimal[Many] | Double[Many]) -> Double[Many]: ...
-    @overload
-    def min(self, other: Integer | int) -> Integer[_C]: ...
-    @overload
-    def min(self, other: Integer[Many]) -> Integer[Many]: ...
-    @overload
-    def max(self, other: Integer | int) -> Integer[_C]: ...
-    @overload
-    def max(self, other: Integer[Many]) -> Integer[Many]: ...
-    __radd__ = __add__
-    __rsub__ = __sub__
-    __rmul__ = __mul__
-    __rmod__ = __mod__
-    __rpow__ = __pow__
+    def __truediv__(self, other: Many[Integer | Decimal | Double]) -> Many[Double]: ...
+    __pow__ = __truediv__
+    __rpow__ = __truediv__
     __rtruediv__ = __truediv__
-    def abs(self) -> Integer[_C]: ...
+    @overload
+    def min(self, other: Integer | int) -> Integer: ...
+    @overload
+    def min(self, other: Many[Integer]) -> Many[Integer]: ...
+    max = min
+    def abs(self) -> Integer: ...
     __abs__ = abs
 
-class Double(Attribute[float], Generic[_C]):  # noqa: UP046 - default on Python 3.12
+class Decimal(Attribute):
+    @property
+    def value(self) -> DecimalValue: ...
+    def __init__(self, value: DecimalValue, /) -> None: ...
     def __eq__(  # pyright: ignore[reportIncompatibleMethodOverride]
         self,
-        other: Integer[One | Many]
-        | Decimal[One | Many]
-        | Double[One | Many]
+        other: Integer
+        | Decimal
+        | Double
         | int
         | DecimalValue
-        | float,
+        | float
+        | Many[Integer | Decimal | Double],
     ) -> Condition: ...
-    def __ne__(  # pyright: ignore[reportIncompatibleMethodOverride]
-        self,
-        other: Integer[One | Many]
-        | Decimal[One | Many]
-        | Double[One | Many]
-        | int
-        | DecimalValue
-        | float,
-    ) -> Condition: ...
+    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
     def __gt__(
         self,
-        other: Integer[One | Many]
-        | Decimal[One | Many]
-        | Double[One | Many]
+        other: Integer
+        | Decimal
+        | Double
         | int
         | DecimalValue
-        | float,
+        | float
+        | Many[Integer | Decimal | Double],
     ) -> Condition: ...
-    def __ge__(
+    __ge__ = __gt__
+    __lt__ = __gt__
+    __le__ = __gt__
+    @overload
+    def __add__(self, other: Integer | Decimal | int | DecimalValue) -> Decimal: ...
+    @overload
+    def __add__(self, other: Many[Integer | Decimal]) -> Many[Decimal]: ...
+    @overload
+    def __add__(self, other: Double | float) -> Double: ...
+    @overload
+    def __add__(self, other: Many[Double]) -> Many[Double]: ...
+    __sub__ = __add__
+    __mul__ = __add__
+    __radd__ = __add__
+    __rsub__ = __add__
+    __rmul__ = __add__
+    @overload
+    def __mod__(self, other: Integer | Decimal | Double | int | DecimalValue | float) -> Double: ...
+    @overload
+    def __mod__(self, other: Many[Integer | Decimal | Double]) -> Many[Double]: ...
+    __rmod__ = __mod__
+    @overload
+    def __truediv__(
+        self, other: Integer | Decimal | Double | int | DecimalValue | float
+    ) -> Double: ...
+    @overload
+    def __truediv__(self, other: Many[Integer | Decimal | Double]) -> Many[Double]: ...
+    __pow__ = __truediv__
+    __rpow__ = __truediv__
+    __rtruediv__ = __truediv__
+    @overload
+    def min(self, other: Decimal | DecimalValue) -> Decimal: ...
+    @overload
+    def min(self, other: Many[Decimal]) -> Many[Decimal]: ...
+    max = min
+    def abs(self) -> Decimal: ...
+    __abs__ = abs
+    def ceil(self) -> Integer: ...
+    floor = ceil
+    round = ceil
+
+class Double(Attribute):
+    @property
+    def value(self) -> float: ...
+    def __init__(self, value: float, /) -> None: ...
+    def __eq__(  # pyright: ignore[reportIncompatibleMethodOverride]
         self,
-        other: Integer[One | Many]
-        | Decimal[One | Many]
-        | Double[One | Many]
+        other: Integer
+        | Decimal
+        | Double
         | int
         | DecimalValue
-        | float,
+        | float
+        | Many[Integer | Decimal | Double],
     ) -> Condition: ...
-    def __lt__(
+    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+    def __gt__(
         self,
-        other: Integer[One | Many]
-        | Decimal[One | Many]
-        | Double[One | Many]
+        other: Integer
+        | Decimal
+        | Double
         | int
         | DecimalValue
-        | float,
+        | float
+        | Many[Integer | Decimal | Double],
     ) -> Condition: ...
-    def __le__(
-        self,
-        other: Integer[One | Many]
-        | Decimal[One | Many]
-        | Double[One | Many]
+    __ge__ = __gt__
+    __lt__ = __gt__
+    __le__ = __gt__
+    @overload
+    def __add__(self, other: Integer | Decimal | Double | int | DecimalValue | float) -> Double: ...
+    @overload
+    def __add__(self, other: Many[Integer | Decimal | Double]) -> Many[Double]: ...
+    __sub__ = __add__
+    __mul__ = __add__
+    __radd__ = __add__
+    __rsub__ = __add__
+    __rmul__ = __add__
+    @overload
+    def __mod__(self, other: Integer | Decimal | Double | int | DecimalValue | float) -> Double: ...
+    @overload
+    def __mod__(self, other: Many[Integer | Decimal | Double]) -> Many[Double]: ...
+    __rmod__ = __mod__
+    @overload
+    def __truediv__(
+        self, other: Integer | Decimal | Double | int | DecimalValue | float
+    ) -> Double: ...
+    @overload
+    def __truediv__(self, other: Many[Integer | Decimal | Double]) -> Many[Double]: ...
+    __pow__ = __truediv__
+    __rpow__ = __truediv__
+    __rtruediv__ = __truediv__
+    @overload
+    def min(self, other: Double | float) -> Double: ...
+    @overload
+    def min(self, other: Many[Double]) -> Many[Double]: ...
+    max = min
+    def abs(self) -> Double: ...
+    __abs__ = abs
+    def ceil(self) -> Integer: ...
+    floor = ceil
+    round = ceil
+
+class Boolean(Attribute):
+    @property
+    def value(self) -> bool: ...
+    def __init__(self, value: bool, /) -> None: ...
+    def __eq__(self, other: Boolean | bool | Many[Boolean]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
+    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+
+class Date(Attribute):
+    @property
+    def value(self) -> date: ...
+    def __init__(self, value: date | str, /) -> None: ...
+    def __eq__(self, other: Date | date | str | Many[Date]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
+    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+    def __gt__(self, other: Date | date | str | Many[Date]) -> Condition: ...
+    __ge__ = __gt__
+    __lt__ = __gt__
+    __le__ = __gt__
+
+class DateTime(Attribute):
+    @property
+    def value(self) -> datetime: ...
+    def __init__(self, value: datetime | str, /) -> None: ...
+    def __eq__(self, other: DateTime | datetime | str | Many[DateTime]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
+    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+    def __gt__(self, other: DateTime | datetime | str | Many[DateTime]) -> Condition: ...
+    __ge__ = __gt__
+    __lt__ = __gt__
+    __le__ = __gt__
+
+class DateTimeTZ(Attribute):
+    @property
+    def value(self) -> datetime: ...
+    def __init__(self, value: datetime | str, /) -> None: ...
+    def __eq__(self, other: DateTimeTZ | datetime | str | Many[DateTimeTZ]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
+    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+    def __gt__(self, other: DateTimeTZ | datetime | str | Many[DateTimeTZ]) -> Condition: ...
+    __ge__ = __gt__
+    __lt__ = __gt__
+    __le__ = __gt__
+
+class Duration(Attribute):
+    @property
+    def value(self) -> timedelta: ...
+    def __init__(self, value: timedelta | str, /) -> None: ...
+    def __eq__(self, other: Duration | timedelta | str | Many[Duration]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
+    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+
+class Many[A: Attribute](_Scalar):
+    @overload
+    def __eq__(
+        self: Many[Integer | Decimal | Double],
+        other: Integer
+        | Decimal
+        | Double
         | int
         | DecimalValue
-        | float,
+        | float
+        | Many[Integer | Decimal | Double],
     ) -> Condition: ...
+    @overload
+    def __eq__(self: Many[String], other: String | str | Many[String]) -> Condition: ...
+    @overload
+    def __eq__(self: Many[Boolean], other: Boolean | bool | Many[Boolean]) -> Condition: ...
+    @overload
+    def __eq__(self: Many[Date], other: Date | date | str | Many[Date]) -> Condition: ...
+    @overload
+    def __eq__(
+        self: Many[DateTime], other: DateTime | datetime | str | Many[DateTime]
+    ) -> Condition: ...
+    @overload
+    def __eq__(
+        self: Many[DateTimeTZ], other: DateTimeTZ | datetime | str | Many[DateTimeTZ]
+    ) -> Condition: ...
+    @overload
+    def __eq__(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self: Many[Duration], other: Duration | timedelta | str | Many[Duration]
+    ) -> Condition: ...
+    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+    @overload
+    def __gt__(
+        self: Many[Integer | Decimal | Double],
+        other: Integer
+        | Decimal
+        | Double
+        | int
+        | DecimalValue
+        | float
+        | Many[Integer | Decimal | Double],
+    ) -> Condition: ...
+    @overload
+    def __gt__(self: Many[Date], other: Date | date | str | Many[Date]) -> Condition: ...
+    @overload
+    def __gt__(
+        self: Many[DateTime], other: DateTime | datetime | str | Many[DateTime]
+    ) -> Condition: ...
+    @overload
+    def __gt__(
+        self: Many[DateTimeTZ], other: DateTimeTZ | datetime | str | Many[DateTimeTZ]
+    ) -> Condition: ...
+    __ge__ = __gt__
+    __lt__ = __gt__
+    __le__ = __gt__
+    def contains(self: Many[String], other: String | str | Many[String]) -> Condition: ...
+    starts_with = contains
+    ends_with = contains
+    like = contains
+    def length(self: Many[String]) -> Many[Integer]: ...
+    @overload
+    def __add__(self: Many[Integer], other: Integer | int | Many[Integer]) -> Many[Integer]: ...
     @overload
     def __add__(
-        self, other: Integer | Decimal | Double | int | DecimalValue | float
-    ) -> Double[_C]: ...
+        self: Many[Integer], other: Decimal | DecimalValue | Many[Decimal]
+    ) -> Many[Decimal]: ...
     @overload
-    def __add__(self, other: Integer[Many] | Decimal[Many] | Double[Many]) -> Double[Many]: ...
+    def __add__(self: Many[Integer], other: Double | float | Many[Double]) -> Many[Double]: ...
     @overload
-    def __sub__(
-        self, other: Integer | Decimal | Double | int | DecimalValue | float
-    ) -> Double[_C]: ...
+    def __add__(
+        self: Many[Decimal], other: Integer | Decimal | int | DecimalValue | Many[Integer | Decimal]
+    ) -> Many[Decimal]: ...
     @overload
-    def __sub__(self, other: Integer[Many] | Decimal[Many] | Double[Many]) -> Double[Many]: ...
+    def __add__(self: Many[Decimal], other: Double | float | Many[Double]) -> Many[Double]: ...
     @overload
-    def __mul__(
-        self, other: Integer | Decimal | Double | int | DecimalValue | float
-    ) -> Double[_C]: ...
+    def __add__(
+        self: Many[Double],
+        other: Integer
+        | Decimal
+        | Double
+        | int
+        | DecimalValue
+        | float
+        | Many[Integer | Decimal | Double],
+    ) -> Many[Double]: ...
+    __sub__ = __add__
+    __mul__ = __add__
+    __radd__ = __add__
+    __rsub__ = __add__
+    __rmul__ = __add__
     @overload
-    def __mul__(self, other: Integer[Many] | Decimal[Many] | Double[Many]) -> Double[Many]: ...
+    def __mod__(self: Many[Integer], other: Integer | int | Many[Integer]) -> Many[Integer]: ...
     @overload
     def __mod__(
-        self, other: Integer | Decimal | Double | int | DecimalValue | float
-    ) -> Double[_C]: ...
-    @overload
-    def __mod__(self, other: Integer[Many] | Decimal[Many] | Double[Many]) -> Double[Many]: ...
-    @overload
-    def __pow__(
-        self, other: Integer | Decimal | Double | int | DecimalValue | float
-    ) -> Double[_C]: ...
-    @overload
-    def __pow__(self, other: Integer[Many] | Decimal[Many] | Double[Many]) -> Double[Many]: ...
-    @overload
-    def __truediv__(
-        self, other: Integer | Decimal | Double | int | DecimalValue | float
-    ) -> Double[_C]: ...
-    @overload
-    def __truediv__(self, other: Integer[Many] | Decimal[Many] | Double[Many]) -> Double[Many]: ...
-    @overload
-    def min(self, other: Double | float) -> Double[_C]: ...
-    @overload
-    def min(self, other: Double[Many]) -> Double[Many]: ...
-    @overload
-    def max(self, other: Double | float) -> Double[_C]: ...
-    @overload
-    def max(self, other: Double[Many]) -> Double[Many]: ...
-    __radd__ = __add__
-    __rsub__ = __sub__
-    __rmul__ = __mul__
-    __rmod__ = __mod__
-    __rpow__ = __pow__
-    __rtruediv__ = __truediv__
-    def abs(self) -> Double[_C]: ...
-    __abs__ = abs
-    def ceil(self) -> Integer[_C]: ...
-    def floor(self) -> Integer[_C]: ...
-    def round(self) -> Integer[_C]: ...
-
-class Decimal(Attribute[DecimalValue], Generic[_C]):  # noqa: UP046 - default on Python 3.12
-    def __eq__(  # pyright: ignore[reportIncompatibleMethodOverride]
-        self,
-        other: Integer[One | Many]
-        | Decimal[One | Many]
-        | Double[One | Many]
-        | int
-        | DecimalValue
-        | float,
-    ) -> Condition: ...
-    def __ne__(  # pyright: ignore[reportIncompatibleMethodOverride]
-        self,
-        other: Integer[One | Many]
-        | Decimal[One | Many]
-        | Double[One | Many]
-        | int
-        | DecimalValue
-        | float,
-    ) -> Condition: ...
-    def __gt__(
-        self,
-        other: Integer[One | Many]
-        | Decimal[One | Many]
-        | Double[One | Many]
-        | int
-        | DecimalValue
-        | float,
-    ) -> Condition: ...
-    def __ge__(
-        self,
-        other: Integer[One | Many]
-        | Decimal[One | Many]
-        | Double[One | Many]
-        | int
-        | DecimalValue
-        | float,
-    ) -> Condition: ...
-    def __lt__(
-        self,
-        other: Integer[One | Many]
-        | Decimal[One | Many]
-        | Double[One | Many]
-        | int
-        | DecimalValue
-        | float,
-    ) -> Condition: ...
-    def __le__(
-        self,
-        other: Integer[One | Many]
-        | Decimal[One | Many]
-        | Double[One | Many]
-        | int
-        | DecimalValue
-        | float,
-    ) -> Condition: ...
-    @overload
-    def __add__(self, other: Integer | Decimal | int | DecimalValue) -> Decimal[_C]: ...  # pyright: ignore[reportOverlappingOverload]
-    @overload
-    def __add__(self, other: Integer[Many] | Decimal[Many]) -> Decimal[Many]: ...
-    @overload
-    def __add__(self, other: Double | float) -> Double[_C]: ...
-    @overload
-    def __add__(self, other: Double[Many]) -> Double[Many]: ...
-    @overload
-    def __sub__(self, other: Integer | Decimal | int | DecimalValue) -> Decimal[_C]: ...  # pyright: ignore[reportOverlappingOverload]
-    @overload
-    def __sub__(self, other: Integer[Many] | Decimal[Many]) -> Decimal[Many]: ...
-    @overload
-    def __sub__(self, other: Double | float) -> Double[_C]: ...
-    @overload
-    def __sub__(self, other: Double[Many]) -> Double[Many]: ...
-    @overload
-    def __mul__(self, other: Integer | Decimal | int | DecimalValue) -> Decimal[_C]: ...  # pyright: ignore[reportOverlappingOverload]
-    @overload
-    def __mul__(self, other: Integer[Many] | Decimal[Many]) -> Decimal[Many]: ...
-    @overload
-    def __mul__(self, other: Double | float) -> Double[_C]: ...
-    @overload
-    def __mul__(self, other: Double[Many]) -> Double[Many]: ...
+        self: Many[Integer], other: Decimal | Double | DecimalValue | float | Many[Decimal | Double]
+    ) -> Many[Double]: ...
     @overload
     def __mod__(
-        self, other: Integer | Decimal | Double | int | DecimalValue | float
-    ) -> Double[_C]: ...
+        self: Many[Decimal],
+        other: Integer
+        | Decimal
+        | Double
+        | int
+        | DecimalValue
+        | float
+        | Many[Integer | Decimal | Double],
+    ) -> Many[Double]: ...
     @overload
-    def __mod__(self, other: Integer[Many] | Decimal[Many] | Double[Many]) -> Double[Many]: ...
-    @overload
-    def __pow__(
-        self, other: Integer | Decimal | Double | int | DecimalValue | float
-    ) -> Double[_C]: ...
-    @overload
-    def __pow__(self, other: Integer[Many] | Decimal[Many] | Double[Many]) -> Double[Many]: ...
+    def __mod__(
+        self: Many[Double],
+        other: Integer
+        | Decimal
+        | Double
+        | int
+        | DecimalValue
+        | float
+        | Many[Integer | Decimal | Double],
+    ) -> Many[Double]: ...
+    __rmod__ = __mod__
     @overload
     def __truediv__(
-        self, other: Integer | Decimal | Double | int | DecimalValue | float
-    ) -> Double[_C]: ...
+        self: Many[Integer],
+        other: Integer
+        | Decimal
+        | Double
+        | int
+        | DecimalValue
+        | float
+        | Many[Integer | Decimal | Double],
+    ) -> Many[Double]: ...
     @overload
-    def __truediv__(self, other: Integer[Many] | Decimal[Many] | Double[Many]) -> Double[Many]: ...
+    def __truediv__(
+        self: Many[Decimal],
+        other: Integer
+        | Decimal
+        | Double
+        | int
+        | DecimalValue
+        | float
+        | Many[Integer | Decimal | Double],
+    ) -> Many[Double]: ...
     @overload
-    def min(self, other: Decimal | DecimalValue) -> Decimal[_C]: ...
-    @overload
-    def min(self, other: Decimal[Many]) -> Decimal[Many]: ...
-    @overload
-    def max(self, other: Decimal | DecimalValue) -> Decimal[_C]: ...
-    @overload
-    def max(self, other: Decimal[Many]) -> Decimal[Many]: ...
-    __radd__ = __add__
-    __rsub__ = __sub__
-    __rmul__ = __mul__
-    __rmod__ = __mod__
-    __rpow__ = __pow__
+    def __truediv__(
+        self: Many[Double],
+        other: Integer
+        | Decimal
+        | Double
+        | int
+        | DecimalValue
+        | float
+        | Many[Integer | Decimal | Double],
+    ) -> Many[Double]: ...
+    __pow__ = __truediv__
+    __rpow__ = __truediv__
     __rtruediv__ = __truediv__
-    def abs(self) -> Decimal[_C]: ...
+    @overload
+    def min(self: Many[Integer], other: Integer | int | Many[Integer]) -> Many[Integer]: ...
+    @overload
+    def min(
+        self: Many[Decimal], other: Decimal | DecimalValue | Many[Decimal]
+    ) -> Many[Decimal]: ...
+    @overload
+    def min(self: Many[Double], other: Double | float | Many[Double]) -> Many[Double]: ...
+    max = min
+    @overload
+    def abs(self: Many[Integer]) -> Many[Integer]: ...
+    @overload
+    def abs(self: Many[Decimal]) -> Many[Decimal]: ...
+    @overload
+    def abs(self: Many[Double]) -> Many[Double]: ...
     __abs__ = abs
-    def ceil(self) -> Integer[_C]: ...
-    def floor(self) -> Integer[_C]: ...
-    def round(self) -> Integer[_C]: ...
+    def ceil(self: Many[Decimal | Double]) -> Many[Integer]: ...
+    floor = ceil
+    round = ceil
 
-class Boolean(Attribute[bool], Generic[_C]):  # noqa: UP046 - default on Python 3.12
-    def __eq__(self, other: Boolean[One | Many] | bool) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
-    def __ne__(self, other: Boolean[One | Many] | bool) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
-
-class Date(Attribute[date], Generic[_C]):  # noqa: UP046 - default on Python 3.12
-    def __eq__(self, other: Date[One | Many] | date | str) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
-    def __ne__(self, other: Date[One | Many] | date | str) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
-    def __gt__(self, other: Date[One | Many] | date | str) -> Condition: ...
-    def __ge__(self, other: Date[One | Many] | date | str) -> Condition: ...
-    def __lt__(self, other: Date[One | Many] | date | str) -> Condition: ...
-    def __le__(self, other: Date[One | Many] | date | str) -> Condition: ...
-
-class DateTime(Attribute[datetime], Generic[_C]):  # noqa: UP046 - default on Python 3.12
-    def __eq__(self, other: DateTime[One | Many] | datetime | str) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
-    def __ne__(self, other: DateTime[One | Many] | datetime | str) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
-    def __gt__(self, other: DateTime[One | Many] | datetime | str) -> Condition: ...
-    def __ge__(self, other: DateTime[One | Many] | datetime | str) -> Condition: ...
-    def __lt__(self, other: DateTime[One | Many] | datetime | str) -> Condition: ...
-    def __le__(self, other: DateTime[One | Many] | datetime | str) -> Condition: ...
-
-class DateTimeTZ(Attribute[datetime], Generic[_C]):  # noqa: UP046 - default on Python 3.12
-    def __eq__(self, other: DateTimeTZ[One | Many] | datetime | str) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
-    def __ne__(self, other: DateTimeTZ[One | Many] | datetime | str) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
-    def __gt__(self, other: DateTimeTZ[One | Many] | datetime | str) -> Condition: ...
-    def __ge__(self, other: DateTimeTZ[One | Many] | datetime | str) -> Condition: ...
-    def __lt__(self, other: DateTimeTZ[One | Many] | datetime | str) -> Condition: ...
-    def __le__(self, other: DateTimeTZ[One | Many] | datetime | str) -> Condition: ...
-
-class Duration(Attribute[timedelta], Generic[_C]):  # noqa: UP046 - default on Python 3.12
-    def __eq__(self, other: Duration[One | Many] | timedelta | str) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
-    def __ne__(self, other: Duration[One | Many] | timedelta | str) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
-
-class _Iid(Attribute[Iid]): ...
+class _Iid(Attribute):
+    @property
+    def value(self) -> Iid: ...
 
 @dataclass(frozen=True)
 class Card:

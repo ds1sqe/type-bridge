@@ -196,6 +196,7 @@ struct Module<'a> {
     module: &'a str,
     occupied: &'a BTreeSet<&'a str>,
     deps: BTreeSet<String>,
+    field_types: BTreeMap<String, String>,
     seen: BTreeSet<String>,
     code: String,
     stub: bool,
@@ -250,11 +251,6 @@ impl Module<'_> {
         if !base.starts_with("_tb.") {
             self.use_name(&base);
         }
-        let base = if m.id().kind() == TypeKind::Attribute {
-            format!("{base}[_C]")
-        } else {
-            base
-        };
         let mut body = String::new();
         if !self.stub {
             writeln!(
@@ -316,22 +312,30 @@ impl Module<'_> {
                 } else {
                     shape(a, m)
                 };
-                let input = shape(
-                    &format!(
-                        "{a} | {}",
-                        input(
-                            attr.declaration()
-                                .value_type()
-                                .ok_or_else(|| facet_error("attribute domain missing"))?
-                        )
-                    ),
-                    m,
-                );
                 if self.stub {
+                    let raw = input(
+                        attr.declaration()
+                            .value_type()
+                            .ok_or_else(|| facet_error("attribute domain missing"))?,
+                    );
+                    let input = shape(&format!("{a} | {raw}"), m);
                     let descriptor = if reference || decoded.is_some() {
                         format!("_tb.FieldDescriptor[{read}, {input}, {a}]")
                     } else {
-                        format!("_StepDescriptor[{read}, {input}, {a}, {a}[_tb.Many]]")
+                        // Every owner with the same field shape uses the same descriptor.
+                        let shape = match (m.container(), m.required()) {
+                            (ProjectedContainer::Sequence, _) => "Sequence",
+                            (_, false) => "Optional",
+                            _ => "Required",
+                        };
+                        let mut alias = format!("_{shape}_{a}");
+                        while self.owners.contains_key(&alias) {
+                            alias.insert(0, '_');
+                        }
+                        self.field_types.entry(alias.clone()).or_insert_with(|| {
+                            format!("_StepDescriptor[{read}, {input}, {a}, _tb.Many[{a}]]")
+                        });
+                        alias
                     };
                     writeln!(
                         body,
@@ -649,7 +653,7 @@ impl Module<'_> {
             let raw_input = input(tag);
             let domain = attr_base(tag);
             let scalar = format!("{attr_name} | _tb.{domain} | {raw_input}");
-            let expr = format!("_tb.{domain}[_tb.One | _tb.Many] | {raw_input}");
+            let expr = format!("_tb.{domain} | _tb.Many[_tb.{domain}] | {raw_input}");
             let many = mult.container() == ProjectedContainer::Sequence;
             let literal = if many {
                 format!("list[{raw_input}]")
@@ -1027,6 +1031,7 @@ pub(super) fn emit(
                 module: group,
                 occupied: &occupied,
                 deps: BTreeSet::new(),
+                field_types: BTreeMap::new(),
                 seen: BTreeSet::new(),
                 code: String::new(),
                 stub,
@@ -1044,6 +1049,14 @@ pub(super) fn emit(
                 if let Some(name) = decoded_name(proj, model) {
                     render.emit_model(model, false, Some(&name))?;
                 }
+            }
+            if !render.field_types.is_empty() {
+                let mut aliases = String::new();
+                for (name, annotation) in &render.field_types {
+                    writeln!(aliases, "type {name} = {annotation}").unwrap();
+                }
+                aliases.push('\n');
+                render.code.insert_str(0, &aliases);
             }
             let mut out = String::from(
                 "from __future__ import annotations\nfrom type_bridge import model_values as _tb\n",
@@ -1103,9 +1116,6 @@ pub(super) fn emit(
             out.push('\n');
             if render.code.contains("_Query[") {
                 out.push_str("from type_bridge.steps import _Query  # pyright: ignore[reportPrivateUsage]\nfrom typing import TypeVar as _TypeVar\n_R = _TypeVar('_R', covariant=True)\n\n");
-            }
-            if render.code.contains("[_C]") {
-                out.push_str("from typing_extensions import TypeVar as _TypeVar\n_C = _TypeVar('_C', bound=_tb.One | _tb.Many, default=_tb.One, covariant=True)\n\n");
             }
             out.push_str(&render.code);
             files.push((
@@ -1191,16 +1201,18 @@ fn emit_step_functions(
             continue;
         }
         let mut typed = Vec::new();
+        let mut singles = Vec::new();
         let mut args = Vec::new();
         for p in f.parameters() {
             let ProjectedTypeRef::Scalar(tag) = p.type_ref() else {
                 break;
             };
             let name = p.target_name().as_str();
+            let domain = attr_base(*tag);
+            let raw = input(*tag);
+            singles.push(format!("{name}: _tb.{domain} | {raw}"));
             typed.push(format!(
-                "{name}: _tb.{}[_tb.One | _tb.Many] | {}",
-                attr_base(*tag),
-                input(*tag)
+                "{name}: _tb.{domain} | _tb.Many[_tb.{domain}] | {raw}"
             ));
             args.push(format!("({}, {name}),", python_string(step_domain(*tag))?));
         }
@@ -1213,7 +1225,7 @@ fn emit_step_functions(
         let signature = format!("def {name}({params}) -> {expr}");
         writeln!(
             code,
-            "{signature}:\n    from . import _registry  # pyright: ignore[reportPrivateUsage]\n    return _function(_registry, {}, {expr}, ({}))\n",
+            "{signature} | _tb.Many[{expr}]:\n    from . import _registry  # pyright: ignore[reportPrivateUsage]\n    return _function(_registry, {}, {expr}, ({}))\n",
             python_string(f.id().label().as_str())?,
             args.join(" ")
         )
@@ -1221,8 +1233,8 @@ fn emit_step_functions(
         if args.is_empty() {
             writeln!(stub, "{signature}: ...").unwrap();
         } else {
-            let single = params.replace("[_tb.One | _tb.Many]", "");
-            writeln!(stub,"@_overload\ndef {name}({single}) -> {expr}: ...  # pyright: ignore[reportOverlappingOverload]\n@_overload\ndef {name}({params}) -> {expr}[_tb.Many]: ...").unwrap();
+            let single = singles.join(", ");
+            writeln!(stub,"@_overload\ndef {name}({single}) -> {expr}: ...  # pyright: ignore[reportOverlappingOverload]\n@_overload\ndef {name}({params}) -> _tb.Many[{expr}]: ...").unwrap();
         }
     }
     if code.is_empty() {
