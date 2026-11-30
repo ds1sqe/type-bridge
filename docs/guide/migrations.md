@@ -209,13 +209,12 @@ type-bridge migration merge --name sync
 type-bridge migration plan
 ```
 
-The merge writes one arm per head (`0007_sync-arm-1`, `0007_sync-arm-2`),
-each replaying the other branch onto its head (backfills and data steps
-included) and ending at the workspace schema, then the step-free join
-`0007_sync`. A database applies its own arm and the join with an ordinary
-`migration apply`; approve an arm by its own identity when it carries the
-other side's destructive, backfill or data steps. Give `--head app/name`
-twice when the history has more than two heads.
+The merge writes an arm for each head that needs steps to reach the
+workspace schema. It brings over the other side's missing work, including
+backfills and data steps. A database applies its own arm, if any, then the
+step-free join. Approve the arm by its own identity when it carries
+destructive, backfill or data steps. Give `--head app/name` twice to
+select a pair when the history has more than two heads.
 
 The report lists every key a head changed, with the workspace's value:
 
@@ -255,31 +254,65 @@ it, so the entry is `undecided` until you accept it.
 
 Repeat `--accept-drop` per change; there is no flag that accepts them all.
 
-`--output json` prints `typebridge.migration-merge-report/v1`. If a merge is
-interrupted before the join is written, delete its arms and rerun.
+`--output json` prints merge-report v1 for genesis or a single common
+tip, and v2 for two common tips. The latter shows which comparison blocked
+a key and how each earlier join resolved its inputs. If authoring stops
+before the join is written, remove its unpublished arms before rerunning.
 
-If two developers merged the same branches independently, check the branch
-tips they merged. Different schemas (say, one added `company` and the other
-added `team`) give `migration_merge_ambiguous_base`. With equal schemas,
-the merge may have no path through the earlier join
-(`migration_apply_join_unreachable`). Even a reachable path can copy a data
-step or backfill the receiving database already ran. When the branches have
-several latest common ancestors and the path crosses a join,
-`migration_merge_common_cut_unproven` names the migration that would be
-copied and the head that would receive it.
+### Merge staging and prod after independent merges
 
-If each merge is already applied in its own environment, merging the two
-joins is not yet supported. Choose one merge to keep. In every environment
-that applied the other merge, run `type-bridge migration rollback
---environment E --remove app/name --execute`. Repeat `--remove` for the
-join, the arm that database applied (if any), and every applied migration
-that followed it. Add each required `--approve app/name`. If any removal
-is irreversible, keep the heads apart and retain the applied files.
+Staging and prod each merged the same branches. Both checkouts have
+`0001_person`, `0002_company`, `0003_seed` (inserts one company) and
+`0002_team`. Staging applied the company branch, then its `0004_staging`
+merge, which also added `office`. Prod applied the team branch, then its
+`0004_prod` merge, which also added `league`. Prod received the seed in
+its arm.
 
-Once the second merge and its follow-up work are rolled back everywhere,
-or if they were never applied, delete the second merge's join, arms, and
-follow-up files. Re-author the follow-up work on the kept merge. To avoid
-creating two joins, rebase an unpublished linear branch before merging.
+Bring both joins and both pairs of `-arm-1` and `-arm-2` files into the
+same checkout, including their `.tbmigration.json` manifests and
+`.typeql` previews. Keep `person`, `company`, `team`, `office` and
+`league` in the Split-YAML. From that checkout run:
+
+```bash
+type-bridge migration merge --name sync
+```
+
+Selected lines from the output:
+
+```text
+merged shop/0004_prod (ours) and shop/0004_staging (theirs); base combined shop/0002_team and shop/0003_seed
+from shop/0004_prod apply shop/0005_sync-arm-1 then shop/0005_sync
+from shop/0004_staging apply shop/0005_sync-arm-2 then shop/0005_sync
+blocking keys: none
+```
+
+Commit the generated files and apply the same history in both environments:
+
+```bash
+type-bridge migration apply --environment staging
+type-bridge migration apply --environment prod
+```
+
+Staging gains `league`; prod gains `office`. Both finish at `0005_sync`
+with one seeded company. Each database ran the data step once.
+
+If a merge refuses:
+
+- **More than two common tips** (`migration_merge_common_cut_unproven`).
+  Keep one join and re-author the other line's later work on it.
+- **Partly shared arm without a safe recorded boundary** (same code).
+  Re-author the unpublished overlap as separate migrations so a whole
+  donor migration ends at the common schema, then regenerate its merge.
+- **An arm lacks origin records**
+  (`migration_merge_join_provenance_unverified`). Only early 3.0 pre-release
+  builds wrote these arms. Regenerate the merge
+  if unpublished. It can still be applied and rolled back normally.
+
+Before replacing **applied** history, roll back the discarded join, its
+applied arm and all applied descendants in every affected environment.
+Use `migration rollback --environment E --remove app/name --execute`,
+repeating `--remove` and supplying any required approvals. If a removal
+is irreversible, keep the heads apart and retain their files.
 
 ## Rebase an unpublished branch
 

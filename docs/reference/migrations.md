@@ -25,7 +25,7 @@ code.
 | head | A manifest with no children. |
 | applied set | The manifests a database's ledger records as applied and not rolled back. |
 | frontier | The maximal elements of the applied set. |
-| arm | An ordinary manifest that brings one head of a merge to the merged schema. |
+| arm | A single-parent migration that brings one head to the merged schema. |
 | join | A step-free v2 manifest whose parents are a merge's arms (or heads). |
 
 ## Files and layout
@@ -571,7 +571,9 @@ checksum rules are those of v1. A reader that does not know v2 refuses a
 history containing one (`migration_discovery_unknown_format`, or
 `unsupported_migration_format` with the `supported` list when decoding).
 
-An arm may carry [v3 provenance](#merge-arm-manifest-v3).
+Merge generates a [v3 arm](#merge-arm-manifest-v3) for each head that
+needs steps. A head that needs none is itself a parent of the join. V1 arms
+from early 3.0 pre-release builds follow the same apply and rollback rules.
 
 `0003_sync` joins the two arms of the merge of `0002_company` and
 `0002_team` (both branches of `0001_person` above):
@@ -597,10 +599,10 @@ one required object, `arm_provenance`. Its `format` is
 object, or a v3 manifest missing it or violating the single-parent,
 nonempty arm shape, is refused (`migration_manifest_arm_shape`).
 
-| Member of `arm_provenance` | Rule |
-| --- | --- |
-| `segments` | Array in donor replay order. Each object has `donor` (a migration identity), `end` (exclusive offset into the arm's `steps`), and `state_after` (the receiver's state at that offset). |
-| `step_sources` | Array in execution order with exactly one object for each physical step. |
+- `segments` lists donors in replay order. Each segment has `donor` (a
+  migration identity), `end` (exclusive offset into the arm's steps) and
+  `state_after` (the receiver's state there).
+- `step_sources` has one record per physical step, in execution order.
 
 The first segment starts at zero and each subsequent segment starts at the
 preceding end. Equal offsets record donors that produced no steps, including
@@ -616,8 +618,8 @@ steps. Compare all three digests at every segment end, including repeated
 ends (`migration_manifest_arm_boundary_state`). Check the final target
 and re-encode the complete manifest byte for byte.
 
-A copied step has `{"donor_step":S,"origin":{"migration_id":ID,"step_id":S}}`.
-The first ID names the step in the segment's donor. The origin names the
+A copied step has `{"donor_step":D,"origin":{"migration_id":ID,"step_id":S}}`.
+`donor_step` names the step in this segment's donor. The origin names the
 ordinary migration and step that first defined it, including through
 nested arms. A derived step has exactly `{"derived":"assertion"}` for an
 assertion or `{"derived":"resolution"}` for a schema delta. Every data
@@ -687,7 +689,8 @@ lock; an existing manifest name is `migration_generation_write_conflict`.
 ### Discovery
 
 1. Collect candidates and require `format` to be `typebridge.migration/v1`,
-   `typebridge.migration/v2`, or `typebridge.migration/v3` (`migration_discovery_unknown_format`).
+   `typebridge.migration/v2` or `typebridge.migration/v3`. Other formats
+   are `migration_discovery_unknown_format`.
 2. Read each untrusted header (`id`, `parents`): an identity twice is
    `migration_discovery_duplicate_id`, a parent not in the directory
    `migration_discovery_unknown_parent`.
@@ -782,6 +785,8 @@ of discovery. A target outside history is
 states: the first planned manifest starts at the frontier's state (or
 genesis), each next one at the previous target
 (`migration_apply_state_chain_mismatch`, `migration_apply_schema_chain_mismatch`).
+V3 arms use the ordinary single-parent rule. Origin records are used by
+merge generation; apply runs the physical steps on its selected route.
 The same walk serves `verify`'s pending check and SDK authorization; during
 `verify` a walk refusal is an applied-ledger finding.
 
@@ -793,7 +798,8 @@ outside the removals may remain
 (`migration_history_remaining_applied_descendant`). Removals run children
 first, ties by identity. Rolling back a join leaves its applied parent as the
 frontier; a merge is undone in a database that came from head 1 by removing
-the join and arm 1.
+the join and arm 1, if it exists. A database that entered directly
+removes just the join.
 
 The offline rollback preview assumes, without a ledger, the apply path from
 an empty database of every head that is or descends from a removal, where a
@@ -833,21 +839,22 @@ checks `W` key by key and reports.
 
 ### Base
 
-Intersect the heads' ancestries, including the heads themselves and following
-every parent edge. With none, `B` is genesis. With one maximal
-common ancestor, `B` is its target. For two, recursively find their fork.
-Per key (including absence), keep an agreed value or the sole changed
-value. For incompatible changes keep the fork's value. If the combined
-schema fails validation, use the entire fork schema. Check the workspace
-against the combined base, each distinct tip and each consulted fork.
-A blocking result in any comparison requires acceptance of that key.
+Follow every parent edge from both heads, including the heads themselves.
+Take the maximal common ancestors (the common tips). With no common tip,
+`B` is genesis. With one, `B` is its target schema. With two, recursively
+find their base (their fork), then combine their targets key by key. Keep
+an agreed value or the only changed value, including a removal. When the
+tips disagree and both changed, mark the key disputed and use the fork
+value. If the combination fails schema validation, use the entire fork,
+mark the discarded changes disputed and report the validation diagnostic.
+A combined base is a comparison schema. It adds no migration to history.
 
-More than two maximal common ancestors at any level are
-`migration_merge_common_cut_unproven`. The real-node base query used by
-rebase still requires the maximal ancestors to have one declared identity
-and chooses the smallest; distinct schemas are
-`migration_merge_ambiguous_base`. An unknown head is
-`migration_merge_unknown_head`.
+More than two common tips at any level is
+`migration_merge_common_cut_unproven`.
+The real-node base query used by rebase and join previews chooses the
+smallest maximal ancestor when all have the same declared identity.
+Different identities are `migration_merge_ambiguous_base`. An unknown
+head is `migration_merge_unknown_head`.
 
 ### Keys
 
@@ -884,6 +891,12 @@ For base value `b`, ours `o` and theirs `t`:
 | `b` present, one side absent, the other changed | conflict `modify_delete` | `W`'s |
 
 ### Workspace check
+
+Compare the same heads and workspace against `B` and, for a combined
+base, every tip and fork consulted in constructing it. Compare identical
+declared schemas once and retain all their labels. A key that blocks in
+any comparison must be resolved or explicitly accepted, even when another
+comparison keeps it.
 
 | Change | `W`'s value | Outcome |
 | --- | --- | --- |
@@ -992,7 +1005,8 @@ and changed meaning of user callbacks.
 
 ### Report encoding
 
-A report is the array of entries in key order. Each entry is
+The `entries` array in a [merge report](#merge) is in key order. With a
+combined base a key can occur in several comparisons. Each entry is
 `{"base":ITEM,"key":KEY,"key_text":S,"ours":ITEM,"outcome":OUTCOME,"theirs":ITEM,"workspace":ITEM}`,
 an absent value being `null`. `KEY` is `{"kind":"declaration"|"sub"|"fact"|"capability","value":V}`
 (a label, a type, a fact identity or a capability id) and `key_text` its
@@ -1011,8 +1025,9 @@ Entries are separated by one newline. `OUTCOME_TEXT` is `kept SIDE`,
 `dropped SIDE`, `overridden SIDE`, `structural SIDE (CODE)`,
 `undecided SIDE (CODE)`, `conflict KIND`, `unresolved KIND`,
 `accepted OUTCOME_TEXT` or `workspace_only`, and `KEY_TEXT` is the key's
-text spelling. The CLI prints the report under `report:` with each line
-indented by two spaces.
+text spelling. Text output groups entries under `report:` for one base or
+`comparison:` for each distinct comparison of a combined base. The latter
+also lists the blocking keys, base fallbacks and earlier resolution choices.
 
 ### Key spelling
 
@@ -1050,12 +1065,39 @@ blocking keys.
 
 ## Transplanting a branch
 
-Merge and rebase both replay one side's migrations onto another schema, in
-order, keeping backfills and data steps. Inputs: the head `H` the steps
-continue, its target `X0` (fixed for the whole transplant), `B`, `W` and the
-keys the report found structural or accepted (the changes `W` does not keep). `current` starts at `X0`. For each manifest
-`m` replayed, for each step of `m`, with `Y` the side's schema after that step
-(replayed from `m`'s own source):
+For a merge, determine what the receiving head still needs before copying
+steps. An effect is a data step or backfill, identified by the ordinary
+migration and step that first defined it. An ordinary step supplies its own
+origin. A copied step in a v3 arm keeps that origin through every copy.
+
+1. Prove earlier joins required by the unshared histories, ancestors first.
+   On **each** entry the input and its arm together must supply the union of
+   both inputs' effects exactly once. A direct entry adds no effects.
+   Check the arm's donor segments, immediate step IDs and ordinary origins
+   against its replay path. Missing effects must be supplied in donor order.
+   An ordinary migration requiring several parents may count overlapping
+   work once only if their routes require the same execution. A missing
+   record, mismatched donor or missing, extra, repeated or out-of-order
+   effect is `migration_merge_join_provenance_unverified`.
+2. With at most one common tip, replay the donor's apply path from the
+   common history. With two tips, find the earlier donor join and its
+   ordinary follow-ups. If its inputs together cover exactly the common
+   work, skip its arms. For a partly shared input, try entries in input
+   identity order. The entry and its recorded prefix must cover exactly
+   the common migrations and effects, and the boundary's three state
+   digests must equal `B`'s. Replay only the suffix of that arm. A direct
+   entry at the same state can also cover the common work with no suffix.
+3. After skipping or splitting, project the earlier join's verified target
+   onto the receiver, then replay its follow-ups in order. This carries
+   the join's resolution even if neither input contained it. A projection
+   may emit no steps. A missing safe boundary, an arm exposed outside its
+   join, or a two-tip projection that temporarily changes a receiver fact
+   retained by `W` is `migration_merge_common_cut_unproven`.
+
+For each selected step, merge and rebase use the receiving head's target
+`X0`, the base `B`, the workspace `W` and the keys classified structural or
+accepted. Start `current` at `X0`. Let `Y` be the donor schema after this
+step, obtained by replay from its own source (including any skipped prefix).
 
 - **schema_delta**: let `Z` be the per-key merge of `B`, `X0` and `Y`, where a
   conflicting, structural or accepted key takes `W`'s value. A merge also
@@ -1072,15 +1114,16 @@ keys the report found structural or accepted (the changes `W` does not keep). `c
 - **data**: a `plan` program is re-bound to `current`; `typeql` and `user`
   programs are copied verbatim and reported as opaque transplants.
 
-The [v3 arm format](#merge-arm-manifest-v3) records donor boundaries and the
-source of each transplanted step.
+In a generated arm, each replayed donor contributes one
+[v3 segment](#merge-arm-manifest-v3), even if it emits no steps. A projected
+join target names the join as donor. Rebase writes ordinary v1 migrations.
 
 A step that cannot be re-bound is `migration_merge_step_unbindable`; a move
 no delta can express (a function redefinition, function metadata, structs,
 collection-mode or `@distinct` transitions) is
-`migration_merge_arm_unrepresentable`. Both carry `head`, `migration_id`,
-`step` and `cause`. Heads on another semantic profile than the workspace are
-`migration_merge_profile_divergence`.
+`migration_merge_arm_unrepresentable`. Both carry `head`, `step` and `cause`,
+with `migration_id` for a donor step. Heads on a different semantic profile
+from the workspace are `migration_merge_profile_divergence`.
 
 ## Merge
 
@@ -1093,62 +1136,52 @@ is offline:
    `--head`, a named migration that is not a head, or one head twice is
    `migration_merge_heads_required` (with `heads`); an identity outside
    history is `migration_merge_unknown_head`.
-2. Compute `B` and check `W`; a dropped, undecided or unresolved entry that no
-   `--accept-drop` names refuses.
-3. Allocate `NNNN` once, as `make` does. For head `i` in identity order,
-   transplant the other head's exclusive path onto it, then author
-   `current -> W` as `resolve-schema-delta`. The exclusive path is the other
-   head's apply path from the shared physical history when it has at most
-   one maximal member. Prove each needed earlier join on both entries:
-   the ordinary origins of data steps and backfills must occur once each,
-   with missing effects supplied in donor order. For an ordinary migration requiring several parents, overlapping effects
-   must trace to a common execution on every parent route. An unverified
-   origin, missing record, or incorrect sequence is
-   `migration_merge_join_provenance_unverified`. With two maximal common
-   members, skip work shared by both inputs, project the earlier join's
-   target, then replay its follow-ups. For partial overlap, replay only
-   the suffix after a recorded boundary whose prefix and input cover the
-   common work at the exact comparison base. A missing safe split, exposed arm
-   or temporary removal or change of a retained receiver fact is `migration_merge_common_cut_unproven`. Steps of the
-   `k`-th manifest of the path are named `t<k>-<step id>`; a delta's
-   assertions are `<delta id>-assert-<operation>-<n>`. When the result has
-   steps it is the arm `NNNN_N-arm-<i>` with parent head `i`, verified from
-   head `i`'s target (see [Merge arm manifest](#merge-arm-manifest-v3)). A
-   head with no step gets no arm (only when the other side has no backfill
-   or data step to replay and the head already reaches `W`).
-4. The join `NNNN_N` has the arms (and arm-less heads) as parents. The merged
-   history is validated as a graph. Apply previews from each head and from
-   empty must follow a generated entry and reach the exact workspace state.
+2. Prove the required earlier routes and check `W` against the
+   [comparison bases](#base). A dropped, undecided or unresolved entry
+   whose key was not accepted refuses the merge.
+3. Allocate one `NNNN`, as `make` does. In head identity order,
+   [transplant the missing work](#transplanting-a-branch) onto each head,
+   then author any final `current -> W` delta as `resolve-schema-delta`.
+   Steps from donor number `k` (from zero) use the prefix `t<k>-`.
+   A delta's assertions are `<delta id>-assert-<operation>-<n>`.
+   A nonempty result becomes a v3 arm `NNNN_N-arm-<i>` with head `i`
+   as parent (from one). Verify that it supplies exactly the donor effects
+   the receiver lacks, once each and in replay order.
+4. Construct a step-free v2 join `NNNN_N` with one parent per head, its arm if
+   present or the head itself. Before publication, validate the graph and
+   preview from empty to each head. Extending each preview must apply just
+   its arm (if any) and the join and reach the exact workspace state. A
+   fresh apply must follow one complete entry to that state.
 5. Publish under the same lock: each arm's preview and manifest, then the
    join's. A failed write withdraws the files this run published and names
    any it could not remove (`leftover`, with a hint). After a hard crash,
-   delete the arms without their join before rerunning: no database can have
-   applied them (apply refuses two heads), and a rerun would replay their
-   steps again.
-6. Print the report.
+   remove any unpublished arms left without their join before rerunning.
+6. Print the report. On text success, name each head and the migrations
+   its database will apply, in order.
 
-Two independent joins of the same branches can be merged even when their
-tips differ (for example, one adds `company` and the other adds `team`).
-Each database applies only its missing work and the new join.
+**Known limit.** A merge needs at most two common tips at each comparison
+and a provable entry and split for every earlier join it crosses. More
+than two tips, an earlier join requiring a split that has no safe boundary,
+or an exposed arm is `migration_merge_common_cut_unproven`. A needed v1 arm
+lacks the origin records for the proof
+(`migration_merge_join_provenance_unverified`).
 
-Known limit: a grouping with more than two maximal common ancestors, or a
-partial overlap with no safe recorded split, remains unsupported. For a needed arm without
-records, regenerate its merge. To keep one of a refused pair of applied joins,
-in every environment that applied the other, use `migration rollback --environment E --remove app/name
---execute`, repeating `--remove` for the join, its applied arm (if any),
-and all applied descendants, with any required `--approve app/name`.
-If any removal is irreversible, keep the heads apart and retain the applied
-files. Once those migrations are rolled back everywhere, or if they were
-never applied, delete the second merge's join, arms, and follow-up files.
-Re-author the follow-up work on top of the kept merge.
+Regenerate an unpublished recordless merge. For a refused applied history,
+keep one join and re-author the other join's follow-ups there only after
+rolling back the discarded work everywhere it was applied. Use
+`migration rollback --environment E --remove app/name --execute`, repeating
+`--remove` for the applied descendants, join and applied arm, with any
+required approvals. Keep both histories and their files if a removal is
+irreversible.
 
 Arms are ordinary manifests for approval: an arm carrying the other side's
 destructive, backfill or data steps is approved by its own identity in every
 environment that applies it. The journal is unchanged by a merge; the join's
 `applied` record has source equal to target.
 
-The JSON form, for the merge of `0002_company` and `0002_team` with a
-workspace that keeps both:
+With genesis or one common tip, `--output json` emits
+`typebridge.migration-merge-report/v1`. Here the workspace keeps both
+`0002_company` and `0002_team`:
 
 <!-- migration-example: merge-report.json -->
 
@@ -1156,7 +1189,8 @@ workspace that keeps both:
 {"arms":[{"id":"example/0003_sync-arm-1","parent":"example/0002_company","reversible":true,"safety":"additive"},{"id":"example/0003_sync-arm-2","parent":"example/0002_team","reversible":true,"safety":"additive"}],"base":"example/0001_person","entries":[{"base":null,"key":{"kind":"declaration","value":"company"},"key_text":"declaration company","ours":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"company"}}}},"outcome":{"kind":"kept","value":"ours"},"theirs":null,"workspace":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"company"}}}}},{"base":null,"key":{"kind":"declaration","value":"team"},"key_text":"declaration team","ours":null,"outcome":{"kind":"kept","value":"theirs"},"theirs":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"team"}}}},"workspace":{"kind":"fact","value":{"kind":"type","value":{"id":{"kind":"entity","label":"team"}}}}}],"format":"typebridge.migration-merge-report/v1","heads":["example/0002_company","example/0002_team"],"join":"example/0003_sync","opaque_transplants":[],"status":"merged"}
 ```
 
-`base` and `join` are `null` for genesis and for a refusal; `status` is
+In v1, genesis has `base: null`; a single tip has its migration ID.
+On workspace refusal `join` is `null` and `arms` is empty. `status` is
 `merged` or `refused`; `arms` are `{id,parent,reversible,safety}`;
 `opaque_transplants` are `{arm,step}`. A refusal prints the report, then fails
 with `migration_merge_dropped_change`.
@@ -1164,14 +1198,22 @@ with `migration_merge_dropped_change`.
 A merge with two maximal common tips emits
 `typebridge.migration-merge-report/v2` on success and on workspace refusal.
 It keeps the v1 heads, arms, join, entries, opaque transplants and status.
+The comparisons are those used to admit or refuse the workspace.
 
-| Member | Meaning |
-| --- | --- |
-| `base` | A base label has `kind` (`genesis`, `migration` or `combined`) and `sources` (zero, one or two sorted migration IDs). The top-level v2 base is combined. |
-| `comparisons` | Each distinct schema checked against the workspace lists its base labels in `bases`. Its `entries` are zero-based indices into the top-level entries. Equal fork, tip or combined schemas share one comparison and retain all their labels. |
-| `blocking_keys` | Distinct key spellings in merge-key order that still block after accepts. Each comparison identifies its dropped, undecided and unresolved entries. |
-| `base_fallbacks` | Validation diagnostics when a proposed combination used its complete fork instead. Diagnostic details identify the attempted `sources` and the `fork_sources` used. |
-| `resolutions` | For each historical join choice, the `join`, `key`, both logical `inputs` with their values, the `recorded` value and the proposed `workspace` value. Null means absent. The sorted `overrides` list names the first later migration on each path to the heads whose target changed that value. |
+- `base` is a label with `kind` (`genesis`, `migration` or `combined`) and
+  `sources` (zero, one or two sorted IDs). The top-level v2 base is combined.
+- Each item in `comparisons` lists the labels for one schema in `bases`
+  and zero-based indices into the top-level `entries` array in `entries`.
+- `blocking_keys` lists each still-blocking key once, in merge-key order.
+  Its dropped, undecided or unresolved entries identify the comparisons
+  that blocked it.
+- `base_fallbacks` lists the validation diagnostics for discarded
+  combinations. Each names the attempted `sources` and the `fork_sources`
+  used instead.
+- Each item in `resolutions` names a historical `join`, its `key`, both
+  logical `inputs` and their values, the `recorded` choice and the proposed
+  `workspace` value. Null means absent. The sorted `overrides` list names
+  the first migration on each path toward the heads that changed the choice.
 
 Here the company/team joins independently added office and league. Both
 choices survive at the new join.
@@ -1584,7 +1626,11 @@ defined only by the reference engine (paths under `type-bridge-core/crates/`):
 ## Compatibility
 
 - v1 ordinary migrations and bridges, and v2 joins, retain their wire
-  formats. Historical v1 merge arms still discover, apply and roll back.
+  formats. Only early 3.0 pre-release builds wrote v1 arms. These arms
+  still discover, apply and roll back under the ordinary reversibility
+  rules. A later merge needing their origins
+  refuses with `migration_merge_join_provenance_unverified`. A shared
+  join alone does not require proving its old arms again.
   A v1/v2-only directory reader refuses a [v3 arm](#merge-arm-manifest-v3)
   with `migration_discovery_unknown_format`.
 - The journal format is unchanged by merge and rebase; the retired-pair rule
@@ -1600,4 +1646,6 @@ defined only by the reference engine (paths under `type-bridge-core/crates/`):
 
 The examples above are the exact files of `tests/contracts/migration`, without
 the Markdown line terminator. Engine tests re-derive each of them and check
-that this page embeds their bytes and checksums.
+that this page embeds their bytes and manifest checksums. The merge examples
+include a v2 join, a v3 arm with its original seed step, and v1 and v2
+reports for the single-base and combined-base cases.
