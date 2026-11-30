@@ -246,15 +246,6 @@ where
     S: Schema,
     M: EntityModel<Schema = S> + CompleteModel,
 {
-    #[cfg(feature = "typedb")]
-    pub(crate) fn from_context(tx: &'t TransactionContext, db: &'t Database<S>) -> Self {
-        Self {
-            tx,
-            db,
-            marker: PhantomData,
-        }
-    }
-
     /// Start an immutable exact-model filter in this open write transaction.
     pub fn filter(&self) -> Result<crate::ProjectedEntityFilter<'t, S, M>> {
         crate::ProjectedEntityFilter::for_target(
@@ -488,15 +479,6 @@ where
     S: Schema,
     M: RelationModel<Schema = S> + CompleteModel,
 {
-    #[cfg(feature = "typedb")]
-    pub(crate) fn from_context(tx: &'t TransactionContext, db: &'t Database<S>) -> Self {
-        Self {
-            tx,
-            db,
-            marker: PhantomData,
-        }
-    }
-
     /// Start an immutable exact-model filter in this open write transaction.
     pub fn filter(&self) -> Result<crate::ProjectedRelationFilter<'t, S, M>> {
         crate::ProjectedRelationFilter::for_target(

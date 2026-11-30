@@ -36,6 +36,8 @@ use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::value::{CanonicalDouble as CoreDouble, CanonicalString, CanonicalValue};
 
 pub use decode::Decode;
+#[cfg(feature = "typedb")]
+pub(crate) use fire::execute_borrowed;
 pub use fire::{Staged, Transaction};
 /// The ordered program a plan lowers to, returned by [`IntoPlan::explain`].
 pub use type_bridge_orm::execution_program::ExecutionProgramExplanation;

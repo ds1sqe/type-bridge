@@ -102,19 +102,30 @@ fn four_generated_sdks_share_atomic_user_callback_transactions() {
             .arg(source.join("consumer.py")));
 
         let node = root.join("type-bridge-core/crates/node");
+        let generated = workspace.join("generated/typescript");
+        let runtime_package = generated.join("node_modules/@type-bridge/node");
+        fs::create_dir_all(&runtime_package).unwrap();
         fs::copy(
-            target.join("debug/libtype_bridge_node.so"),
-            node.join("type_bridge_node.linux-x64-gnu.node"),
+            node.join("package.json"),
+            runtime_package.join("package.json"),
         )
         .unwrap();
-        run(Command::new("npm")
-            .current_dir(&node)
-            .args(["run", "build:types"]));
-        let generated = workspace.join("generated/typescript");
-        fs::create_dir_all(generated.join("node_modules/@type-bridge")).unwrap();
+        fs::copy(
+            target.join("debug/libtype_bridge_node.so"),
+            runtime_package.join("type_bridge_node.linux-x64-gnu.node"),
+        )
+        .unwrap();
         #[cfg(unix)]
-        std::os::unix::fs::symlink(&node, generated.join("node_modules/@type-bridge/node"))
-            .unwrap();
+        std::os::unix::fs::symlink(
+            node.join("node_modules"),
+            runtime_package.join("node_modules"),
+        )
+        .unwrap();
+        run(Command::new(node.join("node_modules/.bin/tsc"))
+            .arg("-p")
+            .arg(node.join("tsconfig.json"))
+            .arg("--outDir")
+            .arg(runtime_package.join("dist")));
         run(Command::new(node.join("node_modules/.bin/tsc"))
             .arg("-p")
             .arg(generated.join("tsconfig.json")));
@@ -131,17 +142,17 @@ fn four_generated_sdks_share_atomic_user_callback_transactions() {
             generated.join("Cargo.lock"),
         )
         .unwrap();
-        fs::create_dir_all(generated.join("examples")).unwrap();
+        fs::create_dir_all(generated.join("tests")).unwrap();
         fs::copy(
             source.join("consumer.rs"),
-            generated.join("examples/consumer.rs"),
+            generated.join("tests/consumer.rs"),
         )
         .unwrap();
         run(Command::new("cargo")
             .env("TYPE_BRIDGE_CALLBACK_DATABASE", &databases[2])
-            .args(["run", "--offline", "--manifest-path"])
+            .args(["test", "--offline", "--manifest-path"])
             .arg(manifest)
-            .args(["--example", "consumer"]));
+            .args(["--test", "consumer"]));
 
         let generated = workspace.join("generated/c");
         let executable = workspace.join("c-consumer");

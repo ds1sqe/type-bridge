@@ -4883,6 +4883,21 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "cannot run on a database of package",
         ),
         (
+            "migration-read-rejects-a-write",
+            "db.read(counter.delete()).await?;",
+            "a write plan cannot be fired by `read`",
+        ),
+        (
+            "migration-read-rejects-another-package",
+            "db.read(foreign::Counter::all()).await?;",
+            "cannot run on a database of package",
+        ),
+        (
+            "migration-write-rejects-another-package",
+            "db.write(foreign::Counter::insert(1)).await?;",
+            "cannot run on a database of package",
+        ),
+        (
             "compare-with-another-packages-value",
             "use foreign::CounterFields as _; let other = foreign::Counter::all(); let _ = Counter::where_(Counter::COUNTER_VALUE.eq(other.counter_value()));",
             "of the same package",
@@ -4950,8 +4965,13 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
     ];
     for (name, body, reason) in cases {
         let consumer = stage.path().join(format!("steps-{name}"));
+        let (target, features): (_, &[&str]) = if name.starts_with("migration-") {
+            ("MigrationTransaction", &["typedb"])
+        } else {
+            ("Database", &[])
+        };
         let source = format!(
-            "#![allow(unused)]\nuse generated::*;\nasync fn case(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {{\n    let person = Person::get(\"P1\");\n    let counter = Counter::all();\n    {body}\n    Ok(())\n}}\nfn main() {{}}\n"
+            "#![allow(unused)]\nuse generated::*;\nasync fn case(db: &type_bridge::{target}<AppSchema>) -> type_bridge::Result<()> {{\n    let person = Person::get(\"P1\");\n    let counter = Counter::all();\n    {body}\n    Ok(())\n}}\nfn main() {{}}\n"
         );
         let dependencies = if body.contains("foreign::") {
             "foreign = { package = \"type-bridge-generated-schema-foreign\", path = \"../foreign\" }\n"
@@ -4962,7 +4982,7 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             &consumer,
             &format!("steps-{name}"),
             &source,
-            &[],
+            features,
             dependencies,
         );
         let output = cargo_with_env(

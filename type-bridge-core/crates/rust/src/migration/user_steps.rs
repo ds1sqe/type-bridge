@@ -1,62 +1,51 @@
-//! Schema-branded migration callbacks over the ordinary eager transaction API.
+//! Schema-branded migration callbacks running step plans on the engine's transaction.
 use std::collections::BTreeMap;
 use std::future::Future;
+use std::marker::PhantomData;
 use std::pin::Pin;
 use std::sync::Arc;
 use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::migration::MigrationStepId;
-use type_bridge_orm::TransactionContext;
+use type_bridge_orm::{QueryExecutionResourceLimits, TransactionContext};
 
-use crate::schema::Schema;
+use crate::schema::{PlanSchema, Schema};
+use crate::step::{IntoPlan, OfSchema, ReadOnly};
 use crate::{Database, Result};
 
 /// Callback-scoped execution on the engine's managed write transaction.
 ///
-/// Typed managers, typed queries and raw TypeQL share one transaction. The
-/// engine commits data and its completion marker together. Retained handles
-/// become invalid on callback return; lifecycle methods are not exposed.
+/// Typed step plans and raw TypeQL share one transaction. The engine commits
+/// data and its completion marker together. Retained handles become invalid
+/// when the callback returns.
 pub struct MigrationTransaction<S: Schema> {
     tx: TransactionContext,
-    database: Database<S>,
+    limits: QueryExecutionResourceLimits,
+    schema: PhantomData<fn() -> S>,
 }
+
+impl<S: PlanSchema> MigrationTransaction<S> {
+    /// Run a read plan in this callback's transaction, including its earlier writes.
+    pub async fn read<P: IntoPlan>(&self, plan: P) -> Result<P::Out>
+    where
+        P::Kind: ReadOnly,
+        P::Schema: OfSchema<S>,
+    {
+        self.write(plan).await
+    }
+
+    /// Run a plan in this callback's transaction and return its typed answer.
+    /// The migration engine commits the transaction when the callback succeeds.
+    pub async fn write<P: IntoPlan>(&self, plan: P) -> Result<P::Out>
+    where
+        P::Schema: OfSchema<S>,
+    {
+        crate::step::execute_borrowed(&self.tx, plan, self.limits).await
+    }
+}
+
 impl<S: Schema> MigrationTransaction<S> {
-    /// Borrow the ordinary exact entity manager for this generated model.
-    pub fn entities<M>(&self) -> crate::transaction::TransactionEntityManager<'_, S, M>
-    where
-        M: crate::__codegen::EntityModel<Schema = S> + crate::__codegen::CompleteModel,
-    {
-        crate::transaction::TransactionEntityManager::from_context(&self.tx, &self.database)
-    }
-
-    /// Borrow the ordinary exact relation manager for this generated model.
-    pub fn relations<M>(&self) -> crate::transaction::TransactionRelationManager<'_, S, M>
-    where
-        M: crate::__codegen::RelationModel<Schema = S> + crate::__codegen::CompleteModel,
-    {
-        crate::transaction::TransactionRelationManager::from_context(&self.tx, &self.database)
-    }
-
-    /// Start the ordinary typed query session on this same write context.
-    pub fn query(&self) -> crate::query::QuerySession<'_, S> {
-        crate::query::QuerySession::borrowed(
-            Arc::clone(
-                self.database
-                    .installed_schema()
-                    .expect("schema-bound migration"),
-            ),
-            Arc::clone(
-                self.database
-                    .match_registry()
-                    .expect("schema-bound migration"),
-            ),
-            &self.tx,
-            self.database.operation_limits(Default::default()),
-            Default::default(),
-        )
-    }
-
     /// Execute raw TypeQL and return the same JSON answer as `Database::execute_query`.
     pub async fn execute_query(&self, query: &str) -> crate::Result<serde_json::Value> {
         let bytes = self
@@ -123,15 +112,15 @@ impl<S: Schema> UserSteps<S> {
         if self.0.is_empty() {
             return Ok(Default::default());
         }
-        let database = Arc::new(database.clone_for_migration());
+        let limits = database.operation_limits(Default::default());
         let mut result = type_bridge_schema_migration_typedb::MigrationUserSteps::default();
         let bind = |callback: &Callback<S>| {
             let callback = Arc::clone(callback);
-            let database = Arc::clone(&database);
             move |tx| {
                 let future = callback(MigrationTransaction {
                     tx,
-                    database: database.clone_for_migration(),
+                    limits,
+                    schema: PhantomData,
                 });
                 async move {
                     future.await.map_err(|error| Diagnostic::new(

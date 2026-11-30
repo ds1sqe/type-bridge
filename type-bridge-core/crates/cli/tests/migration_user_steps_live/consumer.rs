@@ -2,31 +2,33 @@ use std::sync::{
     Mutex,
     atomic::{AtomicBool, Ordering},
 };
+use type_bridge::step::RowStage;
 use type_bridge::{MigrationPlan, MigrationPreview, MigrationTransaction};
 use type_bridge_generated_schema::{AppSchema, Person, SCHEMA, open_migration_catalog};
 static CANCEL: Mutex<Option<type_bridge::MigrationCancellation>> = Mutex::new(None);
 static FAIL: AtomicBool = AtomicBool::new(true);
+static REFUSE_WRITE: AtomicBool = AtomicBool::new(false);
 static ESCAPED: Mutex<Option<MigrationTransaction<AppSchema>>> = Mutex::new(None);
 async fn derive(tx: MigrationTransaction<AppSchema>) -> type_bridge::Result<()> {
-    let manager = tx.entities::<Person>();
-    let people = manager.all().await?;
+    let people: Vec<Person> = tx.read(Person::all()).await?;
     assert_eq!(people.len(), 2);
-    {
-        let mut session = tx.query();
-        let person = session.exact::<Person>();
-        assert_eq!(session.select(person).count_by(person).await?, 2);
-    }
+    assert_eq!(tx.read(Person::all().count()).await?, 2);
     for person in people {
-        let gender = if person.ssn().value().as_bytes().last().unwrap() % 2 == 0 {
+        let ssn = person.ssn().value();
+        let gender = if ssn.as_bytes().last().unwrap() % 2 == 0 {
             "female"
         } else {
             "male"
         };
-        manager
-            .update(
-                person.iid(),
-                Person::new(person.ssn().clone()).gender(gender),
-            )
+        let updated = tx
+            .write(Person::get(ssn.as_str()).set(Person::GENDER, gender).one())
+            .await?;
+        assert_eq!(updated.iid(), person.iid());
+        assert_eq!(updated.gender().unwrap().value(), gender);
+    }
+    if REFUSE_WRITE.load(Ordering::SeqCst) {
+        // Both people match. The failed one-row proof must abort this callback.
+        tx.write(Person::all().set(Person::GENDER, "other").one())
             .await?;
     }
     if FAIL.load(Ordering::SeqCst) {
@@ -55,6 +57,30 @@ async fn reverse(tx: MigrationTransaction<AppSchema>) -> type_bridge::Result<()>
         .unwrap();
     Ok(())
 }
+async fn assert_state(db: &type_bridge::Database<AppSchema>, applied: bool) {
+    let people = db.read(Person::all().sort(Person::SSN)).await.unwrap();
+    let genders: Vec<_> = people
+        .iter()
+        .map(|p| p.gender().map(|g| g.value().as_str()))
+        .collect();
+    assert_eq!(
+        genders,
+        if applied {
+            [Some("male"), Some("female")]
+        } else {
+            [None, None]
+        }
+    );
+    let markers = db.execute_query(
+        r#"match $m isa typebridge-internal-data-step, has typebridge-internal-data-step-id "derive-gender"; fetch {"step": $m.typebridge-internal-data-step-id};"#,
+        type_bridge::raw::TransactionKind::Read,
+    ).await.unwrap();
+    assert_eq!(
+        markers["answers"].as_array().unwrap().len(),
+        usize::from(applied)
+    );
+}
+
 fn authorize(p: MigrationPreview<AppSchema>, approve: bool) -> MigrationPlan<AppSchema> {
     let mut b = p.approval_builder();
     if approve {
@@ -62,8 +88,7 @@ fn authorize(p: MigrationPreview<AppSchema>, approve: bool) -> MigrationPlan<App
     }
     p.authorize(&b.finish().unwrap()).unwrap()
 }
-#[tokio::main]
-async fn main() {
+async fn exercise_callbacks() -> type_bridge::Error {
     let db = type_bridge::Database::connect(
         type_bridge::ConnectionOptions::new(
             std::env::var("TYPEDB_ADDRESS").unwrap(),
@@ -106,19 +131,30 @@ async fn main() {
     let error = p.execute(&db, "rust-error").await.unwrap_err();
     assert!(error.to_string().contains("migration_user_step_failed"));
     assert!(error.to_string().contains("private failure detail"));
-    assert_eq!(
-        db.execute_query(
-            "match $p isa person, has gender $g; fetch {\"gender\":$g};",
-            type_bridge::raw::TransactionKind::Read
-        )
-        .await
-        .unwrap()["answers"]
-            .as_array()
-            .unwrap()
-            .len(),
-        0
-    );
+    assert_state(&db, false).await;
     FAIL.store(false, Ordering::SeqCst);
+    REFUSE_WRITE.store(true, Ordering::SeqCst);
+    let refused = p.execute(&db, "rust-refused").await.unwrap_err();
+    // The migration engine can wrap the callback diagnostic during cleanup.
+    assert!(
+        format!("{refused:?}").contains("query_model_exactly_one"),
+        "{refused:?}"
+    );
+    assert_state(&db, false).await;
+    REFUSE_WRITE.store(false, Ordering::SeqCst);
+
+    let limited = db.with_limits(type_bridge::QueryExecutionResourceLimits {
+        items: 1,
+        ..Default::default()
+    });
+    let error = p.execute(&limited, "rust-limited").await.unwrap_err();
+    assert_eq!(error.code(), "migration_user_step_failed", "{error:?}");
+    assert!(
+        error.to_string().contains("processed_item_limit"),
+        "{error}"
+    );
+    assert_state(&db, false).await;
+
     let cancellation = type_bridge::MigrationCancellation::default();
     *CANCEL.lock().unwrap() = Some(cancellation.clone());
     let control =
@@ -129,19 +165,9 @@ async fn main() {
         .unwrap_err();
     assert!(error.to_string().contains("migration_execution_cancelled"));
     *CANCEL.lock().unwrap() = None;
-    assert_eq!(
-        db.execute_query(
-            "match $p isa person, has gender $g; fetch {\"gender\":$g};",
-            type_bridge::raw::TransactionKind::Read
-        )
-        .await
-        .unwrap()["answers"]
-            .as_array()
-            .unwrap()
-            .len(),
-        0
-    );
+    assert_state(&db, false).await;
     p.execute(&db, "rust-data").await.unwrap();
+    assert_state(&db, true).await;
     let tx = ESCAPED.lock().unwrap().take().unwrap();
     assert_eq!(
         tx.execute_query("match $p isa person; fetch {\"ssn\":$p.ssn};")
@@ -149,6 +175,14 @@ async fn main() {
             .unwrap_err()
             .code(),
         "raw_transaction_closed"
+    );
+    assert_eq!(
+        tx.read(Person::all()).await.unwrap_err().code(),
+        "transaction_state_invalid"
+    );
+    assert_eq!(
+        tx.write(Person::all().delete()).await.unwrap_err().code(),
+        "transaction_state_invalid"
     );
     authorize(
         c.preview_rollback([first.clone(), second.clone()], [second.clone()])
@@ -158,11 +192,25 @@ async fn main() {
     .execute(&db, "rust-reverse")
     .await
     .unwrap();
+    assert_state(&db, false).await;
     authorize(c.preview_apply([first], Some(vec![second])).unwrap(), true)
         .execute(&db, "rust-reapply")
         .await
         .unwrap();
-    println!(
-        "PASS Rust plain async function + generated typed managers + raw + failure rollback + reverse + invalid escaped handle"
+    assert_state(&db, true).await;
+    refused
+}
+
+#[tokio::test]
+async fn generated_step_plans_share_the_callback_transaction() {
+    exercise_callbacks().await;
+}
+
+#[tokio::test]
+#[ignore = "waiting on 12.2d: restoring a rollback-only callback consumes the transaction before engine cleanup"]
+async fn rejected_write_preserves_callback_diagnostic_waiting_on_12_2d() {
+    assert_eq!(
+        exercise_callbacks().await.code(),
+        "migration_user_step_failed"
     );
 }

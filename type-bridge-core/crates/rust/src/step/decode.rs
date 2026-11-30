@@ -1,4 +1,4 @@
-//! From a committed step outcome to the plan's Rust type.
+//! From a step outcome to the plan's Rust type.
 //!
 //! Decoding widens and never narrows: `Vec<T>` takes any rows, `Option<T>`
 //! at most one, a bare model exactly one. Any other pairing of the static
@@ -27,7 +27,7 @@ pub(super) fn result_shape() -> Error {
     Error::coded(
         ErrorCode::PLAN_RESULT_SHAPE,
         vec![],
-        "the committed answer does not match the plan's result type",
+        "the answer does not match the plan's result type",
         None,
     )
 }

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use type_bridge_orm::step_program::{StagedStep, StepError, StepOutcome, StepProgram};
 use type_bridge_orm::{
-    AnswerCancellation, InstalledRuntimeProjection, ProjectedQueryOrigin,
+    AnswerCancellation, InstalledRuntimeProjection, ProjectedQueryOrigin, QueryExecutionDeadline,
     QueryExecutionResourceLimits,
 };
 
@@ -23,6 +23,14 @@ pub(super) fn program<P: IntoPlan + ?Sized>(plan: &P) -> Result<StepProgram> {
     let (step, fault) = plan.__statement();
     fault.check()?;
     crate::__steps::program::<P::Schema>(&step)
+}
+
+fn checked_program<P: IntoPlan>(plan: &P) -> Result<StepProgram> {
+    let program = program(plan)?;
+    if !P::Out::__accepts(program.result()) {
+        return Err(result_shape());
+    }
+    Ok(program)
 }
 
 fn step_error(error: StepError) -> Error {
@@ -75,32 +83,22 @@ impl<S: PlanSchema, K> Transaction<S, K> {
         P::Kind: AllowedIn<K>,
         P::Schema: OfSchema<S>,
     {
-        let program = program(&plan)?;
-        if !P::Out::__accepts(program.result()) {
-            return Err(result_shape());
-        }
-        self.stage_program(program).map(|committed| Staged {
-            committed,
+        let (staged, answer) = self.stage_program(checked_program(&plan)?)?;
+        Ok(Staged {
+            staged,
+            answer,
             marker: PhantomData,
         })
     }
 
-    // The plan's type is checked; the rest is one copy per schema, not per
-    // plan type, which keeps an application's build small.
-    fn stage_program(&mut self, program: StepProgram) -> Result<Committed> {
-        let staged = program
+    // One copy per schema, independent of the plan's Rust result type.
+    fn stage_program(&mut self, program: StepProgram) -> Result<(StagedStep, StepAnswer)> {
+        let answer = StepAnswer::new::<S>(program, self.inner.origin().clone(), self.limits)?;
+        let staged = answer
+            .program
             .stage(self.inner.inner_mut(), self.limits)
             .map_err(Error::from_pending)?;
-        let installed = S::package().verify_and_install()?;
-        let registry = crate::session::build_match_registry(&installed)?;
-        Ok(Committed {
-            staged,
-            program,
-            origin: self.inner.origin().clone(),
-            installed,
-            registry,
-            limits: self.limits,
-        })
+        Ok((staged, answer))
     }
 
     /// Run every staged plan in order as one provider transaction and
@@ -135,13 +133,13 @@ impl<S: PlanSchema, K> Transaction<S, K> {
 
 /// A staged plan's result, available after its transaction commits.
 pub struct Staged<T> {
-    committed: Committed,
+    staged: StagedStep,
+    answer: StepAnswer,
     marker: PhantomData<fn() -> T>,
 }
 
-/// A staged plan apart from its result type.
-struct Committed {
-    staged: StagedStep,
+/// The program and schema evidence used to decode its answer on either route.
+struct StepAnswer {
     program: StepProgram,
     origin: ProjectedQueryOrigin,
     installed: Arc<InstalledRuntimeProjection>,
@@ -164,15 +162,41 @@ impl<T: Decode> Staged<T> {
     /// `query_model_exactly_one` when a one-row result has none or several,
     /// or a model that fails hydration.
     pub fn result(&self) -> Result<T> {
-        let (outcome, decoding) = self.committed.decoding()?;
-        T::__decode(&outcome, &decoding)
+        let outcome = self.staged.outcome().map_err(step_error)?;
+        self.answer.decode(&outcome, None)
     }
 }
 
-impl Committed {
-    /// The committed outcome and what decoding it reads.
-    fn decoding(&self) -> Result<(StepOutcome, Decoding<'_>)> {
-        let outcome = self.staged.outcome().map_err(step_error)?;
+impl StepAnswer {
+    fn new<S: PlanSchema>(
+        program: StepProgram,
+        origin: ProjectedQueryOrigin,
+        limits: QueryExecutionResourceLimits,
+    ) -> Result<Self> {
+        let installed = S::package().verify_and_install()?;
+        let registry = crate::session::build_match_registry(&installed)?;
+        Ok(Self {
+            program,
+            origin,
+            installed,
+            registry,
+            limits,
+        })
+    }
+
+    fn decode<T: Decode>(
+        &self,
+        outcome: &StepOutcome,
+        deadline: Option<QueryExecutionDeadline>,
+    ) -> Result<T> {
+        T::__decode(outcome, &self.decoding(outcome, deadline)?)
+    }
+
+    fn decoding(
+        &self,
+        outcome: &StepOutcome,
+        deadline: Option<QueryExecutionDeadline>,
+    ) -> Result<Decoding<'_>> {
         let plan = self.program.plans().first().ok_or_else(result_shape)?;
         let materialize = |request: &ValidatedMatchRequest, result: &ValidatedMatchResult| {
             self.origin
@@ -184,7 +208,7 @@ impl Committed {
                     result,
                     self.limits.projected(),
                     &AnswerCancellation::default(),
-                    None,
+                    deadline,
                 )
                 .map(|(value, _)| value)
                 .map_err(Error::from_sdk)
@@ -196,7 +220,7 @@ impl Committed {
                 .map(|column| materialize(column.request(), column.result()))
                 .collect::<Result<Vec<_>>>()
         };
-        let models = match &outcome {
+        let models = match outcome {
             StepOutcome::Models(proof) => Some(Companions {
                 own: materialize(proof.request(), proof.result())?,
                 collected: columns(proof.collections())?,
@@ -204,14 +228,38 @@ impl Committed {
             }),
             _ => None,
         };
-        let decoding = Decoding {
+        Ok(Decoding {
             plan,
             installed: &self.installed,
             layout: layout(self.program.result()),
             models,
-        };
-        Ok((outcome, decoding))
+        })
     }
+}
+
+#[cfg(feature = "typedb")]
+pub(crate) async fn execute_borrowed<P: IntoPlan>(
+    tx: &type_bridge_orm::TransactionContext,
+    plan: P,
+    limits: QueryExecutionResourceLimits,
+) -> Result<P::Out> {
+    let deadline = QueryExecutionDeadline::for_limits(limits);
+    let origin = ProjectedQueryOrigin::for_transaction(tx).map_err(Error::from_sdk)?;
+    let answer = StepAnswer::new::<P::Schema>(checked_program(&plan)?, origin, limits)?;
+    let outcome = answer
+        .program
+        .execute(tx, limits, &AnswerCancellation::default(), deadline)
+        .await
+        .map_err(|error| {
+            use type_bridge_contract::sdk_diagnostic::SdkProviderOperation;
+            let operation = if answer.program.writes() {
+                SdkProviderOperation::Write
+            } else {
+                SdkProviderOperation::Read
+            };
+            Error::from_orm_at(error, operation)
+        })?;
+    answer.decode(&outcome, Some(deadline))
 }
 
 impl<S: PlanSchema> Database<S> {

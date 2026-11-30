@@ -586,11 +586,27 @@ catalog.register("derive-gender", async tx => {
 const report = await plan.execute(database, "deployment");
 ```
 
-In Rust, a plain `async fn(MigrationTransaction<AppSchema>) -> type_bridge::Result<()>`
-works with `catalog.register("derive-gender", forward)` or
-`catalog.register_with_reverse("derive-gender", forward, reverse)`. Use
-`tx.entities::<Person>()`, `tx.relations::<Relation>()`, `tx.query()` and
-`tx.execute_query(text).await` on that transaction.
+Rust callbacks take a `MigrationTransaction<AppSchema>`. Use `tx.read(plan).await`
+and `tx.write(plan).await` with the same generated plans and result types as on
+the database. Each call runs immediately in the migration's transaction.
+Use `tx.execute_query(text).await` for raw TypeQL, including in a reverse callback.
+
+```rust
+use type_bridge::MigrationTransaction;
+use type_bridge_generated_schema::{AppSchema, Person};
+
+async fn derive_gender(tx: MigrationTransaction<AppSchema>) -> type_bridge::Result<()> {
+    for person in tx.read(Person::all()).await? {
+        let ssn = person.ssn().value();
+        let gender = if ssn.as_bytes().last().unwrap() % 2 == 0 { "female" } else { "male" };
+        tx.write(Person::get(ssn.as_str()).set(Person::GENDER, gender)).await?;
+    }
+    Ok(())
+}
+```
+
+Register it with `catalog.register("derive-gender", derive_gender)` or
+`catalog.register_with_reverse("derive-gender", derive_gender, clear_gender)`.
 
 C uses `type_bridge_migration_catalog_register(catalog, step_id, forward,
 reverse, context, &diagnostics)`. Its callback signature is:
