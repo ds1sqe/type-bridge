@@ -66,6 +66,7 @@ class FieldDescriptor[R, W, V](StepDescriptor[R, W, FieldToken[V]]):
 
 class Model(BaseModel):
     __tb_registry__: ClassVar[_ModelRegistry]
+    __tb_write_fields__: ClassVar[dict[str, tuple[type[object], str]]]
     __tb_step_members__: ClassVar[dict[str, tuple[str, str, str]]]
     __type_id__: ClassVar[str]
     @property
@@ -89,6 +90,9 @@ class Entity(_Thing):
 
 class Relation(_Thing): ...
 
+class DecodedCreate(Model):
+    def encode_create(self) -> bytes: ...
+
 class Reference(Model):
     def encode_reference(self) -> bytes: ...
     @classmethod
@@ -102,4 +106,5 @@ def _install(
     authority: bytes,
     models: list[tuple[type[object], type[Model] | None]],
     structs: list[type[object]],
+    decoded_creates: dict[type[Model], type[DecodedCreate]] | None = ...,
 ) -> _ModelRegistry: ...

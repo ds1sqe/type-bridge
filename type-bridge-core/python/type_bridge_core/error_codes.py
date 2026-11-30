@@ -2055,6 +2055,8 @@ type ErrorCode = Literal[
     "statement_count_limit",
     "statement_size_limit",
     "step_class_field_owner_mismatch",
+    "step_collection_requires_list",
+    "step_link_requires_one_role",
     "stored_value_constraint_violation",
     "string_limit_exceeded",
     "structural_limit_exceeded",

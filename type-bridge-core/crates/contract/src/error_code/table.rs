@@ -2318,6 +2318,8 @@ codes! {
     STATEMENT_COUNT_LIMIT = "statement_count_limit", ResourceLimit, "Statement count limit exceeded";
     STATEMENT_SIZE_LIMIT = "statement_size_limit", ResourceLimit, "One indivisible input or plan cannot fit in a single statement";
     STEP_CLASS_FIELD_OWNER_MISMATCH = "step_class_field_owner_mismatch", InvalidInput, "a class-level step field must belong to the model being refined";
+    STEP_COLLECTION_REQUIRES_LIST = "step_collection_requires_list", InvalidInput, "A collection input to a generated step requires a list";
+    STEP_LINK_REQUIRES_ONE_ROLE = "step_link_requires_one_role", InvalidInput, "A link or unlink step changes exactly one role edge";
     STORED_VALUE_CONSTRAINT_VIOLATION = "stored_value_constraint_violation", Integrity, "A value read from the database violates its projected rule";
     STRING_LIMIT_EXCEEDED = "string_limit_exceeded", InvalidInput, "String limit exceeded";
     STRUCTURAL_LIMIT_EXCEEDED = "structural_limit_exceeded", ResourceLimit, "request structure exceeds a canonical protocol ceiling";

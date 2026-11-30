@@ -8,7 +8,17 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Never, Self, cast
 
-from type_bridge_core import Iid, _error, _ModelRegistry, _StepCondition, _StepThing, _StepValue
+from type_bridge_core import (
+    Iid,
+    _error,
+    _ModelRegistry,
+    _Step,
+    _step_insert,
+    _step_put,
+    _StepCondition,
+    _StepThing,
+    _StepValue,
+)
 
 from . import model_values as mv
 from .model_values import Model
@@ -19,7 +29,8 @@ def _package(expected: _ModelRegistry, actual: _ModelRegistry) -> None:
         raise _error("generated_token_package_mismatch")
 
 
-type _Context = Binding[object, object]
+type _Bound = Binding[object, object]
+type _Context = _Bound | _CreateScope
 
 
 class Condition[S]:
@@ -70,12 +81,41 @@ class Binding[M, R]:
             thing = thing.and_(condition._resolve(self))
         return type(self)(self._model, thing)
 
+    def delete(self) -> WriteRows[M]:
+        return WriteRows(self._model, self._thing, self._thing.delete())
+
+    def _set(self, values: dict[str, object]) -> WriteRows[M]:
+        if not values:
+            raise _error("query_plan_write_empty")
+        fields: list[tuple[str, _StepValue]] = []
+        for name, value in values.items():
+            attr, owns = _ownership(self._model, name)
+            info = self._model.model_fields[name]
+            if mv.Key in info.metadata:
+                raise _error("query_plan_key_update")
+            if any(isinstance(marker, mv.Card) for marker in info.metadata):
+                raise _error("query_plan_update_cardinality")
+            fields.append((owns, _write_operand(self, name, attr, owns, value)))
+        return WriteRows(self._model, self._thing, self._thing.set(fields))
+
+    def _edge(self, players: dict[str, object], *, unlink: bool) -> WriteRows[M]:
+        if len(players) != 1:
+            raise _error("step_link_requires_one_role")
+        ((name, player),) = players.items()
+        member = self._model.__tb_step_members__.get(name)
+        if member is None or member[1] != "role":
+            raise _error("unknown_role")
+        step = self._thing.step().link(self._thing, member[2], _player(self, player), unlink)
+        return WriteRows(self._model, self._thing, step)
+
     def is_(self, model: type[Model]) -> Condition[object]:
         _package(self._model.__tb_registry__, model.__tb_registry__)
         return Condition(lambda b: self._in(b).is_(model.__type_id__, False))
 
     def _in(self, context: _Context) -> _StepThing:
         _package(self._model.__tb_registry__, context._model.__tb_registry__)
+        if isinstance(context, _CreateScope):
+            context.matched = True
         return self._thing
 
     @property
@@ -88,13 +128,96 @@ class Binding[M, R]:
         return _member(self._model, name, self)
 
 
-def _scan_root[B: _Context](binding: type[B], model: type[Model], *, subtypes: bool = False) -> B:  # pyright: ignore[reportUnusedFunction]
+class _Write[M]:
+    def __init__(self, model: type[Model], thing: _StepThing, step: _Step) -> None:
+        self._model = model
+        self._thing = thing
+        self._step = step
+
+
+class WriteRows[M](_Write[M]):
+    """One result model per written match."""
+
+
+class Inserted[M](_Write[M]):
+    """A literal create with no input binding."""
+
+
+class _CreateScope:
+    """A create has package authority but no implicit input row."""
+
+    def __init__(self, model: type[Model]) -> None:
+        self._model = model
+        self.matched = False
+
+
+def _ownership(model: type[Model], name: str) -> tuple[type[object], str]:
+    field = model.__tb_write_fields__.get(name)
+    if field is None:
+        raise _error("unknown_field")
+    return field
+
+
+def _write_operand(
+    b: _Context, name: str, attr: type[object], owns: str, value: object
+) -> _StepValue:
+    if isinstance(value, Expr):
+        return value._resolve(b)
+    if isinstance(value, mv.Attribute):
+        _package(b._model.__tb_registry__, value.__tb_registry__)
+        value = cast(mv.Attribute[object], value)
+        if type(value) is not attr:
+            raise _error("field_value_attribute_mismatch")
+    return _literal(b._model.__tb_registry__, b._model.__tb_step_members__[name][1], value, owns)
+
+
+def _player(b: _Context, value: object) -> _StepThing:
+    if not isinstance(value, Binding):
+        raise _error("incompatible_role_player")
+    return cast(_Bound, value)._in(b)
+
+
+def _create[M: Model](  # pyright: ignore[reportUnusedFunction]
+    model: type[M], values: dict[str, object], *, put: bool
+) -> Inserted[M] | WriteRows[M]:
+    scope = _CreateScope(model)
+    fields: list[tuple[str, _StepValue]] = []
+    players: list[tuple[str, _StepThing]] = []
+    for name, info in model.model_fields.items():
+        raw, domain, label = model.__tb_step_members__[name]
+        if name not in values:
+            if info.is_required():
+                model.__tb_registry__.validate_member_cardinality(model, raw, 0)
+            continue
+        value = values[name]
+        card = next((m for m in info.metadata if isinstance(m, mv.Card)), None)
+        if card is None:
+            items = [value]
+        else:
+            if not isinstance(value, list):
+                raise _error("step_collection_requires_list")
+            items = cast(list[object], value)
+            model.__tb_registry__.validate_member_cardinality(model, raw, len(items))
+        if domain == "role":
+            players.extend((label, _player(scope, player)) for player in items)
+        else:
+            attr, owns = _ownership(model, name)
+            for item in items:
+                fields.append((owns, _write_operand(scope, name, attr, owns, item)))
+    if values.keys() - model.model_fields.keys():
+        raise _error("unknown_field")
+    create = _step_put if put else _step_insert
+    step, thing = create(model.__type_id__, fields, players)
+    return WriteRows(model, thing, step) if scope.matched else Inserted(model, thing, step)
+
+
+def _scan_root[B: _Bound](binding: type[B], model: type[Model], *, subtypes: bool = False) -> B:  # pyright: ignore[reportUnusedFunction]
     """Both class scan entry points use this default."""
     scan = _StepThing.subtypes if subtypes else _StepThing.exact
     return binding(model, scan(model.__type_id__))
 
 
-def _lookup[B: _Context](  # pyright: ignore[reportUnusedFunction]
+def _lookup[B: _Bound](  # pyright: ignore[reportUnusedFunction]
     binding: type[B], model: type[Model], key: str, attribute: type[object], value: object
 ) -> B:
     if isinstance(value, mv.Attribute):
@@ -109,7 +232,9 @@ def _lookup[B: _Context](  # pyright: ignore[reportUnusedFunction]
     )
 
 
-def _literal(registry: _ModelRegistry, domain: str, value: object) -> _StepValue:
+def _literal(
+    registry: _ModelRegistry, domain: str, value: object, owns: str | None = None
+) -> _StepValue:
     if isinstance(value, mv.Attribute):
         _package(registry, value.__tb_registry__)
         value = value.canonical or value.runtime_attribute_value()
@@ -125,6 +250,8 @@ def _literal(registry: _ModelRegistry, domain: str, value: object) -> _StepValue
         else:
             if converted == value:
                 value = converted
+    if owns is not None:
+        return registry.field_literal(owns, domain, value)
     return _StepValue.literal(domain, value)
 
 
@@ -311,17 +438,17 @@ class IidDescriptor:
         return IidExpr("string", lambda b: _receiver(owner, b, None).iid())
 
 
-def _receiver(owner: type[Model], context: _Context, bound: _Context | None) -> _StepThing:
+def _receiver(owner: type[Model], context: _Context, bound: _Bound | None) -> _StepThing:
     _package(context._model.__tb_registry__, owner.__tb_registry__)
     if bound is not None:
         return bound._in(context)
-    if not issubclass(context._model, owner):
+    if isinstance(context, _CreateScope) or not issubclass(context._model, owner):
         raise _error("step_class_field_owner_mismatch")
     return context._thing
 
 
 class Member:
-    def __init__(self, owner: type[Model], name: str, label: str, bound: _Context | None) -> None:
+    def __init__(self, owner: type[Model], name: str, label: str, bound: _Bound | None) -> None:
         self._owner = owner
         self._name = name
         self._label = label
@@ -340,13 +467,13 @@ class Member:
 
 
 class RoleExpr[S, P](Member):
-    def __eq__(self, player: _Context) -> Condition[object]:  # pyright: ignore[reportIncompatibleMethodOverride]
+    def __eq__(self, player: _Bound) -> Condition[object]:  # pyright: ignore[reportIncompatibleMethodOverride]
         return Condition(lambda b: self._receiver(b).links(self._label, player._in(b)))
 
 
 class Field[S, A](Expr[S], Member):
     def __init__(
-        self, owner: type[Model], name: str, domain: str, label: str, bound: _Context | None
+        self, owner: type[Model], name: str, domain: str, label: str, bound: _Bound | None
     ) -> None:
         Member.__init__(self, owner, name, label, bound)
         super().__init__(domain, lambda b: self._receiver(b).field(label))
@@ -409,7 +536,7 @@ _FIELDS: dict[str, type[Field[object, object]]] = {
 }
 
 
-def _member(owner: type[object], name: str, bound: _Context | None = None) -> Member:
+def _member(owner: type[object], name: str, bound: _Bound | None = None) -> Member:
     if not issubclass(owner, mv.Model):
         raise _error("invalid_model_identity")
     projected, domain, label = owner.__tb_step_members__[name]
@@ -419,8 +546,8 @@ def _member(owner: type[object], name: str, bound: _Context | None = None) -> Me
 
 
 def reachable(
-    source: _Context,
-    target: _Context,
+    source: _Bound,
+    target: _Bound,
     relation: type[Model],
     from_role: RoleExpr[object, object],
     to_role: RoleExpr[object, object],

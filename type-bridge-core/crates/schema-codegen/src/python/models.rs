@@ -9,6 +9,7 @@ const ATTRIBUTES_PER_MODULE: usize = 100;
 /// family of descriptors so adding a method cannot rename a schema field.
 const MODEL_MEMBER_RESERVED_NAMES: &[&str] = &[
     "all",
+    "cls",
     "collect",
     "construct",
     "copy",
@@ -193,9 +194,16 @@ impl Module<'_> {
         }
     }
 
-    fn emit_model(&mut self, m: &ModelProjection, reference: bool) -> Result<(), Diagnostic> {
+    fn emit_model(
+        &mut self,
+        m: &ModelProjection,
+        reference: bool,
+        decoded: Option<&str>,
+    ) -> Result<(), Diagnostic> {
         let proj = self.projection;
-        let (name, base) = if reference {
+        let (name, base) = if let Some(name) = decoded {
+            (name, "_tb.DecodedCreate".to_owned())
+        } else if reference {
             let Some(name) = m.reference_read().target_name() else {
                 return Ok(());
             };
@@ -259,7 +267,9 @@ impl Module<'_> {
                 if escaped != raw {
                     aliases.insert(raw, escaped.clone());
                 }
-                if let Some(parent) = m.declaration().parent() {
+                if decoded.is_none()
+                    && let Some(parent) = m.declaration().parent()
+                {
                     let parent = &proj.models()[parent];
                     if parent
                         .query_tokens()
@@ -269,7 +279,7 @@ impl Module<'_> {
                             pid.attribute() == id.attribute()
                                 && inherited.target_name() == f.target_name()
                                 && inherited.multiplicity() == f.multiplicity()
-                                && inherited.is_key() == f.is_key()
+                                && (self.stub || inherited.is_key() == f.is_key())
                                 && (!reference
                                     || parent.reference_read().key_fields().contains(pid))
                         })
@@ -282,7 +292,11 @@ impl Module<'_> {
                 let a = attr.target_name().as_str();
                 self.use_name(a);
                 let m = f.multiplicity();
-                let read = shape(a, m);
+                let read = if reference {
+                    format!("{a} | None")
+                } else {
+                    shape(a, m)
+                };
                 let input = shape(
                     &format!(
                         "{a} | {}",
@@ -295,7 +309,7 @@ impl Module<'_> {
                     m,
                 );
                 if self.stub {
-                    let descriptor = if reference {
+                    let descriptor = if reference || decoded.is_some() {
                         format!("_tb.FieldDescriptor[{read}, {input}, {a}]")
                     } else {
                         format!(
@@ -327,7 +341,10 @@ impl Module<'_> {
                     writeln!(body, "    {escaped}: {read}{default}{hint}").unwrap();
                 }
             }
-            if !reference && let Some(parent) = m.declaration().parent() {
+            if !reference
+                && decoded.is_none()
+                && let Some(parent) = m.declaration().parent()
+            {
                 let parent = &proj.models()[parent];
                 for inherited in parent.query_tokens().roles().values() {
                     let raw = inherited.target_name().as_str();
@@ -349,7 +366,9 @@ impl Module<'_> {
                     if raw != escaped {
                         aliases.insert(raw, escaped.clone());
                     }
-                    if let Some(parent) = m.declaration().parent() {
+                    if decoded.is_none()
+                        && let Some(parent) = m.declaration().parent()
+                    {
                         let parent = &proj.models()[parent];
                         if parent
                             .query_tokens()
@@ -365,6 +384,58 @@ impl Module<'_> {
                         {
                             continue;
                         }
+                    }
+                    if decoded.is_some() {
+                        let refs = token
+                            .accepted_players()
+                            .iter()
+                            .map(|id| {
+                                proj.models()[id]
+                                    .reference_read()
+                                    .target_name()
+                                    .map(|n| n.as_str())
+                                    .ok_or_else(|| {
+                                        facet_error("create player lacks reference facet")
+                                    })
+                            })
+                            .collect::<Result<Vec<_>, _>>()?;
+                        for ty in &refs {
+                            self.use_name(ty);
+                        }
+                        let union = if refs.is_empty() {
+                            "_Never".into()
+                        } else {
+                            refs.join(" | ")
+                        };
+                        let mult = token.multiplicity();
+                        let annotation = shape(&union, mult);
+                        let default = if mult.container() == ProjectedContainer::Sequence {
+                            format!(" = _tb.Flag({})", card(mult))
+                        } else if mult.required() {
+                            String::new()
+                        } else {
+                            " = None".into()
+                        };
+                        if self.stub {
+                            writeln!(
+                                body,
+                                "    {escaped}: _tb.FieldDescriptor[{annotation}, {annotation}, {union}]{}",
+                                if mult.required() { "" } else { " = ..." }
+                            )
+                            .unwrap();
+                        } else {
+                            writeln!(
+                                body,
+                                "    {escaped}: {annotation}{default}{}",
+                                if default.contains("_tb.Flag") {
+                                    "  # pyright: ignore[reportAssignmentType]"
+                                } else {
+                                    ""
+                                }
+                            )
+                            .unwrap();
+                        }
+                        continue;
                     }
                     let logical = token
                         .accepted_players()
@@ -398,11 +469,19 @@ impl Module<'_> {
                     }
                     let mult = token.multiplicity();
                     if self.stub {
+                        let input = m
+                            .create()
+                            .roles()
+                            .get(id)
+                            .map(|role| projected_union(proj, role.players()))
+                            .transpose()?
+                            .unwrap_or_else(|| player.clone());
+                        let input = if input == "Never" { "_Never" } else { &input };
                         writeln!(
                             body,
                             "    {escaped}: _tb.StepDescriptor[{}, {}, _s.RoleExpr[_Self, {player}]]{}",
                             shape(&accessed, mult),
-                            shape(&player, mult),
+                            shape(input, mult),
                             if mult.required() { "" } else { " = ..." }
                         )
                         .unwrap();
@@ -448,12 +527,40 @@ impl Module<'_> {
                 body.push_str("}\n");
             }
         }
-        let binding =
-            if !reference && matches!(m.id().kind(), TypeKind::Relation | TypeKind::Entity) {
-                self.emit_binding(m, &mut body)?
+        let binding = if !reference
+            && decoded.is_none()
+            && matches!(m.id().kind(), TypeKind::Relation | TypeKind::Entity)
+        {
+            self.emit_binding(m, &mut body)?
+        } else {
+            String::new()
+        };
+        if !reference
+            && decoded.is_none()
+            && m.id().kind() == TypeKind::Relation
+            && m.create().enabled()
+        {
+            let hint = if m
+                .declaration()
+                .parent()
+                .is_some_and(|id| proj.models()[id].create().enabled())
+            {
+                "  # pyright: ignore[reportIncompatibleMethodOverride]"
             } else {
-                String::new()
+                ""
             };
+            let result = decoded_name(proj, m).unwrap_or_else(|| "_Self".into());
+            body.push_str("    @classmethod\n");
+            if self.stub {
+                writeln!(
+                    body,
+                    "    def decode_create(cls, data: bytes) -> {result}: ...{hint}"
+                )
+                .unwrap();
+            } else {
+                writeln!(body, "    def decode_create(cls, data: bytes) -> {result}:{hint}\n        return _cast({result}, cls.__tb_registry__.decode('create', cls, data))").unwrap();
+            }
+        }
         writeln!(self.code, "class {name}({base}):").unwrap();
         if body.is_empty() {
             body.push_str("    ...\n");
@@ -485,6 +592,12 @@ impl Module<'_> {
         let mut members = String::new();
         let mut metadata = String::new();
         let mut keys = Vec::new();
+        let mut write_fields = String::new();
+        let mut literals = Vec::new();
+        let mut expressions = Vec::new();
+        let mut setters = Vec::new();
+        let mut edges = Vec::new();
+        let mut literal_allowed = true;
         for (id, token) in m.query_tokens().fields() {
             let attr = &self.projection.models()
                 [&TypeId::new(TypeKind::Attribute, id.attribute().label().as_str())?];
@@ -514,6 +627,35 @@ impl Module<'_> {
                 )
                 .unwrap();
             }
+            let mult = token.multiplicity();
+            let scalar = format!("{attr_name} | {}", input(tag));
+            let expr = format!("{scalar} | _s.{}Expr[object]", attr_base(tag));
+            let many = mult.container() == ProjectedContainer::Sequence;
+            let literal = if many {
+                format!("list[{scalar}]")
+            } else {
+                scalar.clone()
+            };
+            let operand = if many { literal.clone() } else { expr };
+            let default = if mult.required() { "" } else { " = ..." };
+            literals.push(format!("{field}: {literal}{default}"));
+            expressions.push(format!("{field}: {operand}{default}"));
+            if !many && !token.is_key() {
+                setters.push(format!(
+                    "{field}: {scalar} | _s.{}Expr[_M] = ...",
+                    attr_base(tag)
+                ));
+            }
+            if !self.stub {
+                self.use_name(attr_name);
+                writeln!(
+                    write_fields,
+                    "        {}: ({attr_name}, {}),",
+                    python_string(&field)?,
+                    python_string(&canonical_text!(id))?
+                )
+                .unwrap();
+            }
             if token.is_key() {
                 keys.push((field, attr_name, tag));
             }
@@ -533,6 +675,19 @@ impl Module<'_> {
                 } else {
                     players.join(" | ")
                 };
+                let player = format!("_s.Binding[{players}, object]");
+                edges.push(format!("{role}: {player}"));
+                let mult = token.multiplicity();
+                literal_allowed &= !mult.required();
+                let operand = if mult.container() == ProjectedContainer::Sequence {
+                    format!("list[{player}]")
+                } else {
+                    player
+                };
+                expressions.push(format!(
+                    "{role}: {operand}{}",
+                    if mult.required() { "" } else { " = ..." }
+                ));
                 writeln!(
                     members,
                     "    @property\n    def {role}(self) -> _s.RoleExpr[object, {players}]: ..."
@@ -550,6 +705,7 @@ impl Module<'_> {
             }
         }
         if !self.stub {
+            writeln!(model, "    __tb_write_fields__ = {{\n{write_fields}    }}").unwrap();
             writeln!(model, "    __tb_step_members__ = {{\n{metadata}    }}").unwrap();
         }
         // An abstract intermediate subtype may mask the class methods of a
@@ -607,6 +763,140 @@ impl Module<'_> {
                 );
             }
         }
+        if m.create().enabled() {
+            // A schema subtype can add required keywords or replace a role.
+            let override_hint = if restores_exact {
+                "  # pyright: ignore[reportIncompatibleVariableOverride]"
+            } else if parent.is_some_and(|p| p.create().enabled()) {
+                "  # pyright: ignore[reportIncompatibleMethodOverride]"
+            } else {
+                ""
+            };
+            if self.stub {
+                let sig = |args: &[String]| {
+                    if args.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", *, {}", args.join(", "))
+                    }
+                };
+                let overlap = literal_allowed && literals != expressions;
+                if literal_allowed {
+                    if overlap {
+                        model.push_str("    @_overload\n");
+                    }
+                    model.push_str("    @classmethod\n");
+                    writeln!(
+                        model,
+                        "    def insert(cls{}) -> _s.Inserted[_Self]: ...{}",
+                        sig(&literals),
+                        if overlap {
+                            "  # pyright: ignore[reportOverlappingOverload]"
+                        } else {
+                            ""
+                        }
+                    )
+                    .unwrap();
+                }
+                if overlap || !literal_allowed {
+                    if overlap {
+                        model.push_str("    @_overload\n");
+                    }
+                    model.push_str("    @classmethod\n");
+                    writeln!(
+                        model,
+                        "    def insert(cls{}) -> _s.WriteRows[_Self]: ...{override_hint}",
+                        sig(&expressions)
+                    )
+                    .unwrap();
+                }
+                writeln!(
+                    model,
+                    "    put = insert{}",
+                    if restores_exact {
+                        "  # pyright: ignore[reportAssignmentType]"
+                    } else {
+                        ""
+                    }
+                )
+                .unwrap();
+            } else {
+                for (verb, put) in [("insert", "False"), ("put", "True")] {
+                    writeln!(model, "    @classmethod\n    def {verb}(cls, **values: object) -> _s.Inserted[_Self] | _s.WriteRows[_Self]:{}\n        return _create(cls, values, put={put})",override_hint).unwrap();
+                }
+            }
+        }
+        let writable = |model: &ModelProjection| {
+            model
+                .query_tokens()
+                .fields()
+                .values()
+                .filter(|f| {
+                    !f.is_key() && f.multiplicity().container() == ProjectedContainer::Scalar
+                })
+                .map(|f| f.target_name().as_str().to_owned())
+                .collect::<BTreeSet<_>>()
+        };
+        let inherited = parent.map_or_else(BTreeSet::new, writable);
+        let loses_setter = !inherited.is_subset(&writable(m));
+        let restores_setter = !setters.is_empty()
+            && inherited.is_empty()
+            && parent.is_some_and(|p| {
+                std::iter::successors(p.declaration().parent(), |id| {
+                    self.projection.models()[id].declaration().parent()
+                })
+                .any(|id| !writable(&self.projection.models()[id]).is_empty())
+            });
+        if !setters.is_empty() {
+            let hint = if restores_setter {
+                "  # pyright: ignore[reportIncompatibleVariableOverride]"
+            } else if self.stub && loses_setter {
+                "  # pyright: ignore[reportIncompatibleMethodOverride]"
+            } else {
+                ""
+            };
+            if self.stub {
+                writeln!(
+                    members,
+                    "    def set(self, *, {}) -> _s.WriteRows[_M]: ...{hint}",
+                    setters.join(", ")
+                )
+                .unwrap();
+            } else {
+                writeln!(members, "    def set(self, **values: object) -> _s.WriteRows[_M]:{hint}\n        return self._set(values)").unwrap();
+            }
+        } else if loses_setter {
+            if self.stub {
+                members.push_str("    set: _ClassVar[None] = None  # pyright: ignore[reportIncompatibleMethodOverride]\n");
+            } else {
+                members.push_str("    set: _ClassVar[_Unavailable] = _Unavailable('set')  # pyright: ignore[reportIncompatibleMethodOverride]\n");
+            }
+        }
+        if !m.query_tokens().roles().is_empty() {
+            for (verb, unlink) in [("link", "False"), ("unlink", "True")] {
+                if self.stub {
+                    for (index, edge) in edges.iter().enumerate() {
+                        let hint = if index + 1 == edges.len()
+                            && parent.is_some_and(|p| !p.query_tokens().roles().is_empty())
+                        {
+                            "  # pyright: ignore[reportIncompatibleMethodOverride]"
+                        } else {
+                            ""
+                        };
+                        if edges.len() > 1 {
+                            members.push_str("    @_overload\n");
+                        }
+                        writeln!(
+                            members,
+                            "    def {verb}(self, *, {edge}) -> _s.WriteRows[_M]: ...{hint}"
+                        )
+                        .unwrap();
+                    }
+                } else {
+                    writeln!(members, "    def {verb}(self, **players: object) -> _s.WriteRows[_M]:\n        return self._edge(players, unlink={unlink})").unwrap();
+                }
+            }
+        }
         if let Some(p) = parent {
             let mut hide = |method: &str| {
                 if self.stub {
@@ -616,6 +906,8 @@ impl Module<'_> {
                 }
             };
             if !p.declaration().is_abstract() && m.declaration().is_abstract() {
+                hide("insert");
+                hide("put");
                 hide("all");
                 hide("where");
             }
@@ -648,6 +940,40 @@ impl Module<'_> {
         }
         Ok(format!("class {binding}({base}[_M, _R]):\n{members}\n"))
     }
+}
+
+/// A canonical create stores references even when the snapshot promises a
+/// complete entity player. Allocate a separate nominal result only in that case.
+fn decoded_name(proj: &RuntimeProjection, m: &ModelProjection) -> Option<String> {
+    if m.id().kind() != TypeKind::Relation
+        || !m.create().enabled()
+        || !m.create().roles().iter().any(|(id, role)| {
+            role.players().iter().any(|p| {
+                !m.complete_read().roles().get(id).is_some_and(|r| {
+                    r.players().contains(&ProjectedModelUse::new(
+                        p.id().clone(),
+                        ProjectedModelForm::Reference,
+                    ))
+                })
+            })
+        })
+    {
+        return None;
+    }
+    let mut name = format!("{}DecodedCreate", m.target_name().as_str());
+    while proj.models().values().any(|p| {
+        p.target_name().as_str() == name
+            || p.reference_read()
+                .target_name()
+                .is_some_and(|n| n.as_str() == name)
+    }) || proj
+        .structs()
+        .values()
+        .any(|p| p.target_name().as_str() == name)
+    {
+        name.push('_');
+    }
+    Some(name)
 }
 
 fn step_domain(tag: ValueTypeTag) -> &'static str {
@@ -692,6 +1018,9 @@ pub(super) fn emit(
         if let Some(r) = model.reference_read().target_name() {
             owners.insert(r.as_str().to_owned(), group.clone());
         }
+        if let Some(name) = decoded_name(proj, model) {
+            owners.insert(name, group.clone());
+        }
         groups.entry(group).or_default().push(model);
     }
     let mut init = String::new();
@@ -726,8 +1055,11 @@ pub(super) fn emit(
                         bases.insert(r.as_str());
                     }
                 }
-                render.emit_model(model, false)?;
-                render.emit_model(model, true)?;
+                render.emit_model(model, false, None)?;
+                render.emit_model(model, true, None)?;
+                if let Some(name) = decoded_name(proj, model) {
+                    render.emit_model(model, false, Some(&name))?;
+                }
             }
             let mut out = String::from(
                 "from __future__ import annotations\nfrom type_bridge import model_values as _tb\n",
@@ -735,13 +1067,15 @@ pub(super) fn emit(
             if render.code.contains("_s.") {
                 out.push_str("from type_bridge import steps as _s\n");
             }
-            for factory in ["_scan_root", "_lookup", "_Unavailable"] {
-                if render.code.contains(&format!("{factory}(")) {
+            for factory in ["_scan_root", "_lookup", "_Unavailable", "_create"] {
+                if render.code.contains(&format!(" {factory}(")) {
                     writeln!(out, "from type_bridge.steps import {factory}  # pyright: ignore[reportPrivateUsage]").unwrap();
                 }
             }
             for (ty, module, alias) in [
                 ("Self", "typing", "_Self"),
+                ("cast", "typing", "_cast"),
+                ("overload", "typing", "_overload"),
                 ("date", "datetime", "_date"),
                 ("datetime", "datetime", "_datetime"),
                 ("timedelta", "datetime", "_timedelta"),
@@ -772,13 +1106,8 @@ pub(super) fn emit(
                     writeln!(out, "from .{} import {dep}{hint}", owners[&dep]).unwrap();
                 } else if render
                     .code
-                    .lines()
-                    .filter_map(|l| l.split_once(" = _tb.Role("))
-                    .any(|(annotation, _)| {
-                        annotation
-                            .split(|c: char| !c.is_alphanumeric() && c != '_')
-                            .any(|word| word == dep)
-                    })
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .any(|word| word == dep)
                 {
                     deferred.push(format!("    from .{} import {dep}", owners[&dep]));
                 }
@@ -837,7 +1166,20 @@ pub(super) fn emit(
         )
         .unwrap();
     }
-    writeln!(init, "], [{}])", structs.join(", ")).unwrap();
+    let decoded = proj
+        .models()
+        .values()
+        .filter_map(|m| {
+            decoded_name(proj, m).map(|name| format!("{}: {name}", m.target_name().as_str()))
+        })
+        .collect::<Vec<_>>();
+    writeln!(
+        init,
+        "], [{}], {{{}}})",
+        structs.join(", "),
+        decoded.join(", ")
+    )
+    .unwrap();
     if !structs.is_empty() {
         writeln!(init, "del {}", structs.join(", ")).unwrap();
     }
@@ -882,7 +1224,7 @@ fn emit_step_functions(
         let signature = format!("def {name}({params}) -> {expr}");
         writeln!(
             code,
-            "{signature}:\n    return _function(_registry, {}, {expr}, {}, ({}))\n",
+            "{signature}:\n    from . import _registry  # pyright: ignore[reportPrivateUsage]\n    return _function(_registry, {}, {expr}, {}, ({}))\n",
             python_string(f.id().label().as_str())?,
             python_string(step_domain(*result))?,
             args.join(" ")
@@ -901,7 +1243,7 @@ fn emit_step_functions(
     files.push((
         "models/functions.py".into(),
         finish(format!(
-            "{header}from type_bridge.steps import _function  # pyright: ignore[reportPrivateUsage]\nfrom . import _registry  # pyright: ignore[reportPrivateUsage]\n\n{code}"
+            "{header}from type_bridge.steps import _function  # pyright: ignore[reportPrivateUsage]\n\n{code}"
         )),
     ));
     files.push((

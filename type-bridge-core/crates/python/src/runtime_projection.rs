@@ -5350,7 +5350,7 @@ fn install_projection_with_structs(
     models: Vec<(Py<PyType>, Option<Py<PyType>>)>,
     structs: Vec<Py<PyType>>,
     schema_authority: Option<&[u8]>,
-    pydantic_fill: Option<bool>,
+    pydantic_fill: Option<(bool, Option<&Bound<'_, PyDict>>)>,
 ) -> PyResult<Arc<InstalledPackage>> {
     let (runtime, managed_scope_id, schema_authority_evidence) = match schema_authority {
         Some(schema_authority) => {
@@ -5479,7 +5479,9 @@ fn install_projection_with_structs(
         );
     }
     let pydantic_fill = pydantic_fill
-        .map(|direct| pydantic_models::FillRegistry::capture(py, &runtime, &registered, direct))
+        .map(|(direct, decoded)| {
+            pydantic_models::FillRegistry::capture(py, &runtime, &registered, direct, decoded)
+        })
         .transpose()?;
     if !expected.is_empty() {
         return Err(py_value_error(
@@ -6250,20 +6252,8 @@ fn hydrate_projected_create(
             .map_or_else(|| &[][..], Vec::as_slice);
         let mut hydrated = Vec::with_capacity(references.len());
         for reference in references {
-            let reference_values = hydrate_projected_fields(
-                py,
-                package,
-                reference.type_id(),
-                HydratedProjectedFields::Reference(reference.keys()),
-                false,
-                None,
-            )?;
-            hydrated.push(allocate_projected_detached_reference(
-                py,
-                package,
-                reference.type_id(),
-                &reference_values,
-                reference.iid(),
+            hydrated.push(hydrate_projected_detached_reference(
+                py, package, reference,
             )?);
         }
         set_projected_hydrated_values(
@@ -6275,11 +6265,11 @@ fn hydrate_projected_create(
         )?;
     }
     if let Some(layouts) = &package.pydantic_fill {
-        return layouts.fill(
+        return layouts.fill_create(
             py,
+            id,
             package.class(id, ProjectedModelForm::Complete)?,
             &values,
-            None,
         );
     }
     let instance = allocate(py, package.class(id, ProjectedModelForm::Complete)?)?;
@@ -6294,10 +6284,20 @@ fn project_create_at(
     instance: &Bound<'_, PyAny>,
     operation_path: &[SdkDiagnosticPathSegment],
 ) -> PyResult<ProjectedCreate> {
-    let values = py_getattr_cstr(py, instance, pyo3::ffi::c_str!("runtime_values"))?;
+    let method = if package.pydantic_fill.is_some() {
+        pyo3::ffi::c_str!("_create_values")
+    } else {
+        pyo3::ffi::c_str!("runtime_values")
+    };
+    let values = py_getattr_cstr(py, instance, method)?;
     let values = values.bind(py).call0()?;
     let values = values.cast::<PyDict>()?;
-    project_create_from_values_at(py, package, id, values, operation_path, None)
+    let decoded = package.pydantic_fill.as_ref().is_some_and(|layouts| {
+        layouts
+            .create_owner(&instance.get_type().unbind())
+            .is_some()
+    });
+    project_create_from_values_at(py, package, id, values, operation_path, None, decoded)
 }
 
 fn project_create_from_snapshot_at(
@@ -6321,7 +6321,15 @@ fn project_create_from_snapshot_at(
                 &values_path,
             ))
         })?;
-    project_create_from_values_at(py, package, id, values, operation_path, Some(batch_budget))
+    project_create_from_values_at(
+        py,
+        package,
+        id,
+        values,
+        operation_path,
+        Some(batch_budget),
+        false,
+    )
 }
 
 fn project_create_from_values_at(
@@ -6331,6 +6339,7 @@ fn project_create_from_values_at(
     values: &Bound<'_, PyDict>,
     operation_path: &[SdkDiagnosticPathSegment],
     batch_budget: Option<&ProjectedBatchBindingBudget<'_>>,
+    decoded: bool,
 ) -> PyResult<ProjectedCreate> {
     let projection = package.projection.projection();
     let model = projection
@@ -6421,6 +6430,17 @@ fn project_create_from_values_at(
                 SdkDiagnosticPathSegment::Role(role_id.clone()),
             ],
         )?;
+        let reference_forms;
+        let players = if decoded {
+            reference_forms = role
+                .players()
+                .iter()
+                .map(|p| ProjectedModelUse::new(p.id().clone(), ProjectedModelForm::Reference))
+                .collect();
+            &reference_forms
+        } else {
+            role.players()
+        };
         let mut projected = Vec::new();
         visit_projected_items(
             value.as_ref(),
@@ -6434,7 +6454,7 @@ fn project_create_from_values_at(
                     &collection_path,
                     [SdkDiagnosticPathSegment::Index(projected_index(index))],
                 )?;
-                let reference = project_reference(py, package, &value, role.players(), &path)?;
+                let reference = project_reference(py, package, &value, players, &path)?;
                 create_budget
                     .try_add_role_reference(&package.projection, role_id, index, &reference)
                     .map_err(|diagnostic| {
@@ -7664,18 +7684,19 @@ fn hydrate_projected_player(
 enum HydratedProjectedFields<'a> {
     Complete(&'a BTreeMap<type_bridge_contract::schema::OwnsFactId, Vec<ProjectedAttributeValue>>),
     Reference(&'a BTreeMap<type_bridge_contract::schema::OwnsFactId, ProjectedAttributeValue>),
+    Detached(&'a BTreeMap<type_bridge_contract::schema::OwnsFactId, ProjectedAttributeValue>),
 }
 
 impl HydratedProjectedFields<'_> {
     fn len(self) -> usize {
         match self {
             Self::Complete(fields) => fields.len(),
-            Self::Reference(fields) => fields.len(),
+            Self::Reference(fields) | Self::Detached(fields) => fields.len(),
         }
     }
 
     fn is_reference(self) -> bool {
-        matches!(self, Self::Reference(_))
+        matches!(self, Self::Reference(_) | Self::Detached(_))
     }
 }
 
@@ -7704,7 +7725,7 @@ fn hydrate_projected_fields<'py>(
         .iter()
         .filter(|field| !reference || model.reference_read().key_fields().contains(field.token()))
         .count();
-    if fields.len() != selected_count {
+    if !matches!(fields, HydratedProjectedFields::Detached(_)) && fields.len() != selected_count {
         return Err(py_runtime_error(
             "projected hydrated fields do not match the selected model form",
         ));
@@ -7725,6 +7746,12 @@ fn hydrate_projected_fields<'py>(
             .fields()
             .get(field_id)
             .ok_or_else(|| py_runtime_error("projected hydrated field has no query token"))?;
+        if let HydratedProjectedFields::Detached(keys) = fields
+            && !keys.contains_key(field_id)
+        {
+            values.set_item(token.target_name().as_str(), py.None())?;
+            continue;
+        }
         let descriptor = descriptors
             .iter()
             .find(|descriptor| {
@@ -7738,7 +7765,8 @@ fn hydrate_projected_fields<'py>(
                     py_runtime_error("projected hydrated model omitted a selected field")
                 })?
             }
-            HydratedProjectedFields::Reference(fields) => {
+            HydratedProjectedFields::Reference(fields)
+            | HydratedProjectedFields::Detached(fields) => {
                 usize::from(fields.contains_key(field_id))
             }
         };
@@ -7778,7 +7806,8 @@ fn hydrate_projected_fields<'py>(
                     hydrate_value(value)?;
                 }
             }
-            HydratedProjectedFields::Reference(fields) => {
+            HydratedProjectedFields::Reference(fields)
+            | HydratedProjectedFields::Detached(fields) => {
                 hydrate_value(fields.get(field_id).ok_or_else(|| {
                     py_runtime_error("projected hydrated model omitted a selected field")
                 })?)?;
@@ -7928,7 +7957,11 @@ fn hydrate_projected_detached_reference(
         py,
         package,
         projected.type_id(),
-        HydratedProjectedFields::Reference(projected.keys()),
+        if package.pydantic_fill.is_some() {
+            HydratedProjectedFields::Detached(projected.keys())
+        } else {
+            HydratedProjectedFields::Reference(projected.keys())
+        },
         false,
         None,
     )?;

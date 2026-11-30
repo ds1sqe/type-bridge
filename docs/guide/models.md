@@ -58,9 +58,14 @@ to preserve nanoseconds, zone names and duration months.
 During the transition, package-root classes retain the manager, query and
 recording APIs. Each family installs the same authority and projection
 with its own exact class registrations. Pass canonical create, reference
-or snapshot bytes between families. To decode a relation create, use its
-package-root codec. Its wire record carries each player’s reference keys
-or IID. A relation snapshot also carries the projected player data.
+or snapshot bytes between families. `Purchase.decode_create(data)` returns
+a value with no IID of its own. Each role holds a generated reference
+carrying the player’s recorded IID, keys, or both. A reference key may
+be absent on an IID-backed record. When all roles admit these reference
+types, the result is the relation model. When a snapshot role promises a
+complete player, the generator emits a separate result such as
+`PurchaseDecodedCreate`. Both results support `encode_create()`. Use
+`decode_snapshot(data)` to read the projected snapshot players.
 Package-root archive codecs accept records from either family.
 Struct codecs remain at the package root.
 
@@ -102,3 +107,25 @@ binding preserves its identity. Use `present()` or `absent()` for
 ownership and `is_(ConcreteType)` for a type test. Combine predicates
 with `&`, `|` and `~`, parenthesizing comparisons. Building a binding
 requires no connection.
+
+## Python write steps
+
+`Item.insert(sku="ABC", stock=4)` and `Item.put(sku="ABC", stock=4)`
+record a single model write. Bind a player or read a matched field to
+produce one result per written match. Pyright selects the row-producing
+signature for an argument typed as a scalar or an expression. The runtime
+follows the actual inputs. A scalar or a function of literals alone
+produces a single model in a standalone create.
+
+```python
+item = Item.get("ABC")
+decrement = item.set(stock=item.stock - 1)
+line = OrderLine.insert(product=item)
+attach = OrderLine.all().link(product=item)
+detach = OrderLine.all().unlink(product=item)
+remove = item.delete()
+```
+
+Use `set` for scalar non-key fields. Each `link` or `unlink` changes one
+edge between the relation and a player binding. A delete returns the
+target’s pre-delete snapshot when fired.

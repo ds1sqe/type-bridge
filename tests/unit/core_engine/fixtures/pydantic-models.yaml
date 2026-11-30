@@ -30,6 +30,17 @@ entities:
     abstract: true
   final-item:
     sub: abstract-item
+  meter:
+    owns:
+      stock: { card: 1 }
+  keyed-meter:
+    sub: meter
+    owns:
+      stock: { key: true }
+  named-meter:
+    sub: keyed-meter
+    owns:
+      code: { card: 1 }
   sample:
     owns:
       flag: { card: 1 }
@@ -41,12 +52,24 @@ entities:
       span: { card: 1 }
 relations:
   purchase:
+    owns:
+      code: { card: { min: 0, max: 1 }, values: ["p", "new"] }
     relates:
       product: { card: 1 }
+      alternatives: { card: { min: 0, max: 2 }, ordered: true }
+  basket:
+    relates:
+      entry: { card: { min: 0, max: 1 } }
+      entries: { card: { min: 0, max: 2 }, ordered: true }
 plays:
   item:
     purchase:
       product: {}
+      alternatives: {}
+  purchase:
+    basket:
+      entry: {}
+      entries: {}
 functions:
   increment:
     parameters:

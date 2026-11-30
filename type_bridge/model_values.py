@@ -225,6 +225,7 @@ class FieldDescriptor[R, W, V](StepDescriptor[R, W, FieldToken[V]]):
 class Model(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, validate_assignment=True)
     __tb_registry__: ClassVar[_ModelRegistry]
+    __tb_write_fields__: ClassVar[dict[str, tuple[type[object], str]]] = {}
     __tb_step_members__: ClassVar[dict[str, tuple[str, str, str]]] = {}
     __tb_field_names__: ClassVar[dict[str, str]] = {}
     __model_form__: ClassVar[str] = "complete"
@@ -242,6 +243,16 @@ class Model(BaseModel):
             if isinstance(value, list)
             else value
             for name, value in self.__dict__.items()
+        }
+
+    def _create_values(self) -> dict[str, object]:
+        # The wire distinguishes an omitted collection from a supplied empty one.
+        return {
+            name: value
+            for name, value in self.runtime_values().items()
+            if not isinstance(value, tuple)
+            or value
+            or self.__tb_field_names__.get(name, name) in self.model_fields_set
         }
 
     def __setattr__(self, name: str, value: object) -> None:
@@ -316,6 +327,13 @@ class Relation(_Thing):
     """Generated relation model with schema-typed role fields."""
 
 
+class DecodedCreate(Model):
+    """A relation create whose player references differ from snapshot players."""
+
+    def encode_create(self) -> bytes:
+        return self.__tb_registry__.encode("create", self)
+
+
 class Reference(Model):
     __model_form__ = "reference"
 
@@ -348,15 +366,25 @@ def _install(  # pyright: ignore[reportUnusedFunction]
     authority: bytes,
     models: list[tuple[type[object], type[Model] | None]],
     structs: list[type[object]],
+    decoded_creates: dict[type[Model], type[DecodedCreate]] | None = None,
 ) -> _ModelRegistry:
     from .steps import IidDescriptor, _member  # pyright: ignore[reportPrivateUsage]
 
     namespace = {c.__name__: c for pair in models for c in pair if c is not None}
+    decoded_creates = decoded_creates or {}
+    namespace.update({cls.__name__: cls for cls in decoded_creates.values()})
     for cls in namespace.values():
         if issubclass(cls, Model):
             cls.model_rebuild(force=True, _types_namespace=namespace)
     registry = _ModelRegistry(
-        projection, semantic, fingerprint, models, authority, structs, _supports_direct_fill()
+        projection,
+        semantic,
+        fingerprint,
+        models,
+        authority,
+        structs,
+        _supports_direct_fill(),
+        decoded_creates,
     )
     for cls in namespace.values():
         setattr(cls, "__tb_registry__", registry)

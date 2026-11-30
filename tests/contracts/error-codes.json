@@ -10176,6 +10176,16 @@
       "message": "a class-level step field must belong to the model being refined"
     },
     {
+      "category": "invalid_input",
+      "code": "step_collection_requires_list",
+      "message": "A collection input to a generated step requires a list"
+    },
+    {
+      "category": "invalid_input",
+      "code": "step_link_requires_one_role",
+      "message": "A link or unlink step changes exactly one role edge"
+    },
+    {
       "category": "integrity",
       "code": "stored_value_constraint_violation",
       "message": "A value read from the database violates its projected rule"

@@ -11,6 +11,7 @@ pub(super) struct ModelRegistry {
 #[pymethods]
 impl ModelRegistry {
     #[new]
+    #[pyo3(signature = (projection, semantic, fingerprint, models, authority, structs, direct_fill, decoded_creates=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,
@@ -21,6 +22,7 @@ impl ModelRegistry {
         authority: &Bound<'_, PyBytes>,
         structs: Vec<Py<PyType>>,
         direct_fill: bool,
+        decoded_creates: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
         let package = install_projection_with_structs(
             py,
@@ -30,7 +32,7 @@ impl ModelRegistry {
             models,
             structs,
             Some(authority.as_bytes()),
-            Some(direct_fill),
+            Some((direct_fill, decoded_creates)),
         )?;
         Ok(Self {
             codec: PyRuntimeProjection { package },
@@ -75,21 +77,69 @@ impl ModelRegistry {
             })
     }
 
+    fn field_literal(
+        &self,
+        owns_json: &str,
+        domain: &str,
+        value: &Bound<'_, PyAny>,
+    ) -> PyResult<crate::step_runtime::PyStepValue> {
+        crate::step_runtime::PyStepValue::field_literal(
+            &self.codec.package.projection,
+            owns_json,
+            domain,
+            value,
+        )
+    }
+
+    fn validate_member_cardinality(
+        &self,
+        py: Python<'_>,
+        model: Py<PyType>,
+        name: &str,
+        count: usize,
+    ) -> PyResult<()> {
+        self.codec
+            .validate_member_cardinality(py, model, name, count)
+    }
+
     fn validate_create(
         &self,
         py: Python<'_>,
         model: Py<PyType>,
         value: Bound<'_, PyAny>,
     ) -> PyResult<()> {
+        if let Some(owner) = self
+            .codec
+            .package
+            .pydantic_fill
+            .as_ref()
+            .and_then(|r| r.create_owner(&model))
+        {
+            let id = self.codec.package.model_id_for_class(py, owner)?;
+            if !value.get_type().is(model.bind(py)) {
+                return Err(py_sdk_diagnostic(generated_token_package_mismatch_at([
+                    SdkDiagnosticPathSegment::Type(id),
+                ])));
+            }
+            return project_create(py, &self.codec.package, &id, &value).map(|_| ());
+        }
         self.codec.validate_create(py, model, value)
     }
 
     fn encode(&self, py: Python<'_>, kind: &str, value: Bound<'_, PyAny>) -> PyResult<Py<PyBytes>> {
+        let class = value.get_type().unbind();
+        let owner = self
+            .codec
+            .package
+            .pydantic_fill
+            .as_ref()
+            .and_then(|r| r.create_owner(&class))
+            .filter(|_| kind == "create");
         self.codec
             .encode_record_controlled(
                 py,
                 kind,
-                value.get_type().unbind(),
+                owner.map_or(class, |c| c.clone_ref(py)),
                 value,
                 None,
                 None,
@@ -117,6 +167,8 @@ impl ModelRegistry {
 /// holds each registered class alive for the lifetime of its layout.
 pub(super) struct FillRegistry {
     models: HashMap<usize, FillLayout>,
+    create_owners: HashMap<usize, Py<PyType>>,
+    create_layouts: BTreeMap<TypeId, FillLayout>,
     pub(super) attribute_new: Py<PyAny>,
 }
 
@@ -126,7 +178,10 @@ impl FillRegistry {
         projection: &type_bridge_contract::projection::RuntimeProjection,
         models: &BTreeMap<TypeId, RegisteredModel>,
         direct: bool,
+        decoded_creates: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
+        let mut create_owners = HashMap::new();
+        let mut create_layouts = BTreeMap::new();
         let mut layouts = HashMap::new();
         for (id, model) in models {
             if id.kind() == TypeKind::Attribute {
@@ -145,6 +200,18 @@ impl FillRegistry {
                 )
                 .filter(|(_, m)| m.container() == ProjectedContainer::Sequence)
                 .map(|(name, _)| name.as_str());
+            if let Some(decoded) = decoded_creates
+                .map(|classes| classes.get_item(model.complete.bind(py)))
+                .transpose()?
+                .flatten()
+            {
+                let decoded = decoded.cast_into::<PyType>()?;
+                create_owners.insert(decoded.as_ptr() as usize, model.complete.clone_ref(py));
+                create_layouts.insert(
+                    id.clone(),
+                    FillLayout::capture(&decoded, sequences.clone(), direct)?,
+                );
+            }
             for class in std::iter::once(&model.complete).chain(&model.reference) {
                 let layout = FillLayout::capture(class.bind(py), sequences.clone(), direct)?;
                 layouts.insert(class.as_ptr() as usize, layout);
@@ -152,8 +219,27 @@ impl FillRegistry {
         }
         Ok(Self {
             models: layouts,
+            create_layouts,
+            create_owners,
             attribute_new: py.get_type::<PyAny>().getattr("__new__")?.unbind(),
         })
+    }
+
+    pub(super) fn create_owner(&self, class: &Py<PyType>) -> Option<&Py<PyType>> {
+        self.create_owners.get(&(class.as_ptr() as usize))
+    }
+
+    pub(super) fn fill_create(
+        &self,
+        py: Python<'_>,
+        id: &TypeId,
+        class: &Py<PyType>,
+        values: &Bound<'_, PyDict>,
+    ) -> PyResult<Py<PyAny>> {
+        if let Some(layout) = self.create_layouts.get(id) {
+            return layout.fill(py, values, None);
+        }
+        self.fill(py, class, values, None)
     }
 
     pub(super) fn fill(

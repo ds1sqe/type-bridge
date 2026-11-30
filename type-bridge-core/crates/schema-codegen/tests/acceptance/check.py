@@ -105,6 +105,7 @@ def main() -> None:
         HERE / "reserved_runtime_check.py",
         HERE / "negative_standard.py",
         HERE / "step_functions.py",
+        HERE / "step_writes.py",
         DOCUMENTED_EXAMPLES,
     ]
     for fixture in fixtures:
@@ -132,6 +133,7 @@ def main() -> None:
         "reserved_runtime_check.py",
         "negative_standard.py",
         "step_functions.py",
+        "step_writes.py",
         "pyrightconfig.json",
     ):
         shutil.copy2(HERE / fixture, STAGE / fixture)
@@ -383,6 +385,8 @@ def main() -> None:
     step_functions = STAGE / "step_functions.py"
     check_negative(pyright(step_functions, expected_exit=1), step_functions)
     command([sys.executable, str(step_functions)])
+    step_writes = STAGE / "step_writes.py"
+    check_negative(pyright(step_writes, expected_exit=1), step_writes)
 
     standard_path = STAGE / "negative_standard.py"
     standard = pyright(standard_path, expected_exit=1, config="pyrightconfig-standard.json")

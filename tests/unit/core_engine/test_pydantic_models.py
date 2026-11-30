@@ -13,15 +13,21 @@ from types import ModuleType
 import pytest
 from pydantic import ValidationError
 from type_bridge_core import (
+    Iid,
     PyRuntimeProjection,
     TypeBridgeError,
     _ModelRegistry,
+    _Step,
+    _step_insert,
+    _step_put,
     _step_select,
     _StepProgram,
     _StepThing,
+    _StepValue,
 )
 
 from type_bridge import model_values as runtime
+from type_bridge.steps import Inserted, WriteRows
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -55,6 +61,10 @@ def generated(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ModuleType]:
 def test_step_scalar_function_operands(generated: ModuleType) -> None:
     item = generated.Item.all()
     increment = generated.functions.increment
+    previous = increment(1)
+    importlib.reload(generated)
+    with pytest.raises(TypeBridgeError, match="generated_token_package_mismatch"):
+        item.where(item.stock < previous)
     for predicate in (increment(generated.Item.stock) > 0, increment(item.stock) <= item.stock):
         stmt = _StepProgram(item.where(predicate)._thing.step(), generated.Item.__tb_registry__)
         assert json.loads(stmt.explain_json())["steps"]
@@ -234,3 +244,124 @@ def test_fill_skips_validation(
     assert actual.model_fields_set is not expected.model_fields_set
     assert m.Item.model_validate(actual.model_dump()) == actual
     assert m.Item.model_validate_json(actual.model_dump_json()) == actual
+
+
+def test_relation_create_player_forms(generated: ModuleType) -> None:
+    m = generated
+    legacy = importlib.import_module("input_models")
+    with pytest.raises(ValidationError):
+        m.ItemRef()
+    a = m.Item(sku="a", stock=1)
+    b = m.Item(sku="b", stock=2)
+    p = m.Purchase(product=a, code="p", alternatives=[b, a])
+    wire = p.encode_create()
+    decoded = m.Purchase.decode_create(wire)
+    assert type(decoded) is m.PurchaseDecodedCreate and decoded.iid is None
+    assert decoded.code == m.Code("p")
+    assert type(decoded.product) is m.ItemRef and not hasattr(decoded.product, "stock")
+    assert decoded.product.sku == a.sku
+    assert [ref.sku for ref in decoded.alternatives] == [b.sku, a.sku]
+    assert decoded.encode_create() == wire
+    decoded.product = m.ItemRef(sku="other")
+    assert m.Purchase.decode_create(decoded.encode_create()).product.sku == m.Sku("other")
+    with pytest.raises((ValidationError, TypeBridgeError)):
+        decoded.product = legacy.ItemRef(Iid("0xaf"), sku=legacy.Sku("foreign"))
+
+    # Reference-only roles already admit the wire form in their instance type.
+    p._iid = Iid("0xa1")
+    assert m.Basket(entry=p).encode_create() != m.Basket(entry=p, entries=[]).encode_create()
+    for basket in [m.Basket(entry=p), m.Basket(entries=[p]), m.Basket(entry=p, entries=[])]:
+        wire = basket.encode_create()
+        back = m.Basket.decode_create(wire)
+        assert type(back) is m.Basket and back.iid is None
+        ref = back.entry if back.entry is not None else back.entries[0]
+        assert type(ref) is m.PurchaseRef and ref.iid == p.iid
+        assert back.encode_create() == wire
+    # With an IID, even a player type declaring a key may carry zero keys.
+    ref = m.ItemRef.model_construct()
+    ref._iid = Iid("0xab")
+    wire = m.PurchaseDecodedCreate(product=ref).encode_create()
+    back = m.Purchase.decode_create(wire)
+    assert back.product.iid == ref.iid and back.product.sku is None
+    assert back.encode_create() == wire
+    with pytest.raises((ValidationError, TypeBridgeError)):
+        m.Purchase(product=ref)
+
+
+def test_generated_writes_compile(generated: ModuleType) -> None:
+    m = generated
+    i = m.Item.get("abc")
+    p = m.Purchase.all()
+
+    def check(write: object, expected: _Step, kind: str) -> None:
+        registry = m.Item.__tb_registry__
+        actual = _StepProgram(getattr(write, "_step"), registry)
+        assert actual.writes() and json.loads(actual.result_json())["kind"] == kind
+        assert actual.plan_bytes() == _StepProgram(expected, registry).plan_bytes()
+
+    def owns(name: str) -> str:
+        return json.dumps({"owner": {"kind": "entity", "label": "item"}, "attribute": name})
+
+    def text(value: str) -> _StepValue:
+        return _StepValue.literal("string", value)
+
+    four = _StepValue.literal("integer", 4)
+    role = '{"declaring_relation":"purchase","label":"product"}'
+    for make, native in [(m.Item.insert, _step_insert), (m.Item.put, _step_put)]:
+        fields = [
+            (owns("get"), text("x")),
+            (owns("sku"), text("new")),
+            (owns("stock"), four),
+            (owns("tags"), text("a")),
+            (owns("tags"), text("b")),
+        ]
+        step, _ = native(m.Item.__type_id__, fields, [])
+        check(make(sku="new", stock=m.Stock(4), get_="x", tags=["a", "b"]), step, "one")
+        step, _ = native(
+            m.Item.__type_id__,
+            [(owns("sku"), text("new")), (owns("stock"), i._thing.field("stock"))],
+            [],
+        )
+        check(make(sku="new", stock=i.stock), step, "rows")
+    # A schema function can have a computed value with no matched input.
+    constant = m.Item.insert(sku="new", stock=m.functions.increment(1))
+    assert isinstance(constant, Inserted)
+    assert (
+        json.loads(_StepProgram(constant._step, m.Item.__tb_registry__).result_json())["kind"]
+        == "one"
+    )
+    assert isinstance(m.Item.put(sku="new", stock=m.functions.increment(i.stock)), WriteRows)
+    check(p.link(product=i), p._thing.step().link(p._thing, role, i._thing), "rows")
+    check(p.unlink(product=i), p._thing.step().link(p._thing, role, i._thing, True), "rows")
+    created, _ = _step_insert(m.Purchase.__type_id__, [], [(role, i._thing)])
+    check(m.Purchase.insert(product=i), created, "rows")
+    update = _StepValue.arith("sub", i._thing.field("stock"), _StepValue.literal("integer", 1))
+    check(i.set(stock=i.stock - 1), i._thing.set([(owns("stock"), update)]), "rows")
+    check(i.delete(), i._thing.delete(), "rows")
+    for invalid in [m.Purchase.insert(product=m.Sample.all()), p.link(product=m.Sample.all())]:
+        with pytest.raises(TypeBridgeError, match="query_plan_undeclared_plays"):
+            _StepProgram(invalid._step, m.Item.__tb_registry__)
+    assert m.NamedMeter.all().set(code="name")
+    assert hasattr(m.Meter.all(), "set") and not hasattr(m.KeyedMeter.all(), "set")
+    assert not hasattr(m.AbstractItem, "insert") and not hasattr(m.AbstractItem, "put")
+    for operation, code in [
+        (lambda: i.set(sku="other"), "query_plan_key_update"),
+        (lambda: i.set(tags=["other"]), "query_plan_update_cardinality"),
+        (lambda: i.set(), "query_plan_write_empty"),
+        (lambda: i.set(stock=None), "query_builder_scalar_host_type"),
+        (lambda: i.set(stock=m.Reading(1.0)), "field_value_attribute_mismatch"),
+        (lambda: p.link(), "step_link_requires_one_role"),
+        (lambda: p.link(product=i, alternatives=i), "step_link_requires_one_role"),
+        (lambda: p.link(missing=i), "unknown_role"),
+        (lambda: m.Purchase.insert(), "missing_required_role"),
+        (lambda: p.set(code="outside"), "values_constraint_violation"),
+        (
+            lambda: m.Purchase.insert(code=m.Code("outside"), product=i),
+            "values_constraint_violation",
+        ),
+        (lambda: m.Item.insert(sku="x", stock=m.Item.stock), "step_class_field_owner_mismatch"),
+        (lambda: m.Item.insert(sku="x"), "missing_required_field"),
+        (lambda: m.Item.insert(stock=1, sku="x", tags="bad"), "step_collection_requires_list"),
+    ]:
+        with pytest.raises(TypeBridgeError, match=code):
+            operation()

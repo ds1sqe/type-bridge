@@ -21,6 +21,7 @@ use type_bridge_contract::query_steps::{
     Column, Condition, ResultColumn, Step, StepResult, Thing, Value,
 };
 use type_bridge_contract::schema::OwnsFactId;
+use type_bridge_contract::value::CanonicalValue;
 use type_bridge_orm::plan_scalar::plan_value_type;
 use type_bridge_orm::step_program::{StagedStep, StepError, StepProgram};
 
@@ -183,15 +184,33 @@ impl PyStepThing {
 #[pyclass(name = "_StepValue", module = "type_bridge_core", frozen)]
 pub(crate) struct PyStepValue(Value);
 
+fn literal_value(domain: &str, value: &Bound<'_, PyAny>) -> PyResult<CanonicalValue> {
+    let tag = plan_value_type(domain).map_err(|error| contract_error(&error))?;
+    crate::plan_builder_runtime::plan_scalar(tag, value)
+}
+
+impl PyStepValue {
+    pub(crate) fn field_literal(
+        projection: &type_bridge_orm::InstalledRuntimeProjection,
+        owns_json: &str,
+        domain: &str,
+        value: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let field = owns_id(owns_json)?;
+        let value = literal_value(domain, value)?;
+        projection
+            .validate_canonical_field_value(field.owner(), &field, &value)
+            .map_err(|error| crate::errors::sdk_error(&error))?;
+        Ok(Self(Value::literal(value)))
+    }
+}
+
 #[pymethods]
 impl PyStepValue {
     /// A constant of `value_type`, converted as the plan builder does.
     #[staticmethod]
     fn literal(value_type: &str, value: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let value_type = plan_value_type(value_type).map_err(|error| contract_error(&error))?;
-        Ok(Self(Value::literal(
-            crate::plan_builder_runtime::plan_scalar(value_type, value)?,
-        )))
+        Ok(Self(Value::literal(literal_value(value_type, value)?)))
     }
 
     /// `lhs op rhs`, `op` one of `add`, `sub`, `mul`, `div`, `mod`, `pow`.

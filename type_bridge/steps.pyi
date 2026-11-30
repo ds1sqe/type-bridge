@@ -6,6 +6,7 @@ from typing import Generic, Never, Self, TypeVar, overload
 from type_bridge_core import (
     Iid,
     _ModelRegistry,  # pyright: ignore[reportPrivateUsage]
+    _Step,  # pyright: ignore[reportPrivateUsage]
     _StepCondition,  # pyright: ignore[reportPrivateUsage]
     _StepThing,  # pyright: ignore[reportPrivateUsage]
     _StepValue,  # pyright: ignore[reportPrivateUsage]
@@ -38,11 +39,26 @@ class Binding(Generic[_M, _R]):  # noqa: UP046 - generated subtypes preserve cov
     _thing: _StepThing
     _model: type[_M]
     def __init__(self, model: type[_M], thing: _StepThing) -> None: ...
+    def delete(self) -> WriteRows[_M]: ...
+    def _set(self, values: dict[str, object]) -> WriteRows[_M]: ...
+    def _edge(self, players: dict[str, object], *, unlink: bool) -> WriteRows[_M]: ...
     def where(self, *conditions: Condition[_M]) -> Self: ...
     @property
     def is_(self) -> Callable[[type[_M]], Condition[object]]: ...
     @property
     def iid(self) -> IidExpr[object]: ...
+
+class _Write[M: mv.Model]:
+    _thing: _StepThing
+    _step: _Step
+    _model: type[M]
+
+class WriteRows[M: mv.Model](_Write[M]): ...
+class Inserted[M: mv.Model](_Write[M]): ...
+
+def _create[M: mv.Model](
+    model: type[M], values: dict[str, object], *, put: bool
+) -> Inserted[M] | WriteRows[M]: ...
 
 class Expr(Generic[_S]):  # noqa: UP046 - receiver is contravariant
     def __init__(
