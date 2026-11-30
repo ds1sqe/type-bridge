@@ -714,7 +714,7 @@ and fails the byte-for-byte CI freshness check.
 - Server root: `crates/server/Cargo.toml` with default features
 - Release targets: `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`
 - Excluded from this package inventory: build-only and development-only dependencies, plus private TypeBridge-authored crates covered by the MIT section
-- Closure fingerprint: `sha256:1f677f21efda403b51177ef82d53b78707f947052368cf14a207e8bfc8378755`
+- Closure fingerprint: `sha256:9678ee0f2c68d64e00d95f3c6b0b7e600f69b4a6e6fdc1a5a7eac2b2a56b9c5a`
 
 Every evaluated package's complete cargo-about-resolved SPDX expression is retained
 below. The
@@ -925,7 +925,7 @@ bytes actually reproduced in this notice.
 | `serde_spanned` | `0.6.9` | Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:6efb0476a1cc085077ed49357026d8c173bf33017278ef440f222fb9cbcb66e6` |
 | `serde_urlencoded` | `0.7.1` | Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:b9eb266294324f672cbe945fe8f2e32f85024f0d61a1a7d14382cdde0ac44769` |
 | `sha2` | `0.10.9` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1` |
-| `sha2` | `0.11.2` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:831e0f43ad0bf014c1c4fec5767aae470434c1d66d6e671be2d823e729063e25` |
+| `sha2` | `0.11.3` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:831e0f43ad0bf014c1c4fec5767aae470434c1d66d6e671be2d823e729063e25` |
 | `sharded-slab` | `0.1.7` | Python, Node, CLI, C, Server | `crates.io` | `MIT` | `MIT@sha256:eafbfa606bc005ed7fd2f623d65af17ffe4ef7c017221ac14405bf4140771ea9` |
 | `signal-hook-registry` | `1.4.8` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:503558bfefe66ca15e4e3f7955b3cb0ec87fd52f29bf24b336af7bd00e946d5c` |
 | `signature` | `3.0.0` | Python, Node, CLI, C, Server | `crates.io` | `Apache-2.0 OR MIT` | `MIT@sha256:9aa4f92bfcde293ebeca9e2379fa18d1d61f000977da144c7b74c2986c9b6466` |
