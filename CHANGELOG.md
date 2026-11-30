@@ -2306,6 +2306,10 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Fixed
 
+- A generated Rust package no longer fails when a create role played by
+  several models would name its reference union like an existing model or
+  reference: the member moves (`manager_2`) and the union follows
+  (`GatheringManager2Ref`).
 - In generated C packages, a relation role whose member is renamed to
   avoid a collision now names its player union, and every symbol derived
   from it, after the renamed member; a role whose union name collided with
