@@ -2370,6 +2370,13 @@ pub(crate) fn append_hydration_partitions(
             Vec<type_bridge_contract::query_plan::DocumentRole>,
         )> = Vec::new();
         for concrete in binding.concrete_descriptors() {
+            if prefix
+                .source
+                .binding_types(binding.binding())
+                .is_some_and(|types| !types.contains(concrete))
+            {
+                continue;
+            }
             let descriptor = hydration
                 .descriptors()
                 .iter()

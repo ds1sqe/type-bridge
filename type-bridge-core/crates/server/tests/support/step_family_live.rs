@@ -26,15 +26,16 @@ attributes:
   code: {value: string}
   name: {value: string}
   score: {value: integer}
+  nick: {value: string}
 entities:
   party: {abstract: true, owns: {name: {}}}
   person: {sub: party, owns: {code: {key: true}, score: {}}}
-  employee: {sub: person}
+  employee: {sub: person, owns: {nick: {}}}
   company: {sub: party}
 ";
 const DEFINE: &str = "define attribute code, value string; attribute name, value string;
-attribute score, value integer; entity party @abstract, owns name;
-entity person sub party, owns code @key, owns score; entity employee sub person;
+attribute score, value integer; attribute nick, value string; entity party @abstract, owns name;
+entity person sub party, owns code @key, owns score; entity employee sub person, owns nick;
 entity company sub party;";
 const SEED: &str = r#"insert $a isa person, has code "A"; $b isa person, has code "B", has score 1;
 $c isa employee, has code "C", has score 2; $d isa company;"#;
@@ -62,7 +63,7 @@ impl Route<'_> {
     }
 
     async fn run(&self, step: Step, kind: TransactionKind) -> Result<Json, String> {
-        let registry = self.installed.manager_registry().unwrap();
+        let registry = self.installed.shared_match_registry().unwrap();
         let program = step
             .record()
             .and_then(|r| StepProgram::new(registry.clone(), r))
@@ -108,6 +109,17 @@ async fn each_route(check: impl AsyncFn(&Route<'_>)) {
         .unwrap(),
     )
     .unwrap();
+    let authority = type_bridge_schema::build_schema_authority(
+        &declared,
+        declared.required_capabilities(),
+        &type_bridge_schema::ManagedDeltaContext::new(
+            type_bridge_contract::managed_scope::ManagedScopeId::new(STEP_SCOPE).unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+            type_bridge_schema::schema_authority_capability_vocabulary(),
+        ),
+    )
+    .unwrap();
+    let installed = installed.with_schema_authority(&authority);
     let name = staged_live::database_name("step_family");
     let db = staged_live::connect(&name).await;
     db.create_database().await.unwrap();
@@ -357,6 +369,35 @@ async fn writes_through_an_abstract_parent_answer_concrete_models() {
             }
             labels.sort_unstable();
             assert_eq!(labels, ["company", "employee", "person", "person"]);
+        }
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn type_tests_return_concrete_models() {
+    each_route(async |r| {
+        let p = Thing::subtypes(ty("person"));
+        let employee = p.is(ty("employee"), false);
+        for (condition, label, n) in [
+            (employee.clone(), "employee", 1),
+            (employee.not(), "person", 2),
+        ] {
+            let read = p.and(condition).step();
+            assert_eq!(
+                r.run(read.count(), TransactionKind::Read).await.unwrap()["value"],
+                n
+            );
+            let rows = r.run(read, TransactionKind::Read).await.unwrap();
+            assert_eq!(rows["rows"].as_array().unwrap().len(), n as usize);
+            assert!(
+                rows["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|row| row[0][0] == label)
+            );
         }
     })
     .await
