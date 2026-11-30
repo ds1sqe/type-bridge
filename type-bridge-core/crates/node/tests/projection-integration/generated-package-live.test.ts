@@ -2362,7 +2362,7 @@ test("native steps under a generated projection answer models directly and over 
     assert.deepEqual(JSON.parse(purchase("X0").resultJson()), { kind: "rows", columns: [model({ kind: "relation", label: "interaction" })] });
     assert.deepEqual(JSON.parse(interactions().resultJson()), {
       kind: "rows",
-      columns: [model({ kind: "relation", label: "interaction" }), model({ kind: "entity", label: "person" }), { kind: "value" }],
+      columns: [model({ kind: "relation", label: "interaction" }), model({ kind: "entity", label: "person" }), { kind: "value", optional: false }],
     });
     const explained = JSON.parse(purchase("X0").explainJson()) as { steps: unknown[] };
     assert.ok(explained.steps.length >= 1, "explained without a connection");
