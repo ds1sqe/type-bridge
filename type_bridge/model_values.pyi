@@ -6,7 +6,8 @@ from typing import ClassVar, Self, overload
 
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
-from type_bridge_core import Iid, _ModelRegistry  # pyright: ignore[reportPrivateUsage]
+from type_bridge_core import Iid as _NativeIid
+from type_bridge_core import _ModelRegistry  # pyright: ignore[reportPrivateUsage]
 
 from ._step_values import _Scalar  # pyright: ignore[reportPrivateUsage]
 from .steps import (  # pyright: ignore[reportPrivateUsage]
@@ -475,10 +476,10 @@ class Many[A: Attribute](_Scalar):
     floor = ceil
     round = ceil
 
-class _Iid(Attribute):
+class Iid(Attribute):
     def desc(self) -> SortKey: ...
     @property
-    def value(self) -> Iid: ...
+    def value(self) -> _NativeIid: ...
 
 @dataclass(frozen=True)
 class Card:
@@ -521,10 +522,10 @@ class Model(BaseModel):
     __tb_step_members__: ClassVar[dict[str, tuple[str, str, str]]]
     __type_id__: ClassVar[str]
     @property
-    def _iid(self) -> Iid | None: ...
+    def _iid(self) -> _NativeIid | None: ...
     def runtime_values(self) -> dict[str, object]: ...
     @property
-    def iid(self) -> Iid | None: ...
+    def iid(self) -> _NativeIid | None: ...
     @property
     def deleted(self) -> bool: ...
 

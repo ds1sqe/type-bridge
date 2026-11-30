@@ -689,7 +689,11 @@ impl PyStagedStep {
         py: Python<'_>,
         layout: Option<Vec<crate::runtime_projection::StepSlot>>,
     ) -> PyResult<Py<PyAny>> {
-        let outcome = self.outcome()?;
+        let outcome = self.pending.outcome().map_err(|error| match error {
+            // The block exit reports the cause. Only a committed handle has a result.
+            StepError::Pending(_) => crate::errors::table_error(ErrorCode::STAGED_NOT_COMMITTED),
+            other => step_error(other),
+        })?;
         let projection = self.projection.as_ref().ok_or_else(|| {
             invalid(
                 ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
@@ -708,22 +712,20 @@ impl PyStagedStep {
 
     /// The committed outcome as JSON; raises the staged failure.
     fn outcome_json(&self) -> PyResult<String> {
-        Ok(self.outcome()?.to_json().to_string())
+        Ok(self
+            .pending
+            .outcome()
+            .map_err(step_error)?
+            .to_json()
+            .to_string())
     }
 }
 
-impl PyStagedStep {
-    fn outcome(&self) -> PyResult<type_bridge_orm::step_program::StepOutcome> {
-        match self.pending.outcome() {
-            Ok(outcome) => Ok(outcome),
-            Err(StepError::Pending(error)) => {
-                Err(crate::staged_transaction_runtime::pending_error(&error))
-            }
-            Err(StepError::Commit(error)) => {
-                Err(crate::staged_transaction_runtime::commit_error(&error))
-            }
-            Err(StepError::Answer(diagnostic)) => Err(contract_error(&diagnostic)),
-        }
+fn step_error(error: StepError) -> PyErr {
+    match error {
+        StepError::Pending(error) => crate::staged_transaction_runtime::pending_error(&error),
+        StepError::Commit(error) => crate::staged_transaction_runtime::commit_error(&error),
+        StepError::Answer(diagnostic) => contract_error(&diagnostic),
     }
 }
 

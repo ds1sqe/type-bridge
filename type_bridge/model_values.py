@@ -18,7 +18,9 @@ from pydantic import (
 from pydantic.fields import FieldInfo
 from pydantic_core import core_schema
 from type_bridge_core import (
-    Iid,
+    Iid as _NativeIid,
+)
+from type_bridge_core import (
     _error,
     _ModelRegistry,  # pyright: ignore[reportPrivateUsage]
 )
@@ -39,6 +41,7 @@ __all__ = [
     "Duration",
     "Entity",
     "Flag",
+    "Iid",
     "Integer",
     "Key",
     "Many",
@@ -202,7 +205,9 @@ class Many[A: Attribute](_Fraction, _Text):
     _attribute_type: type[A]
 
 
-class _Iid(_Sortable, Attribute):  # pyright: ignore[reportUnusedClass]
+class Iid(_Sortable, Attribute):
+    """A thing IID used as a plan operand."""
+
     _domain = "string"
 
 
@@ -290,7 +295,7 @@ class Model(BaseModel):
     __tb_field_names__: ClassVar[dict[str, str]] = {}
     __model_form__: ClassVar[str] = "complete"
     __type_id__: ClassVar[str]
-    _iid: Iid | None = PrivateAttr(default=None)
+    _iid: _NativeIid | None = PrivateAttr(default=None)
     _deleted: bool = PrivateAttr(default=False)
 
     @property
@@ -299,7 +304,7 @@ class Model(BaseModel):
         return self._deleted
 
     @property
-    def iid(self) -> Iid | None:
+    def iid(self) -> _NativeIid | None:
         return self._iid
 
     def runtime_values(self) -> dict[str, object]:

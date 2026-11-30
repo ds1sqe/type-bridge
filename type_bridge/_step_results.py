@@ -23,7 +23,7 @@ type _Ordered = (
     | s.mv.Date
     | s.mv.DateTime
     | s.mv.DateTimeTZ
-    | s.mv._Iid
+    | s.mv.Iid
 )
 type _Sort = _Ordered | SortKey
 type _Numeric = s.mv.Integer | s.mv.Double | s.mv.Decimal
@@ -108,7 +108,7 @@ def _slot(field: _Scalar) -> tuple[str, type[object]]:
     if not isinstance(field, (s.mv.Attribute, s.mv.Many)):
         raise _error("query_plan_step_value_unbound")
     cls = cast(s.mv.Attribute | s.mv.Many[s.mv.Attribute], field)._attribute_type
-    domain = "iid" if cls is s.mv._Iid else field._domain
+    domain = "iid" if cls is s.mv.Iid else field._domain
     return domain, cls
 
 

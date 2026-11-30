@@ -457,7 +457,7 @@ def _receiver(owner: type[object], context: _Context, bound: _Bound | None) -> _
 
 class _IidDescriptor:  # pyright: ignore[reportUnusedClass]
     @overload
-    def __get__(self, obj: _Bound | None, owner: type[mv.Model]) -> mv._Iid: ...
+    def __get__(self, obj: _Bound | None, owner: type[mv.Model]) -> mv.Iid: ...
     @overload
     def __get__(self, obj: mv.Model, owner: type[mv.Model]) -> Iid | None: ...
 
@@ -468,7 +468,7 @@ class _IidDescriptor:  # pyright: ignore[reportUnusedClass]
         if isinstance(obj, mv.Model) and bound is None:
             return obj._iid
         model = bound._model if bound is not None else owner
-        field = _reference(mv._Iid, lambda b: _receiver(model, b, bound).iid())
+        field = _reference(mv.Iid, lambda b: _receiver(model, b, bound).iid())
         field._display = f"{model.__name__}.iid"
         field._anchors = (bound,) if bound is not None else ()
         return field

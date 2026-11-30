@@ -182,6 +182,10 @@ list for it. Collected members are distinct and ordered by IID. Apply
 windows, counts and reductions to the source binding. Use the original
 binding for the total across all pages.
 
+On a binding, `item.iid` is a `type_bridge.model_values.Iid` plan operand.
+A selected IID has the same type. Its `.value` is the native `type_bridge.Iid`
+found on a loaded model.
+
 Selected fields and group keys keep their attribute class. Expressions and numeric
 reductions return their value-domain class. Counts are Python `int`s. A global
 reduction returns a tuple. Grouped reductions pair each key (a tuple for multiple
@@ -248,7 +252,9 @@ and return its typed result. To commit multiple statements together, use
 `with db.read() as tx` or `with db.write() as tx`. The transaction runs
 staged statements in order on clean exit. Read each handle with
 `result()` after the block succeeds. An exception in the block discards
-the staged work. Models returned by a delete have `deleted == True` and
+the staged work. Reading a handle before commit or after the block fails raises
+`staged_not_committed`. The exception from the block carries the failure cause.
+Models returned by a delete have `deleted == True` and
 retain their fields and IID from before deletion.
 
 Use `db.with_limits(QueryExecutionResourceLimits(...))` to tighten the

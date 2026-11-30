@@ -3428,7 +3428,7 @@ def test_generated_step_firing_live(
             exists = tx.stage(people.exists())
             with pytest.raises(TypeBridgeError) as early:
                 count.result()
-            assert early.value.code == "transaction_not_committed"
+            assert early.value.code == "staged_not_committed"
         assert type(count.result()) is int and count.result() == 2 and exists.result() is True
         n, average = global_.result()
         assert type(n) is int and n == 2
@@ -3447,7 +3447,7 @@ def test_generated_step_firing_live(
         assert type(person) is m.Person and person.iid is not None
         assert db.read(m.select(m.Person.get("missing"))) is None
         ((iid,),) = db.read(m.select(pin.iid))
-        assert iid.value == person.iid
+        assert type(iid) is model_values.Iid and iid.value == person.iid
         fields = (
             "identifier",
             "score",
@@ -3503,15 +3503,17 @@ def test_generated_step_firing_live(
                 discarded = tx.stage(m.Counter.all().delete())
                 raise LookupError
         assert discarded is not None
-        with pytest.raises(TypeBridgeError):
+        with pytest.raises(TypeBridgeError) as unavailable:
             discarded.result()
+        assert unavailable.value.code == "staged_not_committed"
         failed = None
         with pytest.raises(TypeBridgeError):
             with db.write() as tx:
                 failed = tx.stage(m.Counter.all().set(counter_value=9).one())
         assert failed is not None
-        with pytest.raises(TypeBridgeError):
+        with pytest.raises(TypeBridgeError) as unavailable:
             failed.result()
+        assert unavailable.value.code == "staged_not_committed"
         assert db.read(m.Counter.all().count()) == 2
         removed = db.write(m.Counter.all().delete())
         assert len(removed) == 2 and all(
@@ -3560,7 +3562,7 @@ def test_generated_step_async_policy_live(
                     both = tx.stage(counts.count())
                     with pytest.raises(TypeBridgeError) as unavailable:
                         second.result()
-                    assert unavailable.value.code == "transaction_not_committed"
+                    assert unavailable.value.code == "staged_not_committed"
                 assert both.result() == 2
                 assert await db.read(counts.sort(m.Counter.counter_value)) == [
                     first,
@@ -3607,7 +3609,7 @@ def test_generated_step_async_policy_live(
                     assert pending is not None
                     with pytest.raises(TypeBridgeError) as failed:
                         pending.result()
-                    assert failed.value.code == "provider_cancelled"
+                    assert failed.value.code == "staged_not_committed"
                     assert inherited.is_cancelled != local.is_cancelled
                     with pytest.raises(TypeBridgeError) as early:
                         await view.read(counts)
@@ -3759,6 +3761,23 @@ def test_generated_step_inherited_writes_live(
     loaded = db.read(employee)
     assert loaded == updated
     assert (loaded.code.value, loaded.name.value, loaded.nick.value) == ("E", "after", "own")
+
+
+@pytest.mark.xfail(
+    reason="core, 12.2d",
+    strict=True,
+    raises=pytest.RaisesExc(
+        TypeBridgeError, check=lambda e: e.code == "plan_returning_models_shape"
+    ),
+)
+def test_generated_step_abstract_parent_set_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    employee = db.write(m.Employee.insert(code="E", name="before"))
+    (updated,) = db.write(m.Party.where(m.Party.name == "before").set(name="after"))
+    assert type(updated) is m.Employee and updated.iid == employee.iid
+    assert updated.name.value == "after" and db.read(m.Employee.get("E")) == updated
 
 
 def test_generated_step_many_field_live(
