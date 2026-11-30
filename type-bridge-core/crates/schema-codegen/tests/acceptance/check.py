@@ -93,6 +93,91 @@ def check_negative(report: dict[str, object], path: Path) -> None:
             )
 
 
+def check_root_surface() -> None:
+    # Check the same retired names against the imported module and its stub.
+    retired = """
+        Aggregate BatchWriteResult BoundField BoundRole BoundVar Collected ExchangeConnection
+        FieldToken FilterExplain FunctionCall FunctionInput FunctionRef GroupedQuery
+        GroupedQueryExplain ManagerExplain NamedQuery Page Predicate ProjectedManagerComparison
+        ProjectedModelFilter ProjectedModelManager ProjectedModelNotFoundError ProxyConnection
+        Query QueryConnection QueryExplain QueryLimits QueryOrder QuerySession RoleToken
+        SubtypeBoundVar WriteResult find_events qualifying_score IntegerCall IntegerInput integer_input query
+    """.split()
+    handles = command(
+        [
+            sys.executable,
+            "-c",
+            "import generated_package._legacy as old; "
+            "print(' '.join(n for n in old.__all__ if n.endswith('Handle')))",
+        ],
+        cwd=STAGE,
+    ).stdout.split()
+    retired.extend(handles)
+    members = [
+        "manager",
+        "query",
+        "filter",
+        "get_by_iid",
+        "delete_returning",
+        "delete_many_returning",
+        "put_many",
+        "positional",
+        "page_by",
+        "page",
+        "query_as",
+        "allow_cross_join",
+        "insert_many",
+        "update_many",
+        "delete_many",
+    ]
+    resources = """
+        CrudEvent CrudHook HookCancelled DirectConnectionPolicy DirectTlsMode MigrationCatalog
+        MIGRATION_HISTORY_RESOURCE PLAYING_FACTS PROJECTION_FINGERPRINT_JSON RUNTIME_PROJECTION_JSON
+        SEMANTIC_SCHEMA_FINGERPRINT_JSON PlayerStats QueryCancellation QueryExecutionResourceLimits
+        decode_archive decode_archive_controlled encode_archive encode_archive_controlled
+        open_migration_catalog schema_authority
+    """.split()
+    command(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import generated_package as api\n"
+                "from generated_package import models, _legacy\n"
+                "assert api.Person is not _legacy.Person and api.connect is not _legacy.connect\n"
+                "names = {n for n in vars(models) if not n.startswith('_')}\n"
+                "assert all(getattr(api, n) is getattr(models, n) for n in names)\n"
+                f"assert set(api.__all__) == names.union({resources!r})\n"
+                f"assert all(getattr(api, n) is getattr(_legacy, n) for n in {resources!r})\n"
+                f"assert all(hasattr(_legacy, n) and not hasattr(api, n) for n in {retired!r})\n"
+                f"assert not any(hasattr(api.Person, n) for n in {members!r})\n"
+            ),
+        ],
+        cwd=STAGE,
+    )
+    positive = STAGE / "retained_root.py"
+    positive.write_text(
+        "import generated_package as api\n" + "".join(f"print(api.{name})\n" for name in resources)
+    )
+    pyright(positive, expected_exit=0)
+    import_rules = "reportAttributeAccessIssue,reportUnknownVariableType,reportUnusedImport"
+    imports = "".join(
+        f"try:\n    from generated_package import {name} as _{name}  # E: removed:{import_rules}\n"
+        f"except ImportError:\n    pass\nelse:\n    raise AssertionError({name!r})\n"
+        for name in retired
+    )
+    command([sys.executable, "-c", imports], cwd=STAGE)
+    negative = STAGE / "removed_root.py"
+    names = [*retired, *(f"Person.{name}" for name in members)]
+    rules = "reportAttributeAccessIssue,reportUnknownArgumentType,reportUnknownMemberType"
+    negative.write_text(
+        "import generated_package as api\n"
+        + imports
+        + "".join(f"print(api.{name})  # E: removed:{rules}\n" for name in names)
+    )
+    check_negative(pyright(negative, expected_exit=1), negative)
+
+
 def main() -> None:
     if shutil.which("uv") is None or shutil.which("uvx") is None:
         raise RuntimeError("required tool is unavailable: uv (including uvx)")
@@ -364,6 +449,7 @@ def main() -> None:
                 str(STAGE / package),
             ]
         )
+    check_root_surface()
     surface = STAGE / "public_surface.py"
     shutil.copy2(ROOT / "tests/typing/public_surface.py", surface)
     pyright(surface, expected_exit=0)

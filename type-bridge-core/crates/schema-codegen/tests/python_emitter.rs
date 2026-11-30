@@ -905,6 +905,13 @@ fn schema_functions_named_like_public_reducers_are_escaped() {
             .map(|(label, name)| (label.to_owned(), name.to_owned()))
     );
     let package = emitter.emit(&projection, &authority).unwrap();
-    let init = String::from_utf8(package.files()["__init__.py"].clone()).unwrap();
-    assert!(init.contains("count_") && init.contains("mean_"), "{init}");
+    let root = std::str::from_utf8(&package.files()["__init__.pyi"]).unwrap();
+    assert!(root.contains("from .models import functions as functions"));
+    let functions = std::str::from_utf8(&package.files()["models/functions.pyi"]).unwrap();
+    assert!(functions.contains("def count_(") && functions.contains("def mean_("));
+    let legacy = std::str::from_utf8(&package.files()["_legacy/__init__.py"]).unwrap();
+    assert!(
+        legacy.contains("count_") && legacy.contains("mean_"),
+        "{legacy}"
+    );
 }

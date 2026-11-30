@@ -31,18 +31,18 @@ same labels, cardinalities, roles, keys, and query outcomes.
 
 ## Python model values
 
-Import Pydantic models from the generated package’s `models` submodule.
+Import Pydantic models from the generated package root. The `models` submodule
+exports the same classes and step operations.
 For a schema with a string key `sku` and an integer `stock`:
 
 ```python
-from inventory import Item as ManagedItem
-from inventory.models import Item, Stock
+from inventory import Item, Stock
 
 item = Item(sku="ABC", stock=Stock(4))
 assert item.stock.value == 4
 assert Item.model_validate_json(item.model_dump_json()) == item
 
-stored = ManagedItem.manager(db).get_by_iid(iid)
+stored = db.read(Item.get("ABC"))
 if stored is not None:
     snapshot = Item.decode_snapshot(stored.encode_snapshot())
     assert snapshot.iid == stored.iid
@@ -55,10 +55,9 @@ such as `Item.stock` is a schema token. On an instance it is the stored
 nominal attribute. JSON uses decimal text and canonical temporal strings
 to preserve nanoseconds, zone names and duration months.
 
-During the transition, package-root classes retain the manager, query and
-recording APIs. Each family installs the same authority and projection
-with its own exact class registrations. Pass canonical create, reference
-or snapshot bytes between families. `Purchase.decode_create(data)` returns
+The compatibility suites import the plain model family from the private
+`_legacy` entry. The two families share schema authority and exchange
+canonical create, reference or snapshot bytes. `Purchase.decode_create(data)` returns
 a value with no IID of its own. Each role holds a generated reference
 carrying the player’s recorded IID, keys, or both. A reference key may
 be absent on an IID-backed record. When all roles admit these reference
@@ -71,7 +70,8 @@ Struct codecs remain at the package root.
 
 The model generator first uses the projection’s Python member name.
 It appends an underscore for method collisions such as `get` → `get_`
-and `json` → `json_`. For names starting with `model_` or an underscore it
+and `json` → `json_`, and when a field would hide a generated type in a
+Python annotation (`Links` → `Links_`). For names starting with `model_` or an underscore it
 prefixes `field_`, e.g. `model-dump` → `field_model_dump`. It adds further
 underscores if the schema already uses that spelling. Generation reports
 each affected model, original label and Python spelling. The generated class’s
@@ -96,7 +96,7 @@ when it declares or inherits one key, which pins at most one result
 across its subtree.
 
 ```python
-from inventory.models import Item, OrderLine
+from inventory import Item, OrderLine
 
 item = Item.get("ABC").where(Item.stock > 0)
 other = Item.where(Item.stock > item.stock)
@@ -154,11 +154,11 @@ target’s pre-delete snapshot when fired.
 ## Composing and explaining Python steps
 
 Import `plan`, `select`, `optional`, `collect`, `cross` and the reducer
-functions from the generated package’s `models` module. They are also
+functions from the generated package root. They are also
 available from `type_bridge.steps`.
 
 ```python
-from inventory.models import Item, OrderLine, collect, count, mean, plan, select
+from inventory import Item, OrderLine, collect, count, mean, plan, select
 
 item = Item.get("ABC")
 lines = OrderLine.where(OrderLine.product == item)
@@ -209,7 +209,7 @@ With a connected shop handle `db`, bind the item and the buyer, then fire
 one write. Both updates and the order line commit together.
 
 ```python
-from shop.models import Account, Item, OrderLine, plan
+from shop import Account, Item, OrderLine, plan
 
 item = Item.get("I1").where(Item.stock > 0)
 buyer = Account.get("A1").where(Account.balance >= item.price)
@@ -233,7 +233,7 @@ package for a direct connection. Use `connect_proxy(endpoint, headers=...)`
 from the same package for an HTTP proxy. Both handles accept the same steps.
 
 ```python
-from inventory.models import DirectConnectionPolicy, Item, connect
+from inventory import DirectConnectionPolicy, Item, connect
 
 db = connect(DirectConnectionPolicy("localhost:1729", "inventory"))
 try:
@@ -264,8 +264,8 @@ handle shares the connection, so other callers keep their own budgets.
 `db.with_cancellation(token)` accepts a `QueryCancellation` and retains
 any parent tokens. Both policy classes are available from `type_bridge_core`.
 
-For asyncio, await the generated `models.connect_async(policy)` or
-`models.connect_proxy_async(endpoint, ...)`. Await individual reads and
+For asyncio, await the generated `connect_async(policy)` or
+`connect_proxy_async(endpoint, ...)`. Await individual reads and
 writes. In an async block, stage locally and read the committed results
 after exit.
 

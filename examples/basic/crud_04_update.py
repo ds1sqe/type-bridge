@@ -1,21 +1,15 @@
-"""Fetch, modify, and update a generated entity."""
+"""Update a generated entity by key."""
 
-from app_models import Age, Person, PersonId
+from contextlib import closing
 
-from type_bridge import Database
+from app_models import DirectConnectionPolicy, Person, connect
 
 
 def main() -> None:
-    db = Database(address="localhost:1729", database="typebridge-examples")
-    db.connect()
-    manager = Person.manager(db)
-    person = manager.filter(person_id=PersonId("ada")).first()
-    if person is None:
-        raise RuntimeError("run crud.py first")
-    person.age = Age(37)
-    updated = manager.update(person)
-    for item in updated.items:
-        print(item.age.value if item.age else None)
+    policy = DirectConnectionPolicy("localhost:1729", "typebridge-examples")
+    with closing(connect(policy)) as db:
+        for person in db.write(Person.get("ada").set(age=37)):
+            print(person.age.value if person.age is not None else None)
 
 
 if __name__ == "__main__":

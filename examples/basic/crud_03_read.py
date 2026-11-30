@@ -1,19 +1,17 @@
-"""Read generated models with concise single-type manager terminals."""
+"""Count people and read a person by key."""
 
-from app_models import Person
+from contextlib import closing
 
-from type_bridge import Database
+from app_models import DirectConnectionPolicy, Person, connect
 
 
 def main() -> None:
-    db = Database(address="localhost:1729", database="typebridge-examples")
-    db.connect()
-    manager = Person.manager(db)
-    first = manager.first()
-    print("count:", manager.count())
-    print("first:", first)
-    if first is not None and first.iid is not None:
-        print("by IID:", manager.get_by_iid(first.iid))
+    policy = DirectConnectionPolicy("localhost:1729", "typebridge-examples")
+    with closing(connect(policy)) as db:
+        people = Person.all()
+        print("count:", db.read(people.count()))
+        print("first:", db.read(people.sort(Person.person_id).first()))
+        print("by key:", db.read(Person.get("ada")))
 
 
 if __name__ == "__main__":

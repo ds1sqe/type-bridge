@@ -1,18 +1,17 @@
-"""Use generated key metadata for idempotent put operations."""
+"""Use a generated key for an idempotent put."""
 
-from app_models import Age, DisplayName, Person, PersonId
+from contextlib import closing
 
-from type_bridge import Database
+from app_models import DirectConnectionPolicy, Person, connect
 
 
 def main() -> None:
-    db = Database(address="localhost:1729", database="typebridge-examples")
-    db.connect()
-    ada = Person(person_id=PersonId("ada"), display_name=DisplayName("Ada Lovelace"), age=Age(36))
-    manager = Person.manager(db)
-    first = manager.put(ada)
-    second = manager.put(ada)
-    print([item.iid for item in first.items], [item.iid for item in second.items])
+    policy = DirectConnectionPolicy("localhost:1729", "typebridge-examples")
+    with closing(connect(policy)) as db:
+        ada = Person.put(person_id="ada", display_name="Ada Lovelace")
+        first = db.write(ada)
+        second = db.write(ada)
+        print(first.iid, second.iid)
 
 
 if __name__ == "__main__":

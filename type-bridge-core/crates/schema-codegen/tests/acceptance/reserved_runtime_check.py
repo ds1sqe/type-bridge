@@ -6,6 +6,8 @@ import json
 from dataclasses import dataclass
 
 from generated_package._legacy._adapters import Database
+from generated_reserved import Links
+from generated_reserved import Shared as SharedModel
 from generated_reserved._legacy import (
     BoundField,
     BoundRole,
@@ -16,6 +18,13 @@ from generated_reserved._legacy import (
     Shared,
 )
 from type_bridge_core import TypeBridgeError
+
+# Class annotations and write metadata must resolve the nominal attribute.
+assert SharedModel.__tb_field_names__["Links"] == "Links_"
+assert SharedModel.Links_.__class__ is Links
+assert SharedModel.__tb_write_fields__["Links_"][0] is Links
+assert SharedModel.model_fields["Links_"].annotation == Links | None
+assert SharedModel.where(SharedModel.Links_ == "example").explain().steps
 
 _CAPABILITIES = sorted(
     [

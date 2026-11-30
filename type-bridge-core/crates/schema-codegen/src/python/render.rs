@@ -53,14 +53,6 @@ pub(super) fn render(
             )),
         ),
         (
-            "__init__.py".to_owned(),
-            finish(render_init(projection, false)),
-        ),
-        (
-            "__init__.pyi".to_owned(),
-            finish(render_init(projection, true)),
-        ),
-        (
             "_models.py".to_owned(),
             finish(render_models(projection, false)?),
         ),
@@ -76,20 +68,10 @@ pub(super) fn render(
         ("py.typed".to_owned(), py_typed.to_vec()),
         (MIGRATION_HISTORY_BUNDLE_RESOURCE.to_owned(), Vec::new()),
     ];
-    // Both entries use the same installed models and schema authority. Keep
-    // recorder names separate from schema names (a schema can define Plan).
-    let legacy = b"from . import _adapters as _adapters
-from .. import *
-from .._runtime import (
-    decode_archive as decode_archive,
-    decode_archive_controlled as decode_archive_controlled,
-    encode_archive as encode_archive,
-    encode_archive_controlled as encode_archive_controlled,
-)
-";
-    for extension in ["py", "pyi"] {
-        files.push((format!("_legacy/__init__.{extension}"), legacy.to_vec()));
-    }
+    // Recorder names stay separate from schema names (a schema can define Plan).
+    let legacy = finish(render_legacy(projection));
+    files.push(("_legacy/__init__.py".into(), legacy.clone()));
+    files.push(("_legacy/__init__.pyi".into(), legacy));
     files.push((
         "_legacy/_adapters.py".into(),
         b"from type_bridge.plan import (
@@ -143,67 +125,15 @@ fn finish(mut source: String) -> Vec<u8> {
     source.into_bytes()
 }
 
-fn render_init(projection: &RuntimeProjection, stub: bool) -> String {
-    let mut output = String::from(
-        "from ._runtime import CrudEvent as CrudEvent\n\
-         from ._runtime import CrudHook as CrudHook\n\
-         from ._runtime import FieldToken as FieldToken\n\
-         from ._runtime import FunctionRef as FunctionRef\n\
-         from ._runtime import HookCancelled as HookCancelled\n\
-         from ._runtime import ProjectedManagerComparison as ProjectedManagerComparison\n\
-         from ._runtime import FilterExplain as FilterExplain\n\
-         from ._runtime import ManagerExplain as ManagerExplain\n\
-         from ._runtime import ProjectedModelFilter as ProjectedModelFilter\n\
-         from ._runtime import ProjectedModelManager as ProjectedModelManager\n\
-         from ._runtime import ProjectedModelNotFoundError as ProjectedModelNotFoundError\n\
-         from ._runtime import RoleToken as RoleToken\n\
-         from ._runtime import BatchWriteResult as BatchWriteResult\n\
-         from ._runtime import WriteResult as WriteResult\n\
-         from ._runtime import decode_archive as decode_archive\n\
-         from ._runtime import decode_archive_controlled as decode_archive_controlled\n\
-         from ._runtime import encode_archive as encode_archive\n\
-         from ._runtime import encode_archive_controlled as encode_archive_controlled\n",
-    );
-    output.push_str(
-        "from ._runtime import DirectConnectionPolicy as DirectConnectionPolicy\n\
-             from ._runtime import DirectTlsMode as DirectTlsMode\n\
-             from ._runtime import connect as connect\n",
-    );
-    let query_imports = "from ._query import Aggregate as Aggregate\n\
-         from ._query import BoundField as BoundField\n\
-         from ._query import BoundRole as BoundRole\n\
-         from ._query import BoundVar as BoundVar\n\
-         from ._query import Collected as Collected\n\
-         from ._query import ExchangeConnection as ExchangeConnection\n\
-         from ._query import FunctionCall as FunctionCall\n\
-         from ._query import FunctionInput as FunctionInput\n\
-         from ._query import GroupedQuery as GroupedQuery\n\
-         from ._query import GroupedQueryExplain as GroupedQueryExplain\n\
-         from ._query import NamedQuery as NamedQuery\n\
-         from ._query import Page as Page\n\
-         from ._query import Predicate as Predicate\n\
-         from ._query import ProxyConnection as ProxyConnection\n\
-         from ._query import Query as Query\n\
-         from ._query import QueryExplain as QueryExplain\n\
-         from ._query import QueryCancellation as QueryCancellation\n\
-         from ._query import QueryConnection as QueryConnection\n\
-         from ._query import QueryExecutionResourceLimits as QueryExecutionResourceLimits\n\
-         from ._query import QueryLimits as QueryLimits\n\
-         from ._query import QueryOrder as QueryOrder\n\
-         from ._query import QuerySession as QuerySession\n\
-         from ._query import query as query\n\
-         from ._query import SubtypeBoundVar as SubtypeBoundVar\n\
-         from ._query import connect_proxy as connect_proxy\n\
-         from ._query import count as count\n\
-         from ._query import max_ as max_\n\
-         from ._query import mean as mean\n\
-         from ._query import median as median\n\
-         from ._query import min_ as min_\n\
-         from ._query import std as std\n\
-         from ._query import sum_ as sum_\n";
-    if stub {
-        output.push_str(query_imports);
-    }
+const ARCHIVE_NAMES: &[&str] = &[
+    "decode_archive",
+    "decode_archive_controlled",
+    "encode_archive",
+    "encode_archive_controlled",
+];
+
+fn schema_api(stub: bool) -> String {
+    let mut output = String::new();
     if stub {
         output.push_str(
             "from collections.abc import Mapping\nfrom typing import Final\nfrom type_bridge_core import MigrationCatalog as MigrationCatalog\nfrom type_bridge_core import PlanAuthority as _PlanAuthority\n\n\
@@ -244,8 +174,33 @@ fn render_init(projection: &RuntimeProjection, stub: bool) -> String {
              \x20\x20\x20\x20return _schema_authority[0]\n",
         );
     }
+    output
+}
+
+fn reexport(output: &mut String, module: &str, name: &str) {
+    writeln!(output, "from {module} import {name} as {name}").unwrap();
+}
+
+fn export_list(output: &mut String, mut names: Vec<String>) {
+    names.sort();
+    output.push_str("\n__all__: tuple[str, ...] = (\n");
+    for name in names {
+        writeln!(output, "    \"{name}\",").unwrap();
+    }
+    output.push_str(")\n");
+}
+
+fn render_legacy(projection: &RuntimeProjection) -> String {
+    let mut output = String::from("from . import _adapters as _adapters\n");
+    for name in PUBLIC_RUNTIME_NAMES.iter().chain(ARCHIVE_NAMES) {
+        reexport(&mut output, ".._runtime", name);
+    }
+    for name in PUBLIC_SCHEMA_NAMES {
+        reexport(&mut output, "..", name);
+    }
     let mut exports = PUBLIC_RUNTIME_NAMES
         .iter()
+        .chain(ARCHIVE_NAMES)
         .chain(PUBLIC_QUERY_NAMES)
         .chain(PUBLIC_SCHEMA_NAMES)
         .map(|name| (*name).to_owned())
@@ -318,20 +273,15 @@ fn render_init(projection: &RuntimeProjection, stub: bool) -> String {
         import(&mut output, &name);
         exports.push(name);
     }
-    if !stub {
-        output.push_str(query_imports);
+    for name in PUBLIC_QUERY_NAMES {
+        reexport(&mut output, ".._query", name);
     }
-    exports.sort();
-    output.push_str("\n__all__: tuple[str, ...] = (\n");
-    for name in exports {
-        let _ = writeln!(output, "    \"{name}\",");
-    }
-    output.push_str(")\n");
+    export_list(&mut output, exports);
     output
 }
 
 fn import(output: &mut String, name: &str) {
-    let _ = writeln!(output, "from ._models import {name} as {name}");
+    reexport(output, ".._models", name);
 }
 
 fn render_schema(projection: &RuntimeProjection) -> Result<String, Diagnostic> {

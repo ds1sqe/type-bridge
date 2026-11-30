@@ -1,23 +1,20 @@
-"""Compose a generated multi-type query with field and role tokens."""
+"""Select employees and their employment using a role comparison."""
 
 import asyncio
 
-from app_models import Age, Employment, Person
-
-from type_bridge import Database
+from app_models import DirectConnectionPolicy, Employment, Person, connect_async, select
 
 
 async def main() -> None:
-    db = Database(address="localhost:1729", database="typebridge-examples")
-    db.connect()
-    session = Person.query(db)
-    person = session.exact(Person)
-    employment = session.exact(Employment)
-    employee = employment.role(Employment.employee).links(person)
-    adults = person.field(Person.age).ge(Age(18))
-    rows = await session.select(person, employment).where(employee, adults).rows(limit=100)
-    for employee_model, employment_model in rows:
-        print(employee_model.person_id.value, employment_model.position.value)
+    policy = DirectConnectionPolicy("localhost:1729", "typebridge-examples")
+    db = await connect_async(policy)
+    try:
+        adults = Person.where(Person.age >= 18).sort(Person.person_id).limit(100)
+        jobs = Employment.where(Employment.employee == adults)
+        for person, job in await db.read(select(adults, jobs)):
+            print(person.person_id.value, job.position.value)
+    finally:
+        await db.close()
 
 
 if __name__ == "__main__":

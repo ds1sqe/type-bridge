@@ -20,8 +20,7 @@ the connected `migration apply` command. The preceding check, generation, and
 migration authoring commands remain offline.
 
 The manifest emits Python, TypeScript, and Rust packages from one captured
-workspace. Each package privately embeds the same verified authority, so its
-generated managers and query sessions need no standalone JSON file.
+workspace. Each package embeds the verified schema authority used by its generated operations.
 
 For the Python examples, expose the generated package and run any journey:
 
@@ -39,9 +38,8 @@ uv run python examples/advanced/crud_07_chainable_operations.py
 uv run python examples/advanced/query_01_expressions.py
 ```
 
-All data values, model classes, managers, fields, and roles in those scripts
-come from `app_models`, the generated package. Connection primitives come from
-`type_bridge`.
+The scripts import model classes, step operations and connection factories from
+`app_models`, the generated package.
 
 ## Where schema concepts live
 

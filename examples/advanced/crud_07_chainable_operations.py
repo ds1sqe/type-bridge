@@ -1,25 +1,17 @@
-"""Fetch filtered models, then update and delete them in bulk."""
+"""Update matching adults and delete matching minors."""
 
-from app_models import Age, Aliases, Person
+from contextlib import closing
 
-from type_bridge import Database
-
-
-def add_adult_alias(person: Person) -> None:
-    person.aliases = (*person.aliases, Aliases("adult"))
+from app_models import DirectConnectionPolicy, Person, connect
 
 
 def main() -> None:
-    db = Database(address="localhost:1729", database="typebridge-examples")
-    db.connect()
-    manager = Person.manager(db)
-    adults = manager.filter(age__gte=Age(18)).all()
-    for person in adults:
-        add_adult_alias(person)
-    updated = manager.update_many(adults)
-    minors = manager.filter(age__lt=Age(18)).all()
-    deleted = manager.delete_many(minors)
-    print("updated:", updated.count, "deleted:", len(deleted))
+    policy = DirectConnectionPolicy("localhost:1729", "typebridge-examples")
+    with closing(connect(policy)) as db:
+        adults = Person.where(Person.age >= 18)
+        updated = db.write(adults.set(age=Person.age + 1))
+        deleted = db.write(Person.where(Person.age < 18).delete())
+        print("updated:", len(updated), "deleted:", len(deleted))
 
 
 if __name__ == "__main__":

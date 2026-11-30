@@ -1,6 +1,6 @@
 """An atomic purchase, shared by the strict consumer and the live provider tests."""
 
-from shop.models import Account, Item, OrderLine, plan
+from shop import Account, Item, OrderLine, plan
 
 from type_bridge.steps import AsyncStepConnection, StepConnection
 

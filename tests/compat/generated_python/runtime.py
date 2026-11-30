@@ -61,7 +61,10 @@ def main() -> None:
             raise AssertionError(f"removed handwritten root export is present: {name}")
     legacy = importlib.import_module("generated_package._legacy")
     assert legacy.Person is importlib.import_module("generated_package._models").Person
-    assert legacy.Person is not importlib.import_module("generated_package.models").Person
+    models = importlib.import_module("generated_package.models")
+    assert generated.Person is models.Person and generated.Person is not legacy.Person
+    assert generated.connect is models.connect and generated.plan is models.plan
+    assert not hasattr(generated.Person, "manager")
     for name in ("Database", "Plan", "PlanBuilder"):
         if not hasattr(legacy._adapters, name):
             raise AssertionError(f"legacy staged operation is missing: {name}")
@@ -71,6 +74,7 @@ def main() -> None:
         ("type_bridge", type_bridge, artifact_root),
         ("type_bridge_core", type_bridge_core, artifact_root),
         ("generated_package", generated, generated_root),
+        ("generated_package.models", models, generated_root),
         ("generated_package._legacy", legacy, generated_root),
     ):
         paths = module_paths(module)

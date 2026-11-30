@@ -2,8 +2,8 @@
 
 from typing import assert_type
 
-from generated_package.models import Person
-from input_models.models import Item, Sample, functions
+from generated_package import Person
+from input_models import Item, Sample, functions
 from type_bridge_core import TypeBridgeError
 
 from type_bridge import model_values as mv

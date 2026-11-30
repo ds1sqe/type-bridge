@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import assert_type
 
-from generated_package import models as inputs
+import generated_package as inputs
 from generated_package._legacy import (
     Actor,
     Aliases,

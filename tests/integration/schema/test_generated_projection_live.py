@@ -3673,7 +3673,7 @@ def _step_package(stage: Path, schema: str, package: str) -> Iterator[ModuleType
         patch.syspath_prepend(str(stage))
         patch.syspath_prepend(str(ACCEPTANCE_DIRECTORY))
         try:
-            yield importlib.import_module(f"{package}.models")
+            yield importlib.import_module(package)
         finally:
             for name in tuple(sys.modules):
                 if name == package or name.startswith(f"{package}."):
@@ -3829,7 +3829,7 @@ def shop_connections(
         transaction_type="schema",
     )
     shop = importlib.import_module("shop._legacy")
-    m = importlib.import_module("shop.models")
+    m = importlib.import_module("shop")
     with ExitStack() as stack:
         if request.param == "direct":
             policy = m.DirectConnectionPolicy(

@@ -1,15 +1,15 @@
-"""Delete generated models by an explicit generated filter."""
+"""Delete a person by key."""
 
-from app_models import Person, PersonId
+from contextlib import closing
 
-from type_bridge import Database
+from app_models import DirectConnectionPolicy, Person, connect
 
 
 def main() -> None:
-    db = Database(address="localhost:1729", database="typebridge-examples")
-    db.connect()
-    deleted = Person.manager(db).filter(person_id=PersonId("alan")).delete()
-    print("deleted:", deleted)
+    policy = DirectConnectionPolicy("localhost:1729", "typebridge-examples")
+    with closing(connect(policy)) as db:
+        deleted = db.write(Person.get("alan").delete())
+        print("deleted:", deleted)
 
 
 if __name__ == "__main__":

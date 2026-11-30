@@ -3,14 +3,6 @@
     "count": 1,
     "owner": "11.10"
   },
-  "probe tests/typing/public_surface.py blocking-result assert_type(blocking(session), Any)": {
-    "count": 1,
-    "owner": "11.10"
-  },
-  "probe tests/typing/public_surface.py unknown-filter Person.manager(db).filter(nonexistent_field=1)": {
-    "count": 1,
-    "owner": "11.8"
-  },
   "probe type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/negative.ts unknown-filter exactPersonManager.filter({ nonexistent_field: Score.create(1n) });": {
     "count": 1,
     "owner": "11.8"

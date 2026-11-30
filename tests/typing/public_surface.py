@@ -1,14 +1,11 @@
 """Strict consumer probes, staged beside the freshly generated acceptance package."""
 
-from typing import Any, assert_type
+from typing import assert_type
 
 from generated_package import (
-    Page,
     Person,
-    ProjectedModelManager,
-    Score,
-    count,
     open_migration_catalog,
+    select,
 )
 from type_bridge_core import (
     JsonValue,
@@ -19,15 +16,12 @@ from type_bridge_core import (
     PyManagedDatabaseDeletionPlan,
     Rows,
     Transaction,
-    blocking,
 )
 
 from type_bridge import (
-    BatchWriteResult,
     CommitConflict,
     CommitOutcomeUnknown,
     CommitRejected,
-    Connection,
     Database,
     ErrorCategory,
     ErrorCode,
@@ -42,22 +36,19 @@ from type_bridge import (
     StagedResultRef,
     TransactionContext,
     TypeBridgeError,
-    WriteResult,
     debug,
 )
 from type_bridge.migration import MigrationTransaction, migration_state_schema
 from type_bridge.plan import Handle, Value
-from type_bridge.plan.core import PlanBuilder, PlanThing
+from type_bridge.plan.core import PlanBuilder
 from type_bridge.typedb_driver import Credentials, DriverOptions, create_driver_options
 
 
 async def public_surface(
     db: Database,
-    person: Person,
     plan: Plan[int],
     authority: PlanAuthority,
     result: StagedResultRef,
-    connection: Connection,
     rejected: CommitRejected | CommitOutcomeUnknown | CommitConflict,
     raw: RawQueryError,
     error: TypeBridgeError,
@@ -86,7 +77,6 @@ async def public_surface(
     assert_type(catalog.fingerprint_json(), str)
 
     def forward(transaction: MigrationTransaction) -> None:
-        assert_type(Person.manager(transaction), ProjectedModelManager[Person])
         assert_type(transaction.execute_query("match $x isa thing;"), dict[str, JsonValue])
 
     assert_type(catalog.register("typing", forward), None)
@@ -94,42 +84,15 @@ async def public_surface(
         db.plan_database_delete_controlled(cancellation=MigrationCancellation()),
         PyManagedDatabaseDeletionPlan,
     )
-    assert_type(Plan.builder().exact(Person), PlanThing[Person])
-    assert_type(Plan.builder().insert(Person).thing(), PlanThing[Person])
+    people = Person.where(Person.score > 0)
+    assert_type(db.read(people), list[Person])
+    assert_type(db.read(Person.get("ada")), Person | None)
+    assert_type(db.read(select(people)), list[tuple[Person]])
+    assert_type(db.read(people.count()), int)
+    assert_type(people.explain(), ExecutionProgramExplanation)
     assert_type(Rows([{"nested": [None, {"value": 3}]}]).rows, list[dict[str, JsonValue]])
-    assert_type(Person.manager(db), ProjectedModelManager[Person])
-    assert_type(Person.manager(db).insert(person), WriteResult[Person])
-    assert_type(Person.manager(db).insert_many([person]), BatchWriteResult[Person])
-    session = Person.query(db)
-    root = session.exact(Person)
-    query = session.select(root)
-    assert_type(await query.one(), Person)
-    assert_type(await query.first(), Person | None)
-    assert_type(await query.rows(limit=1), list[Person])
-    assert_type(await query.count_by(root), int)
-    assert_type(await query.exists_by(root), bool)
-    assert_type(await query.count(), int)
-    assert_type(await query.exists(), bool)
-    assert_type(await query.sort(root.score.asc()).first(), Person | None)
     assert_type(Plan.builder().build_staged(authority, [], [result]), StagedPlan)
     assert_type(result.source_column, int)
-    assert_type(Person.manager(connection), ProjectedModelManager[Person])
-    manager = Person.manager(db)
-    assert_type(manager.filter(iid=Iid("0x1")), ProjectedModelManager[Person])
-    assert_type(manager.get_by_iid(Iid("0x1")), Person | None)
-    assert_type(manager.update(person), WriteResult[Person])
-    assert_type(manager.delete(person), Person)
-    assert_type(await query.page_by(root, limit=1), Page[Person])
-    assert_type(await query.reduce(count(root)), tuple[int])
-    grouped = query.group_by(root.field(Person.score))
-    assert_type(await grouped.reduce(count(root)), tuple[tuple[Score, tuple[int]], ...])
-    assert_type(query.explain.rows(limit=1), ExecutionProgramExplanation)
-    assert_type(query.explain.page_by(root, limit=1), ExecutionProgramExplanation)
-    assert_type(query.explain.reduce(count(root)), ExecutionProgramExplanation)
-    assert_type(grouped.explain.reduce(count(root)), ExecutionProgramExplanation)
-    assert_type(manager.explain.insert(person), ExecutionProgramExplanation)
-    assert_type(manager.explain.delete(Iid("0x1")), ExecutionProgramExplanation)
-    assert_type(manager.where().explain.count(), ExecutionProgramExplanation)
     with db.transaction() as transaction:
         assert_type(transaction, TransactionContext)
     with db.staged_transaction() as staged:
@@ -138,11 +101,6 @@ async def public_surface(
         assert_type(pending.result(), int)
         assert_type(pending.documents(), list[dict[str, JsonValue]])
     assert_type(debug.flush(), None)
-
-    # Move a fixed rejected-call probe into negative.py.
-    # Expected holes: narrowing these results or rejecting these calls retires the probe.
-    assert_type(blocking(session), Any)  # known-gap: blocking-result
-    Person.manager(db).filter(nonexistent_field=1)  # known-gap: unknown-filter
 
 
 def heterogeneous_plan_rows(

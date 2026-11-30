@@ -60,17 +60,25 @@ const MODEL_MEMBER_RESERVED_NAMES: &[&str] = &[
     "where",
 ];
 
-fn member_name(raw: &str, occupied: &BTreeSet<&str>) -> String {
+struct MemberNamespace<'a> {
+    fields_and_roles: BTreeSet<&'a str>,
+    annotation_names: BTreeSet<String>,
+}
+
+fn member_name(raw: &str, occupied: &MemberNamespace<'_>) -> String {
     // Runtime/Pydantic names apply only to this family. Leave the legacy
     // projection (and therefore its record and query fingerprints) untouched.
     let mut name = if raw.starts_with('_') || raw.starts_with("model_") {
         format!("field_{raw}")
-    } else if MODEL_MEMBER_RESERVED_NAMES.contains(&raw) {
+    } else if MODEL_MEMBER_RESERVED_NAMES.contains(&raw) || occupied.annotation_names.contains(raw)
+    {
         format!("{raw}_")
     } else {
         return raw.to_owned();
     };
-    while occupied.contains(name.as_str()) {
+    while occupied.fields_and_roles.contains(name.as_str())
+        || occupied.annotation_names.contains(&name)
+    {
         name.push('_');
     }
     name
@@ -78,8 +86,17 @@ fn member_name(raw: &str, occupied: &BTreeSet<&str>) -> String {
 
 // Allocate against the entire projection so an inherited member keeps its
 // spelling when a subtype also declares the candidate escaped name.
-fn occupied_names(projection: &RuntimeProjection) -> BTreeSet<&str> {
-    projection
+fn occupied_names(projection: &RuntimeProjection) -> MemberNamespace<'_> {
+    // Pydantic resolves annotations in class scope. A field with a type's
+    // name would hide the type behind its default (e.g. Links: Links | None).
+    let mut annotation_names = BTreeSet::from(["list".to_owned()]);
+    for model in projection.models().values() {
+        annotation_names.insert(model.target_name().as_str().to_owned());
+        if let Some(name) = model.reference_read().target_name() {
+            annotation_names.insert(name.as_str().to_owned());
+        }
+    }
+    let fields_and_roles = projection
         .models()
         .values()
         .flat_map(|model| {
@@ -96,7 +113,11 @@ fn occupied_names(projection: &RuntimeProjection) -> BTreeSet<&str> {
                         .map(|t| t.target_name().as_str()),
                 )
         })
-        .collect()
+        .collect();
+    MemberNamespace {
+        fields_and_roles,
+        annotation_names,
+    }
 }
 
 pub(crate) fn member_escapes(
@@ -194,7 +215,7 @@ struct Module<'a> {
     projection: &'a RuntimeProjection,
     owners: &'a BTreeMap<String, String>,
     module: &'a str,
-    occupied: &'a BTreeSet<&'a str>,
+    occupied: &'a MemberNamespace<'a>,
     deps: BTreeSet<String>,
     field_types: BTreeMap<String, String>,
     seen: BTreeSet<String>,
@@ -1113,7 +1134,7 @@ pub(super) fn emit(
             ));
         }
     }
-    for name in [
+    let steps = [
         "plan",
         "select",
         "optional",
@@ -1127,7 +1148,8 @@ pub(super) fn emit(
         "median",
         "std",
         "reachable",
-    ] {
+    ];
+    for name in steps {
         writeln!(init, "from type_bridge.steps import {name} as {name}").unwrap();
     }
     let functions = emit_step_functions(proj, &mut files)?;
@@ -1187,6 +1209,57 @@ pub(super) fn emit(
     init.push_str(factories);
     init.push_str(functions_import);
     files.push(("models/__init__.py".into(), finish(init)));
+    for stub in [false, true] {
+        let mut root = super::schema_api(stub);
+        if !stub {
+            // The native connection factories use the projection installed by _models.
+            root.push_str("from . import _models as _models\n");
+        }
+        let mut exports: Vec<String> = super::PUBLIC_SCHEMA_NAMES
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        for (module, names) in [
+            ("._runtime", super::ARCHIVE_NAMES),
+            ("._runtime", &["CrudEvent", "CrudHook", "HookCancelled"][..]),
+            (
+                "type_bridge_core",
+                &["QueryCancellation", "QueryExecutionResourceLimits"][..],
+            ),
+        ] {
+            for name in names {
+                super::reexport(&mut root, module, name);
+                exports.push(name.to_string());
+            }
+        }
+        for id in proj.emission().structs() {
+            let name = proj.structs()[id].target_name().as_str();
+            super::reexport(&mut root, "._models", name);
+            exports.push(name.to_owned());
+        }
+        for name in owners
+            .keys()
+            .map(String::as_str)
+            .chain(steps)
+            .chain([
+                "DirectConnectionPolicy",
+                "DirectTlsMode",
+                "connect",
+                "connect_async",
+                "connect_proxy",
+                "connect_proxy_async",
+            ])
+            .chain(functions.then_some("functions"))
+        {
+            super::reexport(&mut root, ".models", name);
+            exports.push(name.to_owned());
+        }
+        super::export_list(&mut root, exports);
+        files.push((
+            format!("__init__.py{}", if stub { "i" } else { "" }),
+            finish(root),
+        ));
+    }
     Ok(files)
 }
 
@@ -1285,7 +1358,10 @@ mod tests {
 
     #[test]
     fn reserve_class_and_binding_names_even_for_unescaped_projection_tokens() {
-        let occupied = BTreeSet::from(["iid", "where", "where_"]);
+        let occupied = MemberNamespace {
+            fields_and_roles: BTreeSet::from(["iid", "where", "where_"]),
+            annotation_names: BTreeSet::new(),
+        };
         assert_eq!(member_name("iid", &occupied), "iid_");
         assert_eq!(member_name("where", &occupied), "where__");
         assert_eq!(member_name("where_", &occupied), "where_");
