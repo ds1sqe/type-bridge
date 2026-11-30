@@ -18,7 +18,6 @@ use crate::query_execution_limits::{
 };
 use crate::query_plan_exec::PlanAnswer;
 use crate::session::backend::AnswerCancellation;
-use rand_core::{OsRng, RngCore};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU8, Ordering},
@@ -467,7 +466,7 @@ pub(crate) fn prepare_remote_model_query_with_policy(
     }
     let plans = stack.staged_entries(authority.declared(), held.bytes, hydration_supported)?;
     let mut nonce = [0u8; 16];
-    OsRng.fill_bytes(&mut nonce);
+    getrandom::fill(&mut nonce).expect("OS randomness for a staged request nonce");
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| {
         Diagnostic::new(
             ErrorCode::QUERY_REMOTE_CLOCK,

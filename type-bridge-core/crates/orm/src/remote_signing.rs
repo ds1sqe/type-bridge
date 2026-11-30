@@ -1,7 +1,7 @@
 //! Ed25519 authentication for staged plan replies.
 
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
-use rand_core::OsRng;
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use std::sync::Arc;
 use type_bridge_contract::query_remote::{
     RemoteReplySignature, RemoteReplySigner, RemoteReplySigningDigest, RemoteReplyVerifier,
@@ -16,7 +16,7 @@ impl RemoteReplySigningKey {
     /// Generate one fresh signer for a standalone executor lifetime.
     #[must_use]
     pub fn generate() -> Self {
-        Self(Arc::new(SigningKey::generate(&mut OsRng)))
+        Self(Arc::new(SigningKey::generate(&mut UnwrapErr(SysRng))))
     }
 
     /// Construct a signer from an explicitly managed secret seed.

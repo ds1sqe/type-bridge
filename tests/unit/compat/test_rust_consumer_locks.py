@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts.ci import refresh_rust_consumer_locks as consumer_locks
 from scripts.ci.refresh_rust_consumer_locks import FIXTURES, validate_registry_changes
 
 
@@ -44,6 +45,27 @@ def test_named_update_does_not_authorize_another_package() -> None:
         validate_registry_changes(
             before, lock(("selected", "1.1.0", "new"), ("other", "1.1.0", "new")), {"selected"}
         )
+
+
+def test_refresh_accepts_explicitly_retired_pins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "Cargo.lock"
+    path.write_bytes(lock(("retired", "1.0.0", "old"), ("bumped", "1.0.0", "old")))
+    resolved = lock(("bumped", "2.0.0", "new"))
+    monkeypatch.setattr(consumer_locks, "ROOT", tmp_path)
+    monkeypatch.setattr(consumer_locks, "FIXTURES", [("Cargo.lock", "probe", "provider")])
+
+    def resolve(_toolchain: str, arguments: list[str]) -> None:
+        assert arguments[0] == "metadata"
+        Path(arguments[-1]).with_name("Cargo.lock").write_bytes(resolved)
+
+    monkeypatch.setattr(consumer_locks, "cargo", resolve)
+    result = consumer_locks.refresh(
+        check=False, updates=["retired", "bumped@1.0.0"], toolchain="1.94.1"
+    )
+    assert result == 0
+    assert path.read_bytes() == resolved
 
 
 def test_every_maintained_consumer_lock_is_covered() -> None:

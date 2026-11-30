@@ -28,8 +28,8 @@ table.
 
 | Component | Exact version | License |
 | --- | --- | --- |
-| `ed25519-dalek` | 2.2.0 | BSD-3-Clause; exact upstream license text reproduced below |
-| `curve25519-dalek` | 4.1.3 | BSD-3-Clause; exact upstream license text, including the original Go-derived portions notice, reproduced below |
+| `ed25519-dalek` | 3.0.0 | BSD-3-Clause; exact upstream license text reproduced below |
+| `curve25519-dalek` | 5.1.0 | BSD-3-Clause; exact upstream license text reproduced below |
 
 The official 3.14.0 Rust driver is currently the newest non-yanked stable
 3.14.x release and is exercised against TypeDB Server 3.14.0. There is no
@@ -629,7 +629,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
 
-## ed25519-dalek 2.2.0 — BSD 3-Clause License
+## ed25519-dalek 3.0.0 — BSD 3-Clause License
 
 Copyright (c) 2017-2019 isis agora lovecruft. All rights reserved.
 
@@ -660,10 +660,11 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## curve25519-dalek 4.1.3 — BSD 3-Clause License
+## curve25519-dalek 5.1.0 — BSD 3-Clause License
 
 Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.
 Copyright (c) 2016-2021 Henry de Valence. All rights reserved.
+Copyright (c) 2025-2026 The Beneficial AI Foundation. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
@@ -692,42 +693,6 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-========================================================================
-
-Portions of curve25519-dalek were originally derived from Adam Langley's
-Go ed25519 implementation, found at <https://github.com/agl/ed25519/>,
-under the following licence:
-
-========================================================================
-
-Copyright (c) 2012 The Go Authors. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-   * Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
-   * Redistributions in binary form must reproduce the above
-copyright notice, this list of conditions and the following disclaimer
-in the documentation and/or other materials provided with the
-distribution.
-   * Neither the name of Google Inc. nor the names of its
-contributors may be used to endorse or promote products derived from
-this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
-IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
-TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
-PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
-OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
-EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
 <!-- BEGIN GENERATED RUST DEPENDENCY NOTICE -->
 ## Locked Rust dependency closure
 
@@ -749,7 +714,7 @@ and fails the byte-for-byte CI freshness check.
 - Server root: `crates/server/Cargo.toml` with default features
 - Release targets: `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`
 - Excluded from this package inventory: build-only and development-only dependencies, plus private TypeBridge-authored crates covered by the MIT section
-- Closure fingerprint: `sha256:e41a4f03c1df7483f0b4303d1c58a21fac9400b8910a6cef20dda0a249adf662`
+- Closure fingerprint: `sha256:1f677f21efda403b51177ef82d53b78707f947052368cf14a207e8bfc8378755`
 
 Every evaluated package's complete cargo-about-resolved SPDX expression is retained
 below. The
@@ -786,6 +751,7 @@ bytes actually reproduced in this notice.
 | `base64` | `0.22.1` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:0dd882e53de11566d50f8e8e2d5a651bcf3fabee4987d70f306233cf39094ba7` |
 | `bitflags` | `2.11.0` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb` |
 | `block-buffer` | `0.10.4` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:d5c22aa3118d240e877ad41c5d9fa232f9c77d757d4aac0c2f943afc0a95e0ef` |
+| `block-buffer` | `0.12.1` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:98181e7249d0c01737645ec982499ce99a0f07eb8f7d625b8840d799d10dbc01` |
 | `bytes` | `1.11.1` | Python, Node, CLI, C, Server | `crates.io` | `MIT` | `MIT@sha256:45f522cacecb1023856e46df79ca625dfc550c94910078bd8aec6e02880b3d42` |
 | `cap-fs-ext` | `4.0.3` | Python, Node, CLI, C, Server | `crates.io` | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | `MIT@sha256:23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3` |
 | `cap-primitives` | `4.0.3` | Python, Node, CLI, C, Server | `crates.io` | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | `MIT@sha256:23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3` |
@@ -812,13 +778,15 @@ bytes actually reproduced in this notice.
 | `crossbeam-queue` | `0.3.12` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:5734ed989dfca1f625b40281ee9f4530f91b2411ec01cb748223e7eb87e201ab` |
 | `crossbeam-utils` | `0.8.21` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:5734ed989dfca1f625b40281ee9f4530f91b2411ec01cb748223e7eb87e201ab` |
 | `crypto-common` | `0.1.7` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:3521672491a3479422d5fe1aca6645dd2984090f85da6e5205abfb18fb7a6897` |
+| `crypto-common` | `0.2.2` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:d2e7ec5355c96eeade56b09187ceb48a6a30299da3ce7531a66d3d11405ab963` |
 | `ctor` | `1.0.13` | Node | `crates.io` | `Apache-2.0 OR MIT` | `MIT@sha256:fd80a26fbb3f644af1fa994134446702932968519797227e07a1368dea80f0bc` |
-| `curve25519-dalek` | `4.1.3` | Python, Node, CLI, C, Server | `crates.io` | `BSD-3-Clause` | `BSD-3-Clause@sha256:cca0bd3c4fcdba74145ef9d49c62337e2c9fbf9368288f11d0547f1b0273219f` |
+| `curve25519-dalek` | `5.1.0` | Python, Node, CLI, C, Server | `crates.io` | `BSD-3-Clause` | `BSD-3-Clause@sha256:9a4eec2812a40c48df5d728f1829c7ca081178ff4baad9ba2c5ff424bf656077` |
 | `curve25519-dalek-derive` | `0.1.1` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3` |
 | `digest` | `0.10.7` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:9e0dfd2dd4173a530e238cb6adb37aa78c34c6bc7444e0e10c1ab5d8881f63ba` |
+| `digest` | `0.11.3` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:af59cea35d7f5e2777a713b8d155d65efa2c339eb43f3c14e868c6ac8506edad` |
 | `displaydoc` | `0.2.6` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3` |
-| `ed25519` | `2.2.3` | Python, Node, CLI, C, Server | `crates.io` | `Apache-2.0 OR MIT` | `MIT@sha256:b3470648aff02beb36d7a53240fc9260ed80ed93bd43bace6b67d7ef7336ee33` |
-| `ed25519-dalek` | `2.2.0` | Python, Node, CLI, C, Server | `crates.io` | `BSD-3-Clause` | `BSD-3-Clause@sha256:7a313964a6e050794d2ad57f4863c11f6bbe055c0ae6ce2cf3b9fc45150bada3` |
+| `ed25519` | `3.0.0` | Python, Node, CLI, C, Server | `crates.io` | `Apache-2.0 OR MIT` | `MIT@sha256:9aa4f92bfcde293ebeca9e2379fa18d1d61f000977da144c7b74c2986c9b6466` |
+| `ed25519-dalek` | `3.0.0` | Python, Node, CLI, C, Server | `crates.io` | `BSD-3-Clause` | `BSD-3-Clause@sha256:7a313964a6e050794d2ad57f4863c11f6bbe055c0ae6ce2cf3b9fc45150bada3` |
 | `either` | `1.15.0` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545` |
 | `equivalent` | `1.0.2` | Python, Node, CLI, C, Server | `crates.io` | `Apache-2.0 OR MIT` | `MIT@sha256:7365cc8878a1d7ce155a58c4ca09c3d7a6be413efa5334a80ea842912b669349` |
 | `errno` | `0.3.14` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:8764a597675778ddfd4e25f81b08a05dbcf089ac05662df7613fe67f150e3aa2` |
@@ -852,6 +820,7 @@ bytes actually reproduced in this notice.
 | `http-body-util` | `0.1.3` | Python, Node, CLI, C, Server | `crates.io` | `MIT` | `MIT@sha256:b843fb7430efdf9732c834b6814beda44fccf3f0ddf7c9e030b39da17f6b159c` |
 | `httparse` | `1.10.1` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:391a5396cec6230bfabd4ef4eb2350eb895bc5efce377a2218f5702ed020d3e3` |
 | `httpdate` | `1.0.3` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:934887691e05d69d7c86ad3f2c360980fa30c15b035e351f3c9865e99da4debc` |
+| `hybrid-array` | `0.4.15` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:70c9d40f1f9545c3f133b8a67206e89da850f6468eed072281bb3701514114a9` |
 | `hyper` | `1.9.0` | Python, Node, CLI, C, Server | `crates.io` | `MIT` | `MIT@sha256:2d01890414494742ba4a509fcec8efa40f6d8be22cbd72be7cff08d6fda4ec89` |
 | `hyper-timeout` | `0.5.2` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:cc87cc2020d8b17220b5a4e500d7952b0601c7903ee36cfd00eb8ed6ffdcd0f5` |
 | `hyper-util` | `0.1.20` | Python, Node, CLI, C, Server | `crates.io` | `MIT` | `MIT@sha256:9e0a97848ea543aef745c98e84fde696a9a3e0735538f6daefdd3cb1942effc1` |
@@ -956,9 +925,10 @@ bytes actually reproduced in this notice.
 | `serde_spanned` | `0.6.9` | Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:6efb0476a1cc085077ed49357026d8c173bf33017278ef440f222fb9cbcb66e6` |
 | `serde_urlencoded` | `0.7.1` | Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:b9eb266294324f672cbe945fe8f2e32f85024f0d61a1a7d14382cdde0ac44769` |
 | `sha2` | `0.10.9` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1` |
+| `sha2` | `0.11.2` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:831e0f43ad0bf014c1c4fec5767aae470434c1d66d6e671be2d823e729063e25` |
 | `sharded-slab` | `0.1.7` | Python, Node, CLI, C, Server | `crates.io` | `MIT` | `MIT@sha256:eafbfa606bc005ed7fd2f623d65af17ffe4ef7c017221ac14405bf4140771ea9` |
 | `signal-hook-registry` | `1.4.8` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:503558bfefe66ca15e4e3f7955b3cb0ec87fd52f29bf24b336af7bd00e946d5c` |
-| `signature` | `2.2.0` | Python, Node, CLI, C, Server | `crates.io` | `Apache-2.0 OR MIT` | `MIT@sha256:b3470648aff02beb36d7a53240fc9260ed80ed93bd43bace6b67d7ef7336ee33` |
+| `signature` | `3.0.0` | Python, Node, CLI, C, Server | `crates.io` | `Apache-2.0 OR MIT` | `MIT@sha256:9aa4f92bfcde293ebeca9e2379fa18d1d61f000977da144c7b74c2986c9b6466` |
 | `simd-adler32` | `0.3.9` | Python, Node, CLI, C, Server | `crates.io` | `MIT` | `MIT@sha256:42a35170233e83e18856792e748de4c1ce4a63b2afce9a370c89ef3fe23f9f2d` |
 | `siphasher` | `1.0.2` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5` |
 | `slab` | `0.4.12` | Python, Node, CLI, C, Server | `crates.io` | `MIT` | `MIT@sha256:8ce0830173fdac609dfb4ea603fdc002c2f4af0dc9b1a005653f5da9cf534b18` |
@@ -1641,11 +1611,12 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE. 
 ~~~~
 
-#### `BSD-3-Clause` — `sha256:cca0bd3c4fcdba74145ef9d49c62337e2c9fbf9368288f11d0547f1b0273219f`
+#### `BSD-3-Clause` — `sha256:9a4eec2812a40c48df5d728f1829c7ca081178ff4baad9ba2c5ff424bf656077`
 
 ~~~~text
 Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.
 Copyright (c) 2016-2021 Henry de Valence. All rights reserved.
+Copyright (c) 2025-2026 The Beneficial AI Foundation. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
@@ -1669,42 +1640,6 @@ PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
 HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
 SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
 TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE. 
-
-========================================================================
-
-Portions of curve25519-dalek were originally derived from Adam Langley's
-Go ed25519 implementation, found at <https://github.com/agl/ed25519/>,
-under the following licence:
-
-========================================================================
-
-Copyright (c) 2012 The Go Authors. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-   * Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
-   * Redistributions in binary form must reproduce the above
-copyright notice, this list of conditions and the following disclaimer
-in the documentation and/or other materials provided with the
-distribution.
-   * Neither the name of Google Inc. nor the names of its
-contributors may be used to endorse or promote products derived from
-this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
-IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
-TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
-PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
-OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
-EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
 PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
 LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
@@ -3193,6 +3128,36 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ~~~~
 
+#### `MIT` — `sha256:70c9d40f1f9545c3f133b8a67206e89da850f6468eed072281bb3701514114a9`
+
+~~~~text
+Copyright (c) 2022-2026 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+~~~~
+
 #### `MIT` — `sha256:7365cc8878a1d7ce155a58c4ca09c3d7a6be413efa5334a80ea842912b669349`
 
 ~~~~text
@@ -3362,6 +3327,39 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+~~~~
+
+#### `MIT` — `sha256:831e0f43ad0bf014c1c4fec5767aae470434c1d66d6e671be2d823e729063e25`
+
+~~~~text
+Copyright (c) 2016-2026 The RustCrypto Project Developers
+Copyright (c) 2016 Artyom Pavlov
+Copyright (c) 2009-2013 Mozilla Foundation
+Copyright (c) 2006-2009 Graydon Hoare
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 ~~~~
 
 #### `MIT` — `sha256:8764a597675778ddfd4e25f81b08a05dbcf089ac05662df7613fe67f150e3aa2`
@@ -3649,6 +3647,66 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ~~~~
 
+#### `MIT` — `sha256:98181e7249d0c01737645ec982499ce99a0f07eb8f7d625b8840d799d10dbc01`
+
+~~~~text
+Copyright (c) 2018-2025 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+~~~~
+
+#### `MIT` — `sha256:9aa4f92bfcde293ebeca9e2379fa18d1d61f000977da144c7b74c2986c9b6466`
+
+~~~~text
+Copyright (c) 2018-2026 RustCrypto Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+~~~~
+
 #### `MIT` — `sha256:9e0a97848ea543aef745c98e84fde696a9a3e0735538f6daefdd3cb1942effc1`
 
 ~~~~text
@@ -3856,6 +3914,37 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ~~~~
 
+#### `MIT` — `sha256:af59cea35d7f5e2777a713b8d155d65efa2c339eb43f3c14e868c6ac8506edad`
+
+~~~~text
+Copyright (c) 2017-2025 RustCrypto Developers
+Copyright (c) 2017 Artyom Pavlov
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+~~~~
+
 #### `MIT` — `sha256:afcbe3b2e6b37172b5a9ca869ee4c0b8cdc09316e5d4384864154482c33e5af6`
 
 ~~~~text
@@ -3913,36 +4002,6 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ~~~~text
 Copyright (c) 2017 h2 authors
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-~~~~
-
-#### `MIT` — `sha256:b3470648aff02beb36d7a53240fc9260ed80ed93bd43bace6b67d7ef7336ee33`
-
-~~~~text
-Copyright (c) 2018-2023 RustCrypto Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -4309,6 +4368,36 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+~~~~
+
+#### `MIT` — `sha256:d2e7ec5355c96eeade56b09187ceb48a6a30299da3ce7531a66d3d11405ab963`
+
+~~~~text
+Copyright (c) 2021-2026 RustCrypto Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 ~~~~
 
 #### `MIT` — `sha256:d5c22aa3118d240e877ad41c5d9fa232f9c77d757d4aac0c2f943afc0a95e0ef`

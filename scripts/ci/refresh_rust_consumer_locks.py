@@ -45,6 +45,13 @@ def registry_pins(body: bytes) -> dict[tuple[str, str, str], str | None]:
     }
 
 
+def registry_specs(body: bytes) -> set[str]:
+    """Cargo package specs that can refer to the exact registry pins in a lock."""
+    return {
+        spec for name, version, _ in registry_pins(body) for spec in (name, f"{name}@{version}")
+    }
+
+
 def validate_registry_changes(before: bytes, after: bytes, allowed: set[str]) -> None:
     """Refuse every changed registry package unless its name was explicitly selected."""
     old, new = registry_pins(before), registry_pins(after)
@@ -187,10 +194,12 @@ def refresh(*, check: bool, updates: list[str], toolchain: str) -> int:
                 toolchain,
                 ["metadata", "--offline", "--format-version=1", "--manifest-path", str(manifest)],
             )
-            names = {key[0] for key in registry_pins(staged.read_bytes())}
-            present |= names
+            # A changed manifest can retire a pin during the initial resolution.
+            # It still needs explicit authorization, but Cargo cannot update it.
+            resolved = registry_specs(staged.read_bytes())
+            present |= registry_specs(original) | resolved
             for spec in updates:
-                if spec.split("@", 1)[0] in names:
+                if spec in resolved:
                     cargo(
                         toolchain,
                         [
@@ -205,7 +214,7 @@ def refresh(*, check: bool, updates: list[str], toolchain: str) -> int:
             regenerated = staged.read_bytes()
             validate_registry_changes(original, regenerated, allowed)
             results.append((path, original, regenerated))
-    if absent := allowed - present:
+    if absent := set(updates) - present:
         raise ValueError(
             "selected registry packages are absent from all consumer graphs: "
             + ", ".join(sorted(absent))

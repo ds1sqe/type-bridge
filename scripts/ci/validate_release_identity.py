@@ -116,8 +116,8 @@ SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 MIT_LICENSE = "MIT"
 APACHE_2_LICENSE = "Apache-2.0"
 MPL_2_LICENSE = "MPL-2.0"
-ED25519_DALEK_BSD_LICENSE = "ed25519-dalek-2.2.0 BSD-3-Clause"
-CURVE25519_DALEK_BSD_LICENSE = "curve25519-dalek-4.1.3 BSD-3-Clause"
+ED25519_DALEK_BSD_LICENSE = "ed25519-dalek-3.0.0 BSD-3-Clause"
+CURVE25519_DALEK_BSD_LICENSE = "curve25519-dalek-5.1.0 BSD-3-Clause"
 NATIVE_NOTICE_BEGIN = "<!-- BEGIN GENERATED RUST DEPENDENCY NOTICE -->"
 NATIVE_NOTICE_END = "<!-- END GENERATED RUST DEPENDENCY NOTICE -->"
 NATIVE_NOTICE_CARGO_ABOUT_VERSION = "0.9.1"
@@ -132,7 +132,7 @@ CANONICAL_LICENSE_DIGESTS = {
     MPL_2_LICENSE: "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04",
     ED25519_DALEK_BSD_LICENSE: ("7b6a19666b1304f2dec9202b0dd2d92ca220558aa23f07d4c5e86dbd271050b9"),
     CURVE25519_DALEK_BSD_LICENSE: (
-        "6737ef630c5e038c2c1d1f45e25f00e51e9493dab7fbfb6b4a3a178e76c8187b"
+        "9a4eec2812a40c48df5d728f1829c7ca081178ff4baad9ba2c5ff424bf656077"
     ),
 }
 
@@ -1235,8 +1235,8 @@ def validate_native_license_bodies(
         "## TypeBridge-authored portions — MIT License",
         "## TypeDB driver portions — Apache License 2.0",
         "## TypeDB protocol portions — Mozilla Public License 2.0",
-        "## ed25519-dalek 2.2.0 — BSD 3-Clause License",
-        "## curve25519-dalek 4.1.3 — BSD 3-Clause License",
+        "## ed25519-dalek 3.0.0 — BSD 3-Clause License",
+        "## curve25519-dalek 5.1.0 — BSD 3-Clause License",
     )
     expected_bodies = (mit, None, None, None, None)
     embedded_license_ids = (
@@ -1272,13 +1272,12 @@ def validate_native_crypto_notice_provenance(workspace_root: Path, notice: str) 
     """Bind reply-authentication notices to the exact resolved dalek versions."""
     expected = {
         "ed25519-dalek": (
-            "2.2.0",
+            "3.0.0",
             "BSD-3-Clause; exact upstream license text reproduced below",
         ),
         "curve25519-dalek": (
-            "4.1.3",
-            "BSD-3-Clause; exact upstream license text, including the original "
-            "Go-derived portions notice, reproduced below",
+            "5.1.0",
+            "BSD-3-Clause; exact upstream license text reproduced below",
         ),
     }
     lock = read_toml(workspace_root / "Cargo.lock", label="Cargo lockfile")

@@ -32,4 +32,4 @@ unicode-ident = "1.0"
 workspace = true
 
 [dev-dependencies]
-ed25519-dalek = "2"
+ed25519-dalek = "3"

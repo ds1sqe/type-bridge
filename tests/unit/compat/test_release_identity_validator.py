@@ -1208,12 +1208,12 @@ def test_native_notice_requires_generated_dependency_appendix(tmp_path: Path) ->
         (
             "Copyright (c) 2017-2019 isis agora lovecruft.",
             "Copyright (c) 2017-2020 isis agora lovecruft.",
-            "ed25519-dalek 2.2.0",
+            "ed25519-dalek 3.0.0",
         ),
         (
             "Copyright (c) 2016-2021 Henry de Valence.",
             "Copyright (c) 2016-2022 Henry de Valence.",
-            "curve25519-dalek 4.1.3",
+            "curve25519-dalek 5.1.0",
         ),
     ],
 )

@@ -5,7 +5,6 @@ use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rand_core::{OsRng, RngCore};
 use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::limits::{MAX_REMOTE_ENVELOPE_BYTES, QueryLimits};
 use type_bridge_contract::query_remote::RemoteCapabilities;
@@ -258,7 +257,7 @@ impl ProxyStaging {
     ) -> Result<StagedRequest, Diagnostic> {
         use type_bridge_contract::query_remote::StagedKind;
         let mut nonce = [0u8; 16];
-        OsRng.fill_bytes(&mut nonce);
+        getrandom::fill(&mut nonce).expect("OS randomness for a staged request nonce");
         let nonce = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)

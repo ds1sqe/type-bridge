@@ -35,7 +35,7 @@ default = []
 perf-stages = ["dep:type-bridge-perf-stages"]
 
 [dev-dependencies]
-ed25519-dalek = "=2.2.0"
+ed25519-dalek = "=3.0.0"
 sha2 = "0.10"
 
 [lints]

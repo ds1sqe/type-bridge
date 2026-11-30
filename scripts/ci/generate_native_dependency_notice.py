@@ -44,7 +44,7 @@ EXPECTED_TARGETS = (
     "aarch64-pc-windows-msvc",
 )
 EXPECTED_WORKAROUNDS = ("chrono", "prost", "ring", "rustix", "rustls")
-CURVE25519_LICENSE_CHECKSUM = "cca0bd3c4fcdba74145ef9d49c62337e2c9fbf9368288f11d0547f1b0273219f"
+CURVE25519_LICENSE_CHECKSUM = "9a4eec2812a40c48df5d728f1829c7ca081178ff4baad9ba2c5ff424bf656077"
 MINIZ_OXIDE_LICENSE_CHECKSUM = "799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d"
 EXCEPTION_MARKERS: Mapping[str, tuple[str, ...]] = {
     "LLVM-exception": ("LLVM Exceptions to the Apache 2.0 License",),

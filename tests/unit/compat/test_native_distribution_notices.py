@@ -39,8 +39,8 @@ def test_notice_pins_official_sources_and_complete_license_texts() -> None:
     for identity in (
         "official `typedb-driver` 3.14.0",
         "official `typedb-protocol` 3.14.0",
-        "`ed25519-dalek` | 2.2.0",
-        "`curve25519-dalek` | 4.1.3",
+        "`ed25519-dalek` | 3.0.0",
+        "`curve25519-dalek` | 5.1.0",
     ):
         assert identity in notice
 
@@ -61,23 +61,23 @@ def test_notice_pins_official_sources_and_complete_license_texts() -> None:
     assert "Mozilla Public License Version 2.0" in notice
     assert 'Exhibit B - "Incompatible With Secondary Licenses" Notice' in notice
 
-    ed25519 = notice.split("## ed25519-dalek 2.2.0 — BSD 3-Clause License\n\n", 1)[1].split(
-        "\n\n## curve25519-dalek 4.1.3 — BSD 3-Clause License", 1
+    ed25519 = notice.split("## ed25519-dalek 3.0.0 — BSD 3-Clause License\n\n", 1)[1].split(
+        "\n\n## curve25519-dalek 5.1.0 — BSD 3-Clause License", 1
     )[0]
-    curve25519 = notice.split("## curve25519-dalek 4.1.3 — BSD 3-Clause License\n\n", 1)[1].split(
+    curve25519 = notice.split("## curve25519-dalek 5.1.0 — BSD 3-Clause License\n\n", 1)[1].split(
         "\n\n<!-- BEGIN GENERATED RUST DEPENDENCY NOTICE -->", 1
     )[0]
     assert hashlib.sha256((ed25519.strip() + "\n").encode()).hexdigest() == (
         "7b6a19666b1304f2dec9202b0dd2d92ca220558aa23f07d4c5e86dbd271050b9"
     )
     assert hashlib.sha256((curve25519.strip() + "\n").encode()).hexdigest() == (
-        "6737ef630c5e038c2c1d1f45e25f00e51e9493dab7fbfb6b4a3a178e76c8187b"
+        "9a4eec2812a40c48df5d728f1829c7ca081178ff4baad9ba2c5ff424bf656077"
     )
 
     lock = tomllib.loads((ROOT / "type-bridge-core/Cargo.lock").read_text(encoding="utf-8"))
     locked = {(package["name"], package["version"]) for package in lock["package"]}
-    assert ("ed25519-dalek", "2.2.0") in locked
-    assert ("curve25519-dalek", "4.1.3") in locked
+    assert ("ed25519-dalek", "3.0.0") in locked
+    assert ("curve25519-dalek", "5.1.0") in locked
 
 
 def test_generated_notice_covers_locked_compound_and_platform_licenses() -> None:
@@ -105,8 +105,8 @@ def test_generated_notice_covers_locked_compound_and_platform_licenses() -> None
         "`subtle` | `2.6.1`",
         "`icu_collections` | `2.2.0`",
         "`Unicode-3.0`",
-        "`curve25519-dalek` | `4.1.3`",
-        "BSD-3-Clause@sha256:cca0bd3c4fcdba74145ef9d49c62337e2c9fbf9368288f11d0547f1b0273219f",
+        "`curve25519-dalek` | `5.1.0`",
+        "BSD-3-Clause@sha256:9a4eec2812a40c48df5d728f1829c7ca081178ff4baad9ba2c5ff424bf656077",
         "`miniz_oxide` | `0.8.9`",
         "`MIT OR Zlib OR Apache-2.0`",
         "MIT@sha256:799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d",
@@ -134,6 +134,6 @@ def test_generated_notice_covers_locked_compound_and_platform_licenses() -> None
     assert policy["curve25519-dalek"]["clarify"]["files"] == [
         {
             "path": "LICENSE",
-            "checksum": "cca0bd3c4fcdba74145ef9d49c62337e2c9fbf9368288f11d0547f1b0273219f",
+            "checksum": "9a4eec2812a40c48df5d728f1829c7ca081178ff4baad9ba2c5ff424bf656077",
         }
     ]
