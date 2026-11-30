@@ -709,8 +709,11 @@ A single-valued field cannot multiply its pinned owner, or its owner
 when every write reads that owner. The same holds for scalar arithmetic
 on those fields. A multi-valued field can multiply even a pinned owner.
 
-A `put`, field clear or unlink can add rows. Before the next write, the
-plan projects and deduplicates what the remaining stages and result read.
+A `put`, field clear or unlink can add rows. The next stretch starts by
+projecting and deduplicating what its remaining stages and result read.
+A window acts on those tuples. A field of the put thing is matched after
+the put. Before returning models or counting, the plan drops columns used
+only for sorting and deduplicates the result tuple.
 If they need no columns from the preceding stage, a constant preserves
 one row for any nonempty input and zero for empty input.
 Each write in that stretch must read every kept column that could add
@@ -723,10 +726,21 @@ notes for the stamp would insert two receipts. Split the receipt insert and the
 put-and-stamp into separate statements in the same transaction. Selecting
 the notes after the receipt insert has the same restriction.
 A terminal `.count()` counts rows reaching `reduce $PlanCount = count`.
+Clearing two tags of one owner counts one owner. Unlinking two peers from
+one relation counts one relation. A put returning two different things
+counts two. The count measures returned tuples.
 The receipt-only statement answers one after the collapse, and the
 note-dependent insert answers two. An insert using the matched put
 things also answers a model per thing when the put is the statement’s
-first stage.
+first stage. Reading a created thing is a dependency even when the original
+match did not bind it. An insert reading a created note runs for each
+note and answers its models as rows.
+
+The proof treats a created thing retained across a later put as potentially
+many, even when a literal insert created it. It also treats a schema
+function result as potentially many. A write that skips either retained
+column is refused; sharing the same function value across all consuming
+writes gives them the same column.
 
 Only the last step decides the result: a count, exists, reduce or select
 before another step is refused (`query_plan_step_result_early`). A

@@ -131,6 +131,7 @@ impl Multiplicity {
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Source {
+    Constant(BindingId),
     Matched(BindingId),
     Created(usize),
 }
@@ -143,7 +144,7 @@ struct ColumnUse {
 #[derive(Default)]
 pub(super) struct StatementReads {
     columns: BTreeMap<Source, ColumnUse>,
-    pub(super) creates_without_matched_reads: BTreeSet<usize>,
+    pending: Vec<(usize, Value, Vec<Thing>)>,
 }
 
 impl StatementReads {
@@ -196,7 +197,7 @@ impl StatementReads {
                     flatten
                         .operands
                         .insert(value_key(value), QueryOperand::Binding { binding });
-                    uses.add(Source::Matched(binding), *stage, Multiplicity::Single);
+                    uses.add(Source::Constant(binding), *stage, Multiplicity::Single);
                 }
             }
         }
@@ -205,9 +206,12 @@ impl StatementReads {
             for value in &read.values {
                 let mut dependencies = Vec::new();
                 owners(value, &mut dependencies);
-                let available = dependencies.iter().all(matched);
-                read.things.extend(dependencies);
-                if available && let QueryOperand::Binding { binding } = flatten.operand(value)? {
+                read.things.extend(dependencies.iter().cloned());
+                if !dependencies.iter().all(matched) {
+                    uses.pending.push((*i, value.clone(), dependencies));
+                } else if !matches!(value.0.as_ref(), ValueNode::Literal(_))
+                    && let QueryOperand::Binding { binding } = flatten.operand(value)?
+                {
                     uses.add(Source::Matched(binding), *i, Multiplicity::value(value));
                 }
             }
@@ -226,14 +230,9 @@ impl StatementReads {
                     && (read.values.is_empty() || anchor.is_none())
                 {
                     let binding = *unit.get_or_insert_with(|| flatten.builder.step_unit());
-                    uses.add(Source::Matched(binding), i, Multiplicity::Single);
+                    uses.add(Source::Constant(binding), i, Multiplicity::Single);
                 }
                 after_expander = stage.can_add_rows();
-            }
-            if !read.things.iter().any(matched)
-                && matches!(node.stages.get(i), Some(Stage::Create { .. }))
-            {
-                uses.creates_without_matched_reads.insert(i);
             }
             for thing in read.things {
                 if matched(&thing) {
@@ -245,6 +244,42 @@ impl StatementReads {
             }
         }
         Ok(uses)
+    }
+
+    /// Materialise expressions whose owners have just become available. The
+    /// first projection supplies the owners; the second includes their values.
+    pub(super) fn project_after_write(
+        &mut self,
+        start: usize,
+        stages: &[Stage],
+        flatten: &mut Flatten,
+    ) -> Result<Kept, Diagnostic> {
+        let mut kept = self.stretch(start, stages, &flatten.things);
+        let mut rematching = false;
+        for (stage, value, owners) in std::mem::take(&mut self.pending) {
+            if owners
+                .iter()
+                .all(|t| flatten.things.contains_key(&identity(t)))
+            {
+                if !rematching {
+                    flatten.builder.step_projection(&kept, false);
+                    flatten.builder.rematch();
+                    rematching = true;
+                }
+                let binding = binding_of(
+                    flatten.operand(&value)?,
+                    "a created value must read a thing",
+                )?;
+                self.add(Source::Matched(binding), stage, Multiplicity::value(&value));
+            } else {
+                self.pending.push((stage, value, owners));
+            }
+        }
+        if rematching {
+            kept = self.stretch(start, stages, &flatten.things);
+        }
+        flatten.builder.step_projection(&kept, true);
+        Ok(kept)
     }
 
     /// Build K for this stretch from columns available here and used at
@@ -264,13 +299,20 @@ impl StatementReads {
                 break;
             }
         }
+        let mut independent = writes.clone();
         let columns = self
             .columns
             .iter()
             .filter_map(|(source, col)| {
                 col.stages.range(start..).next()?;
+                // Constants used to carry literals or row presence are not
+                // dependencies on an input tuple. Created players are, even
+                // when their own insert happens later in this stretch.
+                if !matches!(source, Source::Constant(_)) {
+                    independent.retain(|i| !col.stages.contains(i));
+                }
                 let binding = match source {
-                    Source::Matched(binding) => *binding,
+                    Source::Constant(binding) | Source::Matched(binding) => *binding,
                     Source::Created(id) => *things.get(id)?,
                 };
                 Some((
@@ -282,7 +324,10 @@ impl StatementReads {
                 ))
             })
             .collect();
-        Kept { columns }
+        Kept {
+            columns,
+            independent,
+        }
     }
 }
 
@@ -295,5 +340,6 @@ pub(crate) struct KeptColumn {
 /// Each column carries the proof required when some write does not read it.
 #[derive(Clone, Debug)]
 pub(crate) struct Kept {
+    pub(super) independent: BTreeSet<usize>,
     pub(crate) columns: BTreeMap<BindingId, KeptColumn>,
 }

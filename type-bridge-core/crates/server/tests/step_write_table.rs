@@ -580,6 +580,252 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
             );
         }
     }
+    // A created note is a real input to both receipt stages. Sorting
+    // between them must neither truncate their writes nor narrow the result.
+    for (name, second, sorted, models) in [
+        ("created-receipts-models", false, false, true),
+        ("created-receipts-count", false, false, false),
+        ("created-receipts-two", true, false, false),
+        ("created-receipts-sorted", true, true, false),
+    ] {
+        reset(db).await?;
+        let (make, n) = insert(
+            ty("note"),
+            vec![(field("note", "pid"), other.field(attr("pid")))],
+            vec![(role("note", "owner"), other.clone())],
+        );
+        let ticket = || {
+            insert(
+                ty("receipt"),
+                vec![],
+                vec![(role("receipt", "note"), n.clone())],
+            )
+            .0
+        };
+        let mut steps = vec![
+            cross(&other, &p),
+            make,
+            other.unset(vec![field("person", "tag")]),
+            ticket(),
+        ];
+        if sorted {
+            steps.push(
+                p.step()
+                    .sort(vec![(p.field(attr("pid")), OrderDirection::Ascending)]),
+            );
+        }
+        if second {
+            steps.push(ticket());
+        }
+        let statement = plan(&steps);
+        let program = build(if models { statement } else { statement.count() }).unwrap();
+        let outcome = db.write_step(&program, Default::default()).await.unwrap();
+        let rows = match outcome {
+            StepOutcome::Models(m) => m.row_count(),
+            StepOutcome::Count(n) => n as usize,
+            o => panic!("{name}: {o:?}"),
+        };
+        assert_eq!(rows, 2, "{name}");
+        let durable = staged_live::row_count(db, "match $r isa receipt; select $r;").await;
+        assert_eq!(durable, if second { 4 } else { 2 }, "{name}");
+        println!("{name}: returned={rows} receipts={durable}");
+    }
+
+    for expander in ["clear", "unlink", "put"] {
+        for terminal in ["select", "one", "first", "count"] {
+            reset(db).await?;
+            let (stage, model) = match expander {
+                "clear" => (p.unset(vec![field("person", "tag")]), p.clone()),
+                "unlink" => {
+                    db.execute_raw(r#"match $n isa note, has pid "N"; $b isa person, has pid "B"; insert $n links (peer: $b);"#,TxType::Write).await?;
+                    let n = note.and(note.links(role("note", "peer"), &other));
+                    (n.step().link(&n, role("note", "peer"), &other, true), n)
+                }
+                _ => (make_note().0, p.clone()),
+            };
+            let count = stage.count();
+            let s = plan(&[stage, select(vec![Column::Model(model)])]);
+            let s = match terminal {
+                "one" => s.one(),
+                "first" => s.first(),
+                "count" => count,
+                _ => s,
+            };
+            let program = build(s).unwrap();
+            let outcome = db.write_step(&program, Default::default()).await.unwrap();
+            let rows = match outcome {
+                StepOutcome::Models(m) => m.row_count(),
+                StepOutcome::Count(n) => n as usize,
+                o => panic!("{o:?}"),
+            };
+            assert_eq!(
+                rows,
+                if expander == "put" && terminal == "count" {
+                    2
+                } else {
+                    1
+                },
+                "{expander}-{terminal}"
+            );
+            let (query, expected) = match expander {
+                "clear" => (
+                    r#"match $p isa person, has pid "A", has tag $t; select $t;"#,
+                    0,
+                ),
+                "unlink" => (
+                    r#"match $n isa note, has pid "N", links (peer: $p); select $p;"#,
+                    0,
+                ),
+                _ => ("match $n isa note; select $n;", 2),
+            };
+            assert_eq!(staged_live::row_count(db, query).await, expected);
+            println!("terminal-{expander}-{terminal}: rows={rows} durable={expected}");
+        }
+    }
+    reset(db).await?;
+    let (ticket, r) = insert(
+        ty("receipt"),
+        vec![],
+        vec![(role("receipt", "owner"), p.clone())],
+    );
+    let pair = plan(&[
+        ticket,
+        p.unset(vec![field("person", "tag")]),
+        select(vec![Column::Model(p.clone()), Column::Model(r)]),
+    ]);
+    let answer = db
+        .write_step(&build(pair).unwrap(), Default::default())
+        .await
+        .unwrap();
+    assert!(matches!(answer,StepOutcome::Models(m) if m.row_count()==1));
+    println!("terminal-clear-pair: 1");
+    reset(db).await?;
+    let (people, who) = put(
+        ty("person"),
+        vec![(field("person", "tag"), text("x"))],
+        vec![],
+    );
+    let stamp = receipt(&who, None, Some(who.field(attr("tag"))));
+    let mixed = plan(&[people.clone(), receipt(&who, None, None), stamp.clone()]).count();
+    assert_eq!(
+        build(mixed).err().unwrap().code().as_str(),
+        "query_plan_step_write_multiplies"
+    );
+    let answer = db
+        .write_step(
+            &build(plan(&[people, stamp]).count()).unwrap(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(answer, StepOutcome::Count(3)));
+    assert_eq!(
+        staged_live::row_count(db, "match $r isa receipt; select $r;").await,
+        3
+    );
+    println!("put-field: 3 receipts; mixed: query_plan_step_write_multiplies");
+
+    reset(db).await?;
+    db.execute_raw(
+        r#"match $b isa person, has pid "B"; insert $n isa note, has pid "O", links (owner: $b);"#,
+        TxType::Write,
+    )
+    .await?;
+    let (make, _) = put(
+        ty("note"),
+        vec![],
+        vec![(role("note", "owner"), other.clone())],
+    );
+    let s = plan(&[
+        make.sort(vec![(other.field(attr("pid")), OrderDirection::Ascending)])
+            .limit(1),
+        receipt(&other, None, None),
+    ])
+    .count();
+    let answer = db
+        .write_step(&build(s).unwrap(), Default::default())
+        .await
+        .unwrap();
+    assert!(matches!(answer, StepOutcome::Count(1)));
+    assert_eq!(
+        staged_live::row_count(db, "match $r isa receipt; select $r;").await,
+        1
+    );
+    println!("put-window: 1 receipt");
+
+    reset(db).await?;
+    let (make, who) = put(
+        ty("person"),
+        vec![(field("person", "pid"), text("A"))],
+        vec![],
+    );
+    let step = plan(&[
+        make.limit(1),
+        receipt(&who, None, Some(who.field(attr("tag")))),
+    ])
+    .count();
+    let outcome = db
+        .write_step(&build(step).unwrap(), Default::default())
+        .await
+        .unwrap();
+    assert!(matches!(outcome, StepOutcome::Count(1)));
+    assert_eq!(
+        staged_live::row_count(db, r#"match $r isa receipt, has status "x"; select $r;"#).await,
+        1
+    );
+    println!("put-limit-field: one receipt with the first of two tags");
+    for (name, step, expected) in {
+        let (make, who) = put(
+            ty("person"),
+            vec![(field("person", "tag"), text("x"))],
+            vec![],
+        );
+        let tag_sorted = make.sort(vec![(who.field(attr("tag")), OrderDirection::Ascending)]);
+        [
+            (
+                "put-limit-created",
+                plan(&[make.clone().limit(1), receipt(&who, None, None)]).count(),
+                1,
+            ),
+            (
+                "put-offset-unit",
+                plan(&[
+                    make.offset(1),
+                    insert(
+                        ty("person"),
+                        vec![(field("person", "pid"), text("C"))],
+                        vec![],
+                    )
+                    .0,
+                ])
+                .count(),
+                0,
+            ),
+            ("put-hidden-sort-count", tag_sorted.clone().count(), 2),
+            ("put-hidden-sort-first", tag_sorted.clone().first(), 1),
+            ("put-hidden-sort-limit", tag_sorted.limit(3).count(), 2),
+        ]
+    } {
+        reset(db).await?;
+        let program = build(step).unwrap();
+        let answer = db.write_step(&program, Default::default()).await.unwrap();
+        let actual = match answer {
+            StepOutcome::Models(m) => m.row_count(),
+            StepOutcome::Count(n) => n as usize,
+            o => panic!("{o:?}"),
+        };
+        assert_eq!(actual, expected, "{name}");
+        assert_eq!(
+            staged_live::row_count(db, "match $r isa receipt; select $r;").await,
+            usize::from(name == "put-limit-created")
+        );
+        assert_eq!(
+            staged_live::row_count(db, "match $p isa person; select $p;").await,
+            2
+        );
+        println!("{name}: {actual}");
+    }
+
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
 }

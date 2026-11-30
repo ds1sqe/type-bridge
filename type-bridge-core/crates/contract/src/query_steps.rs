@@ -1978,34 +1978,38 @@ impl Step {
                 "a collected thing is read only by its own column and joins only things its row keeps",
             ));
         }
-        let reads = StatementReads::new(&mut flatten, node)?;
+        let mut reads = StatementReads::new(&mut flatten, node)?;
         let mut windowed = false;
         let mut lone_insert = false;
         let mut collapse = false;
+        let mut before_expansion = true;
         // A put can supply several inputs even without a leading match.
         // Created things inherit that multiplicity until a projection drops them.
         let mut put_outputs = BTreeSet::new();
         let mut per_put_match = false;
-        let initial = reads.stretch(0, &node.stages, &flatten.things);
-        flatten.kept = initial.columns.keys().copied().collect();
-        flatten.builder.step_projection(initial, writes);
+        let mut kept = reads.stretch(0, &node.stages, &flatten.things);
+        flatten.kept = kept.columns.keys().copied().collect();
+        flatten.builder.step_projection(&kept, writes);
         for (index, stage) in node.stages.iter().enumerate() {
-            let collapsing = collapse && stage.writes();
-            if collapsing {
-                let kept = reads.stretch(index, &node.stages, &flatten.things);
+            if collapse {
+                before_expansion = false;
+                kept = reads.project_after_write(index, &node.stages, &mut flatten)?;
                 per_put_match = kept.columns.keys().any(|id| put_outputs.contains(id));
-                flatten.builder.step_projection(kept, true);
                 collapse = false;
             }
             // A leading match used only as a filter permits at most one
             // literal insert. A put result read by a later write is a real
             // input to that write, even though the leading match did not bind it.
+            if stage.writes() {
+                lone_insert = false;
+            }
             if flatten.matched
                 && !per_put_match
-                && reads.creates_without_matched_reads.contains(&index)
+                && matches!(stage, Stage::Create { put: false, .. })
+                && kept.independent.contains(&index)
             {
-                if !collapsing {
-                    flatten.builder.limit(1);
+                if before_expansion {
+                    flatten.builder.step_limit(1);
                 }
                 lone_insert = true;
             }
@@ -2098,7 +2102,37 @@ impl Step {
                 Stage::CreateRows { .. } => unreachable!("rows are a statement of their own"),
             }
         }
-        flatten.finish(node, writes, windowed, lone_insert, per_put_match)
+        let mut first_applied = false;
+        if collapse {
+            kept = reads.project_after_write(node.stages.len(), &node.stages, &mut flatten)?;
+            per_put_match = kept.columns.keys().any(|id| put_outputs.contains(id));
+        } else if node
+            .stages
+            .iter()
+            .rev()
+            .find(|stage| stage.writes())
+            .is_some_and(Stage::can_add_rows)
+        {
+            // Drop columns that served only the authored window on the
+            // expanding stage. Only the result tuple decides its cardinality.
+            let result = reads.stretch(node.stages.len(), &node.stages, &flatten.things);
+            if result.columns.keys().ne(kept.columns.keys()) {
+                first_applied = node.narrow == Narrow::First;
+                if first_applied {
+                    flatten.builder.step_limit(1);
+                }
+                flatten.builder.step_projection(&result, false);
+                per_put_match = result.columns.keys().any(|id| put_outputs.contains(id));
+            }
+        }
+        flatten.finish(
+            node,
+            writes,
+            windowed,
+            lone_insert,
+            per_put_match,
+            first_applied,
+        )
     }
 }
 
@@ -2110,9 +2144,11 @@ impl Flatten {
         windowed: bool,
         lone_insert: bool,
         per_put_match: bool,
+        first_applied: bool,
     ) -> Result<Recorded, Diagnostic> {
         let narrow_rows = |narrow: Narrow| match narrow {
             Narrow::All => None,
+            Narrow::First if first_applied => None,
             Narrow::First => Some(1),
             Narrow::One => Some(2),
         };
@@ -2156,7 +2192,7 @@ impl Flatten {
                 };
                 match narrow_rows(narrow) {
                     Some(rows) => {
-                        self.builder.limit(rows);
+                        self.builder.step_limit(rows);
                     }
                     None if !windowed && !writes => {
                         default_window = true;
@@ -2213,7 +2249,7 @@ impl Flatten {
             }
             Shape::Written(thing) | Shape::Created(thing) => {
                 if let Some(rows) = narrow_rows(node.narrow) {
-                    self.builder.limit(rows);
+                    self.builder.step_limit(rows);
                 }
                 let binding = self.thing(thing)?;
                 let column = vec![ResultColumn::Model {
@@ -2221,7 +2257,7 @@ impl Flatten {
                     optional: false,
                 }];
                 // An insert answers one model when nothing is matched, at
-                // most one when it reads no matched thing (it runs once),
+                // most one when it reads no input column (it runs once),
                 // and otherwise one per distinct match.
                 let one = matches!(node.shape, Shape::Created(_)) && !self.matched;
                 let result = match node.narrow {

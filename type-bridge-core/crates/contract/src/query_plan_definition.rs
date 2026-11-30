@@ -1513,6 +1513,7 @@ fn validate_stages(
     let mut scalar_types = BTreeMap::new();
     let mut read_tail = Vec::new();
     let mut reading = false;
+    let mut after_expansion = false;
     let mut rematched = false;
     let mut reduced_dropped = BTreeSet::new();
     let mut fetched: Option<&ThingDocument> = None;
@@ -1556,7 +1557,25 @@ fn validate_stages(
                 "plan stages exceed the structural ceiling",
             ));
         }
-        if reading && stage.is_write() {
+        // A sorted window following a write can retain columns used only
+        // for ordering. Its result projection starts a new read segment.
+        let reproject = after_expansion
+            && matches!(stage, Stage::Select { .. })
+            && matches!(spec.pipeline.get(stage_index + 1), Some(Stage::Distinct))
+            && matches!(
+                read_tail.as_slice(),
+                [
+                    ReadStage::Select { .. },
+                    ReadStage::Distinct,
+                    ReadStage::Sort { .. },
+                    ..
+                ]
+            );
+        if stage.is_write() {
+            after_expansion = matches!(stage, Stage::Put { .. })
+                || matches!(stage, Stage::Delete { items } if items.iter().any(|item| matches!(item, DeleteItem::Has { .. } | DeleteItem::Links { .. } | DeleteItem::Players { .. })));
+        }
+        if reading && (stage.is_write() || reproject) {
             // A read segment shapes the rows a write runs over (select,
             // require, distinct, sort, offset, limit, in their one order);
             // a reduce would hand the write aggregates instead of things.

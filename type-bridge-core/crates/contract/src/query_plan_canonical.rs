@@ -1025,6 +1025,14 @@ impl ReadPlan {
                     runs.push((start, index));
                 }
                 start = index + 1;
+            } else if matches!(stage, Stage::Select { .. })
+                && start < index
+                && self.stages[start..index]
+                    .iter()
+                    .any(|s| matches!(s, Stage::Sort { .. }))
+            {
+                runs.push((start, index));
+                start = index;
             }
         }
         if start < self.stages.len() {
@@ -1138,9 +1146,6 @@ impl ReadPlan {
                 .into_iter()
                 .map(|(_, binding)| OrderTerm::new(binding, OrderDirection::Ascending)),
         );
-        if terms.is_empty() {
-            return;
-        }
         // The tie-break's lets sit in the leading match, so every select
         // before the window keeps them, not only one in this run.
         for stage in &mut self.stages[..window] {
@@ -1150,7 +1155,88 @@ impl ReadPlan {
                 bindings.dedup();
             }
         }
+        // A created thing's IID is available only after its write. Bind it
+        // on the retained tuple, never in the leading match.
+        let mut late = Vec::new();
+        if let [prefix @ .., Stage::Select { bindings }, Stage::Distinct] = &self.stages[..window] {
+            let visible: BTreeSet<_> = bindings.iter().copied().collect();
+            let mut late_values = BTreeSet::new();
+            for stage in prefix {
+                match stage {
+                    Stage::Put { things, .. } | Stage::Insert { things } => {
+                        for thing in things
+                            .iter()
+                            .map(|t| t.binding)
+                            .filter(|t| visible.contains(t))
+                        {
+                            let iid = id(self.bindings.len());
+                            self.bindings.push(AssertionBinding::new(
+                                iid,
+                                QueryVariable::new("iid").expect("static variable"),
+                            ));
+                            self.origins.push(Origin::Site {
+                                binding: thing,
+                                field: "iid".into(),
+                            });
+                            late.push(Pattern::Let {
+                                binding: iid,
+                                expr: Expr::Iid { binding: thing },
+                            });
+                            terms.push(OrderTerm::new(iid, OrderDirection::Ascending));
+                        }
+                    }
+                    Stage::Match { patterns } => {
+                        for pattern in patterns {
+                            if let Pattern::Read(
+                                QueryPattern::Has {
+                                    attribute,
+                                    attribute_id,
+                                    ..
+                                }
+                                | QueryPattern::HasType {
+                                    attribute,
+                                    attribute_id,
+                                    ..
+                                },
+                            ) = pattern
+                                && visible.contains(attribute)
+                                && SchemaIndex::new(schema)
+                                    .attribute_domain(attribute_id)
+                                    .is_some_and(|domain| domain != ValueTypeTag::Duration)
+                            {
+                                late_values.insert(*attribute);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            terms.extend(
+                late_values
+                    .into_iter()
+                    .map(|id| OrderTerm::new(id, OrderDirection::Ascending)),
+            );
+            // A constant-only projection has at most one row. Its constant
+            // supplies a legal order for offset and limit on that row.
+            let constant = |b: &BindingId| {
+                self.patterns.iter().any(|p| {
+                matches!(p, Pattern::Let { binding, expr: Expr::Operand(QueryOperand::Literal { .. } | QueryOperand::Input { .. }) } if binding == b)
+            })
+            };
+            if terms.is_empty()
+                && bindings.iter().all(constant)
+                && let Some(&first) = bindings.first()
+            {
+                terms.push(OrderTerm::new(first, OrderDirection::Ascending));
+            }
+        }
+        if terms.is_empty() {
+            return;
+        }
         self.stages.insert(window, Stage::Sort { terms });
+        if !late.is_empty() {
+            self.stages.insert(window, Stage::Match { patterns: late });
+        }
     }
 
     /// Read `bind_value` cells back as the literals they carry.

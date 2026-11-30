@@ -802,6 +802,15 @@ impl PlanBuilder {
             .insert(OwnsFactId::new(owner.clone(), field.clone()).expect("thing owner"));
     }
 
+    /// Intersect a result window with an immediately preceding authored limit.
+    pub(crate) fn step_limit(&mut self, maximum: u64) {
+        if let Some(Stage::Limit { rows }) = self.stages.last_mut() {
+            *rows = (*rows).min(maximum);
+        } else {
+            self.limit(maximum);
+        }
+    }
+
     pub(crate) fn step_unit(&mut self) -> BindingId {
         let name = self.derived_name("step_row");
         self.let_(
@@ -812,13 +821,13 @@ impl PlanBuilder {
         )
     }
 
-    pub(crate) fn step_projection(&mut self, kept: crate::query_steps::Kept, writes: bool) {
+    pub(crate) fn step_projection(&mut self, kept: &crate::query_steps::Kept, writes: bool) {
         if !kept.columns.is_empty() {
             self.select(kept.columns.keys().copied().collect())
                 .distinct();
         }
         if writes {
-            self.step_stretches.push(kept);
+            self.step_stretches.push(kept.clone());
         }
     }
 
