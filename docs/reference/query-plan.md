@@ -348,9 +348,9 @@ Operations are `{"kind":"rows"}`, `{"kind":"count"}`, `{"kind":"exists"}`,
 `{"kind":"write","returns":"rows"}`. Write requires a write stage; read
 operations reject write stages. Rows/write-rows require a projection;
 write-matched requires `{"kind":"rows","columns":[]}`. Count/exists allow
-empty rows output. Write-matched counts matched pipeline rows, not individual
-field changes; its statement ends in `reduce $PlanCount = count;`, so the server
-counts them. Write-rows projects the same pipeline after the writes.
+empty rows output. The raw `write/matched` operation appends
+`reduce $PlanCount = count;` to count the rows reaching the end of its
+pipeline. Write-rows projects the same pipeline after the writes.
 
 ## Given rows
 
@@ -521,7 +521,7 @@ and a recorded read of the same query give the same bytes, and the order of
 conditions does not change them. A write plan's stages keep their recorded
 order:
 
-- A count or exists projects its distinct selection (`select` of the
+- A read count or exists projects its distinct selection (`select` of the
   recorded selection, or of every created binding of the match and the
   bindings a later `sort` reads, then `distinct`; read stages keep their one
   order, select before sort and window). A count keeps the `count` operation; its
@@ -607,8 +607,8 @@ them, or calling `bind_rows` twice, fails with `plan_builder_mixed_inputs`.
 An input site must refer to an existing binding (`plan_builder_unknown_site`).
 
 `build` chooses the operation. A plan with write stages answers
-`{"kind":"write","returns":"matched"}` (also when `count` is asked: the rows it
-wrote), or `"rows"` when `returning` named columns or `fetch` requests
+`{"kind":"write","returns":"matched"}` (including when `count` is requested),
+or `"rows"` when `returning` named columns or `fetch` requests
 documents; a read answers `rows`, or `count`/`exists` with empty output
 columns. Every method is infallible: the first invalid call is kept and
 returned by `build`, which then runs full plan validation. Builder codes are
@@ -725,10 +725,6 @@ subsequent `insert stamp(owner, note)` is refused because keeping the
 notes for the stamp would insert two receipts. Split the receipt insert and the
 put-and-stamp into separate statements in the same transaction. Selecting
 the notes after the receipt insert has the same restriction.
-A terminal `.count()` counts rows reaching `reduce $PlanCount = count`.
-Clearing two tags of one owner counts one owner. Unlinking two peers from
-one relation counts one relation. A put returning two different things
-counts two. The count measures returned tuples.
 The receipt-only statement answers one after the collapse, and the
 note-dependent insert answers two. An insert using the matched put
 things also answers a model per thing when the put is the statement’s
@@ -753,6 +749,19 @@ column joins the scope that matches its thing, as the union rule says; a
 refinement of a thing matched in an enclosing `not` or `any` but read in
 a deeper one is refused (`query_plan_step_refinement_scope`).
 
+### Write counts
+
+A writing statement's `.count()` is the number of rows it ends with. After
+the prescribed collapse, there is one row per distinct combination of what
+its write stages read. Any final window limits those rows. For a statement
+with one write stage, the count equals the number of things the stage wrote.
+
+- One person whose two tags were cleared counts 1.
+- One relation that lost two peers counts 1.
+- A put that matched two things counts 2.
+- Two insert stages over two notes count 2 (four receipts written).
+- The design's purchase counts 1 (three things written).
+
 ### Result shapes
 
 The last step decides what the statement answers (`StepResult`):
@@ -764,7 +773,7 @@ The last step decides what the statement answers (`StepResult`):
 | A pinned single-model lookup as the result | `limit 2` | `Optional`; two rows is `query_model_exactly_one` |
 | `.first()` | `limit 1` | `Optional` |
 | `.one()` | `limit 2` | `One`; zero or two rows is `query_model_exactly_one` |
-| `.count()` | a read count; after a write, the rows that reach the end of the pipeline (`Write { Matched }`): after a collapse this counts the surviving rows, including any final window | `Count` |
+| `.count()` | a read count or, for a writing statement, a [write count](#write-counts) (`Write { Matched }`) | `Count` |
 | `.exists()` | a read exists | `Exists` |
 | `.reduce(groups, reducers)` | `reduce`, returning groups then reducers | `Values` |
 | `set`, `delete`, `link` | the write, then a fetch of the written thing (a snapshot before a delete) | `Rows` of its model |
