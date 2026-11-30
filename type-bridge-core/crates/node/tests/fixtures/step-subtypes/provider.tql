@@ -1,0 +1,17 @@
+define
+attribute code, value string;
+attribute title, value string;
+attribute nick, value string;
+attribute tag, value string;
+attribute weight, value integer;
+attribute at, value datetime;
+attribute badge, value string;
+
+relation roster, relates member @card(1..1);
+entity party @abstract,
+    owns code @key, owns title @card(1..1), owns nick @card(0..1),
+    owns tag @card(0..3), plays roster:member;
+entity staff sub party, owns weight @card(1..1), owns at @card(1..1);
+entity chief sub staff, owns badge @card(1..1);
+entity vendor sub party;
+entity robot, owns badge @key, plays roster:member;

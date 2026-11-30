@@ -2562,6 +2562,78 @@ test("generated step values read, write and stage directly and over the proxy", 
   }
 });
 
+test("generated step models hydrate concrete subtypes and role players directly and over the proxy", { timeout: 360_000 }, async () => {
+  const fixture = resolve(NODE_SOURCE_PACKAGE, "tests/fixtures/step-subtypes");
+  const stage = await mkdtemp(join(tmpdir(), "type-bridge-node-step-subtypes-"));
+  let database: ReturnType<typeof connectIntegration> | undefined;
+  let server: Awaited<ReturnType<typeof smokeServer>> | undefined;
+  try {
+    run("cargo", ["run", "--quiet", "--locked", "-p", "type-bridge-schema-codegen", "--example",
+      "emit_typescript_acceptance", "--", resolve(fixture, "schema.yaml"), stage], CORE);
+    const scope = resolve(stage, "node_modules/@type-bridge");
+    await mkdir(scope, { recursive: true });
+    await symlink(NODE_RUNTIME_PACKAGE, resolve(scope, "node"), process.platform === "win32" ? "junction" : "dir");
+    run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["-p", "tsconfig.json"], stage);
+    const { Party, Staff, Chief, Vendor, Robot, Roster, connectProxy } = await import(pathToFileURL(resolve(stage, "dist/index.js")).href);
+
+    const { fields } = Chief.all().model.spec;
+    for (const [owner, attributes] of [["party", ["code", "title", "nick", "tag"]], ["staff", ["weight", "at"]]] as const) {
+      for (const attribute of attributes) {
+        assert.deepEqual(JSON.parse(fields[attribute].owns), { owner: { kind: "entity", label: owner }, attribute });
+      }
+    }
+    requireProfileServerVersion(REMOTE_PROFILE, await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT));
+    database = connectIntegration();
+    database.resetDatabase();
+    await defineSchema(database, await readFile(resolve(fixture, "provider.tql"), "utf8"));
+    server = await smokeServer(await readFile(resolve(stage, "typebridge/authority.json"), "utf8"));
+    const proxy = await connectProxy(`http://127.0.0.1:${server.port}`);
+    for (const [target, route] of [[database, "direct"], [proxy, "proxy"]] as const) {
+      const code = `${route}-chief`;
+      const at = new Date("2026-01-02T00:00:00Z");
+      const chief = await target.write(Chief.insert({ code, title: "old", nick: "C", tag: ["x", "y"], weight: 42n, at, badge: "boss" }));
+      const vendor = await target.write(Vendor.insert({ code: `${route}-vendor`, title: "supplier" }));
+      const [written] = await target.write(Chief.get(code).set({ title: "new" }));
+      const family = await target.read(Party.where(Party.code.startsWith(route)).sort(Party.code));
+      assert.equal(family.length, 2);
+      const [leaf, sibling] = family;
+      assert.equal(leaf.constructor, chief.constructor);
+      assert.notEqual(leaf.constructor, sibling.constructor);
+      assert.ok(leaf.iid.equals(chief.iid));
+      assert.equal(JSON.parse(leaf.__typebridgeModel).label, "chief");
+      assert.deepEqual([leaf.code.value, leaf.title.value, leaf.nick.value, leaf.weight.value, leaf.at.value, leaf.badge.value],
+        [code, "new", "C", 42n, at, "boss"]);
+      assert.deepEqual(leaf.tag.map((tag: { value: string }) => tag.value).sort(), ["x", "y"]);
+      const throughStaff = await target.read(Staff.where(Staff.code.eq(code)).one());
+      for (const model of [written, throughStaff]) {
+        assert.equal(model.constructor, leaf.constructor);
+        assert.ok(model.iid.equals(leaf.iid));
+        assert.equal(model.title.value, "new");
+        assert.equal(model.badge.value, "boss");
+      }
+      assert.deepEqual(sibling, vendor);
+      assert.equal(sibling.nick, null);
+      assert.deepEqual(sibling.tag, []);
+
+      const robot = await target.write(Robot.insert({ badge: route }));
+      for (const [player, expected] of [[Chief.get(code), chief], [Robot.get(route), robot]]) {
+        await target.write(Roster.insert({ member: player }));
+        const { member } = await target.read(Roster.where(Roster.member.eq(player)).one());
+        assert.equal(member.__typebridgeModel, expected.__typebridgeModel);
+        assert.ok(member.iid.equals(expected.iid));
+      }
+    }
+  } finally {
+    await server?.stop();
+    try {
+      database?.deleteDatabase();
+    } finally {
+      database?.close();
+      await rm(stage, { recursive: true, force: true });
+    }
+  }
+});
+
 test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, { timeout: 360_000 }, async () => {
   const suppliedStage = process.env.TYPE_BRIDGE_GENERATED_NODE_STAGE;
   const stage = suppliedStage === undefined

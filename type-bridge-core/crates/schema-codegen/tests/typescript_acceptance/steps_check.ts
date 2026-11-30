@@ -2,7 +2,7 @@
 // equality, and every wrong call rejected (`@ts-expect-error`). Type-checked
 // only; the live suite runs the same shapes.
 import type { Database } from "@type-bridge/node";
-import { Employee, Interaction, Membership, Person, Score, count, cross, max, optional, plan, select, sum } from "./generated_package/src/index.js";
+import { Actor, Employee, Interaction, Manager, Membership, Party, Person, Robot, Score, count, cross, max, optional, plan, select, sum } from "./generated_package/src/index.js";
 // The package root names every row type, attribute wrappers included.
 import type * as Models from "./generated_package/src/index.js";
 
@@ -32,6 +32,11 @@ export async function steps(): Promise<void> {
   is<typeof e, bigint>(true);
   const f = await db.read(Person.get("P3").first());
   is<typeof f, Models.Person | null>(true);
+  Robot.get(1n);
+  // @ts-expect-error Actor has no key of its own, although Person and Robot each have one
+  Actor.get;
+  Party.get("M1");
+  Manager.get("M1"); // Inherits Party's key through Employee.
   // A literal insert answers its model alone, at most one after a match.
   const g = await db.write(Employee.insert({ identifier: "E1", partyName: "Eve", rank: 1n }));
   is<typeof g, Models.Employee>(true);
