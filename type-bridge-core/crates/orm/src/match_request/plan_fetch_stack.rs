@@ -2240,7 +2240,7 @@ pub(crate) fn model_document_roles(
         )
     };
     let thing_kind = match declared.kind() {
-        TypeKind::Entity => ThingKind::Entity,
+        TypeKind::Entity => return Ok(Vec::new()),
         TypeKind::Relation => ThingKind::Relation,
         _ => return Err(refusal()),
     };
@@ -2250,7 +2250,7 @@ pub(crate) fn model_document_roles(
                 id: super::BindingId::new(0),
                 descriptor: crate::step_program::descriptor(declared),
                 thing_kind,
-                match_mode: MatchMode::Exact,
+                match_mode: MatchMode::Subtypes,
             }],
             predicate: None,
             allowed_cross_joins: BTreeSet::new(),
@@ -2270,6 +2270,13 @@ pub(crate) fn model_document_roles(
         .descriptors()
         .iter()
         .find(|model| model.descriptor() == declared)
+        .or_else(|| {
+            hydration.descriptors().iter().find(|model| {
+                hydration.bindings()[0]
+                    .concrete_descriptors()
+                    .contains(model.descriptor())
+            })
+        })
         .ok_or_else(refusal)?;
     let mut roles = super::descriptor_plan::document_roles(model, authority)?;
     // A role with multiple players belongs inside the root document. An

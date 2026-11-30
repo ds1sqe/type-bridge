@@ -334,3 +334,30 @@ async fn a_failed_one_reports_its_check_in_read_and_write_transactions() {
     })
     .await
 }
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn writes_through_an_abstract_parent_answer_concrete_models() {
+    use type_bridge_contract::{query_steps::Value, schema::OwnsFactId};
+    each_route(async |r| {
+        let p = Thing::subtypes(ty("party"));
+        let name = OwnsFactId::new(ty("party"), attr("name")).unwrap();
+        for (step, deleted) in [
+            (
+                p.set(vec![(name, Value::literal(super::text("new").unwrap()))]),
+                false,
+            ),
+            (p.delete(), true),
+        ] {
+            let result = r.run(step, TransactionKind::Write).await.unwrap();
+            let mut labels = Vec::new();
+            for row in result["rows"].as_array().unwrap() {
+                labels.push(row[0][0].as_str().unwrap());
+                assert_eq!(row[0][2], deleted);
+            }
+            labels.sort_unstable();
+            assert_eq!(labels, ["company", "employee", "person", "person"]);
+        }
+    })
+    .await
+}
