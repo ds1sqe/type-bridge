@@ -1572,10 +1572,12 @@ fn validate_stages(
         // An answer reducer consumes the completed window, including its
         // offset and limit, rather than aggregating the pre-window rows.
         let reduce_window = matches!(stage, Stage::Reduce { .. })
-            && matches!(spec.operation, Operation::Write { .. })
-            && read_tail
-                .iter()
-                .any(|s| matches!(s, ReadStage::Offset { .. } | ReadStage::Limit { .. }));
+            && read_tail.iter().any(|s| {
+                matches!(
+                    s,
+                    ReadStage::Sort { .. } | ReadStage::Offset { .. } | ReadStage::Limit { .. }
+                )
+            });
         if reading && (stage.is_write() || reproject || reduce_window) {
             // A read segment shapes the rows a write runs over (select,
             // require, distinct, sort, offset, limit, in their one order);
@@ -1583,7 +1585,7 @@ fn validate_stages(
             if read_tail
                 .iter()
                 .any(|stage| matches!(stage, ReadStage::Reduce { .. }))
-                || !matches!(spec.operation, Operation::Write { .. })
+                || (!reduce_window && !matches!(spec.operation, Operation::Write { .. }))
             {
                 return Err(invalid(
                     ErrorCode::QUERY_PLAN_STAGE_ORDER,

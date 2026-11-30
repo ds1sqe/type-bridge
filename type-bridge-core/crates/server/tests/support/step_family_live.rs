@@ -248,3 +248,30 @@ async fn sorting_preserves_the_rows_of_its_input() {
     })
     .await
 }
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn aggregates_consume_the_window() {
+    use type_bridge_contract::query_plan::Reducer;
+    each_route(async |r| {
+        let p = Thing::subtypes(ty("person"));
+        let window = p
+            .step()
+            .sort(vec![(p.field(attr("code")), OrderDirection::Ascending)])
+            .offset(1)
+            .limit(1);
+        let read = TransactionKind::Read;
+        assert_eq!(r.run(window.count(), read).await.unwrap()["value"], 1);
+        let count = || vec![(Reducer::Count, None)];
+        assert_eq!(
+            r.run(window.reduce(vec![], count()), read).await.unwrap()["rows"],
+            json!([["1"]])
+        );
+        let grouped = r
+            .run(window.reduce(vec![p.field(attr("code"))], count()), read)
+            .await
+            .unwrap();
+        assert_eq!(grouped["rows"], json!([["B", "1"]]));
+    })
+    .await
+}
