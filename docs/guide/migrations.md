@@ -300,13 +300,12 @@ If a merge refuses:
 
 - **More than two common tips** (`migration_merge_common_cut_unproven`).
   Keep one join and re-author the other line's later work on it.
-- **Partly shared arm without a safe recorded boundary** (same code).
+- **Partly shared arm without a safe donor boundary** (same code).
   Re-author the unpublished overlap as separate migrations so a whole
   donor migration ends at the common schema, then regenerate its merge.
-- **An arm lacks origin records**
-  (`migration_merge_join_provenance_unverified`). Only early 3.0 pre-release
-  builds wrote these arms. Regenerate the merge
-  if unpublished. It can still be applied and rolled back normally.
+- **An arm's steps do not match its donors**
+  (`migration_merge_join_provenance_unverified`). Regenerate the merge
+  if it is unpublished.
 
 Before replacing **applied** history, roll back the discarded join, its
 applied arm and all applied descendants in every affected environment.

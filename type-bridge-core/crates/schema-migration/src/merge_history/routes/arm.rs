@@ -1,10 +1,11 @@
 //! Recover an arm's donor boundaries and ordinary origins from its physical
 //! program. A donor occupies its schedule index even when it emits no steps.
 use super::{
-    ArmProvenance, ArmStepOrigin, ArmStepSource, Manifest, Replay, Routes, owning_join, unverified,
+    Boundary, Manifest, Origin, ProvedArm, Replay, Routes, is_effect, owning_join, state_digests,
+    unverified,
 };
 use crate::history::display_id;
-use crate::manifest::{ArmDerivedStep, ArmSegment, delta_diagnostic};
+use crate::manifest::delta_diagnostic;
 use crate::merge_history::{apply_delta, bind_backfill};
 use type_bridge_contract::migration_data::DataProgram;
 use type_bridge_contract::{
@@ -19,34 +20,36 @@ impl Routes<'_> {
         &self,
         join: &Manifest,
         arm: &Manifest,
-    ) -> Result<&ArmProvenance, Diagnostic> {
+    ) -> Result<&ProvedArm, Diagnostic> {
         self.derived
             .get(arm.id())
             .ok_or_else(|| unverified(join.id(), arm.id(), "donor arm has no proved entry route"))
     }
 
-    /// A nested copy keeps its first ordinary origin, but its immediate donor
-    /// step is the physical step named after the outer ordinal.
-    pub(super) fn copied_source(
+    /// Trace a data step or backfill through any nested copies.
+    pub(super) fn copied_origin(
         &self,
         donor: &Manifest,
         index: usize,
-    ) -> Result<ArmStepSource, Diagnostic> {
-        let step_id = donor.steps()[index].id();
-        let origin = if let Some(join) = owning_join(self.graph, donor) {
-            match &self.proved_arm(join, donor)?.step_sources[index] {
-                ArmStepSource::Copied { origin, .. } => origin.clone(),
-                source @ ArmStepSource::Derived { .. } => return Ok(source.clone()),
-            }
-        } else {
-            ArmStepOrigin {
-                migration_id: donor.id().clone(),
-                step_id: step_id.clone(),
-            }
-        };
-        Ok(ArmStepSource::Copied {
-            donor_step: step_id.clone(),
-            origin,
+    ) -> Result<Origin, Diagnostic> {
+        if let Some(join) = owning_join(self.graph, donor) {
+            return self
+                .proved_arm(join, donor)?
+                .effects
+                .get(&index)
+                .cloned()
+                .ok_or_else(|| {
+                    unverified(
+                        join.id(),
+                        donor.id(),
+                        "donor arm has no effect at the copied step",
+                    )
+                    .with_detail("step", donor.steps()[index].id().as_str().to_owned())
+                });
+        }
+        Ok(Origin {
+            migration_id: donor.id().clone(),
+            step_id: donor.steps()[index].id().clone(),
         })
     }
 
@@ -57,11 +60,9 @@ impl Routes<'_> {
         start: &DeclaredSchema,
         steps: &[MigrationStep],
         path: &[Replay],
-    ) -> Result<ArmProvenance, Diagnostic> {
-        let mut result = ArmProvenance {
-            segments: Vec::new(),
-            step_sources: Vec::with_capacity(steps.len()),
-        };
+    ) -> Result<ProvedArm, Diagnostic> {
+        let mut result = ProvedArm::default();
+        let mut end = 0;
         if steps.is_empty() {
             return Ok(result);
         }
@@ -85,15 +86,12 @@ impl Routes<'_> {
                         .with_detail("donor", display_id(donor.id()))
                         .with_detail("step", step.id().as_str().to_owned())
                 };
-                let source = if replay.project_target
+                end += len;
+                let projection = replay.project_target
                     && donor.is_join()
                     && name == "resolve-schema-delta"
-                    && step.as_schema_delta().is_some()
-                {
-                    ArmStepSource::Derived {
-                        derived: ArmDerivedStep::Resolution,
-                    }
-                } else {
+                    && step.as_schema_delta().is_some();
+                if !projection {
                     let (index, original) = originals
                         .find(|(_, s)| s.id().as_str() == name)
                         .ok_or_else(|| {
@@ -105,53 +103,38 @@ impl Routes<'_> {
                     })? {
                         return Err(fail("copied step differs from its donor"));
                     }
-                    self.copied_source(donor, index)?
-                };
-                append_group(&mut result, len, source);
+                    if is_effect(step) {
+                        result
+                            .effects
+                            .insert(end - 1, self.copied_origin(donor, index)?);
+                    }
+                }
                 if let Some(delta) = step.as_schema_delta() {
                     schema = apply_delta(&schema, delta.delta(), self.context)
                         .map_err(delta_diagnostic)?;
                 }
             }
             let state = managed_schema_state(&schema, self.context).map_err(delta_diagnostic)?;
-            result.segments.push(ArmSegment {
+            result.boundaries.push(Boundary {
                 donor: replay.donor.clone(),
-                end: result.step_sources.len(),
-                state_after: (&state).into(),
+                end,
+                state: state_digests(&state),
             });
         }
-        if let Some((len, step)) = groups.next() {
-            if step.id().as_str() != "resolve-schema-delta"
+        if let Some((_, step)) = groups.next()
+            && (step.id().as_str() != "resolve-schema-delta"
                 || step.as_schema_delta().is_none()
-                || groups.next().is_some()
-            {
-                return Err(unverified(
-                    join,
-                    arm,
-                    "arm step is outside its donor schedule or final resolution",
-                )
-                .with_detail("step", step.id().as_str().to_owned()));
-            }
-            append_group(
-                &mut result,
-                len,
-                ArmStepSource::Derived {
-                    derived: ArmDerivedStep::Resolution,
-                },
-            );
+                || groups.next().is_some())
+        {
+            return Err(unverified(
+                join,
+                arm,
+                "arm step is outside its donor schedule or final resolution",
+            )
+            .with_detail("step", step.id().as_str().to_owned()));
         }
         Ok(result)
     }
-}
-
-fn append_group(result: &mut ArmProvenance, len: usize, source: ArmStepSource) {
-    result.step_sources.extend(std::iter::repeat_n(
-        ArmStepSource::Derived {
-            derived: ArmDerivedStep::Assertion,
-        },
-        len - 1,
-    ));
-    result.step_sources.push(source);
 }
 
 /// Schema deltas are projected. Data programs must match in both directions

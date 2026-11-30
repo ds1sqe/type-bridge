@@ -1280,14 +1280,7 @@ async fn divergent_histories_merge_then_apply_and_verify_live() {
     for name in ["0006_sync-arm-1", "0006_sync-arm-2"] {
         let bytes = fs::read(migrations.join(format!("{name}.tbmigration.json"))).unwrap();
         let arm: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(arm["format"], "typebridge.migration/v3");
-        assert_eq!(
-            arm["arm_provenance"]["step_sources"]
-                .as_array()
-                .unwrap()
-                .len(),
-            arm["steps"].as_array().unwrap().len()
-        );
+        assert_eq!(arm["format"], "typebridge.migration/v1");
     }
     let plan = ok(&["migration", "plan"]);
     for parent in ["smoke/0006_sync-arm-1", "smoke/0006_sync-arm-2"] {

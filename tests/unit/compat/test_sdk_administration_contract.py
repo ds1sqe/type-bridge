@@ -119,7 +119,7 @@ def test_merged_history_oracle_is_closed_per_profile() -> None:
         "typedb-3.13.6/v1": {
             "catalog_entries": 6,
             "catalog_fingerprint": (
-                "4d448121e5f01cd7dc5dadce9b9203cf539fbd2aa047ad1ab7953e113dd3db9e"
+                "2fb1b747ed5e2b971bf9978e654ed910b70362f7438621f0f159c1f8d35a2457"
             ),
             "fresh_order": [
                 "administration/0001_site",

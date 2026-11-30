@@ -195,6 +195,7 @@ pub fn generate_next_migration(
     let desired_state =
         managed_schema_state(request.desired, request.context).map_err(delta_diagnostic)?;
     if source_state == desired_state {
+        crate::manifest::require_authored_name(&allocate_migration_name(graph, request.base_name))?;
         return Ok(MigrationGenerationOutcome::UpToDate);
     }
     let delta = diff_managed(source, request.desired, request.context).map_err(delta_diagnostic)?;

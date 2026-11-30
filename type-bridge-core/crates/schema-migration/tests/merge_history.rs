@@ -2,6 +2,10 @@
 //! the other (backfills and data steps included), the join, head selection,
 //! the join preview and the two-head refusal hint.
 
+#[path = "../../../../tests/support/historical_manifest.rs"]
+mod historical_manifest;
+use historical_manifest::historical_manifest;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
@@ -26,7 +30,6 @@ use type_bridge_contract::schema::{DeclaredSchema, DocumentId, SourcedSchemaFact
 use type_bridge_schema::{ManagedDeltaContext, SafetyClass, managed_schema_state};
 use type_bridge_schema_compat::typeql_to_declared;
 use type_bridge_schema_migration::{
-    ArmBoundaryState, ArmDerivedStep, ArmProvenance, ArmSegment, ArmStepOrigin, ArmStepSource,
     BackfillMigrationGenerationRequest, GeneratedMerge, GeneratedRebase, MigrationApplyTarget,
     MigrationGenerationOutcome, MigrationGenerationRequest, MigrationHistoryGraph,
     MigrationMergeBase, MigrationMergeError, MigrationMergeRequest, MigrationRebaseRequest,
@@ -239,29 +242,6 @@ fn step_ids(manifest: &VerifiedSchemaMigrationManifest) -> Vec<String> {
         .collect()
 }
 
-fn provenance(arm: &VerifiedSchemaMigrationManifest) -> &ArmProvenance {
-    assert_eq!(arm.format(), &MigrationFormat::V3);
-    arm.arm_provenance().unwrap()
-}
-
-fn copied(donor_step: &str, ordinary: &str, original_step: &str) -> ArmStepSource {
-    ArmStepSource::Copied {
-        donor_step: MigrationStepId::new(donor_step).unwrap(),
-        origin: ArmStepOrigin {
-            migration_id: id(ordinary),
-            step_id: MigrationStepId::new(original_step).unwrap(),
-        },
-    }
-}
-
-fn segment(donor: &str, end: usize, state_after: ArmBoundaryState) -> ArmSegment {
-    ArmSegment {
-        donor: id(donor),
-        end,
-        state_after,
-    }
-}
-
 fn code(diagnostic: &Diagnostic) -> &str {
     diagnostic.code().as_str()
 }
@@ -289,28 +269,6 @@ fn each_head_gets_an_arm_that_transplants_the_other_branch_step_by_step() {
     assert_eq!(
         step_ids(arm1),
         ["t0-schema-delta", "t1-backfill", "t2-schema-delta"]
-    );
-    let expanded = arm1.steps()[0]
-        .as_schema_delta()
-        .unwrap()
-        .delta()
-        .target()
-        .into();
-    assert_eq!(
-        provenance(arm1).segments,
-        [
-            segment("0002_full-name", 1, expanded),
-            segment("0003_copy-name", 2, expanded),
-            segment("0004_drop-name", 3, arm1.target_state().into()),
-        ]
-    );
-    assert_eq!(
-        provenance(arm1).step_sources,
-        [
-            copied("schema-delta", "0002_full-name", "schema-delta"),
-            copied("backfill", "0003_copy-name", "backfill"),
-            copied("schema-delta", "0004_drop-name", "schema-delta"),
-        ]
     );
     // The verified arm proves the plan binds its exact intermediate schema,
     // which is neither the original branch's nor the arm's source.
@@ -344,29 +302,6 @@ fn each_head_gets_an_arm_that_transplants_the_other_branch_step_by_step() {
     assert!(
         ids.len() > 1,
         "the narrowed cardinality is asserted: {ids:?}"
-    );
-
-    assert_eq!(
-        provenance(arm2).segments,
-        [segment(
-            "0002_company",
-            ids.len(),
-            arm2.target_state().into()
-        )]
-    );
-    let (delta, assertions) = provenance(arm2).step_sources.split_last().unwrap();
-    assert_eq!(
-        delta,
-        &copied("schema-delta", "0002_company", "schema-delta")
-    );
-    assert_eq!(
-        assertions,
-        vec![
-            ArmStepSource::Derived {
-                derived: ArmDerivedStep::Assertion
-            };
-            ids.len() - 1
-        ]
     );
 
     let workspace = managed_schema_state(&schema(MERGED), &context()).unwrap();
@@ -426,7 +361,7 @@ fn the_merged_history_is_discovered_and_each_head_applies_its_own_arm() {
     for generated in merge.arms() {
         let written = generated.manifest();
         let read = graph.manifest(written.id()).unwrap();
-        assert_eq!(provenance(read), provenance(written));
+        assert_eq!(read.format(), &MigrationFormat::V1);
         assert_eq!(
             encode_verified_manifest(read).unwrap(),
             encode_verified_manifest(written).unwrap()
@@ -469,29 +404,6 @@ fn the_merged_history_is_discovered_and_each_head_applies_its_own_arm() {
         "accepted undecided theirs (schema_delta_missing_dependency): value name",
     ] {
         assert!(report.contains(expected), "{expected}\n{report}");
-    }
-
-    // Try to split a generated assertion group, then try recording the donor's
-    // schema instead of the receiver's. Discovery must reject both files.
-    let arm = merge.arms()[1].manifest();
-    let path = directory
-        .path()
-        .join(format!("{}.tbmigration.json", arm.id().name()));
-    let bytes = encode_verified_manifest(arm).unwrap();
-    let mut split: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    split["arm_provenance"]["segments"][0]["end"] = serde_json::json!(1);
-    let mut wrong_state: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    let donor = graph.manifest(&id("0002_company")).unwrap();
-    wrong_state["arm_provenance"]["segments"][0]["state_after"] =
-        serde_json::json!(ArmBoundaryState::from(donor.target_state()));
-    for (wire, refusal) in [
-        (split, "migration_manifest_arm_boundary"),
-        (wrong_state, "migration_manifest_arm_boundary_state"),
-    ] {
-        fs::write(&path, serde_json::to_vec(&wire).unwrap()).unwrap();
-        let error = discover_verified_migration_chain(directory.path(), &schema(""), &context())
-            .unwrap_err();
-        assert_eq!(code(&error), refusal);
     }
 }
 
@@ -549,10 +461,7 @@ fn a_head_already_at_the_merged_schema_gets_no_arm_unless_the_other_side_has_dat
         panic!("only head a needs work");
     };
     assert_eq!(arm.manifest().parents(), [id("0002_a")]);
-    assert_eq!(
-        provenance(arm.manifest()).step_sources,
-        [copied("schema-delta", "0002_b", "schema-delta")]
-    );
+    assert_eq!(step_ids(arm.manifest()), ["t0-schema-delta"]);
     assert_eq!(
         merge.join().manifest().parents(),
         [id("0002_b"), id("0003_sync-arm-1")]
@@ -607,17 +516,6 @@ fn a_head_already_at_the_merged_schema_gets_no_arm_unless_the_other_side_has_dat
     let arm1 = arm1.manifest();
     assert_eq!(arm1.parents(), [id("0002_a")]);
     assert_eq!(step_ids(arm1), ["t0-plan", "t0-raw"]);
-    assert_eq!(
-        provenance(arm1).step_sources,
-        [
-            copied("plan", "0002_seed", "plan"),
-            copied("raw", "0002_seed", "raw")
-        ]
-    );
-    assert_eq!(
-        provenance(arm1).segments,
-        [segment("0002_seed", 2, arm1.source_state().into())]
-    );
     assert_eq!(arm1.safety(), SafetyClass::Opaque);
     // The query plan is re-bound to the arm's schema; TypeQL is copied.
     let DataProgram::Plan { plan } = arm1.steps()[0].as_data().unwrap().forward() else {
@@ -798,27 +696,6 @@ fn a_second_merge_transplants_only_the_other_side_of_an_earlier_join() {
     let arm_d = arm_d.manifest();
     assert_eq!(arm_d.parents(), [id("0004_d")]);
     assert_eq!(step_ids(arm_d), ["t0-t0-schema-delta", "t2-schema-delta"]);
-    let intermediate = arm_d.steps()[0]
-        .as_schema_delta()
-        .unwrap()
-        .delta()
-        .target()
-        .into();
-    assert_eq!(
-        provenance(arm_d).segments,
-        [
-            segment("0004_sync-arm-2", 1, intermediate),
-            segment("0004_sync", 1, intermediate),
-            segment("0005_c", 2, arm_d.target_state().into()),
-        ]
-    );
-    assert_eq!(
-        provenance(arm_d).step_sources,
-        [
-            copied("t0-schema-delta", "0002_a", "schema-delta"),
-            copied("schema-delta", "0005_c", "schema-delta")
-        ]
-    );
     assert!(arm_d.steps().iter().all(|step| step.as_data().is_none()));
     let preview =
         type_bridge_schema_migration::render_migration_preview(arm_d, &context()).unwrap();
@@ -877,37 +754,11 @@ fn nested_arm_keeps_the_seeds_ordinary_origin_and_reauthors_the_inner_resolution
     let mut history = nested_seed_history();
     let graph = history.graph();
     let inner = graph.manifest(&id("0004_sync-arm-1")).unwrap();
-    let company = inner.source_state().into();
-    assert_eq!(
-        provenance(inner).segments,
-        [
-            segment("0002_b", 0, company),
-            segment("0003_seed", 1, company)
-        ]
-    );
-    let resolution = ArmStepSource::Derived {
-        derived: ArmDerivedStep::Resolution,
-    };
-    assert_eq!(
-        provenance(inner).step_sources,
-        [copied("seed", "0003_seed", "seed"), resolution.clone()]
-    );
+    assert_eq!(step_ids(inner), ["t1-seed", "resolve-schema-delta"]);
     let merged = history.merge(COMPANY_TEAM_SITE, &[]).unwrap();
     let outer = merged.arms()[0].manifest();
     assert_eq!(outer.parents(), [id("0003_site")]);
     assert_eq!(step_ids(outer), ["t0-t1-seed", "t0-resolve-schema-delta"]);
-    assert_eq!(
-        provenance(outer).step_sources,
-        [copied("t1-seed", "0003_seed", "seed"), resolution]
-    );
-    let reached = outer.target_state().into();
-    assert_eq!(
-        provenance(outer).segments,
-        [
-            segment("0004_sync-arm-1", 2, reached),
-            segment("0004_sync", 2, reached)
-        ]
-    );
     // Independently merge the same heads again. Proving the outer arm now
     // reads its copied copy and must recognize the seed on every old entry.
     let sibling = join_pair(
@@ -930,32 +781,16 @@ fn nested_arm_keeps_the_seeds_ordinary_origin_and_reauthors_the_inner_resolution
     );
 }
 
-#[test]
-fn nesting_a_v1_arm_carries_the_ordinary_seed() {
-    let mut h = nested_seed_history();
-    let m =
-        h.0.iter_mut()
-            .find(|m| m.id() == &id("0004_sync-arm-1"))
-            .unwrap();
-    *m = as_v1(m, m.steps().to_vec());
-    let merge = h.merge(COMPANY_TEAM_SITE, &[]).unwrap();
-    let outer = merge.arms()[0].manifest();
-    assert_eq!(step_ids(outer), ["t0-t1-seed", "t0-resolve-schema-delta"]);
-    assert_eq!(
-        provenance(outer).step_sources[0],
-        copied("t1-seed", "0003_seed", "seed")
-    );
-}
-
-fn as_v1(
+fn with_steps(
     m: &VerifiedSchemaMigrationManifest,
     steps: Vec<MigrationStep>,
 ) -> VerifiedSchemaMigrationManifest {
-    build_verified_manifest(
-        SchemaMigrationDraft::new(m.id().clone(), m.parents().to_vec(), steps).unwrap(),
+    historical_manifest(
+        m.id().clone(),
+        m.parents().to_vec(),
+        steps,
         (m.source_schema(), &context()),
     )
-    .unwrap()
 }
 
 #[test]
@@ -985,7 +820,6 @@ fn a_rebase_replays_each_branch_migration_onto_the_other_head() {
         .map(|rebased| {
             let manifest = rebased.migration().manifest();
             assert_eq!(manifest.format(), &MigrationFormat::V1);
-            assert!(manifest.arm_provenance().is_none());
             (
                 manifest.id().name().as_str().to_owned(),
                 manifest.parents()[0].name().as_str().to_owned(),
@@ -1202,18 +1036,6 @@ fn assert_routes(
     needs_arm: [bool; 2],
     expected: &[(&str, &str)],
 ) {
-    assert_routes_with_legacy_arms(history, merged, needs_arm, expected, &[]);
-}
-
-/// The fixture identifies the ordinary donor of each old single-donor arm.
-/// This counts legacy copies independently of the merge implementation.
-fn assert_routes_with_legacy_arms(
-    history: &History,
-    merged: &GeneratedMerge,
-    needs_arm: [bool; 2],
-    expected: &[(&str, &str)],
-    legacy_arms: &[(&str, &str)],
-) {
     let join = merged.join().manifest();
     let graph = MigrationHistoryGraph::from_verified(
         history
@@ -1239,23 +1061,43 @@ fn assert_routes_with_legacy_arms(
                 .enumerate()
                 .filter(|(_, s)| s.as_data().is_some() || s.as_backfill().is_some())
             {
-                let origin = if let Some((_, donor)) = legacy_arms
-                    .iter()
-                    .find(|(arm, _)| *arm == m.id().name().as_str())
-                {
-                    assert_eq!(*m.format(), MigrationFormat::V1);
-                    (
-                        id(donor),
-                        MigrationStepId::new(s.id().as_str().strip_prefix("t0-").unwrap()).unwrap(),
-                    )
-                } else if let Some(records) = m.arm_provenance() {
-                    let ArmStepSource::Copied { origin, .. } = &records.step_sources[i] else {
-                        panic!("effect needs an origin")
-                    };
-                    (origin.migration_id.clone(), origin.step_id.clone())
-                } else {
-                    (m.id().clone(), s.id().clone())
+                // Fixture backfills have distinct destinations. Where b and b2 use
+                // identical inserts, each insert precedes its own branch's fill.
+                let destination = |steps: &[MigrationStep], index: usize| {
+                    steps
+                        .get(index)
+                        .and_then(MigrationStep::as_backfill)
+                        .map(|(_, plan)| plan.destination().clone())
                 };
+                let mut candidates = expected_effects.iter().filter(|(author, local)| {
+                    if s.id() != local && !s.id().as_str().ends_with(&format!("-{local}")) {
+                        return false;
+                    }
+                    let ordinary = graph.manifest(author).unwrap();
+                    let j = ordinary
+                        .steps()
+                        .iter()
+                        .position(|step| step.id() == local)
+                        .unwrap();
+                    let original = &ordinary.steps()[j];
+                    match (s.as_data(), original.as_data()) {
+                        (Some(copy), Some(data)) => {
+                            copy.forward() == data.forward()
+                                && copy.reverse() == data.reverse()
+                                && destination(m.steps(), i + 1)
+                                    == destination(ordinary.steps(), j + 1)
+                        }
+                        (None, None) => {
+                            destination(m.steps(), i) == destination(ordinary.steps(), j)
+                        }
+                        _ => false,
+                    }
+                });
+                let origin = candidates
+                    .next()
+                    .expect("effect belongs to an authored branch")
+                    .clone();
+                assert!(candidates.next().is_none(), "ambiguous fixture origin");
                 ordered
                     .entry(origin.0.clone())
                     .or_default()
@@ -1401,7 +1243,7 @@ fn push_independent_merges(history: &mut History, merged: &str, expected_arms: u
         .unwrap();
         assert_eq!(merge.arms().len(), expected_arms);
         for arm in merge.arms() {
-            assert_eq!(arm.manifest().format(), &MigrationFormat::V3);
+            assert_eq!(arm.manifest().format(), &MigrationFormat::V1);
             history.push(arm.manifest().clone());
         }
         history.push(merge.join().manifest().clone());
@@ -1672,23 +1514,20 @@ fn different_join_resolutions_precede_the_ordinary_followups() {
     )
     .unwrap();
     check_branches(&h, &merged, [true, true], &[&a, &b, &p, &q]);
-    for (arm, (resolution, followup)) in merged.arms().iter().zip([(&y, &q), (&x, &p)]) {
-        let segments = &provenance(arm.manifest()).segments;
-        assert_eq!(
-            segments.iter().map(|s| s.donor.clone()).collect::<Vec<_>>(),
-            [id(resolution), id(followup)]
-        );
-        assert!(segments[0].end > 0);
+    for arm in merged.arms() {
+        let steps = arm.manifest().steps();
+        assert_eq!(steps[0].id().as_str(), "t0-resolve-schema-delta");
+        assert!(steps[0].as_schema_delta().is_some());
         assert!(
-            arm.manifest().steps()[..segments[0].end]
+            steps[1..]
                 .iter()
-                .any(|s| s.as_schema_delta().is_some())
+                .all(|s| s.id().as_str().starts_with("t1-"))
         );
     }
 }
 
 #[test]
-fn partial_overlap_replays_only_b2_after_the_recorded_b_boundary() {
+fn partial_overlap_replays_only_b2_after_the_whole_b_boundary() {
     let (mut h, _, a, b) = two_effect_branches();
     let b2 = branch_effects(&mut h, &b, "b2", "site team", "gamma");
     let graph = h.graph();
@@ -1726,25 +1565,13 @@ fn partial_overlap_replays_only_b2_after_the_recorded_b_boundary() {
         .map(|a| a.manifest())
         .find(|arm| arm.parents() == [id(&x)])
         .unwrap();
-    let segments = &provenance(arm).segments;
-    assert_eq!(segments[0].donor, id(&format!("{y}-arm-1")));
-    assert_eq!(segments[1].donor, id(&y));
-    let sources: Vec<_> = arm
+    let effects: Vec<_> = arm
         .steps()
         .iter()
-        .zip(&provenance(arm).step_sources)
-        .filter_map(|(s, label)| {
-            if s.as_data().is_some() || s.as_backfill().is_some() {
-                let ArmStepSource::Copied { origin, .. } = label else {
-                    panic!()
-                };
-                Some((origin.migration_id.clone(), origin.step_id.as_str()))
-            } else {
-                None
-            }
-        })
+        .filter(|s| s.as_data().is_some() || s.as_backfill().is_some())
+        .map(|s| s.id().as_str())
         .collect();
-    assert_eq!(sources, [(id(&b2), "seed"), (id(&b2), "fill")]);
+    assert_eq!(effects, ["t0-t1-seed", "t0-t1-fill"]);
 }
 
 #[test]
@@ -1772,13 +1599,12 @@ fn an_already_duplicated_seed_fails_proof_even_on_the_unpreferred_entry() {
         seed.reverse().cloned(),
     )
     .unwrap();
-    let extra = SchemaMigrationDraft::new(
+    let extra = h.push(historical_manifest(
         id("0005_bad-arm-1"),
         vec![id("0004_p")],
         vec![MigrationStep::Data(step)],
-    )
-    .unwrap();
-    let extra = h.push(build_verified_manifest(extra, (&schema(COMPANY), &context())).unwrap());
+        (&schema(COMPANY), &context()),
+    ));
     let join = SchemaMigrationDraft::join(id("0005_bad"), vec![id(&extra), id("0004_q")]).unwrap();
     let bad = h.push(build_verified_manifest(join, (&schema(COMPANY), &context())).unwrap());
     let sibling = h.make(Some("0004_q"), "site", COMPANY_TEAM_SITE);
@@ -1974,7 +1800,7 @@ fn conflicting_old_choices_project_the_workspaces_third_value_on_both_entries() 
             m.target_schema().declared_identity_fingerprint(),
             schema(&desired).declared_identity_fingerprint()
         );
-        assert_eq!(provenance(m).segments[0].end, m.steps().len());
+        assert!(m.steps().iter().all(|s| s.id().as_str().starts_with("t0-")));
     }
     let drops_team = card(3, "");
     let error = pair(&h, &x, &y, "drop-team", &drops_team, &[]).unwrap_err();
@@ -2016,14 +1842,10 @@ fn a_route_with_truthful_origins_in_the_wrong_order_is_refused() {
             .find(|m| m.id() == &id(&format!("{x}-arm-2")))
             .unwrap();
     let mut steps = m.steps().to_vec();
-    let mut labels = provenance(m).clone();
     let n = steps.len();
     assert!(steps[n - 1].as_backfill().is_some() && steps[n - 2].as_data().is_some());
     steps.swap(n - 1, n - 2);
-    labels.step_sources.swap(n - 1, n - 2);
-    let draft =
-        SchemaMigrationDraft::arm(m.id().clone(), m.parents()[0].clone(), steps, labels).unwrap();
-    *m = build_verified_manifest(draft, (m.source_schema(), &context())).unwrap();
+    *m = with_steps(m, steps);
     let c = h.make(Some(&a), "c", &fixture_schema("company site"));
     let err = pair(&h, &x, &c, "z", &fixture_schema("company team site"), &[])
         .unwrap_err()
@@ -2092,7 +1914,7 @@ fn an_ordinary_multi_parent_migration_can_share_one_applied_join_checkpoint() {
                 DataStep::new(
                     MigrationStepId::new("mark").unwrap(),
                     DataProgram::Typeql {
-                        text: "insert $c isa company;".into(),
+                        text: format!("insert $c isa company; # {name}"),
                     },
                     None,
                 )
@@ -2124,14 +1946,24 @@ fn an_ordinary_multi_parent_migration_can_share_one_applied_join_checkpoint() {
     let actual: Vec<_> = arm
         .steps()
         .iter()
-        .zip(&provenance(arm).step_sources)
-        .filter(|(step, _)| step.as_data().is_some())
-        .map(|(_, source)| match source {
-            ArmStepSource::Copied { origin, .. } => origin.migration_id.clone(),
-            _ => panic!(),
+        .filter_map(MigrationStep::as_data)
+        .map(|data| data.forward())
+        .collect();
+    let graph = h.graph();
+    let expected: Vec<_> = ["0003_a-seed", &s, &t, &both]
+        .into_iter()
+        .map(|name| {
+            graph
+                .manifest(&id(name))
+                .unwrap()
+                .steps()
+                .iter()
+                .find_map(MigrationStep::as_data)
+                .unwrap()
+                .forward()
         })
         .collect();
-    assert_eq!(actual, [id("0003_a-seed"), id(&s), id(&t), id(&both)]);
+    assert_eq!(actual, expected);
 }
 
 #[test]
@@ -2158,21 +1990,8 @@ fn a_branch_continuing_an_exposed_arm_is_refused() {
 }
 
 #[test]
-fn ordinary_forks_after_a_shared_legacy_join_need_no_historical_arm_proof() {
+fn ordinary_forks_after_a_shared_join_need_no_historical_arm_proof() {
     let mut h = common_seed_joins();
-    let arm =
-        h.0.iter_mut()
-            .find(|m| m.id() == &id("0004_p-arm-1"))
-            .unwrap();
-    let mut wire: serde_json::Value =
-        serde_json::from_slice(&encode_verified_manifest(arm).unwrap()).unwrap();
-    wire["format"] = "typebridge.migration/v1".into();
-    wire.as_object_mut().unwrap().remove("arm_provenance");
-    *arm = type_bridge_schema_migration::decode_verified_manifest(
-        &serde_json::to_vec(&wire).unwrap(),
-        (arm.source_schema(), &context()),
-    )
-    .unwrap();
     let a = h.make(Some("0004_p"), "team", COMPANY_TEAM);
     let b = h.make(
         Some("0004_p"),
@@ -2406,26 +2225,9 @@ fn a_missing_backfill_on_the_unused_entry_is_not_a_schema_resolution() {
         h.0.iter_mut()
             .find(|m| m.id() == &id(&format!("{x}-arm-2")))
             .unwrap();
-    let mut records = provenance(m).clone();
     let mut steps = m.steps().to_vec();
-    let last = steps.len() - 1;
-    assert!(steps[last].as_backfill().is_some());
-    records.step_sources[last] = ArmStepSource::Derived {
-        derived: ArmDerivedStep::Resolution,
-    };
-    let draft = |steps, records| {
-        SchemaMigrationDraft::arm(m.id().clone(), m.parents()[0].clone(), steps, records).unwrap()
-    };
-    let err = build_verified_manifest(
-        draft(steps.clone(), records.clone()),
-        (m.source_schema(), &context()),
-    )
-    .unwrap_err();
-    assert_eq!(code(&err), "migration_manifest_arm_step_source");
-    steps.pop();
-    records.step_sources.pop();
-    records.segments.last_mut().unwrap().end = last;
-    *m = build_verified_manifest(draft(steps, records), (m.source_schema(), &context())).unwrap();
+    assert!(steps.pop().unwrap().as_backfill().is_some());
+    *m = with_steps(m, steps);
     let y = h.make(Some(&a), "side", &fixture_schema("company site"));
     let err = pair(&h, &x, &y, "z", &fixture_schema("company team site"), &[])
         .unwrap_err()
@@ -2458,14 +2260,7 @@ fn a_new_assertion_spelling_keeps_an_old_arm_provable() {
             )
             .unwrap();
         }
-        let draft = SchemaMigrationDraft::arm(
-            m.id().clone(),
-            m.parents()[0].clone(),
-            steps,
-            provenance(m).clone(),
-        )
-        .unwrap();
-        h.push(build_verified_manifest(draft, (m.source_schema(), &context())).unwrap());
+        h.push(with_steps(m, steps));
     }
     let x = h.push(first.join().manifest().clone());
     let y = pair(
@@ -2486,7 +2281,7 @@ fn a_new_assertion_spelling_keeps_an_old_arm_provable() {
 }
 
 #[test]
-fn a_nested_donor_cannot_be_split_inside_its_recorded_segment() {
+fn partial_overlap_cannot_split_a_nested_donor_in_two() {
     let mut h = History::default();
     let g = h.make(None, "g", "entity person;");
     let r = h.make(Some(&g), "r", "entity person; entity shop;");
@@ -2521,23 +2316,17 @@ fn a_nested_donor_cannot_be_split_inside_its_recorded_segment() {
                 m.id().name().as_str().starts_with(&format!("{y}-arm-")) && m.parents() == [id(&a)]
             })
             .unwrap();
-    // r2 adds a company that a already has. This recorded boundary has the
+    // r2 adds a company that a already has. This donor boundary has the
     // exact base and effect count but the wrong donor. The next donor bundles
     // b and b2, so the required prefix ends inside it.
-    assert_eq!(
-        provenance(arm).segments[0],
-        segment(&r2, 0, arm.source_state().into())
+    assert!(
+        arm.steps()
+            .iter()
+            .all(|s| !s.id().as_str().starts_with("t0-"))
     );
     assert_eq!(
         arm.source_state(),
         h.graph().manifest(&id(&x)).unwrap().target_state()
-    );
-    assert!(
-        provenance(arm).segments[1]
-            .donor
-            .name()
-            .as_str()
-            .starts_with(&format!("{inner}-arm-"))
     );
     let err = pair(&h, &x, &y, "z", all, &[]).unwrap_err().diagnostic();
     assert_eq!(code(&err), "migration_merge_common_cut_unproven");
@@ -2593,11 +2382,6 @@ fn check_legacy_join(shared: bool) {
     let (mut h, _, a, b) = two_effect_branches();
     let base = fixture_schema("company team");
     let left = join_pair(&mut h, &a, &b, "left", &base);
-    let arms = [format!("{left}-arm-1"), format!("{left}-arm-2")];
-    for name in &arms {
-        let m = h.0.iter_mut().find(|m| m.id() == &id(name)).unwrap();
-        *m = as_v1(m, m.steps().to_vec());
-    }
     let right = if shared {
         left.clone()
     } else {
@@ -2619,13 +2403,7 @@ fn check_legacy_join(shared: bool) {
         .into_iter()
         .flat_map(|m| [(m.as_str(), "seed"), (m.as_str(), "fill")])
         .collect::<Vec<_>>();
-    assert_routes_with_legacy_arms(
-        &h,
-        &merge,
-        [!shared; 2],
-        &origins,
-        &[(&arms[0], &b), (&arms[1], &a)],
-    );
+    assert_routes(&h, &merge, [!shared; 2], &origins);
 }
 
 #[test]
@@ -2642,19 +2420,28 @@ fn legacy_common_cross_merges_from_every_entry_and_empty() {
 fn an_arm_spelling_requires_the_matching_join_edge() {
     let mut h = History::default();
     let g = h.make(None, "g", "entity person;");
-    let a = h.make(Some(&g), "left-arm-1", COMPANY);
-    let b = h.make(Some(&g), "peer", COMPANY);
+    h.make(Some(&g), "old", COMPANY);
+    let m = h.0.pop().unwrap();
+    let a = h.push(historical_manifest(
+        id("0002_left-arm-1"),
+        m.parents().to_vec(),
+        m.steps().to_vec(),
+        (m.source_schema(), &context()),
+    ));
     let side = h.make(Some(&g), "side", "entity person; entity site;");
-    // No join named 0002_left owns a yet. With the same suffix it is ordinary.
-    pair(
-        &h,
-        &a,
-        &side,
-        "loose",
-        "entity person; entity company; entity site;",
-        &[],
-    )
-    .unwrap();
+    let desired = "entity person; entity company; entity site;";
+    // Reading the historical name is allowed. Writing it into a new join or
+    // reusing its suffix on a rebased migration both reserve it for merge arms.
+    pair(&h, &a, &side, "loose", desired, &[]).unwrap();
+    let merge_error = pair(&h, &a, &side, "new-arm-1", desired, &[]).unwrap_err();
+    let rebase_error = h.rebase(&side, desired, &[], &[]).unwrap_err();
+    for error in [merge_error, rebase_error] {
+        assert_eq!(
+            code(&error.diagnostic()),
+            "migration_generation_reserved_name"
+        );
+    }
+    let b = h.make(Some(&g), "peer", COMPANY);
     let join = SchemaMigrationDraft::join(id("0002_left"), vec![id(&a), id(&b)]).unwrap();
     let left = h.push(build_verified_manifest(join, (&schema(COMPANY), &context())).unwrap());
     let error = pair(
@@ -2678,17 +2465,16 @@ fn an_arm_spelling_requires_the_matching_join_edge() {
 fn an_arm_spelling_outside_its_namesake_join_remains_ordinary() {
     let (mut h, g, a, b) = two_effect_branches();
     let left = join_pair(&mut h, &a, &b, "left", &fixture_schema("company team"));
-    let loose = branch_effects(&mut h, &g, "left-arm-17", "shop", "gamma");
+    let loose = branch_effects(&mut h, &g, "shop", "shop", "gamma");
     // Give this ordinary branch the existing join's exact name prefix.
     let m = h.0.pop().unwrap();
     assert_eq!(m.id(), &id(&loose));
-    let draft = SchemaMigrationDraft::new(
+    let sibling = h.push(historical_manifest(
         id(&format!("{left}-arm-17")),
         m.parents().to_vec(),
         m.steps().to_vec(),
-    )
-    .unwrap();
-    let sibling = h.push(build_verified_manifest(draft, (m.source_schema(), &context())).unwrap());
+        (m.source_schema(), &context()),
+    ));
     let merge = pair(
         &h,
         &left,
@@ -2733,7 +2519,7 @@ fn both_directions_of_copied_programs_and_backfill_settings_must_match_the_donor
             DataStep::new(MigrationStepId::new(name).unwrap(), forward, Some(reverse)).unwrap(),
         ));
     }
-    h.push(as_v1(&donor, steps));
+    h.push(with_steps(&donor, steps));
     let x = join_pair(&mut h, &a, &b, "x", &fixture_schema("company team"));
     let side = h.make(Some(&a), "side", &fixture_schema("company shop"));
     let desired = fixture_schema("company team shop");
@@ -2742,7 +2528,7 @@ fn both_directions_of_copied_programs_and_backfill_settings_must_match_the_donor
             .position(|m| m.id() == &id(&format!("{x}-arm-1")))
             .unwrap();
     let original = h.0[index].clone();
-    h.0[index] = as_v1(&original, original.steps().to_vec());
+    h.0[index] = with_steps(&original, original.steps().to_vec());
     pair(&h, &x, &side, "z", &desired, &[]).unwrap();
     for (name, reverse_only) in [
         ("t0-raw", false),
@@ -2784,30 +2570,18 @@ fn both_directions_of_copied_programs_and_backfill_settings_must_match_the_donor
             };
             MigrationStep::Data(DataStep::new(step.id().clone(), forward, reverse).unwrap())
         };
-        let v1 = as_v1(&original, steps.clone());
-        // A v3 label can still claim the right origin for a changed body.
-        let draft = SchemaMigrationDraft::arm(
-            original.id().clone(),
-            original.parents()[0].clone(),
-            steps,
-            provenance(&original).clone(),
-        )
-        .unwrap();
-        let v3 = build_verified_manifest(draft, (original.source_schema(), &context())).unwrap();
-        for edited in [v1, v3] {
-            h.0[index] = edited;
-            let error = pair(&h, &x, &side, "z", &desired, &[])
-                .unwrap_err()
-                .diagnostic();
-            assert_eq!(code(&error), "migration_merge_join_provenance_unverified");
-            for (key, value) in [
-                ("join", format!("example/{x}")),
-                ("arm", format!("example/{x}-arm-1")),
-                ("donor", format!("example/{b}")),
-                ("step", name.to_owned()),
-            ] {
-                assert_eq!(error.details()[key], DiagnosticDetailValue::Text(value));
-            }
+        h.0[index] = with_steps(&original, steps);
+        let error = pair(&h, &x, &side, "z", &desired, &[])
+            .unwrap_err()
+            .diagnostic();
+        assert_eq!(code(&error), "migration_merge_join_provenance_unverified");
+        for (key, value) in [
+            ("join", format!("example/{x}")),
+            ("arm", format!("example/{x}-arm-1")),
+            ("donor", format!("example/{b}")),
+            ("step", name.to_owned()),
+        ] {
+            assert_eq!(error.details()[key], DiagnosticDetailValue::Text(value));
         }
     }
 }
@@ -2854,6 +2628,6 @@ fn an_implicit_isa_backfill_matches_the_rebound_explicit_isa_copy() {
         h.0.iter_mut()
             .find(|m| m.id() == &id(&format!("{x}-arm-1")))
             .unwrap();
-    *arm = historical(&as_v1(arm, arm.steps().to_vec()));
+    *arm = historical(arm);
     pair(&h, &x, &side, "cross", &desired, &[]).unwrap();
 }

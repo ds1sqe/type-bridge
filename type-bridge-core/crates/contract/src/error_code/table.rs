@@ -978,6 +978,7 @@ codes! {
     MIGRATION_EXECUTION_ZERO_SEQUENCE = "migration_execution_zero_sequence", InvalidContract, "journal sequence numbers must be non-zero";
     MIGRATION_GENERATION_DUPLICATE_NAME = "migration_generation_duplicate_name", InvalidContract, "allocated migration identity already exists in verified history";
     MIGRATION_GENERATION_FOREIGN_APP_LABEL = "migration_generation_foreign_app_label", InvalidContract, "history contains a migration from a different application lineage";
+    MIGRATION_GENERATION_RESERVED_NAME = "migration_generation_reserved_name", InvalidContract, "migration names ending in -arm-<digits> are reserved for generated merge arms";
     MIGRATION_GENERATION_RESOLUTION_FAILED = "migration_generation_resolution_failed", Integrity, "assertion source resolution failed without a diagnostic";
     MIGRATION_GENERATION_WRITE_CONFLICT = "migration_generation_write_conflict", InvalidContract, "generated migration file already exists in the target directory";
     MIGRATION_GENERATION_WRITE_FAILED = "migration_generation_write_failed", Integrity, "generated migration file could not be created";
@@ -1076,10 +1077,6 @@ codes! {
     MIGRATION_LEGACY_V2_BASIS_CHANGED = "migration_legacy_v2_basis_changed", InvalidContract, "companion-journal applied basis changed across the guarded boundary";
     MIGRATION_LEGACY_V2_BASIS_DUPLICATE = "migration_legacy_v2_basis_duplicate", InvalidContract, "companion journal contains a duplicate active migration identity";
     MIGRATION_LEGACY_VERIFY_MIXED_TIME = "migration_legacy_verify_mixed_time", InvalidContract, "migration authority changed while the live schema was exported";
-    MIGRATION_MANIFEST_ARM_BOUNDARY = "migration_manifest_arm_boundary", InvalidContract, "arm segment ends must be ordered step offsets outside assertion groups";
-    MIGRATION_MANIFEST_ARM_BOUNDARY_STATE = "migration_manifest_arm_boundary_state", Integrity, "recorded arm boundary state differs from the replayed schema";
-    MIGRATION_MANIFEST_ARM_SHAPE = "migration_manifest_arm_shape", InvalidContract, "only a nonempty single-parent v3 arm carries arm provenance";
-    MIGRATION_MANIFEST_ARM_STEP_SOURCE = "migration_manifest_arm_step_source", InvalidContract, "arm step sources must describe each step and the final resolution";
     MIGRATION_MANIFEST_ASSERTION_BEFORE_BACKFILL = "migration_manifest_assertion_before_backfill", InvalidContract, "assertion steps must be immediately followed by a schema delta";
     MIGRATION_MANIFEST_ASSERTION_BEFORE_DATA = "migration_manifest_assertion_before_data", InvalidContract, "assertion steps must be immediately followed by a schema delta";
     // Several sites use this code with different texts.

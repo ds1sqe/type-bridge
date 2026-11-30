@@ -178,7 +178,7 @@ fn discovery_is_direct_exact_verified_and_filename_bound() {
     let unknown_directory = TempDirectory::new();
     fs::write(
         unknown_directory.path().join("future.tbmigration.json"),
-        br#"{"format":"typebridge.migration/v99"}"#,
+        br#"{"format":"typebridge.migration/v3"}"#,
     )
     .expect("write unknown format");
     let called = Cell::new(false);

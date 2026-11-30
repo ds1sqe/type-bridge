@@ -408,7 +408,7 @@ fn tamper_unknown_noncanonical_and_resource_inputs_fail_closed() {
     );
 
     let mut unknown: Value = serde_json::from_slice(&bytes).expect("fixture JSON");
-    unknown["unknown"] = json!(true);
+    unknown["arm_provenance"] = json!({});
     assert!(
         decode_verified_manifest(
             &serde_json::to_vec(&unknown).expect("canonical unknown"),
@@ -1056,99 +1056,4 @@ fn backfill_authoring_requires_format_two_and_rejects_exact_abstract_sources() {
             .as_str(),
         "migration_backfill_historical_authoring"
     );
-}
-
-#[test]
-fn arm_boundaries_cannot_split_an_assertion_from_its_delta() {
-    use type_bridge_schema_migration::{ArmDerivedStep, ArmProvenance, ArmSegment, ArmStepSource};
-    let (source, _, context, assertion, delta) = conditional_steps();
-    let state = managed_schema_state(&source, &context).unwrap();
-    let labels = [ArmDerivedStep::Assertion, ArmDerivedStep::Resolution]
-        .map(|derived| ArmStepSource::Derived { derived })
-        .to_vec();
-    let build = |segments| {
-        let draft = SchemaMigrationDraft::arm(
-            migration_id("0003_sync-arm-1"),
-            migration_id("0001_person"),
-            vec![assertion.clone(), delta.clone().into()],
-            ArmProvenance {
-                segments,
-                step_sources: labels.clone(),
-            },
-        )
-        .unwrap();
-        build_verified_manifest(draft, (&source, &context))
-    };
-    let clean = build(vec![]).unwrap(); // a final resolution with its derived assertion
-    let mut wire: Value =
-        serde_json::from_slice(&encode_verified_manifest(&clean).unwrap()).unwrap();
-    wire["arm_provenance"]["segments"] = json!([ArmSegment {
-        donor: migration_id("0002_other"),
-        end: 1,
-        state_after: (&state).into()
-    }]);
-    let error = decode_verified_manifest(&to_canonical_json(&wire).unwrap(), (&source, &context))
-        .unwrap_err();
-    assert_eq!(error.code().as_str(), "migration_manifest_arm_boundary");
-}
-
-#[test]
-fn a_backfill_in_an_arm_requires_a_copy_record() {
-    use type_bridge_schema_migration::{ArmProvenance, ArmSegment, ArmStepOrigin, ArmStepSource};
-    let source = backfill_declared();
-    let context = context_with_capabilities(
-        [
-            type_bridge_contract::capability::CapabilityId::new(COPY_ATTRIBUTE_BACKFILL_CAPABILITY)
-                .unwrap(),
-        ]
-        .into_iter()
-        .collect(),
-    );
-    let state = managed_schema_state(&source, &context).unwrap();
-    let donor = migration_id("0002_names");
-    let id = MigrationStepId::new("copy-names").unwrap();
-    let backfill = AttributeBackfillPlan::new(
-        TypeId::new(TypeKind::Entity, "person").unwrap(),
-        AttributeId::new("legacy-name").unwrap(),
-        AttributeId::new("display-name").unwrap(),
-        type_bridge_contract::query_plan::TypeMatchMode::Isa,
-        BackfillPartition::new(256, AttributeId::new("person-id").unwrap()).unwrap(),
-        state.managed_semantic_schema().clone(),
-        None,
-    )
-    .unwrap();
-    let draft = SchemaMigrationDraft::arm(
-        migration_id("0003_sync-arm-1"),
-        migration_id("0002_other"),
-        vec![MigrationStep::backfill(id.clone(), backfill).unwrap()],
-        ArmProvenance {
-            segments: vec![ArmSegment {
-                donor: donor.clone(),
-                end: 1,
-                state_after: (&state).into(),
-            }],
-            step_sources: vec![ArmStepSource::Copied {
-                donor_step: id.clone(),
-                origin: ArmStepOrigin {
-                    migration_id: donor,
-                    step_id: id,
-                },
-            }],
-        },
-    )
-    .unwrap();
-    let arm = build_verified_manifest(draft, (&source, &context)).unwrap();
-    let bytes = encode_verified_manifest(&arm).unwrap();
-    assert_eq!(
-        decode_verified_manifest(&bytes, (&source, &context)).unwrap(),
-        arm
-    );
-    let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
-    for kind in ["assertion", "resolution"] {
-        wire["arm_provenance"]["step_sources"][0] = json!({"derived":kind});
-        let error =
-            decode_verified_manifest(&to_canonical_json(&wire).unwrap(), (&source, &context))
-                .unwrap_err();
-        assert_eq!(error.code().as_str(), "migration_manifest_arm_step_source");
-    }
 }

@@ -211,10 +211,8 @@ pub fn select_merge_heads(
 /// `NNNN_<base>-arm-<i>` and the join `NNNN_<base>`, `NNNN` allocated once. A
 /// head that needs no step gets no arm. Every arm and the join are verified
 /// from their exact source states and the merged history is validated as a
-/// graph. A nonempty arm is v3. It records every donor boundary (including
-/// zero-output donors) and carries the ordinary origin of each copied step.
-/// Historical arms, including v1 arms, are proved from the donor schedule,
-/// physical step names and copied programs on both entries.
+/// graph. Each arm is an ordinary v1 migration. Its donor schedule, physical
+/// step names and copied programs prove the effects on both entries.
 /// A step that cannot be re-bound is `migration_merge_step_unbindable`;
 /// a move no delta can express is `migration_merge_arm_unrepresentable`; heads
 /// on another semantic profile than `context` are
@@ -319,7 +317,7 @@ pub fn generate_merge_migration(
         let arm_id = &arm_ids[index];
         let mut opaque = Vec::new();
         let steps = transplant.onto(&paths[index], &mut opaque)?;
-        let derived = routes.verify_entry(
+        routes.verify_entry(
             &join_id,
             head,
             &heads[1 - index],
@@ -331,8 +329,8 @@ pub fn generate_merge_migration(
             parents.push(head.clone());
             continue;
         }
-        let arm = build_verified_manifest(
-            SchemaMigrationDraft::arm(arm_id.clone(), head.clone(), steps, derived)?,
+        let arm = crate::manifest::build_new_manifest(
+            SchemaMigrationDraft::new(arm_id.clone(), vec![head.clone()], steps)?,
             (targets[index], request.context),
         )?;
         arms.push(arm);
@@ -845,18 +843,16 @@ pub fn render_join_preview(
     Ok(format!("{}\n", lines.join("\n")))
 }
 
-/// Recognize the same arm suffix for preview rendering and legacy provenance.
-fn arm_join_name(arm: &MigrationId) -> Option<&str> {
-    let (join, ordinal) = arm.name().as_str().rsplit_once("-arm-")?;
-    (!ordinal.is_empty() && ordinal.bytes().all(|b| b.is_ascii_digit())).then_some(join)
-}
-
 fn owning_join<'a>(
     graph: &'a MigrationHistoryGraph,
     arm: &VerifiedSchemaMigrationManifest,
 ) -> Option<&'a VerifiedSchemaMigrationManifest> {
     let [_] = arm.parents() else { return None };
-    let join_id = MigrationId::new(arm.id().app_label().as_str(), arm_join_name(arm.id())?).ok()?;
+    let join_id = MigrationId::new(
+        arm.id().app_label().as_str(),
+        crate::manifest::arm_join_name(arm.id().name().as_str())?,
+    )
+    .ok()?;
     graph
         .manifest(&join_id)
         .filter(|join| join.is_join() && join.parents().contains(arm.id()))

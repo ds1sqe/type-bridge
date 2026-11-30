@@ -465,6 +465,30 @@ fn closed_backfill_generation_binds_the_exact_head_and_rejects_schema_drift() {
 }
 
 #[test]
+fn authoring_reserves_only_names_ending_in_an_arm_ordinal() {
+    let genesis = declared_facts(Vec::new());
+    let desired = declared(&["person"]);
+    let context = context();
+    let graph = empty_graph();
+    for name in ["sync-arm-0", "sync-arm-001", "sync-arm-1-arm-27"] {
+        for target in [&genesis, &desired] {
+            let err = generate_next_migration(&graph, &request(name, &genesis, target, &context))
+                .unwrap_err();
+            assert_eq!(err.code().as_str(), "migration_generation_reserved_name");
+            assert!(err.message().contains("reserved for generated merge arms"));
+        }
+    }
+    for name in ["arm-1", "sync-arm-", "sync-arm-1a", "sync-arm-1-more"] {
+        assert_eq!(
+            generated(&graph, &request(name, &genesis, &desired, &context))
+                .manifest()
+                .id(),
+            &migration_id(&format!("0001_{name}"))
+        );
+    }
+}
+
+#[test]
 fn genesis_generation_is_deterministic_and_round_trips_through_discovery() {
     let genesis = declared_facts(Vec::new());
     let desired = declared(&["person"]);

@@ -86,7 +86,6 @@ pub use lowering::{
     StatementOperationKind, StatementUnit, TypeQlStatement, TypeQlVerb, lower_schema_delta,
 };
 pub use manifest::{
-    ArmBoundaryState, ArmDerivedStep, ArmProvenance, ArmSegment, ArmStepOrigin, ArmStepSource,
     MigrationProfileBridge, SchemaMigrationDraft, VerifiedSchemaMigrationManifest,
     build_verified_manifest, decode_verified_manifest, encode_verified_manifest,
     verified_manifest_digest,

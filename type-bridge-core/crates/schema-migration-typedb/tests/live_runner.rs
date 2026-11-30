@@ -1,3 +1,7 @@
+#[path = "../../../../tests/support/historical_manifest.rs"]
+mod historical_manifest;
+use historical_manifest::historical_manifest;
+
 #[path = "support/merge_smoke.rs"]
 mod merge_smoke;
 mod support;
@@ -215,8 +219,7 @@ fn manifest_with_derived_assertions(
     )
     .expect("schema step");
     steps.push(MigrationStep::from(step));
-    let draft = SchemaMigrationDraft::new(migration_id(name), parents, steps).expect("draft");
-    build_verified_manifest(draft, (source, context)).expect("verified manifest")
+    historical_manifest(migration_id(name), parents, steps, (source, context))
 }
 
 fn write_manifest(directory: &Path, manifest: &VerifiedSchemaMigrationManifest) {
@@ -737,14 +740,7 @@ async fn two_heads_round_trip(legacy: bool) {
     };
     let (arm_a, arm_b, join) = (&first, &second, &join);
     for arm in [arm_a, arm_b] {
-        assert_eq!(
-            arm.format(),
-            if legacy {
-                &MigrationFormat::V1
-            } else {
-                &MigrationFormat::V3
-            }
-        );
+        assert_eq!(arm.format(), &MigrationFormat::V1);
     }
 
     let directory = TempDirectory::new();

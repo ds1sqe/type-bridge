@@ -155,25 +155,8 @@ async fn apply(
     backfills
 }
 
-fn assert_origin(manifest: &Manifest, index: usize, migration: &str, step: &str) {
-    let physical = &manifest.steps()[index];
-    let (migration_id, step_id) = match manifest.arm_provenance() {
-        None => (manifest.id(), physical.id()),
-        Some(records) => {
-            let type_bridge_schema_migration::ArmStepSource::Copied { origin, .. } =
-                &records.step_sources[index]
-            else {
-                panic!("a data step or backfill must have an ordinary origin");
-            };
-            (&origin.migration_id, &origin.step_id)
-        }
-    };
-    assert_eq!(migration_id, &super::migration_id(migration));
-    assert_eq!(step_id.as_str(), step);
-}
-
-// The oracle identifies a copied insert by its distinguishable authored program,
-// independently of the arm's origin labels. It checks the full marker multiset.
+// Identify inserts by their distinguishable authored programs, then check each
+// physical marker against its ledger entry and each backfill observation.
 async fn check_state(
     managed: &Database,
     store: &TypeDbMigrationStore<'_>,
@@ -199,17 +182,11 @@ async fn check_state(
         );
         for (index, step) in m.steps().iter().enumerate() {
             if let Some(data) = step.as_data() {
-                let (tag, author) = [
-                    ("base", "0001_base"),
-                    ("company", "0002_company"),
-                    ("team", "0002_team"),
-                    ("x", "0004_p"),
-                    ("y", "0004_q"),
-                ]
-                .into_iter()
-                .find(|(tag, _)| seed(tag).as_data().unwrap().forward() == data.forward())
-                .unwrap();
-                assert_origin(m, index, author, "seed");
+                let tag = ["base", "company", "team", "x", "y"]
+                    .into_iter()
+                    .find(|tag| seed(tag).as_data().unwrap().forward() == data.forward())
+                    .unwrap();
+                assert_eq!(seed(tag).as_data().unwrap().reverse(), data.reverse());
                 ledger_tags.push(tag);
                 expected_keys.push(vec![
                     "runner-live-scope".to_owned(),
@@ -218,8 +195,8 @@ async fn check_state(
                     step.id().as_str().into(),
                 ]);
             }
-            if step.as_backfill().is_some() {
-                assert_origin(m, index, "0002_team", "fill");
+            if let Some((_, plan)) = step.as_backfill() {
+                assert_eq!(plan.destination(), &AttributeId::new("new-name").unwrap());
                 expected_fills.push((m.id().clone(), index));
             }
         }

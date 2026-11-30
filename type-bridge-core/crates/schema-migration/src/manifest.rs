@@ -1,10 +1,5 @@
 //! Closed, replay-verified canonical schema migration manifests.
 
-mod arm;
-pub use arm::{
-    ArmBoundaryState, ArmDerivedStep, ArmProvenance, ArmSegment, ArmStepOrigin, ArmStepSource,
-};
-
 use crate::function_dependencies::apply_delta;
 use crate::function_dependencies::plan_schema_operations;
 use std::collections::BTreeSet;
@@ -68,7 +63,6 @@ pub struct SchemaMigrationDraft {
     legacy_applied_set: Option<LegacyAppliedSetDigest>,
     profile_bridge: Option<MigrationProfile>,
     join: bool,
-    arm_provenance: Option<ArmProvenance>,
 }
 
 impl SchemaMigrationDraft {
@@ -119,23 +113,7 @@ impl SchemaMigrationDraft {
             legacy_applied_set: None,
             profile_bridge: None,
             join: false,
-            arm_provenance: None,
         })
-    }
-
-    /// Construct a nonempty single-parent merge arm with recorded provenance (v3).
-    pub fn arm(
-        id: MigrationId,
-        parent: MigrationId,
-        steps: Vec<MigrationStep>,
-        provenance: ArmProvenance,
-    ) -> Result<Self, Diagnostic> {
-        if steps.is_empty() {
-            return Err(arm_shape_failure());
-        }
-        let mut draft = Self::new(id, vec![parent], steps)?;
-        draft.arm_provenance = Some(provenance);
-        Ok(draft)
     }
 
     /// Construct the step-free join of two or more parents (format v2).
@@ -180,7 +158,6 @@ impl SchemaMigrationDraft {
             legacy_applied_set: None,
             profile_bridge: Some(from),
             join: false,
-            arm_provenance: None,
         })
     }
 
@@ -224,7 +201,6 @@ impl SchemaMigrationDraft {
             legacy_applied_set: Some(legacy_applied_set),
             profile_bridge: None,
             join: false,
-            arm_provenance: None,
         })
     }
 
@@ -299,7 +275,6 @@ impl MigrationProfileBridge {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VerifiedSchemaMigrationManifest {
     format: MigrationFormat,
-    arm_provenance: Option<ArmProvenance>,
     id: MigrationId,
     legacy_parents: Vec<LegacyMigrationReference>,
     legacy_applied_set: Option<LegacyAppliedSetDigest>,
@@ -353,11 +328,6 @@ impl VerifiedSchemaMigrationManifest {
     /// Return whether this manifest is the zero-operation profile-upgrade bridge.
     pub const fn is_profile_bridge(&self) -> bool {
         self.profile_bridge.is_some()
-    }
-
-    /// Return locally verified provenance for a v3 arm.
-    pub const fn arm_provenance(&self) -> Option<&ArmProvenance> {
-        self.arm_provenance.as_ref()
     }
 
     /// Return whether this manifest is a step-free join (format v2).
@@ -439,8 +409,35 @@ impl VerifiedSchemaMigrationManifest {
     }
 }
 
+/// The spelling identifies a candidate. The graph must also confirm ownership.
+pub(crate) fn arm_join_name(name: &str) -> Option<&str> {
+    let (join, ordinal) = name.rsplit_once("-arm-")?;
+    (!join.is_empty() && !ordinal.is_empty() && ordinal.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(join)
+}
+
+pub(crate) fn require_authored_name(name: &str) -> Result<(), Diagnostic> {
+    if arm_join_name(name).is_some() {
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_GENERATION_RESERVED_NAME,
+            "migration names ending in -arm-<digits> are reserved for generated merge arms",
+        )
+        .with_detail("name", name.to_owned()));
+    }
+    Ok(())
+}
+
 /// Replay a trusted draft against an exact declared source and managed context.
 pub fn build_verified_manifest(
+    draft: SchemaMigrationDraft,
+    context: (&DeclaredSchema, &ManagedDeltaContext),
+) -> Result<VerifiedSchemaMigrationManifest, Diagnostic> {
+    require_authored_name(draft.id().name().as_str())?;
+    build_new_manifest(draft, context)
+}
+
+/// Both ordinary authoring and the merge generator require current step formats.
+pub(crate) fn build_new_manifest(
     draft: SchemaMigrationDraft,
     context: (&DeclaredSchema, &ManagedDeltaContext),
 ) -> Result<VerifiedSchemaMigrationManifest, Diagnostic> {
@@ -480,7 +477,6 @@ fn rebuild_verified_manifest(
         legacy_applied_set,
         profile_bridge,
         join,
-        arm_provenance,
     } = draft;
     let profile_bridge = profile_bridge
         .map(|from| {
@@ -697,20 +693,14 @@ fn rebuild_verified_manifest(
             managed_schema_state(source_schema, &from_context).map_err(delta_diagnostic)?
         }
     };
-    if let Some(provenance) = &arm_provenance {
-        provenance.verify(&source_state, &steps)?;
-    }
     let plan_fingerprint = MigrationPlanFingerprint::compute(&steps)?;
     Ok(VerifiedSchemaMigrationManifest {
         format: if join {
             MigrationFormat::V2
-        } else if arm_provenance.is_some() {
-            MigrationFormat::V3
         } else {
             MigrationFormat::V1
         },
         id,
-        arm_provenance,
         legacy_parents,
         legacy_applied_set,
         lowering_profile,
@@ -760,13 +750,6 @@ fn validate_profile_bridge_draft(
         .with_detail("to_profile", to.semantic_profile_id().as_str().to_owned()));
     }
     MigrationProfileBridge::resolve(from)
-}
-
-fn arm_shape_failure() -> Diagnostic {
-    Diagnostic::new(
-        ErrorCode::MIGRATION_MANIFEST_ARM_SHAPE,
-        "only a nonempty single-parent v3 arm carries arm provenance",
-    )
 }
 
 fn join_shape_failure() -> Diagnostic {
@@ -872,7 +855,7 @@ pub fn decode_verified_manifest(
 ) -> Result<VerifiedSchemaMigrationManifest, Diagnostic> {
     let candidate = from_canonical_json::<ManifestCandidate>(bytes)?;
     candidate.validate_header()?;
-    let draft = candidate.into_draft(context)?;
+    let draft = candidate.to_draft(context)?;
     let verified = rebuild_verified_manifest(draft, context)?;
     if encode_verified_manifest(&verified)? != bytes {
         return Err(Diagnostic::new(
@@ -1178,8 +1161,6 @@ pub(crate) fn delta_diagnostic(error: DeltaError) -> Diagnostic {
 
 #[derive(Serialize)]
 struct ManifestWire<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    arm_provenance: Option<&'a ArmProvenance>,
     contract: ManifestContractWire<'a>,
     fingerprints: ManifestFingerprintsWire<'a>,
     format: &'a MigrationFormat,
@@ -1201,7 +1182,6 @@ struct ManifestWire<'a> {
 impl<'a> ManifestWire<'a> {
     fn from_verified(manifest: &'a VerifiedSchemaMigrationManifest) -> Self {
         Self {
-            arm_provenance: manifest.arm_provenance(),
             contract: ManifestContractWire {
                 canonicalization: MANIFEST_SCHEMA_CANONICALIZATION,
                 codec: MANIFEST_CODEC,
@@ -1321,12 +1301,6 @@ struct LegacyAppliedSetWire<'a> {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ManifestCandidate {
-    #[serde(
-        default,
-        deserialize_with = "present_arm_provenance",
-        skip_serializing_if = "Option::is_none"
-    )]
-    arm_provenance: Option<ArmProvenance>,
     contract: ManifestContractCandidate,
     fingerprints: ManifestFingerprintsCandidate,
     format: String,
@@ -1345,26 +1319,9 @@ struct ManifestCandidate {
     steps: Vec<Value>,
 }
 
-// Unlike omission, an explicit null is not a provenance object in any format.
-fn present_arm_provenance<'de, D: serde::Deserializer<'de>>(
-    de: D,
-) -> Result<Option<ArmProvenance>, D::Error> {
-    ArmProvenance::deserialize(de).map(Some)
-}
-
 impl ManifestCandidate {
     fn validate_header(&self) -> Result<(), Diagnostic> {
-        let format = MigrationFormat::new(&self.format)?;
-        if (format == MigrationFormat::V3) != self.arm_provenance.is_some()
-            || (format == MigrationFormat::V3
-                && (self.parents.len() != 1
-                    || self.steps.is_empty()
-                    || self.profile_bridge.is_some()
-                    || !self.legacy_parents.is_empty()
-                    || self.legacy_applied_set.is_some()))
-        {
-            return Err(arm_shape_failure());
-        }
+        MigrationFormat::new(&self.format)?;
         if self.contract.canonicalization != MANIFEST_SCHEMA_CANONICALIZATION
             || self.contract.codec != MANIFEST_CODEC
             || self.contract.delta_ir != MANIFEST_DELTA_IR
@@ -1384,8 +1341,8 @@ impl ManifestCandidate {
         Ok(())
     }
 
-    fn into_draft(
-        self,
+    fn to_draft(
+        &self,
         context: (&DeclaredSchema, &ManagedDeltaContext),
     ) -> Result<SchemaMigrationDraft, Diagnostic> {
         if MigrationFormat::new(&self.format)? == MigrationFormat::V2 {
@@ -1457,7 +1414,7 @@ impl ManifestCandidate {
                 "an ordinary migration cannot carry a legacy applied-set digest",
             ));
         }
-        let mut draft = SchemaMigrationDraft::new(
+        SchemaMigrationDraft::new(
             self.id.rebuild()?,
             self.parents
                 .iter()
@@ -1476,9 +1433,7 @@ impl ManifestCandidate {
                 }
                 steps
             },
-        )?;
-        draft.arm_provenance = self.arm_provenance;
-        Ok(draft)
+        )
     }
 }
 

@@ -7,21 +7,48 @@ use type_bridge_contract::schema::DeclaredSchema;
 use type_bridge_contract::{
     diagnostic::Diagnostic,
     error_code::ErrorCode,
-    migration::{MigrationId, MigrationStep},
+    fingerprint::FingerprintDigest,
+    migration::{MigrationId, MigrationStep, MigrationStepId},
+    schema_delta::ManagedSchemaState,
 };
 use type_bridge_schema::{ManagedDeltaContext, managed_schema_state};
 
 use super::owning_join;
 use crate::JoinResolution;
 use crate::history::{MigrationHistoryGraph, MigrationMergeBase, display_id};
-use crate::manifest::{
-    ArmBoundaryState, ArmProvenance, ArmStepOrigin, ArmStepSource,
-    VerifiedSchemaMigrationManifest as Manifest, delta_diagnostic,
-};
+use crate::manifest::{VerifiedSchemaMigrationManifest as Manifest, delta_diagnostic};
 use crate::merge::{SchemaMergeKey, combined_base, items};
 
 type Ids = BTreeSet<MigrationId>;
-type Effects = BTreeSet<ArmStepOrigin>;
+type Effects = BTreeSet<Origin>;
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Origin {
+    migration_id: MigrationId,
+    step_id: MigrationStepId,
+}
+
+/// Receiver-side state at the end of a whole donor, including empty donors.
+struct Boundary {
+    donor: MigrationId,
+    end: usize,
+    state: [FingerprintDigest; 3],
+}
+
+fn state_digests(state: &ManagedSchemaState) -> [FingerprintDigest; 3] {
+    [
+        state.managed_declared_identity().as_fingerprint().digest(),
+        state.declared_identity().as_fingerprint().digest(),
+        state.managed_semantic_schema().as_fingerprint().digest(),
+    ]
+}
+
+#[derive(Default)]
+pub(super) struct ProvedArm {
+    boundaries: Vec<Boundary>,
+    // Physical data and backfill positions, in execution order.
+    effects: BTreeMap<usize, Origin>,
+}
 
 pub(super) struct Comparison {
     pub base: MigrationMergeBase,
@@ -53,7 +80,7 @@ pub(super) struct Routes<'a> {
     pub genesis: &'a DeclaredSchema,
     pub context: &'a ManagedDeltaContext,
     /// Verified in topological order, so nested copies resolve to ordinary steps.
-    pub(super) derived: BTreeMap<MigrationId, ArmProvenance>,
+    pub(super) derived: BTreeMap<MigrationId, ProvedArm>,
 }
 
 impl MigrationHistoryGraph {
@@ -148,13 +175,10 @@ impl<'g> Routes<'g> {
             .map(|id| self.get(id))
             .filter(|m| !self.is_arm(m))
             .flat_map(|m| {
-                m.steps()
-                    .iter()
-                    .filter(|s| is_effect(s))
-                    .map(|s| ArmStepOrigin {
-                        migration_id: m.id().clone(),
-                        step_id: s.id().clone(),
-                    })
+                m.steps().iter().filter(|s| is_effect(s)).map(|s| Origin {
+                    migration_id: m.id().clone(),
+                    step_id: s.id().clone(),
+                })
             })
             .collect()
     }
@@ -320,15 +344,10 @@ impl<'g> Routes<'g> {
         arm: &MigrationId,
         steps: &[MigrationStep],
         path: &[Replay],
-    ) -> Result<ArmProvenance, Diagnostic> {
+    ) -> Result<ProvedArm, Diagnostic> {
         let derived =
             self.derive_arm(join, arm, self.get(receiver).target_schema(), steps, path)?;
-        let actual = steps
-            .iter()
-            .zip(&derived.step_sources)
-            .filter(|(s, _)| is_effect(s))
-            .map(|(_, source)| effect_origin(source).clone())
-            .collect::<Vec<_>>();
+        let actual: Vec<_> = derived.effects.values().cloned().collect();
         check_effects(
             join,
             arm,
@@ -342,7 +361,7 @@ impl<'g> Routes<'g> {
             let m = self.get(&replay.donor);
             for (i, step) in m.steps().iter().enumerate().skip(replay.offset) {
                 if is_effect(step) {
-                    expected.push(effect_origin(&self.copied_source(m, i)?).clone());
+                    expected.push(self.copied_origin(m, i)?);
                 }
             }
         }
@@ -440,9 +459,8 @@ impl<'g> Routes<'g> {
             return Ok(Vec::new());
         }
         let wanted = self.ordinary_effects(common);
-        let state = ArmBoundaryState::from(
-            &managed_schema_state(base, self.context).map_err(delta_diagnostic)?,
-        );
+        let state =
+            state_digests(&managed_schema_state(base, self.context).map_err(delta_diagnostic)?);
         for (input, arm) in entries {
             let mut covered = logical_lineage(input);
             if !covered.is_subset(common) {
@@ -452,7 +470,7 @@ impl<'g> Routes<'g> {
             if input == arm.id() {
                 if &covered == common
                     && effects == wanted
-                    && ArmBoundaryState::from(arm.target_state()) == state
+                    && state_digests(arm.target_state()) == state
                 {
                     return Ok(Vec::new());
                 }
@@ -460,7 +478,7 @@ impl<'g> Routes<'g> {
             }
             let derived = self.proved_arm(join, arm)?;
             let mut start = 0;
-            for segment in &derived.segments {
+            for segment in &derived.boundaries {
                 let d = self.get(&segment.donor);
                 if let Some(owner) = owning_join(self.graph, d) {
                     let mut contribution = logical_lineage(owner.id());
@@ -472,12 +490,13 @@ impl<'g> Routes<'g> {
                 if !covered.is_subset(common) {
                     break;
                 }
-                for index in start..segment.end {
-                    if is_effect(&arm.steps()[index]) {
-                        effects.insert(effect_origin(&derived.step_sources[index]).clone());
-                    }
-                }
-                if &covered == common && effects == wanted && segment.state_after == state {
+                effects.extend(
+                    derived
+                        .effects
+                        .range(start..segment.end)
+                        .map(|(_, o)| o.clone()),
+                );
+                if &covered == common && effects == wanted && segment.state == state {
                     return Ok(vec![Replay {
                         donor: arm.id().clone(),
                         offset: segment.end,
@@ -495,13 +514,6 @@ impl<'g> Routes<'g> {
     }
 }
 
-fn effect_origin(source: &ArmStepSource) -> &ArmStepOrigin {
-    let ArmStepSource::Copied { origin, .. } = source else {
-        unreachable!("only assertions and schema deltas are derived")
-    };
-    origin
-}
-
 fn unverified(join: &MigrationId, arm: &MigrationId, message: &'static str) -> Diagnostic {
     Diagnostic::new(
         ErrorCode::MIGRATION_MERGE_JOIN_PROVENANCE_UNVERIFIED,
@@ -514,7 +526,7 @@ fn effect_error(
     join: &MigrationId,
     arm: &MigrationId,
     msg: &'static str,
-    origin: &ArmStepOrigin,
+    origin: &Origin,
 ) -> Diagnostic {
     unverified(join, arm, msg)
         .with_detail("origin", display_id(&origin.migration_id))
@@ -524,8 +536,8 @@ fn check_order(
     join: &MigrationId,
     arm: &MigrationId,
     steps: &[MigrationStep],
-    actual: &[ArmStepOrigin],
-    expected: &[ArmStepOrigin],
+    actual: &[Origin],
+    expected: &[Origin],
 ) -> Result<(), Diagnostic> {
     if actual == expected {
         return Ok(());
@@ -555,7 +567,7 @@ fn check_effects(
     join: &MigrationId,
     arm: &MigrationId,
     steps: &[MigrationStep],
-    actual: &[ArmStepOrigin],
+    actual: &[Origin],
     input: &Effects,
     other: &Effects,
 ) -> Result<(), Diagnostic> {

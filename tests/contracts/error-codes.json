@@ -4266,6 +4266,11 @@
       "message": "history contains a migration from a different application lineage"
     },
     {
+      "category": "invalid_contract",
+      "code": "migration_generation_reserved_name",
+      "message": "migration names ending in -arm-<digits> are reserved for generated merge arms"
+    },
+    {
       "category": "integrity",
       "code": "migration_generation_resolution_failed",
       "message": "assertion source resolution failed without a diagnostic"
@@ -4709,26 +4714,6 @@
       "category": "invalid_contract",
       "code": "migration_legacy_verify_mixed_time",
       "message": "migration authority changed while the live schema was exported"
-    },
-    {
-      "category": "invalid_contract",
-      "code": "migration_manifest_arm_boundary",
-      "message": "arm segment ends must be ordered step offsets outside assertion groups"
-    },
-    {
-      "category": "integrity",
-      "code": "migration_manifest_arm_boundary_state",
-      "message": "recorded arm boundary state differs from the replayed schema"
-    },
-    {
-      "category": "invalid_contract",
-      "code": "migration_manifest_arm_shape",
-      "message": "only a nonempty single-parent v3 arm carries arm provenance"
-    },
-    {
-      "category": "invalid_contract",
-      "code": "migration_manifest_arm_step_source",
-      "message": "arm step sources must describe each step and the final resolution"
     },
     {
       "category": "invalid_contract",
