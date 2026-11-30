@@ -1391,8 +1391,8 @@ fn unset_removes_fields_and_keeps_the_thing() {
     );
     // Beside a set in one statement.
     let both = plan(&[
-        item.unset(vec![price]),
         item.set(vec![(owns(entity("item"), "stock"), long(0))]),
+        item.unset(vec![price]),
     ]);
     both.record()
         .unwrap()
@@ -1658,24 +1658,27 @@ fn every_write_step_reads_each_matched_thing_another_reads() {
         order,
     ]);
     assert_eq!(refusal(&split), "query_plan_step_write_multiplies");
-    // Each step reading both runs once per pair, as it should.
+    // A joined set still needs a single value for each item.
     let (both, _) = insert(
         purchase_type(),
         vec![],
         vec![(buyer_role(), account.clone()), (item_role(), item.clone())],
     );
-    build(&plan(&[
-        cross(&account, &item),
-        item.set(vec![(
-            owns(entity("item"), "stock"),
-            Value::arith(
-                ArithOp::Sub,
-                item.field(attribute("stock")),
-                account.field(attribute("balance")),
-            ),
-        )]),
-        both,
-    ]));
+    assert_eq!(
+        refusal(&plan(&[
+            cross(&account, &item),
+            item.set(vec![(
+                owns(entity("item"), "stock"),
+                Value::arith(
+                    ArithOp::Sub,
+                    item.field(attribute("stock")),
+                    account.field(attribute("balance")),
+                ),
+            )]),
+            both,
+        ])),
+        "query_plan_step_write_multiplies"
+    );
     // Things pinned by key match at most one: the design's purchase reads
     // its item in one step and both in another.
     build(&plan(&purchase_steps()));
@@ -1737,14 +1740,14 @@ fn direct_iid_pins_a_write_but_nested_and_separate_refinements_do_not() {
         vec![],
     )
     .0;
-    build(&plan(&[update(&item.and(iid.clone())), independent.clone()]).count());
+    build(&plan(&[independent.clone(), update(&item.and(iid.clone()))]).count());
     for steps in [
-        vec![update(&item.and(key)), independent.clone()],
+        vec![independent.clone(), update(&item.and(key))],
         vec![
-            update(&item.and(Condition::all(vec![iid.clone()]))),
             independent.clone(),
+            update(&item.and(Condition::all(vec![iid.clone()]))),
         ],
-        vec![item.and(iid).step(), update(&item), independent],
+        vec![item.and(iid).step(), independent, update(&item)],
     ] {
         assert_eq!(
             refusal(&plan(&steps).count()),

@@ -295,8 +295,8 @@ player document counts toward the item budget, and all nested bytes count toward
 the byte budget; over-budget evidence is refused without truncation. Direct and
 staged execution use the same decoder and schema-derived verifier.
 
-An opt-in deletion snapshot permits a fetch immediately before a terminal
-`delete`, with `write` returning `rows` and empty output columns
+An opt-in deletion snapshot permits a fetch immediately before the last
+write, a `delete`, with `write` returning `rows` and empty output columns
 (`query_plan_fetch_delete_operation` otherwise). It requires
 `query.write.delete-snapshot` in addition to the ordinary fetch/delete
 capabilities. Its answer is validated against the environment before deletion;
@@ -683,64 +683,58 @@ earlier is `query_plan_step_not_created`. A sorted, selected, grouped,
 reduced or computed value must read a thing
 (`query_plan_step_value_unbound`).
 
-A plan keeps one row per distinct tuple of what it returns, sorts by,
-reduces and writes, with the matched things those values read (`select
+A read keeps one row per distinct tuple of what it returns, sorts by or
+reduces, with the matched things those values read (`select
 ...; distinct` before its own stages), as typed reads do. A reduce counts
 the rows of the step it reduces: that step's things stay distinct, so
 purchases per account count purchases, and a count and a count reduce of
 one step agree.
 
-A write stage runs once per distinct tuple of the things and values it
-reads. The initial `select ...; distinct` keeps the matched things and
-the values used by stages, sorting, grouping, reducers and the result.
-Conditions can filter this tuple. Every write must read each kept column
-that could add rows, or the build returns `query_plan_step_write_multiplies`.
+### How often a write runs
 
-A thing is pinned to at most one match by either `get` on a declared
-`@key` with a literal or given value whose equality identifies one stored
-key, or direct equality of the thing's
-IID with a valid IID literal. Zoned datetime equality compares instants
-across stored zones, and double equality equates signed zeros. Neither
-comparison pins a thing. A field-dependent `get` is a join.
-A `get` on another attribute returns `query_plan_step_get_non_key`.
-A key comparison in `where`, an IID equality nested inside `all`, or
-an IID refinement on a different step does not establish a pin here.
-A single-valued field cannot multiply its pinned owner, or its owner
-when every write reads that owner. The same holds for scalar arithmetic
-on those fields. A multi-valued field can multiply even a pinned owner.
+1. A writing statement matches things, runs its write stages in order,
+   then answers. A window (`sort`, `offset`, `limit`) before the first
+   write shapes the match. A window after the last write shapes the answer.
+2. Write stages run once per distinct combination of the matched things
+   they read. Stages that read unpinned things must read the same ones.
+   A stage that reads no unpinned thing runs once, after the stages that
+   read them, provided the match has a row. Reading a field reads its owner.
+   A thing is pinned by `get` on a declared `@key` with a literal or given
+   value whose equality identifies a stored key, or by direct equality
+   of its IID with an IID literal. A zoned datetime key never pins. A
+   field-dependent `get` is a join. A non-key `get` is
+   `query_plan_step_get_non_key`. A key comparison in `where`, an IID
+   comparison nested in `all`, or an IID refined in another step does
+   not establish a pin.
+3. Every value used by a write, sort, group or reducer must be single.
+   Literals, inputs and fields with at most one value per owner qualify,
+   as do scalar expressions over them. A `set` value can read only its
+   target or a pinned owner.
+4. A `put` is a statement of its own. It runs once per distinct
+   combination of the values and players it writes. Field clears and
+   unlinks are terminal writes. `set(stock=3, price=None)` sets stock
+   and then clears price.
+5. A write answers one row per distinct combination of the models it
+   wrote, read or created. It can narrow that answer with `first` or
+   `one`, [count its rows](#write-counts), or reduce over single values.
+   A relation with several players of one role includes those players in
+   the same model.
 
-A `put`, field clear or unlink can add rows. The next stretch starts by
-projecting and deduplicating what its remaining stages and result read.
-A window acts on those tuples. A field of the put thing is matched after
-the put. Before returning models or counting, the plan drops columns used
-only for sorting and deduplicates the result tuple.
-If they need no columns from the preceding stage, a constant preserves
-one row for any nonempty input and zero for empty input.
-Each write in that stretch must read every kept column that could add
-rows. A put binding can identify several things. For example, suppose
-`put note(owner)` matches two notes for one keyed owner. A following
-`insert receipt(owner)` alone writes one receipt. An insert using the
-note writes once per note. Combining the owner-only receipt insert with a
-subsequent `insert stamp(owner, note)` is refused because keeping the
-notes for the stamp would insert two receipts. Split the receipt insert and the
-put-and-stamp into separate statements in the same transaction. Selecting
-the notes after the receipt insert has the same restriction.
-The receipt-only statement answers one after the collapse, and the
-note-dependent insert answers two. An insert using the matched put
-things also answers a model per thing when the put is the statement’s
-first stage. Reading a created thing is a dependency even when the original
-match did not bind it. An insert reading a created note runs for each
-note and answers its models as rows.
+**Refused: split it.** These shapes return `query_plan_step_write_multiplies`
+at build. Split the statement into several statements in one transaction.
 
-A written relation with several unordered players in one role returns
-those players within its model document. Updating or deleting one such
-relation answers one model, including its deletion snapshot.
+- A write after a put, clear or unlink.
+- A window between writes.
+- A put alongside another write.
+- A multi-valued field or a schema function result as a write, sort,
+  group or reducer value.
+- A set value that can vary for the same target.
+- `exists` after a write.
+- Stages with different nonempty sets of unpinned things, or a once-only
+  stage before one that reads unpinned things.
 
-The proof treats a created thing retained across a later put as potentially
-many, even when a literal insert created it. It also treats a schema
-function result as potentially many. A write that skips either retained
-column is refused; sharing the same function value across all consuming
-writes gives them the same column.
+Reading a newly inserted thing’s field is `query_plan_write_binding_not_fresh`.
+Pass the value that was written.
 
 Only the last step decides the result: a count, exists, reduce or select
 before another step is refused (`query_plan_step_result_early`). A
@@ -751,10 +745,8 @@ a deeper one is refused (`query_plan_step_refinement_scope`).
 
 ### Write counts
 
-A writing statement's `.count()` is the number of rows it ends with. After
-the prescribed collapse, there is one row per distinct combination of what
-its write stages read. Any final window limits those rows. For a statement
-with one write stage, the count equals the number of things the stage wrote.
+A writing statement's `.count()` is the number of rows it ends with after
+projecting the distinct answer and applying the final window.
 
 - One person whose two tags were cleared counts 1.
 - One relation that lost two peers counts 1.
@@ -777,9 +769,9 @@ The last step decides what the statement answers (`StepResult`):
 | `.exists()` | a read exists | `Exists` |
 | `.reduce(groups, reducers)` | `reduce`, returning groups then reducers | `Values` |
 | `set`, `delete`, `link` | the write, then a fetch of the written thing (a snapshot before a delete) | `Rows` of its model |
-| `insert`/`put` with no leading match or retained put results | the write and its fetch | `One` model |
-| `insert`/`put` reading no matched thing, in a plan that matches things | `limit 1`, the write and its fetch | `Optional` model |
-| `insert`/`put` reading matched things | the write and its fetch, once per distinct match of what it reads | `Rows` of its model |
+| `insert` with no leading match | the insert and its fetch | `One` model |
+| a literal `insert` behind a match | `limit 1`, the write and its fetch | `Optional` model |
+| `insert` reading unpinned things, or a standalone `put` | the write and its fetch | `Rows` of its model |
 | a write, then `select` of several models | the write answering their columns as rows, then each column's models by literal IID | `Rows` of the columns |
 
 `first` and `one` narrow only the last step of a plan; before another
@@ -791,10 +783,9 @@ it writes: `set(..).first()` updates every match and answers one, so
 proved before the provider commits, so `set(..).one()` over another
 number of rows is rolled back (`query_model_exactly_one`): with the
 models on a direct or borrowed target, and by the server over a proxy,
-whose staged entry carries the row range (`answer_rows`). After a `delete` they are refused
-(`query_plan_fetch_not_last`), since its snapshot fetch comes first:
-narrow the match before the delete. A window after a write gets the IID
-tie-break.
+whose staged entry carries the row range (`answer_rows`). A window on a
+deletion snapshot shapes the capture while the delete still processes every matched thing. A window
+without an explicit sort uses the IID tie-break.
 
 A write's `select` answers only things its steps write, read or create
 (`plan_returning_models_after_write`): another thing would make the write
@@ -924,7 +915,8 @@ repeat the selection prefix for each slot and join by IID under one transaction.
 Plain plans lower their stages into one pipeline. Opt-in deletion snapshots
 lower to a capture statement followed by a deletion statement in the same
 write transaction. A snapshot charges one read and one write statement to the
-staged request budgets. Both use the same read-only prefix and given rows. Capture
+staged request budgets. Both use the same read-only prefix and given rows. A sort, offset or limit
+after the delete applies only to the capture. Capture
 is bounded and schema-validated before deletion; any failure aborts the staged
 stack or makes a borrowed transaction rollback-only. Snapshot role expansion
 uses optional matches so it cannot silently remove a deletion target; required

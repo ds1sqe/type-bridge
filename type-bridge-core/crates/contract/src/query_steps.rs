@@ -36,7 +36,7 @@ use crate::value::CanonicalValue;
 #[path = "query_steps_kept.rs"]
 mod kept;
 use kept::StatementReads;
-pub(crate) use kept::{Kept, Multiplicity};
+pub(crate) use kept::split_statement;
 
 #[derive(Debug)]
 enum Root {
@@ -1063,8 +1063,8 @@ fn written_things(node: &StepNode) -> BTreeSet<usize> {
 /// The singleton proof for this thing. Build validates the key's domain
 /// and declaration. Non-numeric comparison operands must share a domain,
 /// and TypeDB admits only integer and decimal keys among numeric types.
-fn thing_multiplicity(thing: &Thing) -> Multiplicity {
-    if thing.conditions.iter().any(|condition| {
+fn pinned(thing: &Thing) -> bool {
+    thing.conditions.iter().any(|condition| {
         matches!(condition.0.as_ref(), ConditionNode::Compare {
             left,
             comparator: ValueComparator::Equal,
@@ -1072,19 +1072,10 @@ fn thing_multiplicity(thing: &Thing) -> Multiplicity {
         } if iid_literal(left, right)
             .or(iid_literal(right, left))
             .is_some_and(|(iid, _)| iid.same(thing)))
-    }) {
-        Multiplicity::Single
-    } else if let Root::Matched {
-        key: Some((key, value)),
+    }) || matches!(thing.root.as_ref(), Root::Matched {
+        key: Some((_, value)),
         ..
-    } = thing.root.as_ref()
-        && let ValueNode::Literal(literal) = value.0.as_ref()
-        && literal.value_type().equality_is_identity()
-    {
-        Multiplicity::Key(key.clone())
-    } else {
-        Multiplicity::Many
-    }
+    } if matches!(value.0.as_ref(), ValueNode::Literal(literal) if literal.value_type().equality_is_identity()))
 }
 
 /// The thing and IID text of `iid` compared to the literal `other`.
@@ -1844,6 +1835,19 @@ impl Step {
             ));
         }
 
+        kept::check_stage_order(node)?;
+        if writes && let Shape::Rows(columns) = &node.shape {
+            let written = written_things(node);
+            if columns.iter().any(|column| {
+                matches!(column, Column::Model(thing) | Column::Optional(thing)
+                            if !written.contains(&identity(thing)))
+            }) {
+                return Err(Diagnostic::new(
+                    ErrorCode::PLAN_RETURNING_MODELS_AFTER_WRITE,
+                    "a write answers only the things its steps write, read or create",
+                ));
+            }
+        }
         // Selected and sorted values: one reading an optional column's
         // thing is read inside its `try`, absent with it.
         let mut values: Vec<&Value> = node
@@ -1978,42 +1982,30 @@ impl Step {
                 "a collected thing is read only by its own column and joins only things its row keeps",
             ));
         }
-        let mut reads = StatementReads::new(&mut flatten, node)?;
+        let reads = StatementReads::new(&mut flatten, node, writes)?;
+        flatten.kept = reads.columns.iter().copied().collect();
+        if !flatten.kept.is_empty() {
+            flatten.builder.select(flatten.kept.clone()).distinct();
+        }
         let mut windowed = false;
         let mut lone_insert = false;
-        let mut collapse = false;
-        let mut before_expansion = true;
-        // A put can supply several inputs even without a leading match.
-        // Created things inherit that multiplicity until a projection drops them.
-        let mut put_outputs = BTreeSet::new();
-        let mut per_put_match = false;
-        let mut kept = reads.stretch(0, &node.stages, &flatten.things);
-        flatten.kept = kept.columns.keys().copied().collect();
-        flatten.builder.step_projection(&kept, writes);
+        let mut final_columns = None;
+        let last = node.stages.iter().rposition(Stage::writes);
         for (index, stage) in node.stages.iter().enumerate() {
-            if collapse {
-                before_expansion = false;
-                kept = reads.project_after_write(index, &node.stages, &mut flatten)?;
-                per_put_match = kept.columns.keys().any(|id| put_outputs.contains(id));
-                collapse = false;
-            }
-            // A leading match used only as a filter permits at most one
-            // literal insert. A put result read by a later write is a real
-            // input to that write, even though the leading match did not bind it.
-            if stage.writes() {
-                lone_insert = false;
-            }
             if flatten.matched
-                && !per_put_match
-                && matches!(stage, Stage::Create { put: false, .. })
-                && kept.independent.contains(&index)
+                && (stage.literal_create()
+                    || reads.first_once == Some(index)
+                        && (!reads.unpinned.is_empty() || reads.columns.is_empty()))
             {
-                if before_expansion {
-                    flatten.builder.step_limit(1);
-                }
-                lone_insert = true;
+                // A match used only as a filter can have many witnesses.
+                // The once-only tail consumes one row if any survived.
+                flatten.builder.step_limit(1);
             }
-            collapse |= stage.can_add_rows();
+            if Some(index) == last && matches!(stage, Stage::Create { put: false, .. }) {
+                lone_insert = flatten.matched
+                    && reads.first_once.is_some()
+                    && (stage.literal_create() || !reads.unpinned.is_empty());
+            }
             match stage {
                 Stage::Sort(terms) => {
                     let terms = terms
@@ -2072,9 +2064,6 @@ impl Step {
                     } else {
                         flatten.builder.insert(thing.type_id().clone())
                     };
-                    if *put || per_put_match {
-                        put_outputs.insert(binding);
-                    }
                     flatten.things.insert(identity(thing), binding);
                     for (field, operand) in operands {
                         flatten.builder.thing_field(binding, field, operand);
@@ -2101,54 +2090,86 @@ impl Step {
                 }
                 Stage::CreateRows { .. } => unreachable!("rows are a statement of their own"),
             }
-        }
-        let mut first_applied = false;
-        if collapse {
-            kept = reads.project_after_write(node.stages.len(), &node.stages, &mut flatten)?;
-            per_put_match = kept.columns.keys().any(|id| put_outputs.contains(id));
-        } else if node
-            .stages
-            .iter()
-            .rev()
-            .find(|stage| stage.writes())
-            .is_some_and(Stage::can_add_rows)
-        {
-            // Drop columns that served only the authored window on the
-            // expanding stage. Only the result tuple decides its cardinality.
-            let result = reads.stretch(node.stages.len(), &node.stages, &flatten.things);
-            if result.columns.keys().ne(kept.columns.keys()) {
-                first_applied = node.narrow == Narrow::First;
-                if first_applied {
-                    flatten.builder.step_limit(1);
-                }
-                flatten.builder.step_projection(&result, false);
-                per_put_match = result.columns.keys().any(|id| put_outputs.contains(id));
+
+            if Some(index) == last {
+                final_columns = flatten.project_answer(node, index, &reads)?;
             }
         }
-        flatten.finish(
-            node,
-            writes,
-            windowed,
-            lone_insert,
-            per_put_match,
-            first_applied,
-        )
+        if let Some(columns) = final_columns {
+            if node.narrow == Narrow::First {
+                flatten.builder.step_limit(1);
+            }
+            flatten.builder.select(columns).distinct();
+        }
+        flatten.finish(node, writes, windowed, lone_insert)
     }
 }
 
 impl Flatten {
+    fn project_answer(
+        &mut self,
+        node: &StepNode,
+        last: usize,
+        reads: &StatementReads,
+    ) -> Result<Option<Vec<BindingId>>, Diagnostic> {
+        let stage = &node.stages[last];
+        let answer = kept::Reads::result(&node.shape);
+        let tail = &node.stages[last + 1..];
+        let created = answer
+            .things
+            .iter()
+            .any(|thing| matches!(thing.root.as_ref(), Root::Created { .. }));
+        let drops_owner = reads
+            .unpinned
+            .iter()
+            .any(|owner| !answer.things.iter().any(|thing| identity(thing) == *owner));
+        let orders_created = created
+            && (node.narrow != Narrow::All || !tail.is_empty())
+            && (!self.matched || !reads.unpinned.is_empty());
+        if matches!(stage, Stage::Delete(_))
+            || !(stage.can_add_rows() || drops_owner && !created || orders_created)
+        {
+            return Ok(None);
+        }
+        let mut columns = BTreeSet::new();
+        for value in &answer.values {
+            if let QueryOperand::Binding { binding } = self.operand(value)? {
+                columns.insert(binding);
+            }
+        }
+        for thing in &answer.things {
+            columns.insert(self.thing(thing)?);
+        }
+        let answer_columns = columns.clone();
+        for stage in tail {
+            if let Stage::Sort(terms) = stage {
+                for (value, _) in terms {
+                    if let QueryOperand::Binding { binding } = self.operand(value)? {
+                        columns.insert(binding);
+                    }
+                }
+            }
+        }
+        // Discard sort-only columns after the authored window: e.g. a
+        // relation sorted by its linked players still answers one model.
+        let drop_sort_keys = columns != answer_columns && !answer_columns.is_empty();
+        if !columns.is_empty() {
+            self.builder
+                .select(columns.into_iter().collect())
+                .distinct();
+        }
+        Ok(drop_sort_keys.then(|| answer_columns.into_iter().collect()))
+    }
+
     fn finish(
         mut self,
         node: &StepNode,
         writes: bool,
         windowed: bool,
         lone_insert: bool,
-        per_put_match: bool,
-        first_applied: bool,
     ) -> Result<Recorded, Diagnostic> {
         let narrow_rows = |narrow: Narrow| match narrow {
             Narrow::All => None,
-            Narrow::First if first_applied => None,
             Narrow::First => Some(1),
             Narrow::One => Some(2),
         };
@@ -2160,16 +2181,6 @@ impl Flatten {
                 // read back after it. Any other thing would multiply its
                 // rows.
                 if writes {
-                    let written = written_things(node);
-                    if columns.iter().any(|column| {
-                        matches!(column, Column::Model(thing) | Column::Optional(thing)
-                            if !written.contains(&identity(thing)))
-                    }) {
-                        return Err(Diagnostic::new(
-                            ErrorCode::PLAN_RETURNING_MODELS_AFTER_WRITE,
-                            "a write answers only the things its steps write, read or create",
-                        ));
-                    }
                     // Its models are read back after it; a value would be
                     // the one read before it.
                     if columns
@@ -2185,7 +2196,7 @@ impl Flatten {
                 let (bindings, shapes) = self.columns(columns)?;
                 // A key lookup returning its own thing answers at most one.
                 let keyed = matches!(columns.as_slice(), [Column::Model(thing)]
-                    if !matches!(thing_multiplicity(thing), Multiplicity::Many));
+                    if pinned(thing));
                 let narrow = match node.narrow {
                     Narrow::All if keyed => Narrow::One,
                     narrow => narrow,
@@ -2211,7 +2222,6 @@ impl Flatten {
                     _ => None,
                 };
                 if writes
-                    && written.is_none()
                     && columns.iter().zip(&bindings).any(|(column, binding)| {
                         matches!(column, Column::Model(_) | Column::Optional(_))
                             && self.deleted.contains(binding)
@@ -2261,7 +2271,14 @@ impl Flatten {
                 // and otherwise one per distinct match.
                 let one = matches!(node.shape, Shape::Created(_)) && !self.matched;
                 let result = match node.narrow {
-                    Narrow::All if per_put_match => StepResult::Rows(column),
+                    Narrow::All
+                        if matches!(
+                            node.stages.iter().rev().find(|s| s.writes()),
+                            Some(Stage::Create { put: true, .. })
+                        ) =>
+                    {
+                        StepResult::Rows(column)
+                    }
                     Narrow::All if one => StepResult::One(column),
                     Narrow::All if lone_insert => StepResult::Optional(column),
                     Narrow::All => StepResult::Rows(column),

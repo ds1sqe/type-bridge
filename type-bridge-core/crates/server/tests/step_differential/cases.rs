@@ -40,6 +40,7 @@ pub enum Window {
     Before,
     After,
     Between,
+    AfterInput,
 }
 #[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum End {
@@ -91,6 +92,7 @@ pub fn cases(n: usize) -> Vec<Case> {
         Witness("S1-one", &[Insert(Literal)], (All, All), Option::None, None, One),
         Witness("S1-first", &[Insert(Literal)], (All, All), Option::None, None, First),
         Witness("S1-after", &[Insert(Own)], (All, All), Option::None, After, Models),
+        Witness("S1-after-written-operand", &[Insert(Own)], (All, All), Option::None, AfterInput, Models),
         Witness("S4", &[Set(Multi)], (Key, All), Option::None, None, Models),
         Witness("S6", &[Insert(Both)], (Key, All), Option::None, None, SelectItem),
         Witness("put-equal-values", &[Put(Own)], (All, All), Option::None, None, Count),

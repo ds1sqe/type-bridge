@@ -1,10 +1,10 @@
-//! Columns carried between write stages, with the stages that consume them.
+//! The match projection and the identities that determine how often writes run.
 use super::*;
 
 #[derive(Default)]
-struct Reads {
-    things: Vec<Thing>,
-    values: Vec<Value>,
+pub(super) struct Reads {
+    pub(super) things: Vec<Thing>,
+    pub(super) values: Vec<Value>,
     literals: Vec<(Option<Thing>, OwnsFactId, Value)>,
 }
 
@@ -19,7 +19,7 @@ impl Reads {
         }
     }
 
-    fn result(shape: &Shape) -> Self {
+    pub(super) fn result(shape: &Shape) -> Self {
         let mut reads = Self::default();
         match shape {
             Shape::Written(thing) | Shape::Created(thing) => reads.things.push(thing.clone()),
@@ -79,6 +79,11 @@ impl Reads {
 }
 
 impl Stage {
+    pub(super) fn literal_create(&self) -> bool {
+        matches!(self,Stage::Create {fields,players,..} if players.is_empty() &&
+            fields.iter().all(|(_,value)| matches!(value.0.as_ref(), ValueNode::Literal(_))))
+    }
+
     pub(super) fn writes(&self) -> bool {
         !matches!(self, Stage::Sort(_) | Stage::Limit(_) | Stage::Offset(_))
     }
@@ -91,77 +96,56 @@ impl Stage {
     }
 }
 
-/// A scalar expression is fixed per owner tuple if every input field is
-/// single-valued. Its owners are also columns and checked independently.
-#[derive(Clone, Debug)]
-pub(crate) enum Multiplicity {
-    Single,
-    Key(AttributeId),
-    Fields(Vec<OwnsFactId>),
-    Many,
+pub(crate) fn split_statement() -> Diagnostic {
+    Diagnostic::new(
+        ErrorCode::QUERY_PLAN_STEP_WRITE_MULTIPLIES,
+        ErrorCode::QUERY_PLAN_STEP_WRITE_MULTIPLIES.message(),
+    )
 }
 
-impl Multiplicity {
-    fn value(value: &Value) -> Self {
-        fn fields(value: &Value, out: &mut Vec<OwnsFactId>) -> bool {
-            match value.0.as_ref() {
-                ValueNode::Field { thing, attribute } => {
-                    out.push(
-                        OwnsFactId::new(thing.type_id().clone(), attribute.clone())
-                            .expect("thing owner"),
-                    );
-                    true
-                }
-                ValueNode::Arith { lhs, rhs, .. } => fields(lhs, out) && fields(rhs, out),
-                ValueNode::Call { args, .. } => args.iter().all(|arg| fields(arg, out)),
-                ValueNode::Literal(_) | ValueNode::Iid(_) | ValueNode::Thing(_) => true,
-                ValueNode::Function { .. } => false,
-            }
-        }
-        let mut inputs = Vec::new();
-        if !fields(value, &mut inputs) {
-            Self::Many
-        } else if inputs.is_empty() {
-            Self::Single
-        } else {
-            Self::Fields(inputs)
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Source {
-    Constant(BindingId),
-    Matched(BindingId),
-    Created(usize),
-}
-
-struct ColumnUse {
-    stages: BTreeSet<usize>,
-    multiplicity: Multiplicity,
-}
-
+/// Inputs of the leading match and the common tuple consumed by the writes.
 #[derive(Default)]
 pub(super) struct StatementReads {
-    columns: BTreeMap<Source, ColumnUse>,
-    pending: Vec<(usize, Value, Vec<Thing>)>,
+    pub columns: BTreeSet<BindingId>,
+    pub unpinned: BTreeSet<usize>,
+    pub first_once: Option<usize>,
+}
+
+fn check_value(value: &Value, flatten: &mut Flatten) -> Result<(), Diagnostic> {
+    match value.0.as_ref() {
+        ValueNode::Field { thing, attribute } => {
+            if matches!(thing.root.as_ref(), Root::Created { .. }) {
+                return Err(Diagnostic::new(
+                    ErrorCode::QUERY_PLAN_WRITE_BINDING_NOT_FRESH,
+                    "pass the value that was written instead of reading a newly created field",
+                ));
+            }
+            flatten.builder.step_field(
+                OwnsFactId::new(thing.type_id().clone(), attribute.clone()).expect("thing owner"),
+            );
+        }
+        ValueNode::Arith { lhs, rhs, .. } => {
+            check_value(lhs, flatten)?;
+            check_value(rhs, flatten)?;
+        }
+        ValueNode::Call { args, .. } => {
+            for arg in args {
+                check_value(arg, flatten)?;
+            }
+        }
+        ValueNode::Function { .. } => return Err(split_statement()),
+        _ => {}
+    }
+    Ok(())
 }
 
 impl StatementReads {
-    fn add(&mut self, source: Source, stage: usize, multiplicity: Multiplicity) {
-        let col = self.columns.entry(source).or_insert_with(|| ColumnUse {
-            stages: BTreeSet::new(),
-            multiplicity: multiplicity.clone(),
-        });
-        // A refinement used only in another step is not a pin here.
-        if matches!(multiplicity, Multiplicity::Many) {
-            col.multiplicity = Multiplicity::Many;
-        }
-        col.stages.insert(stage);
-    }
-
-    pub(super) fn new(flatten: &mut Flatten, node: &StepNode) -> Result<Self, Diagnostic> {
-        // Result first preserves the binding order of the canonical read.
+    pub(super) fn new(
+        flatten: &mut Flatten,
+        node: &StepNode,
+        writing: bool,
+    ) -> Result<Self, Diagnostic> {
+        let mut uses = Self::default();
         let mut reads: Vec<_> = std::iter::once((node.stages.len(), Reads::result(&node.shape)))
             .chain(
                 node.stages
@@ -176,14 +160,10 @@ impl StatementReads {
             .flat_map(|(_, r)| &r.things)
             .find(|t| matched(t))
             .cloned();
-        let mut uses = Self::default();
-        if let Some(ref anchor) = anchor {
-            for (stage, read) in &reads {
+        if let Some(anchor) = &anchor {
+            for (_, read) in &reads {
                 for (owner, field, value) in &read.literals {
-                    let owner = owner
-                        .as_ref()
-                        .filter(|owner| matched(owner))
-                        .unwrap_or(anchor);
+                    let owner = owner.as_ref().filter(|t| matched(t)).unwrap_or(anchor);
                     let site = Site::new(flatten.thing(owner)?, field.attribute().label().as_str());
                     let ValueNode::Literal(literal) = value.0.as_ref() else {
                         unreachable!()
@@ -197,149 +177,85 @@ impl StatementReads {
                     flatten
                         .operands
                         .insert(value_key(value), QueryOperand::Binding { binding });
-                    uses.add(Source::Constant(binding), *stage, Multiplicity::Single);
+                    uses.columns.insert(binding);
                 }
             }
         }
-        // Allocate expression bindings before the remaining things, as in a read.
+        let mut outside = BTreeSet::new();
+        let mut created_per_match = BTreeSet::new();
         for (i, read) in &mut reads {
+            let stage = node.stages.get(*i);
+            let mut dependencies = Vec::new();
             for value in &read.values {
-                let mut dependencies = Vec::new();
+                if writing {
+                    check_value(value, flatten)?;
+                }
                 owners(value, &mut dependencies);
-                read.things.extend(dependencies.iter().cloned());
-                if !dependencies.iter().all(matched) {
-                    uses.pending.push((*i, value.clone(), dependencies));
-                } else if !matches!(value.0.as_ref(), ValueNode::Literal(_))
+                if !matches!(value.0.as_ref(), ValueNode::Literal(_))
                     && let QueryOperand::Binding { binding } = flatten.operand(value)?
                 {
-                    uses.add(Source::Matched(binding), *i, Multiplicity::value(value));
+                    uses.columns.insert(binding);
                 }
+            }
+            if let Some(Stage::Set(target, _)) = stage
+                && dependencies.iter().any(|t| !target.same(t) && !pinned(t))
+            {
+                return Err(split_statement());
+            }
+            let mut unpinned = BTreeSet::new();
+            for thing in read.things.iter().chain(&dependencies) {
+                if matched(thing) && !pinned(thing) {
+                    unpinned.insert(identity(thing));
+                } else if created_per_match.contains(&identity(thing)) {
+                    unpinned.extend(&uses.unpinned);
+                }
+            }
+            if stage.is_some_and(Stage::writes) {
+                if unpinned.is_empty() {
+                    uses.first_once.get_or_insert(*i);
+                } else if uses.first_once.is_some()
+                    || !uses.unpinned.is_empty() && unpinned != uses.unpinned
+                {
+                    return Err(split_statement());
+                } else {
+                    if let Some(Stage::Create { thing, .. }) = stage {
+                        created_per_match.insert(identity(thing));
+                    }
+                    uses.unpinned = unpinned;
+                }
+            } else {
+                outside.extend(unpinned);
+            }
+            if !matches!(stage, Some(Stage::Create { put: true, .. })) {
+                read.things.extend(dependencies);
             }
         }
-        let mut after_expander = false;
-        let mut unit = None;
-        for (i, read) in reads {
-            if let Some(stage) = node.stages.get(i)
-                && stage.writes()
-            {
-                // An independent write still consumes the presence of its input
-                // row. TypeQL has no zero-column select. Carry one constant
-                // through the projections when that tuple has no binding.
-                if after_expander
-                    && read.things.is_empty()
-                    && (read.values.is_empty() || anchor.is_none())
-                {
-                    let binding = *unit.get_or_insert_with(|| flatten.builder.step_unit());
-                    uses.add(Source::Constant(binding), i, Multiplicity::Single);
-                }
-                after_expander = stage.can_add_rows();
-            }
+        if writing && !outside.is_subset(&uses.unpinned) {
+            return Err(split_statement());
+        }
+        for (_, read) in reads {
             for thing in read.things {
                 if matched(&thing) {
-                    let binding = flatten.thing(&thing)?;
-                    uses.add(Source::Matched(binding), i, thing_multiplicity(&thing));
-                } else {
-                    uses.add(Source::Created(identity(&thing)), i, Multiplicity::Many);
+                    uses.columns.insert(flatten.thing(&thing)?);
                 }
             }
         }
         Ok(uses)
     }
+}
 
-    /// Materialise expressions whose owners have just become available. The
-    /// first projection supplies the owners; the second includes their values.
-    pub(super) fn project_after_write(
-        &mut self,
-        start: usize,
-        stages: &[Stage],
-        flatten: &mut Flatten,
-    ) -> Result<Kept, Diagnostic> {
-        let mut kept = self.stretch(start, stages, &flatten.things);
-        let mut rematching = false;
-        for (stage, value, owners) in std::mem::take(&mut self.pending) {
-            if owners
-                .iter()
-                .all(|t| flatten.things.contains_key(&identity(t)))
-            {
-                if !rematching {
-                    flatten.builder.step_projection(&kept, false);
-                    flatten.builder.rematch();
-                    rematching = true;
-                }
-                let binding = binding_of(
-                    flatten.operand(&value)?,
-                    "a created value must read a thing",
-                )?;
-                self.add(Source::Matched(binding), stage, Multiplicity::value(&value));
-            } else {
-                self.pending.push((stage, value, owners));
-            }
-        }
-        if rematching {
-            kept = self.stretch(start, stages, &flatten.things);
-        }
-        flatten.builder.step_projection(&kept, true);
-        Ok(kept)
-    }
-
-    /// Build K for this stretch from columns available here and used at
-    /// or after its start. A put result enters K only after its own stage.
-    pub(super) fn stretch(
-        &self,
-        start: usize,
-        stages: &[Stage],
-        things: &BTreeMap<usize, BindingId>,
-    ) -> Kept {
-        let mut writes = BTreeSet::new();
-        for (offset, stage) in stages[start..].iter().enumerate() {
-            if stage.writes() {
-                writes.insert(start + offset);
-            }
-            if stage.can_add_rows() {
-                break;
-            }
-        }
-        let mut independent = writes.clone();
-        let columns = self
-            .columns
+pub(super) fn check_stage_order(node: &StepNode) -> Result<(), Diagnostic> {
+    let Some(first) = node.stages.iter().position(Stage::writes) else {
+        return Ok(());
+    };
+    let last = node.stages.iter().rposition(Stage::writes).unwrap();
+    if matches!(node.shape, Shape::Exists(_))
+        || node.stages[first..last]
             .iter()
-            .filter_map(|(source, col)| {
-                col.stages.range(start..).next()?;
-                // Constants used to carry literals or row presence are not
-                // dependencies on an input tuple. Created players are, even
-                // when their own insert happens later in this stretch.
-                if !matches!(source, Source::Constant(_)) {
-                    independent.retain(|i| !col.stages.contains(i));
-                }
-                let binding = match source {
-                    Source::Constant(binding) | Source::Matched(binding) => *binding,
-                    Source::Created(id) => *things.get(id)?,
-                };
-                Some((
-                    binding,
-                    KeptColumn {
-                        read_by_all: writes.is_subset(&col.stages),
-                        multiplicity: col.multiplicity.clone(),
-                    },
-                ))
-            })
-            .collect();
-        Kept {
-            columns,
-            independent,
-        }
+            .any(|s| !s.writes() || s.can_add_rows())
+        || first != last && matches!(node.stages[last], Stage::Create { put: true, .. })
+    {
+        return Err(split_statement());
     }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct KeptColumn {
-    pub(crate) read_by_all: bool,
-    pub(crate) multiplicity: Multiplicity,
-}
-
-/// Each column carries the proof required when some write does not read it.
-#[derive(Clone, Debug)]
-pub(crate) struct Kept {
-    pub(super) independent: BTreeSet<usize>,
-    pub(crate) columns: BTreeMap<BindingId, KeptColumn>,
+    Ok(())
 }

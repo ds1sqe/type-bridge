@@ -4500,11 +4500,11 @@ async fn step_unset_removes_a_field_and_keeps_the_thing_on_every_target() {
     let program = StepProgram::new(
         Arc::clone(&registry),
         plan(&[
-            item.unset(vec![owns("price")]),
             item.set(vec![(
                 owns("stock"),
                 Value::literal(CanonicalValue::Long(5)),
             )]),
+            item.unset(vec![owns("price")]),
         ])
         .record()
         .unwrap(),

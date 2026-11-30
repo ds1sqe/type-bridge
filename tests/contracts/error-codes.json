@@ -8273,7 +8273,7 @@
     {
       "category": "invalid_plan",
       "code": "query_plan_step_write_multiplies",
-      "message": "a write would repeat for a column it does not read"
+      "message": "split the statement into several statements in one transaction"
     },
     {
       "category": "invalid_plan",

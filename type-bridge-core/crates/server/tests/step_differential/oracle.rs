@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 pub enum Decision {
     Refuse(u8, &'static [&'static str]),
     Run(Observation),
-    UnorderedFirst(Observation),
+    FirstByIid(Observation),
 }
 
 fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
@@ -25,14 +25,21 @@ fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
     }) {
         return refuse(4);
     }
+    if c.end == End::Exists {
+        return refuse(5);
+    }
+    // A sort or sum on the field of a new thing reads a fresh binding.
+    // Windows over the supplied operand are independent of this refusal.
+    if matches!(c.ops.last(), Some(Insert(_) | Put(_)))
+        && (c.end == End::Sum || c.window == Window::After)
+    {
+        return Some(Decision::Refuse(3, &["query_plan_write_binding_not_fresh"]));
+    }
     if c.ops.iter().any(|op| {
         matches!(op, Set(Multi) | Insert(Multi) | Put(Multi))
             || matches!(op, Set(Other)) && c.b == Pin::All
     }) {
         return refuse(3);
-    }
-    if c.end == End::Exists {
-        return refuse(5);
     }
     let mut shared = None;
     let mut once = false;
@@ -45,18 +52,7 @@ fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
         }
     }
     if c.end == End::Select && c.ops.last() == Some(&Delete) {
-        // The step reference forbids selecting a deleted binding. A capture
-        // with a writing prefix has a second documented refusal. Section
-        // 13 gives no precedence between those two diagnostics.
-        let codes: &[&str] = if c.ops.len() == 1 {
-            &["query_plan_fetch_not_last"]
-        } else {
-            &[
-                "query_plan_fetch_not_last",
-                "query_plan_fetch_delete_prefix",
-            ]
-        };
-        return Some(Decision::Refuse(5, codes));
+        return Some(Decision::Refuse(5, &["query_plan_fetch_not_last"]));
     }
     None
 }
@@ -278,12 +274,12 @@ pub fn evaluate(c: &Case) -> Decision {
                 .collect()
         })
         .collect();
-    if c.window == Window::After {
+    if matches!(c.window, Window::After | Window::AfterInput) {
         models.sort(); // sort by the returned model's key (amount for a note)
         models = models.into_iter().skip(1).take(1).collect();
     }
-    let unordered = c.end == End::First && models.windows(2).any(|w| w[0] != w[1]);
-    if c.end == End::First && !unordered {
+    let by_iid = c.end == End::First && models.len() > 1;
+    if c.end == End::First && !by_iid {
         models.truncate(1);
     }
     if c.end == End::One && models.len() != 1 {
@@ -325,8 +321,8 @@ pub fn evaluate(c: &Case) -> Decision {
         answer: Ok(answer),
         committed: true,
     };
-    if unordered {
-        Decision::UnorderedFirst(observed)
+    if by_iid {
+        Decision::FirstByIid(observed)
     } else {
         Decision::Run(observed)
     }

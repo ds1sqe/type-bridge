@@ -128,7 +128,7 @@ fn decode(rows: Json, before: &Snapshot, after: &Snapshot, c: &Case) -> Result<A
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 enum Actual {
     Build(String),
     Live(Observation),
@@ -142,7 +142,7 @@ struct Runner<'a> {
     before: Snapshot,
 }
 impl Runner<'_> {
-    async fn run(&mut self, c: &Case, proxy: bool) -> Actual {
+    async fn run(&mut self, c: &Case, proxy: bool, expected: &mut Actual, by_iid: bool) -> Actual {
         let a = self.before.iid(|m| matches!(m, Model::Item { id: 1, .. }));
         let b = self.before.iid(|m| matches!(m, Model::Buyer { id: 1, .. }));
         let s = statements::statement(c, a, b);
@@ -166,6 +166,28 @@ impl Runner<'_> {
                 }),
             )
             .map_err(|e| e.code().as_str().to_owned())?;
+            if by_iid {
+                let Actual::Live(want) = expected else { unreachable!() };
+                let Ok(Answer::Models(candidates)) = &mut want.answer else { unreachable!() };
+                let deleting = c.ops.last() == Some(&cases::Op::Delete);
+                let inserting = matches!(c.ops.last(), Some(cases::Op::Insert(_)));
+                let eligible = if deleting { &self.before } else { &after };
+                // Each route gets fresh provider IIDs. Restrict the raw
+                // snapshot to oracle candidates before looking at the reply.
+                let (iid, first) = eligible.0.iter().find_map(|(iid, model)| {
+                    if inserting && self.before.0.contains_key(iid) { return None; }
+                    candidates.iter().find(|row| {
+                        let (answer, _) = &row[0];
+                        if deleting {
+                            matches!((answer, model), (Model::Item {id:a,..}, Model::Item {id:b,..}) if a==b)
+                        } else { answer == model }
+                    }).map(|row| (iid,row.clone()))
+                }).ok_or_else(|| "no oracle candidate in raw IID snapshot".to_owned())?;
+                *candidates = vec![first];
+                if rows["rows"][0][0][1].as_str() != Some(iid.as_str()) {
+                    return Err("first did not return the smallest eligible IID".to_owned());
+                }
+            }
             decode(rows, &self.before, &after, c)
         });
         let state = after.state();
@@ -228,65 +250,33 @@ async fn enumerate(db: &Database, name: &str) -> usize {
         .unwrap_or_else(|| std::env::temp_dir().join("step-differential.jsonl"));
     let mut report = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
     let mut names = BTreeSet::new();
-    let (mut disagreements, mut refused, mut undecided, mut built, mut route_differences) =
+    let (mut disagreements, mut refused, undecided, mut built, mut route_differences) =
         (0, 0, 0, 0, 0);
     let version = db.server_version().unwrap().to_string();
     for c in cases::cases(n) {
         assert!(names.insert(c.name.clone()));
         let decision = oracle::evaluate(&c);
-        let (expected, point, question, refusal_codes) = match decision {
+        let (expected, point, by_iid, refusal_codes) = match decision {
             Decision::Refuse(p, codes) => {
                 refused += 1;
-                (
-                    Actual::Build(codes[0].into()),
-                    Some(p),
-                    (codes.len() > 1).then_some(
-                        "diagnostic precedence for selecting a deleted model after a write prefix",
-                    ),
-                    Some(codes),
-                )
+                (Actual::Build(codes[0].into()), Some(p), false, Some(codes))
             }
-            Decision::Run(o) => (Actual::Live(o), None, None, None),
-            Decision::UnorderedFirst(o) => (
-                Actual::Live(o),
-                None,
-                Some("first among distinct models without an explicit order"),
-                None,
-            ),
+            Decision::Run(o) => (Actual::Live(o), None, false, None),
+            Decision::FirstByIid(o) => (Actual::Live(o), None, true, None),
         };
-        undecided += usize::from(question.is_some());
-        let direct = runner.run(&c, false).await;
-        let proxy = runner.run(&c, true).await;
+        let mut expected_direct = expected.clone();
+        let mut expected_proxy = expected;
+        let direct = runner.run(&c, false, &mut expected_direct, by_iid).await;
+        let proxy = runner.run(&c, true, &mut expected_proxy, by_iid).await;
         if matches!(direct, Actual::Live(_)) {
             built += 1;
         }
-        let agrees = |actual: &Actual| {
-            if let Some(codes) = refusal_codes {
-                return matches!(actual,Actual::Build(code) if codes.contains(&code.as_str()));
-            }
-            if question.is_none() {
-                return &expected == actual;
-            }
-            let (Actual::Live(want), Actual::Live(got)) = (&expected, actual) else {
-                return false;
-            };
-            let (Ok(Answer::Models(allowed)), Ok(Answer::Models(rows))) =
-                (&want.answer, &got.answer)
-            else {
-                return false;
-            };
-            want.state == got.state
-                && want.removed_from_seed == got.removed_from_seed
-                && got.committed
-                && rows.len() == 1
-                && allowed.contains(&rows[0])
-        };
-        let differs = !agrees(&direct) || !agrees(&proxy) || direct != proxy;
+        let differs = direct != expected_direct || proxy != expected_proxy;
         disagreements += usize::from(differs);
-        route_differences += usize::from(direct != proxy);
+        route_differences += usize::from(direct != proxy && (!by_iid || differs));
         let row = json!({
             "statement":c.name, "syntax":c, "server":version, "n":n, "point":point,
-            "question":question, "refusal_codes":refusal_codes, "expected":expected, "direct":direct, "proxy":proxy,
+            "question":Json::Null, "refusal_codes":refusal_codes, "expected":expected_direct, "expected_proxy":expected_proxy, "direct":direct, "proxy":proxy,
             "disagreement":differs
         });
         writeln!(report, "{row}").unwrap();

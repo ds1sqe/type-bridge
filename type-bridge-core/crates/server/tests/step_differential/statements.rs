@@ -196,6 +196,9 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
         ]));
     }
     let mut s = plan(&steps);
+    if c.window == Window::AfterInput {
+        s = window(s, &a, "price");
+    }
     if c.window == Window::After {
         if c.end == End::Pair {
             s = s

@@ -98,7 +98,7 @@ pub struct PlanBuilder {
     _clone_probe: CloneProbe,
     limits: QueryLimits,
     step_keys: BTreeSet<OwnsFactId>,
-    step_stretches: Vec<crate::query_steps::Kept>,
+    step_fields: BTreeSet<OwnsFactId>,
     bindings: Vec<AssertionBinding>,
     origins: Vec<Origin>,
     types: BTreeMap<BindingId, TypeId>,
@@ -811,24 +811,8 @@ impl PlanBuilder {
         }
     }
 
-    pub(crate) fn step_unit(&mut self) -> BindingId {
-        let name = self.derived_name("step_row");
-        self.let_(
-            &name,
-            Expr::Operand(QueryOperand::Literal {
-                value: CanonicalValue::Long(1),
-            }),
-        )
-    }
-
-    pub(crate) fn step_projection(&mut self, kept: &crate::query_steps::Kept, writes: bool) {
-        if !kept.columns.is_empty() {
-            self.select(kept.columns.keys().copied().collect())
-                .distinct();
-        }
-        if writes {
-            self.step_stretches.push(kept.clone());
-        }
+    pub(crate) fn step_field(&mut self, field: OwnsFactId) {
+        self.step_fields.insert(field);
     }
 
     fn check_step_columns(
@@ -836,8 +820,7 @@ impl PlanBuilder {
         schema: &DeclaredSchema,
         semantics: &ManagedSemanticSchemaFingerprint,
     ) -> Result<(), Diagnostic> {
-        use crate::query_steps::Multiplicity;
-        if self.step_keys.is_empty() && self.step_stretches.is_empty() {
+        if self.step_keys.is_empty() && self.step_fields.is_empty() {
             return Ok(());
         }
         let index = SchemaIndex::new(schema);
@@ -854,33 +837,15 @@ impl PlanBuilder {
             .semantic_profile()
             .map(crate::semantic_profile::SemanticProfile::resolve)
             .transpose()?;
-        for stretch in &self.step_stretches {
-            for column in stretch.columns.values() {
-                if column.read_by_all {
-                    continue;
-                }
-                let single = match &column.multiplicity {
-                    Multiplicity::Single => true,
-                    Multiplicity::Key(attribute) => index
-                        .attribute_domain(attribute)
-                        .is_some_and(ValueTypeTag::equality_is_identity),
-                    Multiplicity::Many => false,
-                    Multiplicity::Fields(fields) => profile.as_ref().is_some_and(|profile| {
-                        fields.iter().all(|field| {
-                            index
-                                .type_ownership_bounds(field.owner(), field.attribute(), profile)
-                                .1
-                                .is_some_and(|max| max <= 1)
-                        })
-                    }),
-                };
-                if !single {
-                    return Err(builder_error(
-                        ErrorCode::QUERY_PLAN_STEP_WRITE_MULTIPLIES,
-                        "a write would repeat for a column it does not read",
-                    ));
-                }
-            }
+        if self.step_fields.iter().any(|field| {
+            !profile.as_ref().is_some_and(|p| {
+                index
+                    .type_ownership_bounds(field.owner(), field.attribute(), p)
+                    .1
+                    .is_some_and(|max| max <= 1)
+            })
+        }) {
+            return Err(crate::query_steps::split_statement());
         }
         Ok(())
     }
