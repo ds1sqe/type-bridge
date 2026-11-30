@@ -53,7 +53,7 @@ interface StepNative {
   ): { step: Step; thing: StepThing };
   stepPlan(steps: Step[]): Step;
   NodePlanBuilder: new () => {
-    exact(type: string): number;
+    subtypes(type: string): number;
     field(owner: number, owns: string): number;
     fieldValue(owner: number, owns: string): number;
     bindValue(owner: number, field: string, valueType: string, value: unknown): number;
@@ -123,11 +123,11 @@ function purchaseRecording(order: string): Buffer {
   const p = new native.NodePlanBuilder();
   const binding = (index: number): Operand => ({ kind: "binding", index });
   const input = (index: number): Operand => ({ kind: "input", index });
-  const item = p.exact(ITEM);
+  const item = p.subtypes(ITEM);
   p.compare(binding(p.field(item, owns(ITEM, "item-id"))), "equal", input(p.bindValue(item, "item-id", "string", "I1")));
   const stock = p.field(item, owns(ITEM, "stock"));
   p.compare(binding(stock), "greater", input(p.bindValue(item, "stock", "integer", 0n)));
-  const buyer = p.exact(ACCOUNT);
+  const buyer = p.subtypes(ACCOUNT);
   p.compare(binding(p.field(buyer, owns(ACCOUNT, "account-id"))), "equal", input(p.bindValue(buyer, "account-id", "string", "A1")));
   const price = p.field(item, owns(ITEM, "price"));
   const balance = p.field(buyer, owns(ACCOUNT, "balance"));

@@ -186,7 +186,6 @@ type SetInput<M, F> = { readonly [N in Settable<F>]?: InputOf<F[N]> | Expr<M, In
 type PlayerInput<F> = { readonly [N in Players<F>]?: F[N] extends Role<infer P, boolean> ? Thing<P> : never };
 type KeyName<F> = { [N in keyof F]: F[N] extends Key<unknown, unknown> ? N : never }[keyof F];
 type SingleKey<F> = [KeyName<F>] extends [never] ? never : [KeyName<F>] extends [infer K] ? (K extends keyof F ? ([Exclude<KeyName<F>, K>] extends [never] ? K : never) : never) : never;
-type KeyAccess<M, F> = [SingleKey<F>] extends [never] ? {} : { get(key: InputOf<F[SingleKey<F>]>): Binding<M, F> };
 
 /** A matched binding of model `M` with fields `F`. */
 export type Binding<M, F> = {
@@ -207,7 +206,7 @@ export type Binding<M, F> = {
 } & ReadRows<M> & Thing<M> & { readonly [N in keyof F]: FieldOn<never, F[N]> };
 
 /** A generated model's value: field references and the ways to bind it. */
-export type Model<M, F> = { readonly [N in keyof F]: FieldOn<M, F[N]> } & {
+export type Model<M, F, K extends keyof F | null = SingleKey<F>, Concrete extends boolean = false> = { readonly [N in keyof F]: FieldOn<M, F[N]> } & {
   /** Things of this model (or a subtype) satisfying every condition. */
   where(...conditions: Pred<M>[]): Binding<M, F>;
   /** Every thing of this model (or a subtype). */
@@ -216,7 +215,8 @@ export type Model<M, F> = { readonly [N in keyof F]: FieldOn<M, F[N]> } & {
   insert(values: AnyInput<F>): InsertedRows<M>;
   /** Insert unless an equal thing exists (TypeQL `put`). */
   put(values: AnyInput<F>): InsertedRows<M>;
-} & KeyAccess<M, F>;
+} & ([K] extends [null] ? {} : { get(key: InputOf<F[K & keyof F]>): Binding<M, F> })
+  & (Concrete extends true ? { exact(): Binding<M, F> } : {});
 
 type AnyStage = Stage<Kind, boolean>;
 type KindsOf<S extends readonly unknown[]> = { [I in keyof S]: S[I] extends { readonly [kindOf]: infer K } ? K : never }[number];
@@ -290,6 +290,7 @@ export interface StepRoleSpec { readonly role: string }
 
 /** @internal One generated model. */
 export interface StepModelSpec {
+  readonly concrete?: boolean;
   readonly type: string;
   readonly key: string | null;
   readonly fields: Readonly<Record<string, StepFieldSpec>>;
@@ -438,9 +439,8 @@ class StepPlan {
       const step = this.build();
       program = call(() => native().NodeStepProgram.withProjection(this.pkg.projection(), step));
       const result = JSON.parse(program.resultJson()) as { kind: string };
-      // The static type is computed from the same rule as the core's result;
-      // a disagreement is a runtime defect, never a cast.
-      if (result.kind !== this.expected) {
+      // A pinned read still decodes its zero or one rows as an array.
+      if (result.kind !== this.expected && !(this.expected === "rows" && result.kind === "optional")) {
         throw tableError("internal_failure", `the plan answers ${result.kind}, typed as ${this.expected}`);
       }
       programs.set(this, program);
@@ -770,7 +770,9 @@ class StepModel {
  * @internal Define a generated model's value from its package and spec. The
  * generated package calls this once per model.
  */
-export function defineModel<M, F>(pkg: StepPackage, spec: StepModelSpec, members: Readonly<Record<string, unknown>> = {}): Model<M, F> {
+export function defineModel<M, F, K extends keyof F | null = SingleKey<F>, Concrete extends boolean = false>(
+  pkg: StepPackage, spec: StepModelSpec, members: Readonly<Record<string, unknown>> = {},
+): Model<M, F, K, Concrete> {
   const model = new StepModel(pkg, spec);
   const value: Record<string, unknown> = {
     ...members,
@@ -779,10 +781,11 @@ export function defineModel<M, F>(pkg: StepPackage, spec: StepModelSpec, members
     insert: (values: Readonly<Record<string, unknown>>) => model.create(values, false),
     put: (values: Readonly<Record<string, unknown>>) => model.create(values, true),
   };
+  if (spec.concrete) value["exact"] = () => model.binding(call(() => native().NodeStepThing.exact(spec.type)));
   if (spec.key !== null) value["get"] = (key: unknown) => model.get(key);
   for (const [name, field] of Object.entries(spec.fields)) value[name] = new StepField(pkg, field, null);
   for (const [name, role] of Object.entries(spec.roles)) value[name] = new StepRole(role.role, null);
-  return Object.freeze(value) as unknown as Model<M, F>;
+  return Object.freeze(value) as unknown as Model<M, F, K, Concrete>;
 }
 
 function stageOf(value: unknown): StepPlan {

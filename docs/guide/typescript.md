@@ -110,12 +110,20 @@ const soldOut = await db.read(Item.where(Item.stock.eq(0n)).exists()); // boolea
 page[0]?.price.value; // bigint
 ```
 
-`Item.where(...conditions)` binds the items, including items of subtypes, for
-which every condition holds; `Item.all()` binds every item and `Item.get(key)`
-the one whose key equals `key`. A binding narrows further with `where` and
-windows with `sort`, `offset` and `limit`; `Item.price.desc()` sorts largest
-first. Read a binding as rows, or through `first()` (at most one row), `one()`
-(exactly one row, anything else is refused), `count()` and `exists()`.
+`Item.all()`, `Item.where(...conditions)` and `Item.get(key)` include subtypes.
+A read through a parent has the parent's static type. Each row hydrates as its
+concrete model. Use `Item.exact()` to scan only the named type. Only concrete
+models expose this method.
+
+A model exposes `get` when it declares or inherits exactly one key whose
+equality pins a single thing. A bare `db.read(Item.get(key))` returns an
+`Item[]` with zero or one entry. For a zoned datetime key use
+`Item.where(Item.key.eq(value))`.
+
+A binding narrows further with `where` and windows with `sort`, `offset`
+and `limit`. Use `Item.price.desc()` to sort largest first. Read a binding as
+rows, or use `first()` (at most one row), `one()` (requires exactly one row),
+`count()` or `exists()`.
 
 Conditions compare a field with a value or another field: `eq`, `ne`, `lt`,
 `le`, `gt` and `ge`; strings add `contains`, `startsWith`, `endsWith` and

@@ -201,9 +201,6 @@ type KeyName<F> = {
     [N in keyof F]: F[N] extends Key<unknown, unknown> ? N : never;
 }[keyof F];
 type SingleKey<F> = [KeyName<F>] extends [never] ? never : [KeyName<F>] extends [infer K] ? (K extends keyof F ? ([Exclude<KeyName<F>, K>] extends [never] ? K : never) : never) : never;
-type KeyAccess<M, F> = [SingleKey<F>] extends [never] ? {} : {
-    get(key: InputOf<F[SingleKey<F>]>): Binding<M, F>;
-};
 /** A matched binding of model `M` with fields `F`. */
 export type Binding<M, F> = {
     where(...conditions: Pred<M>[]): Binding<M, F>;
@@ -224,7 +221,7 @@ export type Binding<M, F> = {
     readonly [N in keyof F]: FieldOn<never, F[N]>;
 };
 /** A generated model's value: field references and the ways to bind it. */
-export type Model<M, F> = {
+export type Model<M, F, K extends keyof F | null = SingleKey<F>, Concrete extends boolean = false> = {
     readonly [N in keyof F]: FieldOn<M, F[N]>;
 } & {
     /** Things of this model (or a subtype) satisfying every condition. */
@@ -235,7 +232,11 @@ export type Model<M, F> = {
     insert(values: AnyInput<F>): InsertedRows<M>;
     /** Insert unless an equal thing exists (TypeQL `put`). */
     put(values: AnyInput<F>): InsertedRows<M>;
-} & KeyAccess<M, F>;
+} & ([K] extends [null] ? {} : {
+    get(key: InputOf<F[K & keyof F]>): Binding<M, F>;
+}) & (Concrete extends true ? {
+    exact(): Binding<M, F>;
+} : {});
 type AnyStage = Stage<Kind, boolean>;
 type KindsOf<S extends readonly unknown[]> = {
     [I in keyof S]: S[I] extends {
@@ -313,6 +314,7 @@ export interface StepRoleSpec {
 }
 /** @internal One generated model. */
 export interface StepModelSpec {
+    readonly concrete?: boolean;
     readonly type: string;
     readonly key: string | null;
     readonly fields: Readonly<Record<string, StepFieldSpec>>;
@@ -336,7 +338,7 @@ export declare function std<S>(value: Expr<S, bigint | number>): Agg<number | nu
  * @internal Define a generated model's value from its package and spec. The
  * generated package calls this once per model.
  */
-export declare function defineModel<M, F>(pkg: StepPackage, spec: StepModelSpec, members?: Readonly<Record<string, unknown>>): Model<M, F>;
+export declare function defineModel<M, F, K extends keyof F | null = SingleKey<F>, Concrete extends boolean = false>(pkg: StepPackage, spec: StepModelSpec, members?: Readonly<Record<string, unknown>>): Model<M, F, K, Concrete>;
 /** Join `steps` into one statement: they run in order, and the last one is the result. */
 export declare function plan<const S extends readonly AnyStage[], L extends Inserted<unknown> | Rows<unknown, Kind>>(...steps: [...S, L]): PlanOf<S, L>;
 /** TypeQL `try`: the row is kept, with a `null` cell, where `binding` does not match. */

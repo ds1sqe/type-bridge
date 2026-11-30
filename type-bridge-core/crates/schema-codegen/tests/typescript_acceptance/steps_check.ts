@@ -35,7 +35,17 @@ export async function steps(): Promise<void> {
   Robot.get(1n);
   // @ts-expect-error Actor has no key of its own, although Person and Robot each have one
   Actor.get;
-  Party.get("M1");
+  const family = await db.read(Party.get("M1"));
+  is<typeof family, Models.Party[]>(true);
+  const exact = await db.read(Employee.exact());
+  is<typeof exact, Models.Employee[]>(true);
+  Membership.exact();
+  // @ts-expect-error an abstract model has no exact scan
+  Party.exact;
+  // @ts-expect-error scans already include subtypes
+  Employee.subtypes;
+  // @ts-expect-error relation scans also include subtypes
+  Membership.subtypes;
   Manager.get("M1"); // Inherits Party's key through Employee.
   // A literal insert answers its model alone, at most one after a match.
   const g = await db.write(Employee.insert({ identifier: "E1", partyName: "Eve", rank: 1n }));

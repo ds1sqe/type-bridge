@@ -2501,12 +2501,12 @@ export function __stepAttribute<Token extends object>(token: Token): StepAttribu
   return Object.freeze(tokenMembers(token, ["create", "encodeAttribute", "decodeAttribute"])) as StepAttributeCodecs<Token>;
 }
 
-export function __stepModel<Model, Fields, Token extends object>(token: Token): StepModel<Model, Fields> & StepModelCodecs<Token> {
+export function __stepModel<Model, Fields, Token extends object, K extends (keyof Fields & string) | null, Concrete extends boolean>(
+  token: Token, key: K, concrete: Concrete,
+): StepModel<Model, Fields, K, Concrete> & StepModelCodecs<Token> {
   const entry = [...runtimeModels.values()].find((candidate) => candidate.token === token);
   if (entry === undefined) throw tableError("internal_failure", "step model is not registered by this package");
   const fields: Record<string, StepFieldSpec> = {};
-  let key: string | null = null;
-  let keys = 0;
   for (const [name, issued] of Object.entries(entry.definition.fields) as [string, object][]) {
     const field = fieldTokenStates.get(issued);
     const attributeType = field === undefined ? undefined : attributeTypeKeys.get(field.attribute);
@@ -2520,22 +2520,19 @@ export function __stepModel<Model, Fields, Token extends object>(token: Token): 
       kind: stepKind(attributeType),
       attributeType,
     };
-    if (field.key) {
-      key = name;
-      keys += 1;
-    }
   }
   const roles: Record<string, StepRoleSpec> = {};
   for (const [name, issued] of Object.entries(entry.definition.roles) as [string, object][]) {
     const role = roleTokenStates.get(issued);
     if (role !== undefined) roles[name] = { role: role.role };
   }
-  return defineStepModel<Model, Fields>(stepPackage, {
+  return defineStepModel<Model, Fields, K, Concrete>(stepPackage, {
     type: entry.token.typeKey,
-    key: keys === 1 ? key : null,
+    key,
+    concrete,
     fields,
     roles,
-  }, tokenMembers(token, MODEL_CODECS)) as StepModel<Model, Fields> & StepModelCodecs<Token>;
+  }, tokenMembers(token, MODEL_CODECS)) as StepModel<Model, Fields, K, Concrete> & StepModelCodecs<Token>;
 }
 
 /** Compose exact-package canonical records into one deterministic archive. */

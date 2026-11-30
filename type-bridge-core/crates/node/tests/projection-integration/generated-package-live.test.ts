@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-import { link, lstat, mkdtemp, mkdir, open, readFile, rm, symlink } from "node:fs/promises";
+import { copyFile, link, lstat, mkdtemp, mkdir, open, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import net from "node:net";
@@ -2453,7 +2453,8 @@ test("generated step values read, write and stage directly and over the proxy", 
     await symlink(NODE_RUNTIME_PACKAGE, resolve(packageScope, "node"), process.platform === "win32" ? "junction" : "dir");
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["--project", resolve(generatedDirectory, "tsconfig.json")], generatedDirectory);
     const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
-    const { Person, Interaction, plan, cross, select, count } = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
+    const { Actor, Person, Interaction, plan, cross, select, count } = generated;
+    assert.equal(Object.hasOwn(Actor, "get"), false);
     requireProfileServerVersion(REMOTE_PROFILE, await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT));
     database = connectIntegration();
     database.resetDatabase();
@@ -2573,9 +2574,15 @@ test("generated step models hydrate concrete subtypes and role players directly 
     const scope = resolve(stage, "node_modules/@type-bridge");
     await mkdir(scope, { recursive: true });
     await symlink(NODE_RUNTIME_PACKAGE, resolve(scope, "node"), process.platform === "win32" ? "junction" : "dir");
+    await copyFile(resolve(fixture, "check.ts"), resolve(stage, "src/check.ts"));
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["-p", "tsconfig.json"], stage);
-    const { Party, Staff, Chief, Vendor, Robot, Roster, connectProxy } = await import(pathToFileURL(resolve(stage, "dist/index.js")).href);
+    const { Party, Staff, Chief, Vendor, Robot, Observation, Roster, connectProxy } = await import(pathToFileURL(resolve(stage, "dist/index.js")).href);
 
+    assert.equal(Object.hasOwn(Party, "exact"), false);
+    assert.equal(Object.hasOwn(Observation, "get"), false);
+    for (const model of [Party, Staff, Chief, Roster]) {
+      assert.equal(Object.hasOwn(model, "subtypes"), false);
+    }
     const { fields } = Chief.all().model.spec;
     for (const [owner, attributes] of [["party", ["code", "title", "nick", "tag"]], ["staff", ["weight", "at"]]] as const) {
       for (const attribute of attributes) {
@@ -2604,8 +2611,15 @@ test("generated step models hydrate concrete subtypes and role players directly 
       assert.deepEqual([leaf.code.value, leaf.title.value, leaf.nick.value, leaf.weight.value, leaf.at.value, leaf.badge.value],
         [code, "new", "C", 42n, at, "boss"]);
       assert.deepEqual(leaf.tag.map((tag: { value: string }) => tag.value).sort(), ["x", "y"]);
+      const byKey = await target.read(Party.get(code));
+      assert.equal(byKey.length, 1);
+      assert.deepEqual(await target.read(Party.get("missing")), []);
+      assert.equal(await target.read(Party.get("missing").first()), null);
+      assert.equal(await target.read(Party.get(code).count()), 1n);
+      assert.deepEqual(await target.read(Vendor.get(code)), []);
       const throughStaff = await target.read(Staff.where(Staff.code.eq(code)).one());
-      for (const model of [written, throughStaff]) {
+      const directLeaf = await target.read(Chief.exact().where(Chief.code.eq(code)).one());
+      for (const model of [written, throughStaff, byKey[0], await target.read(Staff.get(code).first()), directLeaf]) {
         assert.equal(model.constructor, leaf.constructor);
         assert.ok(model.iid.equals(leaf.iid));
         assert.equal(model.title.value, "new");
@@ -2615,10 +2629,23 @@ test("generated step models hydrate concrete subtypes and role players directly 
       assert.equal(sibling.nick, null);
       assert.deepEqual(sibling.tag, []);
 
+      const [updated] = await target.write(Staff.get(code).set({ title: "promoted" }));
+      assert.ok(updated.iid.equals(chief.iid));
+      assert.equal((await target.read(Chief.get(code).one())).title.value, "promoted");
+      await target.write(Staff.insert({ code: `${route}-staff`, title: "staff", weight: 1n, at }));
+      const exactStaff = await target.read(Staff.exact().where(Staff.code.startsWith(route)));
+      assert.equal(exactStaff.length, 1);
+      assert.equal(exactStaff[0].code.value, `${route}-staff`);
+      assert.ok((await target.read(Party.all())).some((model: { iid: IidValue }) => model.iid.equals(chief.iid)));
+
+      const recordedAt = route === "direct" ? "2026-01-01T08:00:00Z" : "2026-01-02T08:00:00Z";
+      await target.write(Observation.insert({ recordedAt, exact_: route }));
+      const observed = await target.read(Observation.where(Observation.recordedAt.eq(recordedAt)).one());
+      assert.equal(observed.exact_.value, route);
       const robot = await target.write(Robot.insert({ badge: route }));
       for (const [player, expected] of [[Chief.get(code), chief], [Robot.get(route), robot]]) {
         await target.write(Roster.insert({ member: player }));
-        const { member } = await target.read(Roster.where(Roster.member.eq(player)).one());
+        const { member } = await target.read(Roster.exact().where(Roster.member.eq(player)).one());
         assert.equal(member.__typebridgeModel, expected.__typebridgeModel);
         assert.ok(member.iid.equals(expected.iid));
       }

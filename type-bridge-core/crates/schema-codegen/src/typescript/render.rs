@@ -634,14 +634,21 @@ fn render_steps(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
             );
             continue;
         }
+        let mut key = String::from("null");
         let _ = writeln!(output, "export interface {name}Fields {{");
         for (owns, token) in model.query_tokens().fields() {
             let ProjectedTypeRef::Model(attribute) = field_value(model, owns)? else {
                 continue;
             };
             let attribute = &projection.models()[attribute.id()];
-            if attribute.declaration().value_type().is_none() {
+            let Some(value_type) = attribute.declaration().value_type() else {
                 continue;
+            };
+            if token.is_key()
+                && model.reference_read().key_fields().len() == 1
+                && value_type != ValueTypeTag::DateTimeTz
+            {
+                key = js_string(token.target_name().as_str())?;
             }
             let attribute = attribute.target_name().as_str();
             let multiplicity = token.multiplicity();
@@ -677,9 +684,10 @@ fn render_steps(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
                 token.target_name().as_str()
             );
         }
+        let concrete = !model.declaration().is_abstract();
         let _ = writeln!(
             output,
-            "}}\nexport type {name} = _Models.{name};\nexport const {name}: _Steps.Model<{name}, {name}Fields> & _ModelCodecs<typeof _Models.{name}> = __stepModel(_Models.{name});\n"
+            "}}\nexport type {name} = _Models.{name};\nexport const {name}: _Steps.Model<{name}, {name}Fields, {key}, {concrete}> & _ModelCodecs<typeof _Models.{name}> = __stepModel(_Models.{name}, {key}, {concrete});\n"
         );
     }
     Ok(output)

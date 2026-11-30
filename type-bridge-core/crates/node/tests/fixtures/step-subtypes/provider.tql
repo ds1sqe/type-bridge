@@ -6,6 +6,8 @@ attribute tag, value string;
 attribute weight, value integer;
 attribute at, value datetime;
 attribute badge, value string;
+attribute recorded-at, value datetime-tz;
+attribute exact, value string;
 
 relation roster, relates member @card(1..1);
 entity party @abstract,
@@ -15,3 +17,4 @@ entity staff sub party, owns weight @card(1..1), owns at @card(1..1);
 entity chief sub staff, owns badge @card(1..1);
 entity vendor sub party;
 entity robot, owns badge @key, plays roster:member;
+entity observation, owns recorded-at @key, owns exact @card(0..1);

@@ -59,6 +59,7 @@ pub const TYPESCRIPT_MODEL_RESERVED_NAMES: &[&str] = &[
     "encodeCreate",
     "encodeReference",
     "encodeSnapshot",
+    "exact",
     "field",
     "fields",
     "hasOwnProperty",
