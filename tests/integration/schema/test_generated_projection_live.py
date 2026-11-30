@@ -3763,6 +3763,59 @@ def inheritance_connection(
         yield db
 
 
+def test_generated_step_bulk_writes_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    a = m.Company(cid="A", name="alpha")
+    b = m.Company(cid="B")
+    c = m.Company(cid="C", name="charlie")
+    with db.write() as tx:
+        empty = tx.stage(m.Company.insert([]))
+        inserted = tx.stage(m.Company.insert([c, b, a]))
+    assert empty.result() == []
+    rows = inserted.result()
+    assert [row.cid.value for row in rows] == ["C", "B", "A"]
+    assert [row.name.value if row.name is not None else None for row in rows] == [
+        "charlie",
+        None,
+        "alpha",
+    ]
+    assert all(type(row) is m.Company and row.iid is not None for row in rows)
+    assert all(row.iid is None for row in (a, b, c))
+
+    # Equal put inputs share an IID and still occupy their original positions.
+    put = m.Company.put([b, a, b, c])
+    for _ in range(2):
+        assert db.write(put) == [rows[1], rows[2], rows[1], rows[0]]
+    assert db.write(m.Company.put([])) == []
+    assert db.read(m.Company.all().count()) == 3
+
+    with pytest.raises(TypeBridgeError):
+        with db.write() as tx:
+            tx.stage(m.Company.insert([m.Company(cid="before")]))
+            tx.stage(m.Company.insert([m.Company(cid="pending"), a]))
+    assert db.read(m.Company.get("before")) is None
+    assert db.read(m.Company.get("pending")) is None
+    assert db.read(m.Company.get("A")) == rows[2]
+
+
+def test_generated_step_bulk_put_zones_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    east = m.Meeting(zoned="2026-01-01T09:00:00+09:00")
+    utc = m.Meeting(zoned="2026-01-01T00:00:00Z")
+    rows = db.write(m.Meeting.put([east, utc, east]))
+    assert [row.zoned.canonical for row in rows] == [
+        east.zoned.canonical,
+        utc.zoned.canonical,
+        east.zoned.canonical,
+    ]
+    assert rows[0].iid == rows[2].iid and rows[0].iid != rows[1].iid
+    assert db.read(m.Meeting.all().count()) == 2
+
+
 def test_generated_step_inherited_writes_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:

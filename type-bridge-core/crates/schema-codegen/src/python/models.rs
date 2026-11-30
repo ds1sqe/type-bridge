@@ -556,6 +556,12 @@ impl Module<'_> {
         let mut setters = Vec::new();
         let mut edges = Vec::new();
         let literal_allowed = m.id().kind() == TypeKind::Entity;
+        // The core rows form accepts standalone entities with scalar ownerships.
+        let bulk = literal_allowed
+            && m.query_tokens()
+                .fields()
+                .values()
+                .all(|field| field.multiplicity().container() != ProjectedContainer::Sequence);
         for (id, token) in m.query_tokens().fields() {
             let attr = &self.projection.models()
                 [&TypeId::new(TypeKind::Attribute, id.attribute().label().as_str())?];
@@ -719,8 +725,11 @@ impl Module<'_> {
                     }
                 };
                 let overlap = literal_allowed && literals != expressions;
+                if bulk {
+                    model.push_str("    @_overload\n    @classmethod\n    def insert(cls, rows: list[_Self], /) -> _s.Plan[list[_Self]]: ...\n");
+                }
                 if literal_allowed {
-                    if overlap {
+                    if overlap || bulk {
                         model.push_str("    @_overload\n");
                     }
                     model.push_str("    @classmethod\n");
@@ -760,7 +769,12 @@ impl Module<'_> {
                 .unwrap();
             } else {
                 for (verb, put) in [("insert", "False"), ("put", "True")] {
-                    writeln!(model, "    @classmethod\n    def {verb}(cls, **values: object) -> _s.Inserted[_Self] | _s.WriteRows[_Self]:{}\n        return _create(cls, values, put={put})",override_hint).unwrap();
+                    let (params, args) = if bulk {
+                        ("*rows: list[_Self], ", ", *rows")
+                    } else {
+                        ("", "")
+                    };
+                    writeln!(model, "    @classmethod\n    def {verb}(cls, {params}**values: object) -> _s.Plan[_Self | list[_Self]]:{override_hint}\n        return _create(cls, values{args}, put={put})").unwrap();
                 }
             }
         }

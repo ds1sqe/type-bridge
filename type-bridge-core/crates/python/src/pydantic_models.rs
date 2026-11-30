@@ -110,6 +110,44 @@ impl ModelRegistry {
         self.codec.validate_create(py, model, value)
     }
 
+    /// Validate authored instances once and bind their canonical ownership values
+    /// to the declaring fields of the bulk statement.
+    fn bulk_step(
+        &self,
+        py: Python<'_>,
+        model: Py<PyType>,
+        instances: &Bound<'_, PyList>,
+        put: bool,
+    ) -> PyResult<crate::step_runtime::PyStep> {
+        use type_bridge_contract::query_steps::{Value, insert_many, put_many};
+        let package = &self.codec.package;
+        let id = package.model_id_for_class(py, &model)?;
+        let fields = package.projection.projection().models()[&id]
+            .query_tokens()
+            .fields();
+        let mut rows = Vec::with_capacity(instances.len());
+        for (index, instance) in instances.iter().enumerate() {
+            require_loaded(&instance)?;
+            let path = [SdkDiagnosticPathSegment::Index(projected_index(index))];
+            if !instance.get_type().is(model.bind(py)) {
+                return Err(py_sdk_diagnostic(generated_token_package_mismatch_at(path)));
+            }
+            let create = project_create_at(py, package, &id, &instance, &path)?;
+            let mut row = Vec::new();
+            for (field, values) in create.fields() {
+                for value in values {
+                    row.push((
+                        fields[field].declaring_id().clone(),
+                        Value::literal(value.value().clone()),
+                    ));
+                }
+            }
+            rows.push(row);
+        }
+        let write = if put { put_many } else { insert_many };
+        Ok(crate::step_runtime::PyStep(write(id, rows)))
+    }
+
     fn encode(&self, py: Python<'_>, kind: &str, value: Bound<'_, PyAny>) -> PyResult<Py<PyBytes>> {
         require_loaded(&value)?;
         let class = value.get_type().unbind();

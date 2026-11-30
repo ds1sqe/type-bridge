@@ -9,6 +9,7 @@ from input_models.models import (
     Item,
     ItemQuery,
     ItemRef,
+    KeyedMeter,
     Purchase,
     PurchaseRef,
     Sample,
@@ -41,6 +42,8 @@ def check_writes(value: int | mv.Integer, wire: bytes) -> None:
     assert_type(Item.all().sku.length(), mv.Many[mv.Integer])
     purchase = Purchase.all()
     assert_type(Item.insert(sku="A", stock=1), steps.Inserted[Item])
+    assert_type(KeyedMeter.insert([KeyedMeter(stock=2)]), steps.Plan[list[KeyedMeter]])
+    assert_type(KeyedMeter.put([]), steps.Plan[list[KeyedMeter]])
     loaded = Item(sku="L", stock=1)
     assert_type(Item.put(sku="B", stock=loaded.stock), steps.WriteRows[Item])
     assert_type(Item.put(sku="B", stock=loaded.stock.value), steps.Inserted[Item])
@@ -66,7 +69,8 @@ def rejected(wire: bytes) -> None:
     assert_type(Basket.insert(), steps.Inserted[Basket])  # E: no_literal:reportAssertTypeFailure
     Item.insert(sku="A")  # E: insert_required:reportCallIssue
     Item.put(sku="A", stock="bad")  # E: put_domain:reportCallIssue,reportArgumentType
-    Item.insert([Item(sku="A", stock=1)])  # E: bulk_unavailable:reportCallIssue
+    Item.insert([Item(sku="A", stock=1)])  # E: multi_field_bulk:reportCallIssue
+    KeyedMeter.put([Item(sku="A", stock=1)])  # E: bulk_model:reportArgumentType
     Item.all().set(sku="other")  # E: key_update:reportCallIssue
     Item.all().set(stock=None)  # E: unset_unavailable:reportArgumentType
     Purchase.insert(product=Sample.all())  # E: insert_player:reportArgumentType

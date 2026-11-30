@@ -17,6 +17,9 @@ attributes:
   get: { value: string }
   value: { value: string }
 entities:
+  meeting:
+    owns:
+      zoned: { key: true }
   party:
     abstract: true
     owns:

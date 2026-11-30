@@ -323,9 +323,14 @@ def _player(value: object) -> _Bound:
 
 
 def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
-    model: type[M], values: dict[str, object], *, put: bool
-) -> Inserted[M] | WriteRows[M]:
+    model: type[M], values: dict[str, object], *rows: list[M], put: bool
+) -> Plan[M | list[M]]:
+    """Build a keyword write or one standalone statement over authored rows."""
     scope = _CreateScope(model)
+    if rows:
+        if len(rows) != 1 or values:
+            raise TypeError("a bulk write takes one positional list of models")
+        return Plan(scope, model.__tb_registry__.bulk_step(model, rows[0], put))
     fields: list[tuple[str, _StepValue]] = []
     players: list[tuple[str, _StepThing]] = []
     for name, info in model.model_fields.items():

@@ -135,6 +135,13 @@ Passing an attribute object (loaded, computed, or a plan field) or a
 player binding produces rows. A loaded attribute produces a list of one.
 Use its `.value` to request the single-model form.
 
+For an entity with only scalar ownerships, pass a positional list of its
+exact generated model to `insert` or `put`. For example,
+`db.write(Item.insert([Item(sku="A"), Item(sku="B")]))` returns the stored
+models in input order. An empty list returns `[]`. Equal rows in a bulk
+`put` share the stored IID and keep their positions in the answer. Each
+list is a standalone statement that can be staged in a write block.
+
 ```python
 item = Item.get("ABC")
 decrement = item.set(stock=item.stock - 1)

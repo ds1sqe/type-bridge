@@ -351,7 +351,7 @@ impl PyStepCondition {
 
 /// One stage of a statement, or the result it ends with.
 #[pyclass(name = "_Step", module = "type_bridge_core", frozen)]
-pub(crate) struct PyStep(Step);
+pub(crate) struct PyStep(pub(crate) Step);
 
 #[pymethods]
 impl PyStep {

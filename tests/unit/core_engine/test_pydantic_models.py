@@ -284,6 +284,28 @@ def test_relation_create_player_forms(generated: ModuleType) -> None:
         m.Purchase(product=m.ItemRef(sku="a"))
 
 
+def test_bulk_write_inputs(generated: ModuleType) -> None:
+    m = generated
+    meter = m.KeyedMeter(stock=1)
+    for write in (m.KeyedMeter.insert, m.KeyedMeter.put):
+        with pytest.raises(TypeBridgeError, match="query_plan_step_rows_alone"):
+            m.plan(m.KeyedMeter.get(1), write([meter])).explain()
+        with pytest.raises(TypeBridgeError, match="step_binding_requires_loaded_model"):
+            write([m.KeyedMeter.get(1)])
+        with pytest.raises(TypeBridgeError, match="generated_token_package_mismatch") as wrong:
+            write([meter, m.NamedMeter(stock=2, code="different")])
+        assert wrong.value.path == [{"kind": "index", "value": 1}]
+        with pytest.raises(TypeBridgeError):
+            write([meter.model_copy(update={"stock": m.Code("wrong domain")})])
+        for args, kwargs in [(([meter],), {"stock": 2}), (([], []), {}), (((meter,),), {})]:
+            with pytest.raises(TypeError):
+                write(*args, **kwargs)
+    # The core rows form supports scalar entities only.
+    for model in (m.Purchase, m.Item, m.FinalItem):
+        with pytest.raises(TypeError):
+            model.insert([])
+
+
 def test_generated_writes_compile(generated: ModuleType) -> None:
     m = generated
     i = m.Item.get("abc")
