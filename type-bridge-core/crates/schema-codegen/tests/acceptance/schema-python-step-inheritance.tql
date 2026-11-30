@@ -1,0 +1,17 @@
+define
+attribute code, value string; attribute cid, value string; attribute name, value string;
+attribute nick, value string; attribute tag, value string; attribute n, value integer;
+attribute big, value integer; attribute flag, value boolean; attribute amount, value decimal;
+attribute ratio, value double; attribute day, value date; attribute stamp, value datetime;
+attribute zoned, value datetime-tz; attribute span, value duration;
+attribute get, value string; attribute value, value string;
+entity party @abstract, owns name @card(0..1);
+entity person sub party, owns code @key, owns tag @card(0..3), owns n @card(0..1),
+  owns big @card(0..1), owns flag @card(0..1), owns amount @card(0..1), owns ratio @card(0..1),
+  owns day @card(0..1), owns stamp @card(0..1), owns zoned @card(0..1), owns span @card(0..1),
+  owns get @card(0..1), owns value @card(0..1), plays deal:seller;
+entity employee sub person, owns nick @card(0..1);
+entity company sub party, owns cid @key, plays deal:seller;
+entity product, owns code @key, owns n @card(0..1), plays deal:goods;
+relation deal, relates seller @card(0..1), relates goods @card(0..2), owns n @card(0..1);
+relation special-deal sub deal;

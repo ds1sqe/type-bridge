@@ -673,7 +673,7 @@ impl Module<'_> {
                     write_fields,
                     "        {}: ({attr_name}, {}),",
                     python_string(&field)?,
-                    python_string(&canonical_text!(id))?
+                    python_string(&canonical_text!(token.declaring_id()))?
                 )
                 .unwrap();
             }

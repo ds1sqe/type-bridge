@@ -1,0 +1,70 @@
+format: typebridge.schema/v2
+attributes:
+  code: { value: string }
+  cid: { value: string }
+  name: { value: string }
+  nick: { value: string }
+  tag: { value: string }
+  n: { value: integer }
+  big: { value: integer }
+  flag: { value: boolean }
+  amount: { value: decimal }
+  ratio: { value: double }
+  day: { value: date }
+  stamp: { value: datetime }
+  zoned: { value: datetime-tz }
+  span: { value: duration }
+  get: { value: string }
+  value: { value: string }
+entities:
+  party:
+    abstract: true
+    owns:
+      name: { card: { min: 0, max: 1 } }
+  person:
+    sub: party
+    owns:
+      code: { key: true }
+      tag: { card: { min: 0, max: 3 } }
+      n: { card: { min: 0, max: 1 } }
+      big: { card: { min: 0, max: 1 } }
+      flag: { card: { min: 0, max: 1 } }
+      amount: { card: { min: 0, max: 1 } }
+      ratio: { card: { min: 0, max: 1 } }
+      day: { card: { min: 0, max: 1 } }
+      stamp: { card: { min: 0, max: 1 } }
+      zoned: { card: { min: 0, max: 1 } }
+      span: { card: { min: 0, max: 1 } }
+      get: { card: { min: 0, max: 1 } }
+      value: { card: { min: 0, max: 1 } }
+  employee:
+    sub: person
+    owns:
+      nick: { card: { min: 0, max: 1 } }
+  company:
+    sub: party
+    owns:
+      cid: { key: true }
+  product:
+    owns:
+      code: { key: true }
+      n: { card: { min: 0, max: 1 } }
+relations:
+  deal:
+    relates:
+      seller: { card: { min: 0, max: 1 } }
+      goods: { card: { min: 0, max: 2 } }
+    owns:
+      n: { card: { min: 0, max: 1 } }
+  special-deal:
+    sub: deal
+plays:
+  person:
+    deal:
+      seller: {}
+  company:
+    deal:
+      seller: {}
+  product:
+    deal:
+      goods: {}

@@ -3646,9 +3646,8 @@ def test_generated_step_async_policy_live(
         asyncio.run(check())
 
 
-@pytest.fixture(scope="module")
-def step_shop(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ModuleType]:
-    stage = tmp_path_factory.mktemp("step-shop")
+@contextmanager
+def _step_package(stage: Path, schema: str, package: str) -> Iterator[ModuleType]:
     subprocess.run(
         [
             "cargo",
@@ -3662,8 +3661,8 @@ def step_shop(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ModuleType]:
             "--example",
             "emit_python_acceptance",
             "--",
-            str(ACCEPTANCE_DIRECTORY / "schema-python-step-shop.yaml"),
-            str(stage / "shop"),
+            str(ACCEPTANCE_DIRECTORY / schema),
+            str(stage / package),
         ],
         check=True,
     )
@@ -3671,11 +3670,61 @@ def step_shop(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ModuleType]:
         patch.syspath_prepend(str(stage))
         patch.syspath_prepend(str(ACCEPTANCE_DIRECTORY))
         try:
-            yield importlib.import_module("step_purchase")
+            yield importlib.import_module(f"{package}.models")
         finally:
             for name in tuple(sys.modules):
-                if name in ("shop", "step_purchase") or name.startswith("shop."):
+                if name == package or name.startswith(f"{package}."):
                     del sys.modules[name]
+
+
+@pytest.fixture(scope="module")
+def step_shop(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ModuleType]:
+    with _step_package(
+        tmp_path_factory.mktemp("step-shop"), "schema-python-step-shop.yaml", "shop"
+    ):
+        try:
+            yield importlib.import_module("step_purchase")
+        finally:
+            sys.modules.pop("step_purchase", None)
+
+
+@pytest.fixture(scope="module")
+def inheritance_models(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ModuleType]:
+    with _step_package(
+        tmp_path_factory.mktemp("step-inheritance"), "schema-python-step-inheritance.yaml", "rv"
+    ) as models:
+        yield models
+
+
+@pytest.mark.parametrize("transport", ["direct", "proxy"])
+def test_generated_step_inherited_writes_live(
+    clean_db: Database, inheritance_models: ModuleType, tmp_path: Path, transport: str
+) -> None:
+    m = inheritance_models
+    clean_db.execute_query(
+        (ACCEPTANCE_DIRECTORY / "schema-python-step-inheritance.tql").read_text(),
+        transaction_type="schema",
+    )
+    with ExitStack() as stack:
+        db: StepConnection = clean_db
+        if transport == "proxy":
+            endpoint = stack.enter_context(
+                _generated_proxy_server(clean_db, m, tmp_path, tmp_path / "requests.jsonl")
+            )
+            db = m.connect_proxy(endpoint)
+        created = db.write(m.Employee.insert(code="E", name="before", nick="own"))
+        assert type(created) is m.Employee and created.iid is not None
+        assert (created.code.value, created.name.value, created.nick.value) == (
+            "E",
+            "before",
+            "own",
+        )
+        employee = m.Employee.get("E")
+        (updated,) = db.write(employee.set(name="after"))
+        assert type(updated) is m.Employee and updated.iid == created.iid
+        loaded = db.read(employee)
+        assert loaded == updated
+        assert (loaded.code.value, loaded.name.value, loaded.nick.value) == ("E", "after", "own")
 
 
 @pytest.fixture(params=["direct", "proxy"])
