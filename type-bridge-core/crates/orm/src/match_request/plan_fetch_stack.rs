@@ -34,7 +34,7 @@ pub struct PlanFetchStack {
     /// The rows the caller accepts, proved with the models: before the
     /// provider commits on a direct target, so a write answering too few
     /// or too many rows is rolled back.
-    pub(crate) rows: Option<std::ops::RangeInclusive<usize>>,
+    pub(crate) rows: Option<type_bridge_contract::query_remote::StagedAnswerRows>,
     /// Collected columns, each with the plan of its members and their
     /// own model proof; the selection answers the rows of the others.
     pub(crate) collected: Vec<CollectedColumn>,
@@ -1545,7 +1545,7 @@ impl PlanFetchStack {
             }
         }
         if let Some(rows) = &self.rows
-            && !rows.contains(&owned.row_count())
+            && !(rows.min as usize..=rows.max as usize).contains(&owned.row_count())
         {
             return Err(super::MatchError::new(
                 ErrorCode::QUERY_MODEL_EXACTLY_ONE,

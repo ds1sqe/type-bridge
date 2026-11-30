@@ -1707,16 +1707,14 @@ impl Transaction {
                 return Err(error);
             }
         }
-        // Over a proxy the server proves a write's one-row result before it
-        // commits. At most one row needs no check: the write's window, a
-        // `limit 1`, already bounds it.
-        if stack.writes() && stack.rows == Some(1..=1) {
+        // The server must prove the same range as the local fetch group
+        // while it can still roll back the write.
+        if stack.writes()
+            && let Some(rows) = stack.rows
+        {
             let row_plan = start + stack.selection.unwrap_or(0);
             if let Some(entry) = self.stack.0[row_plan].remote.take() {
-                match entry.with_answer_rows(type_bridge_contract::query_remote::StagedAnswerRows {
-                    min: 1,
-                    max: 1,
-                }) {
+                match entry.with_answer_rows(rows) {
                     Ok(entry) => self.stack.0[row_plan].remote = Some(entry),
                     Err(error) => {
                         self.stack.0.truncate(start);

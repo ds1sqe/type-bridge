@@ -89,9 +89,10 @@ impl StepProgram {
         } = recorded;
         // One and at-most-one model results are proved with the models,
         // so a write that answers otherwise is refused before it commits.
+        use type_bridge_contract::query_remote::StagedAnswerRows;
         let rows = match &result {
-            StepResult::One(_) => Some(1..=1),
-            StepResult::Optional(_) => Some(0..=1),
+            StepResult::One(_) => Some(StagedAnswerRows { min: 1, max: 1 }),
+            StepResult::Optional(_) => Some(StagedAnswerRows { min: 0, max: 1 }),
             _ => None,
         };
         let body = match models {

@@ -3503,7 +3503,22 @@ async fn step_write_row_ranges_hold_over_the_proxy_before_commit() {
     assert_eq!(row_count(&direct, &stocked(5)).await, 0);
     // `first` over two items: both change, one model answers.
     let first = program(restock(7).first());
-    let (mut remote, _) = sdk_transaction(&proxy, false);
+    let router = proxy.router.clone();
+    let mut remote = type_bridge_orm::session::staged::Transaction::over_proxy(
+        proxy.declared.clone(),
+        &proxy.advertisement.encode().unwrap(),
+        Arc::new(move |body| {
+            let wire: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(
+                wire["plans"][0]["answer_rows"],
+                serde_json::json!({"min":0,"max":1})
+            );
+            let router = router.clone();
+            Box::pin(async move { Ok(call(&router, "POST", "/v3/staged", body).await) })
+        }),
+        Default::default(),
+    )
+    .unwrap();
     let staged = first
         .stage(&mut remote, limits())
         .expect("staged over the proxy");
