@@ -540,17 +540,17 @@ def _expression(  # pyright: ignore[reportUnusedFunction]
 def _derived[A: mv.Attribute](
     cls: type[A], resolve: Callable[[_Context], _StepValue], operands: tuple[object, ...]
 ) -> A | mv.Many[A]:
-    result = (
-        _many_reference(cls, resolve)
-        if any(isinstance(v, mv.Many) for v in operands)
-        else _reference(cls, resolve)
-    )
-    result._anchors = tuple(
-        binding
-        for operand in operands
-        if isinstance(operand, _Scalar)
-        for binding in operand._anchors
-    )
+    many = False
+    anchors: list[_Bound] = []
+    for operand in operands:
+        if isinstance(operand, _Query):
+            many |= operand._many
+            anchors.append(cast(_Bound, operand))
+        elif isinstance(operand, _Scalar):
+            many |= isinstance(operand, mv.Many)
+            anchors.extend(operand._anchors)
+    result = _many_reference(cls, resolve) if many else _reference(cls, resolve)
+    result._anchors = tuple(anchors)
     return result
 
 
@@ -632,12 +632,27 @@ def _function[E: mv.Attribute](  # pyright: ignore[reportUnusedFunction]
     registry: _ModelRegistry,
     name: str,
     result: type[E],
-    args: tuple[tuple[str, object], ...],
+    args: tuple[tuple[str | type[mv.Model], object], ...],
 ) -> E | mv.Many[E]:
+    for kind, value in args:
+        if isinstance(kind, type):
+            if not isinstance(value, _Query):
+                raise TypeError(f"{name} expects a {kind.__name__} binding")
+            binding = cast(_Bound, value)
+            _package(registry, binding._model.__tb_registry__)
+            if not issubclass(binding._model, kind):
+                raise TypeError(f"{name} expects a {kind.__name__} binding")
+
     def resolve(b: _Context) -> _StepValue:
         _package(b._model.__tb_registry__, registry)
         return _StepValue.function(
-            name, [_operand(b, arg_domain, value) for arg_domain, value in args]
+            name,
+            [
+                _operand(b, kind, value)
+                if isinstance(kind, str)
+                else _StepValue.thing(cast(_Bound, value)._in(b))
+                for kind, value in args
+            ],
         )
 
     return _derived(result, resolve, tuple(v for _, v in args))

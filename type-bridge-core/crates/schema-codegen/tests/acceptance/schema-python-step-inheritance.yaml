@@ -74,6 +74,18 @@ plays:
     deal:
       goods: {}
 functions:
+  seller-total:
+    parameters:
+      - { name: sale, type: deal }
+      - { name: seller, type: person }
+      - { name: fee, type: integer }
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          $sale links (seller: $seller), has n $amount;
+          let $total = $amount + $fee;
+        return first $total;
   echo-span:
     parameters:
       - { name: x, type: duration }

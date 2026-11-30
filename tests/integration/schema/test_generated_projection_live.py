@@ -3827,6 +3827,25 @@ def test_generated_step_zoned_key_lookup_live(
     assert db.read(m.Webinar.where(m.Webinar.zoned == "2026-02-01T00:00:00Z")) == []
 
 
+def test_generated_step_thing_function_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    employee = db.write(m.Employee.insert(code="E"))
+    seller = m.Employee.get("E")
+    db.write(m.SpecialDeal.insert(seller=seller, n=7))
+    db.write(m.SpecialDeal.insert(seller=seller, n=11))
+    sales = (
+        m.SpecialDeal.where(m.SpecialDeal.seller == seller).sort(m.SpecialDeal.n.desc()).limit(1)
+    )
+    total = m.functions.seller_total(sales, seller, 2)
+    assert isinstance(total, model_values.Many)
+    ((amount,),) = db.read(m.select(total))
+    assert type(amount) is model_values.Integer and amount.value == 13
+    with pytest.raises(TypeError, match="Person binding"):
+        m.functions.seller_total(sales, employee, 2)
+
+
 def test_generated_step_iid_lookup_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:

@@ -1164,17 +1164,42 @@ fn emit_step_functions(
         let mut singles = Vec::new();
         let mut args = Vec::new();
         for p in f.parameters() {
-            let ProjectedTypeRef::Scalar(tag) = p.type_ref() else {
-                break;
-            };
             let name = p.target_name().as_str();
-            let domain = attr_base(*tag);
-            let raw = input(*tag);
-            singles.push(format!("{name}: _tb.{domain} | {raw}"));
-            typed.push(format!(
-                "{name}: _tb.{domain} | _tb.Many[_tb.{domain}] | {raw}"
-            ));
-            args.push(format!("({}, {name}),", python_string(step_domain(*tag))?));
+            let (single, any, kind) = match p.type_ref() {
+                ProjectedTypeRef::Scalar(tag) => {
+                    let domain = attr_base(*tag);
+                    let raw = input(*tag);
+                    (
+                        format!("_tb.{domain} | {raw}"),
+                        format!("_tb.{domain} | _tb.Many[_tb.{domain}] | {raw}"),
+                        python_string(step_domain(*tag))?,
+                    )
+                }
+                ProjectedTypeRef::Model(m)
+                    if matches!(m.id().kind(), TypeKind::Entity | TypeKind::Relation) =>
+                {
+                    let mut single = Vec::new();
+                    let mut any = Vec::new();
+                    for model in proj.models().values().filter(|model| {
+                        model.id() == m.id()
+                            || model.complete_read().nominal_upcasts().contains(m.id())
+                    }) {
+                        let query = query_name(proj, model);
+                        let model_name = model.target_name().as_str();
+                        single.push(format!("_models.{query}[_models.{model_name} | None]"));
+                        any.push(format!("_models.{query}[object]"));
+                    }
+                    (
+                        single.join(" | "),
+                        any.join(" | "),
+                        format!("_models.{}", proj.models()[m.id()].target_name().as_str()),
+                    )
+                }
+                _ => break,
+            };
+            singles.push(format!("{name}: {single}"));
+            typed.push(format!("{name}: {any}"));
+            args.push(format!("({kind}, {name}),"));
         }
         if args.len() != f.parameters().len() {
             continue;
@@ -1203,6 +1228,9 @@ fn emit_step_functions(
     let mut header = String::from(
         "from __future__ import annotations\nfrom type_bridge import model_values as _tb\n",
     );
+    if stub.contains("_models.") {
+        header.push_str("from .. import models as _models\n");
+    }
     for (ty, module) in [
         ("date", "datetime"),
         ("datetime", "datetime"),

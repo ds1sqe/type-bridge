@@ -101,7 +101,7 @@ def test_role_links_and_directed_path(models: ModuleType) -> None:
     with pytest.raises(TypeBridgeError, match="step_binding_requires_loaded_model"):
         _ = relation.member
     assert not hasattr(models, "qualifying_score")
-    assert not hasattr(models, "functions")
+    assert not hasattr(models.functions, "find_events")
 
     edge = models.NetworkLink
     path = models.reachable(a, b, edge, edge.origin, edge.destination, minimum=1, maximum=3)
@@ -114,6 +114,17 @@ def test_role_links_and_directed_path(models: ModuleType) -> None:
 
     with pytest.raises(TypeBridgeError, match="reachable_role_owner_mismatch"):
         models.reachable(a, b, edge, role, edge.destination, minimum=1, maximum=2)
+
+
+def test_thing_function_operand(models: ModuleType) -> None:
+    score = models.functions.qualifying_score
+    one = models.Person.get("A")
+    stmt = models.select(score(one, 3))
+    step = stmt.explain().steps[0]
+    assert step["kind"] == "bound"
+    assert "qualifying-score($person," in step["plan"]["statements"][0]
+    with pytest.raises(TypeError, match="Person binding"):
+        score(models.Employment.all(), 3)
 
 
 def test_conditions_and_scalar_domains(models: ModuleType) -> None:

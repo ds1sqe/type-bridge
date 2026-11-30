@@ -128,6 +128,12 @@ ownership and `is_(ConcreteType)` for a type test. Combine predicates
 with `&`, `|` and `~`, parenthesizing comparisons. Building a binding
 requires no connection.
 
+For a schema function with a thing parameter, pass an entity or relation
+binding of the declared type or a subtype. For example,
+`select(functions.qualifying_score(Person.get("A"), 3))` selects the
+function's scalar result. A scan argument such as `Person.all()` makes
+the expression a `Many[Integer]` for this integer-returning function.
+
 ## Python write steps
 
 `Item.insert(sku="ABC", stock=4)` and `Item.put(sku="ABC", stock=4)`
