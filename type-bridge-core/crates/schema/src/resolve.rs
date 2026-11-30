@@ -1029,6 +1029,21 @@ fn validate_parents(
                 "schema subtype and supertype must have the same kind",
             ));
         }
+        let is_abstract = |ty: &TypeId| {
+            index
+                .annotations
+                .get(&AnnotationSubjectId::Type(ty.clone()))
+                .is_some_and(|annotations| annotations.contains_key(&AnnotationKindId::Abstract))
+        };
+        if is_abstract(subtype) && !is_abstract(&parent) {
+            let code = ErrorCode::ABSTRACT_SUBTYPE_OF_CONCRETE_TYPE;
+            return Err(source_error(
+                declared,
+                &SchemaFactId::Sub(facts[0].clone()),
+                code,
+                code.message(),
+            ));
+        }
         parents.insert(subtype.clone(), parent);
     }
     Ok(parents)

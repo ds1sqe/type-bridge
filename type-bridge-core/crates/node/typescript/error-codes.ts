@@ -17,6 +17,7 @@ export type ErrorCategory =
   | "internal";
 
 export type ErrorCode =
+  | "abstract_subtype_of_concrete_type"
   | "access_denied"
   | "adopted_genesis_cross_reference"
   | "adopted_genesis_definition_extent_invalid"

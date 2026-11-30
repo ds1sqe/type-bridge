@@ -4,6 +4,7 @@
 use super::{ErrorCategory, ErrorCode};
 
 codes! {
+    ABSTRACT_SUBTYPE_OF_CONCRETE_TYPE = "abstract_subtype_of_concrete_type", InvalidContract, "an abstract subtype requires an abstract parent";
     ACCESS_DENIED = "access_denied", InvalidInput, "Access denied";
     ADOPTED_GENESIS_CROSS_REFERENCE = "adopted_genesis_cross_reference", Integrity, "adopted-genesis user facts reference the frozen legacy ledger";
     ADOPTED_GENESIS_DEFINITION_EXTENT_INVALID = "adopted_genesis_definition_extent_invalid", Integrity, "released definition extent falls outside the adopted-genesis source";

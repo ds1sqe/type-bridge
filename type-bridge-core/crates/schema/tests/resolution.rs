@@ -873,3 +873,23 @@ fn equal_owns_value_sets_explain_redundancy_independent_of_order() {
         assert!(diagnostic.message().contains("remove"));
     }
 }
+
+#[test]
+fn an_abstract_type_requires_an_abstract_parent() {
+    for (kind, parent) in [
+        ("entities", "{}"),
+        ("relations", "{}"),
+        ("attributes", "{value: string}"),
+    ] {
+        let source = format!(
+            "format: typebridge.schema/v2\n{kind}:\n  base: {parent}\n  child: {{sub: base, abstract: true}}\n"
+        );
+        let diagnostics = resolve(&declared(&source), &profile()).unwrap_err();
+        let error = diagnostics.iter().next().unwrap();
+        assert_eq!(
+            error.diagnostic().code().as_str(),
+            "abstract_subtype_of_concrete_type"
+        );
+        assert!(error.primary().is_some());
+    }
+}

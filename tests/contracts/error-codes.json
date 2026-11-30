@@ -16,6 +16,11 @@
   ],
   "codes": [
     {
+      "category": "invalid_contract",
+      "code": "abstract_subtype_of_concrete_type",
+      "message": "an abstract subtype requires an abstract parent"
+    },
+    {
       "category": "invalid_input",
       "code": "access_denied",
       "message": "Access denied"
