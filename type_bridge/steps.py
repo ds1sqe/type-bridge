@@ -196,6 +196,7 @@ class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generi
         object.__setattr__(query, "_model", model)
         object.__setattr__(query, "_thing", thing)
         object.__setattr__(query, "_many", many)
+        object.__setattr__(query, "_answer", "rows" if many else "native")
         step = thing.step()
         for apply in windows:
             step = apply(step)
@@ -276,6 +277,8 @@ class _Write[M: mv.Model, R](_RowOps[M, R], _Stage, _Column[M]):
 class WriteRows[M: mv.Model](_Write[M, list[M]]):
     """One result model per written match."""
 
+    _answer = "rows"
+
 
 class Inserted[M: mv.Model](_Write[M, M]):
     """One model created entirely from raw Python values."""
@@ -350,7 +353,12 @@ def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
         raise _error("unknown_field")
     create = _step_put if put else _step_insert
     step, thing = create(model.__type_id__, fields, players)
-    return WriteRows(model, thing, step) if scope.rows else Inserted(model, thing, step)
+    if scope.rows:
+        return WriteRows(model, thing, step)
+    result = Inserted(model, thing, step)
+    if put:
+        result._answer = "one"
+    return result
 
 
 def _scan_root[B: _Bound](  # pyright: ignore[reportUnusedFunction]
@@ -836,9 +844,10 @@ def select(*columns: object) -> Plan[object]:
                         prefix.append(part)
     step = _step_select(native)
     layout = tuple(_slot(op) if isinstance(op, _Scalar) else None for op in operands)
-    if writes:
-        return Plan(context, step, tuple(prefix), layout)
-    return ReadPlan(context, step, tuple(prefix), layout)
+    result = (Plan if writes else ReadPlan)[object](context, step, tuple(prefix), layout)
+    if len(operands) != 1 or not isinstance(operands[0], _Query) or operands[0]._many:
+        result._answer = "rows"
+    return result
 
 
 @overload
@@ -889,13 +898,16 @@ def plan(*stages: object) -> Plan[object]:
             inserted = copy(cast(Inserted[mv.Model], last))
             inserted._prefix = tuple(prefix)
             return inserted
-        return Plan(context, last._step, tuple(prefix), last._layout)
+        gated = Plan[object](context, last._step, tuple(prefix), last._layout)
+        if last._answer == "one":
+            gated._answer = "optional"
+        return gated
     if not isinstance(last, _RowOps) or (isinstance(last, _Query) and not last._many):
-        return (
-            ReadPlan(context, last._step, tuple(prefix), last._layout)
-            if read
-            else Plan(context, last._step, tuple(prefix), last._layout)
+        result = (ReadPlan if read else Plan)[object](
+            context, last._step, tuple(prefix), last._layout
         )
+        result._answer = last._answer
+        return result
     return (
         ReadRows[object](context, last._step, tuple(prefix), last._layout)
         if read

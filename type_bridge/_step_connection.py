@@ -47,7 +47,7 @@ class Staged[T]:
     @cached_property
     def _value(self) -> T:
         value = self._pending.result(self._layout)
-        # A create from a loaded attribute has a single core answer and a rows API.
+        # The core can prove a scan or a create has at most one answer.
         if self._rows and not isinstance(value, list):
             return cast(T, [] if value is None else [value])
         return cast(T, value)
@@ -80,7 +80,7 @@ class StagedTransaction[K: _Kind]:
     @overload
     def stage[T](self: StagedTransaction[Literal["write"]], statement: Plan[T], /) -> Staged[T]: ...
     def stage[T](self, statement: Plan[T], /) -> Staged[T]:
-        from .steps import Plan, ReadPlan, Rows, WriteRows
+        from .steps import Plan, ReadPlan
 
         if not isinstance(statement, Plan):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("a plan argument must be a step")
@@ -94,7 +94,7 @@ class StagedTransaction[K: _Kind]:
         return Staged(
             statement._program().stage(self._tx),
             statement._layout,
-            rows=isinstance(statement, (WriteRows, Rows)),
+            rows=statement._answer == "rows",
         )
 
 

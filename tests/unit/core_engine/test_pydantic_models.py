@@ -312,11 +312,12 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
             (owns("tags"), text("b")),
         ]
         step, _ = native(m.Item.__type_id__, fields, [])
-        check(make(sku="new", stock=4, get_="x", tags=["a", "b"]), step, "one")
+        kind = "rows" if native is _step_put else "one"
+        check(make(sku="new", stock=4, get_="x", tags=["a", "b"]), step, kind)
         loaded = m.Item(sku="loaded", stock=4)
         rows = make(sku="new", stock=loaded.stock, get_="x", tags=["a", "b"])
         assert isinstance(rows, WriteRows)
-        check(rows, step, "one")
+        check(rows, step, kind)
         assert isinstance(make(sku="new", stock=loaded.stock.value), Inserted)
         step, _ = native(
             m.Item.__type_id__,
@@ -324,14 +325,14 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
             [],
         )
         check(make(sku="new", stock=i.stock), step, "rows")
-    # A schema function can have a computed value with no matched input.
-    constant = m.Item.insert(sku="new", stock=m.functions.increment(1))
-    assert isinstance(constant, WriteRows)
-    assert (
-        json.loads(_StepProgram(constant._step, m.Item.__tb_registry__).result_json())["kind"]
-        == "one"
-    )
-    assert isinstance(m.Item.put(sku="new", stock=m.functions.increment(i.stock)), WriteRows)
+    for computed in (
+        m.Item.insert(sku="new", stock=m.functions.increment(1)),
+        m.Item.put(sku="new", stock=m.functions.increment(i.stock)),
+    ):
+        assert isinstance(computed, WriteRows)
+        with pytest.raises(TypeBridgeError) as refused:
+            computed.explain()
+        assert refused.value.code == "query_plan_step_write_multiplies"
     check(p.link(product=i), p._thing.step().link(p._thing, role, i._thing), "rows")
     check(p.unlink(product=i), p._thing.step().link(p._thing, role, i._thing, True), "rows")
     created, _ = _step_insert(m.Purchase.__type_id__, [], [(role, i._thing)])
@@ -589,7 +590,9 @@ def test_composed_steps_use_the_native_program(generated: ModuleType) -> None:
         (items.first(), "optional"),
         (items.one(), "one"),
         (m.plan(item, m.Item.insert(sku="new", stock=1)), "optional"),
-        (m.plan(m.Item.insert(sku="a", stock=1), m.Item.put(sku="b", stock=2)), "one"),
+        (m.Item.insert(sku="a", stock=1), "one"),
+        (m.Item.put(sku="b", stock=2), "one"),
+        (select(items.set(stock=0)), "rows"),
         (items.set(stock=3).count(), "count"),
         (select(items.stock + 1), "rows"),
         (select(items), "rows"),
@@ -611,6 +614,11 @@ def test_composed_steps_use_the_native_program(generated: ModuleType) -> None:
             **json.loads(program.explain_json()),
         }
 
+    optional_value = select(item, m.optional(purchases), purchases.code)
+    assert json.loads(optional_value._program().result_json())["columns"][-1] == {
+        "kind": "value",
+        "optional": True,
+    }
     assert json.loads(
         items.group_by(items.sku).reduce(m.sum_(items.stock), m.count())._program().result_json()
     ) == {"kind": "values", "groups": 1, "reducers": ["sum", "count"]}
@@ -646,6 +654,7 @@ def test_composed_steps_report_invalid_scopes(generated: ModuleType) -> None:
     m = generated
     items = m.Item.all()
     purchases = m.Purchase.where(m.Purchase.product == items)
+    others = m.Purchase.where(m.Purchase.product == items)
     for make in (
         lambda: m.Item.where(5),
         lambda: items.where(items.stock > 0, True),
@@ -670,7 +679,12 @@ def test_composed_steps_report_invalid_scopes(generated: ModuleType) -> None:
         (lambda: m.collect(purchases.limit(1)), "step_scoped_column_window"),
         (lambda: m.select(items, m.Meter.all()).explain(), "query_plan_disconnected"),
         (
-            lambda: m.select(items, m.optional(purchases), purchases.iid).explain(),
+            lambda: m.select(
+                items,
+                m.optional(purchases),
+                m.optional(others),
+                purchases.code.length() + others.code.length(),
+            ).explain(),
             "query_plan_step_optional_value",
         ),
         (
@@ -688,11 +702,11 @@ def test_composed_steps_report_invalid_scopes(generated: ModuleType) -> None:
         (lambda: m.select(m.Item.stock), "query_plan_step_value_unbound"),
         (
             lambda: m.plan(items, m.Item.insert(sku="new", stock=1), items).explain(),
-            "query_plan_stage_order",
+            "plan_returning_models_after_write",
         ),
         (
-            lambda: m.select(items.set(stock=0)).explain(),
-            "plan_returning_models_after_write",
+            lambda: m.plan(m.Item.insert(sku="a", stock=1), m.Item.put(sku="b", stock=2)).explain(),
+            "query_plan_step_write_multiplies",
         ),
     ):
         with pytest.raises(TypeBridgeError) as caught:

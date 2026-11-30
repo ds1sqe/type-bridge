@@ -3454,7 +3454,10 @@ def test_generated_step_firing_live(
         assert person.iid == iid and iid == person.iid
         assert iid.value is iid
         assert dict(db.read(people.group_by(people.iid).reduce(m.count())))[person.iid] == (1,)
-        assert db.read(m.Person.where(iid == m.Person.iid)) == [person]
+        scan = m.Person.where(iid == m.Person.iid)
+        for match, expected in ((scan, [person]), (scan.where(m.Person.score < 0), [])):
+            assert db.read(match) == db.read(m.plan(match)) == expected
+            assert db.read(m.plan(m.select(match))) == [(row,) for row in expected]
         assert db.read(m.Person.where(iid != m.Person.iid).count()) == 1
         fields = (
             "identifier",
@@ -3502,6 +3505,15 @@ def test_generated_step_firing_live(
         assert isinstance(written, list)
         (duplicate,) = written
         assert type(duplicate) is m.Counter and duplicate.counter_value == counter.counter_value
+        with pytest.raises(TypeBridgeError) as nonunique:
+            db.write(m.Counter.put(counter_value=3))
+        assert nonunique.value.code == "query_model_exactly_one"
+        assert {
+            row.iid for row in db.write(m.Counter.put(counter_value=counter.counter_value))
+        } == {
+            counter.iid,
+            duplicate.iid,
+        }
         with pytest.raises(TypeBridgeError) as refused:
             db.read(m.Counter.all().delete())
         assert refused.value.code == "staged_read_only"
@@ -3756,13 +3768,18 @@ def test_generated_step_inherited_writes_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
     m, db = inheritance_models, inheritance_connection
-    created = db.write(m.Employee.insert(code="E", name="before", nick="own"))
+    with db.write() as tx:
+        inserted = tx.stage(m.Employee.insert(code="E", name="before", nick="own"))
+        put = tx.stage(m.Employee.put(code="E", name="before", nick="own"))
+    created = inserted.result()
+    assert put.result() == created
     assert type(created) is m.Employee and created.iid is not None
     assert (created.code.value, created.name.value, created.nick.value) == (
         "E",
         "before",
         "own",
     )
+    assert db.write(m.Employee.put(code=created.code, name="before", nick="own")) == [created]
     employee = m.Employee.get("E")
     (updated,) = db.write(employee.set(name="after"))
     assert type(updated) is m.Employee and updated.iid == created.iid
@@ -3806,6 +3823,98 @@ def test_generated_step_multi_valued_sort_refused_live(
         return
     assert [p.code.value for p in db.read(ordered)] == ["P", "P"]
     pytest.fail("multi-valued sort repeated its owner")
+
+
+@pytest.mark.xfail(reason="core, 12.2d", strict=True, raises=AssertionError)
+def test_generated_step_optional_sort_preserves_rows_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    for code, fields in (("A", {"n": 3}), ("B", {}), ("C", {"n": 1})):
+        db.write(m.Person.insert(code=code, **fields))
+    ordered = db.read(m.Person.all().sort(m.Person.n))
+    assert {p.code.value for p in ordered} == {"A", "B", "C"}
+
+
+@pytest.mark.parametrize("grouped", [False, True], ids=["reduce", "group_by"])
+@pytest.mark.xfail(
+    reason="core, 12.2d",
+    strict=True,
+    raises=pytest.RaisesExc(TypeBridgeError, check=lambda e: e.code == "query_plan_stage_order"),
+)
+def test_generated_step_window_before_aggregate_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection, grouped: bool
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    for code in ("A", "B", "C"):
+        db.write(m.Person.insert(code=code, n=1))
+    page = m.Person.all().sort(m.Person.code).limit(2)
+    if grouped:
+        assert db.read(page.group_by(page.n).reduce(m.count())) == [(m.N(1), (2,))]
+    else:
+        assert db.read(page.reduce(m.count())) == (2,)
+
+
+@pytest.mark.parametrize(
+    "negated",
+    [
+        pytest.param(
+            False,
+            marks=pytest.mark.xfail(
+                reason="core, 12.2d",
+                strict=True,
+                raises=pytest.RaisesExc(
+                    TypeBridgeError, check=lambda e: e.code == "query_plan_fetch_untyped_thing"
+                ),
+            ),
+        ),
+        True,
+    ],
+    ids=["is", "not-is"],
+)
+def test_generated_step_type_filtered_models_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection, negated: bool
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    person = db.write(m.Person.insert(code="P"))
+    employee = db.write(m.Employee.insert(code="E"))
+    family = m.Person.all()
+    condition = family.is_(m.Employee)
+    assert db.read(family.where(~condition if negated else condition)) == [
+        person if negated else employee
+    ]
+
+
+@pytest.mark.parametrize(
+    "inheritance_connection",
+    [
+        "direct",
+        pytest.param(
+            "proxy",
+            marks=pytest.mark.xfail(
+                reason="core, 12.2d",
+                strict=True,
+                raises=pytest.RaisesExc(
+                    TypeBridgeError, check=lambda e: e.code == "commit_outcome_unknown"
+                ),
+            ),
+        ),
+    ],
+    indirect=True,
+)
+def test_generated_step_read_one_cardinality_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    for code in ("A", "B"):
+        db.write(m.Person.insert(code=code))
+    try:
+        db.read(m.Person.all().one())
+    except TypeBridgeError as error:
+        if error.code == "query_model_exactly_one":
+            return
+        raise
+    pytest.fail("one() accepted two rows")
 
 
 def test_generated_step_many_field_live(

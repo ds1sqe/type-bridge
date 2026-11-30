@@ -70,7 +70,9 @@ def result_types(db: StepConnection) -> None:
             assert_type(stage["plan"]["statements"], list[str])
     assert_type(db.read(plan(a)), Item | None)
     assert_type(db.write(plan(i, literal)), Item | None)
-    assert_type(db.write(plan(literal, Item.put(sku="Z", stock=0))), Item)
+    with db.write() as tx:
+        assert_type(tx.stage(literal), Staged[Item])
+        assert_type(tx.stage(Item.put(sku="Z", stock=0)), Staged[Item])
     assert_type(db.read(i.sort(i.stock.desc())), list[Item])
     assert_type(db.read(p.sort(i.sku)), list[Purchase])
     # A Many can also denote a collection. The core checks field cardinality at build.
@@ -78,7 +80,7 @@ def result_types(db: StepConnection) -> None:
     assert_type(db.read(i.sort(Item.sku.desc()).offset(1).limit(2)), list[Item])
     assert_type(db.read(i.one()), Item)
     assert_type(db.read(a.first()), Item | None)
-    assert_type(db.write(plan(write, p.delete()).first()), Purchase | None)
+    assert_type(db.write(p.delete().first()), Purchase | None)
     assert_type(db.write(write.count()), int)
     assert_type(db.read(cross(i, p)), list[tuple[Item, Purchase]])
     assert_type(db.read(plan(cross(i, p), select(i, p))), list[tuple[Item, Purchase]])

@@ -126,7 +126,7 @@ def test_conditions_and_scalar_domains(models: ModuleType) -> None:
         (score > 0) | (score <= models.Score(3)),
         ~(score != 2),
         p.aliases.absent() & p.nickname.present(),
-        p.iid == Iid("0xa1"),
+        p.iid == Iid("0x1e00000000000000000001"),
         bound.iid == bound.iid,
         text.contains("a"),
         text.starts_with("a"),
@@ -153,6 +153,8 @@ def test_conditions_and_scalar_domains(models: ModuleType) -> None:
     for predicate in predicates:
         stmt = _StepProgram(bound.where(predicate)._thing.step(), p.__tb_registry__)
         assert json.loads(stmt.explain_json())["steps"]
+    with pytest.raises(TypeBridgeError, match="query_plan_invalid_iid"):
+        p.where(p.iid == Iid("0xa1")).explain()
     zoned = datetime(2025, 10, 26, 2, 15, fold=1, tzinfo=ZoneInfo("Europe/Paris"))
     native = p.where(p.val_datetime_tz == zoned)
     exact = p.where(p.val_datetime_tz == "2025-10-26T02:15:00+01:00[Europe/Paris]")
