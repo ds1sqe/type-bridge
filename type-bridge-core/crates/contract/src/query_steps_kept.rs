@@ -116,11 +116,16 @@ fn check_value(value: &Value, earlier: &[Stage], flatten: &mut Flatten) -> Resul
                     "pass the value that was written instead of reading a newly created field",
                 ));
             }
+            let same = |owner: &Thing| {
+                owner.same(thing)
+                    || pinned_iid(owner).is_some_and(|iid| pinned_iid(thing) == Some(iid))
+                    || pinned_key(owner).is_some_and(|key| pinned_key(thing) == Some(key))
+            };
             if earlier.iter().any(|stage| match stage {
-                Stage::Set(owner, fields) if owner.same(thing) => fields
+                Stage::Set(owner, fields) if same(owner) => fields
                     .iter()
                     .any(|(field, _)| field.attribute() == attribute),
-                Stage::Unset(owner, fields) if owner.same(thing) => {
+                Stage::Unset(owner, fields) if same(owner) => {
                     fields.iter().any(|field| field.attribute() == attribute)
                 }
                 _ => false,

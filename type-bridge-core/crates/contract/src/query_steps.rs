@@ -1075,18 +1075,38 @@ fn written_things(node: &StepNode) -> BTreeSet<usize> {
 /// and declaration. Non-numeric comparison operands must share a domain,
 /// and TypeDB admits only integer and decimal keys among numeric types.
 fn pinned(thing: &Thing) -> bool {
-    thing.conditions.iter().any(|condition| {
-        matches!(condition.0.as_ref(), ConditionNode::Compare {
+    pinned_iid(thing).is_some() || pinned_key(thing).is_some()
+}
+
+fn pinned_iid(thing: &Thing) -> Option<&str> {
+    thing.conditions.iter().find_map(|condition| {
+        let ConditionNode::Compare {
             left,
             comparator: ValueComparator::Equal,
             right,
-        } if iid_literal(left, right)
-            .or(iid_literal(right, left))
-            .is_some_and(|(iid, _)| iid.same(thing)))
-    }) || matches!(thing.root.as_ref(), Root::Matched {
-        key: Some((_, value)),
+        } = condition.0.as_ref()
+        else {
+            return None;
+        };
+        iid_literal(left, right)
+            .or_else(|| iid_literal(right, left))
+            .filter(|(owner, _)| owner.same(thing))
+            .map(|(_, iid)| iid)
+    })
+}
+
+fn pinned_key(thing: &Thing) -> Option<(&AttributeId, &CanonicalValue)> {
+    let Root::Matched {
+        key: Some((key, value)),
         ..
-    } if matches!(value.0.as_ref(), ValueNode::Literal(literal) if literal.value_type().equality_is_identity()))
+    } = thing.root.as_ref()
+    else {
+        return None;
+    };
+    match value.0.as_ref() {
+        ValueNode::Literal(v) if v.value_type().equality_is_identity() => Some((key, v)),
+        _ => None,
+    }
 }
 
 /// The thing and IID text of `iid` compared to the literal `other`.

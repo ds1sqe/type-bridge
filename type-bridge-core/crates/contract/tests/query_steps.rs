@@ -1584,6 +1584,45 @@ fn a_later_stage_cannot_read_stock_written_by_an_earlier_stage() {
 }
 
 #[test]
+fn separate_literal_pins_cannot_read_an_earlier_write_to_the_same_thing() {
+    let account = |ty, key| Thing::get(entity(ty), attribute("id"), Value::literal(text(key)));
+    let update = |a: Thing, b: Thing, c: Thing| {
+        let next = Value::arith(ArithOp::Add, c.field(attribute("balance")), long(1));
+        plan(&[
+            a.set(vec![(owns(entity("account"), "balance"), long(70))]),
+            b.set(vec![(owns(entity("account"), "balance"), next)]),
+        ])
+        .count()
+    };
+    for later in ["account", "child_account", "other"] {
+        assert_eq!(
+            refusal(&update(
+                account("account", "A"),
+                account(later, "A"),
+                account(later, "A")
+            )),
+            "query_plan_step_write_value"
+        );
+    }
+    build(&update(
+        account("account", "A"),
+        account("account", "B"),
+        account("account", "B"),
+    ));
+    let iid = || {
+        let a = Thing::exact(entity("account"));
+        a.and(a.iid().compare(
+            ValueComparator::Equal,
+            &Value::literal(text("0x1e00000000000000000001")),
+        ))
+    };
+    assert_eq!(
+        refusal(&update(iid(), iid(), iid())),
+        "query_plan_step_write_value"
+    );
+}
+
+#[test]
 fn a_write_answers_read_back_models_and_no_value() {
     // The item's model is read back after the write; its stock as a value
     // would be the one read before it.
