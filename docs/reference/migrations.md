@@ -25,7 +25,7 @@ code.
 | head | A manifest with no children. |
 | applied set | The manifests a database's ledger records as applied and not rolled back. |
 | frontier | The maximal elements of the applied set. |
-| arm | A single-parent migration that brings one head to the merged schema. |
+| arm | A [migration](#merge-arms) that brings one input to the join's schema. |
 | join | A step-free v2 manifest whose parents are a merge's arms (or heads). |
 
 ## Files and layout
@@ -571,12 +571,6 @@ checksum rules are those of v1. A reader that does not know v2 refuses a
 history containing one (`migration_discovery_unknown_format`, or
 `unsupported_migration_format` with the `supported` list when decoding).
 
-Merge generates an ordinary single-parent v1 migration for each head that
-needs steps. A head that needs none is itself a parent of the join.
-Names ending in `-arm-<digits>` are reserved for generated merge arms.
-Authoring a new migration with such a name is
-`migration_generation_reserved_name`.
-
 `0003_sync` joins the two arms of the merge of `0002_company` and
 `0002_team` (both branches of `0001_person` above):
 
@@ -587,6 +581,42 @@ Authoring a new migration with such a name is
 ```
 
 Checksum: `16e2f655babc60867b6c35f4f4fc6fa48226038c19d388daf61e156537663789`
+
+### Merge arms
+
+A v1 manifest is an arm of join `J` if it has one parent, is a direct
+parent of `J` in the same application, and is named `<J>-arm-<digits>`
+(one or more ASCII digits). Merge numbers the inputs from one in identity
+order. An input needing no steps is itself a join parent. An existing
+migration with an arm-shaped name is ordinary unless it meets the rule.
+Authoring commands such as `migration make` refuse new migrations with
+these names (`migration_generation_reserved_name`).
+An arm is never an explicit apply target, even when already applied
+(`migration_apply_arm_target`). Target the join and let the planner
+choose the entry.
+
+For an arm whose parent is input `h`, let `o` be the other input. Take
+the history common to `h` and `o` and compute the
+[replay path](#transplanting-a-branch) from that history to `o`. Use the
+same donor schedule to generate and verify the arm.
+
+- Number donors from zero, including donors that emit no steps.
+  `t<k>-<id>` copies step `<id>` of donor `k`, in donor step order.
+  Follow nested copies the same way. `t0-t1-seed` names `t1-seed` in
+  donor zero, whose own schedule identifies the source of `seed`.
+- When donor `k` projects a join target, its delta is
+  `t<k>-resolve-schema-delta`. The arm's own final resolution, if
+  needed, is `resolve-schema-delta`. Assertions are derived for the
+  following delta and identified by kind. Their generated IDs are
+  `<delta id>-assert-<operation>-<n>`.
+- A schema delta is projected onto the receiving schema. For data steps,
+  the forward and optional reverse TypeQL or user programs must match
+  their donor verbatim. Plan programs and backfills must match after
+  rebinding only `managed_semantics` to the receiving schema. Compare
+  a format-1 backfill as format 2 with mode `isa`.
+- Replay the arm from its parent. The schema after each whole donor is
+  a possible split boundary. A donor emitting no steps leaves the state
+  unchanged. Assertions stay with their delta.
 
 ## Previews
 
@@ -609,9 +639,9 @@ join's preview is comments only:
 ```
 
 `base:` is `genesis` without a common ancestor, and the line is left out when
-history does not determine one base. A parent named `J-arm-<n>` with one
-parent is an arm whose parent is a merged head; any other parent is itself a
-merged head. The `base`, `ours` and `theirs` lines appear with two merged
+history does not determine one base. For a [merge arm](#merge-arms), the
+preview shows its parent as the merged head. For a direct input it shows
+the input itself. The `base`, `ours` and `theirs` lines appear with two merged
 heads (ours the smaller identity); the parent lines follow in the join's
 parent order. A preview ends with one newline. The join preview reads only
 what history records and never re-runs the merge classification: the merge
@@ -708,11 +738,8 @@ an SDK `preview_apply` without targets use the default head.
 
 ### Apply
 
-An arm is never an explicit apply target, even if already applied
-(`migration_apply_arm_target`). Target its join to let the planner select
-the entry for the database's frontier.
-
-To bring applied set `A` to targets `T`, walk down from each target:
+To bring applied set `A` to targets `T`, first reject any explicit target
+that is a [merge arm](#merge-arms), then walk down from each target:
 
 - at a manifest in `A`, stop;
 - at a manifest covered but not in `A`, refuse
@@ -1021,15 +1048,16 @@ blocking keys.
 
 For a merge, determine what the receiving head still needs before copying
 steps. An effect is a data step or backfill, identified by the ordinary
-migration and step that first defined it. An ordinary step supplies its own
-origin. A copied step in an arm keeps that origin through every copy.
+migration ID and local step ID that first defined it. Equal programs in
+distinct ordinary migrations, including rebased migrations, have distinct
+origins. Merge checks the history it copies for duplicate effects. It
+does not audit the history both heads already share.
 
 1. Prove earlier joins required by the unshared histories, ancestors first.
    On **each** entry the input and its arm together must supply the union of
    both inputs' effects exactly once. A direct entry adds no effects.
-   Derive the donors from the replay path and trace each copy by its step
-   name to the original program. Missing effects must be supplied in donor
-   order.
+   Trace copies by the [merge arm rule](#merge-arms). Missing effects must
+   be supplied in donor order.
    An ordinary migration requiring several parents may count overlapping
    work once only if their routes require the same execution. A mismatched
    donor or a missing, extra, repeated or out-of-order effect is
@@ -1039,7 +1067,7 @@ origin. A copied step in an arm keeps that origin through every copy.
    ordinary follow-ups. If its inputs together cover exactly the common
    work, skip its arms. For a partly shared input, try entries in input
    identity order. The entry and its replayed prefix must cover exactly
-   the common migrations and effects, and the boundary's three state
+   the common migrations and effects, and the donor boundary's three state
    digests must equal `B`'s. Replay only the suffix of that arm. A direct
    entry at the same state can also cover the common work with no suffix.
 3. After skipping or splitting, project the earlier join's verified target
@@ -1063,16 +1091,14 @@ step, obtained by replay from its own source (including any skipped prefix).
   verifier-derived assertions, then the delta, with its reverse when the
   verifier accepts it (decided per delta). Then `current = Z`.
 - **assertion**: dropped; every authored delta derives its own.
-- **backfill**: re-bound to `current` (same owner, source, destination,
-  partition, mode and reverse; `current`'s managed semantics; a format-1 plan
-  becomes format 2 with mode `isa`) and validated as any backfill.
-- **data**: a `plan` program is re-bound to `current`; `typeql` and `user`
-  programs are copied verbatim and reported as opaque transplants.
+- **backfill**: rebind to `current` by the [copy rules](#merge-arms) and
+  validate as any backfill.
+- **data**: use the same copy rules. Report `typeql` and `user` programs
+  as opaque transplants.
 
-Every donor takes one position in replay order, even if it emits no steps.
-A projected join target takes the join's position. If adding the transplant
-prefix makes a generated step ID exceed 255 bytes, merge refuses with
-`migration_merge_step_id_too_long` and names the donor, step and prefix.
+If adding the transplant prefix makes a generated step ID exceed 255
+bytes, merge refuses with `migration_merge_step_id_too_long` and names
+the donor, step and prefix.
 
 A step that cannot be re-bound is `migration_merge_step_unbindable`; a move
 no delta can express (a function redefinition, function metadata, structs,
@@ -1097,12 +1123,9 @@ is offline:
    whose key was not accepted refuses the merge.
 3. Allocate one `NNNN`, as `make` does. In head identity order,
    [transplant the missing work](#transplanting-a-branch) onto each head,
-   then author any final `current -> W` delta as `resolve-schema-delta`.
-   Steps from donor number `k` (from zero) use the prefix `t<k>-`.
-   A delta's assertions are `<delta id>-assert-<operation>-<n>`.
-   A nonempty result becomes a v1 arm `NNNN_N-arm-<i>` with head `i`
-   as parent (from one). Verify that it supplies exactly the donor effects
-   the receiver lacks, once each and in replay order.
+   then author any final `current -> W` delta. A nonempty result forms
+   a [merge arm](#merge-arms). Verify that it supplies exactly the donor
+   effects the receiver lacks, once each and in replay order.
 4. Construct a step-free v2 join `NNNN_N` with one parent per head, its arm if
    present or the head itself. Before publication, validate the graph and
    preview from empty to each head. Extending each preview must apply just

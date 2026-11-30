@@ -211,8 +211,10 @@ type-bridge migration plan
 
 The merge writes an arm for each head that needs steps to reach the
 workspace schema. It brings over the other side's missing work, including
-backfills and data steps. A database applies its own arm, if any, then the
-step-free join. Approve the arm by its own identity when it carries
+backfills and data steps. From either head alone, a database applies its
+arm, if needed, then the step-free join. If a database already holds a
+join parent and its whole frontier lies under the join, it applies only
+the join. Approve the arm by its own identity when it carries
 destructive, backfill or data steps. Give `--head app/name` twice to
 select a pair when the history has more than two heads.
 
@@ -303,9 +305,10 @@ If a merge refuses:
 - **Partly shared arm without a safe donor boundary** (same code).
   Re-author the unpublished overlap as separate migrations so a whole
   donor migration ends at the common schema, then regenerate its merge.
-- **An arm's steps do not match its donors**
-  (`migration_merge_join_provenance_unverified`). Regenerate the merge
-  if it is unpublished.
+- **An arm's copies differ from its donors, or its route misses or
+  repeats an effect** (`migration_merge_join_provenance_unverified`).
+  Regenerate the affected merge if it is unpublished. Merge checks the
+  work it copies. It does not audit history both heads already share.
 
 Before replacing **applied** history, roll back the discarded join, its
 applied arm and all applied descendants in every affected environment.
