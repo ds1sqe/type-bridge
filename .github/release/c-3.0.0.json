@@ -1194,6 +1194,7 @@
       "Run interrupted-plan fenced recovery lifecycle": "success",
       "Run joined-history apply and rollback from both heads": "success",
       "Run legacy v1 arms on both heads": "success",
+      "Run merge with both input heads already applied": "success",
       "Run negated given role IID regression": "success",
       "Run production staged server live smoke": "success",
       "Run specialized relation manager role matching regression": "success",
@@ -1520,7 +1521,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "7690e1f8782f25a29395764c2a9730f00ae89c6b7b047a10977456ccf2169f28",
+  "ci_workflow_sha256": "34447242b7358c09959ae325a7b37e66d78e8afec985f26c707cce5eda3176b1",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",

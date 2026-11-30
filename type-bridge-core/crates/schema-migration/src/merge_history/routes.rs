@@ -53,13 +53,19 @@ pub(super) struct Routes<'a> {
     pub context: &'a ManagedDeltaContext,
 }
 
+impl MigrationHistoryGraph {
+    pub(crate) fn is_merge_arm(&self, m: &Manifest) -> bool {
+        m.arm_provenance().is_some() || owning_join(self, m).is_some()
+    }
+}
+
 impl Routes<'_> {
     pub(super) fn get(&self, id: &MigrationId) -> &Manifest {
         self.graph.manifest(id).expect("verified history edge")
     }
 
     pub(super) fn is_arm(&self, m: &Manifest) -> bool {
-        m.arm_provenance().is_some() || owning_join(self.graph, m).is_some()
+        self.graph.is_merge_arm(m)
     }
 
     pub fn comparison(&self, a: &MigrationId, b: &MigrationId) -> Result<Comparison, Diagnostic> {

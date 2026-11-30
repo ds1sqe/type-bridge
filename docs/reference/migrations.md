@@ -762,8 +762,10 @@ an SDK `preview_apply` without targets use the default head.
 - The covered set is the applied set and every ancestor of it. A covered
   manifest that is not applied lies on a branch an applied join superseded and
   is never planned. Without joins the covered set is the applied set.
-- The frontier is the maximal applied manifests; its members must reach one
-  state (`migration_apply_divergent_frontier`).
+- The frontier contains each applied manifest with no applied descendant.
+  Ancestry follows every parent edge, including paths through unapplied
+  arms. The frontier members must reach one state
+  (`migration_apply_divergent_frontier`).
 
 ### Apply
 
@@ -772,11 +774,15 @@ To bring applied set `A` to targets `T`, walk down from each target:
 - at a manifest in `A`, stop;
 - at a manifest covered but not in `A`, refuse
   (`migration_apply_target_superseded`);
-- at an unapplied join, continue through one parent: its candidates are the
-  parents `p` for which every frontier member is `p`, an ancestor of `p`, or
-  another parent of the join; an applied candidate is taken, else the
-  smallest; none is `migration_apply_join_unreachable` (an empty frontier
-  admits every parent, so a fresh database takes the smallest);
+- at an unapplied join with a parent in `A`, require every frontier member
+  to be an ancestor of the join. Take the smallest applied parent as it
+  stands. The join adds no arm, even if the frontier spans both inputs.
+  A frontier outside the join is `migration_apply_join_unreachable`;
+- at an unapplied join with no applied parent, take the smallest parent
+  whose ancestry (including itself) contains the **whole** frontier. With
+  two frontier members, the same parent must continue both. If they lie
+  on separate entries, refuse with `migration_apply_join_unreachable`.
+  An empty frontier admits every parent;
 - at any other manifest, continue through every parent.
 
 The visited manifests not in `A` run in the deterministic topological order
@@ -785,8 +791,11 @@ of discovery. A target outside history is
 states: the first planned manifest starts at the frontier's state (or
 genesis), each next one at the previous target
 (`migration_apply_state_chain_mismatch`, `migration_apply_schema_chain_mismatch`).
-V3 arms use the ordinary single-parent rule. Origin records are used by
-merge generation; apply runs the physical steps on its selected route.
+An unapplied arm must continue the whole frontier even when requested as
+an explicit target or through an ordinary child. Otherwise copying its
+steps could repeat work the database already holds
+(`migration_apply_join_unreachable`). Apply executes the physical steps on
+the selected route.
 The same walk serves `verify`'s pending check and SDK authorization; during
 `verify` a walk refusal is an applied-ledger finding.
 
@@ -800,6 +809,9 @@ first, ties by identity. Rolling back a join leaves its applied parent as the
 frontier; a merge is undone in a database that came from head 1 by removing
 the join and arm 1, if it exists. A database that entered directly
 removes just the join.
+
+If a database already held both input heads and applied only the join,
+removing just the join restores its previous two-head frontier.
 
 The offline rollback preview assumes, without a ledger, the apply path from
 an empty database of every head that is or descends from a removal, where a

@@ -111,6 +111,7 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
         "control_schema_and_fenced_lease_round_trip",
         "databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head",
         "independent_merges_apply_each_origin_once_and_restore_each_head",
+        "joined_heads_preserve_the_applied_bonus_and_backfill",
         "legacy_v1_arms_apply_and_roll_back_from_both_heads",
     }
     # A 2.3.x-bridged 3.12 history replays and records its bridge on one server.

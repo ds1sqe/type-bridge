@@ -842,6 +842,18 @@ jobs:
           --manifest-path type-bridge-core/Cargo.toml --locked
           -p type-bridge-schema-migration-typedb --test live_runner
 
+      - name: Run merge with both input heads already applied
+        if: matrix.typedb-server == 'typedb/typedb:3.13.6'
+        env:
+          TYPEDB_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+          TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE: type_bridge_ci_join
+        run: >-
+          bash scripts/ci/run_exact_ignored_rust_test.sh
+          joined_heads_preserve_the_applied_bonus_and_backfill
+          --manifest-path type-bridge-core/Cargo.toml --locked
+          -p type-bridge-schema-migration-typedb --test live_runner
+
       - name: Run legacy v1 arms on both heads
         if: matrix.typedb-server == 'typedb/typedb:3.13.6'
         env:

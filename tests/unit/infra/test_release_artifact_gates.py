@@ -1019,7 +1019,7 @@ def test_live_cli_workspace_state_machine_is_required_locally_and_in_ci() -> Non
     # two bridged-history probes, generated Rust, generated C, and C runtime;
     # the retired-server live probe was removed with its lane.
     assert (
-        rust_integration.count("scripts/ci/run_exact_ignored_rust_test.sh") == len(tests) - 1 + 13
+        rust_integration.count("scripts/ci/run_exact_ignored_rust_test.sh") == len(tests) - 1 + 14
     )
     assert "unsupported_server_apply_creates_neither_database_live" not in rust_integration
     for test in (
@@ -1027,6 +1027,7 @@ def test_live_cli_workspace_state_machine_is_required_locally_and_in_ci() -> Non
         "control_schema_and_fenced_lease_round_trip",
         "databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head",
         "independent_merges_apply_each_origin_once_and_restore_each_head",
+        "joined_heads_preserve_the_applied_bonus_and_backfill",
         "legacy_v1_arms_apply_and_roll_back_from_both_heads",
         "a_history_bridged_from_3_12_replays_from_empty_on_the_paired_server",
         "a_moved_environment_at_the_bridge_parent_records_the_bridge_once",

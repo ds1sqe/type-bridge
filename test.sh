@@ -665,6 +665,7 @@ run_live_migration_steps() {
     for merge_live_test in \
         databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head \
         independent_merges_apply_each_origin_once_and_restore_each_head \
+        joined_heads_preserve_the_applied_bonus_and_backfill \
         legacy_v1_arms_apply_and_roll_back_from_both_heads; do
         run_step "joined history: $merge_live_test" \
             run_with_timeout 10m \

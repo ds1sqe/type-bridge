@@ -369,8 +369,13 @@ impl MigrationHistoryGraph {
     ) -> Result<BTreeSet<MigrationId>, Diagnostic> {
         self.validate_applied(applied)?;
         let mut covered = applied.clone();
-        for id in applied {
-            covered.extend(reachable(id, &self.parents));
+        let mut pending = applied.iter().collect::<Vec<_>>();
+        while let Some(id) = pending.pop() {
+            for parent in &self.parents[id] {
+                if covered.insert(parent.clone()) {
+                    pending.push(parent);
+                }
+            }
         }
         Ok(covered)
     }
@@ -380,8 +385,9 @@ impl MigrationHistoryGraph {
         &self,
         applied: &BTreeSet<MigrationId>,
     ) -> Result<Vec<MigrationId>, Diagnostic> {
-        self.validate_applied(applied)?;
-        Ok(self.maximal(applied))
+        // An applied join can cover a path through an unapplied arm to another
+        // applied head. Maxima of the ancestor closure include only applied tips.
+        Ok(self.maximal(&self.covered(applied)?))
     }
 
     fn maximal(&self, applied: &BTreeSet<MigrationId>) -> Vec<MigrationId> {
@@ -400,10 +406,10 @@ impl MigrationHistoryGraph {
     ///
     /// The walk goes down from each target and stops at applied manifests.
     /// At an unapplied join it continues through one parent only: an applied
-    /// parent when there is one, else the smallest parent above the whole
-    /// applied frontier (every frontier member is that parent, one of its
-    /// ancestors, or another parent of the join); with none the join is
-    /// `migration_apply_join_unreachable`. Every other manifest continues
+    /// parent when the join continues the whole frontier, otherwise (with
+    /// no applied parent) the smallest parent continuing the whole frontier.
+    /// No reachable entry is `migration_apply_join_unreachable`. An arm
+    /// requested directly must also continue the frontier. Each non-join continues
     /// through all its parents. Reaching a manifest an applied join
     /// superseded (covered but not applied) is
     /// `migration_apply_target_superseded`. The result is in deterministic
@@ -414,10 +420,24 @@ impl MigrationHistoryGraph {
         targets: &BTreeSet<MigrationId>,
     ) -> Result<Vec<MigrationId>, Diagnostic> {
         let covered = self.covered(applied)?;
-        let frontier = self.maximal(applied);
+        let frontier = self.maximal(&covered);
         let required = self.walk_apply(targets, applied, &covered, |join| {
             self.reachable_join_parent(join, applied, &frontier)
         })?;
+        // An explicit target (or an ordinary child) can request an arm
+        // without ever visiting its join. Use the same entry condition there.
+        if !frontier.is_empty() {
+            for id in &required {
+                if self.is_merge_arm(&self.manifests[id]) && !self.continues_frontier(id, &frontier)
+                {
+                    return Err(Diagnostic::new(
+                        ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE,
+                        "the requested merge arm does not continue the whole applied frontier",
+                    )
+                    .with_detail("migration_id", display_id(id)));
+                }
+            }
+        }
         order_apply_subset(&required, applied, &self.parents, &self.children)
     }
 
@@ -467,28 +487,29 @@ impl MigrationHistoryGraph {
         frontier: &[MigrationId],
     ) -> Result<MigrationId, Diagnostic> {
         let parents = &self.parents[join];
-        let candidates = parents
-            .iter()
-            .filter(|parent| {
-                let lineage = self.lineage(parent);
-                frontier
-                    .iter()
-                    .all(|member| lineage.contains(member) || parents.contains(member))
-            })
-            .collect::<Vec<_>>();
-        // An applied candidate needs no further work on its side.
-        candidates
-            .iter()
-            .find(|parent| applied.contains(**parent))
-            .or(candidates.first())
-            .map(|parent| (*parent).clone())
-            .ok_or_else(|| {
-                Diagnostic::new(
-                    ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE,
-                    "no parent of the join continues the applied frontier",
-                )
-                .with_detail("migration_id", display_id(join))
-            })
+        let parent = match parents.iter().find(|id| applied.contains(*id)) {
+            // The join can unite several applied tips. A held parent is not
+            // permission to re-enter an unrelated or already outgrown join.
+            Some(held) => self.continues_frontier(join, frontier).then_some(held),
+            None => parents
+                .iter()
+                .find(|id| self.continues_frontier(id, frontier)),
+        };
+        parent.cloned().ok_or_else(|| {
+            Diagnostic::new(
+                ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE,
+                "no parent of the join continues the applied frontier",
+            )
+            .with_detail("migration_id", display_id(join))
+        })
+    }
+
+    fn continues_frontier(&self, id: &MigrationId, frontier: &[MigrationId]) -> bool {
+        if frontier.is_empty() {
+            return true;
+        }
+        let lineage = self.lineage(id);
+        frontier.iter().all(|member| lineage.contains(member))
     }
 
     /// Return `id` and every ancestor of it.

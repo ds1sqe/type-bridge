@@ -18,18 +18,22 @@ use type_bridge_schema_migration_typedb::{
 
 type Manifest = VerifiedSchemaMigrationManifest;
 
-fn model(entities: &str) -> DeclaredSchema {
+fn model_with_destination(entities: &str, destination: &str) -> DeclaredSchema {
     let definitions = format!(
         "define
         attribute uid, value string;
         attribute old-name, value string;
-        attribute new-name, value string;
-        entity person, owns uid @key, owns old-name, owns new-name;
+        attribute {destination}, value string;
+        entity person, owns uid @key, owns old-name, owns {destination};
         attribute tag, value string;
         entity trace, owns tag;
         {entities}"
     );
     typeql_to_declared(DocumentId::new("cross.typeql").unwrap(), &definitions).unwrap()
+}
+
+fn model(entities: &str) -> DeclaredSchema {
+    model_with_destination(entities, "new-name")
 }
 
 fn seed(tag: &str) -> MigrationStep {
@@ -67,26 +71,30 @@ fn authored(name: &str, parent: Option<&Manifest>, to: &DeclaredSchema, tag: &st
     };
     steps.push(seed(tag));
     if tag == "team" {
-        let plan = AttributeBackfillPlan::new(
-            entity_id("person"),
-            AttributeId::new("old-name").unwrap(),
-            AttributeId::new("new-name").unwrap(),
-            TypeMatchMode::Isa,
-            BackfillPartition::new(1, AttributeId::new("uid").unwrap()).unwrap(),
-            managed_schema_state(to, &context())
-                .unwrap()
-                .managed_semantic_schema()
-                .clone(),
-            Some(BackfillReverseProgram::RemoveEqualCopiedDestination),
-        )
-        .unwrap();
-        steps.push(MigrationStep::backfill(MigrationStepId::new("fill").unwrap(), plan).unwrap());
+        steps.push(copy_name(to, "new-name"));
     }
     build_verified_manifest(
         SchemaMigrationDraft::new(migration_id(name), parents, steps).unwrap(),
         (from, &context()),
     )
     .unwrap()
+}
+
+fn copy_name(to: &DeclaredSchema, destination: &str) -> MigrationStep {
+    let plan = AttributeBackfillPlan::new(
+        entity_id("person"),
+        AttributeId::new("old-name").unwrap(),
+        AttributeId::new(destination).unwrap(),
+        TypeMatchMode::Isa,
+        BackfillPartition::new(1, AttributeId::new("uid").unwrap()).unwrap(),
+        managed_schema_state(to, &context())
+            .unwrap()
+            .managed_semantic_schema()
+            .clone(),
+        Some(BackfillReverseProgram::RemoveEqualCopiedDestination),
+    )
+    .unwrap();
+    MigrationStep::backfill(MigrationStepId::new("fill").unwrap(), plan).unwrap()
 }
 
 fn merge(
@@ -413,6 +421,289 @@ pub(super) async fn run() {
         );
         eprintln!("{route} rolled back");
         check_state(&managed, &store, &graph, &prefix, &tags, &fills).await;
+        journal.delete_database().await.unwrap();
+        managed.delete_database().await.unwrap();
+    }
+}
+
+// Both joins have two direct entries at the same schema. Only east's follow-up
+// inserts a bonus and copies Ada. The final merge puts that work above west.
+fn bonus_history() -> [Manifest; 8] {
+    let base = model_with_destination("", "copy-0");
+    let schema = model_with_destination("entity larch;", "copy-0");
+    let root = authored("0001_root", None, &base, "base");
+    let [birch, spruce] = ["0002_birch", "0002_spruce"].map(|name| {
+        manifest_with_derived_assertions(name, vec![root.id().clone()], &base, &schema, &context())
+    });
+    let mut history = vec![root.clone(), birch.clone(), spruce.clone()];
+    let [east, west] = ["east", "west"].map(|name| {
+        let [join]: [Manifest; 1] = merge(&history, [&birch, &spruce], name, &schema)
+            .try_into()
+            .unwrap();
+        join
+    });
+    let bonus = build_verified_manifest(
+        SchemaMigrationDraft::new(
+            migration_id("0004_bonus"),
+            vec![east.id().clone()],
+            vec![seed("bonus"), copy_name(&schema, "copy-0")],
+        )
+        .unwrap(),
+        (&schema, &context()),
+    )
+    .unwrap();
+    history.extend([east.clone(), west.clone(), bonus.clone()]);
+    let [arm, join]: [Manifest; 2] = merge(&history, [&west, &bonus], "cross", &schema)
+        .try_into()
+        .unwrap();
+    [root, birch, spruce, east, west, bonus, arm, join]
+}
+
+#[test]
+fn a_join_with_an_applied_parent_skips_the_bonus_arm() {
+    let history = bonus_history();
+    let [_, _, _, _, west, bonus, arm, join] = &history;
+    let graph = MigrationHistoryGraph::from_verified(history.iter().cloned()).unwrap();
+    let target = BTreeSet::from([join.id().clone()]);
+    let both = BTreeSet::from([west.id().clone(), bonus.id().clone()]);
+    let held = graph
+        .plan_apply(&BTreeSet::new(), &both)
+        .unwrap()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        graph.plan_apply(&held, &target).unwrap(),
+        [join.id().clone()]
+    );
+    let done = held.union(&target).cloned().collect();
+    assert_eq!(graph.applied_frontier(&done).unwrap(), [join.id().clone()]);
+    assert_eq!(
+        graph.plan_rollback(&done, &target).unwrap(),
+        [join.id().clone()]
+    );
+    // The west arm already copied bonus. Its ledger contains an applied
+    // parent of east, but east cannot continue this frontier. Entering east
+    // on that old parent would let the ordinary bonus run a second time.
+    let on_west_arm = graph
+        .plan_apply(&BTreeSet::new(), &BTreeSet::from([arm.id().clone()]))
+        .unwrap()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        graph
+            .plan_apply(&on_west_arm, &BTreeSet::from([bonus.id().clone()]))
+            .unwrap_err()
+            .code(),
+        ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE
+    );
+    // A ledger-free preview picks a representative entry; it never infers an
+    // arm removal just because the caller requested the join.
+    let basis = graph.rollback_preview_basis(&target).unwrap();
+    assert!(basis.contains(bonus.id()) && !basis.contains(arm.id()));
+    assert_eq!(
+        graph.plan_rollback(&basis, &target).unwrap(),
+        [join.id().clone()]
+    );
+}
+
+#[test]
+fn a_split_frontier_cannot_enter_an_unapplied_arm_or_request_it_directly() {
+    let history = bonus_history();
+    let [_, _, _, _, west, bonus, _, _] = &history;
+    let mut input = history[..6].to_vec();
+    let follow = authored("0004_private", Some(west), west.target_schema(), "private");
+    input.push(follow.clone());
+    let [first, second, join]: [Manifest; 3] =
+        merge(&input, [bonus, &follow], "both", west.target_schema())
+            .try_into()
+            .unwrap();
+    // A second independent join has different physical arms. If the ledger
+    // stops on an earlier arm, only its own join continues that frontier.
+    let parallel = merge(&input, [bonus, &follow], "again", west.target_schema());
+    let final_join = build_verified_manifest(
+        SchemaMigrationDraft::join(
+            migration_id("0006_all"),
+            vec![join.id().clone(), parallel.last().unwrap().id().clone()],
+        )
+        .unwrap(),
+        (west.target_schema(), &context()),
+    )
+    .unwrap();
+    input.extend(parallel.iter().cloned());
+    input.extend([
+        first.clone(),
+        second.clone(),
+        join.clone(),
+        final_join.clone(),
+    ]);
+    let graph = MigrationHistoryGraph::from_verified(input).unwrap();
+    let plan_to = |names: &[&Manifest]| {
+        graph
+            .plan_apply(
+                &BTreeSet::new(),
+                &names.iter().map(|m| m.id().clone()).collect(),
+            )
+            .unwrap()
+            .into_iter()
+            .collect::<BTreeSet<_>>()
+    };
+    // Neither arm is applied. Each would copy the other head's private work.
+    let held = plan_to(&[bonus, &follow]);
+    for target in [&join, &first, &second] {
+        let diagnostic = graph
+            .plan_apply(&held, &BTreeSet::from([target.id().clone()]))
+            .unwrap_err();
+        assert_eq!(
+            diagnostic.code(),
+            ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE
+        );
+    }
+    let on_arm = plan_to(&[&first]);
+    assert_eq!(
+        graph
+            .plan_apply(&on_arm, &BTreeSet::from([final_join.id().clone()]))
+            .unwrap(),
+        [join.id().clone(), final_join.id().clone()]
+    );
+    assert_eq!(
+        graph
+            .plan_apply(
+                &on_arm,
+                &BTreeSet::from([parallel.last().unwrap().id().clone()])
+            )
+            .unwrap_err()
+            .code(),
+        ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE
+    );
+    // If one arm is already in the ledger along with the other original
+    // head, the join adds no steps and rollback needs only the join.
+    let mut held = on_arm;
+    held.extend(plan_to(&[&follow]));
+    assert_eq!(
+        graph
+            .plan_apply(&held, &BTreeSet::from([join.id().clone()]))
+            .unwrap(),
+        [join.id().clone()]
+    );
+}
+
+async fn bonus_counts(db: &Database) -> [usize; 3] {
+    let markers = documents(
+        db,
+        &format!(
+            "match $m isa {DATA_STEP_ENTITY}, has {DATA_STEP_KEY} $k; fetch {{ \"key\": $k }};"
+        ),
+    )
+    .await;
+    let bonus = documents(
+        db,
+        "match $t isa trace, has tag \"bonus\"; fetch { \"t\": { $t.* } };",
+    )
+    .await;
+    let copied = documents(
+        db,
+        "match $p isa person, has copy-0 \"Ada\"; fetch { \"p\": { $p.* } };",
+    )
+    .await;
+    [markers.len(), bonus.len(), copied.len()]
+}
+
+pub(super) async fn bonus_routes() {
+    let history = bonus_history();
+    let [_, _, _, _, west, bonus, arm, join] = &history;
+    let approvals = history
+        .iter()
+        .map(|m| MigrationApplyApproval::for_manifest(m).unwrap())
+        .collect::<Vec<_>>();
+    let holder = LeaseHolderId::new("bonus-routes").unwrap();
+    for (route, heads, before, undo_arm) in [
+        (
+            "both heads",
+            vec![west.id().clone(), bonus.id().clone()],
+            [2, 1, 1],
+            false,
+        ),
+        ("follow-up", vec![bonus.id().clone()], [2, 1, 1], false),
+        ("west", vec![west.id().clone()], [1, 0, 0], true),
+        ("empty", vec![], [0, 0, 0], false),
+    ] {
+        let dir = TempDirectory::new();
+        for manifest in &history[..6] {
+            write_manifest(dir.path(), manifest);
+        }
+        let (managed, journal) = databases().await;
+        let runner = TypeDbMigrationRunner::new(
+            managed.clone(),
+            journal.clone(),
+            declared_facts(vec![]),
+            context(),
+            SchemaLoweringBinding::for_context(&context()).unwrap(),
+            MigrationSafetyPolicy::default_policy(),
+        );
+        if heads.is_empty() {
+            // There are no marker, trace or person types in a fresh database.
+            let schema = managed.schema_text().await.unwrap();
+            for entity in [DATA_STEP_ENTITY, "trace", "person"] {
+                assert!(!schema.contains(&format!("entity {entity}")), "{schema}");
+            }
+        } else {
+            runner
+                .apply(
+                    dir.path(),
+                    &MigrationApplyTarget::Explicit(heads.iter().cloned().collect()),
+                    &holder,
+                    &approvals,
+                )
+                .await
+                .unwrap();
+            assert_eq!(bonus_counts(&managed).await, before, "{route} before");
+        }
+        for manifest in [arm, join] {
+            write_manifest(dir.path(), manifest);
+        }
+        let expected_fills = usize::from(heads.is_empty() || undo_arm);
+        let fills = apply(&runner, dir.path(), join, &approvals).await;
+        let joined = bonus_counts(&managed).await;
+        eprintln!("{route}: before {before:?}, joined {joined:?}");
+        assert_eq!(joined, [2, 1, 1], "{route} joined");
+        assert_eq!(fills.len(), expected_fills);
+        let report = runner
+            .verify(dir.path(), Some(join.target_schema()))
+            .await
+            .unwrap();
+        assert!(report.is_clean(), "{:?}", report.findings());
+        assert_eq!(report.applied_frontier(), [join.id().clone()]);
+        let mut removals = BTreeSet::from([join.id().clone()]);
+        let mut reverse = vec![];
+        if undo_arm {
+            removals.insert(arm.id().clone());
+            reverse.push(MigrationApplyApproval::for_rollback(arm, SafetyClass::Opaque).unwrap());
+        }
+        runner
+            .rollback(dir.path(), &removals, &holder, &reverse)
+            .await
+            .unwrap();
+        let rollback = bonus_counts(&managed).await;
+        assert_eq!(
+            rollback,
+            if undo_arm { [1, 0, 0] } else { [2, 1, 1] },
+            "{route} rolled back"
+        );
+        let report = runner
+            .verify(dir.path(), Some(join.target_schema()))
+            .await
+            .unwrap();
+        let expected_frontier = if heads.is_empty() {
+            vec![bonus.id().clone()]
+        } else {
+            heads
+        };
+        assert_eq!(report.applied_frontier(), expected_frontier);
+        let fills = apply(&runner, dir.path(), join, &approvals).await;
+        assert_eq!(fills.len(), usize::from(undo_arm));
+        let reapplied = bonus_counts(&managed).await;
+        assert_eq!(reapplied, [2, 1, 1], "{route} reapplied");
+        eprintln!("{route}: rolled back {rollback:?}, reapplied {reapplied:?}");
         journal.delete_database().await.unwrap();
         managed.delete_database().await.unwrap();
     }

@@ -651,6 +651,12 @@ async fn runner_rolls_back_the_applied_head_and_reapplies() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an isolated TypeDB server paired with TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE"]
+async fn joined_heads_preserve_the_applied_bonus_and_backfill() {
+    merge_smoke::bonus_routes().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an isolated TypeDB server paired with TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE"]
 async fn independent_merges_apply_each_origin_once_and_restore_each_head() {
     merge_smoke::run().await;
 }
