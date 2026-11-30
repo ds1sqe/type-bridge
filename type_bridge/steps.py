@@ -50,7 +50,7 @@ from ._step_results import (
     std,
     sum_,
 )
-from ._step_values import _PlanDisplay
+from ._step_values import _PlanDisplay, _Sortable
 
 __all__ = [
     "AsyncStepConnection",
@@ -455,20 +455,26 @@ def _receiver(owner: type[object], context: _Context, bound: _Bound | None) -> _
     return context._thing
 
 
+class _IidField(_Sortable):
+    _domain = "string"
+    _attribute_type = Iid
+
+
 class _IidDescriptor:  # pyright: ignore[reportUnusedClass]
     @overload
-    def __get__(self, obj: _Bound | None, owner: type[mv.Model]) -> mv.Iid: ...
+    def __get__(self, obj: _Bound | None, owner: type[mv.Model]) -> Iid: ...
     @overload
     def __get__(self, obj: mv.Model, owner: type[mv.Model]) -> Iid | None: ...
 
     def __get__(
         self, obj: mv.Model | _Bound | None, owner: type[mv.Model]
-    ) -> Iid | None | mv.Attribute:
+    ) -> Iid | _IidField | None:
         bound = obj if isinstance(obj, _Query) else None
         if isinstance(obj, mv.Model) and bound is None:
             return obj._iid
         model = bound._model if bound is not None else owner
-        field = _reference(mv.Iid, lambda b: _receiver(model, b, bound).iid())
+        field = _IidField()
+        field._reference = lambda b: _receiver(model, b, bound).iid()
         field._display = f"{model.__name__}.iid"
         field._anchors = (bound,) if bound is not None else ()
         return field

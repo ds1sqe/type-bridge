@@ -23,9 +23,8 @@ type _Ordered = (
     | s.mv.Date
     | s.mv.DateTime
     | s.mv.DateTimeTZ
-    | s.mv.Iid
 )
-type _SortField = _Ordered | s.mv.Many[_Ordered]
+type _SortField = _Ordered | s.mv.Many[_Ordered] | s.Iid
 type _Numeric = s.mv.Integer | s.mv.Double | s.mv.Decimal
 type _Number = _Numeric | s.mv.Many[_Numeric]
 type _Window = Callable[[_Step], _Step]
@@ -104,15 +103,18 @@ def std(field: _Number) -> Reduction[s.mv.Double | None]:
 type _Layout = tuple[tuple[str, type[object]] | None, ...] | None
 
 
-def _slot(field: _Scalar) -> tuple[str, type[object]]:
+def _slot(field: object) -> tuple[str, type[object]]:
+    if isinstance(field, s._IidField):
+        return "iid", field._attribute_type
     if not isinstance(field, (s.mv.Attribute, s.mv.Many)):
         raise _error("query_plan_step_value_unbound")
     cls = cast(s.mv.Attribute | s.mv.Many[s.mv.Attribute], field)._attribute_type
-    domain = "iid" if cls is s.mv.Iid else field._domain
-    return domain, cls
+    return field._domain, cls
 
 
-def _reduction_layout(keys: tuple[_Scalar, ...], terms: tuple[Reduction[object], ...]) -> _Layout:
+def _reduction_layout(
+    keys: tuple[s._Projected[object], ...], terms: tuple[Reduction[object], ...]
+) -> _Layout:
     slots: list[tuple[str, type[object]] | None] = [_slot(key) for key in keys]
     for term in terms:
         if term._field is None:  # count
@@ -196,7 +198,9 @@ class _RowOps[M, R](Plan[R]):
             terms.append((_scalar(self._scope(), field), direction))
         return self._window(lambda step: step.sort(terms))
 
-    def _reduce(self, keys: tuple[_Scalar, ...], terms: tuple[Reduction[object], ...]) -> _Step:
+    def _reduce(
+        self, keys: tuple[s._Projected[object], ...], terms: tuple[Reduction[object], ...]
+    ) -> _Step:
         if not all(isinstance(term, Reduction) for term in terms):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("a reduction term must be a step reducer")
         context = self._scope()
@@ -241,20 +245,24 @@ class _RowOps[M, R](Plan[R]):
         )
 
     @overload
-    def group_by[A: s.mv.Attribute](self, a: A | s.mv.Many[A], /) -> Group[A]: ...
+    def group_by[A](self, a: s._Projected[A], /) -> Group[A]: ...
     @overload
-    def group_by[A: s.mv.Attribute, B: s.mv.Attribute](
-        self, a: A | s.mv.Many[A], b: B | s.mv.Many[B], /
-    ) -> Group[tuple[A, B]]: ...
+    def group_by[A, B](self, a: s._Projected[A], b: s._Projected[B], /) -> Group[tuple[A, B]]: ...
     @overload
-    def group_by[A: s.mv.Attribute, B: s.mv.Attribute, C: s.mv.Attribute](
-        self, a: A | s.mv.Many[A], b: B | s.mv.Many[B], c: C | s.mv.Many[C], /
+    def group_by[A, B, C](
+        self, a: s._Projected[A], b: s._Projected[B], c: s._Projected[C], /
     ) -> Group[tuple[A, B, C]]: ...
     @overload
     def group_by(
-        self, a: _Scalar, b: _Scalar, c: _Scalar, d: _Scalar, /, *rest: _Scalar
+        self,
+        a: s._Projected[object],
+        b: s._Projected[object],
+        c: s._Projected[object],
+        d: s._Projected[object],
+        /,
+        *rest: s._Projected[object],
     ) -> Group[tuple[object, ...]]: ...
-    def group_by(self, first: _Scalar, /, *keys: _Scalar) -> object:
+    def group_by(self, first: s._Projected[object], /, *keys: s._Projected[object]) -> object:
         return Group[object](self, (first, *keys))
 
 
@@ -295,20 +303,26 @@ class _ReadOps[M, R](_RowOps[M, R], ReadPlan[R]):
         )
 
     @overload
-    def group_by[A: s.mv.Attribute](self, a: A | s.mv.Many[A], /) -> ReadGroup[A]: ...
+    def group_by[A](self, a: s._Projected[A], /) -> ReadGroup[A]: ...
     @overload
-    def group_by[A: s.mv.Attribute, B: s.mv.Attribute](
-        self, a: A | s.mv.Many[A], b: B | s.mv.Many[B], /
+    def group_by[A, B](
+        self, a: s._Projected[A], b: s._Projected[B], /
     ) -> ReadGroup[tuple[A, B]]: ...
     @overload
-    def group_by[A: s.mv.Attribute, B: s.mv.Attribute, C: s.mv.Attribute](
-        self, a: A | s.mv.Many[A], b: B | s.mv.Many[B], c: C | s.mv.Many[C], /
+    def group_by[A, B, C](
+        self, a: s._Projected[A], b: s._Projected[B], c: s._Projected[C], /
     ) -> ReadGroup[tuple[A, B, C]]: ...
     @overload
     def group_by(
-        self, a: _Scalar, b: _Scalar, c: _Scalar, d: _Scalar, /, *rest: _Scalar
+        self,
+        a: s._Projected[object],
+        b: s._Projected[object],
+        c: s._Projected[object],
+        d: s._Projected[object],
+        /,
+        *rest: s._Projected[object],
     ) -> ReadGroup[tuple[object, ...]]: ...
-    def group_by(self, first: _Scalar, /, *keys: _Scalar) -> object:
+    def group_by(self, first: s._Projected[object], /, *keys: s._Projected[object]) -> object:
         return ReadGroup[object](self, (first, *keys))
 
 
@@ -321,7 +335,9 @@ class ReadRows[M](_ReadOps[M, list[M]], Rows[M]):
 
 
 class Group[K]:
-    def __init__(self, source: _RowOps[object, object], keys: tuple[_Scalar, ...]) -> None:
+    def __init__(
+        self, source: _RowOps[object, object], keys: tuple[s._Projected[object], ...]
+    ) -> None:
         self._source = source
         self._keys = keys
 

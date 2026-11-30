@@ -157,21 +157,19 @@ impl InstalledPackage {
         domain: &str,
         class: &Py<PyType>,
     ) -> PyResult<Py<PyAny>> {
-        let storage = if domain == "iid" {
+        if domain == "iid" {
             let text = cell.as_str().ok_or_else(step_cell_shape)?;
-            let iid = type_bridge_contract::id::Iid::new(text.to_owned())
-                .map_err(|_| step_cell_shape())?;
-            Py::new(py, crate::iid::PyIid { inner: iid })?.into_any()
-        } else {
-            // A floating reducer can promote an integer or decimal wire cell.
-            let value = match (domain, cell.as_str()) {
-                ("double", Some(s)) => s.parse().ok().map(AttributeValue::Double),
-                ("datetime_tz", _) => AttributeValue::from_json(cell, "datetime-tz"),
-                _ => AttributeValue::from_json(cell, domain),
-            }
-            .ok_or_else(step_cell_shape)?;
-            attribute_storage_to_py(py, &value, self.named_zone_marker.as_ref())?
-        };
+            let inner = Iid::new(text.to_owned()).map_err(|_| step_cell_shape())?;
+            return Py::new(py, PyIid { inner }).map(Py::into_any);
+        }
+        // A floating reducer can promote an integer or decimal wire cell.
+        let value = match (domain, cell.as_str()) {
+            ("double", Some(s)) => s.parse().ok().map(AttributeValue::Double),
+            ("datetime_tz", _) => AttributeValue::from_json(cell, "datetime-tz"),
+            _ => AttributeValue::from_json(cell, domain),
+        }
+        .ok_or_else(step_cell_shape)?;
+        let storage = attribute_storage_to_py(py, &value, self.named_zone_marker.as_ref())?;
         materialize_attribute(py, self, class, storage)
     }
 

@@ -6,7 +6,7 @@ from typing import ClassVar, Self, overload
 
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
-from type_bridge_core import Iid as _NativeIid
+from type_bridge_core import Iid as Iid
 from type_bridge_core import _ModelRegistry  # pyright: ignore[reportPrivateUsage]
 
 from ._step_values import _Scalar  # pyright: ignore[reportPrivateUsage]
@@ -311,9 +311,7 @@ class Duration(Attribute):
 
 class Many[A: Attribute](_Scalar):
     def desc(
-        self: Many[
-            String | Boolean | Integer | Double | Decimal | Date | DateTime | DateTimeTZ | Iid
-        ],
+        self: Many[String | Boolean | Integer | Double | Decimal | Date | DateTime | DateTimeTZ],
     ) -> SortKey: ...
     @property
     def _attribute_type(self) -> type[A]: ...
@@ -491,11 +489,6 @@ class Many[A: Attribute](_Scalar):
     floor = ceil
     round = ceil
 
-class Iid(Attribute):
-    def desc(self) -> SortKey: ...
-    @property
-    def value(self) -> _NativeIid: ...
-
 @dataclass(frozen=True)
 class Card:
     minimum: int
@@ -537,10 +530,10 @@ class Model(BaseModel):
     __tb_step_members__: ClassVar[dict[str, tuple[str, str, str]]]
     __type_id__: ClassVar[str]
     @property
-    def _iid(self) -> _NativeIid | None: ...
+    def _iid(self) -> Iid | None: ...
     def runtime_values(self) -> dict[str, object]: ...
     @property
-    def iid(self) -> _NativeIid | None: ...
+    def iid(self) -> Iid | None: ...
     @property
     def deleted(self) -> bool: ...
 

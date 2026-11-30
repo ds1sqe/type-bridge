@@ -27,11 +27,10 @@ from input_models.models import (
     std,
     sum_,
 )
-from type_bridge_core import Iid as NativeIid
 from type_bridge_core import QueryCancellation, QueryExecutionResourceLimits
 
-from type_bridge import ExecutionProgramExplanation
-from type_bridge.model_values import Decimal, Double, Iid, Integer, Many
+from type_bridge import ExecutionProgramExplanation, Iid
+from type_bridge.model_values import Decimal, Double, Integer, Many
 from type_bridge.steps import AsyncStepConnection, SortKey, Staged, StepConnection
 
 
@@ -47,8 +46,10 @@ def result_types(db: StepConnection) -> None:
     p = Purchase.where(Purchase.product == i)
     a = Item.get("A")
     assert_type(a.iid, Iid)
-    assert_type(db.read(i.one()).iid, NativeIid | None)
+    assert_type(db.read(i.one()).iid, Iid | None)
     assert_type(db.read(select(a.iid)), list[tuple[Iid]])
+    assert_type(db.read(i.group_by(i.iid).reduce(count())), list[tuple[Iid, tuple[int]]])
+    i.sort(i.iid.desc())
     assert_type(Item.tags, Many[Tags])
     assert_type(a.tags, Many[Tags])
     assert_type(i.tags, Many[Tags])

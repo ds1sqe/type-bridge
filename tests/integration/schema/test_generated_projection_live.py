@@ -3450,7 +3450,12 @@ def test_generated_step_firing_live(
         assert type(person) is m.Person and person.iid is not None
         assert db.read(m.select(m.Person.get("missing"))) is None
         ((iid,),) = db.read(m.select(pin.iid))
-        assert type(iid) is model_values.Iid and iid.value == person.iid
+        assert type(iid) is type(person.iid) is model_values.Iid is Iid
+        assert person.iid == iid and iid == person.iid
+        assert iid.value is iid
+        assert dict(db.read(people.group_by(people.iid).reduce(m.count())))[person.iid] == (1,)
+        assert db.read(m.Person.where(iid == m.Person.iid)) == [person]
+        assert db.read(m.Person.where(iid != m.Person.iid).count()) == 1
         fields = (
             "identifier",
             "score",

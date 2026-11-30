@@ -185,9 +185,9 @@ list for it. Collected members are distinct and ordered by IID. Apply
 windows, counts and reductions to the source binding. Use the original
 binding for the total across all pages.
 
-On a binding, `item.iid` is a `type_bridge.model_values.Iid` plan operand.
-A selected IID has the same type. Its `.value` is the native `type_bridge.Iid`
-found on a loaded model.
+On a binding, `item.iid` is an `Iid` plan operand. A selected IID and the
+IID on a loaded model are both `type_bridge.Iid` values. You can compare
+them directly or use either one to look up the same dictionary key.
 
 Selected fields and group keys keep their attribute class. Expressions and numeric
 reductions return their value-domain class. Counts are Python `int`s. A global

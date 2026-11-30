@@ -19,9 +19,7 @@ from pydantic import (
 from pydantic.fields import FieldInfo
 from pydantic_core import core_schema
 from type_bridge_core import (
-    Iid as _NativeIid,
-)
-from type_bridge_core import (
+    Iid,
     _error,
     _ModelRegistry,  # pyright: ignore[reportPrivateUsage]
     _StepValue,
@@ -260,12 +258,6 @@ class Many[A: Attribute](_Fraction, _Text):
     _attribute_type: type[A]
 
 
-class Iid(_Sortable, Attribute):
-    """A thing IID used as a plan operand."""
-
-    _domain = "string"
-
-
 @dataclass(frozen=True)
 class Card:
     """Bounds declared by an owned field or role in the generated schema."""
@@ -350,7 +342,7 @@ class Model(BaseModel):
     __tb_field_names__: ClassVar[dict[str, str]] = {}
     __model_form__: ClassVar[str] = "complete"
     __type_id__: ClassVar[str]
-    _iid: _NativeIid | None = PrivateAttr(default=None)
+    _iid: Iid | None = PrivateAttr(default=None)
     _deleted: bool = PrivateAttr(default=False)
 
     @property
@@ -359,7 +351,7 @@ class Model(BaseModel):
         return self._deleted
 
     @property
-    def iid(self) -> _NativeIid | None:
+    def iid(self) -> Iid | None:
         return self._iid
 
     def runtime_values(self) -> dict[str, object]:

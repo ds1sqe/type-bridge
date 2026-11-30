@@ -29,10 +29,28 @@ impl PyIid {
         format!("Iid({:?})", self.inner.as_str())
     }
 
-    fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
-        other
-            .extract::<PyRef<'_, Self>>()
-            .is_ok_and(|other| self.inner == other.inner)
+    #[getter]
+    fn _attribute_type<'py>(slf: &Bound<'py, Self>) -> Bound<'py, pyo3::types::PyType> {
+        slf.get_type()
+    }
+
+    #[getter]
+    fn value(slf: Py<Self>) -> Py<Self> {
+        slf
+    }
+
+    fn __eq__(&self, other: &Self) -> bool {
+        self.inner == other.inner
+    }
+
+    fn __ne__(&self, other: &Self) -> bool {
+        self.inner != other.inner
+    }
+
+    fn desc(&self) -> PyResult<()> {
+        Err(crate::errors::table_error(
+            type_bridge_contract::error_code::ErrorCode::QUERY_PLAN_STEP_VALUE_UNBOUND,
+        ))
     }
 
     fn __copy__(slf: Py<Self>) -> Py<Self> {
