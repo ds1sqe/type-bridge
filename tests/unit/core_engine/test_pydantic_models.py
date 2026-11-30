@@ -403,6 +403,27 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
             operation()
 
 
+def test_loaded_players_require_a_binding_at_the_call(generated: ModuleType) -> None:
+    m = generated
+    item = m.Item(sku="I1", stock=2)
+    bound = m.Item.get("I1")
+    purchase = m.Purchase.all()
+    roles = (m.Purchase, m.Purchase.product, m.Purchase.alternatives)
+    for operation in (
+        lambda: m.Purchase.insert(product=item),
+        lambda: m.Purchase.put(product=bound, alternatives=[item]),
+        lambda: purchase.link(product=item),
+        lambda: purchase.unlink(product=item),
+        lambda: m.Purchase.product == item,
+        lambda: purchase.product == item,
+        lambda: m.reachable(item, bound, *roles, minimum=1, maximum=1),
+        lambda: m.reachable(bound, item, *roles, minimum=1, maximum=1),
+    ):
+        with pytest.raises(TypeBridgeError, match="pass a binding") as caught:
+            operation()
+        assert caught.value.code == "incompatible_role_player"
+
+
 def test_query_and_loaded_scalar_values(generated: ModuleType) -> None:
     m = generated
     query = m.Item.get("x")
@@ -656,6 +677,8 @@ def test_composed_steps_report_invalid_scopes(generated: ModuleType) -> None:
     items = m.Item.all()
     purchases = m.Purchase.where(m.Purchase.product == items)
     for make in (
+        lambda: m.Item.where(5),
+        lambda: items.where(items.stock > 0, True),
         lambda: items.sort("stock"),
         lambda: items.reduce("count"),
         lambda: m.select("bad"),
@@ -670,6 +693,8 @@ def test_composed_steps_report_invalid_scopes(generated: ModuleType) -> None:
         (lambda: m.plan(m.select(items), items).explain(), "query_plan_step_result_early"),
         (lambda: m.plan(items.first(), items).explain(), "query_plan_step_narrowed_early"),
         (lambda: m.select(), "query_plan_output_limit"),
+        (lambda: items.group_by(5).reduce(m.count()), "query_plan_step_value_unbound"),
+        (lambda: items.limit("3"), "step_window_range"),
         (lambda: items.limit(-1), "step_window_range"),
         (lambda: items.offset(1 << 64), "step_window_range"),
         (lambda: m.collect(purchases.limit(1)), "step_scoped_column_window"),

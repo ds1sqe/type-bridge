@@ -221,9 +221,11 @@ class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generi
             windows=(*self._windows, apply),
         )
 
-    def _where(self, *conditions: Condition) -> Self:
+    def _where(self, *conditions: object) -> Self:
         thing = self._thing
         for condition in conditions:
+            if not isinstance(condition, Condition):
+                raise TypeError("where expects a Condition for each argument")
             thing = thing.and_(condition._resolve(self))
         return self._bind(
             self._model, thing, many=self._many, origin="where(...)", windows=self._windows
@@ -253,7 +255,7 @@ class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generi
         member = self._model.__tb_step_members__.get(name)
         if member is None or member[1] != "role":
             raise _error("unknown_role")
-        step = self._step.link(self._thing, member[2], _player(self, player), unlink)
+        step = self._step.link(self._thing, member[2], _player(player)._in(self), unlink)
         return WriteRows(self._model, self._thing, step)
 
     @property
@@ -314,10 +316,14 @@ def _write_operand(
     return _literal(b._model.__tb_registry__, b._model.__tb_step_members__[name][1], value, owns)
 
 
-def _player(b: _Context, value: object) -> _StepThing:
+def _player(value: object) -> _Bound:
     if not isinstance(value, _Query):
-        raise _error("incompatible_role_player")
-    return cast(_Bound, value)._in(b)
+        raise _error(
+            "incompatible_role_player",
+            "a step needs a role-player binding. For a loaded model, pass a binding "
+            'such as Item.get("I1")',
+        )
+    return cast(_Bound, value)
 
 
 def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
@@ -342,7 +348,7 @@ def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
             items = cast(list[object], value)
             model.__tb_registry__.validate_member_cardinality(model, raw, len(items))
         if domain == "role":
-            players.extend((label, _player(scope, player)) for player in items)
+            players.extend((label, _player(player)._in(scope)) for player in items)
         else:
             attr, owns = _ownership(model, name)
             for item in items:
@@ -590,11 +596,14 @@ def reachable[A: mv.Model, B: mv.Model](
     if not (0 <= minimum <= maximum <= 255):
         raise _error("query_plan_reachable_depth")
 
+    start = _player(source)
+    end = _player(target)
+
     def resolve(b: _Context) -> _StepCondition:
         _package(b._model.__tb_registry__, relation.__tb_registry__)
         return _StepCondition.reachable(
-            _player(b, source),
-            _player(b, target),
+            start._in(b),
+            end._in(b),
             relation.__type_id__,
             from_role._label,
             to_role._label,

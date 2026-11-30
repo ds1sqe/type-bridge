@@ -307,10 +307,9 @@ class _RoleField(_PlanDisplay, Role[object]):  # pyright: ignore[reportUnusedCla
         return f"<plan field {self._owner.__name__}.{self.name}>"
 
     def __eq__(self, other: object) -> _s.Condition:  # pyright: ignore[reportIncompatibleMethodOverride]
+        player = _s._player(other)
         return _s.Condition(
-            lambda b: _s._receiver(self._owner, b, self._bound).links(
-                self._label, _s._player(b, other)
-            )
+            lambda b: _s._receiver(self._owner, b, self._bound).links(self._label, player._in(b))
         )
 
 

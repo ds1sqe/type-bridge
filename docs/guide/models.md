@@ -124,7 +124,8 @@ semantics on their `.value` operands, so comparisons can be used in an `if`.
 Each scan introduces a distinct variable. A class field refers to the
 receiver of `where`. A field taken from a binding retains that variable,
 including across roles and scalar schema function calls. Refining a
-binding preserves its identity. Use `present()` or `absent()` for
+binding preserves its identity. Pass a binding such as `Item.get("ABC")` for a
+role player or either endpoint of `reachable(...)`. Use `present()` or `absent()` for
 ownership and `is_(ConcreteType)` for a type test. Combine predicates
 with `&`, `|` and `~`, parenthesizing comparisons. Building a binding
 requires no connection.
