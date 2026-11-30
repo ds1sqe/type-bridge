@@ -564,7 +564,8 @@ alone connect nothing. `cross(left, right)` declares a cross join and
 is not part of the plan bytes. In a write, the players of an inserted or put
 thing, and a linked or unlinked relation and player, count as connected. A
 thing pinned by a key lookup (its `@key` attribute equal to a literal or an
-input) multiplies rows by at most one and needs no connection, in reads and
+input, in a domain where equality identifies the stored key) multiplies
+rows by at most one and needs no connection, in reads and
 writes.
 
 `optional` is the public form of TypeQL `try`: bindings created inside it
@@ -696,8 +697,11 @@ Conditions can filter this tuple. Every write must read each kept column
 that could add rows, or the build returns `query_plan_step_write_multiplies`.
 
 A thing is pinned to at most one match by either `get` on a declared
-`@key` with a literal or given value, or direct equality of the thing's
-IID with a valid IID literal. A field-dependent `get` is a join.
+`@key` with a literal or given value whose equality identifies one stored
+key, or direct equality of the thing's
+IID with a valid IID literal. Zoned datetime equality compares instants
+across stored zones, and double equality equates signed zeros. Neither
+comparison pins a thing. A field-dependent `get` is a join.
 A `get` on another attribute returns `query_plan_step_get_non_key`.
 A key comparison in `where`, an IID equality nested inside `all`, or
 an IID refinement on a different step does not establish a pin here.

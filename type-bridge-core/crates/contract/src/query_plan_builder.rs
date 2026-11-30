@@ -852,6 +852,9 @@ impl PlanBuilder {
                 }
                 let single = match &column.multiplicity {
                     Multiplicity::Single => true,
+                    Multiplicity::Key(attribute) => index
+                        .attribute_domain(attribute)
+                        .is_some_and(ValueTypeTag::equality_is_identity),
                     Multiplicity::Many => false,
                     Multiplicity::Fields(fields) => profile.as_ref().is_some_and(|profile| {
                         fields.iter().all(|field| {

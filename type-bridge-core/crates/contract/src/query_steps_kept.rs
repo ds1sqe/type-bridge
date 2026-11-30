@@ -96,6 +96,7 @@ impl Stage {
 #[derive(Clone, Debug)]
 pub(crate) enum Multiplicity {
     Single,
+    Key(AttributeId),
     Fields(Vec<OwnsFactId>),
     Many,
 }
@@ -237,15 +238,7 @@ impl StatementReads {
             for thing in read.things {
                 if matched(&thing) {
                     let binding = flatten.thing(&thing)?;
-                    uses.add(
-                        Source::Matched(binding),
-                        i,
-                        if pinned(&thing) {
-                            Multiplicity::Single
-                        } else {
-                            Multiplicity::Many
-                        },
-                    );
+                    uses.add(Source::Matched(binding), i, thing_multiplicity(&thing));
                 } else {
                     uses.add(Source::Created(identity(&thing)), i, Multiplicity::Many);
                 }

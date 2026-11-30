@@ -1060,18 +1060,31 @@ fn written_things(node: &StepNode) -> BTreeSet<usize> {
     things.iter().map(identity).collect()
 }
 
-/// A thing that matches at most one: by its key, or by an IID literal.
-fn pinned(thing: &Thing) -> bool {
-    matches!(thing.root.as_ref(), Root::Matched { key: Some((_, value)), .. } if matches!(value.0.as_ref(), ValueNode::Literal(_)))
-        || thing.conditions.iter().any(|condition| {
-            matches!(condition.0.as_ref(), ConditionNode::Compare {
-                left,
-                comparator: ValueComparator::Equal,
-                right,
-            } if iid_literal(left, right)
-                .or(iid_literal(right, left))
-                .is_some_and(|(iid, _)| iid.same(thing)))
-        })
+/// The singleton proof for this thing. Build validates the key's domain
+/// and declaration. Non-numeric comparison operands must share a domain,
+/// and TypeDB admits only integer and decimal keys among numeric types.
+fn thing_multiplicity(thing: &Thing) -> Multiplicity {
+    if thing.conditions.iter().any(|condition| {
+        matches!(condition.0.as_ref(), ConditionNode::Compare {
+            left,
+            comparator: ValueComparator::Equal,
+            right,
+        } if iid_literal(left, right)
+            .or(iid_literal(right, left))
+            .is_some_and(|(iid, _)| iid.same(thing)))
+    }) {
+        Multiplicity::Single
+    } else if let Root::Matched {
+        key: Some((key, value)),
+        ..
+    } = thing.root.as_ref()
+        && let ValueNode::Literal(literal) = value.0.as_ref()
+        && literal.value_type().equality_is_identity()
+    {
+        Multiplicity::Key(key.clone())
+    } else {
+        Multiplicity::Many
+    }
 }
 
 /// The thing and IID text of `iid` compared to the literal `other`.
@@ -2136,7 +2149,7 @@ impl Flatten {
                 let (bindings, shapes) = self.columns(columns)?;
                 // A key lookup returning its own thing answers at most one.
                 let keyed = matches!(columns.as_slice(), [Column::Model(thing)]
-                    if pinned(thing));
+                    if !matches!(thing_multiplicity(thing), Multiplicity::Many));
                 let narrow = match node.narrow {
                     Narrow::All if keyed => Narrow::One,
                     narrow => narrow,

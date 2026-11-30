@@ -594,3 +594,179 @@ async fn reset(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
     db.execute_raw(SEED, TxType::Write).await?;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB"]
+async fn key_equality_table() {
+    let prefix = std::env::var("TB_STAGED_DATABASE_PREFIX").unwrap();
+    let db = staged_live::connect(&format!("{prefix}key_table_{}", std::process::id())).await;
+    db.create_database().await.unwrap();
+    let result = std::panic::AssertUnwindSafe(key_equalities(&db))
+        .catch_unwind()
+        .await;
+    staged_live::drop_database(db).await;
+    result.unwrap().unwrap();
+}
+
+async fn key_equalities(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
+    use CanonicalValue as V;
+    use type_bridge_contract::value::{CanonicalDouble, DecimalValue};
+    db.execute_raw(DEFINE, TxType::Schema).await?;
+    db.execute_raw(SEED, TxType::Write).await?;
+    for (i, (domain, a, b, lookup, literal, matches)) in [
+        (
+            "datetime-tz",
+            "2026-01-01T09:00:00+01:00",
+            "2026-01-01T08:00:00Z",
+            "2026-01-01T08:00:00Z",
+            V::DateTimeTz("2026-01-01T08:00:00Z".parse().unwrap()),
+            2,
+        ),
+        (
+            "double",
+            "0.0",
+            "-0.0",
+            "0.0",
+            V::Double(CanonicalDouble::new(0.0).unwrap()),
+            2,
+        ),
+        (
+            "decimal",
+            "1.0dec",
+            "2.0dec",
+            "1.00dec",
+            V::Decimal(DecimalValue::new("1.00").unwrap()),
+            1,
+        ),
+        (
+            "string",
+            r#""x""#,
+            r#""X""#,
+            r#""x""#,
+            V::String(CanonicalString::new("x").unwrap()),
+            1,
+        ),
+        ("integer", "1", "2", "1", V::Long(1), 1),
+        ("boolean", "true", "false", "true", V::Boolean(true), 1),
+        (
+            "date",
+            "2026-01-01",
+            "2026-01-02",
+            "2026-01-01",
+            V::Date("2026-01-01".parse().unwrap()),
+            1,
+        ),
+        (
+            "datetime",
+            "2026-01-01T08:00:00",
+            "2026-01-01T08:00:01",
+            "2026-01-01T08:00:00",
+            V::DateTime("2026-01-01T08:00:00".parse().unwrap()),
+            1,
+        ),
+        (
+            "duration",
+            "P1M",
+            "P30D",
+            "P1M",
+            V::Duration("P1M".parse().unwrap()),
+            1,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let field_name = format!("k{i}");
+        let owner = format!("owner{i}");
+        let ddl = format!(
+            "define attribute {field_name}, value {domain}; entity {owner}, owns {field_name}"
+        );
+        if domain == "double" {
+            assert!(
+                db.execute_raw(&format!("{ddl} @key;"), TxType::Schema)
+                    .await
+                    .is_err()
+            );
+        }
+        let key = if domain == "double" { "" } else { " @key" };
+        db.execute_raw(&format!("{ddl}{key};"), TxType::Schema)
+            .await?;
+        db.execute_raw(
+            &format!(
+                "insert $a isa {owner}, has {field_name} {a}; $b isa {owner}, has {field_name} {b};"
+            ),
+            TxType::Write,
+        )
+        .await?;
+        let raw = format!("match $a isa {owner}, has {field_name} $k; $k == {lookup}; select $a;");
+        assert_eq!(staged_live::row_count(db, &raw).await, matches, "{domain}");
+        let source = SCHEMA
+            .replace(
+                "attributes:",
+                &format!("attributes:\n  {field_name}: {{ value: {domain} }}"),
+            )
+            .replace(
+                "entities:",
+                &format!(
+                    "entities:\n  {owner}:\n    owns: {{ {field_name}: {{ {} }} }}",
+                    if domain == "double" { "" } else { "key: true" }
+                ),
+            );
+        let docs =
+            SchemaDocumentSet::parse([(DocumentId::new("keys.yaml").unwrap(), source.as_str())])
+                .unwrap();
+        let registry = InstalledRuntimeProjection::try_new(
+            project(
+                &resolve(
+                    &normalize_documents(&docs).unwrap(),
+                    &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+                )
+                .unwrap(),
+                BindingTarget::Python,
+                &ProjectionConfig::python(),
+                &[ProjectionHandler::python_v1()],
+                &[],
+            )
+            .unwrap(),
+        )
+        .unwrap()
+        .manager_registry()
+        .unwrap();
+        let k = Thing::get(
+            TypeId::new(TypeKind::Entity, owner.as_str()).unwrap(),
+            attr(&field_name),
+            Value::literal(literal),
+        );
+        assert_eq!(
+            matches!(
+                k.step().record().unwrap().result,
+                type_bridge_contract::query_steps::StepResult::Optional(_)
+            ),
+            matches == 1
+        );
+        let p = get("person", "A");
+        let s = plan(&[cross(&p, &k), receipt(&p, None, None), k.delete()]).count();
+        let program = s.record().and_then(|r| StepProgram::new(registry, r));
+        if matches == 1 {
+            assert!(matches!(
+                db.write_step(&program.unwrap(), Default::default())
+                    .await
+                    .unwrap(),
+                StepOutcome::Count(1)
+            ));
+        } else {
+            let expected = if domain == "double" {
+                "query_plan_step_get_non_key"
+            } else {
+                "query_plan_step_write_multiplies"
+            };
+            assert_eq!(program.err().unwrap().code().as_str(), expected);
+        }
+        let count = staged_live::row_count(db, "match $r isa receipt; select $r;").await;
+        println!("key {domain}: comparison={matches} durable receipts={count}");
+        assert_eq!(count, usize::from(matches == 1));
+        db.execute_raw("match $r isa receipt; delete $r;", TxType::Write)
+            .await?;
+    }
+    Ok(())
+}

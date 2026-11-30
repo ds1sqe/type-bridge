@@ -796,13 +796,8 @@ impl ReadPlan {
                     return false;
                 };
                 owner == thing
-                    && index.ancestors(type_id).iter().any(|ancestor| {
-                        OwnsFactId::new(ancestor.clone(), attribute_id.clone())
-                            .ok()
-                            .is_some_and(|owns| {
-                                index.annotation(AnnotationSubjectId::Owns(owns), AnnotationKindId::Key)
-                            })
-                    })
+                    && index.type_owns_key(type_id, attribute_id)
+                    && index.attribute_domain(attribute_id).is_some_and(ValueTypeTag::equality_is_identity)
                     && self.patterns.iter().any(|pattern| {
                         let Pattern::Read(QueryPattern::Value {
                             comparator: crate::migration_assertion::ValueComparator::Equal,
@@ -813,7 +808,12 @@ impl ReadPlan {
                             return false;
                         };
                         let value = |operand: &QueryOperand| {
-                            matches!(operand, QueryOperand::Literal { .. } | QueryOperand::Input { .. })
+                            match operand {
+                                QueryOperand::Literal { value } => value.value_type().equality_is_identity(),
+                                QueryOperand::Input { column } => self.inputs.get(usize::from(column.get()))
+                                    .is_some_and(|input| input.value_type().equality_is_identity()),
+                                QueryOperand::Binding { .. } => false,
+                            }
                         };
                         let key = |operand: &QueryOperand| {
                             matches!(operand, QueryOperand::Binding { binding } if binding == attribute)
