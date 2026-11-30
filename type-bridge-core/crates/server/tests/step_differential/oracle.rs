@@ -33,17 +33,12 @@ fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
     if c.end == End::Exists {
         return refuse(5);
     }
-    // A sort or sum on the field of a new thing reads a fresh binding.
-    // Windows over the supplied operand are independent of this refusal.
-    if matches!(c.ops.last(), Some(Insert(_) | Put(_)))
-        && (c.end == End::Sum || c.window == Window::After)
-    {
-        return Some(Decision::Refuse(3, &["query_plan_write_binding_not_fresh"]));
+    let created_value = matches!(c.ops.last(), Some(Insert(_) | Put(_)));
+    let fresh = || Some(Decision::Refuse(3, &["query_plan_write_binding_not_fresh"]));
+    if created_value && c.end == End::Sum {
+        return fresh();
     }
-    if c.ops.iter().any(|op| {
-        matches!(op, Set(Multi) | Insert(Multi) | Put(Multi))
-            || matches!(op, Set(Other)) && c.b == Pin::All
-    }) {
+    if c.ops.contains(&Set(Other)) && c.b == Pin::All {
         return refuse(3);
     }
     let mut shared = None;
@@ -56,8 +51,21 @@ fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
             return refuse(2);
         }
     }
+    // A final window is recorded after its writes. An invalid write
+    // therefore takes precedence over a fresh field in that window.
+    if created_value && c.window == Window::After {
+        return fresh();
+    }
     if c.end == End::Select && c.ops.last() == Some(&Delete) {
         return Some(Decision::Refuse(5, &["query_plan_fetch_not_last"]));
+    }
+    // Deleted selections are out of scope before schema cardinalities
+    // are checked. A snapshot prefix is validated after those checks.
+    if c.ops
+        .iter()
+        .any(|op| matches!(op, Set(Multi) | Insert(Multi) | Put(Multi)))
+    {
+        return refuse(3);
     }
     if c.ops.len() > 1
         && c.ops.last() == Some(&Delete)
