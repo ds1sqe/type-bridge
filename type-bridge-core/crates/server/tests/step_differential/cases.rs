@@ -123,7 +123,7 @@ pub fn cases(n: usize) -> Vec<Case> {
         .collect();
 
     fn grow(cases: &mut Vec<Case>, ops: &mut Vec<Op>, budget: usize) {
-        let mut choices = vec![Delete, Link, Clear, Unlink];
+        let mut choices = vec![Delete, Link, Clear, Unlink, Set(Increment)];
         for read in [Literal, Own, Other, Multi] {
             choices.extend([Set(read), Insert(read)]);
             if ops.is_empty() {

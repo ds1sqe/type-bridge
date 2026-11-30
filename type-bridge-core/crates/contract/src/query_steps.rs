@@ -2201,7 +2201,7 @@ impl Flatten {
                     {
                         return Err(Diagnostic::new(
                             ErrorCode::QUERY_PLAN_STEP_WRITE_VALUE,
-                            "a write answers models read back after it; a value comes from a read",
+                            ErrorCode::QUERY_PLAN_STEP_WRITE_VALUE.message(),
                         ));
                     }
                 }

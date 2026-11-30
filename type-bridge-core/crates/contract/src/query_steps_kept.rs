@@ -111,7 +111,7 @@ pub(super) struct StatementReads {
     pub first_once: Option<usize>,
 }
 
-fn check_value(value: &Value, flatten: &mut Flatten) -> Result<(), Diagnostic> {
+fn check_value(value: &Value, earlier: &[Stage], flatten: &mut Flatten) -> Result<(), Diagnostic> {
     match value.0.as_ref() {
         ValueNode::Field { thing, attribute } => {
             if matches!(thing.root.as_ref(), Root::Created { .. }) {
@@ -120,17 +120,31 @@ fn check_value(value: &Value, flatten: &mut Flatten) -> Result<(), Diagnostic> {
                     "pass the value that was written instead of reading a newly created field",
                 ));
             }
+            if earlier.iter().any(|stage| match stage {
+                Stage::Set(owner, fields) if owner.same(thing) => fields
+                    .iter()
+                    .any(|(field, _)| field.attribute() == attribute),
+                Stage::Unset(owner, fields) if owner.same(thing) => {
+                    fields.iter().any(|field| field.attribute() == attribute)
+                }
+                _ => false,
+            }) {
+                return Err(Diagnostic::new(
+                    ErrorCode::QUERY_PLAN_STEP_WRITE_VALUE,
+                    ErrorCode::QUERY_PLAN_STEP_WRITE_VALUE.message(),
+                ));
+            }
             flatten.builder.step_field(
                 OwnsFactId::new(thing.type_id().clone(), attribute.clone()).expect("thing owner"),
             );
         }
         ValueNode::Arith { lhs, rhs, .. } => {
-            check_value(lhs, flatten)?;
-            check_value(rhs, flatten)?;
+            check_value(lhs, earlier, flatten)?;
+            check_value(rhs, earlier, flatten)?;
         }
         ValueNode::Call { args, .. } => {
             for arg in args {
-                check_value(arg, flatten)?;
+                check_value(arg, earlier, flatten)?;
             }
         }
         ValueNode::Function { .. } => return Err(split_statement()),
@@ -188,7 +202,7 @@ impl StatementReads {
             let mut dependencies = Vec::new();
             for value in &read.values {
                 if writing {
-                    check_value(value, flatten)?;
+                    check_value(value, &node.stages[..*i], flatten)?;
                 }
                 owners(value, &mut dependencies);
                 if !matches!(value.0.as_ref(), ValueNode::Literal(_))

@@ -806,6 +806,7 @@ the write deletes (`query_plan_fetch_not_last`), a value column is
 `query_plan_step_write_value` (values come from a read), and over a proxy
 the executor must advertise `query.stage.hydration-v1`
 (`staged_proxy_unsupported`).
+A later stage or answer reading a field written earlier is also refused with `query_plan_step_write_value`.
 
 A column is a model, an optional model (TypeQL `try`, absent in rows
 where it does not match), a value or a collected list. An optional

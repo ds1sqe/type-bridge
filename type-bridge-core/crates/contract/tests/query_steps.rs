@@ -1587,6 +1587,19 @@ fn a_write_answers_only_the_things_it_writes_reads_or_creates() {
 }
 
 #[test]
+fn a_later_stage_cannot_read_stock_written_by_an_earlier_stage() {
+    let item = Thing::exact(entity("item"));
+    let stock = owns(entity("item"), "stock");
+    let restock = item.set(vec![(stock.clone(), long(70))]);
+    let increment = Value::arith(ArithOp::Add, item.field(attribute("stock")), long(1));
+    let later = item.set(vec![(stock, increment)]);
+    assert_eq!(
+        refusal(&plan(&[restock, later])),
+        "query_plan_step_write_value"
+    );
+}
+
+#[test]
 fn a_write_answers_read_back_models_and_no_value() {
     // The item's model is read back after the write; its stock as a value
     // would be the one read before it.

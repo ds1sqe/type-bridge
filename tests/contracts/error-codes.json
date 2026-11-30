@@ -8313,7 +8313,7 @@
     {
       "category": "invalid_plan",
       "code": "query_plan_step_write_value",
-      "message": "a write answers models read back after it; a value comes from a read"
+      "message": "a write cannot select a value column or read a field after writing it"
     },
     {
       "category": "invalid_plan",

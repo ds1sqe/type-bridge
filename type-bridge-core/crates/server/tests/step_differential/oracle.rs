@@ -41,6 +41,24 @@ fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
     if c.ops.contains(&Set(Other)) && c.b == Pin::All {
         return refuse(3);
     }
+    let mut stock_written = false;
+    let mut balance_written = false;
+    for op in &c.ops {
+        let reads_written = match op {
+            Set(r) | Insert(r) | Put(r) => match r {
+                Increment | Decrement => stock_written,
+                Other | Both => balance_written,
+                _ => false,
+            },
+            Charge => balance_written,
+            _ => false,
+        };
+        if reads_written {
+            return Some(Decision::Refuse(3, &["query_plan_step_write_value"]));
+        }
+        stock_written |= matches!(op, Set(_) | Clear);
+        balance_written |= matches!(op, Charge);
+    }
     let mut shared = None;
     let mut once = false;
     for &(a, b) in reads {
