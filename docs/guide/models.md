@@ -152,6 +152,8 @@ remove = item.delete()
 ```
 
 Use `set` for scalar non-key fields. Its source must be single-valued.
+Pass `None` to clear an optional field, as in `employee.set(name=None)`.
+You can set and clear fields in one call. Omitted fields keep their values.
 In a bulk update, `lines.set(total=OrderLine.quantity * 2)` reads each target
 row’s own quantity, like SQL `UPDATE order_line SET total = quantity * 2`.
 The binding field `lines.quantity` has type `Many[Quantity]`.

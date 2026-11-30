@@ -361,6 +361,16 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
     check(m.Purchase.insert(product=i), created, "rows")
     update = _StepValue.arith("sub", i._thing.field("stock"), _StepValue.literal("integer", 1))
     check(i.set(stock=i.stock - 1), i._thing.set([(owns("stock"), update)]), "rows")
+    check(
+        i.set(get_=None, field_model_dump=None),
+        i._thing.unset([owns("get"), owns("model-dump")]),
+        "rows",
+    )
+    check(
+        i.set(get_=None, stock=i.stock - 1),
+        i._thing.set([(owns("stock"), update)]).unset(i._thing, [owns("get")]),
+        "rows",
+    )
     check(i.delete(), i._thing.delete(), "rows")
     for invalid in [m.Purchase.insert(product=m.Sample.all()), p.link(product=m.Sample.all())]:
         with pytest.raises(TypeBridgeError, match="query_plan_undeclared_plays"):
@@ -379,7 +389,11 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
         (lambda: i.set(sku="other"), "query_plan_key_update"),
         (lambda: i.set(tags=["other"]), "query_plan_update_cardinality"),
         (lambda: i.set(), "query_plan_write_empty"),
-        (lambda: i.set(stock=None), "query_builder_scalar_host_type"),
+        (lambda: i.set(stock=None).explain(), "query_plan_required_field_delete"),
+        (
+            lambda: m.plan(i.set(get_=None), i.set(stock=1)).explain(),
+            "query_plan_step_write_multiplies",
+        ),
         (lambda: i.set(stock=m.Reading(1.0)), "field_value_attribute_mismatch"),
         (lambda: p.link(missing=i), "unknown_role"),
         (lambda: m.Purchase.insert(), "missing_required_role"),

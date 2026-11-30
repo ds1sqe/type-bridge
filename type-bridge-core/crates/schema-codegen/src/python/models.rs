@@ -601,7 +601,8 @@ impl Module<'_> {
             literals.push(format!("{field}: {literal}{default}"));
             expressions.push(format!("{field}: {operand}{default}"));
             if !many && !token.is_key() {
-                setters.push(format!("{field}: {scalar} = ..."));
+                let nullable = if mult.required() { "" } else { " | None" };
+                setters.push(format!("{field}: {scalar}{nullable} = ..."));
             }
             if !self.stub {
                 self.use_name(attr_name);

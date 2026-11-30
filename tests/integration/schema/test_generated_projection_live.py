@@ -3816,6 +3816,21 @@ def test_generated_step_bulk_put_zones_live(
     assert db.read(m.Meeting.all().count()) == 2
 
 
+def test_generated_step_clear_optional_fields_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    created = db.write(m.Employee.insert(code="E", name="before", n=3, nick="keep"))
+    other = db.write(m.Employee.insert(code="F", name="unaffected"))
+    employee = m.Employee.get("E")
+    (updated,) = db.write(employee.set(name=None, big=employee.n, n=None))
+    assert updated == db.read(employee) and updated.iid == created.iid
+    assert updated.name is None and updated.n is None
+    assert updated.big.value == 3 and updated.nick.value == "keep"
+    assert db.write(employee.set(name=None)) == [updated]
+    assert db.read(m.Employee.get("F")) == other
+
+
 def test_generated_step_inherited_writes_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:

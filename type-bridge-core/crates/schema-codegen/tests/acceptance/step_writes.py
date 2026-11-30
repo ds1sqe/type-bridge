@@ -56,6 +56,8 @@ def check_writes(value: int | mv.Integer, wire: bytes) -> None:
     assert_type(Purchase.put(product=item), steps.WriteRows[Purchase])
     assert_type(item.set(stock=item.stock - 1), steps.WriteRows[Item])
     assert_type(item.set(stock=Item.stock + 1), steps.WriteRows[Item])
+    assert_type(item.set(get_=None, stock=0), steps.WriteRows[Item])
+    assert_type(purchase.set(code=None), steps.WriteRows[Purchase])
     assert_type(item.delete(), steps.WriteRows[Item])
     assert_type(purchase.link(product=item), steps.WriteRows[Purchase])
     assert_type(purchase.unlink(product=item), steps.WriteRows[Purchase])
@@ -72,7 +74,7 @@ def rejected(wire: bytes) -> None:
     Item.insert([Item(sku="A", stock=1)])  # E: multi_field_bulk:reportCallIssue
     KeyedMeter.put([Item(sku="A", stock=1)])  # E: bulk_model:reportArgumentType
     Item.all().set(sku="other")  # E: key_update:reportCallIssue
-    Item.all().set(stock=None)  # E: unset_unavailable:reportArgumentType
+    Item.all().set(stock=None)  # E: required_field_clear:reportArgumentType
     Purchase.insert(product=Sample.all())  # E: insert_player:reportArgumentType
     Purchase.all().link(product=Sample.all())  # E: link_player:reportArgumentType
     Purchase.all().unlink(product=Item(sku="A", stock=1))  # E: unlink_instance:reportArgumentType

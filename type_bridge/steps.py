@@ -232,6 +232,7 @@ class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generi
         if not values:
             raise _error("query_plan_write_empty")
         fields: list[tuple[str, _StepValue]] = []
+        clears: list[str] = []
         for name, value in values.items():
             attr, owns = _ownership(self._model, name)
             info = self._model.model_fields[name]
@@ -239,8 +240,17 @@ class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generi
                 raise _error("query_plan_key_update")
             if any(isinstance(marker, mv.Card) for marker in info.metadata):
                 raise _error("query_plan_update_cardinality")
-            fields.append((owns, _write_operand(self, name, attr, owns, value)))
-        return WriteRows(self._model, self._thing, self._step.set(self._thing, fields))
+            if value is None:
+                clears.append(owns)
+            else:
+                fields.append((owns, _write_operand(self, name, attr, owns, value)))
+        step = self._step
+        if fields:
+            step = step.set(self._thing, fields)
+        # The core requires an ownership delete to be the final write stage.
+        if clears:
+            step = step.unset(self._thing, clears)
+        return WriteRows(self._model, self._thing, step)
 
     def _edge(self, players: dict[str, object], *, unlink: bool) -> WriteRows[_M]:
         if len(players) != 1:
