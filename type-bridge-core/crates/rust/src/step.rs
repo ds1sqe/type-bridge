@@ -52,6 +52,11 @@ use crate::schema::PlanSchema;
 mod sealed {
     pub trait Sealed {}
     impl Sealed for () {}
+
+    /// An insert column whose insert must occur earlier in the same plan.
+    pub struct NeedsPriorInsert;
+    impl Sealed for NeedsPriorInsert {}
+
     // References and tuples of sealed values: steps, columns, the tuples
     // of `plan(..)`, `select(..)` and `reduce(..)`.
     impl<T: Sealed + ?Sized> Sealed for &T {}
@@ -190,9 +195,8 @@ impl ReadOnly for Read {}
 
 /// A plan kind a transaction of kind `Tx` stages.
 #[diagnostic::on_unimplemented(
-    message = "a write plan cannot be staged in a read transaction",
-    label = "this plan writes",
-    note = "stage it in `write_transaction()`"
+    message = "`{Self}` cannot run in a `{Tx}` transaction",
+    note = "stage writes in `write_transaction()`. A selection of an insert ends a `plan((..))` that inserts it first"
 )]
 pub trait AllowedIn<Tx>: sealed::Sealed {}
 impl AllowedIn<Read> for Read {}
@@ -209,6 +213,9 @@ impl PlanKind for Read {
 }
 impl PlanKind for Write {
     type Max<O> = Write;
+}
+impl PlanKind for sealed::NeedsPriorInsert {
+    type Max<O> = Self;
 }
 type Max<A, B> = <A as PlanKind>::Max<B>;
 
@@ -983,13 +990,19 @@ impl<R, K, S> Selected<R, K, S> {
 
     /// At most one row.
     #[must_use]
-    pub fn first(self) -> Plan<Option<R>, K, S> {
+    pub fn first(self) -> Plan<Option<R>, K, S>
+    where
+        K: AllowedIn<Write>,
+    {
         Plan::new(self.step.first(), self.fault)
     }
 
     /// Exactly one row; anything else is refused when the plan runs.
     #[must_use]
-    pub fn one(self) -> Plan<R, K, S> {
+    pub fn one(self) -> Plan<R, K, S>
+    where
+        K: AllowedIn<Write>,
+    {
         Plan::new(self.step.one(), self.fault)
     }
 }
@@ -1443,7 +1456,7 @@ pub trait Col: sealed::Sealed {
     /// [`Anchored`] for a binding or an insert, [`Floating`] for
     /// `optional(..)` and `collect(..)`.
     type Anchor: AnchorKind;
-    /// [`Read`], or [`Write`] for a thing the plan creates.
+    /// [`Read`] for a binding. An insert column requires its insert earlier in the plan.
     type Kind;
     /// The column's package.
     type Schema;
@@ -1464,7 +1477,7 @@ impl<M: Model, C> Col for &Binding<M, C> {
 impl<M: ThingModel, C, V, R: Complete> Col for &Insert<M, C, V, R> {
     type Out = M;
     type Anchor = Anchored;
-    type Kind = Write;
+    type Kind = sealed::NeedsPriorInsert;
     type Schema = M::Schema;
     fn __column(&self) -> (Column, Fault) {
         (Column::Model(self.created.1.clone()), self.fault())
@@ -1629,6 +1642,7 @@ selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, N 12, O
 selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, N 12, O 13, P 14, Q 15);
 
 /// The last step: one tuple per row. A read plan when every column reads.
+/// A selection of an insert ends a [`plan`] that inserts it first.
 #[must_use]
 pub fn select<S: Selection>(columns: S) -> Selected<S::Row, S::Kind, S::Schema>
 where

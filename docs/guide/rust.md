@@ -178,6 +178,10 @@ needs a column of a binding or an insert for its `optional(..)` and
 `collect(..)` columns to hang from; grouped rows are answered as they
 are.
 
+An insert column is selected inside a `plan((..))` that inserts it first,
+and using the selection as a standalone plan is a compile error. A joined
+plan that omits the insert named by the column reports `query_plan_step_not_created`.
+
 ## Joined plans
 
 `plan((..))` joins up to eight steps into one statement that runs in one

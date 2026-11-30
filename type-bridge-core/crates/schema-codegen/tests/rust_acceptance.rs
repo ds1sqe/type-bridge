@@ -4688,6 +4688,7 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
 
     let incomplete = "the insert does not set every required member";
     let incomplete_row_stage = "error[E0599]\n: type_bridge::step::Complete";
+    let needs_insert = "A selection of an insert ends a `plan((..))` that inserts it first";
     let cases = [
         (
             "read-fires-write",
@@ -4726,8 +4727,28 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
         ),
         (
             "read-fires-write-selection",
-            "let event = Event::insert(&person); db.read(select((&event, &person))).await?;",
+            "let event = Event::insert(&person); let joined = plan((&event, select((&event, &person)))); db.read(joined).await?;",
             "a write plan cannot be fired by `read`",
+        ),
+        (
+            "write-standalone-insert-selection",
+            "let event = Event::insert(&person); db.write(select((&event, &person))).await?;",
+            needs_insert,
+        ),
+        (
+            "explain-standalone-insert-selection",
+            "let event = Event::insert(&person); let _ = select((&event, &person)).explain();",
+            "error[E0599]\nNeedsPriorInsert:\nAllowedIn<",
+        ),
+        (
+            "first-standalone-insert-selection",
+            "let event = Event::insert(&person); let _ = select((&event, &person)).first();",
+            needs_insert,
+        ),
+        (
+            "one-standalone-insert-selection",
+            "let event = Event::insert(&person); let _ = select((&person, &event)).one();",
+            needs_insert,
         ),
         (
             "wrong-role-player",
@@ -4742,7 +4763,7 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
         (
             "write-in-read-transaction",
             "let mut tx = db.read_transaction().await?; tx.stage(counter.delete())?;",
-            "a write plan cannot be staged in a read transaction",
+            "stage writes in `write_transaction()`",
         ),
         (
             "missing-required-insert-argument",

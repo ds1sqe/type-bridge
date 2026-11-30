@@ -1,5 +1,5 @@
 //! The generated step layer: every plan's result type is written out, and
-//! every plan builds and explains without a connection.
+//! plans are explained without a connection.
 use std::marker::PhantomData;
 
 use generated::*;
@@ -12,11 +12,16 @@ fn explained<P: IntoPlan>(plan: &P) {
     plan.explain().expect("explains without a connection");
 }
 
-// The acceptance consumer runs offline. Type-check firing the insert too.
+// The acceptance consumer runs offline. Type-check both firing methods.
 #[allow(dead_code)]
-async fn write_employee(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<Employee> {
-    db.write(Employee::insert().party_name("Ann").rank(3).identifier("E1"))
-        .await
+async fn fire(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
+    let _: Employee = db
+        .write(Employee::insert().party_name("Ann").rank(3).identifier("E1"))
+        .await?;
+    let person = Person::get("P1");
+    let lines = Interaction::where_(Interaction::TARGET.eq(&person));
+    let _: Vec<(Person, Interaction)> = db.read(select((&person, &lines))).await?;
+    Ok(())
 }
 
 fn main() {
@@ -54,6 +59,27 @@ fn main() {
     let interaction = Interaction::insert("I1", &person).nickname("hello");
     let _: PhantomData<Vec<Interaction>> = out(&interaction);
     explained(&interaction);
+
+    // Joining gives the selection a write-plan kind. The core currently
+    // refuses to fetch multiple models after a write.
+    let selected = select((&interaction, &person));
+    let pairs = plan((&interaction, selected.clone()));
+    let _: PhantomData<Vec<(Interaction, Person)>> = out(&pairs);
+    let first = pairs.clone().first();
+    let _: PhantomData<Option<(Interaction, Person)>> = out(&first);
+    let limited = pairs.clone().limit(2);
+    let _: PhantomData<Vec<(Interaction, Person)>> = out(&limited);
+    for result in [pairs.explain(), first.explain(), limited.explain()] {
+        let error = result.expect_err("a write cannot fetch two models");
+        assert_eq!(error.code().as_str(), "plan_returning_models_after_write");
+    }
+
+    let windowed = plan((&interaction, selected.clone().offset(1).limit(2)));
+    let _: PhantomData<Vec<(Interaction, Person)>> = out(&windowed);
+    let missing = plan((Interaction::insert("I2", &person), selected));
+    let error = missing.explain().expect_err("the plan inserted a different interaction");
+    assert_eq!(error.code().as_str(), "query_plan_step_not_created");
+
     let charged = plan((
         person.set(Person::SCORE, person.score() - 1),
         Interaction::insert("I2", &person),
