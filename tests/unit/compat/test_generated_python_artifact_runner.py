@@ -126,12 +126,12 @@ def test_generated_tree_copy_rejects_links(tmp_path: Path) -> None:
 def test_negative_markers_and_json_reports_are_exact(tmp_path: Path) -> None:
     negative = tmp_path / "negative.py"
     negative.write_text(
-        "bad()  # E: first:reportCallIssue\nbad()  # E: second:reportArgumentType\n",
+        "bad()  # E: first:reportCallIssue\nbad()  # E: second:reportArgumentType,reportCallIssue\n",
         encoding="utf-8",
     )
     assert runner.expected_diagnostics(negative) == {
         0: "reportCallIssue",
-        1: "reportArgumentType",
+        1: "reportArgumentType,reportCallIssue",
     }
     assert runner.parse_json_output(
         'diagnostic\n{"status": "ok", "value": 3}\n', description="fixture"

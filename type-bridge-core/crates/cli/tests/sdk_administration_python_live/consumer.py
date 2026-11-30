@@ -1,8 +1,9 @@
 import json
 import os
 
-from sdk_administration_generated import Person, open_migration_catalog
+from sdk_administration_generated import open_migration_catalog
 from sdk_administration_generated._authority import SCHEMA_AUTHORITY_BYTES
+from sdk_administration_generated._legacy import Person
 from type_bridge_core import (
     MigrationCancellation,
     MigrationExecutionResources,

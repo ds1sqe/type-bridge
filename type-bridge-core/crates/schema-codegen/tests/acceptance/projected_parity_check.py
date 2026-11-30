@@ -1635,8 +1635,8 @@ def _load_packages() -> tuple[Any, Any]:
         raise ProducerError("invalid_package_root", "generated package root must be a directory")
     sys.path.insert(0, str(root))
     try:
-        import generated_projected
-        import generated_projected_foreign
+        import generated_projected._legacy as generated_projected
+        import generated_projected_foreign._legacy as generated_projected_foreign
     except ImportError as error:
         raise ProducerError(
             "generated_package_import", "Projected generated packages cannot be imported"

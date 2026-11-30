@@ -11,7 +11,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-load_module = runpy.run_path(str(Path(__file__).with_name("__init__.py")))["load_module"]
+loaders = runpy.run_path(str(Path(__file__).with_name("__init__.py")))
+load_module, load_models = loaders["load_module"], loaders["load_models"]
 _scaling = load_module(Path(__file__).with_name("scaling.py"))
 NodeClient = _scaling.NodeClient
 bind = _scaling.bind
@@ -33,7 +34,9 @@ def main():
     args = parser.parse_args()
     config = json.loads(args.config.read_text())
     here = Path(config["fixture"])
-    models = load_module(Path(config["models"]) / "complex_models", "complex_models")
+    models = load_models(
+        Path(config["models"]) / "complex_models", "complex_models", config["version"]
+    )
     employment_type, person_type = models.Employment, models.Person
     fixture = load_module(here / "fixture.py")
     records, seed_queries, width_expected, width_query = (
@@ -42,7 +45,6 @@ def main():
         fixture.width_expected,
         fixture.width_query,
     )
-    queries = load_module(here / "queries.py").queries
     from typedb.driver import (
         Credentials,
         DriverOptions,
@@ -53,24 +55,30 @@ def main():
 
     from type_bridge import Database
 
-    if config["version"] == "2.3.3":
-        # Empty prefix is equivalent to presence for a string, and avoids
-        # this release's unbound variable across nested presence/negation.
-        source = (
-            (here / "queries.py")
-            .read_text()
-            .replace(".select(", ".query(")
-            .replace(".links(", ".connects(")
-            .replace(".ge(", ".gte(")
-            .replace(".ge_field(", ".gte_field(")
-            .replace(
-                "e.field(Employment.note).is_present()",
-                'e.field(Employment.note).starts_with(Note(""))',
-            )
+    query_file = here / "queries.py"
+    if models.__name__ == "complex_models":
+        # Published generators before the step API expose managers at their root.
+        source = query_file.read_text().replace(
+            "from complex_models._legacy import", "from complex_models import"
         )
+        if config["version"] == "2.3.3":
+            # Empty prefix is equivalent to presence for a string, and avoids
+            # this release's unbound variable across nested presence/negation.
+            source = (
+                source.replace(".select(", ".query(")
+                .replace(".links(", ".connects(")
+                .replace(".ge(", ".gte(")
+                .replace(".ge_field(", ".gte_field(")
+                .replace(
+                    "e.field(Employment.note).is_present()",
+                    'e.field(Employment.note).starts_with(Note(""))',
+                )
+            )
         namespace = {}
-        exec(compile(source, str(here / "queries.py"), "exec"), namespace)
+        exec(compile(source, str(query_file), "exec"), namespace)
         queries = namespace["queries"]
+    else:
+        queries = load_module(query_file).queries
 
     name, size, width = config["database"], config["stored"], config["size"]
     db = Database(database=name, address=config["address"], http_port=config["http_port"])

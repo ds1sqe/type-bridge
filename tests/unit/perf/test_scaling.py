@@ -468,6 +468,32 @@ def test_completed_result_does_not_bypass_shutdown_budget(tmp_path, monkeypatch)
         worker.finish()
 
 
+@pytest.mark.parametrize(
+    "entry", [None, "family = 'legacy'", "import missing_benchmark_dependency"]
+)
+def test_comparison_package_uses_the_shipped_entry(tmp_path, entry):
+    from unittest.mock import patch
+
+    from perf.released.python import load_models
+
+    (tmp_path / "__init__.py").write_text("family = 'root'")
+    if entry:
+        private = tmp_path / "_legacy"
+        private.mkdir()
+        (private / "__init__.py").write_text(entry)
+    with patch.dict(sys.modules):
+        if entry == "import missing_benchmark_dependency":
+            with pytest.raises(ModuleNotFoundError, match="missing_benchmark_dependency"):
+                load_models(tmp_path, "comparison_example", "2.3.3")
+        else:
+            assert load_models(tmp_path, "comparison_example", "2.3.3").family == (
+                "legacy" if entry else "root"
+            )
+        if entry is None:
+            with pytest.raises(ModuleNotFoundError, match="comparison_example._legacy"):
+                load_models(tmp_path, "comparison_example", "head")
+
+
 def test_explicit_benchmark_modules_ignore_foreign_generic_imports(tmp_path, monkeypatch):
     import sys
     from types import ModuleType

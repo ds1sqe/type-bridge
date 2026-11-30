@@ -14,7 +14,7 @@ import os
 import shutil
 import subprocess
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -65,7 +65,7 @@ def _export_declared(directory: Path) -> bytes:
 
 
 @pytest.fixture(scope="module")
-def base(tmp_path_factory: pytest.TempPathFactory) -> Target:
+def base(tmp_path_factory: pytest.TempPathFactory, generated_stage: Path) -> Iterator[Target]:
     assert ADDRESS is not None and HTTP_PORT is not None
     probe = PyDatabase.connect(ADDRESS, "tb_race_probe", http_port=int(HTTP_PORT))
     try:
@@ -75,11 +75,13 @@ def base(tmp_path_factory: pytest.TempPathFactory) -> Target:
     if PROFILE != "typedb-3.13.6/v1" or not version.startswith("3.13.6"):
         pytest.skip(f"the race outcomes are pinned to TypeDB 3.13.6, not {version!r}")
     declared = _export_declared(tmp_path_factory.mktemp("races"))
-    return Target(ADDRESS, int(HTTP_PORT), "", declared, PROFILE)
+    with pytest.MonkeyPatch.context() as paths:
+        paths.syspath_prepend(str(generated_stage))
+        yield Target(ADDRESS, int(HTTP_PORT), "", declared, PROFILE)
 
 
 @pytest.fixture(scope="module")
-def manager_stage(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def generated_stage(tmp_path_factory: pytest.TempPathFactory) -> Path:
     directory = tmp_path_factory.mktemp("race-models")
     workspace = directory / "workspace"
     shutil.copytree(driver.WORKSPACE, workspace)
@@ -110,16 +112,14 @@ def manager_stage(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.mark.parametrize(
     "mode", ["raw-transaction", "manager-transaction", "manager-explicit", "manager-owned"]
 )
-def test_ordinary_commit_conflicts_keep_the_commit_exception(
-    base: Target, manager_stage: Path, mode: str
-) -> None:
+def test_ordinary_commit_conflicts_keep_the_commit_exception(base: Target, mode: str) -> None:
     tallies = []
     for number in range(driver.rounds(os.environ)):
         target = driver.fresh_database(
             base, mode, ['insert $i isa item, has item-id "I1", has stock 1, has price 40;']
         )
         try:
-            outcomes = driver.race(target, mode, manager_stage=manager_stage)
+            outcomes = driver.race(target, mode)
             tally = driver.tally(outcomes)
             print(f"{mode} round {number}: {dict(tally)} {outcomes}")
             assert any(outcome.kind == "committed" for outcome in outcomes), outcomes

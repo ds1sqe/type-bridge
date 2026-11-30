@@ -69,7 +69,7 @@ handles; they do not hold a mirrored semantic plan or raw TypeQL.
 from dataclasses import dataclass
 from typing import assert_type
 
-from generated_package import (
+from generated_package._legacy import (
     Container,
     Employment,
     Event,
@@ -81,7 +81,7 @@ from generated_package import (
     Score,
 )
 
-from type_bridge import Database
+from generated_package._legacy._adapters import Database
 
 db = Database(address="localhost:1729", database="typed_query_example")
 db.connect()

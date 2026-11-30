@@ -244,9 +244,11 @@ def _load_package(
     package_root: Path, semantic_fingerprint: Mapping[str, object] = SEMANTIC_SCHEMA_FINGERPRINT
 ) -> Any:
     package_directory = package_root / "generated_projected"
-    initializer = package_directory / "__init__.py"
+    initializer = package_directory / "_legacy" / "__init__.py"
     for path, label, directory in (
         (package_directory, "generated package", True),
+        (package_directory / "__init__.py", "package initializer", False),
+        (initializer.parent, "private package", True),
         (initializer, "generated package initializer", False),
     ):
         try:
@@ -260,7 +262,7 @@ def _load_package(
             )
     sys.path.insert(0, str(package_root))
     try:
-        package = importlib.import_module("generated_projected")
+        package = importlib.import_module("generated_projected._legacy")
     except ImportError as error:
         raise ProducerError(
             "generated_package_import", "generated Python package cannot be imported"

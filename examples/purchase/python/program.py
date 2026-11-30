@@ -23,14 +23,20 @@ import sys
 from dataclasses import asdict
 from typing import Any
 
-from type_bridge_core import ProxyConnection
-
-from type_bridge import Database, Failure, TypeBridgeError
-from type_bridge.plan import Count, Documents, Exists, Matched, Plan, PlanAnswer, Rows
+from type_bridge import Failure, TypeBridgeError
 
 models: Any = importlib.import_module(
-    os.environ.get("TYPE_BRIDGE_SDK_WRITES_PYTHON_PACKAGE", "purchase_models")
+    os.environ.get("TYPE_BRIDGE_SDK_WRITES_PYTHON_PACKAGE", "purchase_models") + "._legacy"
 )
+Count = models._adapters.Count
+Documents = models._adapters.Documents
+Exists = models._adapters.Exists
+Matched = models._adapters.Matched
+Plan = models._adapters.Plan
+PlanAnswer = models._adapters.PlanAnswer
+Rows = models._adapters.Rows
+Database = models._adapters.Database
+ProxyConnection = models._adapters.ProxyConnection
 Item, Account, Doctor, Purchase = models.Item, models.Account, models.Doctor, models.Purchase
 
 BATCH_ORDERS = [f"B{number:02d}" for number in range(1, 51)]

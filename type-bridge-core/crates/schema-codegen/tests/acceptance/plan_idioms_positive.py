@@ -1,9 +1,7 @@
 from typing import assert_type
 
-from generated_idioms import Account, AccountHandle, Item, ItemHandle, Purchase
-
-from type_bridge import Iid
-from type_bridge.plan import (
+from generated_idioms._legacy import Account, AccountHandle, Item, ItemHandle, Purchase
+from generated_idioms._legacy._adapters import (
     Expr,
     Matched,
     Pending,
@@ -14,6 +12,8 @@ from type_bridge.plan import (
     Transaction,
     Value,
 )
+
+from type_bridge import Iid
 
 
 def purchase(transaction: Transaction, item_id: str, account_id: str, order_id: str) -> None:

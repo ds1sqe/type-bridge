@@ -24,6 +24,7 @@ schema) and writes a ``type-bridge-perf-binding/v1`` report.
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import sys
@@ -32,17 +33,25 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import type_bridge_core
 from type_bridge_core import (
+    Count,
+    Matched,
     PlanAuthority,
     PyDatabase,
+    Rows,
     plan_authority,
 )
 
 from perf.drivers.workspace import PROFILE, SCOPE, Workspace, drop
-from type_bridge.plan import Count, Matched, Plan, Rows
+from perf.released.python import load_module
+
+if TYPE_CHECKING:
+    from type_bridge.plan import Plan, PlanBuilder
+
+_builder: Callable[[], PlanBuilder]
 
 FORMAT = "type-bridge-perf-pipelines/v1"
 BINDING_FORMAT = "type-bridge-perf-binding/v1"
@@ -106,7 +115,7 @@ BUYER, BOUGHT = _role(Purchase, "buyer"), _role(Purchase, "item")
 
 
 def insert_items(authority: PlanAuthority, prefix: str, numbers: range) -> Plan:
-    plan = Plan.builder()
+    plan = _builder()
     item_id = plan.input("item_id", "string")
     stock = plan.input("stock", "integer")
     price = plan.input("price", "integer")
@@ -117,7 +126,7 @@ def insert_items(authority: PlanAuthority, prefix: str, numbers: range) -> Plan:
 
 
 def fetch_by_key(authority: PlanAuthority, key: str) -> Plan:
-    plan = Plan.builder()
+    plan = _builder()
     item = plan.exact(Item)
     item_id = plan.input("item_id", "string")
     stock, price = plan.field(item, STOCK), plan.field(item, PRICE)
@@ -127,7 +136,7 @@ def fetch_by_key(authority: PlanAuthority, key: str) -> Plan:
 
 
 def fetch_filtered(authority: PlanAuthority) -> Plan:
-    plan = Plan.builder()
+    plan = _builder()
     item = plan.exact(Item)
     item_key, stock = plan.field(item, ITEM_ID), plan.field(item, STOCK)
     plan.where(stock.ge(FILTER_STOCK)).returning([item_key, stock])
@@ -135,7 +144,7 @@ def fetch_filtered(authority: PlanAuthority) -> Plan:
 
 
 def restock(authority: PlanAuthority, key: str) -> Plan:
-    plan = Plan.builder()
+    plan = _builder()
     item = plan.exact(Item)
     item_id = plan.input("item_id", "string")
     stock = plan.field(item, STOCK)
@@ -146,7 +155,7 @@ def restock(authority: PlanAuthority, key: str) -> Plan:
 
 
 def delete_item(authority: PlanAuthority, key: str) -> Plan:
-    plan = Plan.builder()
+    plan = _builder()
     item = plan.exact(Item)
     item_id = plan.input("item_id", "string")
     plan.where(plan.field(item, ITEM_ID).eq(item_id)).delete(item)
@@ -155,14 +164,14 @@ def delete_item(authority: PlanAuthority, key: str) -> Plan:
 
 
 def owners(authority: PlanAuthority) -> Plan:
-    plan = Plan.builder()
+    plan = _builder()
     plan.insert(Item).field(ITEM_ID, "I1").field(STOCK, 1_000_000).field(PRICE, 1)
     plan.insert(Account).field(ACCOUNT_ID, "A1").field(BALANCE, 1_000_000_000)
     return plan.build(authority)
 
 
 def doctors(authority: PlanAuthority) -> Plan:
-    plan = Plan.builder()
+    plan = _builder()
     name = plan.input("name", "string")
     plan.insert(Doctor).field(NAME, name).field(ON_CALL, True)
     for number in range(DOCTORS):
@@ -171,7 +180,7 @@ def doctors(authority: PlanAuthority) -> Plan:
 
 
 def purchase(authority: PlanAuthority, order: str) -> Plan:
-    plan = Plan.builder()
+    plan = _builder()
     item = plan.exact(Item)
     buyer = plan.exact(Account)
     order_id = plan.input("order_id", "string")
@@ -188,14 +197,14 @@ def purchase(authority: PlanAuthority, order: str) -> Plan:
 
 
 def touch(authority: PlanAuthority) -> Plan:
-    plan = Plan.builder()
+    plan = _builder()
     doctor = plan.exact(Doctor)
     plan.update(doctor, ON_CALL, plan.field(doctor, ON_CALL))
     return plan.build(authority)
 
 
 def orders(authority: PlanAuthority, prefix: str, rows: int) -> Plan:
-    plan = Plan.builder()
+    plan = _builder()
     item = plan.exact(Item)
     buyer = plan.exact(Account)
     order_id = plan.input("order_id", "string")
@@ -398,7 +407,12 @@ def binding(config: Config, declared: bytes) -> dict[str, object]:
 def main(argv: Sequence[str] | None = None) -> int:
     config = parse(argv, dict(os.environ))
     stages = _stage_reader()
-    workspace = Workspace.create(config.work_dir, config.cli, config.address, config.http_port)
+    workspace = Workspace.create(
+        config.work_dir, config.cli, config.address, config.http_port, python_models=True
+    )
+    global _builder
+    package = load_module(workspace.root / "generated/perf_models")
+    _builder = importlib.import_module("._legacy", package.__name__)._adapters.Plan.builder
     declared = workspace.declared()
     if config.binding:
         config.out.parent.mkdir(parents=True, exist_ok=True)

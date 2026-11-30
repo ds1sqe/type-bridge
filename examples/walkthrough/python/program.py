@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import asdict
 from typing import Any
 
-from walkthrough_models import (
+from walkthrough_models._legacy import (
     Account,
     Document,
     Item,
@@ -22,9 +22,9 @@ from walkthrough_models import (
     Sku,
     Stock,
 )
+from walkthrough_models._legacy._adapters import Database, ExecutionProgramExplanation, Plan
 
-from type_bridge import Database, debug
-from type_bridge.plan import ExecutionProgramExplanation, Plan
+from type_bridge import debug
 
 
 class Statements(logging.Handler):

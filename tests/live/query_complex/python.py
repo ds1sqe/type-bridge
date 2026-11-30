@@ -11,7 +11,7 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import Any
 
-from complex_models import (
+from complex_models._legacy import (
     Association,
     Company,
     Employment,
@@ -25,14 +25,14 @@ from complex_models import (
     count,
     schema_authority,
 )
-from complex_models import (
+from complex_models._legacy import (
     query as open_query,
 )
+from complex_models._legacy._adapters import Count, Database, ExecutionProgramExplanation, Plan
 from queries import queries
 from type_bridge_core import QueryExecutionResourceLimits, TypeBridgeError
 
-from type_bridge import Database, debug
-from type_bridge.plan import Count, ExecutionProgramExplanation, Plan
+from type_bridge import debug
 
 programs: list[dict[str, Any]] = []
 provider_statements: list[str] = []

@@ -37,7 +37,6 @@ from type_bridge_core import (
     QueryExecutionResourceLimits,
     TypeBridgeError,
     _StepProgram,
-    blocking,
 )
 
 from type_bridge import Database, Iid
@@ -1183,7 +1182,7 @@ def _run_sdk_queries_journey(
         entity_read_after_create = person_manager.get_by_iid(person_iids[0]) is not None
         relation_read_after_create = membership_manager.get_by_iid(membership_iid) is not None
 
-        direct_session = blocking(
+        direct_session = generated._adapters.blocking(
             generated.Person.query(
                 clean_db,
                 resources=generated.QueryExecutionResourceLimits(**_HISTORICAL_QUERY_POLICY),
@@ -1847,7 +1846,7 @@ def _run_sdk_queries_journey(
         remote_reducers = _sdk_queries_reducers(
             generated,
             remote_session,
-            blocking(remote_query),
+            generated._adapters.blocking(remote_query),
             remote_person,
             mark_plan,
         )
@@ -2300,7 +2299,7 @@ def generated_package(
                 raise AssertionError(f"supplied generated Python fixture is incomplete: {required}")
     monkeypatch.syspath_prepend(str(stage))
     importlib.invalidate_caches()
-    generated = importlib.import_module("generated_package")
+    generated = importlib.import_module("generated_package._legacy")
     generated_semantics = json.loads(generated.SEMANTIC_SCHEMA_FINGERPRINT_JSON)
     assert generated_semantics["semantic_profile"] == semantic_profile
     try:
@@ -2354,7 +2353,7 @@ def sdk_models_package(
         )
     monkeypatch.syspath_prepend(str(stage))
     importlib.invalidate_caches()
-    generated = importlib.import_module("generated_ordered")
+    generated = importlib.import_module("generated_ordered._legacy")
     semantics = json.loads(generated.SEMANTIC_SCHEMA_FINGERPRINT_JSON)
     assert semantics["semantic_profile"] == semantic_profile
     try:
@@ -2774,7 +2773,7 @@ def sdk_models_data_model_runtime_live(
     assert person_manager.get_by_iid(reused.iid) is not None
     person_manager.delete(reused)
 
-    resource_session = blocking(generated.Person.query(clean_db))
+    resource_session = generated._adapters.blocking(generated.Person.query(clean_db))
     resource_person = resource_session.exact(generated.Person)
     filter_resource = resource_session.select(resource_person).where(
         resource_person.field(generated.Person.identifier).eq(generated.Identifier("data-ada"))
@@ -3107,7 +3106,7 @@ def test_sdk_serialization_live(
     person_manager.insert(person)
     employment_manager.insert(employment)
 
-    direct_session = blocking(generated.Employment.query(clean_db))
+    direct_session = generated._adapters.blocking(generated.Employment.query(clean_db))
     direct_employment_var = direct_session.exact(generated.Employment)
     direct_person_var = direct_session.exact(generated.Person)
     direct_employment, direct_person = (
@@ -3123,7 +3122,7 @@ def test_sdk_serialization_live(
     direct_person_bytes = direct_person.encode_snapshot()
     direct_employment_bytes = direct_employment.encode_snapshot()
 
-    models = importlib.import_module(f"{generated.__name__}.models")
+    models = importlib.import_module("..models", generated.__package__)
     hydrated = models.Person.decode_snapshot(direct_person_bytes)
     assert hydrated.iid == direct_person.iid
     assert hydrated.encode_snapshot() == direct_person_bytes
@@ -3149,7 +3148,7 @@ def test_sdk_serialization_live(
 
     generated_file = generated.__file__
     assert generated_file is not None
-    stage = Path(generated_file).resolve().parent.parent
+    stage = Path(generated_file).resolve().parents[2]
     authority = (stage / "schema-authority-ordered.json").read_bytes()
     remote_port = _free_port()
     server = subprocess.Popen(
@@ -3267,7 +3266,7 @@ def test_generated_step_subtype_default_live(
         'has manager_note "Lead";',
         transaction_type="write",
     )
-    models = importlib.import_module(f"{generated_package.__name__}.models")
+    models = importlib.import_module("generated_package.models")
     employee = models.Employee
     with clean_db.read() as tx:
         inclusive = tx.stage(employee.where(employee.party_name == "Staff"))
@@ -3308,7 +3307,7 @@ def test_generated_step_relation_subtype_default_live(
         "$container isa container, links (item: $event);",
         transaction_type="write",
     )
-    models = importlib.import_module(f"{generated_package.__name__}.models")
+    models = importlib.import_module("generated_package.models")
     relation = models.Membership
     with clean_db.read() as tx:
         family = tx.stage(relation.all())
@@ -3331,7 +3330,7 @@ def test_generated_step_bulk_update_uses_target_row_live(
 ) -> None:
     _, provider_schema, _ = _acceptance_contract(clean_db)
     clean_db.execute_query(provider_schema.read_text(), transaction_type="schema")
-    models = importlib.import_module(f"{generated_package.__name__}.models")
+    models = importlib.import_module("generated_package.models")
     counter = models.Counter
     loaded = counter(counter_value=3)
     create = counter.insert(counter_value=loaded.counter_value)
@@ -3356,7 +3355,7 @@ def test_generated_step_bulk_update_uses_target_row_live(
 def test_generated_step_composition_live(clean_db: Database, generated_package: ModuleType) -> None:
     _, provider_schema, _ = _acceptance_contract(clean_db)
     clean_db.execute_query(provider_schema.read_text(), transaction_type="schema")
-    models = importlib.import_module(f"{generated_package.__name__}.models")
+    models = importlib.import_module("generated_package.models")
     for name in ("A", "B"):
         person = _make_generated_person(generated_package, name, 1)
         generated_package.Person.manager(clean_db).insert(person)
@@ -3390,7 +3389,7 @@ def test_generated_step_firing_live(
 ) -> None:
     _, schema, _ = _acceptance_contract(clean_db)
     clean_db.execute_query(schema.read_text(), transaction_type="schema")
-    m = importlib.import_module(f"{generated_package.__name__}.models")
+    m = importlib.import_module("generated_package.models")
     for name in ("A", "B"):
         person = _make_generated_person(generated_package, name, 7)
         generated_package.Person.manager(clean_db).insert(person)
@@ -3528,7 +3527,7 @@ def test_generated_step_async_policy_live(
 ) -> None:
     _, schema, _ = _acceptance_contract(clean_db)
     clean_db.execute_query(schema.read_text(), transaction_type="schema")
-    m = importlib.import_module(f"{generated_package.__name__}.models")
+    m = importlib.import_module("generated_package.models")
     counts = m.Counter.all()
     with ExitStack() as stack:
         if transport == "direct":
@@ -3697,7 +3696,7 @@ def shop_connections(
             owns order-id @card(0..1), owns quantity @card(0..1);""",
         transaction_type="schema",
     )
-    shop = importlib.import_module("shop")
+    shop = importlib.import_module("shop._legacy")
     m = importlib.import_module("shop.models")
     with ExitStack() as stack:
         if request.param == "direct":
@@ -3875,7 +3874,7 @@ def test_generated_temporal_fidelity_live(
     assert stored.val_date.canonical == "-0001-01-01"
     assert stored.val_duration.canonical == "P1M"
     assert stored.val_decimal.value == Decimal("0.0000001")
-    models = importlib.import_module(f"{generated.__name__}.models")
+    models = importlib.import_module("..models", generated.__package__)
     projected = models.Person.decode_snapshot(stored.encode_snapshot())
     assert projected.model_copy(deep=True) == projected
     read = models.Person.get("temporal-fidelity")
@@ -5280,7 +5279,8 @@ def _generated_proxy_server(
     authority = (
         Path(generated.__file__)
         .resolve()
-        .parent.joinpath("typebridge", "authority.json")
+        .parents[1]
+        .joinpath("typebridge", "authority.json")
         .read_bytes()
     )
     port = _free_port()
@@ -5429,7 +5429,7 @@ def test_generated_projection_round_trips_live_models(
     assert len(person.aliases) == 2
     assert person.iid
 
-    query_session = blocking(generated.Person.query(clean_db))
+    query_session = generated._adapters.blocking(generated.Person.query(clean_db))
     person_var = query_session.exact(generated.Person)
 
     scalar_predicates = (
@@ -5678,7 +5678,7 @@ def test_generated_projection_round_trips_live_models(
     )
 
     with clean_db.transaction("read") as transaction:
-        transaction_session = blocking(generated.Person.query(transaction))
+        transaction_session = generated._adapters.blocking(generated.Person.query(transaction))
         transaction_person_var = transaction_session.exact(generated.Person)
         transaction_query = transaction_session.select(transaction_person_var).where(
             transaction_person_var.field(generated.Person.identifier).eq(
@@ -5830,7 +5830,7 @@ def test_generated_projection_round_trips_live_models(
     assert type(stored_membership.member) is generated.Person
     assert stored_membership.member.iid == person.iid
 
-    membership_session = blocking(generated.Membership.query(clean_db))
+    membership_session = generated._adapters.blocking(generated.Membership.query(clean_db))
     membership_var = membership_session.exact(generated.Membership)
     # Membership is intentionally keyless. The shared plan contract permits
     # singular execution but rejects bounded-many windows without a stable key.
@@ -5975,7 +5975,7 @@ def test_generated_projection_round_trips_live_models(
     assert stored_employment.employee.iid == person.iid
     assert not hasattr(stored_employment, "member")
 
-    employment_session = blocking(generated.Employment.query(clean_db))
+    employment_session = generated._adapters.blocking(generated.Employment.query(clean_db))
     employment_var = employment_session.exact(generated.Employment)
     queried_employment = employment_session.select(employment_var).one()
     assert type(queried_employment) is generated.Employment
@@ -6090,7 +6090,7 @@ def test_generated_projection_round_trips_live_models(
     assert relation_attribute_owners[0].origin.iid == person.iid
     assert relation_attribute_owners[0].destination.iid == batch_people[0].iid
 
-    network_session = blocking(generated.NetworkLink.query(clean_db))
+    network_session = generated._adapters.blocking(generated.NetworkLink.query(clean_db))
     network_var = network_session.exact(generated.NetworkLink)
     queried_network = (
         network_session.select(network_var)
@@ -6201,7 +6201,7 @@ def test_generated_projection_round_trips_live_models(
     assert not isinstance(stored_event, generated.Event)
     assert stored_event.iid == event.iid
 
-    container_session = blocking(generated.Container.query(clean_db))
+    container_session = generated._adapters.blocking(generated.Container.query(clean_db))
     container_var = container_session.exact(generated.Container)
     queried_container = container_session.select(container_var).one()
     assert type(queried_container) is generated.Container
@@ -6214,7 +6214,7 @@ def test_generated_projection_round_trips_live_models(
     generated_file = generated.__file__
     assert generated_file is not None
     generated_path = Path(generated_file).resolve()
-    authority = generated_path.parent.parent.joinpath("schema-authority.json").read_bytes()
+    authority = generated_path.parents[2].joinpath("schema-authority.json").read_bytes()
     remote_port = _free_port()
     supplied_server = os.environ.get("TYPE_BRIDGE_SMOKE_SERVER")
     if supplied_server is None:
@@ -6570,9 +6570,8 @@ def test_generated_projection_round_trips_live_models(
         assert len(remote_requests) - requests_before_program == 10
 
         # Staged typed terminals share the write snapshot and survive their session.
-        from type_bridge_core import Pending
-
-        from type_bridge.plan import Plan
+        Plan = generated._adapters.Plan
+        Pending = generated._adapters.Pending
 
         proxy = generated.connect_proxy(f"http://127.0.0.1:{remote_port}")
         for key, transaction in (
@@ -6837,10 +6836,7 @@ def test_generated_raw_pair_live(
 
     assert generated.__file__ is not None
     authority = (
-        Path(generated.__file__)
-        .resolve()
-        .parent.parent.joinpath("schema-authority.json")
-        .read_bytes()
+        Path(generated.__file__).resolve().parents[2].joinpath("schema-authority.json").read_bytes()
     )
     supplied_server = os.environ.get("TYPE_BRIDGE_SMOKE_SERVER")
     command = (

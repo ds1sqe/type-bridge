@@ -4,7 +4,8 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import assert_type
 
-from generated_package import (
+from generated_package import models as inputs
+from generated_package._legacy import (
     Actor,
     Aliases,
     BatchWriteResult,
@@ -67,17 +68,16 @@ from generated_package import (
     qualifying_score,
     sum_,
 )
-from generated_package import models as inputs
-from generated_package import (
+from generated_package._legacy import (
     query as open_query,
 )
-from type_bridge_core import DynamicExpr, Pending
-from type_bridge_core import Transaction as StagedTransaction
+from generated_package._legacy._adapters import Database, Pending
+from generated_package._legacy._adapters import Transaction as StagedTransaction
+from type_bridge_core import DynamicExpr
 
 from type_bridge import Iid, steps
 from type_bridge import model_values as mv
 from type_bridge.model_values import FieldToken as InputField
-from type_bridge.session import Database
 
 
 def proxy_managers(proxy: ProxyConnection) -> None:

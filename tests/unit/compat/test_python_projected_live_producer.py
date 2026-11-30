@@ -160,7 +160,9 @@ def test_generated_package_with_foreign_semantic_digest_is_rejected(
 ) -> None:
     package_directory = tmp_path / "generated_projected"
     package_directory.mkdir()
-    initializer = package_directory / "__init__.py"
+    (package_directory / "__init__.py").touch()
+    (package_directory / "_legacy").mkdir()
+    initializer = package_directory / "_legacy" / "__init__.py"
     initializer.write_text("", encoding="utf-8")
     projection = object()
 

@@ -1057,7 +1057,8 @@ def test_core_sdist_requires_exact_native_and_cli_notices(tmp_path: Path, notice
 
 def test_root_artifacts_require_complete_source_inventory(tmp_path: Path) -> None:
     deep_public_file = "type_bridge/migration/state_schema.py"
-    assert len(SPECS["root"].wheel_members) == 22
+    assert len(SPECS["root"].wheel_members) == 23
+    assert "type_bridge/_explanation.py" in SPECS["root"].wheel_members
     assert {"type_bridge/model_values.py", "type_bridge/model_values.pyi"} <= SPECS[
         "root"
     ].wheel_members

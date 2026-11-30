@@ -5,7 +5,8 @@ import hashlib
 import json
 from dataclasses import dataclass
 
-from generated_reserved import (
+from generated_package._legacy._adapters import Database
+from generated_reserved._legacy import (
     BoundField,
     BoundRole,
     BoundVar,
@@ -15,8 +16,6 @@ from generated_reserved import (
     Shared,
 )
 from type_bridge_core import TypeBridgeError
-
-from type_bridge.session import Database
 
 _CAPABILITIES = sorted(
     [

@@ -19,7 +19,6 @@ import json
 import multiprocessing
 import os
 import subprocess
-import sys
 import threading
 import time
 import uuid
@@ -29,11 +28,12 @@ from dataclasses import dataclass
 from multiprocessing.synchronize import Barrier
 from pathlib import Path
 from queue import Empty
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from type_bridge_core import PlanAuthority, PyDatabase
 
-from type_bridge.plan import Count, Matched, Plan
+if TYPE_CHECKING:
+    from type_bridge.plan import Plan, PlanBuilder
 
 WORKSPACE = Path(__file__).parent / "workspace"
 SCOPE = "live-races"
@@ -146,6 +146,10 @@ def winners(outcomes: Iterable[Outcome]) -> int:
 
 
 # ------------------------------------------------------------------ tokens
+def _builder() -> PlanBuilder:
+    return importlib.import_module("race_models._legacy")._adapters.Plan.builder()
+
+
 # The generated token shapes, hand-made for the workspace schema.
 
 
@@ -181,7 +185,7 @@ def _role(owner: type[Any], relation: str, label: str) -> _Token:
 
 def purchase(authority: PlanAuthority, order: str, account: str) -> Plan:
     """The one-query purchase of item I1: stock and balance checked and taken."""
-    plan = Plan.builder()
+    plan = _builder()
     item = plan.exact(Item)
     buyer = plan.exact(Account)
     stock = plan.field(item, _field(Item, "stock"))
@@ -208,7 +212,7 @@ def off_call(authority: PlanAuthority, doctor: str, colleague: str, *, touch: bo
     there, so concurrent racers write-skew. With `touch` the plan also
     rewrites that ownership with its own value, which takes its lock.
     """
-    plan = Plan.builder()
+    plan = _builder()
     me = plan.exact(Doctor)
     other = plan.exact(Doctor)
     on_call = _field(Doctor, "on-call")
@@ -225,7 +229,7 @@ def off_call(authority: PlanAuthority, doctor: str, colleague: str, *, touch: bo
 
 def assign(authority: PlanAuthority, doctor: str, shift: str) -> Plan:
     """Assign `doctor` to `shift`; `plays assignee @card(0..1)` is the rule."""
-    plan = Plan.builder()
+    plan = _builder()
     assignee = plan.exact(Doctor)
     target = plan.exact(Shift)
     plan.where(plan.field(assignee, _field(Doctor, "name")).eq(doctor))
@@ -240,14 +244,14 @@ def assign(authority: PlanAuthority, doctor: str, shift: str) -> Plan:
 
 def claim_key(authority: PlanAuthority, stock: int) -> Plan:
     """Insert item K1; `item-id @key` lets one racer have it."""
-    plan = Plan.builder()
+    plan = _builder()
     plan.insert(Item).field(_field(Item, "item-id"), "K1").field(_field(Item, "stock"), stock)
     return plan.build(authority)
 
 
 def bulk_items(authority: PlanAuthority, prefix: str, rows: int) -> Plan:
     """Insert `rows` items with ids `prefix0`, `prefix1`, ..."""
-    plan = Plan.builder()
+    plan = _builder()
     item_id = plan.input("item_id", "string")
     plan.insert(Item).field(_field(Item, "item-id"), item_id)
     for number in range(rows):
@@ -257,7 +261,7 @@ def bulk_items(authority: PlanAuthority, prefix: str, rows: int) -> Plan:
 
 def count_of(authority: PlanAuthority, model: type[Any], **equal: str | int | bool) -> Plan:
     """Count `model` instances whose fields equal the given values."""
-    plan = Plan.builder()
+    plan = _builder()
     thing = plan.exact(model)
     for attribute, value in equal.items():
         plan.where(plan.field(thing, _field(model, attribute.replace("_", "-"))).eq(value))
@@ -371,6 +375,8 @@ def read_counts(
     target: Target, plans: Mapping[str, Callable[[PlanAuthority], Plan]]
 ) -> dict[str, int]:
     """Run count plans in one staged read transaction."""
+    Count = importlib.import_module("race_models._legacy")._adapters.Count
+
     db = connect(target)
     try:
         authority = authority_for(db, target)
@@ -402,6 +408,8 @@ def commit_alone(target: Target, plans: Callable[[PlanAuthority], list[Plan]]) -
 
 
 def _commit(tx: Any, pending: list[Any]) -> Outcome:
+    Matched = importlib.import_module("race_models._legacy")._adapters.Matched
+
     try:
         tx.commit()
     except Exception as error:  # noqa: BLE001 - the typed failure is the outcome
@@ -416,13 +424,11 @@ def _commit(tx: Any, pending: list[Any]) -> Outcome:
 # ------------------------------------------------------------------ racing
 
 
-def _ordinary_racer(
-    target: Target, mode: str, index: int, barrier: Barrier, stage: Path | None
-) -> Outcome:
+def _ordinary_racer(target: Target, mode: str, index: int, barrier: Barrier) -> Outcome:
     """Race eager raw, borrowed-manager and owned-manager commit paths."""
-    from type_bridge import Database
+    generated = importlib.import_module("race_models._legacy")
 
-    db = Database(target.address, target.database, http_port=target.http_port)
+    db = generated._adapters.Database(target.address, target.database, http_port=target.http_port)
     try:
         if mode == "raw-transaction":
             native = connect(target)
@@ -437,9 +443,6 @@ def _ordinary_racer(
                 tx.close()
                 native.close()
         else:
-            assert stage is not None
-            sys.path.insert(0, str(stage))
-            generated = importlib.import_module("race_models")
             if mode == "manager-owned":
                 manager = generated.Item.manager(db)
                 item = manager.filter(item_id=generated.ItemId("I1")).first()
@@ -470,7 +473,6 @@ def _racer(
     index: int,
     barrier: Barrier,
     results: Any,
-    manager_stage: Path | None = None,
 ) -> None:
     outcome = Outcome("error", detail="racer did not finish")
     try:
@@ -480,7 +482,7 @@ def _racer(
             "manager-explicit",
             "manager-owned",
         ):
-            outcome = _ordinary_racer(target, scenario, index, barrier, manager_stage)
+            outcome = _ordinary_racer(target, scenario, index, barrier)
             return
         db = connect(target)
         try:
@@ -501,15 +503,13 @@ def _racer(
         results.put((index, os.getpid(), outcome))
 
 
-def race(target: Target, scenario: str, *, manager_stage: Path | None = None) -> list[Outcome]:
+def race(target: Target, scenario: str) -> list[Outcome]:
     """Run one round: PROCESSES racers, one process and connection each."""
     context = multiprocessing.get_context("spawn")
     barrier = context.Barrier(PROCESSES)
     results = context.Queue()
     processes = [
-        context.Process(
-            target=_racer, args=(target, scenario, index, barrier, results, manager_stage)
-        )
+        context.Process(target=_racer, args=(target, scenario, index, barrier, results))
         for index in range(PROCESSES)
     ]
     for process in processes:

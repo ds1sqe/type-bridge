@@ -2,7 +2,8 @@ import asyncio
 import os
 import time
 
-from callback_models import Gender, Person, QuerySession, open_migration_catalog
+from callback_models import open_migration_catalog
+from callback_models._legacy import Gender, Person, QuerySession
 from type_bridge_core import MigrationCancellation
 
 from type_bridge.migration import MigrationTransaction

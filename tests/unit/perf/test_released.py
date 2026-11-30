@@ -97,14 +97,16 @@ def test_workload_cleans_both_journal_generations(
     monkeypatch.setitem(
         sys.modules, "type_bridge", SimpleNamespace(Database=database, __version__="3.0.0")
     )
-    monkeypatch.setattr(workload, "generated_models", Mock())
+    package = Mock()
+    package.__name__ = "release_models"
+    monkeypatch.setattr(workload, "load_models", Mock(return_value=package))
     monkeypatch.setattr(workload, "run", Mock(return_value={name: [1] for name in workload.OPS}))
 
     assert (
         workload.main(
             [
                 "--version",
-                "head",
+                "2.3.3",
                 "--database",
                 "purchase",
                 "--models",

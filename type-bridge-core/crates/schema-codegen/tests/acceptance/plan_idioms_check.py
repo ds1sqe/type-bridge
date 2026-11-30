@@ -7,10 +7,10 @@ caller's names, so the two spellings are separate forms.
 
 import json
 
-from generated_idioms import Account, Item, ManyItem, Purchase, schema_authority
+from generated_idioms._legacy import Account, Item, ManyItem, Purchase, schema_authority
+from generated_idioms._legacy._adapters import Plan
 
 from type_bridge import Iid
-from type_bridge.plan import Plan
 
 with Plan():
     item = Item.match("I1").where(Item.stock > 0)

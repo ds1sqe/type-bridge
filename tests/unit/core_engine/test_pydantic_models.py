@@ -184,7 +184,10 @@ def test_native_temporal_inputs(generated: ModuleType) -> None:
 
 def test_construction_and_registries(generated: ModuleType) -> None:
     m = generated
-    legacy = importlib.import_module("input_models")
+    legacy = importlib.import_module("input_models._legacy")
+    assert "_legacy" not in importlib.import_module("input_models").__all__
+    assert legacy.Item is importlib.import_module("input_models._models").Item
+    assert legacy.Item is not m.Item
     item = m.Item(
         sku="abc", stock=2**63 - 1, tags=["a", "b"], get_="method", field_model_dump="value"
     )
@@ -270,7 +273,7 @@ def test_fill_skips_validation(
 
 def test_relation_create_player_forms(generated: ModuleType) -> None:
     m = generated
-    legacy = importlib.import_module("input_models")
+    legacy = importlib.import_module("input_models._legacy")
     with pytest.raises(ValidationError):
         m.ItemRef()
     a = m.Item(sku="a", stock=1)

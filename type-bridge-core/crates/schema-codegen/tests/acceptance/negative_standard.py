@@ -1,8 +1,7 @@
 """Comparing a field with None is rejected by where() in standard Pyright mode."""
 
-from generated_package import Person
-
-from type_bridge.session import Database
+from generated_package._legacy import Person
+from generated_package._legacy._adapters import Database
 
 query_session = Person.query(Database(address="localhost:1729", database="generated-query"))
 person_var = query_session.exact(Person)

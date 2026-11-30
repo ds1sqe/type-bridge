@@ -47,7 +47,7 @@ migrations:
 bindings:
   c:
     output: generated/c
-environments:
+{python_binding}environments:
   perf:
     database: {database}
     uri: {address}
@@ -68,14 +68,17 @@ class Workspace:
     cli: Path
     address: str
     http_port: int
+    python_models: bool = False
 
     @classmethod
-    def create(cls, work_dir: Path, cli: Path, address: str, http_port: int) -> Workspace:
+    def create(
+        cls, work_dir: Path, cli: Path, address: str, http_port: int, *, python_models: bool = False
+    ) -> Workspace:
         root = work_dir / "workspace"
         if root.exists():
             raise ValueError(f"work directory {work_dir} already holds a workspace")
         shutil.copytree(SCHEMA, root / "schema")
-        workspace = cls(root, cli, address, http_port)
+        workspace = cls(root, cli, address, http_port, python_models)
         workspace.point_at("unused")
         workspace.run("migration", "make", "--name", "initial")
         workspace.run("schema", "generate")
@@ -87,6 +90,9 @@ class Workspace:
             MANIFEST.format(
                 scope=SCOPE,
                 profile=PROFILE,
+                python_binding="  python:\n    output: generated/perf_models\n"
+                if self.python_models
+                else "",
                 database=database,
                 address=self.address,
                 port=self.http_port,

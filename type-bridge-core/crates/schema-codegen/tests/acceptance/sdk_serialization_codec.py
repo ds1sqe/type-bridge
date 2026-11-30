@@ -10,8 +10,8 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-import generated_ordered as generated
-import generated_ordered_foreign as foreign
+import generated_ordered._legacy as generated
+import generated_ordered_foreign._legacy as foreign
 
 from type_bridge import Iid
 

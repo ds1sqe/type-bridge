@@ -3,7 +3,8 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import type_bridge_core
-from generated_package import (
+from generated_package import models as inputs
+from generated_package._legacy import (
     Actor,
     BoundVar,
     Container,
@@ -36,13 +37,12 @@ from generated_package import (
     qualifying_score,
     sum_,
 )
-from generated_package import models as inputs
+from generated_package._legacy._adapters import Database
+from generated_package._legacy._adapters import Transaction as StagedTransaction
 from type_bridge_core import DynamicExpr
-from type_bridge_core import Transaction as StagedTransaction
 
 import type_bridge
 from type_bridge import Iid
-from type_bridge.session import Database
 
 
 def person(identifier: Identifier) -> Person:

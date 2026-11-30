@@ -16,7 +16,7 @@ from types import ModuleType, SimpleNamespace
 from typing import Any, Literal, cast
 
 import pytest
-from type_bridge_core import Exists, Matched
+from type_bridge_core import Exists, Matched, ProxyConnection
 
 import type_bridge.plan as plan_module
 from tests.unit.typed_query import test_plan_builder as golden
@@ -99,13 +99,26 @@ def _models() -> ModuleType:
 
 @pytest.fixture
 def program(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
-    monkeypatch.setitem(sys.modules, "docs_purchase_models", _models())
+    models = _models()
+    models.__dict__["_adapters"] = SimpleNamespace(
+        **vars(plan_module) | {"Database": Database, "ProxyConnection": ProxyConnection}
+    )
+    monkeypatch.setitem(sys.modules, "docs_purchase_models._legacy", models)
     monkeypatch.setenv("TYPE_BRIDGE_SDK_WRITES_PYTHON_PACKAGE", "docs_purchase_models")
     return _load(PURCHASE / "python/program.py", "docs_purchase_program")
 
 
 @pytest.fixture
-def recovery() -> ModuleType:
+def recovery(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    adapters = ModuleType("purchase_models._legacy._adapters")
+    adapters.__dict__.update(
+        Database=Database,
+        Exists=Exists,
+        Matched=Matched,
+        Plan=plan_module.Plan,
+        ProxyConnection=ProxyConnection,
+    )
+    monkeypatch.setitem(sys.modules, adapters.__name__, adapters)
     return _load(PURCHASE / "python/recovery.py", "docs_purchase_recovery")
 
 

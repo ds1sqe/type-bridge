@@ -194,9 +194,11 @@ def _publish_report(path: Path, report: object) -> None:
 
 def _load_package(package_root: Path, name: str) -> ModuleType:
     package_directory = package_root / name
-    initializer = package_directory / "__init__.py"
+    initializer = package_directory / "_legacy" / "__init__.py"
     for path, label, directory in (
         (package_directory, f"{name} package", True),
+        (package_directory / "__init__.py", "package initializer", False),
+        (initializer.parent, "private package", True),
         (initializer, f"{name} initializer", False),
     ):
         try:
@@ -209,7 +211,7 @@ def _load_package(package_root: Path, name: str) -> ModuleType:
     if str(package_root) not in sys.path:
         sys.path.insert(0, str(package_root))
     try:
-        package = importlib.import_module(name)
+        package = importlib.import_module(f"{name}._legacy")
     except ImportError as error:
         raise ProducerError("generated_package_import", f"{name} cannot be imported") from error
     package_file = getattr(package, "__file__", None)

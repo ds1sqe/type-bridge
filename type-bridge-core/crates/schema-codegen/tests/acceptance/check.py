@@ -147,7 +147,7 @@ def main() -> None:
     parity = json.loads((HERE.parent / "operator_parity.json").read_text())
     for accepted, name in ((True, "positive.py"), (False, "negative.py")):
         with (STAGE / name).open("a") as fixture:
-            fixture.write("\nfrom generated_package import PersonHandle\n\n")
+            fixture.write("\nfrom generated_package._legacy import PersonHandle\n\n")
             fixture.write(
                 "def operator_parity(person_var: BoundVar[Person], handle: PersonHandle) -> None:\n"
             )

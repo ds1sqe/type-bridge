@@ -44,7 +44,9 @@ CORE_REQUIRED_MEMBERS = frozenset(
         "type_bridge_core/py.typed",
     }
 )
-NEGATIVE_MARKER = re.compile(r"# E: (?P<marker>[a-z][a-z0-9_]*):(?P<rule>report[A-Za-z]+)$")
+NEGATIVE_MARKER = re.compile(
+    r"# E: (?P<marker>[a-z][a-z0-9_]*):(?P<rule>report[A-Za-z]+(?:,report[A-Za-z]+)*)$"
+)
 
 
 class RunnerError(RuntimeError):
@@ -336,7 +338,9 @@ def execute_pyright(
             completed.returncode == 0
             or foreign
             or set(actual) != set(expected)
-            or any(actual[line] != [rule] for line, rule in expected.items())
+            or any(
+                sorted(actual[line]) != sorted(rule.split(",")) for line, rule in expected.items()
+            )
         ):
             raise RunnerError(
                 "negative generated artifact Pyright consumer drifted:\n"

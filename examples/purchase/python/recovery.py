@@ -11,10 +11,9 @@ from __future__ import annotations
 import random
 import time
 
-from type_bridge_core import ProxyConnection
+from purchase_models._legacy._adapters import Database, Exists, Matched, Plan, ProxyConnection
 
-from type_bridge import CommitConflict, CommitOutcomeUnknown, Database
-from type_bridge.plan import Exists, Matched, Plan
+from type_bridge import CommitConflict, CommitOutcomeUnknown
 
 
 # --8<-- [start:direct]

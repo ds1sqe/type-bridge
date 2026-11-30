@@ -28,3 +28,12 @@ def load_module(path: Path, name: str | None = None) -> ModuleType:
         sys.modules.pop(name, None)
         raise
     return module
+
+
+def load_models(path: Path, name: str, version: str) -> ModuleType:
+    """Use the comparison API shipped by this wheel and generated package."""
+    package = load_module(path, name)
+    entry = f"{name}._legacy"
+    if version != "head" and importlib.util.find_spec(entry) is None:
+        return package
+    return importlib.import_module(entry)

@@ -59,15 +59,19 @@ def main() -> None:
     ):
         if hasattr(type_bridge, name):
             raise AssertionError(f"removed handwritten root export is present: {name}")
+    legacy = importlib.import_module("generated_package._legacy")
+    assert legacy.Person is importlib.import_module("generated_package._models").Person
+    assert legacy.Person is not importlib.import_module("generated_package.models").Person
     for name in ("Database", "Plan", "PlanBuilder"):
-        if not hasattr(type_bridge, name):
-            raise AssertionError(f"retained root operation is missing: {name}")
+        if not hasattr(legacy._adapters, name):
+            raise AssertionError(f"legacy staged operation is missing: {name}")
 
     locations: dict[str, list[str]] = {}
     for name, module, expected_root in (
         ("type_bridge", type_bridge, artifact_root),
         ("type_bridge_core", type_bridge_core, artifact_root),
         ("generated_package", generated, generated_root),
+        ("generated_package._legacy", legacy, generated_root),
     ):
         paths = module_paths(module)
         if not paths or not all(within(path, expected_root) for path in paths):

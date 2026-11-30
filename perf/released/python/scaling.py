@@ -18,7 +18,8 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
-load_module = runpy.run_path(str(Path(__file__).with_name("__init__.py")))["load_module"]
+loaders = runpy.run_path(str(Path(__file__).with_name("__init__.py")))
+load_module, load_models = loaders["load_module"], loaders["load_models"]
 
 
 def exchange(value):
@@ -298,7 +299,7 @@ def main():
     parser.add_argument("--config", type=Path, required=True)
     args = parser.parse_args()
     config = json.loads(args.config.read_text())
-    m = load_module(Path(config["models"]) / "release_models", "release_models")
+    m = load_models(Path(config["models"]) / "release_models", "release_models", config["version"])
     from typedb.driver import (
         Credentials,
         DriverOptions,

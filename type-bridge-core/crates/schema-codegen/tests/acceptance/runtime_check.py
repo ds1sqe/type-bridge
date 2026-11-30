@@ -12,22 +12,22 @@ from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
-import generated_identical as identical
-import generated_identical.models
+import generated_identical._legacy as identical
+import generated_identical.models as identical_inputs
 import generated_package._query as generated_query_module
-import generated_variant as variant
-import generated_variant.models
+import generated_variant._legacy as variant
+import generated_variant.models as variant_inputs
 import type_bridge_core
-from generated_ordered import CrudHook as OrderedCrudHook
-from generated_ordered import DirectConnectionPolicy as OrderedDirectConnectionPolicy
-from generated_ordered import Membership as OrderedMembership
-from generated_ordered import MembershipRef as OrderedMembershipRef
-from generated_ordered import Person as OrderedPerson
-from generated_ordered import PersonRef as OrderedPersonRef
-from generated_ordered import ProjectedModelManager as OrderedProjectedModelManager
-from generated_ordered import Tag as OrderedTag
-from generated_ordered import connect as ordered_connect
-from generated_package import (
+from generated_ordered._legacy import CrudHook as OrderedCrudHook
+from generated_ordered._legacy import DirectConnectionPolicy as OrderedDirectConnectionPolicy
+from generated_ordered._legacy import Membership as OrderedMembership
+from generated_ordered._legacy import MembershipRef as OrderedMembershipRef
+from generated_ordered._legacy import Person as OrderedPerson
+from generated_ordered._legacy import PersonRef as OrderedPersonRef
+from generated_ordered._legacy import ProjectedModelManager as OrderedProjectedModelManager
+from generated_ordered._legacy import Tag as OrderedTag
+from generated_ordered._legacy import connect as ordered_connect
+from generated_package._legacy import (
     PLAYING_FACTS,
     PROJECTION_FINGERPRINT_JSON,
     RUNTIME_PROJECTION_JSON,
@@ -71,11 +71,11 @@ from generated_package import (
     qualifying_score,
     sum_,
 )
-from generated_variant import Person as VariantPerson
-from type_bridge_core import TypeBridgeError, blocking
+from generated_package._legacy._adapters import Database, blocking
+from generated_variant._legacy import Person as VariantPerson
+from type_bridge_core import TypeBridgeError
 
 from type_bridge import Iid
-from type_bridge.session import Database
 
 
 @dataclass(frozen=True, slots=True)
@@ -2296,12 +2296,12 @@ finally:
 
 # A generated package exposes its embedded authority for the plan builder,
 # in both runtime resource variants; the package's own tokens build a plan.
-from generated_ordered import schema_authority as ordered_schema_authority  # noqa: E402
-from generated_package import Person as PlanPerson  # noqa: E402
-from generated_package import schema_authority  # noqa: E402
+from generated_ordered._legacy import schema_authority as ordered_schema_authority  # noqa: E402
+from generated_package._legacy import Person as PlanPerson  # noqa: E402
+from generated_package._legacy import schema_authority  # noqa: E402
+from generated_package._legacy._adapters import Plan  # noqa: E402
 
 from type_bridge import TypeBridgeError  # noqa: E402
-from type_bridge.plan import Plan  # noqa: E402
 
 assert schema_authority() is schema_authority()
 assert ordered_schema_authority() is ordered_schema_authority()
@@ -2372,11 +2372,11 @@ assert ValDuration(timedelta(seconds=-1)).canonical == "-PT1S"
 
 def check_step_registry_isolation() -> None:
     for condition in (
-        identical.models.Person.score > 0,
-        identical.models.Person.get("A").score > 0,
+        identical_inputs.Person.score > 0,
+        identical_inputs.Person.get("A").score > 0,
     ):
         try:
-            variant.models.Person.where(condition)
+            variant_inputs.Person.where(condition)
         except TypeBridgeError as exc:
             assert exc.code == "generated_token_package_mismatch"
         else:

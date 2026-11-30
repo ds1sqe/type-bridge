@@ -76,6 +76,45 @@ pub(super) fn render(
         ("py.typed".to_owned(), py_typed.to_vec()),
         (MIGRATION_HISTORY_BUNDLE_RESOURCE.to_owned(), Vec::new()),
     ];
+    // Both entries use the same installed models and schema authority. Keep
+    // recorder names separate from schema names (a schema can define Plan).
+    let legacy = b"from . import _adapters as _adapters
+from .. import *
+from .._runtime import (
+    decode_archive as decode_archive,
+    decode_archive_controlled as decode_archive_controlled,
+    encode_archive as encode_archive,
+    encode_archive_controlled as encode_archive_controlled,
+)
+";
+    for extension in ["py", "pyi"] {
+        files.push((format!("_legacy/__init__.{extension}"), legacy.to_vec()));
+    }
+    files.push((
+        "_legacy/_adapters.py".into(),
+        b"from type_bridge.plan import (
+    Count as Count,
+    Documents as Documents,
+    Exists as Exists,
+    ExecutionProgramExplanation as ExecutionProgramExplanation,
+    Expr as Expr,
+    Matched as Matched,
+    Pending as Pending,
+    Plan as Plan,
+    PlanBuilder as PlanBuilder,
+    PlanAnswer as PlanAnswer,
+    PlanCondition as PlanCondition,
+    PlanInput as PlanInput,
+    Rows as Rows,
+    StagedResultRef as StagedResultRef,
+    Transaction as Transaction,
+    Value as Value,
+)
+from type_bridge.session import Database as Database
+from type_bridge_core import ProxyConnection as ProxyConnection, blocking as blocking
+"
+        .to_vec(),
+    ));
     let mut bindings = String::new();
     for id in projection.emission().model_shells() {
         if matches!(id.kind(), TypeKind::Entity | TypeKind::Relation) {

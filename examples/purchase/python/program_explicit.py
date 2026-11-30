@@ -1,12 +1,15 @@
 """Core-builder equality oracles for the generated authoring examples."""
 
-from typing import Any
+from __future__ import annotations
 
-from type_bridge.plan import Plan
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from purchase_models._legacy._adapters import Plan
 
 
 def purchase(models: Any, authority: Any) -> Plan:
-    p = Plan.builder()
+    p = models._adapters.Plan.builder()
     item = p.exact(models.Item)
     item_key = p.field(item, models.Item.item_id)
     key = p.input("item_item_id_2", "string")
@@ -42,14 +45,14 @@ def purchase(models: Any, authority: Any) -> Plan:
 
 
 def touch(models: Any, authority: Any) -> Plan:
-    p = Plan.builder()
+    p = models._adapters.Plan.builder()
     doctor = p.exact(models.Doctor)
     p.update(doctor, models.Doctor.on_call, p.field(doctor, models.Doctor.on_call))
     return p.build(authority)
 
 
 def doctor(models: Any, authority: Any, on_call: bool) -> Plan:
-    p = Plan.builder()
+    p = models._adapters.Plan.builder()
     inserted = p.insert(models.Doctor)
     name = p.input("doctor_name", "string")
     state = p.input("doctor_on_call", "boolean")

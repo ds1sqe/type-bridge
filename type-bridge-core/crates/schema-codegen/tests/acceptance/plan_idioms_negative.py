@@ -1,6 +1,5 @@
-from generated_idioms import Account, Item, Many, ManyItem, Purchase
-
-from type_bridge.plan import Plan, StagedResultRef
+from generated_idioms._legacy import Account, Item, Many, ManyItem, Purchase
+from generated_idioms._legacy._adapters import Plan, StagedResultRef
 
 with Plan():
     item = Item.match("I1")

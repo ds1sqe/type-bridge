@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from complex_models import (
+from complex_models._legacy import (
     Assignment,
     Blocked,
     Company,
