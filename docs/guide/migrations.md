@@ -268,10 +268,18 @@ several latest common ancestors and the path crosses a join,
 `migration_merge_common_cut_unproven` names the migration that would be
 copied and the head that would receive it.
 
-Keep one merge and re-author the other's follow-up work on top of it if the
-other merge is unpublished. Keep files already applied in an environment.
-To avoid creating two joins, rebase an unpublished linear branch before
-merging.
+If each merge is already applied in its own environment, merging the two
+joins is not yet supported. Choose one merge to keep. In every environment
+that applied the other merge, run `type-bridge migration rollback
+--environment E --remove app/name --execute`. Repeat `--remove` for the
+join, the arm that database applied (if any), and every applied migration
+that followed it. Add each required `--approve app/name`. If any removal
+is irreversible, keep the heads apart and retain the applied files.
+
+Once the second merge and its follow-up work are rolled back everywhere,
+or if they were never applied, delete the second merge's join, arms, and
+follow-up files. Re-author the follow-up work on the kept merge. To avoid
+creating two joins, rebase an unpublished linear branch before merging.
 
 ## Rebase an unpublished branch
 

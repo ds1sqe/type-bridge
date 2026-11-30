@@ -1047,9 +1047,17 @@ first with `migration_merge_ambiguous_base`. When the tips declare the same
 schema, the apply walk can refuse with `migration_apply_join_unreachable`
 if neither arm reaches the join from the common frontier. If the walk
 succeeds through a join but could copy a data step or backfill from that
-multi-member frontier, the guard above refuses the merge. Where the second
-merge is unpublished, keep the first and re-author the second's follow-up
-work on top of it. Preserve migrations already applied in an environment.
+multi-member frontier, the guard above refuses the merge.
+
+When both joins are already applied in separate environments, merging them
+is not yet supported. Keep one merge. In every environment that applied
+the second, use `migration rollback --environment E --remove app/name
+--execute`, repeating `--remove` for the join, its applied arm (if any),
+and all applied descendants, with any required `--approve app/name`.
+If any removal is irreversible, keep the heads apart and retain the applied
+files. Once those migrations are rolled back everywhere, or if they were
+never applied, delete the second merge's join, arms, and follow-up files.
+Re-author the follow-up work on top of the kept merge.
 
 Arms are ordinary manifests for approval: an arm carrying the other side's
 destructive, backfill or data steps is approved by its own identity in every
