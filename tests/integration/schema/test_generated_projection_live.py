@@ -21,6 +21,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import ExitStack, contextmanager
 from dataclasses import make_dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -3267,37 +3268,25 @@ def test_generated_step_subtype_default_live(
     )
     models = importlib.import_module(f"{generated_package.__name__}.models")
     employee = models.Employee
-    registry = employee.__tb_registry__
-    family = employee.where(employee.party_name == "Staff")
-    pin = models.Party.get("M")
-    pinned = _StepProgram(pin._thing.step(), registry)
-    assert json.loads(pinned.result_json())["kind"] == "optional"
-    with clean_db.staged_transaction("read") as tx:
-        inclusive = _StepProgram(family._thing.step(), registry).stage(tx)
-        exact = _StepProgram(employee.exact()._thing.step(), registry).stage(tx)
-        lookup = pinned.stage(tx)
-        missing = _StepProgram(models.Party.get("missing")._thing.step(), registry).stage(tx)
+    with clean_db.read() as tx:
+        inclusive = tx.stage(employee.where(employee.party_name == "Staff"))
+        exact = tx.stage(employee.exact())
+        lookup = tx.stage(models.Party.get("M"))
+        missing = tx.stage(models.Party.get("missing"))
 
-    rows = inclusive.model_rows()
+    rows = inclusive.result()
     assert len(rows) == 2 and {type(row) for row in rows} == {employee, models.Manager}
-    (direct,) = exact.model_rows()
+    (direct,) = exact.result()
     assert type(direct) is employee
-    (manager,) = lookup.model_rows()
+    manager = lookup.result()
     assert type(manager) is models.Manager
     assert isinstance(manager, employee)
-    assert getattr(manager, "manager_note").value == "Lead"
-    assert missing.model_rows() == []
-    assert {getattr(row, "iid") for row in rows} == {
-        getattr(direct, "iid"),
-        getattr(manager, "iid"),
-    }
-
-    with clean_db.staged_transaction("write") as tx:
-        updated = _StepProgram(employee.all().set(rank=employee.rank + 1)._step, registry).stage(tx)
-    assert json.loads(updated.outcome_json())["rows"] == 2
-    with clean_db.staged_transaction("read") as tx:
-        current = _StepProgram(employee.all()._thing.step(), registry).stage(tx)
-    assert {type(row): getattr(row, "rank").value for row in current.model_rows()} == {
+    assert manager.manager_note.value == "Lead"
+    assert missing.result() is None
+    assert {row.iid for row in rows} == {direct.iid, manager.iid}
+    updated = clean_db.write(employee.all().set(rank=employee.rank + 1))
+    assert len(updated) == 2
+    assert {type(row): row.rank.value for row in clean_db.read(employee.all())} == {
         employee: 2,
         models.Manager: 3,
     }
@@ -3320,18 +3309,16 @@ def test_generated_step_relation_subtype_default_live(
     )
     models = importlib.import_module(f"{generated_package.__name__}.models")
     relation = models.Membership
-    with clean_db.staged_transaction("read") as tx:
-        family = _StepProgram(relation.all()._thing.step(), relation.__tb_registry__).stage(tx)
-        exact = _StepProgram(relation.exact()._thing.step(), relation.__tb_registry__).stage(tx)
-        references = _StepProgram(
-            models.Container.all()._thing.step(), relation.__tb_registry__
-        ).stage(tx)
-    (container,) = references.model_rows()
+    with clean_db.read() as tx:
+        family = tx.stage(relation.all())
+        exact = tx.stage(relation.exact())
+        references = tx.stage(models.Container.all())
+    (container,) = references.result()
     (event,) = getattr(container, "item")
     assert type(event) is models.EventRef and event.iid is not None
-    rows = family.model_rows()
+    rows = family.result()
     assert len(rows) == 2 and {type(row) for row in rows} == {relation, models.Employment}
-    (membership,) = exact.model_rows()
+    (membership,) = exact.result()
     assert type(membership) is relation
     for row in rows:
         player = getattr(row, "employee" if type(row) is models.Employment else "member")
@@ -3393,6 +3380,147 @@ def test_generated_step_composition_live(clean_db: Database, generated_package: 
     assert len(json.loads(summary.outcome_json())["rows"]) == 1
 
 
+@pytest.mark.parametrize("transport", ["direct", "proxy"])
+def test_generated_step_firing_live(
+    clean_db: Database,
+    generated_package: ModuleType,
+    tmp_path: Path,
+    transport: str,
+) -> None:
+    _, schema, _ = _acceptance_contract(clean_db)
+    clean_db.execute_query(schema.read_text(), transaction_type="schema")
+    m = importlib.import_module(f"{generated_package.__name__}.models")
+    for name in ("A", "B"):
+        person = _make_generated_person(generated_package, name, 7)
+        generated_package.Person.manager(clean_db).insert(person)
+    clean_db.execute_query(
+        'match $p isa person, has identifier "A"; insert $e isa event, links (subject: $p); '
+        "$r isa container, links (item: $e);",
+        transaction_type="write",
+    )
+    with ExitStack() as stack:
+        if transport == "proxy":
+            endpoint = stack.enter_context(
+                _generated_proxy_server(
+                    clean_db, generated_package, tmp_path, tmp_path / "requests.jsonl"
+                )
+            )
+            db = m.connect_proxy(endpoint)
+        else:
+            db = m.connect(
+                m.DirectConnectionPolicy(
+                    clean_db.address,
+                    clean_db.database_name,
+                    http_port=clean_db.http_port,
+                    username=clean_db.username,
+                    password=clean_db.password,
+                )
+            )
+            stack.callback(db.close)
+
+        people = m.Person.all()
+        events = m.Event.where(m.Event.subject == people)
+        with db.read() as tx:
+            grouped = tx.stage(
+                people.group_by(people.score).reduce(m.count(), m.sum_(people.score))
+            )
+            global_ = tx.stage(people.reduce(m.count(), m.mean(people.score)))
+            amounts = tx.stage(
+                people.reduce(m.mean(people.val_decimal), m.median(people.val_decimal))
+            )
+            count = tx.stage(people.count())
+            exists = tx.stage(people.exists())
+            with pytest.raises(TypeBridgeError) as early:
+                count.result()
+            assert early.value.code == "transaction_not_committed"
+        assert count.result() == 2 and exists.result() is True
+        assert global_.result() == (2, 7.0)
+        assert all(
+            type(amount) is Decimal and amount == Decimal("3.5") for amount in amounts.result()
+        )
+        ((key, totals),) = grouped.result()
+        assert type(key) is m.Score and key.value == 7 and totals == (2, 14)
+        ((computed, count_tuple),) = db.read(people.group_by(people.score * 2).reduce(m.count()))
+        assert computed.value == 14 and count_tuple == (2,)
+        pin = m.Person.get("A")
+        (person,) = db.read(m.select(pin))
+        assert type(person) is m.Person and person.iid is not None
+        assert db.read(m.select(m.Person.get("missing"))) is None
+        assert db.read(m.select(pin.identifier, pin.score)) == [("A", 7)]
+        assert db.read(m.select(pin.iid)) == [(person.iid,)]
+        scalars = m.select(
+            pin.val_bool,
+            pin.val_date,
+            pin.val_datetime,
+            pin.val_datetime_tz,
+            pin.val_duration,
+            pin.val_decimal,
+            pin.val_double,
+            pin.score * 2,
+        )
+        assert db.read(scalars) == [
+            (
+                True,
+                date(2026, 7, 29),
+                datetime(2026, 7, 29),
+                datetime(2026, 7, 29, tzinfo=UTC),
+                timedelta(seconds=3),
+                Decimal("3.5"),
+                3.5,
+                14,
+            )
+        ]
+        container = db.read(m.Container.all().one())
+        (reference,) = container.item
+        assert type(reference) is m.EventRef and reference.iid is not None
+        assert db.read(people.sort(people.identifier).first()) == person
+        for scope, expected in ((m.collect, []), (m.optional, None)):
+            by_name = {
+                p.identifier.value: related
+                for p, related in db.read(m.select(people, scope(events)))
+            }
+            assert by_name["B"] == expected
+            event = by_name["A"][0] if scope is m.collect else by_name["A"]
+            assert type(event) is m.Event and event.subject.identifier.value == "A"
+
+        with db.write() as tx:
+            created = tx.stage(m.Counter.insert(counter_value=3))
+            scan = tx.stage(m.Counter.all())
+        counter = created.result()
+        assert type(counter) is m.Counter and counter.iid is not None and not counter.deleted
+        assert scan.result() == [counter]
+        assert (
+            db.write(m.Counter.insert(counter_value=counter.counter_value))[0].counter_value.value
+            == 3
+        )
+        with pytest.raises(TypeBridgeError) as refused:
+            db.read(m.Counter.all().delete())
+        assert refused.value.code == "staged_read_only"
+        discarded = None
+        with pytest.raises(LookupError):
+            with db.write() as tx:
+                discarded = tx.stage(m.Counter.all().delete())
+                raise LookupError
+        assert discarded is not None
+        with pytest.raises(TypeBridgeError):
+            discarded.result()
+        failed = None
+        with pytest.raises(TypeBridgeError):
+            with db.write() as tx:
+                failed = tx.stage(m.Counter.all().set(counter_value=9).one())
+        assert failed is not None
+        with pytest.raises(TypeBridgeError):
+            failed.result()
+        assert db.read(m.Counter.all().count()) == 2
+        removed = db.write(m.Counter.all().delete())
+        assert len(removed) == 2 and all(
+            row.deleted and row.counter_value.value == 3 for row in removed
+        )
+        assert db.read(m.Counter.all()) == []
+        empty = m.Counter.all()
+        assert db.read(empty.reduce(m.count(), m.min_(empty.counter_value))) == (0, None)
+
+
 def test_generated_temporal_fidelity_live(
     clean_db: Database,
     generated_package: ModuleType,
@@ -3429,9 +3557,7 @@ def test_generated_temporal_fidelity_live(
     projected = models.Person.decode_snapshot(stored.encode_snapshot())
     assert projected.model_copy(deep=True) == projected
     read = models.Person.get("temporal-fidelity")
-    with clean_db.staged_transaction("read") as tx:
-        pending = _StepProgram(read._thing.step(), models.Person.__tb_registry__).stage(tx)
-    (from_step,) = pending.model_rows()
+    from_step = clean_db.read(read)
     assert from_step == projected
     assert getattr(from_step, "model_dump")() == projected.model_dump()
     assert math.copysign(1.0, getattr(from_step, "val_double").value) == -1.0
@@ -4814,6 +4940,20 @@ def test_generated_managers_share_direct_and_http_proxy_terminals(
         ]
 
     direct = program(clean_db, remote=False)
+    with _generated_proxy_server(clean_db, generated, tmp_path, trace) as endpoint:
+        proxy = generated.connect_proxy(endpoint)
+        assert program(proxy, remote=True) == direct
+        events = [json.loads(line) for line in trace.read_text().splitlines()]
+        assert sum(event["event"] == "request" for event in events) == 44
+        assert (
+            sum(event["event"] == "commit" and event["kind"] == "write" for event in events) == 20
+        )
+
+
+@contextmanager
+def _generated_proxy_server(
+    clean_db: Database, generated: ModuleType, tmp_path: Path, trace: Path
+) -> Iterator[str]:
     assert generated.__file__ is not None
     authority = (
         Path(generated.__file__)
@@ -4836,7 +4976,7 @@ def test_generated_managers_share_direct_and_http_proxy_terminals(
             "staged_smoke_server",
         ]
     )
-    with (tmp_path / "manager-server.log").open("w+") as server_log:
+    with (tmp_path / "staged-server.log").open("w+") as server_log:
         server = subprocess.Popen(
             command,
             cwd=ROOT if supplied_server else CORE,
@@ -4857,17 +4997,10 @@ def test_generated_managers_share_direct_and_http_proxy_terminals(
         )
         try:
             _wait_for_port(port, server, timeout=300)
-            proxy = generated.connect_proxy(f"http://127.0.0.1:{port}")
-            assert program(proxy, remote=True) == direct
-            events = [json.loads(line) for line in trace.read_text().splitlines()]
-            assert sum(event["event"] == "request" for event in events) == 44
-            assert (
-                sum(event["event"] == "commit" and event["kind"] == "write" for event in events)
-                == 20
-            )
+            yield f"http://127.0.0.1:{port}"
         except BaseException:
             server_log.seek(0)
-            print(f"manager server status={server.poll()}: {server_log.read()}")
+            print(f"staged server status={server.poll()}: {server_log.read()}")
             raise
         finally:
             server.terminate()

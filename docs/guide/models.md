@@ -189,3 +189,32 @@ For example, a raw insert after a matching prefix returns a model or
 `explain()` returns an `ExecutionProgramExplanation` built offline from
 the core’s program JSON. Its fingerprint, ordered steps and statement
 bounds describe the compiled program for the installed schema.
+
+## Firing Python steps
+
+Import `connect` and `DirectConnectionPolicy` from the generated model
+package for a direct connection. Use `connect_proxy(endpoint, headers=...)`
+from the same package for an HTTP proxy. Both handles accept the same steps.
+
+```python
+from inventory.models import DirectConnectionPolicy, Item, connect
+
+db = connect(DirectConnectionPolicy("localhost:1729", "inventory"))
+try:
+    item = db.read(Item.get("ABC"))
+    with db.write() as tx:
+        changed = tx.stage(Item.get("ABC").set(stock=5))
+        total = tx.stage(Item.all().count())
+    updated_items = changed.result()
+    inventory_size = total.result()
+finally:
+    db.close()
+```
+
+`db.read(statement)` and `db.write(statement)` each commit one transaction
+and return its typed result. To commit multiple statements together, use
+`with db.read() as tx` or `with db.write() as tx`. The transaction runs
+staged statements in order on clean exit. Read each handle with
+`result()` after the block succeeds. An exception in the block discards
+the staged work. Models returned by a delete have `deleted == True` and
+retain their fields and IID from before deletion.

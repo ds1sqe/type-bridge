@@ -299,6 +299,12 @@ class Model(BaseModel):
     __model_form__: ClassVar[str] = "complete"
     __type_id__: ClassVar[str]
     _iid: Iid | None = PrivateAttr(default=None)
+    _deleted: bool = PrivateAttr(default=False)
+
+    @property
+    def deleted(self) -> bool:
+        """Whether this snapshot was returned by a delete."""
+        return self._deleted
 
     @property
     def iid(self) -> Iid | None:
@@ -437,7 +443,7 @@ def _supports_direct_fill() -> bool:
         and not vars(probe)
         and probe.__pydantic_fields_set__ == set()
         and probe.__pydantic_extra__ is None
-        and probe.__pydantic_private__ == {"_iid": None}
+        and probe.__pydantic_private__ == {"_iid": None, "_deleted": False}
     )
 
 

@@ -1147,14 +1147,14 @@ pub(super) fn emit(
     } else {
         ""
     };
-    let registry_stub = if functions {
-        "from type_bridge_core import _ModelRegistry  # pyright: ignore[reportPrivateUsage]\n_registry: _ModelRegistry\n"
-    } else {
-        ""
-    };
+    init.push_str("from .._runtime import connect as _native_direct, DirectConnectionPolicy as DirectConnectionPolicy, DirectTlsMode as DirectTlsMode\nfrom .._query import connect_proxy as _native_proxy\nfrom type_bridge._step_connection import _direct_factory, _proxy_factory  # pyright: ignore[reportPrivateUsage]\n");
+    let factories = "connect = _direct_factory(_native_direct, _registry)\nconnect_proxy = _proxy_factory(_native_proxy, _registry)\n";
+    let registry_stub = "from type_bridge_core import _ModelRegistry  # pyright: ignore[reportPrivateUsage]\n_registry: _ModelRegistry\n";
     files.push((
         "models/__init__.pyi".into(),
-        finish(format!("{init}{functions_import}{registry_stub}")),
+        finish(format!(
+            "{init}{functions_import}{registry_stub}{factories}"
+        )),
     ));
     init.push_str("from .._schema import SEMANTIC_SCHEMA_FINGERPRINT_JSON as _semantic, PROJECTION_FINGERPRINT_JSON as _fingerprint\nfrom .._authority import SCHEMA_AUTHORITY_BYTES as _authority\nfrom .._schema import RUNTIME_PROJECTION_JSON as _projection\nfrom type_bridge.model_values import _install  # pyright: ignore[reportPrivateUsage]\n");
     // Structs still belong to the existing struct API; register independent
@@ -1195,6 +1195,7 @@ pub(super) fn emit(
     if !structs.is_empty() {
         writeln!(init, "del {}", structs.join(", ")).unwrap();
     }
+    init.push_str(factories);
     init.push_str(functions_import);
     files.push(("models/__init__.py".into(), finish(init)));
     Ok(files)

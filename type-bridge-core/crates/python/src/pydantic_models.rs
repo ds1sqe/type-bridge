@@ -338,6 +338,7 @@ impl FillLayout {
         let instance = allocator.bind(py).call1((self.class.bind(py),))?;
         let private = PyDict::new(py);
         private.set_item(pyo3::intern!(py, "_iid"), iid)?;
+        private.set_item(pyo3::intern!(py, "_deleted"), false)?;
         // SAFETY: fields is a live dictionary. PySet_New copies its actual keys.
         let supplied =
             unsafe { Bound::from_owned_ptr_or_err(py, pyo3::ffi::PySet_New(fields.as_ptr()))? };

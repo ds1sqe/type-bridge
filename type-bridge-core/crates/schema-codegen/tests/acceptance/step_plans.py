@@ -1,7 +1,7 @@
 """Projection columns, terminal result types and read/write composition."""
 
 from decimal import Decimal
-from typing import Protocol, assert_type
+from typing import assert_type
 
 from input_models.models import (
     Item,
@@ -23,15 +23,17 @@ from input_models.models import (
 )
 
 from type_bridge.plan import ExecutionProgramExplanation
-from type_bridge.steps import Plan, ReadPlan
+from type_bridge.steps import Staged, StepConnection
 
 
-class Connection(Protocol):
-    def read[T](self, statement: ReadPlan[T]) -> T: ...
-    def write[T](self, statement: Plan[T]) -> T: ...
-
-
-def result_types(db: Connection) -> None:
+def result_types(db: StepConnection) -> None:
+    with db.write() as tx:
+        inserted = tx.stage(Item.insert(sku="new", stock=1))
+        assert_type(inserted, Staged[Item])
+    assert_type(inserted.result(), Item)
+    with db.read() as tx_read:
+        found = tx_read.stage(Item.get("new"))
+    assert_type(found.result(), Item | None)
     i = Item.all()
     p = Purchase.where(Purchase.product == i)
     a = Item.get("A")
@@ -101,9 +103,11 @@ def result_types(db: Connection) -> None:
     assert_type(db.write(select(i, i, i, i, i, i, i, i, write)), list[tuple[object, ...]])
 
 
-def rejected(db: Connection) -> None:
+def rejected(db: StepConnection) -> None:
     i = Item.all()
     w = i.set(stock=0)
+    with db.read() as tx:
+        tx.stage(w)  # E: read_block_write:reportArgumentType
     db.read(plan(w, i))  # E: write_prefix:reportArgumentType
     db.read(select(i, w))  # E: write_column:reportArgumentType
     db.read(select(i, i, i, i, i, i, i, i, w))  # E: wide_write_column:reportArgumentType

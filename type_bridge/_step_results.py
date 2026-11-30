@@ -7,7 +7,7 @@ from collections.abc import Callable
 from copy import copy
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Self, overload
+from typing import Self, cast, overload
 
 from type_bridge_core import _error, _Step, _step_plan, _StepProgram, _StepValue
 
@@ -101,10 +101,41 @@ def std(field: _Number) -> Reduction[float | None]:
     return Reduction("std", field)
 
 
+# None denotes a bare model. A projection carries a slot for each column.
+type _Layout = tuple[tuple[str, type[object] | None] | None, ...] | None
+
+
+def _slot(field: _Scalar, *, nominal: bool = False) -> tuple[str, type[object] | None]:
+    if not isinstance(field, (s.mv.Attribute, s.mv.Many)):
+        raise _error("query_plan_step_value_unbound")
+    cls = cast(s.mv.Attribute | s.mv.Many[s.mv.Attribute], field)._attribute_type
+    domain = "iid" if cls is s.mv._Iid else field._domain
+    return domain, cls if nominal else None
+
+
+def _reduction_layout(keys: tuple[_Scalar, ...], terms: tuple[Reduction[object], ...]) -> _Layout:
+    slots = [_slot(key, nominal=True) for key in keys]
+    for term in terms:
+        domain = term._field._domain if term._field is not None else "integer"
+        if term._name == "std" or (term._name in ("mean", "median") and domain != "decimal"):
+            domain = "double"
+        slots.append((domain, None))
+    return tuple(slots)
+
+
 class Plan[R]:
     """A native step and its typed result, ready to explain or fire."""
 
-    def __init__(self, context: s._Context, step: _Step, prefix: tuple[_Step, ...] = ()) -> None:
+    _layout: _Layout = None
+
+    def __init__(
+        self,
+        context: s._Context,
+        step: _Step,
+        prefix: tuple[_Step, ...] = (),
+        layout: _Layout = None,
+    ) -> None:
+        self._layout = layout
         self._context = context
         self._step = step
         self._prefix = prefix
@@ -175,10 +206,10 @@ class _RowOps[M, R](Plan[R]):
         )
 
     def first(self) -> Plan[M | None]:
-        return Plan(self._scope(), self._step.first(), self._prefix)
+        return Plan(self._scope(), self._step.first(), self._prefix, self._layout)
 
     def one(self) -> Plan[M]:
-        return Plan(self._scope(), self._step.one(), self._prefix)
+        return Plan(self._scope(), self._step.one(), self._prefix, self._layout)
 
     def count(self) -> Plan[int]:
         return Plan(self._scope(), self._step.count(), self._prefix)
@@ -202,7 +233,9 @@ class _RowOps[M, R](Plan[R]):
         *rest: Reduction[object],
     ) -> Plan[tuple[object, ...]]: ...
     def reduce(self, *terms: Reduction[object]) -> Plan[object]:
-        return Plan(self._scope(), self._reduce((), terms), self._prefix)
+        return Plan(
+            self._scope(), self._reduce((), terms), self._prefix, _reduction_layout((), terms)
+        )
 
     @overload
     def group_by[A: s.mv.Attribute](self, a: A | s.mv.Many[A], /) -> Group[A]: ...
@@ -224,10 +257,10 @@ class _RowOps[M, R](Plan[R]):
 
 class _ReadOps[M, R](_RowOps[M, R], ReadPlan[R]):
     def first(self) -> ReadPlan[M | None]:
-        return ReadPlan(self._scope(), self._step.first(), self._prefix)
+        return ReadPlan(self._scope(), self._step.first(), self._prefix, self._layout)
 
     def one(self) -> ReadPlan[M]:
-        return ReadPlan(self._scope(), self._step.one(), self._prefix)
+        return ReadPlan(self._scope(), self._step.one(), self._prefix, self._layout)
 
     def count(self) -> ReadPlan[int]:
         return ReadPlan(self._scope(), self._step.count(), self._prefix)
@@ -254,7 +287,9 @@ class _ReadOps[M, R](_RowOps[M, R], ReadPlan[R]):
         *rest: Reduction[object],
     ) -> ReadPlan[tuple[object, ...]]: ...
     def reduce(self, *terms: Reduction[object]) -> ReadPlan[object]:
-        return ReadPlan(self._scope(), self._reduce((), terms), self._prefix)
+        return ReadPlan(
+            self._scope(), self._reduce((), terms), self._prefix, _reduction_layout((), terms)
+        )
 
     @overload
     def group_by[A: s.mv.Attribute](self, a: A | s.mv.Many[A], /) -> ReadGroup[A]: ...
@@ -309,7 +344,10 @@ class Group[K]:
     ) -> Plan[list[tuple[K, tuple[object, ...]]]]: ...
     def reduce(self, *terms: Reduction[object]) -> Plan[object]:
         return Plan(
-            self._source._scope(), self._source._reduce(self._keys, terms), self._source._prefix
+            self._source._scope(),
+            self._source._reduce(self._keys, terms),
+            self._source._prefix,
+            _reduction_layout(self._keys, terms),
         )
 
 
@@ -336,5 +374,8 @@ class ReadGroup[K](Group[K]):
     ) -> ReadPlan[list[tuple[K, tuple[object, ...]]]]: ...
     def reduce(self, *terms: Reduction[object]) -> ReadPlan[object]:
         return ReadPlan(
-            self._source._scope(), self._source._reduce(self._keys, terms), self._source._prefix
+            self._source._scope(),
+            self._source._reduce(self._keys, terms),
+            self._source._prefix,
+            _reduction_layout(self._keys, terms),
         )

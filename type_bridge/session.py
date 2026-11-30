@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Literal, cast, overload
 
 import type_bridge.typedb_driver as typedb_driver
 import type_bridge.version as version
+from type_bridge._step_connection import StepConnection
 from type_bridge.migration.transaction import MigrationTransaction
 from type_bridge.typedb_driver import (
     Credentials,
@@ -133,7 +134,7 @@ def _tx_type_wire_name(tx_type: TransactionType) -> str:
         raise ValueError("transaction type must be read, write, or schema") from None
 
 
-class Database:
+class Database(StepConnection):
     """Main database connection and session manager."""
 
     def __init__(
@@ -485,7 +486,7 @@ class Database:
         state.setdefault("_tls_root_ca_snapshot_path", None)
         state.setdefault("_prepared_connection", None)
         state.setdefault("_transport_committed", False)
-        self.__dict__.update(state)
+        vars(self).update(state)
         self._transport_lock = threading.RLock()
 
     def __enter__(self) -> Database:
@@ -714,6 +715,9 @@ class Database:
             f"Creating {_tx_type_name(tx_type)} transaction for database: {self.database_name}"
         )
         return TransactionContext(self, tx_type)
+
+    def _open_step_transaction(self, kind: Literal["read", "write"]) -> StagedTransaction:
+        return self.staged_transaction(kind)
 
     def staged_transaction(
         self,

@@ -9,12 +9,15 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
+from typing import Literal
+from unittest.mock import MagicMock
 
 import pytest
 from pydantic import ValidationError
 from type_bridge_core import (
     Iid,
     PyRuntimeProjection,
+    Transaction,
     TypeBridgeError,
     _ModelRegistry,
     _Step,
@@ -27,7 +30,7 @@ from type_bridge_core import (
 )
 
 from type_bridge import model_values as runtime
-from type_bridge.steps import Inserted, WriteRows
+from type_bridge.steps import Inserted, StagedTransaction, WriteRows
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -68,6 +71,22 @@ def test_step_scalar_function_operands(generated: ModuleType) -> None:
     for predicate in (increment(generated.Item.stock) > 0, increment(item.stock) <= item.stock):
         stmt = _StepProgram(item.where(predicate)._thing.step(), generated.Item.__tb_registry__)
         assert json.loads(stmt.explain_json())["steps"]
+
+
+def test_staging_checks_read_kind_and_installed_package(generated: ModuleType) -> None:
+    # Each refusal precedes native staging. A foreign registry can have the
+    # same schema fingerprint while owning a different family of Python types.
+    native = MagicMock(spec=Transaction)
+    registry = generated.Item.__tb_registry__
+    block = StagedTransaction[Literal["read"]](native, "read", registry)
+    with pytest.raises(TypeBridgeError, match="step_plan_argument"):
+        block.stage(object())  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeBridgeError, match="staged_read_only"):
+        block.stage(generated.Item.all().delete())
+    importlib.reload(generated)
+    with pytest.raises(TypeBridgeError, match="generated_token_package_mismatch"):
+        block.stage(generated.Item.all())
+    assert not native.mock_calls
 
 
 def test_step_program_uses_installed_model_authority(generated: ModuleType) -> None:

@@ -1,5 +1,10 @@
-//! Hydrate single-model reads from the shared positional step-row format.
+//! Decode the shared positional step-row format into the typed Python answer.
 use super::*;
+use type_bridge_contract::query_steps::{ResultColumn, StepResult};
+
+/// Only host-specific column information: a scalar's domain and nominal group-key
+/// class. The recorded result determines multiplicity, collection and grouping.
+pub(crate) type StepSlot = Option<(String, Option<Py<PyType>>)>;
 
 /// Retain the same installed model classes for compilation and result hydration.
 #[derive(Clone)]
@@ -27,30 +32,106 @@ impl StepProjection {
             .map_err(py_orm_error)
     }
 
-    pub(crate) fn read_models(
+    pub(crate) fn result(
         &self,
         py: Python<'_>,
         program: &type_bridge_orm::step_program::StepProgram,
         outcome: &type_bridge_orm::step_program::StepOutcome,
         origin: type_bridge_orm::ProjectedQueryOrigin,
-    ) -> PyResult<Vec<Py<PyAny>>> {
+        layout: Option<&[StepSlot]>,
+    ) -> PyResult<Py<PyAny>> {
         use type_bridge_orm::step_rows::{RowModels, step_rows};
         let registry = self.registry()?;
-        let models = RowModels {
+        let proof = RowModels {
             installed: &self.0.projection,
             registry: &registry,
             origin,
         };
-        let result = step_rows(program, outcome, Some(models)).map_err(py_sdk_diagnostic)?;
-        let rows = result["rows"].as_array().ok_or_else(step_cell_shape)?;
-        rows.iter()
-            .map(|row| {
-                let [cell] = row.as_array().ok_or_else(step_cell_shape)?.as_slice() else {
-                    return Err(step_cell_shape());
-                };
-                self.0.hydrate_step_model(py, cell, None)
-            })
-            .collect()
+        let wire = step_rows(program, outcome, Some(proof)).map_err(py_sdk_diagnostic)?;
+        if matches!(program.result(), StepResult::Count | StepResult::Exists) {
+            return Ok(pythonize(py, wire.get("value").ok_or_else(step_cell_shape)?)?.unbind());
+        }
+        let mut rows = wire["rows"]
+            .as_array()
+            .ok_or_else(step_cell_shape)?
+            .iter()
+            .map(|row| self.row(py, program.result(), row, layout));
+        match program.result() {
+            StepResult::Optional(_) => Ok(rows.next().transpose()?.unwrap_or_else(|| py.None())),
+            StepResult::One(_) | StepResult::Values { groups: 0, .. } => {
+                rows.next().ok_or_else(step_cell_shape)?
+            }
+            _ => Ok(PyList::new(py, rows.collect::<PyResult<Vec<_>>>()?)?
+                .into_any()
+                .unbind()),
+        }
+    }
+
+    fn row(
+        &self,
+        py: Python<'_>,
+        result: &StepResult,
+        row: &serde_json::Value,
+        layout: Option<&[StepSlot]>,
+    ) -> PyResult<Py<PyAny>> {
+        let cells = row.as_array().ok_or_else(step_cell_shape)?;
+        let slots = layout.unwrap_or(&[None]);
+        if cells.len() != slots.len() {
+            return Err(step_cell_shape());
+        }
+        let columns = match result {
+            StepResult::Rows(cols) | StepResult::Optional(cols) | StepResult::One(cols) => {
+                cols.as_slice()
+            }
+            _ => &[],
+        };
+        let mut values = Vec::with_capacity(cells.len());
+        for (i, (cell, slot)) in cells.iter().zip(slots).enumerate() {
+            let value = if cell.is_null() {
+                py.None()
+            } else if let Some((domain, nominal)) = slot {
+                // A computed group key has a domain class but no generated
+                // attribute codec. Its .value exposes the native scalar directly.
+                match nominal {
+                    Some(class) if !class.bind(py).hasattr("__tb_registry__")? => {
+                        let scalar = self.0.step_scalar(py, cell, domain, None)?;
+                        materialize_attribute(py, &self.0, class, scalar)?
+                    }
+                    _ => self.0.step_scalar(py, cell, domain, nominal.as_ref())?,
+                }
+            } else if matches!(columns.get(i), Some(ResultColumn::Collect { .. })) {
+                let members = cell
+                    .as_array()
+                    .ok_or_else(step_cell_shape)?
+                    .iter()
+                    .map(|c| self.0.hydrate_step_model(py, c, None))
+                    .collect::<PyResult<Vec<_>>>()?;
+                PyList::new(py, members)?.into_any().unbind()
+            } else {
+                self.0.hydrate_step_model(py, cell, None)?
+            };
+            values.push(value);
+        }
+        if layout.is_none() {
+            return values.pop().ok_or_else(step_cell_shape);
+        }
+        if let StepResult::Values { groups, .. } = result
+            && *groups > 0
+        {
+            if *groups >= values.len() {
+                return Err(step_cell_shape());
+            }
+            let reduced = PyTuple::new(py, values.split_off(*groups))?
+                .into_any()
+                .unbind();
+            let key = if *groups == 1 {
+                values.pop().ok_or_else(step_cell_shape)?
+            } else {
+                PyTuple::new(py, values)?.into_any().unbind()
+            };
+            return Ok(PyTuple::new(py, [key, reduced])?.into_any().unbind());
+        }
+        Ok(PyTuple::new(py, values)?.into_any().unbind())
     }
 }
 
@@ -59,6 +140,40 @@ fn step_cell_shape() -> PyErr {
 }
 
 impl InstalledPackage {
+    fn step_scalar(
+        &self,
+        py: Python<'_>,
+        cell: &serde_json::Value,
+        domain: &str,
+        nominal: Option<&Py<PyType>>,
+    ) -> PyResult<Py<PyAny>> {
+        let text = || cell.as_str().ok_or_else(step_cell_shape);
+        if domain == "iid" {
+            let iid = type_bridge_contract::id::Iid::new(text()?.to_owned())
+                .map_err(|_| step_cell_shape())?;
+            let scalar = Py::new(py, crate::iid::PyIid { inner: iid })?.into_any();
+            return match nominal {
+                Some(class) => materialize_attribute(py, self, class, scalar),
+                None => Ok(scalar),
+            };
+        }
+        // Positional rows encode integers and negative zero as text. A
+        // floating reducer can also promote an integer or decimal wire cell.
+        let value = match (domain, cell.as_str()) {
+            ("double", Some(s)) => s.parse().ok().map(AttributeValue::Double),
+            ("datetime_tz", _) => AttributeValue::from_json(cell, "datetime-tz"),
+            _ => AttributeValue::from_json(cell, domain),
+        }
+        .ok_or_else(step_cell_shape)?;
+        let zone = self.named_zone_marker.as_ref();
+        match nominal {
+            Some(class) => {
+                materialize_attribute(py, self, class, attribute_storage_to_py(py, &value, zone)?)
+            }
+            None => attribute_value_to_py(py, &value, zone),
+        }
+    }
+
     /// A top-level model carries a concrete label, IID and deletion flag. A
     /// player carries a label and IID and its form comes from the role read.
     fn hydrate_step_model(
@@ -77,6 +192,7 @@ impl InstalledPackage {
             .next()
             .and_then(serde_json::Value::as_str)
             .ok_or_else(step_cell_shape)?;
+        let mut deleted = false;
         let form = if let Some(players) = players {
             players
                 .iter()
@@ -84,9 +200,10 @@ impl InstalledPackage {
                 .ok_or_else(step_cell_shape)?
                 .form()
         } else {
-            if items.next().and_then(serde_json::Value::as_bool) != Some(false) {
-                return Err(step_cell_shape());
-            }
+            deleted = items
+                .next()
+                .and_then(serde_json::Value::as_bool)
+                .ok_or_else(step_cell_shape)?;
             ProjectedModelForm::Complete
         };
         let model = self
@@ -96,45 +213,32 @@ impl InstalledPackage {
             .get(id)
             .ok_or_else(step_cell_shape)?;
         let values = PyDict::new(py);
-        for field in model.complete_read().fields() {
-            if form == ProjectedModelForm::Reference
-                && !model.reference_read().key_fields().contains(field.token())
-            {
-                continue;
-            }
-            let token = &model.query_tokens().fields()[field.token()];
-            let attribute = self.type_by_label(
-                field.token().attribute().label().as_str(),
-                TypeKind::Attribute,
-            )?;
+        let mut fill_field = |field: &type_bridge_contract::schema::OwnsFactId| -> PyResult<()> {
+            let token = &model.query_tokens().fields()[field];
+            let attribute =
+                self.type_by_label(field.attribute().label().as_str(), TypeKind::Attribute)?;
             let class = self.class(attribute, ProjectedModelForm::Complete)?;
             let domain = self.projection.projection().models()[attribute]
                 .declaration()
                 .value_type()
                 .ok_or_else(step_cell_shape)?;
             let cell = items.next().ok_or_else(step_cell_shape)?;
-            let value = step_member(py, cell, field.multiplicity(), |scalar| {
-                let scalar = match domain {
-                    ValueTypeTag::Long => scalar
-                        .as_str()
-                        .and_then(|s| s.parse::<i64>().ok())
-                        .ok_or_else(step_cell_shape)?
-                        .into_pyobject(py)?
-                        .into_any()
-                        .unbind(),
-                    ValueTypeTag::Double if scalar.as_str() == Some("-0") => {
-                        (-0.0_f64).into_pyobject(py)?.into_any().unbind()
-                    }
-                    ValueTypeTag::Decimal => py
-                        .import("decimal")?
-                        .getattr("Decimal")?
-                        .call1((scalar.as_str().ok_or_else(step_cell_shape)?,))?
-                        .unbind(),
-                    _ => pythonize(py, scalar)?.unbind(),
-                };
-                materialize_attribute(py, self, class, scalar)
+            let value = step_member(py, cell, token.multiplicity(), |scalar| {
+                self.step_scalar(py, scalar, domain.as_str(), Some(class))
             })?;
-            values.set_item(token.target_name().as_str(), value)?;
+            values.set_item(token.target_name().as_str(), value)
+        };
+        match form {
+            ProjectedModelForm::Complete => {
+                for field in model.complete_read().fields() {
+                    fill_field(field.token())?;
+                }
+            }
+            ProjectedModelForm::Reference => {
+                for key in model.reference_read().key_fields() {
+                    fill_field(key)?;
+                }
+            }
         }
         if players.is_none() {
             for (role, read) in model.complete_read().roles() {
@@ -151,12 +255,16 @@ impl InstalledPackage {
         if items.next().is_some() {
             return Err(step_cell_shape());
         }
-        match form {
+        let instance = match form {
             ProjectedModelForm::Complete => allocate_projected_complete(py, self, id, &values, iid),
             ProjectedModelForm::Reference => {
                 allocate_projected_reference(py, self, id, &values, iid)
             }
+        }?;
+        if deleted {
+            instance.bind(py).setattr("_deleted", true)?;
         }
+        Ok(instance)
     }
 }
 

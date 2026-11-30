@@ -26,6 +26,7 @@ from type_bridge_core import (
     _StepValue,
 )
 
+from ._step_connection import Staged, StagedTransaction, StepConnection
 from ._step_results import (
     Group,
     Plan,
@@ -38,6 +39,7 @@ from ._step_results import (
     _ReadOps,
     _RowOps,
     _scalar,
+    _slot,
     _Window,
     count,
     max_,
@@ -61,6 +63,9 @@ __all__ = [
     "Reduction",
     "Rows",
     "SortKey",
+    "Staged",
+    "StagedTransaction",
+    "StepConnection",
     "WriteRows",
     "collect",
     "count",
@@ -175,6 +180,7 @@ class _Query(_ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generic[_M, _R]):  #
         object.__setattr__(query, "_windows", windows)
         object.__setattr__(query, "_step", step)
         object.__setattr__(query, "_prefix", ())
+        object.__setattr__(query, "_layout", None)
         return query
 
     def _scope(self) -> _Bound:
@@ -622,7 +628,9 @@ def cross[A: mv.Model, B: mv.Model](
         raise _error("step_model_binding_required")
     _package(left._model.__tb_registry__, right._model.__tb_registry__)
     windows = tuple(q._step for q in (left, right) if q._windows)
-    return Cross(_CreateScope(left._model), _step_cross(left._thing, right._thing), windows)
+    return Cross(
+        _CreateScope(left._model), _step_cross(left._thing, right._thing), windows, (None, None)
+    )
 
 
 @overload
@@ -788,7 +796,10 @@ def select(*columns: object) -> Plan[object]:
                     if part not in prefix:
                         prefix.append(part)
     step = _step_select(native)
-    return Plan(context, step, tuple(prefix)) if writes else ReadPlan(context, step, tuple(prefix))
+    layout = tuple(_slot(op) if isinstance(op, _Scalar) else None for op in operands)
+    if writes:
+        return Plan(context, step, tuple(prefix), layout)
+    return ReadPlan(context, step, tuple(prefix), layout)
 
 
 @overload
@@ -839,15 +850,15 @@ def plan(*stages: object) -> Plan[object]:
             inserted = copy(cast(Inserted[mv.Model], last))
             inserted._prefix = tuple(prefix)
             return inserted
-        return Plan(context, last._step, tuple(prefix))
+        return Plan(context, last._step, tuple(prefix), last._layout)
     if not isinstance(last, _RowOps) or (isinstance(last, _Query) and not last._many):
         return (
-            ReadPlan(context, last._step, tuple(prefix))
+            ReadPlan(context, last._step, tuple(prefix), last._layout)
             if read
-            else Plan(context, last._step, tuple(prefix))
+            else Plan(context, last._step, tuple(prefix), last._layout)
         )
     return (
-        ReadRows[object](context, last._step, tuple(prefix))
+        ReadRows[object](context, last._step, tuple(prefix), last._layout)
         if read
-        else Rows[object](context, last._step, tuple(prefix))
+        else Rows[object](context, last._step, tuple(prefix), last._layout)
     )

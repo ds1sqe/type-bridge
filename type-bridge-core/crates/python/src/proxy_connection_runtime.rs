@@ -229,6 +229,18 @@ impl PyProxyConnection {
         ))
     }
 
+    /// The positional step serializer needs this authenticated target's
+    /// identity to materialize pre-delete snapshots.
+    fn _step_transaction(&self, py: Python<'_>, kind: &str) -> PyResult<PyStagedTransaction> {
+        let origin = type_bridge_orm::ProjectedQueryOrigin::for_target(
+            &type_bridge_orm::QueryTarget::Proxy(self.connection()),
+        )
+        .map_err(py_sdk_diagnostic)?;
+        Ok(self
+            .transaction(py, Some(kind), None, true)?
+            .with_origin(origin))
+    }
+
     /// Fetch the server's schema-authority fingerprint on demand: the 64-hex
     /// authority fingerprint embedded in the bytes `schema_authority()`
     /// downloads. Compare it with

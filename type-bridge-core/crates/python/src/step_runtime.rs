@@ -8,7 +8,8 @@
 //! reducers, directions) their core spellings. A program builds the steps
 //! under a plan authority (statements that answer no models) or a runtime
 //! projection's model registry, explains them without a connection and
-//! stages them on a staged transaction; its outcome is the core's JSON.
+//! stages them on a transaction. An installed projection hydrates each committed
+//! result from the shared positional row format.
 
 use std::sync::Arc;
 
@@ -687,24 +688,27 @@ pub(crate) struct PyStagedStep {
 
 #[pymethods]
 impl PyStagedStep {
-    /// Materialize a single read binding using the concrete type of each row.
-    fn model_rows(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
-        let result = self.program.result();
-        if self.program.writes()
-            || !matches!(result, StepResult::Rows(shape) | StepResult::Optional(shape) | StepResult::One(shape) if matches!(shape.as_slice(), [ResultColumn::Model { optional: false, .. }]))
-        {
-            return Err(invalid(
-                ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
-                "model rows require a single selected model",
-            ));
-        }
+    /// Decode the committed result through the same installed model registry as the plan.
+    #[pyo3(signature = (layout=None))]
+    fn result(
+        &self,
+        py: Python<'_>,
+        layout: Option<Vec<crate::runtime_projection::StepSlot>>,
+    ) -> PyResult<Py<PyAny>> {
+        let outcome = self.outcome()?;
         let projection = self.projection.as_ref().ok_or_else(|| {
             invalid(
                 ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
-                "model rows require an installed projection",
+                "step result hydration requires an installed projection",
             )
         })?;
-        projection.read_models(py, &self.program, &self.outcome()?, self.origin.clone())
+        projection.result(
+            py,
+            &self.program,
+            &outcome,
+            self.origin.clone(),
+            layout.as_deref(),
+        )
     }
 
     /// The committed outcome as JSON; raises the staged failure.
