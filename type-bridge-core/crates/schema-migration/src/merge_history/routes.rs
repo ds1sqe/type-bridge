@@ -15,7 +15,7 @@ use type_bridge_schema::{ManagedDeltaContext, managed_schema_state};
 
 use super::owning_join;
 use crate::JoinResolution;
-use crate::history::{MigrationHistoryGraph, MigrationMergeBase, display_id};
+use crate::history::{MigrationComparisonBase, MigrationHistoryGraph, display_id};
 use crate::manifest::{VerifiedSchemaMigrationManifest as Manifest, delta_diagnostic};
 use crate::merge::{SchemaMergeKey, combined_base, items};
 
@@ -51,9 +51,9 @@ pub(super) struct ProvedArm {
 }
 
 pub(super) struct Comparison {
-    pub base: MigrationMergeBase,
+    pub base: MigrationComparisonBase,
     pub schema: DeclaredSchema,
-    pub alternatives: Vec<(MigrationMergeBase, DeclaredSchema)>,
+    pub alternatives: Vec<(MigrationComparisonBase, DeclaredSchema)>,
     pub disputed: BTreeSet<SchemaMergeKey>,
     pub fallbacks: Vec<Diagnostic>,
 }
@@ -102,14 +102,14 @@ impl<'g> Routes<'g> {
         self.comparison_from(self.graph.comparison_base(a, b)?)
     }
 
-    pub fn comparison_from(&self, base: MigrationMergeBase) -> Result<Comparison, Diagnostic> {
+    pub fn comparison_from(&self, base: MigrationComparisonBase) -> Result<Comparison, Diagnostic> {
         let mut fork = base.clone();
         let mut pairs = Vec::new();
         let initial = loop {
             match fork {
-                MigrationMergeBase::Genesis => break self.genesis,
-                MigrationMergeBase::Migration(ref id) => break self.get(id).target_schema(),
-                MigrationMergeBase::Combined(ref ids) => {
+                MigrationComparisonBase::Genesis => break self.genesis,
+                MigrationComparisonBase::Migration(ref id) => break self.get(id).target_schema(),
+                MigrationComparisonBase::Combined(ref ids) => {
                     pairs.push(ids.clone());
                     fork = self.graph.comparison_base(&ids[0], &ids[1])?;
                 }
@@ -123,7 +123,7 @@ impl<'g> Routes<'g> {
             let (left, right) = (self.get(&a).target_schema(), self.get(&b).target_schema());
             let (combined, cause) =
                 combined_base(&schema, left, right, &mut disputed, self.context)?;
-            let next = MigrationMergeBase::Combined([a.clone(), b.clone()]);
+            let next = MigrationComparisonBase::Combined([a.clone(), b.clone()]);
             if let Some(cause) = cause {
                 fallbacks.push(
                     cause
@@ -139,8 +139,8 @@ impl<'g> Routes<'g> {
             }
             alternatives.extend([
                 (fork, schema),
-                (MigrationMergeBase::Migration(a), left.clone()),
-                (MigrationMergeBase::Migration(b), right.clone()),
+                (MigrationComparisonBase::Migration(a), left.clone()),
+                (MigrationComparisonBase::Migration(b), right.clone()),
             ]);
             fork = next;
             schema = combined;

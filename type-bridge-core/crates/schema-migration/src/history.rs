@@ -130,15 +130,23 @@ impl CanonicalMigrationHistoryEvidence {
     }
 }
 
-/// The ancestry used for a three-way comparison. Merge generation may combine
-/// two tips; [`MigrationHistoryGraph::merge_base`] names only a real ancestor or genesis.
+/// The fork selected by [`MigrationHistoryGraph::merge_base`], or genesis.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum MigrationMergeBase {
-    /// The heads share no ancestor: the base is the history's genesis schema.
+    /// No common ancestor. Use the history's genesis schema.
     Genesis,
-    /// The base is this manifest's verified target schema.
+    /// Use this common ancestor's verified target schema.
     Migration(MigrationId),
-    /// Merge generation combines these two frontier targets over their own fork.
+}
+
+/// The base used to compare the two heads of a history merge.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum MigrationComparisonBase {
+    /// The heads share no ancestor. Compare against genesis.
+    Genesis,
+    /// Compare against this migration's verified target schema.
+    Migration(MigrationId),
+    /// Combine the two frontier members, in identity order, over their fork.
     Combined([MigrationId; 2]),
 }
 
@@ -608,22 +616,21 @@ impl MigrationHistoryGraph {
 
     /// Identify the physical frontier for merge generation, allowing a binary
     /// comparison base. The real-node query `merge_base` retains its own rules.
-    pub fn comparison_base(
+    pub(crate) fn comparison_base(
         &self,
         left: &MigrationId,
         right: &MigrationId,
-    ) -> Result<MigrationMergeBase, Diagnostic> {
+    ) -> Result<MigrationComparisonBase, Diagnostic> {
         let frontier = self.common_frontier(left, right)?;
         Ok(match frontier.as_slice() {
-            [] => MigrationMergeBase::Genesis,
-            [id] => MigrationMergeBase::Migration(id.clone()),
-            [a, b] => MigrationMergeBase::Combined([a.clone(), b.clone()]),
+            [] => MigrationComparisonBase::Genesis,
+            [id] => MigrationComparisonBase::Migration(id.clone()),
+            [a, b] => MigrationComparisonBase::Combined([a.clone(), b.clone()]),
             _ => {
                 return Err(Diagnostic::new(
                     ErrorCode::MIGRATION_MERGE_COMMON_CUT_UNPROVEN,
                     "more than two common frontier members require a different grouping",
                 )
-                .with_detail("donor", display_id(right))
                 .with_detail(
                     "frontier",
                     frontier.iter().map(display_id).collect::<Vec<_>>(),

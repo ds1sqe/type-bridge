@@ -143,11 +143,7 @@ pub enum MigrationMergeOutcome {
     /// `migration_merge_dropped_change`: the workspace schema drops a
     /// non-conflicting change; nothing was written.
     Refused {
-        /// The heads, "ours" then "theirs".
-        heads: [MigrationId; 2],
-        /// The three-way merge base.
-        base: MigrationMergeBase,
-        /// Every classified key, the dropped ones among them.
+        /// The selected heads, comparison base and classified changes.
         report: Box<SchemaMergeReport>,
     },
 }
@@ -439,16 +435,7 @@ impl TypeBridgeWorkspace {
         let merge = match generate_merge_migration(&graph, &request) {
             Ok(merge) => merge,
             Err(MigrationMergeError::Refused(report)) => {
-                let base = report
-                    .refused_migration_report()
-                    .expect("generation attached the refused comparison")
-                    .base()
-                    .clone();
-                return Ok(MigrationMergeOutcome::Refused {
-                    heads,
-                    base,
-                    report,
-                });
+                return Ok(MigrationMergeOutcome::Refused { report });
             }
             Err(MigrationMergeError::Contract(diagnostic)) => return Err(diagnostic.into()),
         };

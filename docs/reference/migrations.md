@@ -800,7 +800,8 @@ mark the discarded changes disputed and report the validation diagnostic.
 A combined base is a comparison schema. It adds no migration to history.
 
 More than two common tips at any level is
-`migration_merge_common_cut_unproven`.
+`migration_merge_common_cut_unproven`. Its `frontier` detail lists those
+tips in identity order.
 The real-node base query used by rebase and join previews chooses the
 smallest maximal ancestor when all have the same declared identity.
 Different identities are `migration_merge_ambiguous_base`. An unknown

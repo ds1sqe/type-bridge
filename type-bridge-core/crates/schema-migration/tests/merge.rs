@@ -1083,6 +1083,10 @@ fn the_merge_base_is_the_latest_common_ancestor() {
     .unwrap();
     let base = MigrationMergeBase::Migration(id("0001_root"));
     assert_eq!(
+        serde_json::to_value(&base).unwrap(),
+        serde_json::json!({"kind": "migration", "sources": ["example/0001_root"]})
+    );
+    assert_eq!(
         graph
             .merge_base(&id("0003_left"), &id("0002_right"))
             .unwrap(),
@@ -1119,6 +1123,10 @@ fn heads_without_a_common_ancestor_merge_from_genesis() {
             .merge_base(&id("0001_left"), &id("0001_right"))
             .unwrap(),
         MigrationMergeBase::Genesis
+    );
+    assert_eq!(
+        serde_json::to_value(MigrationMergeBase::Genesis).unwrap(),
+        serde_json::json!({"kind": "genesis", "sources": []})
     );
 }
 

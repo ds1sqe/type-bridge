@@ -31,13 +31,14 @@ use type_bridge_schema::{ManagedDeltaContext, SafetyClass, managed_schema_state}
 use type_bridge_schema_compat::typeql_to_declared;
 use type_bridge_schema_migration::{
     BackfillMigrationGenerationRequest, GeneratedMerge, GeneratedRebase, MigrationApplyTarget,
-    MigrationGenerationOutcome, MigrationGenerationRequest, MigrationHistoryGraph,
-    MigrationMergeBase, MigrationMergeError, MigrationMergeRequest, MigrationRebaseRequest,
-    SchemaConflictKind, SchemaLoweringBinding, SchemaMergeOutcome, SchemaMergeSide,
-    SchemaMigrationDraft, VerifiedSchemaMigrationManifest, build_verified_manifest,
-    build_verified_migration_apply_preview, build_verified_migration_rollback_preview,
-    discover_verified_migration_chain, encode_verified_manifest, generate_backfill_migration,
-    generate_data_migration, generate_merge_migration, generate_next_migration, generate_rebase,
+    MigrationComparisonBase, MigrationGenerationOutcome, MigrationGenerationRequest,
+    MigrationHistoryGraph, MigrationMergeBase, MigrationMergeError, MigrationMergeRequest,
+    MigrationRebaseRequest, SchemaConflictKind, SchemaLoweringBinding, SchemaMergeOutcome,
+    SchemaMergeSide, SchemaMigrationDraft, VerifiedSchemaMigrationManifest,
+    build_verified_manifest, build_verified_migration_apply_preview,
+    build_verified_migration_rollback_preview, discover_verified_migration_chain,
+    encode_verified_manifest, generate_backfill_migration, generate_data_migration,
+    generate_merge_migration, generate_next_migration, generate_rebase,
     migration_runtime_capability_vocabulary, render_join_preview, select_merge_heads,
     select_rebase_branch,
 };
@@ -252,10 +253,11 @@ fn each_head_gets_an_arm_that_transplants_the_other_branch_step_by_step() {
     let merge = history
         .merge(MERGED, &[KEEP_NAME])
         .expect("the merged workspace keeps both sides");
-    assert_eq!(merge.heads(), &[id("0002_company"), id("0004_drop-name")]);
+    let report = merge.migration_report();
+    assert_eq!(report.heads(), &[id("0002_company"), id("0004_drop-name")]);
     assert_eq!(
-        merge.base(),
-        &MigrationMergeBase::Migration(id("0001_initial"))
+        report.base(),
+        &MigrationComparisonBase::Migration(id("0001_initial"))
     );
     let [arm1, arm2] = merge.arms() else {
         panic!("both heads need an arm");
@@ -683,10 +685,11 @@ fn a_second_merge_transplants_only_the_other_side_of_an_earlier_join() {
     let second = history
         .merge(&format!("{JOINED} entity x; entity y;"), &[])
         .expect("the second merge keeps both sides");
-    assert_eq!(second.heads(), &[id("0004_d"), id("0005_c")]);
+    let report = second.migration_report();
+    assert_eq!(report.heads(), &[id("0004_d"), id("0005_c")]);
     assert_eq!(
-        second.base(),
-        &MigrationMergeBase::Migration(id("0003_seed"))
+        report.base(),
+        &MigrationComparisonBase::Migration(id("0003_seed"))
     );
     let [arm_d, arm_c] = second.arms() else {
         panic!("both heads need an arm");
@@ -1143,7 +1146,7 @@ fn assert_routes(
         );
     };
     let mut expected_parents = vec![];
-    for (i, head) in merged.heads().iter().enumerate() {
+    for (i, head) in merged.migration_report().heads().iter().enumerate() {
         let arm = id(&format!("{}-arm-{}", join.id().name().as_str(), i + 1));
         expected_parents.push(if needs_arm[i] { &arm } else { head }.clone());
         let tail: Vec<_> = needs_arm[i]
@@ -1327,8 +1330,8 @@ fn joining_independent_company_and_team_merges_uses_the_combined_base() {
     );
     let merged = history.merge(workspace, &[]).unwrap();
     assert_eq!(
-        merged.base(),
-        &MigrationMergeBase::Combined([id("0002_a"), id("0002_b")])
+        merged.migration_report().base(),
+        &MigrationComparisonBase::Combined([id("0002_a"), id("0002_b")])
     );
     assert_routes(&history, &merged, [false, false], &[]);
     assert_eq!(
@@ -1336,14 +1339,14 @@ fn joining_independent_company_and_team_merges_uses_the_combined_base() {
         "migration_merge_dropped_change"
     );
     let accepted = history.merge(COMPANY, &["declaration team"]).unwrap();
-    let accepted_entries = accepted
-        .report()
+    let report = accepted.migration_report();
+    let accepted_entries = report
         .entries()
         .iter()
         .filter(|e| matches!(e.outcome(), SchemaMergeOutcome::Accepted(_)))
         .count();
     assert_eq!(accepted_entries, 2);
-    assert!(accepted.migration_report().blocking_keys().is_empty());
+    assert!(report.blocking_keys().is_empty());
     assert_routes(&history, &accepted, [true, true], &[]);
 }
 
@@ -1714,6 +1717,11 @@ fn grouping_three_common_members_differently_refuses_the_cut() {
         .diagnostic();
     assert_eq!(code(&err), "migration_merge_common_cut_unproven");
     assert!(err.message().contains("more than two"));
+    assert_eq!(
+        err.details()["frontier"],
+        DiagnosticDetailValue::TextList([a, b, c].map(|tip| format!("example/{tip}")).to_vec())
+    );
+    assert!(!err.details().contains_key("donor"));
 }
 
 #[test]
@@ -2030,10 +2038,11 @@ fn an_invalid_combined_schema_uses_the_whole_fork_and_keeps_the_validation_cause
         heads.push(h.push(merge.join().manifest().clone()));
     }
     let merged = pair(&h, &heads[0], &heads[1], "z", workspace, &[]).unwrap();
-    assert_eq!(merged.base_fallbacks().len(), 1);
-    let report = serde_json::to_value(merged.migration_report()).unwrap();
+    let review = merged.migration_report();
+    assert_eq!(review.base_fallbacks().len(), 1);
+    let report = serde_json::to_value(review).unwrap();
     let cause = &report["base_fallbacks"][0];
-    assert_eq!(cause["code"], merged.base_fallbacks()[0].code().as_str());
+    assert_eq!(cause["code"], review.base_fallbacks()[0].code().as_str());
     assert_eq!(
         cause["details"]["sources"]["value"],
         serde_json::json!([format!("example/{a}"), format!("example/{b}")])
@@ -2247,7 +2256,7 @@ fn a_missing_backfill_on_the_unused_entry_is_not_a_schema_resolution() {
 fn a_new_assertion_spelling_keeps_an_old_arm_provable() {
     let mut h = diverged();
     let first = h.merge(MERGED, &[KEEP_NAME]).unwrap();
-    let heads = first.heads().clone();
+    let heads = first.migration_report().heads().clone();
     for arm in first.arms() {
         let m = arm.manifest();
         let mut steps = m.steps().to_vec();

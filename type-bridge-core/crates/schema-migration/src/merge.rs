@@ -27,7 +27,7 @@ use type_bridge_schema::{
     DeltaError, FactAssembler, FactDependencyGraph, ManagedDeltaContext, managed_schema_state,
 };
 
-use crate::MigrationMergeBase;
+use crate::MigrationComparisonBase;
 use crate::function_dependencies::references;
 use crate::manifest::delta_diagnostic;
 use crate::merge_report::{HistoryReport, MergeComparison, MigrationMergeReport};
@@ -819,7 +819,7 @@ pub fn merge_declared_schemas(
 /// attach the exact entry indices before accepting drops across comparisons.
 pub(crate) fn compare_bases<'a>(
     mut history: HistoryReport,
-    bases: impl IntoIterator<Item = (&'a MigrationMergeBase, &'a DeclaredSchema)>,
+    bases: impl IntoIterator<Item = (&'a MigrationComparisonBase, &'a DeclaredSchema)>,
     targets: [&DeclaredSchema; 2],
     workspace: &DeclaredSchema,
     accepted: &BTreeSet<String>,
@@ -839,7 +839,7 @@ pub(crate) fn compare_bases<'a>(
     }
     let mut groups: Vec<_> = grouped.into_values().collect();
     groups.sort_by(|(_, a), (_, b)| a.cmp(b));
-    let extended = matches!(history.base, MigrationMergeBase::Combined(_));
+    let extended = matches!(history.base, MigrationComparisonBase::Combined(_));
     let mut tagged = Vec::new();
     for (index, (schema, labels)) in groups.into_iter().enumerate() {
         if extended {

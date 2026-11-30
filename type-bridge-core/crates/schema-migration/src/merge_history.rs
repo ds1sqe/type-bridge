@@ -30,7 +30,9 @@ use crate::generate::{
     GeneratedMigration, allocate_migration_name, author_delta_segment, next_ordinal,
     require_app_label, unnumbered_name, verify_steps,
 };
-use crate::history::{MigrationHistoryGraph, MigrationMergeBase, display_id};
+use crate::history::{
+    MigrationComparisonBase, MigrationHistoryGraph, MigrationMergeBase, display_id,
+};
 use crate::manifest::{
     SchemaMigrationDraft, VerifiedSchemaMigrationManifest, build_verified_manifest,
     delta_diagnostic,
@@ -72,35 +74,17 @@ pub struct GeneratedMerge {
 }
 
 impl GeneratedMerge {
-    const fn history_report(&self) -> &HistoryReport {
-        self.report
-            .history
-            .as_ref()
-            .expect("generation attaches the history comparison")
-    }
-
     /// Complete, versioned review document for this merge.
     pub fn migration_report(&self) -> MigrationMergeReport<'_> {
         MigrationMergeReport {
-            history: self.history_report(),
+            history: self
+                .report
+                .history
+                .as_ref()
+                .expect("generation attaches the history comparison"),
             entries: self.report.entries(),
             generated: Some(self),
         }
-    }
-
-    /// Return the joined heads in identity order ("ours", then "theirs").
-    pub const fn heads(&self) -> &[MigrationId; 2] {
-        &self.history_report().heads
-    }
-
-    /// Return the three-way merge base.
-    pub const fn base(&self) -> &MigrationMergeBase {
-        &self.history_report().base
-    }
-
-    /// Assembly failures for which a complete fork schema supplied the comparison base.
-    pub fn base_fallbacks(&self) -> &[Diagnostic] {
-        &self.history_report().fallbacks
     }
 
     /// Return the arms in head order. A head that needs no step has none;
@@ -243,7 +227,7 @@ pub fn generate_merge_migration(
         derived: Default::default(),
     };
     let base = graph.comparison_base(&heads[0], &heads[1]);
-    let extended = matches!(base, Ok(MigrationMergeBase::Combined(_)));
+    let extended = matches!(base, Ok(MigrationComparisonBase::Combined(_)));
     let resolutions =
         routes.prove_inputs(&heads[0], &heads[1], extended.then_some(request.desired))?;
     let mut comparison = routes.comparison_from(base?)?;
@@ -700,7 +684,6 @@ pub fn generate_rebase(
     let base_schema = match &base {
         MigrationMergeBase::Genesis => request.genesis_source,
         MigrationMergeBase::Migration(id) => manifest(id).target_schema(),
-        MigrationMergeBase::Combined(_) => unreachable!("real-node base query"),
     };
     let start = manifest(onto).target_schema();
     let report = merge_declared_schemas(
@@ -829,12 +812,8 @@ pub fn render_join_preview(
         display_id(join)
     )];
     if let [ours, theirs] = heads.as_slice() {
-        match graph.merge_base(ours, theirs) {
-            Ok(MigrationMergeBase::Genesis) => lines.push("-- base: genesis".to_owned()),
-            Ok(MigrationMergeBase::Migration(id)) => {
-                lines.push(format!("-- base: {}", display_id(&id)));
-            }
-            Ok(MigrationMergeBase::Combined(_)) | Err(_) => {}
+        if let Ok(base) = graph.merge_base(ours, theirs) {
+            lines.push(format!("-- base: {base}"));
         }
         lines.push(format!("-- ours: {}", display_id(ours)));
         lines.push(format!("-- theirs: {}", display_id(theirs)));

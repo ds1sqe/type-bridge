@@ -62,8 +62,8 @@ pub use generate::{
     write_generated_migration_under_lock,
 };
 pub use history::{
-    CanonicalMigrationHistoryEvidence, MigrationHistoryGraph, MigrationMergeBase,
-    MigrationProfileUpgrade, canonical_history_declared_legacy_bridge_count_in,
+    CanonicalMigrationHistoryEvidence, MigrationComparisonBase, MigrationHistoryGraph,
+    MigrationMergeBase, MigrationProfileUpgrade, canonical_history_declared_legacy_bridge_count_in,
     canonical_history_declares_legacy_bridge_in, discover_history_for_profile_upgrade_in,
     discover_verified_migration_chain, discover_verified_migration_chain_in,
     discover_verified_migration_chain_with_evidence_in, discover_verified_migrations,

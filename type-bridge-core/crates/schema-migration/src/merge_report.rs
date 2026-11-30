@@ -1,6 +1,6 @@
 //! Canonical review documents for a generated or refused history merge.
 
-use crate::history::{MigrationMergeBase, display_id};
+use crate::history::{MigrationComparisonBase, MigrationMergeBase, display_id};
 use crate::{GeneratedMerge, SchemaMergeEntry, SchemaMergeItem, SchemaMergeKey};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 use std::collections::BTreeSet;
@@ -10,6 +10,31 @@ use type_bridge_contract::{
 };
 
 impl MigrationMergeBase {
+    /// The selected common ancestor, or no identities for genesis.
+    pub fn sources(&self) -> &[MigrationId] {
+        match self {
+            Self::Genesis => &[],
+            Self::Migration(id) => std::slice::from_ref(id),
+        }
+    }
+}
+
+impl fmt::Display for MigrationMergeBase {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Genesis => f.write_str("genesis"),
+            Self::Migration(id) => f.write_str(&display_id(id)),
+        }
+    }
+}
+
+impl Serialize for MigrationMergeBase {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        serialize_base(self.sources(), s)
+    }
+}
+
+impl MigrationComparisonBase {
     /// Migration identities contributing this base, in identity order. Genesis has none.
     pub fn sources(&self) -> &[MigrationId] {
         match self {
@@ -20,7 +45,7 @@ impl MigrationMergeBase {
     }
 }
 
-impl fmt::Display for MigrationMergeBase {
+impl fmt::Display for MigrationComparisonBase {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Genesis => f.write_str("genesis"),
@@ -30,27 +55,31 @@ impl fmt::Display for MigrationMergeBase {
     }
 }
 
-impl Serialize for MigrationMergeBase {
+impl Serialize for MigrationComparisonBase {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let kind = match self {
-            Self::Genesis => "genesis",
-            Self::Migration(_) => "migration",
-            Self::Combined(_) => "combined",
-        };
-        let mut map = s.serialize_map(Some(2))?;
-        map.serialize_entry("kind", kind)?;
-        map.serialize_entry(
-            "sources",
-            &self.sources().iter().map(display_id).collect::<Vec<_>>(),
-        )?;
-        map.end()
+        serialize_base(self.sources(), s)
     }
+}
+
+fn serialize_base<S: Serializer>(sources: &[MigrationId], s: S) -> Result<S::Ok, S::Error> {
+    let kind = match sources {
+        [] => "genesis",
+        [_] => "migration",
+        _ => "combined",
+    };
+    let mut map = s.serialize_map(Some(2))?;
+    map.serialize_entry("kind", kind)?;
+    map.serialize_entry(
+        "sources",
+        &sources.iter().map(display_id).collect::<Vec<_>>(),
+    )?;
+    map.end()
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct HistoryReport {
     pub heads: [MigrationId; 2],
-    pub base: MigrationMergeBase,
+    pub base: MigrationComparisonBase,
     pub comparisons: Vec<MergeComparison>,
     pub fallbacks: Vec<Diagnostic>,
     pub resolutions: Vec<JoinResolution>,
@@ -60,7 +89,7 @@ pub(crate) struct HistoryReport {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct MergeComparison {
     /// The fork, tips or combined bases with this schema, in identity order.
-    pub bases: Vec<MigrationMergeBase>,
+    pub bases: Vec<MigrationComparisonBase>,
     /// Zero-based indices into the top-level entries, in merge-key order.
     pub entries: Vec<usize>,
 }
@@ -117,7 +146,7 @@ impl<'a> MigrationMergeReport<'a> {
     }
 
     /// The comparison base chosen during generation.
-    pub fn base(&self) -> &'a MigrationMergeBase {
+    pub fn base(&self) -> &'a MigrationComparisonBase {
         &self.history.base
     }
 
@@ -159,7 +188,7 @@ impl<'a> MigrationMergeReport<'a> {
 impl Serialize for MigrationMergeReport<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let mut map = s.serialize_map(None)?;
-        if matches!(self.base(), MigrationMergeBase::Combined(_)) {
+        if matches!(self.base(), MigrationComparisonBase::Combined(_)) {
             map.serialize_entry("format", "typebridge.migration-merge-report/v2")?;
             map.serialize_entry("base", self.base())?;
             map.serialize_entry("comparisons", self.comparisons())?;
@@ -228,7 +257,7 @@ impl Serialize for MigrationMergeReport<'_> {
 
 impl fmt::Display for MigrationMergeReport<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if !matches!(self.base(), MigrationMergeBase::Combined(_)) {
+        if !matches!(self.base(), MigrationComparisonBase::Combined(_)) {
             if self.entries.is_empty() {
                 return writeln!(f, "report: no key changed");
             }

@@ -555,7 +555,7 @@ fn run_migration_merge(
         type_bridge_workspace::MigrationMergeOutcome::Merged(merge) => {
             (merge.migration_report(), Some(merge))
         }
-        type_bridge_workspace::MigrationMergeOutcome::Refused { report, .. } => (
+        type_bridge_workspace::MigrationMergeOutcome::Refused { report } => (
             report
                 .refused_migration_report()
                 .expect("a refused history comparison"),
@@ -628,7 +628,7 @@ fn run_migration_merge(
     }
     match outcome {
         type_bridge_workspace::MigrationMergeOutcome::Merged(_) => Ok(()),
-        type_bridge_workspace::MigrationMergeOutcome::Refused { report, .. } => Err(format!(
+        type_bridge_workspace::MigrationMergeOutcome::Refused { report } => Err(format!(
             "{}\n  hint: keep each dropped, undecided or unresolved change in the Split-YAML (or resolve it with another value), or drop it on purpose with `--accept-drop <key>`, and rerun",
             type_bridge_schema_migration::MigrationMergeError::Refused(report)
         )),
@@ -815,9 +815,6 @@ fn run_migration_rebase(
     let base = match base {
         type_bridge_schema_migration::MigrationMergeBase::Genesis => None,
         type_bridge_schema_migration::MigrationMergeBase::Migration(id) => Some(id),
-        type_bridge_schema_migration::MigrationMergeBase::Combined(_) => {
-            unreachable!("rebase queries a real-node base")
-        }
     };
     match output {
         ReportOutput::Text => {
@@ -3633,7 +3630,7 @@ mod migration_command_tests {
         );
         let workspace = load_workspace(&manifest).expect("workspace loads");
         let directory_authority = workspace.open_migration_directory().expect("directory");
-        let type_bridge_workspace::MigrationMergeOutcome::Refused { report, .. } = workspace
+        let type_bridge_workspace::MigrationMergeOutcome::Refused { report } = workspace
             .migration_merge_in(&directory_authority, "sync", None, &BTreeSet::new())
             .expect("the merge classifies")
         else {
