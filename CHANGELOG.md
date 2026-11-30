@@ -2306,6 +2306,11 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Fixed
 
+- `migration merge` refuses (`migration_merge_common_cut_unproven`) to copy
+  a data step or backfill across an earlier merge when the receiving
+  database may already have run it. Before, merging two independent
+  merges of the same branches wrote that step into both new arms, and a
+  database at either head would have run it a second time.
 - A generated Rust package no longer fails when a create role played by
   several models would name its reference union like an existing model or
   reference: the member moves (`manager_2`) and the union follows
