@@ -402,3 +402,35 @@ async fn type_tests_return_concrete_models() {
     })
     .await
 }
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn a_keyed_subtype_writes_inherited_ownership() {
+    use type_bridge_contract::{query_steps::Value, schema::OwnsFactId};
+    each_route(async |r| {
+        let p = Thing::get(
+            ty("person"),
+            attr("code"),
+            Value::literal(super::text("A").unwrap()),
+        );
+        let name = OwnsFactId::new(ty("person"), attr("name")).unwrap();
+        r.run(
+            p.set(vec![(
+                name,
+                Value::literal(super::text("updated").unwrap()),
+            )]),
+            TransactionKind::Write,
+        )
+        .await
+        .unwrap();
+        let result = r
+            .run(
+                select(vec![Column::Value(p.field(attr("name")))]),
+                TransactionKind::Read,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["rows"], json!([["updated"]]));
+    })
+    .await
+}

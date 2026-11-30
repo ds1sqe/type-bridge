@@ -3072,7 +3072,11 @@ impl<'a> SchemaIndex<'a> {
         types: &BTreeMap<BindingId, BTreeSet<TypeId>>,
         update: bool,
     ) -> Result<(), Diagnostic> {
-        match self.schema.fact(&SchemaFactId::Owns(field.clone())) {
+        let ownership = self.ancestors(field.owner()).into_iter().find_map(|owner| {
+            let id = OwnsFactId::new(owner, field.attribute().clone()).ok()?;
+            self.schema.fact(&SchemaFactId::Owns(id))
+        });
+        match ownership {
             Some(SchemaFact::Owns(fact)) => require_unordered_write(fact.collection_mode())?,
             _ => {
                 return Err(invalid(
