@@ -4,42 +4,51 @@ use super::cases::{Case, End, Op::*, Pin, Read::*, Window};
 use super::data::{Answer, Model, Observation, seed};
 use std::collections::BTreeSet;
 
+#[derive(Clone, serde::Serialize)]
 pub enum Decision {
-    Refuse(u8, &'static [&'static str]),
+    Refuse {
+        points: BTreeSet<u8>,
+        codes: BTreeSet<&'static str>,
+    },
     Run(Observation),
     FirstByIid(Observation),
 }
 
 fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
-    let refuse = |p| Some(Decision::Refuse(p, &["query_plan_step_write_multiplies"]));
-    if c.a == Pin::NonKey {
-        return Some(Decision::Refuse(2, &["query_plan_step_get_non_key"]));
-    }
+    let mut points = BTreeSet::new();
+    let mut codes = BTreeSet::new();
+    let mut refuse = |point, code| {
+        points.insert(point);
+        codes.insert(code);
+    };
+    let split = "query_plan_step_write_multiplies";
     if c.window == Window::Between {
-        return refuse(1);
+        refuse(1, split);
     }
-    if c.ops.iter().enumerate().any(|(i, op)| match op {
-        Put(_) | PutSale => c.ops.len() != 1,
-        Clear | Unlink => i + 1 != c.ops.len(),
-        _ => false,
-    }) {
-        return refuse(4);
+    if c.a == Pin::NonKey {
+        refuse(2, "query_plan_step_get_non_key");
     }
-    if matches!(c.ops.last(), Some(Put(_) | PutSale))
-        && matches!(c.end, End::Pair | End::SelectItem)
+    let mut shared = None;
+    let mut once = false;
+    for &(a, b) in reads {
+        let keys = (a && c.a == Pin::All, b && c.b == Pin::All);
+        if keys == (false, false) {
+            once = true;
+        } else if once || shared.replace(keys).is_some_and(|k| k != keys) {
+            refuse(2, split);
+        }
+    }
+    if c.ops.contains(&Set(Other)) && c.b == Pin::All
+        || c.ops
+            .iter()
+            .any(|op| matches!(op, Set(Multi) | Insert(Multi) | Put(Multi)))
     {
-        return refuse(4);
+        refuse(3, split);
     }
-    if c.end == End::Exists {
-        return refuse(5);
-    }
-    let created_value = matches!(c.ops.last(), Some(Insert(_) | Put(_)));
-    let fresh = || Some(Decision::Refuse(3, &["query_plan_write_binding_not_fresh"]));
-    if created_value && c.end == End::Sum {
-        return fresh();
-    }
-    if c.ops.contains(&Set(Other)) && c.b == Pin::All {
-        return refuse(3);
+    if matches!(c.ops.last(), Some(Insert(_) | Put(_) | Purchase | PutSale))
+        && (c.end == End::Sum || c.window == Window::After)
+    {
+        refuse(3, "query_plan_write_binding_not_fresh");
     }
     let mut stock_written = false;
     let mut balance_written = false;
@@ -54,44 +63,33 @@ fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
             _ => false,
         };
         if reads_written {
-            return Some(Decision::Refuse(3, &["query_plan_step_write_value"]));
+            refuse(3, "query_plan_step_write_value");
         }
         stock_written |= matches!(op, Set(_) | Clear);
         balance_written |= matches!(op, Charge);
     }
-    let mut shared = None;
-    let mut once = false;
-    for &(a, b) in reads {
-        let keys = (a && c.a == Pin::All, b && c.b == Pin::All);
-        if keys == (false, false) {
-            once = true;
-        } else if once || shared.replace(keys).is_some_and(|k| k != keys) {
-            return refuse(2);
-        }
-    }
-    // A final window is recorded after its writes. An invalid write
-    // therefore takes precedence over a fresh field in that window.
-    if created_value && c.window == Window::After {
-        return fresh();
-    }
-    if c.end == End::Select && c.ops.last() == Some(&Delete) {
-        return Some(Decision::Refuse(5, &["query_plan_fetch_not_last"]));
-    }
-    // Deleted selections are out of scope before schema cardinalities
-    // are checked. A snapshot prefix is validated after those checks.
-    if c.ops
-        .iter()
-        .any(|op| matches!(op, Set(Multi) | Insert(Multi) | Put(Multi)))
+    if c.ops.iter().enumerate().any(|(i, op)| match op {
+        Put(_) | PutSale => c.ops.len() != 1,
+        Clear | Unlink => i + 1 != c.ops.len(),
+        _ => false,
+    }) || matches!(c.ops.last(), Some(Put(_) | PutSale))
+        && matches!(c.end, End::Pair | End::SelectItem)
     {
-        return refuse(3);
+        refuse(4, split);
     }
     if c.ops.len() > 1
         && c.ops.last() == Some(&Delete)
         && matches!(c.end, End::Models | End::First | End::One)
     {
-        return Some(Decision::Refuse(4, &["query_plan_fetch_delete_prefix"]));
+        refuse(4, "query_plan_fetch_delete_prefix");
     }
-    None
+    if c.end == End::Exists {
+        refuse(5, split);
+    }
+    if c.end == End::Select && c.ops.last() == Some(&Delete) {
+        refuse(5, "query_plan_fetch_not_last");
+    }
+    (!codes.is_empty()).then_some(Decision::Refuse { points, codes })
 }
 
 #[derive(Clone, Copy)]

@@ -166,8 +166,8 @@ fn build_decisions_match_the_oracle() {
         .err()
         .map(|d| d.code().as_str());
         match oracle::evaluate(&case) {
-            Decision::Refuse(_, codes) => assert!(
-                actual.is_some_and(|code| codes.contains(&code)),
+            Decision::Refuse { codes, .. } => assert!(
+                actual.is_some_and(|code| codes.contains(code)),
                 "{}: expected {codes:?}, got {actual:?}",
                 case.name
             ),
@@ -176,8 +176,42 @@ fn build_decisions_match_the_oracle() {
     }
 }
 
+#[test]
+fn a_multivalued_put_sorted_by_its_created_field_has_two_refusals() {
+    let case = cases::cases(3)
+        .into_iter()
+        .find(|c| {
+            c.ops == [cases::Op::Put(cases::Read::Multi)]
+                && c.window == cases::Window::After
+                && c.end == cases::End::Models
+        })
+        .unwrap();
+    let Decision::Refuse { codes, .. } = oracle::evaluate(&case) else {
+        panic!("expected a refusal");
+    };
+    assert_eq!(
+        codes,
+        BTreeSet::from([
+            "query_plan_step_write_multiplies",
+            "query_plan_write_binding_not_fresh",
+        ])
+    );
+}
+
+impl Actual {
+    fn agrees_with(&self, expected: &Decision) -> bool {
+        match (self, expected) {
+            (Self::Build(code), Decision::Refuse { codes, .. }) => codes.contains(code.as_str()),
+            (Self::Live(observed), Decision::Run(want) | Decision::FirstByIid(want)) => {
+                observed == want
+            }
+            _ => false,
+        }
+    }
+}
+
 impl Runner<'_> {
-    async fn run(&mut self, c: &Case, proxy: bool, expected: &mut Actual, by_iid: bool) -> Actual {
+    async fn run(&mut self, c: &Case, proxy: bool, expected: &mut Decision) -> Actual {
         let a = self.before.iid(|m| matches!(m, Model::Item { id: 1, .. }));
         let b = self.before.iid(|m| matches!(m, Model::Buyer { id: 1, .. }));
         let program = match build(c, &self.registry, a, b) {
@@ -197,8 +231,7 @@ impl Runner<'_> {
                 }),
             )
             .map_err(|e| e.code().as_str().to_owned())?;
-            if by_iid {
-                let Actual::Live(want) = expected else { unreachable!() };
+            if let Decision::FirstByIid(want) = expected {
                 let Ok(Answer::Models(candidates)) = &mut want.answer else { unreachable!() };
                 let deleting = c.ops.last() == Some(&cases::Op::Delete);
                 let inserting = matches!(c.ops.last(), Some(cases::Op::Insert(_)));
@@ -245,7 +278,7 @@ impl Runner<'_> {
     }
 }
 
-async fn enumerate(db: &Database, name: &str) -> usize {
+async fn enumerate(db: &Database, name: &str) -> (usize, usize) {
     let began = Instant::now();
     db.execute_raw(fixture::TYPEQL, TxType::Schema)
         .await
@@ -286,27 +319,26 @@ async fn enumerate(db: &Database, name: &str) -> usize {
     let version = db.server_version().unwrap().to_string();
     for c in cases::cases(n) {
         assert!(names.insert(c.name.clone()));
-        let decision = oracle::evaluate(&c);
-        let (expected, point, by_iid, refusal_codes) = match decision {
-            Decision::Refuse(p, codes) => {
+        let mut expected_direct = oracle::evaluate(&c);
+        let mut expected_proxy = expected_direct.clone();
+        let direct = runner.run(&c, false, &mut expected_direct).await;
+        let proxy = runner.run(&c, true, &mut expected_proxy).await;
+        let (points, refusal_codes) = match &expected_direct {
+            Decision::Refuse { points, codes } => {
                 refused += 1;
-                (Actual::Build(codes[0].into()), Some(p), false, Some(codes))
+                (Some(points), Some(codes))
             }
-            Decision::Run(o) => (Actual::Live(o), None, false, None),
-            Decision::FirstByIid(o) => (Actual::Live(o), None, true, None),
+            _ => (None, None),
         };
-        let mut expected_direct = expected.clone();
-        let mut expected_proxy = expected;
-        let direct = runner.run(&c, false, &mut expected_direct, by_iid).await;
-        let proxy = runner.run(&c, true, &mut expected_proxy, by_iid).await;
         if matches!(direct, Actual::Live(_)) {
             built += 1;
         }
-        let differs = direct != expected_direct || proxy != expected_proxy;
+        let differs = !direct.agrees_with(&expected_direct) || !proxy.agrees_with(&expected_proxy);
+        let by_iid = matches!(expected_direct, Decision::FirstByIid(_));
         disagreements += usize::from(differs);
         route_differences += usize::from(direct != proxy && (!by_iid || differs));
         let row = json!({
-            "statement":c.name, "syntax":c, "server":version, "n":n, "point":point,
+            "statement":c.name, "syntax":c, "server":version, "n":n, "points":points,
             "question":Json::Null, "refusal_codes":refusal_codes, "expected":expected_direct, "expected_proxy":expected_proxy, "direct":direct, "proxy":proxy,
             "disagreement":differs
         });
@@ -320,7 +352,7 @@ async fn enumerate(db: &Database, name: &str) -> usize {
         began.elapsed().as_secs_f64(),
         path.display()
     );
-    disagreements
+    (disagreements, route_differences)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -335,7 +367,7 @@ async fn step_differential() {
         .await;
     staged_live::drop_database(db).await;
     match result {
-        Ok(n) => assert_eq!(n, 0, "section 13 disagreements (see JSONL)"),
+        Ok(counts) => assert_eq!(counts, (0, 0), "oracle or route disagreements (see JSONL)"),
         Err(panic) => std::panic::resume_unwind(panic),
     }
 }
