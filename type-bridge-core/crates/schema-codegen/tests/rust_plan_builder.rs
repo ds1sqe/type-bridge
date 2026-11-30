@@ -139,6 +139,11 @@ fn writes_suite_purchase_bytes_are_the_hand_built_purchase() {
     let source = fs::read_to_string(suite.join("schema/fragments/purchase.yaml"))
         .expect("suite schema reads");
     assert_eq!(source, purchase_plan::SOURCE);
+    let perf_source = fs::read_to_string(
+        repository_root().join("perf/drivers/workspace/schema/fragments/purchase.yaml"),
+    )
+    .expect("performance driver schema reads");
+    assert_eq!(perf_source, purchase_plan::keyed_source());
     let workspace = fs::read_to_string(suite.join("typebridge.yaml")).expect("workspace reads");
     let scope = workspace
         .lines()

@@ -2949,6 +2949,14 @@ impl<'a> SchemaIndex<'a> {
         }
         Ok(())
     }
+    fn type_owns_key(&self, ty: &TypeId, attribute: &AttributeId) -> bool {
+        self.ancestors(ty).into_iter().any(|owner| {
+            OwnsFactId::new(owner, attribute.clone()).is_ok_and(|id| {
+                self.annotation(AnnotationSubjectId::Owns(id), AnnotationKindId::Key)
+            })
+        })
+    }
+
     fn ownership_is_key(
         &self,
         owner: BindingId,
@@ -2956,15 +2964,9 @@ impl<'a> SchemaIndex<'a> {
         types: &BTreeMap<BindingId, BTreeSet<TypeId>>,
     ) -> bool {
         types.get(&owner).is_some_and(|types| {
-            types.iter().any(|type_id| {
-                self.ancestors(type_id).iter().any(|owner| {
-                    OwnsFactId::new(owner.clone(), field.attribute().clone())
-                        .ok()
-                        .is_some_and(|id| {
-                            self.annotation(AnnotationSubjectId::Owns(id), AnnotationKindId::Key)
-                        })
-                })
-            })
+            types
+                .iter()
+                .any(|ty| self.type_owns_key(ty, field.attribute()))
         })
     }
 
@@ -2978,26 +2980,37 @@ impl<'a> SchemaIndex<'a> {
         let mut minimum = 0;
         let mut maximum = Some(0);
         for candidate in types.get(&owner).into_iter().flatten() {
-            let mut candidate_minimum = 0;
-            let mut candidate_maximum = None;
-            for owner in self.ancestors(candidate) {
-                let Ok(id) = OwnsFactId::new(owner, field.attribute().clone()) else {
-                    continue;
-                };
-                if self.schema.fact(&SchemaFactId::Owns(id.clone())).is_none() {
-                    continue;
-                }
-                let cardinality = self.ownership_cardinality(&id, profile);
-                candidate_minimum = candidate_minimum.max(cardinality.min());
-                candidate_maximum = match (candidate_maximum, cardinality.max()) {
-                    (Some(left), Some(right)) => Some(std::cmp::min(left, right)),
-                    (left, right) => left.or(right),
-                };
-            }
+            let (candidate_minimum, candidate_maximum) =
+                self.type_ownership_bounds(candidate, field.attribute(), profile);
             minimum = minimum.max(candidate_minimum);
             maximum = match (maximum, candidate_maximum) {
                 (Some(left), Some(right)) => Some(std::cmp::max(left, right)),
                 _ => None,
+            };
+        }
+        (minimum, maximum)
+    }
+
+    fn type_ownership_bounds(
+        &self,
+        candidate: &TypeId,
+        attribute: &AttributeId,
+        profile: &crate::semantic_profile::SemanticProfile,
+    ) -> (u64, Option<u64>) {
+        let mut minimum = 0;
+        let mut maximum = None;
+        for owner in self.ancestors(candidate) {
+            let Ok(id) = OwnsFactId::new(owner, attribute.clone()) else {
+                continue;
+            };
+            if self.schema.fact(&SchemaFactId::Owns(id.clone())).is_none() {
+                continue;
+            }
+            let cardinality = self.ownership_cardinality(&id, profile);
+            minimum = minimum.max(cardinality.min());
+            maximum = match (maximum, cardinality.max()) {
+                (Some(left), Some(right)) => Some(std::cmp::min(left, right)),
+                (left, right) => left.or(right),
             };
         }
         (minimum, maximum)

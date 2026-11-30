@@ -34,6 +34,14 @@ plays:
     purchase:
       buyer: {}
 ";
+/// The step purchase gets its two participants by key. Keep SOURCE for
+/// consumers that pin the original keyless conformance schema and plan.
+pub fn keyed_source() -> String {
+    SOURCE
+        .replace("item-id: {}", "item-id: { key: true }")
+        .replace("account-id: {}", "account-id: { key: true }")
+}
+
 pub const SCOPE: &str = "rust-plan-purchase";
 pub const PROFILE: &str = "typedb-3.13.6/v1";
 

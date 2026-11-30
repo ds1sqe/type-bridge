@@ -688,25 +688,40 @@ the rows of the step it reduces: that step's things stay distinct, so
 purchases per account count purchases, and a count and a count reduce of
 one step agree.
 
-A write stage runs once per distinct combination of the things and values
-it reads; everything else in the match only filters. A step write plan
-selects those things and values, distinct, before its first stage (the
-literal values it writes are kept by a `let` in the match, since the
-`select` drops the plan's parameters), and a window after the write orders
-only those rows. `cross(a, b)` allows two things nothing connects; a write
-multiplies over their pairs only when it reads both. An insert that reads
-no matched thing runs at most once, when the match is non-empty: a
-`limit 1` comes before it, and it answers at most one model (`One` when
-the plan matches nothing). No later step may read the match then
-(`query_plan_stage_order`).
+A write stage runs once per distinct tuple of the things and values it
+reads. The initial `select ...; distinct` keeps the matched things and
+the values used by stages, sorting, grouping, reducers and the result.
+Conditions can filter this tuple. Every write must read each kept column
+that could add rows, or the build returns `query_plan_step_write_multiplies`.
 
-One distinct tuple serves every write stage, so a writing statement's
-sorts, groups, reductions and counts read only things its steps write,
-read or create, and each write step reads every matched thing another
-write step reads, unless that thing is pinned to one by its key or an IID
-literal. Otherwise a write would run once per match of what it does not
-read, and the statement is refused (`query_plan_step_write_multiplies`):
-split it into statements whose steps read the same things.
+A thing is pinned to at most one match by either `get` on a declared
+`@key` with a literal or given value, or direct equality of the thing's
+IID with a valid IID literal. A field-dependent `get` is a join.
+A `get` on another attribute returns `query_plan_step_get_non_key`.
+A key comparison in `where`, an IID equality nested inside `all`, or
+an IID refinement on a different step does not establish a pin here.
+A single-valued field cannot multiply its pinned owner, or its owner
+when every write reads that owner. The same holds for scalar arithmetic
+on those fields. A multi-valued field can multiply even a pinned owner.
+
+A `put`, field clear or unlink can add rows. Before the next write, the
+plan projects and deduplicates what the remaining stages and result read.
+If they need no columns from the preceding stage, a constant preserves
+one row for any nonempty input and zero for empty input.
+Each write in that stretch must read every kept column that could add
+rows. A put binding can identify several things. For example, suppose
+`put note(owner)` matches two notes for one keyed owner. A following
+`insert receipt(owner)` alone writes one receipt. An insert using the
+note writes once per note. Combining the owner-only receipt insert with a
+subsequent `insert stamp(owner, note)` is refused because keeping the
+notes for the stamp would insert two receipts. Split the receipt insert and the
+put-and-stamp into separate statements in the same transaction. Selecting
+the notes after the receipt insert has the same restriction.
+A terminal `.count()` counts rows reaching `reduce $PlanCount = count`.
+The receipt-only statement answers one after the collapse, and the
+note-dependent insert answers two. An insert using the matched put
+things also answers a model per thing when the put is the statement’s
+first stage.
 
 Only the last step decides the result: a count, exists, reduce or select
 before another step is refused (`query_plan_step_result_early`). A
@@ -723,14 +738,14 @@ The last step decides what the statement answers (`StepResult`):
 |---|---|---|
 | a thing, `select`, `cross` (read) | `returning` the columns; without a limit of its own (an offset alone is not one), `limit 100001` | `Rows`; more than 100000 rows is `query_model_complete_rows_exceeded` |
 | `select` with a collected column | the window over the other columns, the members' later match, `returning` the columns | `Rows`, each collected column a list per row |
-| `Thing::get(..)` as the result | `limit 2` | `Optional`; two rows is `query_model_exactly_one` |
+| A pinned single-model lookup as the result | `limit 2` | `Optional`; two rows is `query_model_exactly_one` |
 | `.first()` | `limit 1` | `Optional` |
 | `.one()` | `limit 2` | `One`; zero or two rows is `query_model_exactly_one` |
-| `.count()` | a read count; after a write, the rows that reach the end of the pipeline (`Write { Matched }`): every written row, or only the window when a `sort` and `limit` follow the write | `Count` |
+| `.count()` | a read count; after a write, the rows that reach the end of the pipeline (`Write { Matched }`): after a collapse this counts the surviving rows, including any final window | `Count` |
 | `.exists()` | a read exists | `Exists` |
 | `.reduce(groups, reducers)` | `reduce`, returning groups then reducers | `Values` |
 | `set`, `delete`, `link` | the write, then a fetch of the written thing (a snapshot before a delete) | `Rows` of its model |
-| `insert`/`put` in a plan that matches nothing | the write and its fetch | `One` model |
+| `insert`/`put` with no leading match or retained put results | the write and its fetch | `One` model |
 | `insert`/`put` reading no matched thing, in a plan that matches things | `limit 1`, the write and its fetch | `Optional` model |
 | `insert`/`put` reading matched things | the write and its fetch, once per distinct match of what it reads | `Rows` of its model |
 | a write, then `select` of several models | the write answering their columns as rows, then each column's models by literal IID | `Rows` of the columns |

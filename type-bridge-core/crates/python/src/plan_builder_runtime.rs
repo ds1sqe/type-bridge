@@ -1115,7 +1115,7 @@ mod tests {
         ManagedDeltaContext, SchemaDocumentSet, build_schema_authority, normalize_documents,
     };
 
-    use crate::purchase_plan::{PROFILE, SCOPE, SOURCE, hand_built_purchase, read_back};
+    use crate::purchase_plan::{PROFILE, SCOPE, hand_built_purchase, keyed_source, read_back};
 
     const FIXTURE: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -1154,9 +1154,11 @@ mod tests {
     /// `TB_UPDATE_PLAN_BUILDER_FIXTURE=1` rewrites it.
     #[test]
     fn python_purchase_fixture_is_the_rust_hand_built_purchase() {
-        let documents =
-            SchemaDocumentSet::parse([(DocumentId::new("purchase.yaml").unwrap(), SOURCE)])
-                .unwrap();
+        let documents = SchemaDocumentSet::parse([(
+            DocumentId::new("purchase.yaml").unwrap(),
+            keyed_source().as_str(),
+        )])
+        .unwrap();
         let declared = normalize_documents(&documents).unwrap();
         let profile = SemanticProfileId::new(PROFILE).unwrap();
         let package = build_schema_authority(

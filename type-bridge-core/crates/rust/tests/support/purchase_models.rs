@@ -24,7 +24,7 @@ use type_bridge_schema_codegen::RustEmitter;
 
 #[path = "purchase_plan.rs"]
 mod purchase_plan;
-pub use purchase_plan::{PROFILE, SCOPE, SOURCE};
+pub use purchase_plan::{PROFILE, SCOPE, keyed_source};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Shop;
@@ -202,8 +202,11 @@ fn compile() -> (
     type_bridge_schema::VerifiedSchemaAuthority,
     type_bridge_schema::ResolvedSchema,
 ) {
-    let documents =
-        SchemaDocumentSet::parse([(DocumentId::new("purchase.yaml").unwrap(), SOURCE)]).unwrap();
+    let documents = SchemaDocumentSet::parse([(
+        DocumentId::new("purchase.yaml").unwrap(),
+        keyed_source().as_str(),
+    )])
+    .unwrap();
     let declared = normalize_documents(&documents).unwrap();
     let profile = SemanticProfileId::new(PROFILE).unwrap();
     let resolved = resolve(&declared, &profile).unwrap();
@@ -220,7 +223,7 @@ fn compile() -> (
     (declared, authority, resolved)
 }
 
-/// The generated package for [`SOURCE`].
+/// The generated package for [`keyed_source`].
 pub fn package() -> SchemaPackage<Shop> {
     package_claiming(SCOPE)
 }

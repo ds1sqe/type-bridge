@@ -184,11 +184,16 @@ pub async fn given_rows_supported(test: &str) -> bool {
     supported
 }
 
-/// A fresh database holding the race schema and one stocked item.
-///
-/// The declared authority carries no key or cardinality facts, so the live
-/// schema omits those annotations to match it exactly.
+/// The step purchase identifies its item and account by key.
 pub async fn seeded(test: &str) -> (String, Database) {
+    seeded_with(test, true).await
+}
+
+pub async fn seeded_keyless(test: &str) -> (String, Database) {
+    seeded_with(test, false).await
+}
+
+async fn seeded_with(test: &str, keyed: bool) -> (String, Database) {
     let name = match std::env::var("TB_STAGED_DATABASE_PREFIX") {
         Ok(prefix) => format!(
             "{prefix}{test}_{}_{}",
@@ -199,9 +204,14 @@ pub async fn seeded(test: &str) -> (String, Database) {
     };
     let db = connect(&name).await;
     db.create_database().await.expect("database created");
-    let schema = race::SCHEMA_TYPEQL
-        .replace(" @key", "")
-        .replace(" @card(0..1)", "");
+    let schema = race::SCHEMA_TYPEQL.replace(" @card(0..1)", "");
+    let schema = if keyed {
+        schema
+            .replace("owns order-id @key", "owns order-id")
+            .replace("owns name @key", "owns name")
+    } else {
+        schema.replace(" @key", "")
+    };
     db.execute_raw(&schema, TxType::Schema)
         .await
         .expect("schema");

@@ -108,7 +108,7 @@ async fn sdk_deadline_fixture_serves_until_stopped() {
         .enumerate()
     {
         let key = format!("{sdk}-{transport}");
-        let (name, db) = staged_live::seeded(&format!("deadline_{sdk}_{transport}")).await;
+        let (name, db) = staged_live::seeded_keyless(&format!("deadline_{sdk}_{transport}")).await;
         let address = format!("127.0.0.1:{}", first + index as u16);
         let arm = dir.join(format!("{key}.delay"));
         relays.push(relay(first + index as u16, upstream.clone(), arm.clone()).await);

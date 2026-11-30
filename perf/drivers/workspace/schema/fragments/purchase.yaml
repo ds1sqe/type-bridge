@@ -10,9 +10,9 @@ attributes:
   on-call: { value: boolean }
 entities:
   item:
-    owns: { item-id: {}, stock: {}, price: {} }
+    owns: { item-id: { key: true }, stock: {}, price: {} }
   account:
-    owns: { account-id: {}, balance: {} }
+    owns: { account-id: { key: true }, balance: {} }
   doctor:
     owns: { name: {}, on-call: {} }
 relations:

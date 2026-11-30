@@ -161,6 +161,13 @@ def test_a_plan_authority_alone_refuses_a_statement_answering_models() -> None:
     assert getattr(raised.value, "code", None) == "plan_returning_models_shape"
 
 
+def test_get_requires_a_key_on_the_declared_type() -> None:
+    step = _StepThing.get(ITEM, "stock", _long(1)).step().count()
+    with pytest.raises(TypeBridgeError) as raised:
+        _StepProgram(step, _authority())
+    assert getattr(raised.value, "code", None) == "query_plan_step_get_non_key"
+
+
 def test_identities_and_spellings_are_checked_at_once() -> None:
     with pytest.raises(TypeBridgeError) as raised:
         _StepThing.exact("not json")

@@ -2461,7 +2461,7 @@ fn bound_raw_build_accepts_matching_fingerprints_and_refuses_foreign_packages_wi
     let package = OpenPackage::new(&fixture);
     let equivalent = OpenPackage::new(&fixture);
     assert_ne!(package.handle, equivalent.handle);
-    let foreign_source = purchase_package::SOURCE
+    let foreign_source = purchase_package::keyed_source()
         .replace("attributes:\n", "attributes:\n  extra: {value: string}\n");
     let foreign_fixture = purchase_package::package_from_source(&foreign_source, PREFIX);
     let foreign = OpenPackage::new(&foreign_fixture);
@@ -3164,6 +3164,49 @@ fn c_step_ids_unknown_to_the_plan_object_surface_when_built() {
     }
 }
 
+#[test]
+fn c_step_get_requires_a_declared_key() {
+    let fixture = purchase_package();
+    let package = OpenPackage::new(&fixture);
+    let p = B::new();
+    // SAFETY: each handle is live and each output slot belongs to this call.
+    let step = unsafe {
+        let item = p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("item"), out));
+        let stock = p.id(|b, out| type_bridge_plan_builder_owns(b, item, p.text("stock"), out));
+        let one = p.id(|b, out| type_bridge_plan_builder_value_integer_64(b, 1, out));
+        let value = p.id(|b, out| type_bridge_plan_step_literal(b, one, out));
+        let thing = p.id(|b, out| type_bridge_plan_step_thing_key(b, item, stock, value, out));
+        let step = p.id(|b, out| type_bridge_plan_step_of(b, thing, out));
+        p.id(|b, out| type_bridge_plan_step_result(b, step, STEP_COUNT, out))
+    };
+    let mut program = ptr::null_mut();
+    let mut diagnostics = ptr::null_mut();
+    // SAFETY: live handles and two distinct output slots.
+    let status = unsafe {
+        type_bridge_plan_builder_build_step(
+            p.0,
+            step,
+            package.handle,
+            &mut program,
+            &mut diagnostics,
+        )
+    };
+    assert_ne!(status, TypeBridgeStatus::Ok);
+    assert!(program.is_null() && !diagnostics.is_null());
+    // SAFETY: the diagnostics handle is owned here; the view borrows it.
+    unsafe {
+        let mut item = std::mem::MaybeUninit::<TypeBridgeExecutionDiagnosticViewV1>::uninit();
+        assert_eq!(
+            type_bridge_execution_diagnostics_get_v1(diagnostics, 0, item.as_mut_ptr()),
+            TypeBridgeStatus::Ok
+        );
+        let item = item.assume_init();
+        let code = std::slice::from_raw_parts(item.code.data, item.code.length);
+        assert_eq!(code, b"query_plan_step_get_non_key");
+        type_bridge_execution_diagnostics_close(&mut diagnostics);
+    }
+}
+
 /// The counted step purchase stages on a direct C transaction and fires
 /// with the walkthrough's answer: one purchase, then none for lack of
 /// stock; the database holds one purchase.
@@ -3193,8 +3236,8 @@ fn c_step_purchase_stages_and_fires_on_a_direct_transaction() {
 attribute item-id, value string; attribute stock, value integer; attribute price, value integer;
 attribute account-id, value string; attribute balance, value integer;
 attribute order-id, value string; attribute name, value string; attribute on-call, value boolean;
-entity item, owns item-id, owns stock, owns price, plays purchase:item;
-entity account, owns account-id, owns balance, plays purchase:buyer;
+entity item, owns item-id @key, owns stock, owns price, plays purchase:item;
+entity account, owns account-id @key, owns balance, plays purchase:buyer;
 entity doctor, owns name, owns on-call;
 relation purchase, relates buyer, relates item, owns order-id;",
             type_bridge_orm::TxType::Schema,
@@ -3358,7 +3401,7 @@ unsafe fn fire_steps(
 fn c_step_build_refuses_a_package_other_than_the_captured_one() {
     let fixture = purchase_package();
     let package = OpenPackage::new(&fixture);
-    let foreign_source = purchase_package::SOURCE
+    let foreign_source = purchase_package::keyed_source()
         .replace("attributes:\n", "attributes:\n  extra: {value: string}\n");
     let foreign_fixture = purchase_package::package_from_source(&foreign_source, PREFIX);
     let foreign = OpenPackage::new(&foreign_fixture);
@@ -3471,8 +3514,8 @@ fn c_step_collected_purchases_window_their_accounts() {
 attribute item-id, value string; attribute stock, value integer; attribute price, value integer;
 attribute account-id, value string; attribute balance, value integer;
 attribute order-id, value string; attribute name, value string; attribute on-call, value boolean;
-entity item, owns item-id, owns stock, owns price, plays purchase:item;
-entity account, owns account-id, owns balance, plays purchase:buyer;
+entity item, owns item-id @key, owns stock, owns price, plays purchase:item;
+entity account, owns account-id @key, owns balance, plays purchase:buyer;
 entity doctor, owns name, owns on-call;
 relation purchase, relates buyer, relates item, owns order-id;",
                 type_bridge_orm::TxType::Schema,

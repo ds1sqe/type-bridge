@@ -66,7 +66,8 @@ def test_the_workspace_schema_is_the_rust_purchase_source() -> None:
     rust = re.search(r'pub const SOURCE: &str = "(.*?)";\n', source, re.S)
     assert rust is not None
     shipped = (workspace.SCHEMA / "fragments/purchase.yaml").read_text(encoding="utf-8")
-    assert shipped == rust.group(1)
+    expected = rust.group(1).replace("item-id: {}", "item-id: { key: true }")
+    assert shipped == expected.replace("account-id: {}", "account-id: { key: true }")
     assert f'pub const SCOPE: &str = "{workspace.SCOPE}";' in source
     assert f'pub const PROFILE: &str = "{workspace.PROFILE}";' in source
 

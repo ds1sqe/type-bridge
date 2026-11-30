@@ -193,6 +193,11 @@ test("native steps refuse a model answer without a registry and a thing used bef
   );
 });
 
+test("get validates the key under the supplied authority", () => {
+  const step = native.NodeStepThing.get(ITEM, "stock", integer(1n)).step().count();
+  assert.throws(() => native.NodeStepProgram.withAuthority(authority, step), /query_plan_step_get_non_key/);
+});
+
 test("a collected column reaches the step core as a model read only by its column", () => {
   const { NodeStepThing: Thing } = native;
   const account = Thing.exact(ACCOUNT);

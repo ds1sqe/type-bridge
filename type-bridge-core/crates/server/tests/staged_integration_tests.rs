@@ -258,8 +258,8 @@ async fn staged_purchase_matches_direct_transaction_answers_and_state() {
     {
         return;
     }
-    let (_, direct) = seeded("direct").await;
-    let (proxy_name, proxied) = seeded("proxy").await;
+    let (_, direct) = staged_live::seeded_keyless("direct").await;
+    let (proxy_name, proxied) = staged_live::seeded_keyless("proxy").await;
     let proxy = proxy(&proxy_name, LivePolicy::default(), true).await;
 
     // Two transactions, the same plans each way: the purchase that takes the
@@ -337,8 +337,8 @@ async fn library_entry_purchase_matches_the_router() {
     if !staged_live::given_rows_supported("library_entry_purchase_matches_the_router").await {
         return;
     }
-    let (routed_name, routed) = seeded("routed").await;
-    let (entered_name, entered) = seeded("entered").await;
+    let (routed_name, routed) = staged_live::seeded_keyless("routed").await;
+    let (entered_name, entered) = staged_live::seeded_keyless("entered").await;
     let through_router = proxy(&routed_name, LivePolicy::default(), true).await;
     let through_entry = proxy(&entered_name, LivePolicy::default(), true).await;
 
@@ -398,7 +398,7 @@ async fn library_entry_purchase_matches_the_router() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 async fn unauthenticated_staged_write_is_refused_and_writes_nothing() {
-    let (name, db) = seeded("unauthenticated").await;
+    let (name, db) = staged_live::seeded_keyless("unauthenticated").await;
     let proxy = proxy(&name, LivePolicy::default(), false).await;
     let staged = request(&proxy, vec![purchase_entry(&proxy, "O1", "I1", "A1")]);
     let reply = verify(&proxy, &staged, &post(&proxy, &staged).await);
@@ -416,7 +416,7 @@ async fn resent_write_bytes_apply_once_and_read_as_unknown() {
     {
         return;
     }
-    let (name, db) = seeded("resent").await;
+    let (name, db) = staged_live::seeded_keyless("resent").await;
     let policy = LivePolicy {
         vouch: true,
         ..LivePolicy::default()
@@ -459,7 +459,7 @@ async fn reply_withheld_after_commit_reports_an_unknown_outcome() {
     {
         return;
     }
-    let (name, db) = seeded("withheld").await;
+    let (name, db) = staged_live::seeded_keyless("withheld").await;
     let withhold = Arc::new(AtomicBool::new(false));
     let policy = LivePolicy {
         vouch: true,
@@ -483,7 +483,7 @@ async fn reply_withheld_after_commit_reports_an_unknown_outcome() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 async fn plan_policy_refuses_a_staged_delete_and_nothing_commits() {
-    let (name, db) = seeded("policy").await;
+    let (name, db) = staged_live::seeded_keyless("policy").await;
     let policy = LivePolicy {
         vouch: true,
         refuse: Some("query.write.delete"),
@@ -516,7 +516,7 @@ async fn commit_hook_observes_an_stc2_conflict_between_racing_staged_purchases()
     {
         return;
     }
-    let (name, db) = seeded("race").await;
+    let (name, db) = staged_live::seeded_keyless("race").await;
     let policy = LivePolicy {
         vouch: true,
         ..LivePolicy::default()
@@ -638,8 +638,8 @@ async fn sdk_staged_purchase_over_the_proxy_matches_direct() {
         return;
     }
     use type_bridge_orm::session::staged::PlanAnswer;
-    let (_, direct) = seeded("sdk-direct").await;
-    let (name, proxied) = seeded("sdk-proxy").await;
+    let (_, direct) = staged_live::seeded_keyless("sdk-direct").await;
+    let (name, proxied) = staged_live::seeded_keyless("sdk-proxy").await;
     let policy = LivePolicy {
         vouch: true,
         ..LivePolicy::default()
@@ -694,7 +694,7 @@ async fn sdk_dropped_reply_is_unknown_and_the_database_tells() {
     {
         return;
     }
-    let (name, db) = seeded("sdk-lost-reply").await;
+    let (name, db) = staged_live::seeded_keyless("sdk-lost-reply").await;
     let policy = LivePolicy {
         vouch: true,
         ..LivePolicy::default()
@@ -721,7 +721,7 @@ async fn sdk_dropped_reply_is_unknown_and_the_database_tells() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 async fn sdk_unauthenticated_write_is_refused_with_a_typed_error() {
-    let (name, db) = seeded("sdk-unauthenticated").await;
+    let (name, db) = staged_live::seeded_keyless("sdk-unauthenticated").await;
     let proxy = proxy(&name, LivePolicy::default(), false).await;
     let (mut tx, _) = sdk_transaction(&proxy, false);
     let bought = tx
@@ -1119,6 +1119,7 @@ async fn sdk_staged_fixture_serves_until_stopped() {
     };
     let dir = std::path::PathBuf::from(dir);
     let (direct_name, direct) = seeded("fixture-direct").await;
+    let (_, declared) = step_projection();
     let mut proxies = serde_json::Map::new();
     let mut held = Vec::new();
     for (role, vouch) in [("purchase", true), ("lost_reply", true), ("refused", false)] {
@@ -1127,7 +1128,14 @@ async fn sdk_staged_fixture_serves_until_stopped() {
             vouch,
             ..LivePolicy::default()
         };
-        let proxy = proxy(&name, policy, false).await;
+        let proxy = staged_live::proxy_with(
+            &name,
+            policy,
+            false,
+            declared.clone(),
+            &format!("server-live-{name}"),
+        )
+        .await;
         let port = serve(&proxy).await;
         let commits = Arc::clone(&proxy.commits);
         proxies.insert(
@@ -1147,7 +1155,7 @@ async fn sdk_staged_fixture_serves_until_stopped() {
         "direct_database": direct_name,
         "profile": profile,
         "declared_hex": hex(
-            &type_bridge_contract::schema::encode_declared_schema(&race::schema())
+            &type_bridge_contract::schema::encode_declared_schema(&declared)
                 .expect("declared bytes"),
         ),
         "plans_hex": {
@@ -1192,7 +1200,7 @@ async fn sdk_staged_fixture_serves_until_stopped() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 async fn staged_fetch_documents_equal_direct_answers_with_role_evidence() {
-    let (name, db) = seeded("fetch_docs").await;
+    let (name, db) = staged_live::seeded_keyless("fetch_docs").await;
     let proxy = proxy(&name, LivePolicy::default(), true).await;
     let mut tx = db.transaction(TransactionOptions::default());
     tx.stage_plan(&race::purchase("O1", "I1", "A1")).unwrap();
@@ -1393,7 +1401,7 @@ async fn staged_fetch_documents_equal_direct_answers_with_role_evidence() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a live TypeDB"]
 async fn staged_deletion_snapshots_equal_direct_pre_images() {
-    let (name, db) = seeded("delete_snapshots").await;
+    let (name, db) = staged_live::seeded_keyless("delete_snapshots").await;
     db.execute_raw(
         "insert $d isa doctor, has name \"alice\", has on-call true;",
         TxType::Write,
@@ -1430,7 +1438,7 @@ async fn deletion_snapshot_cost_direct_and_staged() {
     if std::env::var("TYPE_BRIDGE_COST_LIVE").as_deref() != Ok("1") {
         return;
     }
-    let (name, db) = seeded("delete_cost").await;
+    let (name, db) = staged_live::seeded_keyless("delete_cost").await;
     let proxy = proxy(&name, LivePolicy::default(), true).await;
     let plans = [race::delete_doctors(), race::delete_doctors_returning()];
     let mut samples = [[Vec::new(), Vec::new()], [Vec::new(), Vec::new()]];
@@ -1510,7 +1518,7 @@ async fn deletion_snapshot_cost_direct_and_staged() {
 #[ignore = "requires a live TypeDB"]
 async fn deletion_snapshots_preserve_subtypes_and_players_across_routes() {
     use type_bridge_contract::query_remote::RemoteFieldValue;
-    let (name, db) = seeded("delete_subtypes").await;
+    let (name, db) = staged_live::seeded_keyless("delete_subtypes").await;
     db.execute_raw(
         "define entity doctor-report sub doctor; entity doctor-memo sub doctor;",
         TxType::Schema,
@@ -2435,7 +2443,7 @@ async fn staged_reads_use_the_old_fence_until_the_import_publishes_the_new_mirro
     use type_bridge_contract::reserved::{
         IMPORT_LEGACY_MANAGED_FENCE_SCHEMA_TYPEQL, MANAGED_FENCE_SCHEMA_TYPEQL,
     };
-    let (name, db) = seeded("import_pending").await;
+    let (name, db) = staged_live::seeded_keyless("import_pending").await;
     let scope = format!("server-live-{name}");
     db.execute_raw(IMPORT_LEGACY_MANAGED_FENCE_SCHEMA_TYPEQL, TxType::Schema)
         .await
@@ -2798,7 +2806,7 @@ async fn keyless_put_over_the_proxy_refuses_before_commit() {
 async fn provider_unknown_type_is_a_stale_schema_failure_direct_and_staged() {
     use type_bridge_contract::id::{TypeId, TypeKind};
     use type_bridge_contract::query_plan::PlanBuilder;
-    let (name, db) = seeded("stale_schema").await;
+    let (name, db) = staged_live::seeded_keyless("stale_schema").await;
     // The authority knows `doctor-report`; the live schema never defined it.
     let proxy = staged_live::proxy_with(
         &name,
@@ -2839,7 +2847,7 @@ async fn provider_unknown_type_is_a_stale_schema_failure_direct_and_staged() {
 const STEP_SCOPE: &str = "typebridge-projection-plan-authority";
 
 /// The purchase models' registry (the race schema the seeded databases
-/// define, without keys or cardinalities), and the schema its plans
+/// define, keyed by account-id and item-id), and the schema its plans
 /// validate under.
 fn step_registry() -> (
     Arc<type_bridge_orm::_registry::DescriptorRegistry>,
@@ -2860,7 +2868,7 @@ fn step_projection() -> (
     use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
     let documents = SchemaDocumentSet::parse([(
         DocumentId::new("purchase.yaml").unwrap(),
-        purchase_plan::SOURCE,
+        purchase_plan::keyed_source().as_str(),
     )])
     .unwrap();
     let declared = normalize_documents(&documents).unwrap();

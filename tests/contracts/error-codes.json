@@ -8217,6 +8217,11 @@
     },
     {
       "category": "invalid_plan",
+      "code": "query_plan_step_get_non_key",
+      "message": "get requires a key attribute of the matched type"
+    },
+    {
+      "category": "invalid_plan",
       "code": "query_plan_step_narrowed_early",
       "message": "first and one narrow only the last step of a plan; use limit to narrow before another step"
     },
@@ -8268,7 +8273,7 @@
     {
       "category": "invalid_plan",
       "code": "query_plan_step_write_multiplies",
-      "message": "a write would run once per match of a thing it does not read"
+      "message": "a write would repeat for a column it does not read"
     },
     {
       "category": "invalid_plan",

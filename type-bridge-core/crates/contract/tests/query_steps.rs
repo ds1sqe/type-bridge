@@ -650,7 +650,11 @@ fn each_comparison_reads_its_own_value() {
 
 #[test]
 fn an_insert_that_reads_no_matched_thing_runs_at_most_once() {
-    let item = Thing::exact(entity("item"));
+    let item = Thing::get(
+        entity("item"),
+        attribute("item-id"),
+        Value::literal(text("I1")),
+    );
     let (record, _) = insert(
         entity("item"),
         vec![(
@@ -702,7 +706,7 @@ fn an_insert_that_reads_no_matched_thing_comes_after_what_reads_them() {
         record,
         item.set(vec![(owns(entity("item"), "stock"), long(0))]),
     ]);
-    assert_eq!(refusal(&later), "query_plan_stage_order");
+    assert_eq!(refusal(&later), "query_plan_step_write_multiplies");
 }
 
 #[test]
@@ -1692,4 +1696,59 @@ fn an_optional_column_of_a_created_thing_is_refused_up_front() {
         ])),
         "query_plan_step_optional_created"
     );
+}
+
+#[test]
+fn get_checks_the_inherited_key_and_only_narrows_a_pinned_match() {
+    let child = |key, value| Thing::get(entity("child_account"), attribute(key), value).step();
+    let by_id = child("id", Value::literal(text("A1")));
+    build(&by_id);
+    assert!(matches!(
+        by_id.record().unwrap().result,
+        StepResult::Optional(_)
+    ));
+    let owner = Thing::exact(entity("account"));
+    let joined = child("id", owner.field(attribute("id")));
+    build(&joined);
+    assert!(matches!(
+        joined.record().unwrap().result,
+        StepResult::Rows(_)
+    ));
+    assert_eq!(
+        refusal(&child("balance", long(5))),
+        "query_plan_step_get_non_key"
+    );
+}
+
+#[test]
+fn direct_iid_pins_a_write_but_nested_and_separate_refinements_do_not() {
+    let item = Thing::exact(entity("item"));
+    let key = item
+        .field(attribute("item-id"))
+        .compare(ValueComparator::Equal, &Value::literal(text("I1")));
+    let iid = item.iid().compare(
+        ValueComparator::Equal,
+        &Value::literal(text("0x1e00000000000000000000")),
+    );
+    let update = |thing: &Thing| thing.set(vec![(owns(entity("item"), "stock"), long(1))]);
+    let independent = insert(
+        entity("account"),
+        vec![(field("id"), Value::literal(text("A")))],
+        vec![],
+    )
+    .0;
+    build(&plan(&[update(&item.and(iid.clone())), independent.clone()]).count());
+    for steps in [
+        vec![update(&item.and(key)), independent.clone()],
+        vec![
+            update(&item.and(Condition::all(vec![iid.clone()]))),
+            independent.clone(),
+        ],
+        vec![item.and(iid).step(), update(&item), independent],
+    ] {
+        assert_eq!(
+            refusal(&plan(&steps).count()),
+            "query_plan_step_write_multiplies"
+        );
+    }
 }

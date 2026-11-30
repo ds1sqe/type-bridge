@@ -17,7 +17,7 @@ use type_bridge_schema_codegen::{CEmitter, GeneratedPackage};
 
 #[path = "../../../rust/tests/support/purchase_plan.rs"]
 mod purchase_plan;
-pub use purchase_plan::{PROFILE, SCOPE, SOURCE};
+pub use purchase_plan::{PROFILE, SCOPE, keyed_source};
 
 /// The generated C package symbol prefix (`shop_schema_package_open`).
 pub const PREFIX: &str = "shop";
@@ -35,7 +35,7 @@ pub fn purchase_package() -> PurchasePackage {
 }
 
 pub fn purchase_package_with_prefix(prefix: &str) -> PurchasePackage {
-    package_from_source(SOURCE, prefix)
+    package_from_source(&keyed_source(), prefix)
 }
 
 pub fn package_from_source(source: &str, prefix: &str) -> PurchasePackage {

@@ -221,7 +221,7 @@ impl Workspace {
         )?;
         std::fs::write(
             root.join("schema/fragments/purchase.yaml"),
-            purchase_models::SOURCE,
+            purchase_models::keyed_source(),
         )?;
         let workspace = Self { root };
         workspace.point_at(config, "unused")?;

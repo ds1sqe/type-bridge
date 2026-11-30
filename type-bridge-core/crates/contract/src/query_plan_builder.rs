@@ -97,6 +97,8 @@ pub struct PlanBuilder {
     #[cfg(test)]
     _clone_probe: CloneProbe,
     limits: QueryLimits,
+    step_keys: BTreeSet<OwnsFactId>,
+    step_stretches: Vec<crate::query_steps::Kept>,
     bindings: Vec<AssertionBinding>,
     origins: Vec<Origin>,
     types: BTreeMap<BindingId, TypeId>,
@@ -795,6 +797,82 @@ impl PlanBuilder {
         self
     }
 
+    pub(crate) fn step_key(&mut self, owner: &TypeId, field: &AttributeId) {
+        self.step_keys
+            .insert(OwnsFactId::new(owner.clone(), field.clone()).expect("thing owner"));
+    }
+
+    pub(crate) fn step_unit(&mut self) -> BindingId {
+        let name = self.derived_name("step_row");
+        self.let_(
+            &name,
+            Expr::Operand(QueryOperand::Literal {
+                value: CanonicalValue::Long(1),
+            }),
+        )
+    }
+
+    pub(crate) fn step_projection(&mut self, kept: crate::query_steps::Kept, writes: bool) {
+        if !kept.columns.is_empty() {
+            self.select(kept.columns.keys().copied().collect())
+                .distinct();
+        }
+        if writes {
+            self.step_stretches.push(kept);
+        }
+    }
+
+    fn check_step_columns(
+        &self,
+        schema: &DeclaredSchema,
+        semantics: &ManagedSemanticSchemaFingerprint,
+    ) -> Result<(), Diagnostic> {
+        use crate::query_steps::Multiplicity;
+        if self.step_keys.is_empty() && self.step_stretches.is_empty() {
+            return Ok(());
+        }
+        let index = SchemaIndex::new(schema);
+        for key in &self.step_keys {
+            if !index.type_owns_key(key.owner(), key.attribute()) {
+                return Err(builder_error(
+                    ErrorCode::QUERY_PLAN_STEP_GET_NON_KEY,
+                    "get requires a key attribute of the matched type",
+                ));
+            }
+        }
+        let profile = semantics
+            .as_fingerprint()
+            .semantic_profile()
+            .map(crate::semantic_profile::SemanticProfile::resolve)
+            .transpose()?;
+        for stretch in &self.step_stretches {
+            for column in stretch.columns.values() {
+                if column.read_by_all {
+                    continue;
+                }
+                let single = match &column.multiplicity {
+                    Multiplicity::Single => true,
+                    Multiplicity::Many => false,
+                    Multiplicity::Fields(fields) => profile.as_ref().is_some_and(|profile| {
+                        fields.iter().all(|field| {
+                            index
+                                .type_ownership_bounds(field.owner(), field.attribute(), profile)
+                                .1
+                                .is_some_and(|max| max <= 1)
+                        })
+                    }),
+                };
+                if !single {
+                    return Err(builder_error(
+                        ErrorCode::QUERY_PLAN_STEP_WRITE_MULTIPLIES,
+                        "a write would repeat for a column it does not read",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Keep only the rows' `bindings`, in ascending order.
     pub fn select(&mut self, mut bindings: Vec<BindingId>) -> &mut Self {
         bindings.sort();
@@ -1199,6 +1277,7 @@ impl PlanBuilder {
         if let Some(error) = &self.error {
             return Err(error.clone());
         }
+        self.check_step_columns(schema, &semantics)?;
         if !self.scopes.is_empty() {
             return Err(builder_error(
                 ErrorCode::QUERY_PLAN_BUILDER_SCOPE,
