@@ -5,6 +5,7 @@ import json
 import math
 import subprocess
 from collections.abc import Iterator
+from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -29,6 +30,7 @@ from type_bridge_core import (
     _StepValue,
 )
 
+from type_bridge import ExecutionProgramExplanation
 from type_bridge import model_values as runtime
 from type_bridge.steps import Inserted, StagedTransaction, WriteRows
 
@@ -472,7 +474,13 @@ def test_composed_steps_use_the_native_program(generated: ModuleType) -> None:
     ):
         program = step._program()
         assert json.loads(program.result_json())["kind"] == kind
-        assert step.explain().fingerprint == json.loads(program.explain_json())["fingerprint"]
+        explanation = step.explain()
+        assert isinstance(explanation, ExecutionProgramExplanation)
+        assert asdict(explanation) == {
+            "provisional": None,
+            "possible_statement_limit_refusal": None,
+            **json.loads(program.explain_json()),
+        }
 
     assert json.loads(
         items.group_by(items.sku).reduce(m.sum_(items.stock), m.count())._program().result_json()

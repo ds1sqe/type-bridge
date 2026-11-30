@@ -306,7 +306,10 @@ def test_explanation_matches_plan_and_omits_given_values() -> None:
 def test_explain_program_wraps_every_staged_plan_through_the_core_lowerer() -> None:
     from dataclasses import asdict
 
-    from type_bridge.plan import ExecutionProgramExplanation
+    from type_bridge import ExecutionProgramExplanation
+    from type_bridge.plan import ExecutionProgramExplanation as RecorderExplanation
+
+    assert RecorderExplanation is ExecutionProgramExplanation
 
     plan = purchase("PROGRAM_SECRET", "I1", "A1")
     program = plan.explain_program()

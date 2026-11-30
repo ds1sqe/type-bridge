@@ -12,8 +12,8 @@ from typing import Self, cast, overload
 from type_bridge_core import _error, _Step, _step_plan, _StepProgram, _StepValue
 
 from . import steps as s
+from ._explanation import ExecutionProgramExplanation
 from ._step_values import _Scalar
-from .plan import ExecutionProgramExplanation
 
 type _Ordered = (
     s.mv.String

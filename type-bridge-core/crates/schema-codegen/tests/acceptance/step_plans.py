@@ -27,7 +27,7 @@ from input_models.models import (
 )
 from type_bridge_core import QueryCancellation, QueryExecutionResourceLimits
 
-from type_bridge.plan import ExecutionProgramExplanation
+from type_bridge import ExecutionProgramExplanation
 from type_bridge.steps import AsyncStepConnection, Staged, StepConnection
 
 
@@ -44,7 +44,11 @@ def result_types(db: StepConnection) -> None:
     a = Item.get("A")
     literal = Item.insert(sku="B", stock=4)
     write = i.set(stock=1)
-    assert_type(i.explain(), ExecutionProgramExplanation)
+    explanation = i.explain()
+    assert_type(explanation, ExecutionProgramExplanation)
+    for stage in explanation.steps:
+        if stage["kind"] == "bound":
+            assert_type(stage["plan"]["statements"], list[str])
     assert_type(db.read(plan(a)), Item | None)
     assert_type(db.write(plan(i, literal)), Item | None)
     assert_type(db.write(plan(literal, Item.put(sku="Z", stock=0))), Item)

@@ -16,8 +16,8 @@ from type_bridge_core import (
 )
 
 from type_bridge import debug
+from type_bridge._explanation import ExecutionProgramExplanation
 from type_bridge.plan import (
-    ExecutionProgramExplanation,
     Plan,
     PlanExplanation,
     StagedPlan,
