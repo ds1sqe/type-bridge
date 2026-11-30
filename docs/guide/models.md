@@ -108,7 +108,7 @@ The generated stub types `ItemQuery` as an `Item`. At runtime,
 `db.read(item)` to obtain a loaded model. Truth testing, iteration and
 model operations such as `model_dump()` on a binding raise
 `step_binding_requires_loaded_model`. Printing the binding gives
-`<binding Item.get('I1')>`, and printing its stock gives `<plan field Item.stock>`.
+`<binding Item>`, and printing its stock gives `<plan field Item.stock>`.
 
 An `ItemQuery` from `get` exposes `item.stock` as `Stock`. On a scan it is
 `Many[Stock]`. Both are references until the query runs. A loaded

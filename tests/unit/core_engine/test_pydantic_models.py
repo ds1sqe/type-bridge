@@ -549,10 +549,11 @@ def test_query_rejected_where_loaded_model_required(generated: ModuleType) -> No
     m = generated
     query = m.Item.get("x")
     loaded = m.Item(sku="x", stock=4)
+    with pytest.raises(TypeError):
+        len(query)
     for use in (
         lambda: bool(query),
         lambda: list(iter(m.Item.all())),
-        lambda: len(query),
         lambda: query.model_dump(),
         lambda: query.model_dump_json(),
         lambda: query.encode_create(),
@@ -587,11 +588,11 @@ def test_binding_display(generated: ModuleType) -> None:
     m = generated
     item = m.Item.get("I1")
     for operand, expected in (
-        (item, "<binding Item.get('I1')>"),
-        (m.Item.get(m.Sku("I1")), "<binding Item.get('I1')>"),
-        (m.Item.all(), "<binding Item.all()>"),
-        (m.FinalItem.exact(), "<binding FinalItem.exact()>"),
-        (m.Item.where(m.Item.stock > 0), "<binding Item.where(...)>"),
+        (item, "<binding Item>"),
+        (m.Item.get(m.Sku("I1")), "<binding Item>"),
+        (m.Item.all(), "<binding Item>"),
+        (m.FinalItem.exact(), "<binding FinalItem>"),
+        (m.Item.where(m.Item.stock > 0).limit(1), "<binding Item>"),
         (m.Item.stock, "<plan field Item.stock>"),
         (item.stock, "<plan field Item.stock>"),
         (item.iid, "<plan field Item.iid>"),

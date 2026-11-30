@@ -161,12 +161,11 @@ class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generi
     _model: type[_M]
     _thing: _StepThing
     _many: bool
-    _origin: str
     _windows: tuple[_Window, ...]
     __tb_query__: ClassVar[bool] = True
 
     def __repr__(self) -> str:
-        return f"<binding {self._model.__name__}.{self._origin}>"
+        return f"<binding {self._model.__name__}>"
 
     # Stubs expose the schema fields and their precise types. Keep dynamic
     # lookup and Python's implicit model operations on the runtime class.
@@ -181,9 +180,8 @@ class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generi
             raise _error("step_binding_requires_loaded_model")
 
         __dict__ = property(_requires_loaded)
-        __reduce__ = __getstate__ = _requires_loaded
-        __bool__ = __iter__ = __len__ = __eq__ = __hash__ = _requires_loaded
-        __setattr__ = __delattr__ = __copy__ = __deepcopy__ = __reduce_ex__ = _requires_loaded
+        __bool__ = __iter__ = __eq__ = __hash__ = _requires_loaded
+        __setattr__ = __delattr__ = __reduce_ex__ = _requires_loaded
 
     @classmethod
     def _bind(
@@ -192,14 +190,12 @@ class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generi
         thing: _StepThing,
         *,
         many: bool,
-        origin: str = "all()",
         windows: tuple[_Window, ...] = (),
     ) -> Self:
         query = object.__new__(cls)
         object.__setattr__(query, "_model", model)
         object.__setattr__(query, "_thing", thing)
         object.__setattr__(query, "_many", many)
-        object.__setattr__(query, "_origin", origin)
         step = thing.step()
         for apply in windows:
             step = apply(step)
@@ -217,7 +213,6 @@ class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generi
             self._model,
             self._thing,
             many=self._many,
-            origin=self._origin,
             windows=(*self._windows, apply),
         )
 
@@ -227,9 +222,7 @@ class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generi
             if not isinstance(condition, Condition):
                 raise TypeError("where expects a Condition for each argument")
             thing = thing.and_(condition._resolve(self))
-        return self._bind(
-            self._model, thing, many=self._many, origin="where(...)", windows=self._windows
-        )
+        return self._bind(self._model, thing, many=self._many, windows=self._windows)
 
     def delete(self) -> WriteRows[_M]:
         return WriteRows(self._model, self._thing, self._step.delete(self._thing))
@@ -366,7 +359,6 @@ def _scan_root[B: _Bound](  # pyright: ignore[reportUnusedFunction]
     *,
     exact: bool = False,
     key: tuple[str, _StepValue] | None = None,
-    origin: str = "all()",
 ) -> B:
     """A model root includes descendants unless the caller requests exact()."""
     if key is not None:
@@ -374,7 +366,7 @@ def _scan_root[B: _Bound](  # pyright: ignore[reportUnusedFunction]
     else:
         scan = _StepThing.exact if exact else _StepThing.subtypes
         thing = scan(model.__type_id__)
-    return binding._bind(model, thing, many=key is None, origin="exact()" if exact else origin)
+    return binding._bind(model, thing, many=key is None)
 
 
 def _lookup[B: _Bound](  # pyright: ignore[reportUnusedFunction]
@@ -386,8 +378,7 @@ def _lookup[B: _Bound](  # pyright: ignore[reportUnusedFunction]
             raise _error("field_value_attribute_mismatch")
     _, domain, label = model.__tb_step_members__[key]
     literal = _literal(model.__tb_registry__, domain, value)
-    raw = value.runtime_attribute_value() if isinstance(value, mv.Attribute) else value
-    return _scan_root(binding, model, key=(label, literal), origin=f"get({raw!r})")
+    return _scan_root(binding, model, key=(label, literal))
 
 
 def _literal(
