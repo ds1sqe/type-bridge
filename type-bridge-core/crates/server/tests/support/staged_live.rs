@@ -244,6 +244,23 @@ pub struct Proxy {
 }
 
 impl Proxy {
+    pub fn transaction(
+        &self,
+        options: type_bridge_orm::session::staged::TransactionOptions,
+    ) -> type_bridge_orm::session::staged::Transaction {
+        let router = self.router.clone();
+        type_bridge_orm::session::staged::Transaction::over_proxy(
+            self.declared.clone(),
+            &self.advertisement.encode().unwrap(),
+            Arc::new(move |body| {
+                let router = router.clone();
+                Box::pin(async move { Ok(call(&router, "POST", "/v3/staged", body).await) })
+            }),
+            options,
+        )
+        .unwrap()
+    }
+
     /// Run signed request bytes through the library entry as an embedding
     /// host would: admit the caller through the pipeline, then execute.
     pub async fn execute_direct(&self, body: Vec<u8>) -> StagedOutcome {

@@ -2000,23 +2000,16 @@ impl Step {
             flatten.builder.select(flatten.kept.clone()).distinct();
         }
         let mut windowed = false;
-        let mut lone_insert = false;
         let mut final_columns = None;
         let last = node.stages.iter().rposition(Stage::writes);
         for (index, stage) in node.stages.iter().enumerate() {
             if flatten.matched
-                && (stage.literal_create()
-                    || reads.first_once == Some(index)
-                        && (!reads.unpinned.is_empty() || reads.columns.is_empty()))
+                && reads.first_once == Some(index)
+                && (!reads.unpinned.is_empty() || reads.columns.is_empty())
             {
                 // A match used only as a filter can have many witnesses.
                 // The once-only tail consumes one row if any survived.
                 flatten.builder.step_limit(1);
-            }
-            if Some(index) == last && matches!(stage, Stage::Create { put: false, .. }) {
-                lone_insert = flatten.matched
-                    && reads.first_once.is_some()
-                    && (stage.literal_create() || !reads.unpinned.is_empty());
             }
             match stage {
                 Stage::Sort(terms) => {
@@ -2113,7 +2106,7 @@ impl Step {
             }
             flatten.builder.select(columns).distinct();
         }
-        flatten.finish(node, writes, windowed, lone_insert)
+        flatten.finish(node, writes, windowed, reads.lone_insert)
     }
 }
 

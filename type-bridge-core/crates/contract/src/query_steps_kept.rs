@@ -79,11 +79,6 @@ impl Reads {
 }
 
 impl Stage {
-    pub(super) fn literal_create(&self) -> bool {
-        matches!(self,Stage::Create {fields,players,..} if players.is_empty() &&
-            fields.iter().all(|(_,value)| matches!(value.0.as_ref(), ValueNode::Literal(_))))
-    }
-
     pub(super) fn writes(&self) -> bool {
         !matches!(self, Stage::Sort(_) | Stage::Limit(_) | Stage::Offset(_))
     }
@@ -109,6 +104,7 @@ pub(super) struct StatementReads {
     pub columns: BTreeSet<BindingId>,
     pub unpinned: BTreeSet<usize>,
     pub first_once: Option<usize>,
+    pub lone_insert: bool,
 }
 
 fn check_value(value: &Value, earlier: &[Stage], flatten: &mut Flatten) -> Result<(), Diagnostic> {
@@ -225,6 +221,11 @@ impl StatementReads {
                 }
             }
             if stage.is_some_and(Stage::writes) {
+                uses.lone_insert = flatten.matched
+                    && matches!(stage, Some(Stage::Create { put: false, .. }))
+                    && unpinned.is_empty()
+                    && (!uses.unpinned.is_empty()
+                        || read.things.is_empty() && dependencies.is_empty());
                 if unpinned.is_empty() {
                     uses.first_once.get_or_insert(*i);
                 } else if uses.first_once.is_some()

@@ -199,6 +199,38 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
         vec![],
     )
     .0;
+    let proxy = staged_live::proxy_with(
+        db.database_name(),
+        staged_live::LivePolicy {
+            vouch: true,
+            ..Default::default()
+        },
+        false,
+        declared,
+        "typebridge-projection-plan-authority",
+    )
+    .await;
+    for proxy in [None, Some(&proxy)] {
+        for (key, expected) in [("missing", 0), ("A", 1)] {
+            let matched =
+                get("person", key).set(vec![(field("person", "status"), text("updated"))]);
+            let program = build(plan(&[matched, literal.clone()])).unwrap();
+            let mut tx = proxy.map_or_else(
+                || db.transaction(Default::default()),
+                |p| p.transaction(Default::default()),
+            );
+            let pending = program.stage(&mut tx, Default::default()).unwrap();
+            tx.commit().await.unwrap();
+            assert!(
+                matches!(pending.outcome().unwrap(), StepOutcome::Models(m) if m.row_count() == expected)
+            );
+            assert_eq!(
+                staged_live::row_count(db, r#"match $p isa person, has pid "C"; select $p;"#).await,
+                expected
+            );
+        }
+        reset(db).await?;
+    }
     let program = build(plan(&[set, literal]).count()).unwrap();
     let outcome = db.write_step(&program, Default::default()).await.unwrap();
     assert!(matches!(outcome, StepOutcome::Count(1)));
