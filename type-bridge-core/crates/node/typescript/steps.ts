@@ -494,25 +494,12 @@ class StepPlan {
   }
 
   explain(): Explanation {
-    const explanation = JSON.parse(this.program().explainJson()) as ExecutionProgramExplanation;
+    const program = this.program();
+    const explanation = JSON.parse(program.explainJson()) as ExecutionProgramExplanation;
     // Not enumerable: the explanation stays equal to the traced program.
-    Object.defineProperty(explanation, "toString", { value: () => statements(explanation.steps).join("\n") });
+    Object.defineProperty(explanation, "toString", { value: () => call(() => program.explainText()) });
     return Object.freeze(explanation) as Explanation;
   }
-}
-
-function statements(steps: readonly unknown[]): string[] {
-  const found: string[] = [];
-  const visit = (value: unknown): void => {
-    if (Array.isArray(value)) value.forEach(visit);
-    else if (value !== null && typeof value === "object") {
-      const record = value as Record<string, unknown>;
-      if (Array.isArray(record["statements"])) found.push(...(record["statements"] as string[]));
-      for (const [key, child] of Object.entries(record)) if (key !== "statements") visit(child);
-    }
-  };
-  visit(steps);
-  return found;
 }
 
 function rows(columns: readonly CellDecoder[], tuple: boolean): Decode {

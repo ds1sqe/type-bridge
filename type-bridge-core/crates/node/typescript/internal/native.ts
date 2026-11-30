@@ -555,6 +555,7 @@ export interface NativeStepProgram {
   resultJson(): string;
   planBytes(): Buffer[];
   explainJson(): string;
+  explainText(): string;
   stage(transaction: NativeStagedTransaction): NativeStagedStep;
 }
 type NativeStepCreate = (type: string, owns: string[], values: NativeStepValue[], roles: string[], things: NativeStepThing[]) => { step: NativeStep; thing: NativeStepThing };

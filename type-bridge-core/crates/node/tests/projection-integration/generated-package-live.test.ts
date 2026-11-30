@@ -2518,7 +2518,10 @@ test("generated step values read, write and stage directly and over the proxy", 
       assert.equal(line.actor.identifier.value, first);
       assert.equal(line.actor.score.value, 6n, "the written models are read back after the write");
       assert.equal(line.target.identifier.value, second);
-      assert.ok(String(purchase.explain()).includes("insert"));
+      const writeText = String(purchase.explain());
+      assert.equal(writeText, purchase.program().explainText());
+      assert.match(writeText, /insert/);
+      assert.ok(!writeText.includes(first), "the matched key is redacted");
 
       const ours = Person.where(Person.identifier.endsWith(suffix));
       const activity = Interaction.where(Interaction.actor.eq(ours));
@@ -2574,8 +2577,13 @@ test("generated step values read, write and stage directly and over the proxy", 
 
       // A write's count reads nothing back.
       assert.equal(await target.write(ours.set({ nickname: "seen" }).count()), 2n);
-      const renamed = await target.read(ours.sort(Person.identifier));
+      const sorted = ours.sort(Person.identifier);
+      const renamed = await target.read(sorted);
       assert.deepEqual(renamed.map((model: any) => model.nickname.value), ["seen", "seen"]);
+      const readText = String(sorted.explain());
+      assert.equal(readText, sorted.program().explainText());
+      assert.match(readText, /\n\n\{hydration_iids\}\n/);
+      assert.ok(renamed.every((row: any) => !readText.includes(row.iid.toString())));
       // A read row round-trips through its model's canonical snapshot codec.
       const copy = Person.decodeSnapshot(Person.encodeSnapshot(renamed[0]));
       assert.equal(copy.identifier.value, renamed[0].identifier.value);
