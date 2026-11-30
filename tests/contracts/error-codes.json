@@ -4273,7 +4273,7 @@
     {
       "category": "invalid_contract",
       "code": "migration_generation_reserved_name",
-      "message": "migration names ending in -arm-<digits> are reserved for generated merge arms"
+      "message": "migration names ending in -arm- followed by digits are reserved for generated merge arms"
     },
     {
       "category": "integrity",

@@ -979,7 +979,7 @@ codes! {
     MIGRATION_EXECUTION_ZERO_SEQUENCE = "migration_execution_zero_sequence", InvalidContract, "journal sequence numbers must be non-zero";
     MIGRATION_GENERATION_DUPLICATE_NAME = "migration_generation_duplicate_name", InvalidContract, "allocated migration identity already exists in verified history";
     MIGRATION_GENERATION_FOREIGN_APP_LABEL = "migration_generation_foreign_app_label", InvalidContract, "history contains a migration from a different application lineage";
-    MIGRATION_GENERATION_RESERVED_NAME = "migration_generation_reserved_name", InvalidContract, "migration names ending in -arm-<digits> are reserved for generated merge arms";
+    MIGRATION_GENERATION_RESERVED_NAME = "migration_generation_reserved_name", InvalidContract, "migration names ending in -arm- followed by digits are reserved for generated merge arms";
     MIGRATION_GENERATION_RESOLUTION_FAILED = "migration_generation_resolution_failed", Integrity, "assertion source resolution failed without a diagnostic";
     MIGRATION_GENERATION_WRITE_CONFLICT = "migration_generation_write_conflict", InvalidContract, "generated migration file already exists in the target directory";
     MIGRATION_GENERATION_WRITE_FAILED = "migration_generation_write_failed", Integrity, "generated migration file could not be created";

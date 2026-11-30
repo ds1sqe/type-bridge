@@ -420,7 +420,7 @@ pub(crate) fn require_authored_name(name: &str) -> Result<(), Diagnostic> {
     if arm_join_name(name).is_some() {
         return Err(Diagnostic::new(
             ErrorCode::MIGRATION_GENERATION_RESERVED_NAME,
-            "migration names ending in -arm-<digits> are reserved for generated merge arms",
+            ErrorCode::MIGRATION_GENERATION_RESERVED_NAME.message(),
         )
         .with_detail("name", name.to_owned()));
     }
