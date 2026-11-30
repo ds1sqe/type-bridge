@@ -36,7 +36,7 @@ fn entities(root: &Path, names: &[&str]) {
     .unwrap();
 }
 
-fn branch(root: &Path, entity: &str) {
+fn branch(root: &Path, entity: &str, name: &str) {
     fs::create_dir_all(root.join("schema")).unwrap();
     fs::write(
         root.join("typebridge.yaml"),
@@ -61,7 +61,7 @@ migrations:
     entities(root, &["person"]);
     migration(root, &["make", "--name", "person"], true);
     entities(root, &["person", entity]);
-    migration(root, &["make", "--name", entity], true);
+    migration(root, &["make", "--name", name], true);
 }
 
 fn copy_migrations(from: &Path, to: &Path, prefix: &str) {
@@ -81,8 +81,8 @@ fn reference_report() -> String {
     let left = tempfile::tempdir().unwrap();
     let right = tempfile::tempdir().unwrap();
     let (left, right) = (left.path(), right.path());
-    branch(left, "company");
-    branch(right, "team");
+    branch(left, "company", "company");
+    branch(right, "team", "team");
     copy_migrations(left, right, "0002_company");
     copy_migrations(right, left, "0002_team");
     for (dir, name, addition) in [(left, "x", "office"), (right, "y", "league")] {
@@ -99,8 +99,15 @@ fn reference_report() -> String {
         )
     };
     let text = merge("text", false);
-    assert!(text.contains("comparison: example/0001_person"));
+    let blocked: Vec<_> = text
+        .split("comparison: ")
+        .skip(1)
+        .filter(|group| group.contains("  dropped both: declaration team\n"))
+        .map(|group| group.lines().next().unwrap())
+        .collect();
+    assert_eq!(blocked, ["example/0001_person", "example/0002_company"]);
     assert!(text.contains("blocking keys: declaration team"));
+    assert!(!text.lines().any(|line| line.starts_with("from ")));
     let refusal: Value = serde_json::from_str(&merge("json", false)).unwrap();
     assert_eq!(refusal["format"], "typebridge.migration-merge-report/v2");
     assert_eq!(refusal["status"], "refused");
@@ -131,6 +138,18 @@ fn reference_report() -> String {
             .starts_with("0004_")
     }));
     entities(left, &["person", "company", "team", "office", "league"]);
+    copy_migrations(left, right, "0003_x");
+    entities(right, &["person", "company", "team", "office", "league"]);
+    let text = migration(right, &["merge", "--name", "sync"], true);
+    for line in [
+        "merged example/0003_x (ours) and example/0003_y (theirs); base combined example/0002_company and example/0002_team",
+        "from example/0003_x apply example/0004_sync-arm-1 then example/0004_sync",
+        "from example/0003_y apply example/0004_sync-arm-2 then example/0004_sync",
+        "resolution example/0003_x: declaration office",
+        "resolution example/0003_y: declaration league",
+    ] {
+        assert!(text.lines().any(|actual| actual == line), "{text}");
+    }
     let report = merge("json", true);
     let success: Value = serde_json::from_str(&report).unwrap();
     assert_eq!(refusal["base"], success["base"]);
@@ -146,6 +165,23 @@ fn fixture() -> PathBuf {
 #[test]
 fn combined_merge_reports_retain_the_blocking_comparisons_and_match_the_reference() {
     assert_eq!(reference_report(), fs::read_to_string(fixture()).unwrap());
+}
+
+#[test]
+fn a_head_that_already_reaches_the_workspace_applies_only_the_join() {
+    let left = tempfile::tempdir().unwrap();
+    let right = tempfile::tempdir().unwrap();
+    branch(left.path(), "company", "company");
+    branch(right.path(), "company", "employers");
+    copy_migrations(right.path(), left.path(), "0002_employers");
+    let text = migration(left.path(), &["merge", "--name", "sync"], true);
+    for head in ["company", "employers"] {
+        assert!(
+            text.lines()
+                .any(|line| line == format!("from example/0002_{head} apply example/0003_sync")),
+            "{text}"
+        );
+    }
 }
 
 #[test]

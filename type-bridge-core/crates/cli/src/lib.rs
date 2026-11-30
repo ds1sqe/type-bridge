@@ -607,6 +607,20 @@ fn run_migration_merge(
                     path.with_file_name(join.preview_file_name()).display(),
                 );
                 print_opaque_transplants(merge.opaque_transplants());
+                for head in report.heads() {
+                    let arm = merge
+                        .arms()
+                        .iter()
+                        .find(|arm| arm.manifest().parents()[0] == *head);
+                    let join_id = migration_id_text(join.manifest().id());
+                    let route = match arm {
+                        Some(arm) => {
+                            format!("{} then {join_id}", migration_id_text(arm.manifest().id()))
+                        }
+                        None => join_id,
+                    };
+                    println!("from {} apply {route}", migration_id_text(head));
+                }
             }
             print!("{report}");
         }
