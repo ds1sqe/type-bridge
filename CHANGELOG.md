@@ -2598,6 +2598,9 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   graph resolves curve25519-dalek 5.1.0, which fixes RUSTSEC-2026-0620 (a
   scalar multiplication bug in the AVX-512 backend). Signatures and wire
   bytes are unchanged.
+- Every maintained lockfile resolves sha2 0.11.3 in place of 0.11.2,
+  which was yanked from crates.io, so dependency audits pass again. No
+  other crate moved.
 
 ## [2.3.3] - 2026-10-27
 
