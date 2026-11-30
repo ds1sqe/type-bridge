@@ -2718,7 +2718,7 @@ impl PyProjectedManagerFilter {
         ))
     }
 
-    /// Replace every match without running generated instance CRUD hooks.
+    /// Replace every match.
     fn update(&self, py: Python<'_>, instance: Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let manager = self.single_write_manager();
         manager.ensure_instance(py, &instance)?;
@@ -2733,7 +2733,7 @@ impl PyProjectedManagerFilter {
         )
     }
 
-    /// Delete all matches without running generated instance CRUD hooks.
+    /// Delete all matches.
     fn delete(&self, py: Python<'_>) -> PyResult<()> {
         let package = Arc::clone(&self.package);
         let owned_target = self.target.clone();
@@ -2871,7 +2871,7 @@ impl PyProjectedManagerFilter {
         )
     }
 
-    /// Explain `update(instance)` without provider I/O or hooks.
+    /// Explain `update(instance)` without provider I/O.
     fn explain_update(&self, py: Python<'_>, instance: Bound<'_, PyAny>) -> PyResult<String> {
         let manager = self.single_write_manager();
         manager.ensure_instance(py, &instance)?;
@@ -3217,7 +3217,7 @@ impl PyProjectedModelManager {
     }
 
     // Explain twins of the terminals above: canonical program JSON, no
-    // provider I/O, no hooks. Each takes its terminal's selection branch.
+    // provider I/O. Each takes its terminal's selection branch.
 
     fn explain_insert(&self, py: Python<'_>, instance: Bound<'_, PyAny>) -> PyResult<String> {
         self.explain_single_write(py, &instance, ProjectedBatchOperation::Insert)

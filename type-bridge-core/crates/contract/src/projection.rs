@@ -985,14 +985,11 @@ pub const RUST_MODEL_RESERVED_NAMES: &[&str] = &[
 /// Generated Python public namespace reservations shared with projection.
 #[doc(hidden)]
 pub const PYTHON_PUBLIC_RUNTIME_NAMES: &[&str] = &[
-    "CrudEvent",
-    "CrudHook",
     "DirectConnectionPolicy",
     "DirectTlsMode",
     "FieldToken",
     "FilterExplain",
     "FunctionRef",
-    "HookCancelled",
     "ManagerExplain",
     "ProjectedManagerComparison",
     "ProjectedModelFilter",

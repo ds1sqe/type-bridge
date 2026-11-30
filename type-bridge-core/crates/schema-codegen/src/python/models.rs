@@ -1076,7 +1076,6 @@ pub(super) fn emit(
             .collect();
         for (module, names) in [
             ("._runtime", super::ARCHIVE_NAMES),
-            ("._runtime", &["CrudEvent", "CrudHook", "HookCancelled"][..]),
             (
                 "type_bridge_core",
                 &["QueryCancellation", "QueryExecutionResourceLimits"][..],

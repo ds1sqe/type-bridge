@@ -93,6 +93,8 @@ Employment(
 person(7)  # E: wrong_scalar:reportArgumentType
 
 person_manager = Person.manager(Database(address="localhost:1729", database="generated-manager"))
+person_manager.add_hook(0)  # E: hook:reportUnknownMemberType,reportAttributeAccessIssue
+person_manager.remove_hook(0)  # E: hook:reportUnknownMemberType,reportAttributeAccessIssue
 person_manager.update_with = None  # E: removed_update_with:reportAttributeAccessIssue
 person_manager.where(
     Robot.robot_id,  # E: wrong_manager_field_owner:reportArgumentType

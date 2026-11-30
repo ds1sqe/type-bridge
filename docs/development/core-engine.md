@@ -8,7 +8,7 @@ provider work through the shared engine.
 The engine supports the exact operation set recorded in
 `tests/fixtures/generated-only-operation-parity-inventory.json`, including:
 
-- generated entity and relation CRUD, batches, IID/key fallback, and hooks;
+- generated entity and relation CRUD, batches, IID/key fallback, and Rust manager hooks;
 - exact field, ownership, role-player, subtype, and scalar validation;
 - concise filters and immutable multi-model direct/remote queries;
 - rows, pages, count/existence, reducers, and grouping;

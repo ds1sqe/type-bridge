@@ -84,7 +84,7 @@ updates, does not match subtype instances, and fails with
 
 The callback `update_with` is removed, and `delete()` without an instance
 requires a filtered manager: `filter(...).delete()` or `where(...).delete()`
-deletes every match without instance hooks. Use an authored update/delete plan
+deletes every match. Use an authored update/delete plan
 staged in one transaction for other database-side mutations. For
 application-computed values, read the models, change them, then call
 `update_many` with their attached IIDs.
@@ -153,7 +153,7 @@ const ada = Person.manager(db)
 
 Canonical filters expose `where`, `all`, `first`, `count`, and `exists`.
 Python filters also expose `delete()` and `update(replacement)`; these mutations
-act on every match and do not run instance CRUD hooks. Python
+act on every match. Python
 `filter(iid=Iid("0x1234"))` retains the IID selection for those terminals.
 Use `iid__in` for a list or iterable of `Iid` values; an empty list matches
 nothing without a provider request. String IID arguments are refused.

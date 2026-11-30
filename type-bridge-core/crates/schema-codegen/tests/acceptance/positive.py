@@ -14,8 +14,6 @@ from generated_package._legacy import (
     Container,
     Counter,
     CounterValue,
-    CrudEvent,
-    CrudHook,
     Employment,
     Event,
     EventRef,
@@ -23,7 +21,6 @@ from generated_package._legacy import (
     FieldToken,
     FooBar,
     FunctionRef,
-    HookCancelled,
     Identifier,
     IntegerCall,
     IntegerInput,
@@ -229,20 +226,6 @@ assert_type(filtered_person_manager.delete(), None)
 assert_type(filtered_person_manager.update(person), WriteResult[Person])
 assert_type(person_manager.filter(iid=Iid("0xa1")).first(), Person | None)
 assert_type(person_manager.filter(iid__in=(Iid(text) for text in ["0xa1"])).all(), list[Person])
-
-
-class PersonHook(CrudHook[Person]):
-    def should_run(self, event: CrudEvent, sender: type[Person]) -> bool:
-        return event is CrudEvent.PRE_UPDATE and sender is Person
-
-    def pre_update(self, sender: type[Person], instance: Person) -> None:
-        if instance.score.value < 0:
-            raise HookCancelled("negative score", event=CrudEvent.PRE_UPDATE, hook=self)
-
-
-person_hook = PersonHook()
-assert_type(person_manager.add_hook(person_hook), ProjectedModelManager[Person])
-person_manager.remove_hook(person_hook)
 assert_type(ProjectedModelNotFoundError("missing"), ProjectedModelNotFoundError)
 
 

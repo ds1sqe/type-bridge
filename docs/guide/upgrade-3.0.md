@@ -651,8 +651,8 @@ the removed `TypedQueryError`.
 Use `manager.where(field, ProjectedManagerComparison.EQ, value).delete()`
 to delete every matching model in one native mutation. Use the same selection's
 `update(replacement)` to replace every match and receive a `WriteResult` with
-all written models. Both filter terminals run no instance CRUD hooks. For hooks, read the instances explicitly and call
-`manager.delete_many(instances)`.
+all written models. Move Python manager pre-write validation into the calling
+code and run post-write callbacks after a successful commit.
 
 Call `manager.filter(...).delete()` or `manager.filter(...).update(replacement)`
 to mutate a supported keyword selection directly. An unfiltered no-argument

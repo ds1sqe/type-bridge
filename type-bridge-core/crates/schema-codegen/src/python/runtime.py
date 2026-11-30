@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -11,7 +10,6 @@ from typing import (
     TYPE_CHECKING,
     ClassVar,
     Literal,
-    Never,
     Protocol,
     Self,
     TypedDict,
@@ -53,9 +51,6 @@ if TYPE_CHECKING:
     from type_bridge.session import Database, TransactionContext
 
     from ._query import QueryConnection, QuerySession
-
-
-logger = logging.getLogger(__name__)
 
 
 class _CanonicalCodecOptions(TypedDict, total=False):
@@ -324,62 +319,6 @@ def require_live(instance: ModelBase) -> None:
         )
 
 
-class CrudEvent(Enum):
-    PRE_INSERT = "pre_insert"
-    POST_INSERT = "post_insert"
-    PRE_UPDATE = "pre_update"
-    POST_UPDATE = "post_update"
-    PRE_DELETE = "pre_delete"
-    POST_DELETE = "post_delete"
-    PRE_PUT = "pre_put"
-    POST_PUT = "post_put"
-
-
-class HookCancelled(Exception):  # noqa: N818 - intentional control-flow identity
-    def __init__(
-        self,
-        reason: str = "",
-        *,
-        event: CrudEvent | None = None,
-        hook: CrudHook[Never] | None = None,
-    ) -> None:
-        self.reason = reason
-        self.event = event
-        self.hook = hook
-        super().__init__(reason)
-
-
-class CrudHook[ModelT: ModelBase]:
-    """Subclass and override only the generated-model lifecycle methods needed."""
-
-    def should_run(self, event: CrudEvent, sender: type[ModelT]) -> bool:
-        return True
-
-    def pre_insert(self, sender: type[ModelT], instance: ModelT) -> None:
-        pass
-
-    def post_insert(self, sender: type[ModelT], instance: ModelT) -> None:
-        pass
-
-    def pre_update(self, sender: type[ModelT], instance: ModelT) -> None:
-        pass
-
-    def post_update(self, sender: type[ModelT], instance: ModelT) -> None:
-        pass
-
-    def pre_delete(self, sender: type[ModelT], instance: ModelT) -> None:
-        pass
-
-    def post_delete(self, sender: type[ModelT], instance: ModelT) -> None:
-        pass
-
-    def pre_put(self, sender: type[ModelT], instance: ModelT) -> None:
-        pass
-
-    def post_put(self, sender: type[ModelT], instance: ModelT) -> None:
-        pass
-
-
 class ProjectedModelNotFoundError(LookupError):
     """A strict generated-manager mutation could not resolve one input."""
 
@@ -434,11 +373,11 @@ class ProjectedModelFilter[ModelT: ModelBase]:
         return ProjectedModelFilter(self._model, native)
 
     def update(self, instance: ModelT) -> WriteResult[ModelT]:
-        """Replace every match without instance hooks; return all written models."""
+        """Replace every match; return all written models."""
         return self._native.update(instance)
 
     def delete(self) -> None:
-        """Delete every match without instance hooks; use instance operations for hooks."""
+        """Delete every match."""
         self._native.delete()
 
     def all(self) -> list[ModelT]:
@@ -490,76 +429,58 @@ class FilterExplain[ModelT: ModelBase]:
         return ExecutionProgramExplanation.from_json(self._native.explain_read("exists"))
 
 
+def _live_batch[ModelT: ModelBase](instances: Sequence[ModelT]) -> list[ModelT]:
+    values = list(instances)
+    for instance in values:
+        require_live(instance)
+    return values
+
+
 class ProjectedModelManager[ModelT: ModelBase]:
-    __slots__ = ("_filtered", "_hooks", "_model", "_native")
+    __slots__ = ("_filtered", "_model", "_native")
 
     def __init__(
         self,
         model: type[ModelT],
         native: PyProjectedModelManager,
-        hooks: list[CrudHook[ModelT]] | None = None,
         *,
         filtered: bool = False,
     ) -> None:
         self._model = model
         self._native = native
-        self._hooks = [] if hooks is None else hooks
         self._filtered = filtered
 
-    def add_hook(self, hook: CrudHook[ModelT]) -> ProjectedModelManager[ModelT]:
-        self._hooks.append(hook)
-        return self
-
-    def remove_hook(self, hook: CrudHook[ModelT]) -> None:
-        self._hooks.remove(hook)
-
     def insert(self, instance: ModelT) -> WriteResult[ModelT]:
-        self._run_pre(CrudEvent.PRE_INSERT, instance)
-        result = self._native.insert(instance)
-        self._run_post_many(CrudEvent.POST_INSERT, result.items)
-        return result
+        require_live(instance)
+        return self._native.insert(instance)
 
     def insert_many(self, instances: Sequence[ModelT]) -> BatchWriteResult[ModelT]:
-        values = list(instances)
-        self._run_pre_many(CrudEvent.PRE_INSERT, values)
-        result = self._native.insert_many(values)
-        self._run_post_many(CrudEvent.POST_INSERT, result.items)
-        return result
+        values = _live_batch(instances)
+        return self._native.insert_many(values)
 
     def put(self, instance: ModelT) -> WriteResult[ModelT]:
-        self._run_pre(CrudEvent.PRE_PUT, instance)
-        result = self._native.put(instance)
-        self._run_post_many(CrudEvent.POST_PUT, result.items)
-        return result
+        require_live(instance)
+        return self._native.put(instance)
 
     def put_many(self, instances: Sequence[ModelT]) -> BatchWriteResult[ModelT]:
-        values = list(instances)
-        self._run_pre_many(CrudEvent.PRE_PUT, values)
-        result = self._native.put_many(values)
-        self._run_post_many(CrudEvent.POST_PUT, result.items)
-        return result
+        values = _live_batch(instances)
+        return self._native.put_many(values)
 
     def update(self, instance: ModelT) -> WriteResult[ModelT]:
-        """Replace a filter selection, or use an instance's IID with instance hooks.
+        """Replace a filter selection, or use an instance's IID.
 
         An attached instance selects ``filter(iid=instance.iid).update(instance)``.
-        Filtered updates run no instance hooks.
         """
         if self._filtered:
             return self.where().update(instance)
-        self._run_pre(CrudEvent.PRE_UPDATE, instance)
+        require_live(instance)
         if instance.iid is None:
             type(instance).__runtime_projection__.validate_create(type(instance), instance)
-        result = self._native.update(instance)
-        self._run_post_many(CrudEvent.POST_UPDATE, result.items)
-        return result
+        return self._native.update(instance)
 
     def update_many(self, instances: Sequence[ModelT]) -> BatchWriteResult[ModelT]:
-        values = list(instances)
-        self._run_pre_many(CrudEvent.PRE_UPDATE, values)
-        result = self._native.update_many(values)
-        self._run_post_many(CrudEvent.POST_UPDATE, result.items)
-        return result
+        values = _live_batch(instances)
+        return self._native.update_many(values)
 
     @overload
     def delete(self, instance_or_iid: ModelT) -> ModelT: ...
@@ -571,7 +492,7 @@ class ProjectedModelManager[ModelT: ModelBase]:
     def delete(self) -> None: ...
 
     def delete(self, instance_or_iid: ModelT | Iid | None = None) -> ModelT | None:
-        """Delete a filter selection, or an explicit instance with hooks.
+        """Delete a filter selection, or an explicit instance.
 
         An ``Iid`` argument redirects to ``filter(iid=iid).delete()``.
         """
@@ -584,30 +505,24 @@ class ProjectedModelManager[ModelT: ModelBase]:
         if isinstance(instance_or_iid, Iid):
             self._native.delete(instance_or_iid)
             return None
-        self._run_pre(CrudEvent.PRE_DELETE, instance_or_iid)
+        require_live(instance_or_iid)
         self._native.delete(instance_or_iid)
-        self._run_post(CrudEvent.POST_DELETE, instance_or_iid)
         return instance_or_iid
 
     def delete_returning(self, instance: ModelT) -> WriteResult[ModelT]:
         """Delete an instance and return its stored pre-delete snapshot."""
-        self._run_pre(CrudEvent.PRE_DELETE, instance)
-        result = cast(
+        require_live(instance)
+        return cast(
             WriteResult[ModelT], self._native.delete_by_iid_returning(cast(Iid, instance.iid))
         )
-        self._run_post_many(CrudEvent.POST_DELETE, result.items)
-        return result
 
     def delete_many_returning(self, instances: Sequence[ModelT]) -> BatchWriteResult[ModelT]:
         """Return existing deletion snapshots in input order."""
-        values = list(instances)
-        self._run_pre_many(CrudEvent.PRE_DELETE, values)
-        snapshots = cast(
+        values = _live_batch(instances)
+        return cast(
             BatchWriteResult[ModelT],
             self._native.delete_many_returning([cast(Iid, value.iid) for value in values]),
         )
-        self._run_post_many(CrudEvent.POST_DELETE, snapshots.items)
-        return snapshots
 
     def delete_many(
         self,
@@ -615,17 +530,14 @@ class ProjectedModelManager[ModelT: ModelBase]:
         *,
         strict: bool = False,
     ) -> list[ModelT]:
-        values = list(instances)
-        self._run_pre_many(CrudEvent.PRE_DELETE, values)
+        values = _live_batch(instances)
         self._native.delete_many([cast(Iid, value.iid) for value in values])
-        self._run_post_many(CrudEvent.POST_DELETE, values)
         return values
 
     def filter(self, **filters: object) -> ProjectedModelManager[ModelT]:
         return ProjectedModelManager(
             self._model,
             self._native.filter(**filters),
-            self._hooks,
             filtered=True,
         )
 
@@ -662,51 +574,15 @@ class ProjectedModelManager[ModelT: ModelBase]:
 
     @property
     def explain(self) -> ManagerExplain[ModelT]:
-        """This manager's terminals, returning the program each would send.
-
-        No CRUD hook runs; the explanation covers the instance as given.
-        """
+        """This manager's terminals, returning the program each would send."""
         return ManagerExplain(self._native, self.where if self._filtered else None)
-
-    def _run_pre(self, event: CrudEvent, instance: ModelT) -> None:
-        require_live(instance)
-        for hook in self._hooks:
-            if not hook.should_run(event, self._model):
-                continue
-            method = getattr(hook, event.value)
-            try:
-                method(self._model, instance)
-            except HookCancelled as error:
-                if error.event is None:
-                    error.event = event
-                if error.hook is None:
-                    error.hook = hook
-                raise
-
-    def _run_post(self, event: CrudEvent, instance: ModelT) -> None:
-        for hook in reversed(self._hooks):
-            if not hook.should_run(event, self._model):
-                continue
-            method = getattr(hook, event.value)
-            try:
-                method(self._model, instance)
-            except Exception:
-                logger.exception("generated CRUD post-hook failed for %s", event.value)
-
-    def _run_pre_many(self, event: CrudEvent, instances: Sequence[ModelT]) -> None:
-        for instance in instances:
-            self._run_pre(event, instance)
-
-    def _run_post_many(self, event: CrudEvent, instances: Sequence[ModelT]) -> None:
-        for instance in instances:
-            self._run_post(event, instance)
 
 
 class ManagerExplain[ModelT: ModelBase]:
     """The terminals of one manager, explained instead of executed.
 
     Each method takes its terminal's arguments and returns the ordered
-    program it would send, without provider I/O. CRUD hooks never run.
+    program it would send, without provider I/O.
     """
 
     __slots__ = ("_native", "_selection")

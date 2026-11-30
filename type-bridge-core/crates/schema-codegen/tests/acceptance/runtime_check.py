@@ -18,7 +18,6 @@ import generated_package._query as generated_query_module
 import generated_variant._legacy as variant
 import generated_variant.models as variant_inputs
 import type_bridge_core
-from generated_ordered._legacy import CrudHook as OrderedCrudHook
 from generated_ordered._legacy import DirectConnectionPolicy as OrderedDirectConnectionPolicy
 from generated_ordered._legacy import Membership as OrderedMembership
 from generated_ordered._legacy import MembershipRef as OrderedMembershipRef
@@ -240,7 +239,6 @@ class FakeCanonicalManagerNative:
 canonical_manager = ProjectedModelManager.__new__(ProjectedModelManager)
 object.__setattr__(canonical_manager, "_model", Person)
 object.__setattr__(canonical_manager, "_native", FakeCanonicalManagerNative())
-object.__setattr__(canonical_manager, "_hooks", [])
 object.__setattr__(canonical_manager, "_filtered", False)
 issued_foo = Person.foo__bar
 object.__setattr__(issued_foo, "owner", Employment)
@@ -253,7 +251,6 @@ canonical_filter = canonical_manager.where(
 assert isinstance(canonical_filter, ProjectedModelFilter)
 assert canonical_filter._native.calls[0][0:2] == (Person, "foo__bar")
 assert canonical_filter._native.calls[0][3] == "ge"
-canonical_manager._hooks.append(object())  # Any instance-hook dispatch would fail.
 canonical_filter.delete()
 replacement_sentinel = object()
 assert canonical_filter.update(replacement_sentinel) is replacement_sentinel
@@ -268,7 +265,6 @@ except TypeError as error:
     assert str(error) == "delete() without an instance requires filter(...)"
 else:
     raise AssertionError("unfiltered no-argument delete was accepted")
-canonical_manager._hooks.clear()
 assert (
     canonical_filter.where(
         Person.identifier,
@@ -566,31 +562,6 @@ else:
 assert ordered_membership.member is previous_ordered_members
 
 
-class MutatingOrderedUpdateHook(OrderedCrudHook[OrderedPerson]):
-    def __init__(self) -> None:
-        self.pre_update_calls = 0
-        self.post_update_calls = 0
-
-    def pre_update(
-        self,
-        sender: type[OrderedPerson],
-        instance: OrderedPerson,
-    ) -> None:
-        assert sender is OrderedPerson
-        self.pre_update_calls += 1
-        duplicate = OrderedTag("hook-duplicate")
-        instance.runtime_values()["tag"] = (duplicate, duplicate)
-
-    def post_update(
-        self,
-        sender: type[OrderedPerson],
-        instance: OrderedPerson,
-    ) -> None:
-        assert sender is OrderedPerson
-        assert isinstance(instance, OrderedPerson)
-        self.post_update_calls += 1
-
-
 class FakeOrderedUpdateNative:
     def __init__(self) -> None:
         self.resolve_iid_calls = 0
@@ -607,12 +578,12 @@ class FakeOrderedUpdateNative:
 
 
 detached_ordered_person = OrderedPerson(tag=[OrderedTag("detached")])
+duplicate = OrderedTag("duplicate")
+detached_ordered_person.runtime_values()["tag"] = (duplicate, duplicate)
 fake_ordered_native = FakeOrderedUpdateNative()
-ordered_update_hook = MutatingOrderedUpdateHook()
 ordered_manager = OrderedProjectedModelManager.__new__(OrderedProjectedModelManager)
 object.__setattr__(ordered_manager, "_model", OrderedPerson)
 object.__setattr__(ordered_manager, "_native", fake_ordered_native)
-object.__setattr__(ordered_manager, "_hooks", [ordered_update_hook])
 object.__setattr__(ordered_manager, "_filtered", False)
 try:
     ordered_manager.update(detached_ordered_person)
@@ -621,8 +592,6 @@ except TypeBridgeError as error:
     assert error.code == "ordered_distinct_duplicate"
 else:
     raise AssertionError("ordered detached update resolved before whole-create validation")
-assert ordered_update_hook.pre_update_calls == 1
-assert ordered_update_hook.post_update_calls == 0
 assert fake_ordered_native.resolve_iid_calls == 0
 assert fake_ordered_native.update_calls == 0
 
@@ -654,7 +623,6 @@ explicit_native = FakeExplicitIidBatchNative()
 explicit_manager = OrderedProjectedModelManager.__new__(OrderedProjectedModelManager)
 object.__setattr__(explicit_manager, "_model", OrderedPerson)
 object.__setattr__(explicit_manager, "_native", explicit_native)
-object.__setattr__(explicit_manager, "_hooks", [])
 object.__setattr__(explicit_manager, "_filtered", True)
 explicit_result = explicit_manager.update_many([explicit_first, explicit_second])
 assert explicit_result.count == 1
@@ -666,6 +634,8 @@ assert explicit_manager.delete_many([explicit_first, explicit_second]) == [
     explicit_second,
 ]
 assert explicit_native.deleted_iids == [Iid("0x10"), Iid("0x20")]
+assert not hasattr(explicit_manager, "add_hook")
+assert not hasattr(explicit_manager, "remove_hook")
 assert not hasattr(explicit_manager, "update_with")
 assert not hasattr(OrderedProjectedModelManager, "_resolve_instance_iid")
 assert not hasattr(type_bridge_core.PyProjectedModelManager, "resolve_iid")
@@ -674,32 +644,20 @@ assert explicit_native.selection.deletes == 1
 assert explicit_native.deleted_iids == [Iid("0x10"), Iid("0x20")]
 
 
-class InstanceDeleteHook(OrderedCrudHook[OrderedPerson]):
-    def pre_delete(self, sender: type[OrderedPerson], instance: OrderedPerson) -> None:
-        assert sender is OrderedPerson
-        delete_events.append(("pre", instance))
-
-    def post_delete(self, sender: type[OrderedPerson], instance: OrderedPerson) -> None:
-        assert sender is OrderedPerson
-        delete_events.append(("post", instance))
-
-
 class InstanceDeleteNative:
     def delete(self, instance: OrderedPerson) -> None:
-        delete_events.append(("delete", instance))
+        deleted_instances.append(instance)
 
 
-# A filtered manager's explicit instance operation retains its instance hooks.
 # Native selection coverage checks both matching and excluded instances by IID.
 for instance in [explicit_first, explicit_second]:
-    delete_events: list[tuple[str, OrderedPerson]] = []
+    deleted_instances: list[OrderedPerson] = []
     instance_manager = OrderedProjectedModelManager.__new__(OrderedProjectedModelManager)
     object.__setattr__(instance_manager, "_model", OrderedPerson)
     object.__setattr__(instance_manager, "_native", InstanceDeleteNative())
-    object.__setattr__(instance_manager, "_hooks", [InstanceDeleteHook()])
     object.__setattr__(instance_manager, "_filtered", True)
     assert instance_manager.delete(instance) is instance
-    assert delete_events == [("pre", instance), ("delete", instance), ("post", instance)]
+    assert deleted_instances == [instance]
 
 try:
     make_person("person-1", aliases="not-a-sequence-value")

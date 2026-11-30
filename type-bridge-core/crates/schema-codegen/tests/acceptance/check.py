@@ -132,7 +132,7 @@ def check_root_surface() -> None:
         "delete_many",
     ]
     resources = """
-        CrudEvent CrudHook HookCancelled DirectConnectionPolicy DirectTlsMode MigrationCatalog
+        DirectConnectionPolicy DirectTlsMode MigrationCatalog
         MIGRATION_HISTORY_RESOURCE PLAYING_FACTS PROJECTION_FINGERPRINT_JSON RUNTIME_PROJECTION_JSON
         SEMANTIC_SCHEMA_FINGERPRINT_JSON PlayerStats QueryCancellation QueryExecutionResourceLimits
         decode_archive decode_archive_controlled encode_archive encode_archive_controlled
@@ -169,6 +169,11 @@ def check_root_surface() -> None:
         f"except ImportError:\n    pass\nelse:\n    raise AssertionError({name!r})\n"
         for module, name in [
             *(("generated_package", n) for n in retired),
+            *(
+                (module, name)
+                for module in ("generated_package", "generated_package._legacy")
+                for name in ("CrudEvent", "CrudHook", "HookCancelled")
+            ),
             ("input_models", "PurchaseDecodedCreate"),
             ("input_models.models", "PurchaseDecodedCreate"),
             ("type_bridge.model_values", "DecodedCreate"),

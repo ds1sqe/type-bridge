@@ -238,8 +238,8 @@
               "anchors": [
                 "person_manager.insert_many(batch_people)",
                 "person_manager.put_many(batch_people)",
-                "batch_manager.insert_many([]).items == []",
-                "batch_manager.put_many([]).items == []"
+                "person_manager.insert_many([]).items == []",
+                "person_manager.put_many([]).items == []"
               ]
             }
           ]
@@ -347,8 +347,8 @@
               "anchors": [
                 "network_manager.insert_many(relation_batch)",
                 "network_manager.put_many(relation_batch)",
-                "network_batch_manager.insert_many([]).items == []",
-                "network_batch_manager.put_many([]).items == []"
+                "network_manager.insert_many([]).items == []",
+                "network_manager.put_many([]).items == []"
               ]
             }
           ]
@@ -401,13 +401,13 @@
               "mode": "live",
               "path": "tests/integration/schema/test_generated_projection_live.py",
               "anchors": [
-                "batch_manager.update_many(batch_people)",
+                "person_manager.update_many(batch_people)",
                 "person_manager.delete_many([batch_people[0], strict_missing], strict=True)",
-                "network_batch_manager.update_many(networks)",
-                "network_batch_manager.delete_many(relation_delete_batch)",
-                "batch_manager.update_many([]).items == []",
-                "network_batch_manager.delete_many([]) == []",
-                "second update cancelled"
+                "network_manager.update_many(networks)",
+                "network_manager.delete_many(relation_delete_batch)",
+                "person_manager.update_many([]).items == []",
+                "network_manager.delete_many([]) == []",
+                "assert person_manager.get_by_iid(batch_people[0].iid) is not None"
               ]
             }
           ]
@@ -437,28 +437,9 @@
       "id": "lifecycle_hook_ordering_cancellation_and_post_failure",
       "status": "accepted_live",
       "required_bindings": [
-        "python",
         "rust"
       ],
       "support": {
-        "python": {
-          "surface": "generated_entity_and_relation_manager_hooks",
-          "evidence": [
-            {
-              "mode": "live",
-              "path": "tests/integration/schema/test_generated_projection_live.py",
-              "anchors": [
-                "class TraceHook(generated.CrudHook)",
-                "(\"second\", \"post_put\", \"parity-hooked\")",
-                "class PutOnlyTraceHook(generated.CrudHook)",
-                "generated.CrudEvent.PRE_PUT",
-                "generated CRUD post-hook failed for post_insert",
-                "raise generated.HookCancelled(\"insert cancelled\")",
-                "class RelationBatchTraceHook(generated.CrudHook)"
-              ]
-            }
-          ]
-        },
         "rust": {
           "surface": "generated_entity_and_relation_manager_hooks",
           "evidence": [

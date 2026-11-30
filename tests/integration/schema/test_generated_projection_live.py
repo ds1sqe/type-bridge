@@ -10,7 +10,6 @@ import hashlib
 import importlib
 import importlib.util
 import json
-import logging
 import math
 import os
 import socket
@@ -4525,7 +4524,7 @@ def test_generated_filter_reads_uncommitted_writes_live(
         assert refused.value.code == "borrowed_target_not_read_only"
 
 
-def test_explain_views_send_nothing_and_run_no_hooks_live(
+def test_explain_views_send_nothing_live(
     clean_db: Database,
     generated_package: ModuleType,
 ) -> None:
@@ -4535,14 +4534,6 @@ def test_explain_views_send_nothing_and_run_no_hooks_live(
     people = generated.Person.manager(clean_db)
     stored = _make_generated_person(generated, "explain-stored", 3)
     people.insert(stored)
-    events: list[str] = []
-
-    class RecordingHook(generated.CrudHook):
-        def should_run(self, event, sender) -> bool:
-            events.append(event.value)
-            return True
-
-    people.add_hook(RecordingHook())
     pending = _make_generated_person(generated, "explain-pending", 4)
     other = _make_generated_person(generated, "explain-other", 5)
     explain = people.explain
@@ -4587,8 +4578,6 @@ def test_explain_views_send_nothing_and_run_no_hooks_live(
         assert statements > 0, name
     for name in ("insert", "put", "update", "delete", "filter_update", "filter_delete"):
         assert programs[name].write_statements["min"] > 0, name
-    # Nothing was written, no hook ran and the inputs stay unattached.
-    assert events == []
     assert pending.iid is None and other.iid is None
     assert people.count() == 1
     assert people.get_by_iid(stored.iid).score.value == 3
@@ -4707,20 +4696,9 @@ def test_generated_iid_keyword_selection_live(
         borrowed.filter(iid__in=[excluded.iid]).delete()
     assert people.filter(iid=selected.iid).first().score.value == 11
     assert people.filter(iid=excluded.iid).first() is None
-    events: list[str] = []
-
-    class UpdateHook(generated.CrudHook):
-        def pre_update(self, sender, instance) -> None:
-            events.append("pre_update")
-
-        def post_update(self, sender, instance) -> None:
-            events.append("post_update")
-
-    people.add_hook(UpdateHook())
     selected.score = generated.Score(12)
     updated = people.update(selected)
     assert updated.item is selected
-    assert events == ["pre_update", "post_update"]
     assert people.get_by_iid(selected.iid).score.value == 12
     people.delete(selected.iid)
     assert people.get_by_iid(selected.iid) is None
@@ -4843,7 +4821,6 @@ def test_generated_delete_returning_preserves_stored_values_and_players_live(
 def test_generated_package_preserves_application_operation_outcomes_live(
     clean_db: Database,
     generated_package: ModuleType,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
     generated = generated_package
     _, provider_schema, _ = _acceptance_contract(clean_db)
@@ -4851,125 +4828,18 @@ def test_generated_package_preserves_application_operation_outcomes_live(
 
     person_manager = generated.Person.manager(clean_db)
 
-    hook_events: list[tuple[str, str, str]] = []
-
-    class TraceHook(generated.CrudHook):
-        def __init__(self, name: str) -> None:
-            self.name = name
-
-        def pre_put(self, sender, instance) -> None:
-            hook_events.append((self.name, "pre_put", instance.identifier.value))
-
-        def post_put(self, sender, instance) -> None:
-            hook_events.append((self.name, "post_put", instance.identifier.value))
-
-    first_hook = TraceHook("first")
-    second_hook = TraceHook("second")
-    hooked_manager = generated.Person.manager(clean_db).add_hook(first_hook).add_hook(second_hook)
-    hooked_person = _make_generated_person(generated, "parity-hooked", 10)
-    assert hooked_manager.put(hooked_person).item is hooked_person
-    assert hook_events == [
-        ("first", "pre_put", "parity-hooked"),
-        ("second", "pre_put", "parity-hooked"),
-        ("second", "post_put", "parity-hooked"),
-        ("first", "post_put", "parity-hooked"),
-    ]
-    hooked_manager.remove_hook(second_hook)
-    hooked_manager.remove_hook(first_hook)
-
-    filtered_hook_events: list[str] = []
-
-    class PutOnlyTraceHook(generated.CrudHook):
-        def should_run(self, event, sender) -> bool:
-            return event in {generated.CrudEvent.PRE_PUT, generated.CrudEvent.POST_PUT}
-
-        def pre_put(self, sender, instance) -> None:
-            filtered_hook_events.append("pre_put")
-
-        def post_put(self, sender, instance) -> None:
-            filtered_hook_events.append("post_put")
-
-        def pre_update(self, sender, instance) -> None:
-            filtered_hook_events.append("unexpected_pre_update")
-
-    put_only_manager = generated.Person.manager(clean_db).add_hook(PutOnlyTraceHook())
-    assert put_only_manager.put(hooked_person).item is hooked_person
-    assert filtered_hook_events == ["pre_put", "post_put"]
-    assert put_only_manager.update(hooked_person).item is hooked_person
-    assert filtered_hook_events == ["pre_put", "post_put"]
-
-    class FailingPostHook(generated.CrudHook):
-        def post_insert(self, sender, instance) -> None:
-            raise RuntimeError("post hook sentinel")
-
-    post_failure_person = _make_generated_person(generated, "parity-post-failure", 11)
-    with caplog.at_level(logging.ERROR, logger="generated_package._runtime"):
-        assert (
-            generated.Person.manager(clean_db)
-            .add_hook(FailingPostHook())
-            .insert(post_failure_person)
-            .item
-            is post_failure_person
-        )
-    assert "generated CRUD post-hook failed for post_insert" in caplog.text
-    assert person_manager.get_by_iid(post_failure_person.iid) is not None
-
-    class CancelInsertHook(generated.CrudHook):
-        def pre_insert(self, sender, instance) -> None:
-            raise generated.HookCancelled("insert cancelled")
-
-    cancelled_person = _make_generated_person(generated, "parity-cancelled", 12)
-    cancelling_hook = CancelInsertHook()
-    with pytest.raises(generated.HookCancelled, match="insert cancelled") as cancelled:
-        generated.Person.manager(clean_db).add_hook(cancelling_hook).insert(cancelled_person)
-    assert cancelled.value.event is generated.CrudEvent.PRE_INSERT
-    assert cancelled.value.hook is cancelling_hook
-    assert (
-        person_manager.filter(identifier=generated.Identifier("parity-cancelled")).exists() is False
-    )
-
-    batch_events: list[tuple[str, str]] = []
-
-    class BatchTraceHook(generated.CrudHook):
-        def pre_insert(self, sender, instance) -> None:
-            batch_events.append(("pre_insert", instance.identifier.value))
-
-        def post_insert(self, sender, instance) -> None:
-            batch_events.append(("post_insert", instance.identifier.value))
-
-        def pre_update(self, sender, instance) -> None:
-            batch_events.append(("pre_update", instance.identifier.value))
-
-        def post_update(self, sender, instance) -> None:
-            batch_events.append(("post_update", instance.identifier.value))
-
     batch_people = [
         _make_generated_person(generated, "parity-batch-a", 20),
         _make_generated_person(generated, "parity-batch-b", 21),
     ]
-    batch_manager = generated.Person.manager(clean_db).add_hook(BatchTraceHook())
-    assert batch_manager.insert_many([]).items == []
-    assert batch_manager.put_many([]).items == []
-    assert batch_manager.update_many([]).items == []
-    assert batch_manager.delete_many([]) == []
-    assert batch_events == []
-    assert batch_manager.insert_many(batch_people).items == batch_people
-    assert batch_events == [
-        ("pre_insert", "parity-batch-a"),
-        ("pre_insert", "parity-batch-b"),
-        ("post_insert", "parity-batch-a"),
-        ("post_insert", "parity-batch-b"),
-    ]
-    batch_events.clear()
+    assert person_manager.insert_many([]).items == []
+    assert person_manager.put_many([]).items == []
+    assert person_manager.update_many([]).items == []
+    assert person_manager.delete_many([]) == []
+    assert person_manager.insert_many(batch_people).items == batch_people
     batch_people[0].score = generated.Score(30)
     batch_people[1].score = generated.Score(31)
-    assert batch_manager.update_many(batch_people).items == batch_people
-    assert batch_events == [
-        ("pre_update", "parity-batch-a"),
-        ("pre_update", "parity-batch-b"),
-        ("post_update", "parity-batch-a"),
-        ("post_update", "parity-batch-b"),
-    ]
+    assert person_manager.update_many(batch_people).items == batch_people
 
     key_mutation = _make_generated_person(generated, "parity-key-preserved", 32)
     person_manager.insert(key_mutation)
@@ -5099,37 +4969,6 @@ def test_generated_package_preserves_application_operation_outcomes_live(
         ).all()
     } == {"filtered"}
 
-    transaction_people = [
-        _make_generated_person(generated, "parity-transaction-a", 50),
-        _make_generated_person(generated, "parity-transaction-b", 51),
-    ]
-    person_manager.insert_many(transaction_people)
-    transaction_people[0].score = generated.Score(60)
-    transaction_people[1].score = generated.Score(61)
-
-    class CancelSecondUpdate(generated.CrudHook):
-        def __init__(self) -> None:
-            self.calls = 0
-
-        def pre_update(self, sender, instance) -> None:
-            self.calls += 1
-            if self.calls == 2:
-                raise generated.HookCancelled("second update cancelled")
-
-    with pytest.raises(generated.HookCancelled, match="second update cancelled"):
-        generated.Person.manager(clean_db).add_hook(CancelSecondUpdate()).update_many(
-            transaction_people
-        )
-    assert {
-        value.identifier.value: value.score.value
-        for value in person_manager.filter(
-            identifier__in=[
-                generated.Identifier("parity-transaction-a"),
-                generated.Identifier("parity-transaction-b"),
-            ]
-        ).all()
-    } == {"parity-transaction-a": 50, "parity-transaction-b": 51}
-
     atomic_people = [
         _make_generated_person(generated, "parity-atomic-a", 52),
         _make_generated_person(generated, "parity-atomic-b", 53),
@@ -5147,30 +4986,6 @@ def test_generated_package_preserves_application_operation_outcomes_live(
     assert person_manager.get_by_iid(stale_atomic_iid) is None
     person_manager.delete(atomic_people[0])
 
-    class CancelSecondDelete(generated.CrudHook):
-        def __init__(self) -> None:
-            self.calls = 0
-
-        def pre_delete(self, sender, instance) -> None:
-            self.calls += 1
-            if self.calls == 2:
-                raise generated.HookCancelled("second delete cancelled")
-
-    with pytest.raises(generated.HookCancelled, match="second delete cancelled"):
-        generated.Person.manager(clean_db).add_hook(CancelSecondDelete()).delete_many(
-            transaction_people
-        )
-    assert (
-        person_manager.filter(
-            identifier__in=[
-                generated.Identifier("parity-transaction-a"),
-                generated.Identifier("parity-transaction-b"),
-            ]
-        ).count()
-        == 2
-    )
-    assert person_manager.delete_many(transaction_people) == transaction_people
-
     detached_delete_source = _make_generated_person(generated, "parity-detached-delete", 70)
     person_manager.insert(detached_delete_source)
     detached_delete = _make_generated_person(generated, "parity-detached-delete", 70)
@@ -5183,7 +4998,8 @@ def test_generated_package_preserves_application_operation_outcomes_live(
     assert detached_delete.iid == detached_delete_source.iid
     assert person_manager.get_by_iid(detached_delete_source.iid) is None
 
-    role_player = hooked_person
+    role_player = _make_generated_person(generated, "parity-player", 10)
+    assert person_manager.put(role_player).item is role_player
     membership_manager = generated.Membership.manager(clean_db)
     membership = generated.Membership(member=role_player)
     membership_manager.insert(membership)
@@ -5211,56 +5027,31 @@ def test_generated_package_preserves_application_operation_outcomes_live(
     assert membership_manager.update_many([]).items == []
     assert membership_manager.delete_many([]) == []
 
-    relation_batch_events: list[tuple[str, str]] = []
-
-    class RelationBatchTraceHook(generated.CrudHook):
-        def pre_update(self, sender, instance) -> None:
-            relation_batch_events.append(("pre_update", instance.identifier.value))
-
-        def post_update(self, sender, instance) -> None:
-            relation_batch_events.append(("post_update", instance.identifier.value))
-
-        def pre_delete(self, sender, instance) -> None:
-            relation_batch_events.append(("pre_delete", instance.identifier.value))
-
-        def post_delete(self, sender, instance) -> None:
-            relation_batch_events.append(("post_delete", instance.identifier.value))
-
     network_manager = generated.NetworkLink.manager(clean_db)
-    network_batch_manager = generated.NetworkLink.manager(clean_db).add_hook(
-        RelationBatchTraceHook()
-    )
-    assert network_batch_manager.insert_many([]).items == []
-    assert network_batch_manager.put_many([]).items == []
-    assert network_batch_manager.update_many([]).items == []
-    assert network_batch_manager.delete_many([]) == []
-    assert relation_batch_events == []
+    assert network_manager.insert_many([]).items == []
+    assert network_manager.put_many([]).items == []
+    assert network_manager.update_many([]).items == []
+    assert network_manager.delete_many([]) == []
     networks = [
         generated.NetworkLink(
             identifier=generated.Identifier("parity-network-a"),
-            origin=hooked_person,
+            origin=role_player,
             destination=batch_people[0],
         ),
         generated.NetworkLink(
             identifier=generated.Identifier("parity-network-b"),
             origin=batch_people[0],
-            destination=hooked_person,
+            destination=role_player,
         ),
     ]
     network_manager.insert_many(networks)
     networks[0].nickname = generated.Nickname("batch-updated-a")
     networks[1].nickname = generated.Nickname("batch-updated-b")
-    assert network_batch_manager.update_many(networks).items == networks
-    assert relation_batch_events == [
-        ("pre_update", "parity-network-a"),
-        ("pre_update", "parity-network-b"),
-        ("post_update", "parity-network-a"),
-        ("post_update", "parity-network-b"),
-    ]
+    assert network_manager.update_many(networks).items == networks
     detached_network = generated.NetworkLink(
         identifier=generated.Identifier("parity-network-a"),
         nickname=generated.Nickname("detached-relation"),
-        origin=hooked_person,
+        origin=role_player,
         destination=batch_people[0],
     )
     with pytest.raises(ValueError, match="require an attached TypeDB IID"):
@@ -5295,29 +5086,22 @@ def test_generated_package_preserves_application_operation_outcomes_live(
     relation_delete_batch = [
         generated.NetworkLink(
             identifier=generated.Identifier("parity-network-delete-a"),
-            origin=hooked_person,
+            origin=role_player,
             destination=batch_people[0],
         ),
         generated.NetworkLink(
             identifier=generated.Identifier("parity-network-delete-b"),
             origin=batch_people[0],
-            destination=hooked_person,
+            destination=role_player,
         ),
     ]
     network_manager.insert_many(relation_delete_batch)
-    relation_batch_events.clear()
-    assert network_batch_manager.delete_many(relation_delete_batch) == relation_delete_batch
-    assert relation_batch_events == [
-        ("pre_delete", "parity-network-delete-a"),
-        ("pre_delete", "parity-network-delete-b"),
-        ("post_delete", "parity-network-delete-a"),
-        ("post_delete", "parity-network-delete-b"),
-    ]
+    assert network_manager.delete_many(relation_delete_batch) == relation_delete_batch
 
     assert person_manager.delete_many(batch_people) == batch_people
     for value in batch_people:
         assert person_manager.get_by_iid(value.iid) is None
-    for value in (hooked_person, post_failure_person, mutation_edge, key_mutation):
+    for value in (role_player, mutation_edge, key_mutation):
         person_manager.delete(value)
         assert person_manager.get_by_iid(value.iid) is None
 
