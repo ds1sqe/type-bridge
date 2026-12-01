@@ -443,9 +443,8 @@ property returns a retained `Iid` object; repeated getters return the same
 object. Use `iid.toString()` for text and `iid.equals(other)` for value
 equality. The manager, filter, query and builder IID arguments are removed
 with those surfaces (see
-[TypeScript plans as step values](#typescript-plans-as-step-values)); step
-plans do not match by IID yet, so match by key with `get` or by fields with
-`where`.
+[TypeScript plans as step values](#typescript-plans-as-step-values)).
+Use `Person.where(Person.iid.eq(iid))` to match by IID.
 
 ## Single-item manager write results
 
@@ -645,9 +644,11 @@ limit classes from it, and `Database` and the error classes from
 `@type-bridge/node`. See the [TypeScript guide](typescript.md) for the whole
 surface.
 
-Replace `Person.manager(db).filter(...).all()` with a read, and
-`manager.update(iid, model)` with a field assignment. Fire a purchase plan
-with `db.write`; it owns the transaction.
+Replace `Person.manager(db).filter(...).all()` with a read. Replace
+`manager.update(iid, model)` with a field assignment. Use
+`Person.where(Person.iid.eq(iid)).set({ age: 37n })` for an IID or
+`Person.get("ada").set({ age: 37n })` for a key.
+Fire a purchase plan with `db.write`, which owns the transaction.
 
 ```ts
 const adults = await db.read(Person.where(Person.age.ge(18n)).limit(100)); // Person[]
@@ -664,7 +665,7 @@ const line = await db.write(purchase); // a plan(...) value; null wrote nothing
 | `filter(..).update(model)`, `update(iid, model)`, `updateMany` | `binding.set({ .. })`, answering the written models |
 | `delete`, `deleteMany`, `deleteReturning`, `deleteManyReturning` | `binding.delete()`, answering the deleted models; `.count()` for the number |
 | `handle.unset(field)` | `binding.set({ field: null })` for an optional field |
-| `query(db)`, `new QuerySession(db)`, `session.exact/subtypes/var/match`, `.where`, `.rows({ limit })`, `.first/one/count/exists` | `Item.where(..)` / `Item.all()`, `select(a, b)`, `.limit(n)`, `.first()`, `.one()`, `.count()`, `.exists()` |
+| `query(db)`, `new QuerySession(db)`, `session.exact/subtypes/var/match`, `.where`, `.rows({ limit })`, `.first/one/count/exists` | `Item.exact()` for an exact match, `Item.where(..)` / `Item.all()` to include subtypes, `select(a, b)`, `.limit(n)`, `.first()`, `.one()`, `.count()`, `.exists()` |
 | `.allowCrossJoin(a, b)` | `cross(a, b)` |
 | `.pageBy(..)`, `countBy`, `existsBy` | `.sort(..).offset(n).limit(n)` and the same binding's `.count()`, in one `db.read((tx) => [..])` |
 | `.groupBy(..)`, `reduce` with `count(binding)`, `sum`, ... | `.groupBy(Item.price).reduce(count(), ..)`, `.reduce(count(), sum(Item.stock))` |
@@ -1078,6 +1079,7 @@ read back durable state before deciding whether to retry. Other errors carry
 
 Replace `PlanError.failure`, `sdkCategory`, `queryCategory` and
 `diagnosticMessage` with the typed error classes and their shared fields.
+Read the old `failure.retry_safe` flag from `error.retrySafe`.
 
 ```ts
 import { CommitConflict, CommitOutcomeUnknown, TypeBridgeError } from "@type-bridge/node";
@@ -1436,11 +1438,11 @@ For Python, use `people = Person.where(Person.age >= 18).sort(Person.person_id).
 
 TypeScript:
 
-Replace `session.query(person).where(...).rows({ limit })` with a read of the
-filtered binding.
+Replace `session.exact(Person)` with `Person.exact()`, then read the
+filtered binding in place of `session.query(person).where(...).rows({ limit })`.
 
 ```ts
-await db.read(Person.where(Person.age.ge(18n)).limit(10));
+await db.read(Person.exact().where(Person.age.ge(18n)).limit(10));
 ```
 
 Rust plans are step values; see [Rust plans as step values](#rust-plans-as-step-values).
