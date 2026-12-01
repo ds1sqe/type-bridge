@@ -112,8 +112,7 @@ write path.
 ## Query facades in 3.0
 
 The V1/V2 plan and prepared-execution facades described by earlier 2.x
-releases are removed in 3.0. Use generated model queries or native `PlanBuilder`
-programs with staged transactions. See the [3.0 replacements](upgrade-3.0.md#native-plan-execution-replaces-v1v2).
+releases are removed in 3.0. Python applications now use [generated model steps](upgrade-3.0.md#python-generated-model-steps). For the other SDKs, see the [3.0 plan replacements](upgrade-3.0.md#native-plan-execution-replaces-v1v2).
 
 ## TLS and exact server identity
 

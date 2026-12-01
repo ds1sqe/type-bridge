@@ -149,8 +149,8 @@ Every target contains:
 
 - exact attribute, entity, relation, and reference types;
 - field and role tokens tied to their declaring model;
-- concise single-type CRUD managers;
-- immutable direct and remote query facades;
+- schema-typed reads and writes, with model steps in Python and managers in the other SDKs;
+- direct and proxy connections;
 - embedded compiled schema authority plus canonical runtime-projection and
   schema fingerprints;
 - target-language declarations suitable for Pyright, TypeScript, or Rust.
@@ -161,8 +161,8 @@ fingerprints. Rust generated crates bind the equivalent `SchemaPackage` through
 the public SDK.
 
 Generated proxy connections derive query authority from those private
-package bytes: `connect_proxy`/`connectProxy` and `ExchangeConnection` in
-Python and TypeScript, `SCHEMA.connect(ProxyConnectionPolicy)` in Rust, and
+package bytes. Use `connect_proxy` in Python, `connectProxy` or
+`ExchangeConnection` in TypeScript, `SCHEMA.connect(ProxyConnectionPolicy)` in Rust, and
 `type_bridge_proxy_connection_open_v1` with the package in C. Applications
 supply a server endpoint (or advertisement bytes and a caller-owned exchange)
 and resource limits; they do not read an authority file or construct
@@ -205,10 +205,9 @@ schema/migration diff, regenerate, and run the target type checker.
 === "Python"
 
     ```python
-    from app_models import Age, Person, PersonId
+    from app_models import Person
 
-    ada = Person(person_id=PersonId("ada"), age=Age(36))
-    Person.manager(db).put(ada)
+    ada = db.write(Person.put(person_id="ada", age=36))
     ```
 
 === "TypeScript"

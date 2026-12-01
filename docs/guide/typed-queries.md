@@ -1,9 +1,11 @@
 # Immutable generated queries
 
-Each generated package exports a query facade bound to that package's verified
-projection. It provides the same supported application outcomes in Python,
-TypeScript/Node, and Rust without routing generated models through handwritten
-model descriptors.
+For current Python packages, author a binding with `Model.where(...)`, select
+with `select(...)`, and execute it with `db.read(...)`. See
+[Python bindings and selections](models.md#python-bindings) and the
+[upgrade table for query sessions](upgrade-3.0.md#python-generated-model-steps).
+The Python session, manager and recorder snippets below show the earlier API.
+TypeScript/Node and Rust examples use their respective query facades.
 
 See [Debugging plans](debugging.md) to inspect built plans and follow native
 execution and hydration through the host logger.
@@ -11,19 +13,15 @@ execution and hydration through the host logger.
 ## Start a session
 
 ```python
-from app_models import Employment, Person, query
+from app_models import Employment, Person, select
 
-session = query(db)
-person = session.exact(Person)
-employment = session.exact(Employment)
+people = Person.where(Person.score >= 18).limit(100)
+jobs = Employment.where(Employment.employee == people)
+rows = db.read(select(people, jobs))
 ```
 
-The generated `query(db)` opens a package-scoped session; `Person.query(db)` and
-`QuerySession(db)` are equivalent. The connection decides where terminals run: a
-direct `Database` or `TransactionContext`, or a proxy connection (see
-[Proxy connections](#proxy-connections)). Composition is synchronous; every
-terminal is a coroutine on every connection, so Python code awaits it.
-TypeScript is the same: `query(connection)` takes a `Database`,
+Use `await db.read(...)` on the generated asynchronous handle.
+In TypeScript, `query(connection)` takes a `Database`,
 a transaction, or a proxy connection, and every terminal returns a `Promise`.
 
 Abstract models have no direct instances. Use the SDK read form below to read
@@ -32,16 +30,16 @@ exact matching.
 
 | SDK | Reading an abstract type |
 | --- | --- |
-| Python | `Party.manager(db)` or `session.subtypes(Party)` returns concrete descendants. |
+| Python | `db.read(Party.all())` returns concrete descendants. |
 | Node | `Party.manager(db)` or `session.subtypes(Party)` returns concrete descendants. |
 | C | Abstract managers read concrete descendants. Use the generated subtype binding to select the family result. |
 | Rust | `session.subtypes::<Party>()` returns the closed `PartyFamily`; `exact::<Party>()` is refused at compile time. |
 
-Typed queries and generic plans require an explicit subtype binding for abstract
+The session APIs and generic recordings require an explicit subtype binding for abstract
 types. Dynamic exact bindings report `query_plan_abstract_exact_read` before
 provider I/O. Generic plans report the same diagnostic at build time.
 
-Use `exact(Model)` for exactly one concrete schema type and `subtypes(Model)` for a
+In the session APIs, use `exact(Model)` for exactly one concrete schema type and `subtypes(Model)` for a
 polymorphic binding. Concrete result evidence determines the generated class
 used for hydration.
 

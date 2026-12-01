@@ -1,7 +1,11 @@
 # CRUD and transactions
 
-Every generated entity and relation class exposes a concise manager bound to
-its verified package projection.
+For current Python packages, use `db.write(Person.put(person_id="ada", age=36))`
+and `db.read(Person.where(Person.age >= 18))`. See
+[Python write steps](models.md#python-write-steps) and the
+[manager upgrade table](upgrade-3.0.md#python-generated-model-steps).
+The manager examples below describe earlier Python packages and the
+manager-based SDKs.
 
 ```python
 from app_models import Age, Person, PersonId

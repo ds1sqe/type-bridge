@@ -85,12 +85,72 @@ Rust: `TYPEDB_3_12_SEMANTIC_PROFILE_ID` is removed; use
 `SchemaLoweringProfileId::typedb_3_12_1` are removed; use
 `SemanticProfileBinding::resolve` and `SchemaLoweringProfileId::typedb_3_13_6`.
 
+## Python generated model steps
+
+Regenerate the package and import its Pydantic models and step operations
+from the package root. `pkg.models` exports the same model classes.
+`pkg._legacy` is private to the compatibility suites.
+
+For example, suppose an employee inherits a string key `code` and plays
+the seller role in a deal. This read pages employees and fetches their
+deals and the total employee count in one transaction.
+
+```python
+from sales import Employee, SpecialDeal, collect, select
+
+employees = Employee.all()
+page = employees.sort(Employee.code).offset(0).limit(20)
+deals = SpecialDeal.where(SpecialDeal.seller == page)
+with db.read() as tx:
+    rows = tx.stage(select(page, collect(deals)))
+    total = tx.stage(employees.count())
+
+for employee, matches in rows.result():
+    print(employee.code.value, len(matches))
+print(total.result())
+```
+
+A call to `all`, `where` or `get` produces a binding typed as
+`<Model>Query`, such as `EmployeeQuery`. Scans and key lookups include
+subtypes and return the concrete generated class. Use `Employee.exact()`
+for a concrete-type scan. An abstract model has no `exact()`. A single
+declared or inherited key enables `get` when it pins a model across its
+subtree. For a zoned datetime key, use `where(Model.key == value)` and
+handle the list of matches.
+
+| Previous Python API | Replacement |
+| --- | --- |
+| Plain model and descriptor constructors | Construct `Employee(code="E")`. Use `model_validate`, `model_dump` and `model_dump_json` for application data. Use the generated create, reference, snapshot and archive codecs for interoperable records. Load a stored model with `decode_snapshot`. |
+| `Model.manager(db)`, keyword filters and attribute owner lookups | Put the predicate on its owner, as in `Employee.where(Employee.code == "E")`. Fire the binding or its `first()`, `count()` or `exists()` with `db.read(...)`. For a key use `db.read(Employee.get("E"))`. |
+| `get_by_iid` and IID-list filters | Use `db.read(Employee.where(Employee.iid == iid).first())`. Loaded and selected IIDs use the same `type_bridge.Iid`. For an ordered list of lookups, stage one statement per IID in input order. |
+| Manager `insert`, `put`, `insert_many`, `put_many`, `WriteResult` and `BatchWriteResult` | Use `db.write(Employee.insert(code="E"))`. Raw scalar keywords yield one model. Attribute operands and player bindings yield model rows. For an entity whose ownerships are all scalar, `db.write(Company.put([Company(cid="C")]))` returns models in input order. |
+| Instance updates, filtered mutations and returning deletes | Bind the target, then fire `target.set(n=3)`, `target.set(nick=None)` or `target.delete()`. A delete returns pre-delete snapshots. Use `target.delete().count()` for the row count. Stage separate assignments for heterogeneous targets. |
+| Manager hooks, `CrudEvent`, `CrudHook` and hook cancellation | Run application validation before staging and post-commit work after successful block exit. |
+| `Model.query(db)`, `QuerySession`, `BoundVar`, `match` and `require` | Create a binding per variable. Join with a role predicate such as `SpecialDeal.seller == employees`. Use a generated scalar schema function directly in a predicate or a selection. |
+| `positional`, `query_as`, `binding.collect()` and named rows | Use `select(...)` for tuples and unpack them into application records. `collect(deals)` keeps an employee with no deals as `(employee, [])`. Collected members are distinct and ordered by IID. With `optional(deals)`, select a field as `deals.n` and handle nullable scalar cells. |
+| `allow_cross_join` and session aggregates | Declare an independent pair with `cross(a, b)`. Use `employees.reduce(count())` or `employees.group_by(Employee.code).reduce(count())`. |
+| `Page`, `page_by`, `count_by`, `exists_by` and terminal sort arguments | Window the source binding before selection. Stage the unwindowed root’s `count()` or `exists()` separately, as above. |
+| Manager and query explain views, `explain_program()` | Call `statement.explain()` offline. Inspect its structured steps or print it for the native provider text and hydration templates. |
+| `with Plan()`, builders, handles, templates, `given`, explicit fetch and returning clauses | Write a function that takes ordinary Python arguments and returns a binding, `select(...)` or `plan(*steps)`. Annotate a composed result with `type_bridge.steps.Plan[T]`. |
+| Typed transaction contexts, result references and `pending.documents()` | Use `with db.write() as tx` or `with db.read() as tx`. Stage statements and read each `pending.result()` after clean exit. Compose data-dependent writes through bindings within a statement. In a migration callback use `tx.execute(statement)` on the borrowed context. |
+| `blocking(session)`, host-supplied exchange callbacks and per-terminal policy | Use the synchronous connection or await `db.read` and `db.write` on an async connection. For HTTP use `connect_proxy(endpoint, headers=...)`. Derive a handle with `with_limits` or `with_cancellation`. |
+
+A scalar field on a keyed binding has its generated attribute type. A
+scan field or a multi-valued ownership produces `Many[A]` in a plan. Import
+`Many` from `type_bridge.model_values` for annotations.
+Selecting the field returns an `A` cell, and a loaded multi-valued
+ownership holds a list. A `set` source must be single-valued. To increment
+each target’s own field, use the class field, as in
+`Employee.all().set(n=Employee.n + 1)`. For raw TypeQL on a direct
+database, use `execute_query` or `raw_transaction`.
+[Model values, write steps and connections](models.md#python-model-values)
+
 ## Raw attribute inputs on generated writes
 
 Python callers can replace `Item(sku=Sku("M1"), stock=Stock(5))` with
 `Item(sku="M1", stock=5)`. Each write constructs the schema's attribute
 wrapper and applies its validation. Reading `item.sku.value` still returns
-the string. Elements of repeated fields accept the same inputs individually. Pass a list or tuple for repeated text or temporal values.
+the string. Elements of repeated fields accept the same inputs individually. Use lists for repeated fields on Python step writes.
 
 | Schema type | Python write input | Rejected examples |
 | --- | --- | --- |
@@ -102,12 +162,12 @@ the string. Elements of repeated fields accept the same inputs individually. Pas
 | date | `datetime.date` or canonical date text | `datetime.datetime`, invalid date text |
 | datetime | Naive `datetime.datetime` or canonical datetime text | Aware datetimes, invalid datetime text |
 | datetime-tz | Aware `datetime.datetime` or canonical timezone-aware text | Naive datetimes, missing or invalid timezones |
-| duration | `datetime.timedelta` or canonical duration text | Integers, invalid duration text |
+| duration | `datetime.timedelta` or a validated generated duration attribute | Raw strings in a step write |
 
 Python's type checker admits some values that generated writes check at
 runtime, including a datetime in a date field and a boolean in a numeric
 field. A raw-value rejection identifies the model, field, received type
-and accepted types. Canonical duration text can supply months.
+and accepted types. For months, validate canonical duration text with `TypeAdapter(Span).validate_python("P1M")` and pass the resulting attribute.
 
 TypeScript callers can replace `Item.create({ sku: Sku.create("M1"), stock: Stock.create(5n) })`
 with `Item.create({ sku: "M1", stock: 5n })`. Reads expose the same generated
@@ -366,42 +426,10 @@ references. These authoring methods retain their existing staged plans.
 
 ## Python identifiers
 
-Generated model and reference `.iid` properties return a retained `Iid` object
-(or `None` for an unattached model or key-only reference). Pass `Iid("0x1234")`
-to reference constructors and `attach_runtime_iid`. Repeated getters return
-the same object without parsing or allocation; use `str(iid)` for text or JSON.
-
-`get_by_iid(iid)` permanently redirects to the shared `filter(iid=iid).first()`
-terminal. Manager `get_by_iid`, IID `delete`, and `filter(iid=...)`/`filter(iid__in=...)`
-also require nominal identifiers. Passing a malformed string to `get_by_iid`
-now raises a type error instead of returning `None`.
-
-Python IID `delete(iid)` and the native IID-list delete permanently redirect to
-`filter(iid=iid).delete()` and `filter(iid__in=iids).delete()`. Instance
-`delete` and `delete_many` retain their pre/post callbacks around those native
-terminals. Returning deletes keep their stored-snapshot batch semantics. Attached-instance
-`update(instance)` selects `filter(iid=instance.iid).update(instance)` in the
-shared executor while retaining the instance operation's callbacks.
-
-Python IID lists are consumed once. `filter(iid__in=[])` returns no matches
-without a provider request, including when combined with other read lookups.
-For canonical mutations, use `filter(iid=target).delete()` or
-`filter(iid__in=targets).update(replacement)`. Pure IID-list deletes
-retain the batch input limits; reads and updates retain the 256-term Boolean
-limit and refuse larger lists before I/O.
-
-Native `DynamicExpr.iid` also requires an `Iid` value. Its stored string
-spelling and lowering remain unchanged; `IidConstraint` and `IidPattern` are
-removed with the AST wrappers.
-
-Pass `Iid("0x1234")` (imported from `type_bridge`) to query binding `iid`,
-`iid_in`, and generated model `by_iid` authoring. Plain strings are refused
-before execution. These methods retain their existing query and staged plans.
-
-Declare staged identity inputs with `builder.input("target", "iid")` (or
-`optional_input`) and bind `target.value(Iid("0x1234"))`. Both `by_iid_input`
-and `StagedResultRef` require those `PlanInput[Iid]` columns; ordinary string
-columns are refused. The existing staged wire format remains unchanged.
+Import `Iid` from `type_bridge`. A binding’s IID is a plan operand, and
+a loaded model’s IID is an `Iid` or `None` for an unattached model.
+Use `str(iid)` for text. To delete one stored model, fire
+`db.write(Employee.where(Employee.iid == iid).delete())`.
 
 ## Node identifiers
 
@@ -449,7 +477,7 @@ match nothing, including when combined with wider keyword reads.
 
 ## Single-item manager write results
 
-Single-item `insert`, `put`, `update`, and `delete_returning` calls now return
+In the manager APIs for Node and Rust, single-item `insert`, `put`, `update`, and `delete_returning` calls now return
 `WriteResult`, including calls made in an explicit transaction. Node names the
 last method `deleteReturning`. The result reports every root thing answered by
 TypeDB, in answer order:
@@ -467,27 +495,7 @@ TypeQL behavior. A missing reference matches nothing: the write returns
 No strict mode or additional pre-flight guard is added. The `_many` methods
 return a `BatchWriteResult` whose `items` list every written model.
 
-For Python, change:
-
-```python
-person = people.insert(Person(name=Name("Ada")))
-```
-
-To:
-
-```python
-result = people.insert(Person(name=Name("Ada")))
-person = result.item
-```
-
-Check `result.count` or iterate `result.items` when your references can fan out.
-A single write that matches no root returns `count == 0`, empty `items`, and
-`item is None`, including a missing referenced player or an absent update root.
-It does not run a diagnostic lookup or raise the former missing-reference error.
-The rare wide-row existence guard still prevents partially created relations.
-Python attaches the input instance IID and refreshes that instance only when the
-result contains exactly one root. For zero or several roots, the input instance
-is unchanged and `items` contains the returned hydrated instances.
+Python applications receive models directly from [generated model steps](#python-generated-model-steps).
 
 For Node, use `people.insert(input).item`, or iterate the returned `items`.
 For Rust, retain the result with `let result = people.insert(input).await?;`,
@@ -587,7 +595,7 @@ list contracts.
 | `ValidatedQuery`, `validate_query_plan`, `validate_query_local_function` | Native plan construction performs validation |
 | ORM `query_v2`, `query_v2_builder`, `query_v2_prepared`, `query_v2_remote` and the old integration adapter | Native builders, `plan_explain::explain`, and staged execution |
 | `ProxyHttpClient` / `ProxyHttpTransport` `capabilities` and `exchange` | `staged_capabilities` and `exchange_staged` |
-| Python `type_bridge.query_v2`, Node `@type-bridge/node/query-v2` | Python `Plan` from `type_bridge` and `PlanBuilder` from `type_bridge.plan.core`; Node from `@type-bridge/node` |
+| Python `type_bridge.query_v2`, Node `@type-bridge/node/query-v2` | Python model bindings and `plan` from the generated package root; Node from `@type-bridge/node` |
 | `AuthoredQueryPlan`, `AuthoredQueryInvocation`, `PendingQueryV2Remote`, `QueryV2RemoteLimits` | Built native `Plan`, staged pending answers, and transaction resource limits |
 | Python `query_v2_execute_local`, `query_v2_remote_capabilities`, `query_v2_prepare_remote` | Native direct/proxy staged transactions |
 | Node `queryV2ExecuteLocal`, `queryV2RemoteCapabilities`, `queryV2PrepareRemote` | Native direct/proxy staged transactions |
@@ -597,25 +605,11 @@ list contracts.
 
 ### Python imports and raw query answers
 
-Import the low-level `PlanBuilder` from `type_bridge.plan.core`. The high-level
-`Plan` remains available from `type_bridge`. Driver-specific imports now live
-in `type_bridge.typedb_driver`.
-
-| Previous import from `type_bridge` | Replacement module |
-| --- | --- |
-| `PlanBuilder` | `type_bridge.plan.core` |
-| `TypeDB`, `Credentials`, `TransactionType`, `create_driver_options` | `type_bridge.typedb_driver` |
-
-Raw query answers are typed as `dict[str, JsonValue]`. Import `JsonValue` from
-`type_bridge_core` and narrow recursively when reading lists or nested objects.
-
-For `literal`, `input` and `optional_input`, pass a literal value-type name
-such as `"integer"`, or annotate a variable with `type_bridge.plan.PlanValueType`.
-A variable typed as plain `str` does not identify a supported value type.
-
-For `Documents` and `Rows`, annotate constructor input as
-`list[dict[str, JsonValue]]`. Type checkers reject `list[dict[str, object]]`
-because its values can include arbitrary Python objects.
+Import generated models and step operators from the package root. The
+step plan annotation is `type_bridge.steps.Plan[T]`. Driver types such as
+`TypeDB`, `Credentials` and `TransactionType` live in
+`type_bridge.typedb_driver`. Raw query answers are `dict[str, JsonValue]`.
+Import `JsonValue` from `type_bridge_core` and narrow nested values as needed.
 
 V1/V2 plan bytes and envelopes are no longer accepted. Rebuild plans through
 the native builder and regenerate schema packages. Native plan inputs are part
@@ -648,21 +642,9 @@ the removed `TypedQueryError`.
 
 ## Python canonical filter mutations
 
-Use `manager.where(field, ProjectedManagerComparison.EQ, value).delete()`
-to delete every matching model in one native mutation. Use the same selection's
-`update(replacement)` to replace every match and receive a `WriteResult` with
-all written models. Move Python manager pre-write validation into the calling
-code and run post-write callbacks after a successful commit.
-
-Call `manager.filter(...).delete()` or `manager.filter(...).update(replacement)`
-to mutate a supported keyword selection directly. An unfiltered no-argument
-`manager.delete()` remains refused. Chaining `where()` after a keyword filter
-also preserves its supported scalar and IID predicates. Wider keyword lookups refuse the canonical path with
-`unsupported_manager_filter`; use `instances = manager.filter(...).all()`
-and then instance operations. Borrowed write transactions may construct
-filters and mutate through them. Canonical read terminals accept borrowed
-read or write transactions, preserving read-after-write in the caller's
-transaction; borrowed schema transactions are refused.
+Replace a filtered update with `db.write(Employee.where(predicate).set(n=3))`.
+Use `db.write(Employee.where(predicate).delete())` for pre-delete snapshots
+or append `.count()` to the delete step to return only the count.
 
 Rust raw TypeQL uses `db.execute_query(text, kind)` or
 `db.raw_transaction(kind).await?` followed by `tx.execute_query(text)`.
@@ -696,7 +678,7 @@ Python `Database.execute_with_rows`, `TransactionContext.execute`,
 `TransactionContext.execute_with_rows`, and `context.transaction.execute` are
 removed. Use `Database.execute_query` or an explicit `raw_transaction` context
 with `execute_query`; the answer is the complete provider dictionary. For
-parameterized batches, use generated manager bulk operations.
+batches, use the generated list form for entities with scalar ownerships.
 
 Node `TransactionContext.query` (native `queryJson`) is removed. Use
 `Database.executeQuery` or `rawTransaction` and its `executeQuery`. Existing
@@ -945,8 +927,8 @@ The Python wrappers for the removed AST vocabulary are also removed:
 `AggregateExpr`, `ReduceAssignment`, `ReduceClause`.
 
 The old generated-query `update_with(func)` and direct-driver
-`type_bridge.session.Transaction` are gone; use manager filter `update` and
-the staged `Transaction` API. Deprecated Rust `RemoteDatabase`,
+`type_bridge.session.Transaction` are gone. Use `binding.set(...)` and stage
+statements in a `db.write()` block. Deprecated Rust `RemoteDatabase`,
 `RemoteQueryTransport`, `RemoteConnectionOptions::{generated, new}` and
 `RemoteQueryLimits` have also been removed. Their replacements are
 `ProxyDatabase`, `ProxyExchange`, `ProxyConnectionPolicy` and
@@ -1347,9 +1329,9 @@ spelling; they are not active diagnostic producers.
 
 ## Comparison methods and lookup tokens
 
-Use `ne`, `le`, `ge` and `like` for typed query comparisons. Python suffix
-variants (`_field`, `_value`, `_call`) and TypeScript variants (`Field`,
-`Value`, `Call`) follow the same spelling. Regenerate C packages for the
+Use Python operators `!=`, `<=`, `>=` and the string method `like`.
+TypeScript uses `ne`, `le`, `ge` and `like`, including the `Field`,
+`Value` and `Call` variants. Regenerate C packages for the
 corresponding manager and schema-function comparison names; use
 `TYPE_BRIDGE_QUERY_COMPARE_LIKE` for the unchanged numeric comparison tag 10.
 
@@ -1370,17 +1352,14 @@ so runtime behavior is unchanged. TypeDB 3.14.0 accepts
 Double fields also accept an integer literal. Recording values retain their
 scalar domain when compared with another field.
 
-Generated Python schema-function input constructors now require the matching
-attribute base: a text constructor accepts a text attribute and an ordered
-constructor accepts an ordered attribute. Pass a generated attribute wrapper
-for the function's declared scalar domain. TypeScript retains the distinction
+Pass literals, attribute expressions or bindings to generated Python schema
+functions according to their parameter types. Use Python comparisons such as
+`Employee.n >= 3` for predicates. TypeScript retains the distinction
 between text, decimal and duration even when their host values are strings.
 
-Canonical manager comparisons use Python `ProjectedManagerComparison.GE` and
-`LE`, Rust `ProjectedManagerComparison::Ge` and `Le`, and TypeScript
-`"ge"` and `"le"`. Replace the former `GTE`/`LTE`, `Gte`/`Lte`, and
-`"gte"`/`"lte"` spellings respectively. Keyword filters still accept
-`field__gte` and `field__lte`.
+Canonical manager comparisons use Rust `ProjectedManagerComparison::Ge`
+and `Le`, and TypeScript `"ge"` and `"le"`. Replace the former
+`Gte`/`Lte` and `"gte"`/`"lte"` spellings respectively.
 
 For Rust ORM expressions, replace `type_bridge_orm::expr::Expr::gte` and
 `Expr::lte` with `Expr::ge` and `Expr::le`. Match the variants `Ge` and
@@ -1422,24 +1401,12 @@ if two members resolve to the same name. The reserved names are
 ## Query entry, `select` and binding members
 
 `session.query(selections...)` is renamed `session.select(selections...)` in
-Python, TypeScript and Rust. Bindings expose their model's fields and roles as
+TypeScript and Rust. Bindings expose their model's fields and roles as
 members, and predicates accept raw values; `binding.field(Model.token)`,
 `binding.role(Model.token)` and attribute wrappers keep working.
 
-Python:
-
-```python
-# before
-session = Person.query(db)
-person = session.exact(Person)
-rows = await session.query(person).where(person.field(Person.age).ge(Age(18))).rows(limit=10)
-
-# after
-from app_models import query
-session = query(db)
-person = session.exact(Person)
-rows = await session.select(person).where(person.age >= 18).rows(limit=10)
-```
+For Python, use `people = Person.where(Person.age >= 18).limit(10)` and
+`rows = db.read(people)` on a sync handle.
 
 TypeScript:
 
@@ -1488,11 +1455,9 @@ descriptor and token API unchanged.
 
 ## Generated query binding members
 
-Python, TypeScript and Rust reserve `select`, `field`, `role`, `links`,
+TypeScript and Rust reserve `select`, `field`, `role`, `links`,
 `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `collect`, and `iid` on bindings.
-Python also reserves `where`, `iid_in`, `model`, `selection_handle`,
-`native_handle`, `projection_identity`, `model_domain_labels`,
-`selected_model`, and `is_collection`. TypeScript reserves `where` and
+Python uses the [generated model member names](models.md#python-model-values). TypeScript reserves `where` and
 `iidIn`. Rust reserves `where_`, `iid_in`, `try_into` and `binding_key`.
 
 Generation reports the escaped member name. The escape renames the member
@@ -1506,7 +1471,7 @@ ordering with its configured symbol prefix.
 
 ## Exact reads of abstract types
 
-Replace Python and TypeScript `session.exact(Party)` with
+Python reads descendants with `Party.all()`. Replace TypeScript `session.exact(Party)` with
 `session.subtypes(Party)` when `Party` is abstract. C callers open the
 generated `party_query_subtypes_binding` and use its subtype result witness;
 the exact result witness of an abstract model reports
@@ -1516,7 +1481,7 @@ to return concrete descendants, including through the proxy.
 
 A new server receiving a raw exact match request for an abstract type from
 an older client returns `query_plan_abstract_exact_read`. Update the client
-to request subtype matching explicitly.
+to use the subtype read form of its SDK.
 
 ## Sorting
 
@@ -1530,8 +1495,8 @@ are unchanged.
 await people.rows(limit=10, sort=(person.field(Person.name).asc(),))
 await people.first(sort=(person.field(Person.name).asc(),))
 # after
-await people.sort(person.name.asc()).rows(limit=10)
-await people.sort(person.name.asc()).first()
+await db.read(people.sort(Person.name).limit(10))
+await db.read(people.sort(Person.name).first())
 ```
 
 ```ts
@@ -1566,8 +1531,9 @@ arguments until the typed C wrappers land.
 
 ## Matching and role edges
 
-Replace role `.connects(player)` calls with `.links(player)`. Python `.is_`
-and TypeScript `.is` aliases are removed; use `.links` for those calls too.
+In Python, replace `role.connects(player)` with `role == player`. In the
+TypeScript session API, replace `.connects(player)` or `.is(player)` with
+`.links(player)`.
 Rust queries add additional bindings through `.matching(binding)`, replacing
 `.match_(binding)`. C uses `*_query_match` instead of `*_query_add_hidden`;
 this adds a binding to match without projecting it in the selected output.
@@ -1575,16 +1541,17 @@ Generated C role predicates end in `_query_role_links`.
 
 ## Query terminals
 
-Reductions take their root from a one-binding selection, and aggregates carry
-their binding. Drop the root argument of `reduce` and `group_by`, attach a
-grouping binding with `match` or let `group_by` match it, and replace the `aggregate` namespace: Python
-`count(binding)`, `sum_`, `min_`, `max_`, `mean`, `median`, `std`; TypeScript
+In Python, reduce or group the source binding, then read the resulting plan.
+In the session APIs, reductions take their root from a one-binding selection.
+Drop the root argument of `reduce` and `group_by`, attach a grouping binding
+with `match` or let `group_by` match it. Python’s reducer functions are
+`count()`, `sum_`, `min_`, `max_`, `mean`, `median`, `std`; TypeScript
 `count(binding)`, `sum`, `min`, `max`, `mean`, `median`, `std`; Rust
 `aggregate::count(binding)` (field methods such as `.sum()` are unchanged).
 Rust `group_by_field` and `group_by_fields` become `group_by(field)` and
 `group_by((field, ..))`. Rootless `count()` and `exists()` are available in
 Python, TypeScript and Rust; C gains them with its typed wrappers.
-`count_by`, `exists_by` and `page_by` stay. A schema function whose
+Python pages and totals use separate staged steps. A schema function whose
 generated name would collide with a public reducer name (`count`, `mean`,
 `median`, `std`; also `sum`, `min`, `max` in TypeScript) now generates with
 a trailing `_` (`count_`); generation reports the escape. Grouped and ungrouped
@@ -1595,8 +1562,8 @@ reductions previously spelled `.aggregate(terms)` are `.reduce(terms)`.
 await people.reduce(person, aggregate.count(), aggregate.sum(score))
 await pairs.group_by(person, employment).reduce(aggregate.count())
 # after
-await people.reduce(count(person), sum_(score))
-await people.match(employment).where(employee).group_by(employment).reduce(count(person))
+await db.read(people.reduce(count(), sum_(people.score)))
+await db.read(people.group_by(people.score).reduce(count()))
 ```
 
 ```ts
@@ -1624,8 +1591,7 @@ explicit root until the typed C wrappers land.
 
 ### Plan authoring and pending answers
 
-In Python, replace `PlanBuilder.where_` with `where` and `PlanBuilder.let_` with
-`let`. In Rust typed recordings, replace `Bound.filter` and generated `<Model>Handle.filter` with `where_`. Rust keeps
+In Python, build statements with model bindings and `plan(...)`. In Rust typed recordings, replace `Bound.filter` and generated `<Model>Handle.filter` with `where_`. Rust keeps
 `let_` because `let` is a keyword; manager `filter` methods remain unchanged.
 
 In TypeScript, import `Pending` instead of `PendingPlanAnswer` and resolve it with

@@ -1424,8 +1424,10 @@ application's policy.
 
 ## Explaining a plan
 
-Python, TypeScript and Rust expose `plan.explain()` as a typed
-`PlanExplanation`. The C ABI exposes `type_bridge_plan_explain` as owned
+Python model steps return an `ExecutionProgramExplanation` from
+`plan.explain()`. Its text includes provider statements and hydration
+templates in dispatch order. The lower-level recorder, TypeScript and
+Rust describe an individual plan with a typed `PlanExplanation`. The C ABI exposes `type_bridge_plan_explain` as owned
 canonical JSON. All four use the execution lowerer and renderer, without
 provider IO. A plan with declared inputs needs bound rows. Explanation can
 fail with the same lowering or resource-limit diagnostic as staging.
@@ -1482,7 +1484,7 @@ staged plan templates with typed references to preceding answers. Direct and
 staged execution consume this same representation. `explain_stack` covers all
 selection and hydration plans of a model fetch; `explain_match` uses the typed
 terminal's execution adapter. These are core inspection entry points; the
-existing SDK `Plan.explain()` continues to return `PlanExplanation` unchanged.
+individual-plan explanation remains available on the recorder.
 `ProjectedManagerFilterExecutor::explain_on_target` covers all, first, count and
 exists, including empty selections and the single-IID fetch path. Its
 `explain_compatibility_on_target` counterpart preserves keyword-based manager

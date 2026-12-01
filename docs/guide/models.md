@@ -33,6 +33,7 @@ same labels, cardinalities, roles, keys, and query outcomes.
 
 Import Pydantic models from the generated package root. The `models` submodule
 exports the same classes and step operations.
+For existing manager or query-session code, see the [Python upgrade table](upgrade-3.0.md#python-generated-model-steps).
 For a schema with a string key `sku` and an integer `stock`:
 
 ```python
@@ -60,8 +61,7 @@ your generated duration attribute.
 
 Use `encode_create()` to serialize an authored entity or relation. To restore a
 loaded model with its IID and projected players, use `encode_snapshot()` and
-`decode_snapshot(data)`. The compatibility suites use the plain models in
-`_legacy` for their create round trips.
+`decode_snapshot(data)`. The private `pkg._legacy` entry serves compatibility suites.
 Package-root archive codecs accept records from either family.
 Struct codecs remain at the package root.
 
