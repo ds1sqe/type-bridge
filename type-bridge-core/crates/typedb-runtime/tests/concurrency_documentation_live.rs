@@ -93,8 +93,8 @@ async fn expect_rows(runtime: &TypeDBRuntime, database: &str, query: &str, expec
     tx.close().await.unwrap();
 }
 
-/// The TypeBridge section's examples are included files, tested by
-/// `tests/unit/docs/test_docs_concurrency_guide.py`; only TypeQL is inline.
+/// `tests/integration/schema/test_python_docs_live.py` runs the inline Python example.
+/// `tests/unit/docs/test_docs_concurrency_guide.py` checks the other SDK examples' includes.
 #[test]
 fn guide_snippets_are_named_and_typebridge_examples_are_included_files() {
     snippets();
@@ -102,7 +102,6 @@ fn guide_snippets_are_named_and_typebridge_examples_are_included_files() {
         .split_once("## Using TypeBridge transactions\n")
         .expect("TypeBridge section");
     assert!(!typebridge.contains("```typeql"));
-    assert!(typebridge.contains("--8<-- \"examples/purchase/python/recovery.py:direct\""));
 }
 
 /// Explicit invocation requires an isolated TypeDB 3.13.6 endpoint; it never
