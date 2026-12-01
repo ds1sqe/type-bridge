@@ -190,15 +190,12 @@ type Players<F> = {
 }[keyof F];
 type Literal<D> = D extends Role<unknown, boolean> ? never : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D>;
 type Input<D> = D extends Role<infer P, boolean> ? Thing<P> : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D> | Expr<never, InputOf<D>>;
-type FieldObject = {
-    readonly [Symbol.unscopables]?: never;
-};
-type LiteralInput<F> = FieldObject & {
+type LiteralInput<F> = {
     readonly [N in keyof F as N extends Required<F> ? N : never]: Literal<F[N]>;
 } & {
     readonly [N in keyof F as N extends Required<F> ? never : N]?: Literal<F[N]>;
 };
-type AnyInput<F> = FieldObject & {
+type AnyInput<F> = {
     readonly [N in keyof F as N extends Required<F> ? N : never]: Input<F[N]>;
 } & {
     readonly [N in keyof F as N extends Required<F> ? never : N]?: Input<F[N]>;
@@ -209,10 +206,6 @@ type SetInput<M, F> = {
 type PlayerInput<F> = {
     readonly [N in Players<F>]?: F[N] extends Role<infer P, boolean> ? Thing<P> : never;
 };
-type KeyName<F> = {
-    [N in keyof F]: F[N] extends Key<unknown, unknown> ? N : never;
-}[keyof F];
-type SingleKey<F> = [KeyName<F>] extends [never] ? never : [KeyName<F>] extends [infer K] ? (K extends keyof F ? ([Exclude<KeyName<F>, K>] extends [never] ? K : never) : never) : never;
 type BulkWrites<M, F> = Extract<F[keyof F], Many<unknown, unknown> | Role<unknown, boolean>> extends never ? {
     insert(rows: readonly LiteralInput<F>[]): Plan<M[], "write">;
     put(rows: readonly LiteralInput<F>[]): Plan<M[], "write">;
@@ -237,7 +230,7 @@ export type Binding<M, F> = {
     readonly [N in keyof F]: FieldOn<never, F[N]>;
 };
 /** A generated model's value: field references and the ways to bind it. */
-export type Model<M, F, K extends keyof F | null = SingleKey<F>, Concrete extends boolean = false> = {
+export type Model<M, F, K extends keyof F | null, Concrete extends boolean = false> = {
     readonly [N in keyof F]: FieldOn<M, F[N]>;
 } & BulkWrites<M, F> & {
     /** Match a stored thing by its provider IID. */
@@ -338,7 +331,7 @@ export interface StepRoleSpec {
 }
 /** @internal One generated model. */
 export interface StepModelSpec {
-    readonly concrete?: boolean;
+    readonly concrete: boolean;
     readonly type: string;
     readonly key: string | null;
     readonly fields: Readonly<Record<string, StepFieldSpec>>;
@@ -364,7 +357,7 @@ export declare function std<S>(value: Expr<S, bigint | number>): Agg<number | nu
  * @internal Define a generated model's value from its package and spec. The
  * generated package calls this once per model.
  */
-export declare function defineModel<M, F, K extends keyof F | null = SingleKey<F>, Concrete extends boolean = false>(pkg: StepPackage, spec: StepModelSpec, members?: Readonly<Record<string, unknown>>): Model<M, F, K, Concrete>;
+export declare function defineModel<M, F, K extends keyof F | null, Concrete extends boolean = false>(pkg: StepPackage, spec: StepModelSpec, members?: Readonly<Record<string, unknown>>): Model<M, F, K, Concrete>;
 /** Join `steps` into one statement: they run in order, and the last one is the result. */
 export declare function plan<const S extends readonly AnyStage[], L extends Inserted<unknown> | Rows<unknown, Kind>>(...steps: [...S, L]): PlanOf<S, L>;
 /** TypeQL `try`: the row is kept, with a `null` cell, where `binding` does not match. */

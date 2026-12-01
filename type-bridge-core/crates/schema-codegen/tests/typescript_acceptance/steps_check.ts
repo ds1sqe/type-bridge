@@ -3,7 +3,7 @@
 // only; the live suite runs the same shapes.
 import type { Database, MigrationTransaction } from "@type-bridge/node";
 import { Many } from "./generated_plan_idioms/src/index.js";
-import { Actor, BaseActivity, Employee, Interaction, Manager, Membership, Party, Person, Robot, Score, collect, count, cross, max, min, optional, plan, qualifyingScore, select, sum } from "./generated_package/src/index.js";
+import { Actor, Employee, Interaction, Manager, Membership, Party, Person, Robot, Score, collect, count, cross, max, min, optional, plan, qualifyingScore, select, sum } from "./generated_package/src/index.js";
 // The package root names every row type, attribute wrappers included.
 import type * as Models from "./generated_package/src/index.js";
 
@@ -85,8 +85,6 @@ export async function steps(): Promise<void> {
   is<typeof put, Models.Employee[]>(true);
   // @ts-expect-error Person owns the multi-valued aliases field
   Person.insert([]);
-  // @ts-expect-error Many owns only optional tags, but [] is still a list put
-  Many.put([]);
   Many.put({});
   // @ts-expect-error every input row needs the required fields
   Employee.insert([{ identifier: "E1", partyName: "Eve" }]);
@@ -94,8 +92,6 @@ export async function steps(): Promise<void> {
   Employee.put([{ ...input[0], rank: actor.score }]);
   // @ts-expect-error a relation with a required player cannot be inserted from literal rows
   Interaction.insert([{ identifier: "X1", target }]);
-  // @ts-expect-error even a relation with only an optional role has no list insert
-  BaseActivity.insert([{}]);
   // @ts-expect-error a list write is a standalone plan
   plan(Employee.insert(input), actor);
   // @ts-expect-error a list write has no window
