@@ -485,7 +485,7 @@ fn scalar_schema_functions_answer_on_both_routes() {
 }
 
 #[test]
-#[ignore = "waiting on 12.2d: bind an attribute's value before passing it to a scalar function parameter"]
+#[ignore = "waiting on 12.2d item 21: bind an attribute's value before passing it to a scalar function parameter"]
 fn function_scalar_field_waiting_on_12_2d() {
     run_consumer(&["function-field"]);
 }

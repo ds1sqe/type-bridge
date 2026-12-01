@@ -119,7 +119,7 @@ fn a_write_selects_the_inserted_purchase_and_its_item() {
 }
 
 #[test]
-#[ignore = "waiting on 12.2d: a write cannot group by a field it just set"]
+#[ignore = "waiting on 12.2d item 22: a write cannot group by a field it just set"]
 fn group_by_a_field_set_earlier_waiting_on_12_2d() {
     let items = Item::all();
     let groups = plan((
