@@ -616,6 +616,8 @@ pub struct QueryPlan {
     limits: QueryLimits,
     #[serde(skip)]
     predicate_nodes: usize,
+    #[serde(skip)]
+    optional_output: Box<[BindingId]>,
     managed_semantics: ManagedSemanticSchemaFingerprint,
     output: QueryOutput,
     pipeline: Vec<Stage>,
@@ -671,6 +673,7 @@ impl PartialEq for QueryPlan {
             remote_inspection: _,
             inspection_domains: _,
             predicate_nodes: _,
+            optional_output: _,
         } = self;
         bindings == &other.bindings
             && format == &other.format
@@ -710,6 +713,11 @@ impl QueryPlan {
     #[doc(hidden)]
     pub const fn predicate_nodes(&self) -> usize {
         self.predicate_nodes
+    }
+
+    /// Whether this output binding can be absent in a returned row.
+    pub fn output_is_optional(&self, binding: BindingId) -> bool {
+        self.optional_output.contains(&binding)
     }
 
     /// Schema-derived possible types observed for a binding across the pipeline.
@@ -800,8 +808,11 @@ impl QueryPlan {
         let mut nodes = 0;
         validate_local_functions(&spec.functions, limits.structural, &mut nodes)?;
         let mut binding_types = BTreeMap::new();
-        let (fetch_document_shape, scalar_types) =
-            validate_stages(&spec, schema, limits, &mut nodes, &mut binding_types, None)?;
+        let ValidatedRows {
+            fetch_document_shape,
+            scalar_types,
+            optional,
+        } = validate_stages(&spec, schema, limits, &mut nodes, &mut binding_types, None)?;
         fn extra_zero_hop_nodes(
             pattern: &QueryPattern,
             domains: &BTreeMap<BindingId, BTreeSet<TypeId>>,
@@ -1014,6 +1025,14 @@ impl QueryPlan {
             limits,
             predicate_nodes: nodes,
             managed_semantics: spec.managed_semantics,
+            optional_output: match &spec.output {
+                QueryOutput::Rows { columns } => columns
+                    .iter()
+                    .copied()
+                    .filter(|c| optional.contains(c))
+                    .collect(),
+                _ => Box::default(),
+            },
             output: spec.output,
             pipeline: spec.pipeline,
             required_capabilities,
@@ -1474,6 +1493,12 @@ fn operand_is_present(
     }
 }
 
+struct ValidatedRows {
+    fetch_document_shape: Option<FetchDocumentShape>,
+    scalar_types: BTreeMap<BindingId, ValueTypeTag>,
+    optional: BTreeSet<BindingId>,
+}
+
 fn validate_stages(
     spec: &PlanSpec,
     schema: &DeclaredSchema,
@@ -1481,13 +1506,7 @@ fn validate_stages(
     nodes: &mut usize,
     binding_types: &mut BTreeMap<BindingId, BTreeSet<TypeId>>,
     output_types: Option<&mut BTreeMap<BindingId, BTreeSet<TypeId>>>,
-) -> Result<
-    (
-        Option<FetchDocumentShape>,
-        BTreeMap<BindingId, ValueTypeTag>,
-    ),
-    Diagnostic,
-> {
+) -> Result<ValidatedRows, Diagnostic> {
     let Some(first) = spec.pipeline.first() else {
         return Err(invalid(
             ErrorCode::QUERY_PLAN_EMPTY_PIPELINE,
@@ -1632,17 +1651,30 @@ fn validate_stages(
                                         | ReadStage::Limit { .. }
                                 )
                             });
-                    if (!writing && rematched)
-                        || (writing
-                            && !matches!(
-                                read_tail.as_slice(),
-                                [ReadStage::Select { .. }, ReadStage::Distinct]
-                            ))
-                        || !(selected_window || (!writing && reduced))
-                    {
+                    let allowed = if writing {
+                        matches!(
+                            read_tail.as_slice(),
+                            [ReadStage::Select { .. }, ReadStage::Distinct]
+                        ) || after_write
+                            && !spec.pipeline[stage_index + 1..].iter().any(Stage::is_write)
+                            && (selected_window
+                                || spec.pipeline[stage_index - 1].is_write()
+                                || !read_tail.is_empty()
+                                    && read_tail.iter().all(|s| {
+                                        matches!(
+                                            s,
+                                            ReadStage::Sort { .. }
+                                                | ReadStage::Offset { .. }
+                                                | ReadStage::Limit { .. }
+                                        )
+                                    }))
+                    } else {
+                        !rematched && (selected_window || reduced)
+                    };
+                    if !allowed {
                         return Err(invalid(
                             ErrorCode::QUERY_PLAN_STAGE_ORDER,
-                            "match occurs only at the start, after a selected window, or after a read-only reduce",
+                            "match must start the plan, re-match a selected window or read-only reduce, or form the answer after the last write",
                         ));
                     }
                     let visible = validate_read_tail(
@@ -2330,8 +2362,8 @@ fn validate_stages(
                 .semantic_profile()
                 .expect("managed schema fingerprints carry a profile"),
         )?;
-        return Ok((
-            Some(FetchDocumentShape::new(
+        return Ok(ValidatedRows {
+            fetch_document_shape: Some(FetchDocumentShape::new(
                 &index,
                 document,
                 &types,
@@ -2340,12 +2372,17 @@ fn validate_stages(
                 &profile,
             )),
             scalar_types,
-        ));
+            optional,
+        });
     } else if !matches!(&spec.output, QueryOutput::Rows { columns } if columns.is_empty() && matches!(spec.operation,Operation::Count|Operation::Exists|Operation::Write{returns:WriteReturns::Matched}))
     {
         validate_output(&spec.output, &mandatory, &optional, limits.structural)?;
     }
-    Ok((None, scalar_types))
+    Ok(ValidatedRows {
+        fetch_document_shape: None,
+        scalar_types,
+        optional,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

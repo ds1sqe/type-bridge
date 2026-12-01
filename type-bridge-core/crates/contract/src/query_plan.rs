@@ -433,7 +433,7 @@ fn validate_read_stages(
 ) -> Result<(BTreeSet<BindingId>, BTreeSet<BindingId>, bool), Diagnostic> {
     let mut previous_ordinal = 0u8;
     let mut has_sort = false;
-    // A global reduce's possibly absent values, which order nothing.
+    // Possibly absent reduction results cannot order rows.
     let mut reduced_absent = BTreeSet::new();
     for stage in rest {
         let ordinal = stage.ordinal();
@@ -517,17 +517,6 @@ fn validate_read_stages(
                                     "reduce consumes a binding outside the visible row environment",
                                 ));
                             }
-                            // Count and sum skip absent inputs and stay
-                            // total; max, min, and mean can observe a group
-                            // whose optional input never matched.
-                            if optional.contains(&input)
-                                && !assignment.reducer().total_without_groups()
-                            {
-                                return Err(Diagnostic::new(
-                                    crate::error_code::ErrorCode::QUERY_PLAN_REDUCE_OPTIONAL_INPUT,
-                                    "this reducer is undefined over an optional input",
-                                ));
-                            }
                         }
                         None => {
                             if assignment.reducer().requires_input() {
@@ -539,18 +528,16 @@ fn validate_read_stages(
                         }
                     }
                 }
-                // A global reduce answers one row even over no rows, where
-                // max, min, mean, median and std are absent; every group of a
-                // grouped reduce has a row, so its values are present.
-                optional = if groups.is_empty() {
-                    assignments
-                        .iter()
-                        .filter(|assignment| !assignment.reducer().total_without_groups())
-                        .map(ReduceAssignment::assigned)
-                        .collect()
-                } else {
-                    BTreeSet::new()
-                };
+                // Even a nonempty group can lack every value of an optional input.
+                optional = assignments
+                    .iter()
+                    .filter(|a| {
+                        !a.reducer().total_without_groups()
+                            && (groups.is_empty()
+                                || a.input().is_some_and(|input| optional.contains(&input)))
+                    })
+                    .map(ReduceAssignment::assigned)
+                    .collect();
                 reduced_absent.clone_from(&optional);
                 mandatory = next_visible
                     .into_iter()

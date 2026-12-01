@@ -1847,7 +1847,6 @@ codes! {
     QUERY_PLAN_REDUCE_ASSIGNED_BOUND = "query_plan_reduce_assigned_bound", InvalidPlan, "reduce must assign a fresh binding free of patterns and groups";
     QUERY_PLAN_REDUCE_DROPPED_BINDING = "query_plan_reduce_dropped_binding", InvalidPlan, "match cannot reuse a binding dropped by reduce";
     QUERY_PLAN_REDUCE_MISSING_INPUT = "query_plan_reduce_missing_input", InvalidPlan, "this reducer consumes an input binding";
-    QUERY_PLAN_REDUCE_OPTIONAL_INPUT = "query_plan_reduce_optional_input", InvalidPlan, "this reducer is undefined over an optional input";
     QUERY_PLAN_REDUCE_REQUIRES_GROUPS = "query_plan_reduce_requires_groups", InvalidPlan, "reducers undefined on empty streams require group bindings";
     QUERY_PLAN_REDUCE_TERM_LIMIT = "query_plan_reduce_term_limit", ResourceLimit, "reduce has no assignments or exceeds the term ceiling";
     QUERY_PLAN_REQUIRE_OPTIONAL_RESERVED = "query_plan_require_optional_reserved", InvalidPlan, "requiring an optional binding is reserved in this vocabulary";

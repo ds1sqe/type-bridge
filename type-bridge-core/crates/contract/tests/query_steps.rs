@@ -705,7 +705,7 @@ fn an_insert_that_reads_no_matched_thing_comes_after_what_reads_them() {
 }
 
 #[test]
-fn sort_only_nullable_fields_are_optional_and_filters_still_require_them() {
+fn bare_sort_and_reducer_fields_share_the_optional_read() {
     use type_bridge_contract::query_plan::Pattern;
     let account = Thing::exact(entity("account"));
     let sorted = |step: Step, field| {
@@ -723,18 +723,30 @@ fn sort_only_nullable_fields_are_optional_and_filters_still_require_them() {
         ),
         (account.step(), "id", false),
     ] {
-        let plan = build(&sorted(source, field));
-        let Stage::Match { patterns } = &plan.pipeline()[0] else {
-            panic!("leading match")
+        let count_field = |s: Step| {
+            s.reduce(
+                vec![],
+                vec![(Reducer::Count, Some(account.field(attribute(field))))],
+            )
         };
-        let is_field = |p: &QueryPattern| matches!(p, QueryPattern::Has { attribute_id, .. } if attribute_id == &attribute(field));
-        assert_eq!(
-            patterns
-                .iter()
-                .any(|p| matches!(p, Pattern::Read(p) if is_field(p))),
-            !optional
-        );
-        assert_eq!(patterns.iter().any(|p| matches!(p, Pattern::Read(QueryPattern::Try { patterns }) if patterns.iter().any(is_field))), optional);
+        for step in [
+            sorted(source.clone(), field),
+            count_field(source.clone()),
+            count_field(sorted(source, field)),
+        ] {
+            let plan = build(&step);
+            let Stage::Match { patterns } = &plan.pipeline()[0] else {
+                panic!("leading match")
+            };
+            let is_field = |p: &QueryPattern| matches!(p, QueryPattern::Has { attribute_id, .. } if attribute_id == &attribute(field));
+            assert_eq!(
+                patterns
+                    .iter()
+                    .any(|p| matches!(p, Pattern::Read(p) if is_field(p))),
+                !optional
+            );
+            assert_eq!(patterns.iter().filter(|p| matches!(p, Pattern::Read(QueryPattern::Try { patterns }) if patterns.iter().any(is_field))).count(), usize::from(optional));
+        }
     }
     let key = sorted(
         select(vec![Column::Value(account.field(attribute("id")))]),
@@ -766,7 +778,7 @@ fn sort_only_nullable_fields_are_optional_and_filters_still_require_them() {
 }
 
 #[test]
-fn windowed_aggregates_and_sort_expressions_require_present_fields() {
+fn only_computed_inputs_require_present_fields() {
     let account = Thing::exact(entity("account"));
     let score = account.field(attribute("score"));
     let sum = |step: Step| step.reduce(vec![], vec![(Reducer::Sum, Some(score.clone()))]);
@@ -780,17 +792,38 @@ fn windowed_aggregates_and_sort_expressions_require_present_fields() {
     let present = account.and(account.has(attribute("score"))).step();
     let absent = account.and(account.lacks(attribute("score"))).step();
     for step in [
-        sum(account.step().limit(2)),
-        group(absent.offset(1)),
+        account
+            .step()
+            .reduce(vec![], vec![(Reducer::Sum, Some(plus.clone()))]),
+        sort_expr(select(vec![Column::Value(score.clone())]), plus.clone()),
         sort_expr(account.step(), plus.clone()),
         sort_expr(account.step(), abs),
     ] {
         assert_eq!(refusal(&step), "query_plan_step_field_presence");
     }
+    build(&sum(account.step().limit(2)));
     build(&sum(present.limit(2)));
+    let grouped = build(&group(account.step()));
+    assert!(
+        grouped.pipeline().iter().skip(1).any(|s| matches!(s, Stage::Match { patterns } if patterns.iter().any(|p| matches!(p, type_bridge_contract::query_plan::Pattern::Read(QueryPattern::Has { attribute_id, .. }) if attribute_id == &attribute("score")))))
+    );
     build(&group(present.offset(1)));
-    build(&sort_expr(select(vec![Column::Value(score)]), plus.clone()));
+    build(&group(absent.offset(1)));
     build(&sort_expr(present, plus));
+}
+
+#[test]
+fn a_reduction_cannot_read_the_field_of_a_deleted_thing() {
+    let p = Thing::exact(entity("account"));
+    let score = p.field(attribute("score"));
+    for step in [
+        p.delete()
+            .reduce(vec![], vec![(Reducer::Sum, Some(score.clone()))]),
+        p.delete().reduce(vec![score], vec![(Reducer::Count, None)]),
+    ] {
+        assert_eq!(refusal(&step), "query_plan_step_write_value");
+    }
+    build(&p.delete().count());
 }
 
 #[test]

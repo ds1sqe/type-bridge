@@ -1639,7 +1639,6 @@ export type ErrorCode =
   | "query_plan_reduce_assigned_bound"
   | "query_plan_reduce_dropped_binding"
   | "query_plan_reduce_missing_input"
-  | "query_plan_reduce_optional_input"
   | "query_plan_reduce_requires_groups"
   | "query_plan_reduce_term_limit"
   | "query_plan_require_optional_reserved"

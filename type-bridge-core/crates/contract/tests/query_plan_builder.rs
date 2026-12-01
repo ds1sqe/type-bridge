@@ -1988,12 +1988,18 @@ fn read_terminals_project_their_selection_and_windows_are_ordered() {
 }
 
 #[test]
-fn global_statistics_need_no_group_and_may_be_absent() {
+fn partial_statistics_can_be_absent_globally_or_within_a_group() {
     use type_bridge_contract::query_plan::{OrderDirection, OrderTerm, Reducer};
-    let reduce = |groups: bool, sorted: bool| {
+    let reduce = |groups: bool, optional: bool, sorted: bool| {
         let mut plan = PlanBuilder::new();
         let account = plan.exact(entity("account"));
+        if optional {
+            plan.optional();
+        }
         let score = plan.field_value(account, attribute("score"));
+        if optional {
+            plan.end();
+        }
         let reducers = [(Reducer::Max, Some(score)), (Reducer::Std, Some(score))];
         let results = plan.reduce(if groups { vec![account] } else { vec![] }, &reducers);
         if sorted {
@@ -2002,11 +2008,16 @@ fn global_statistics_need_no_group_and_may_be_absent() {
         plan.returning(results);
         plan.build(&schema(), semantics())
     };
-    reduce(false, false).unwrap();
-    reduce(true, true).unwrap();
+    reduce(false, false, false).unwrap();
+    reduce(true, false, true).unwrap();
+    reduce(true, true, false).unwrap();
+    assert_eq!(
+        reduce(true, true, true).unwrap_err().code().as_str(),
+        "query_plan_stage_unknown_binding"
+    );
     // Over no rows a global max has no value, so it cannot order rows.
     assert_eq!(
-        reduce(false, true).unwrap_err().code().as_str(),
+        reduce(false, false, true).unwrap_err().code().as_str(),
         "query_plan_stage_unknown_binding"
     );
 }

@@ -332,8 +332,9 @@ Sort directions are `ascending`/`descending`. Select restricts scope; require
 names bindings that must be present and is reserved to mandatory ones (an
 optional binding fails with `query_plan_require_optional_reserved`). Reduce exposes grouping bindings
 and fresh reduction results. A reduce without groups answers one row even
-over no rows; there `max`, `min`, `mean`, `median` and `std` are absent, so
-their results are optional bindings (`count` and `sum` stay present). Output and ordering must respect the resulting
+over no rows. Bare `count` counts rows, and reducers with an input skip its
+absent values. With no present inputs, `count($x)` and `sum` return zero, and
+`max`, `min`, `mean`, `median` and `std` return null, including within a group. Output and ordering must respect the resulting
 scope. Duplicate selected/output bindings and sort terms fail. Offset and limit require
 an explicit preceding sort. A sort term on a duration binding fails
 (`query_plan_sort_unordered_value`), and a `value` pattern that orders a
@@ -824,10 +825,24 @@ a sort reading an optional column's thing reads it in a `try` of its own
 inside that thing's, so the value is absent with the thing or without it,
 and the thing's presence depends on neither (`Value { optional: true }`,
 `null` in positional rows). A sort preserves the rows its selection and filters admit, ordering absent
-values first ascending and last descending. A sort expression, or a group key or
-reducer after an offset or limit, may read a nullable field only if the match
-already requires it (`query_plan_step_field_presence`). Filter on the field’s
-presence before the sort or window, or split the statement. An unsorted window
+values first ascending and last descending. A nullable field selected as a value
+or used only by a sort or reducer is read in a `try`. A missing selected
+value is a JSON `null` in its positional cell. The built program reports
+`ResultColumn::Value { optional: true }`.
+A required value stays non-optional. A bare multi-valued value column is
+refused with `non_scalar_order_field`; its model carries the values.
+
+After a window or a write, the answer reads its fields in a new match.
+A keyed owner introduced only by a reducer is looked up there, so a missing
+owner contributes no value and the write still runs.
+A group key is required there: a missing key forms no group and a
+multi-valued key contributes each of its values. Neither changes which things
+the window selected or the write changed. A sort or reducer expression
+over a nullable field must have that field required by the steps
+(`query_plan_step_field_presence`); filter on presence first or split
+the statement. A computed value column likewise needs its inputs present
+(`query_plan_expression_optional_input`). A reduce or group key cannot read a
+deleted owner's field (`query_plan_step_write_value`). An unsorted window
 uses IID order before a count, group or reduction. A value reading the things of two optional
 columns has no one `try` (`query_plan_step_optional_value`). Rows of
 optional models alone answer too: each optional column's models are
@@ -916,8 +931,9 @@ A read plan may append one `match` after `select; distinct` and its optional
 `sort; offset; limit` window, or after a read-only reduce. Only bindings
 retained by the selection remain visible; the second match may reintroduce
 discarded bindings under those roots.
-The remaining read tail and fetch use the ordinary stage order. A write
-plan may match again immediately after `select; distinct`, with no window
+The remaining read tail and fetch use the ordinary stage order. A write's
+answer may match again after its last mutation or its final window. A write
+plan may also match again immediately after `select; distinct`, with no window
 between, as often as it needs: its later stages see the selected bindings
 and the earlier writes, and a write there binds only fresh things
 (`query_plan_write_binding_not_fresh`). A read's second re-match, a

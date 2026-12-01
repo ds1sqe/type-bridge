@@ -76,6 +76,20 @@ fn answer_rows(result: &StepResult) -> Option<StagedAnswerRows> {
     }
 }
 
+fn value_columns(result: &mut StepResult, plan: &QueryPlan) {
+    if let (
+        StepResult::Rows(shapes) | StepResult::Optional(shapes) | StepResult::One(shapes),
+        QueryOutput::Rows { columns },
+    ) = (result, plan.output())
+    {
+        for (shape, binding) in shapes.iter_mut().zip(columns) {
+            if let ResultColumn::Value { optional } = shape {
+                *optional = plan.output_is_optional(*binding);
+            }
+        }
+    }
+}
+
 impl StepProgram {
     /// Build `recorded` under `registry`'s installed schema authority.
     ///
@@ -92,13 +106,17 @@ impl StepProgram {
             .clone();
         let Recorded {
             mut builder,
-            result,
+            mut result,
             models,
             default_window,
         } = recorded;
         let rows = answer_rows(&result);
         let body = match models {
-            Models::None => Body::Plan(Box::new(builder.build(authority.declared(), semantics)?)),
+            Models::None => {
+                let plan = builder.build(authority.declared(), semantics)?;
+                value_columns(&mut result, &plan);
+                Body::Plan(Box::new(plan))
+            }
             Models::Columns => {
                 let plan = builder.build(authority.declared(), semantics)?;
                 let QueryOutput::Rows { columns } = plan.output() else {
@@ -107,6 +125,7 @@ impl StepProgram {
                         "a step plan's models come from its output columns",
                     ));
                 };
+                value_columns(&mut result, &plan);
                 let shapes = match &result {
                     StepResult::Rows(shapes)
                     | StepResult::Optional(shapes)
@@ -210,7 +229,7 @@ impl StepProgram {
     ) -> Result<Self, Diagnostic> {
         let Recorded {
             builder,
-            result,
+            mut result,
             models,
             default_window,
         } = recorded;
@@ -225,10 +244,12 @@ impl StepProgram {
             .managed_state()
             .managed_semantic_schema()
             .clone();
+        let plan = builder.build(authority.declared(), semantics)?;
+        value_columns(&mut result, &plan);
         Ok(Self {
             result,
             default_window,
-            body: Body::Plan(Box::new(builder.build(authority.declared(), semantics)?)),
+            body: Body::Plan(Box::new(plan)),
         })
     }
 

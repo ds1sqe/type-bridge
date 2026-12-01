@@ -1944,8 +1944,9 @@ fn rematch_retains_only_the_selected_scope_and_preserves_other_order_refusals() 
                 stages.swap(2, 3);
             }
             _ => {
+                // A window re-match may form the answer, but cannot feed another write.
                 stages.insert(
-                    1,
+                    7,
                     json!({"kind":"update", "sets":[{
                         "kind":"field", "owner":0,
                         "field":{"owner":{"kind":"entity","label":"account"}, "attribute":"score"},

@@ -26,16 +26,17 @@ attributes:
   code: {value: string}
   name: {value: string}
   score: {value: integer}
+  tag: {value: integer}
   nick: {value: string}
 entities:
   party: {abstract: true, owns: {name: {}}}
-  person: {sub: party, owns: {code: {key: true}, score: {}}}
+  person: {sub: party, owns: {code: {key: true}, score: {}, tag: {card: {min: 0, max: 3}}}}
   employee: {sub: person, owns: {nick: {}}}
   company: {sub: party}
 ";
 const DEFINE: &str = "define attribute code, value string; attribute name, value string;
-attribute score, value integer; attribute nick, value string; entity party @abstract, owns name;
-entity person sub party, owns code @key, owns score; entity employee sub person, owns nick;
+attribute score, value integer; attribute tag, value integer; attribute nick, value string; entity party @abstract, owns name;
+entity person sub party, owns code @key, owns score, owns tag @card(0..3); entity employee sub person, owns nick;
 entity company sub party;";
 const SEED: &str = r#"insert $a isa person, has code "A"; $b isa person, has code "B", has score 1;
 $c isa employee, has code "C", has score 2; $d isa company;"#;
@@ -199,7 +200,7 @@ async fn sorting_preserves_the_rows_of_its_input() {
             .as_array()
             .unwrap()
             .clone();
-        plain.sort_by_key(|row| row[0].as_str().unwrap().to_owned());
+        plain.sort_by_key(|row| row[0].as_str().map(str::to_owned));
         let sorted = sort(values);
         assert_eq!(
             r.run(sorted.clone(), read).await.unwrap()["rows"],
@@ -207,7 +208,7 @@ async fn sorting_preserves_the_rows_of_its_input() {
         );
         assert_eq!(
             r.run(sorted.limit(1), read).await.unwrap()["rows"],
-            json!([["1"]])
+            json!([[null]])
         );
         let code = p.field(attr("code"));
         let pair = select(vec![
@@ -225,7 +226,10 @@ async fn sorting_preserves_the_rows_of_its_input() {
         .unwrap();
         assert_eq!(
             program.result(),
-            &StepResult::Rows(vec![ResultColumn::Value { optional: false }; 2])
+            &StepResult::Rows(vec![
+                ResultColumn::Value { optional: false },
+                ResultColumn::Value { optional: true }
+            ])
         );
         use type_bridge_contract::{query_plan::ArithOp, schema::OwnsFactId};
         let plus = Value::arith(
@@ -236,8 +240,8 @@ async fn sorting_preserves_the_rows_of_its_input() {
         assert_eq!(
             r.run(sort(select(vec![Column::Value(plus)])), read)
                 .await
-                .unwrap()["rows"],
-            json!([["2"], ["3"]])
+                .unwrap_err(),
+            "query_plan_expression_optional_input"
         );
         let field = OwnsFactId::new(ty("person"), attr("score")).unwrap();
         let absent = p.and(p.lacks(attr("score")));
@@ -293,16 +297,10 @@ async fn aggregates_consume_the_window() {
         let write = by_score.set(&p, vec![(name, p.field(attr("code")))]);
         let named = p.and(p.has(attr("name")));
         assert_eq!(
-            r.run(sum(write.clone()), TransactionKind::Write)
-                .await
-                .unwrap_err(),
-            "query_plan_step_field_presence"
+            r.run(sum(write), TransactionKind::Write).await.unwrap()["rows"],
+            json!([["1"]])
         );
-        assert_eq!(r.run(named.step().count(), read).await.unwrap()["value"], 0);
-        assert_eq!(
-            r.run(write.count(), TransactionKind::Write).await.unwrap()["value"],
-            2
-        );
+        assert_eq!(r.run(named.step().count(), read).await.unwrap()["value"], 2);
         let codes = select(vec![Column::Value(named.field(attr("code")))])
             .sort(vec![(named.field(attr("code")), OrderDirection::Ascending)]);
         assert_eq!(
@@ -334,6 +332,121 @@ async fn aggregates_consume_the_window() {
         assert_eq!(grouped["rows"], json!([["B", "1"]]));
     })
     .await
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn reducers_skip_absent_values_and_keep_their_rows_and_groups() {
+    use type_bridge_contract::{
+        migration_assertion::ValueComparator, query_plan::Reducer::*, query_steps::Value,
+        value::CanonicalValue,
+    };
+    use type_bridge_orm::session::backend::QueryResult;
+    const RAW_TOTAL: &str = r#"match $p isa person; try { $p has score $s; };
+        reduce $n = count, $t = sum($s); fetch {"n": $n, "t": $t};"#;
+    each_route(async |r| {
+        r.db.execute_raw(
+            r#"insert $p isa person, has code "D", has score 9, has tag 4, has tag 5;"#,
+            TxType::Write,
+        )
+        .await
+        .unwrap();
+        let p = Thing::subtypes(ty("person"));
+        let read = TransactionKind::Read;
+        let total = || vec![(Count, None), (Sum, Some(p.field(attr("score"))))];
+        let QueryResult::Documents(raw) = r.db.execute_raw(RAW_TOTAL, TxType::Read).await.unwrap()
+        else {
+            panic!("expected raw counts")
+        };
+        assert_eq!(raw, vec![json!({"n": 4, "t": 12})]);
+        let rows = r.run(p.step().reduce(vec![], total()), read).await.unwrap();
+        assert_eq!(
+            rows["rows"],
+            json!([[raw[0]["n"].to_string(), raw[0]["t"].to_string()]])
+        );
+
+        let selected = select(vec![Column::Model(p.clone()), Column::Value(p.field(attr("score")))]);
+        let registry = r.installed.shared_match_registry().unwrap();
+        let program = StepProgram::new(registry.clone(), selected.record().unwrap()).unwrap();
+        use type_bridge_contract::query_steps::{StepResult, ResultColumn};
+        assert!(matches!(program.result(), StepResult::Rows(shape) if shape[1] == ResultColumn::Value { optional: true }));
+        let rows = r.run(selected, read).await.unwrap();
+        assert_eq!(rows["rows"].as_array().unwrap().len(), 4);
+        assert!(rows["rows"].as_array().unwrap().iter().any(|row| row[0][3] == "A" && row[1].is_null()));
+        let names = select(vec![Column::Value(p.field(attr("name")))]);
+        assert_eq!(StepProgram::new(registry.clone(), names.record().unwrap()).unwrap().result(),
+            &StepResult::Rows(vec![ResultColumn::Value { optional: true }]));
+        assert_eq!(r.run(names, read).await.unwrap()["rows"], json!([[null],[null],[null],[null]]));
+        let key = select(vec![Column::Value(p.field(attr("code")))]);
+        assert_eq!(StepProgram::new(registry, key.record().unwrap()).unwrap().result(), &StepResult::Rows(vec![ResultColumn::Value { optional: false }]));
+        let multi = select(vec![Column::Model(p.clone()), Column::Value(p.field(attr("tag")))]);
+        assert_eq!(r.run(multi, read).await.unwrap_err(), "non_scalar_order_field");
+
+        let mut stats = total();
+        stats.extend(
+            [Count, Mean, Min, Max, Median, Std].map(|op| (op, Some(p.field(attr("score"))))),
+        );
+        let rows = r
+            .run(p.step().reduce(vec![p.field(attr("code"))], stats), read)
+            .await
+            .unwrap();
+        let groups = rows["rows"].as_array().unwrap();
+        assert_eq!(groups.len(), 4);
+        assert!(groups.contains(&json!(["A", "1", "0", "0", null, null, null, null, null])));
+
+        let window = |s: Step| {
+            s.sort(vec![(p.field(attr("score")), OrderDirection::Ascending)])
+                .limit(3)
+        };
+        let codes = window(select(vec![Column::Value(p.field(attr("code")))]));
+        assert_eq!(
+            r.run(codes, read).await.unwrap()["rows"],
+            json!([["A"], ["B"], ["C"]])
+        );
+        let reduced = window(p.step()).reduce(vec![], total());
+        assert_eq!(
+            r.run(reduced, read).await.unwrap()["rows"],
+            json!([["3", "3"]])
+        );
+
+        let tag = p.field(attr("tag"));
+        let tags = |s: Step| s.reduce(vec![], vec![(Count, None), (Sum, Some(tag.clone()))]);
+        assert_eq!(
+            r.run(tags(p.step()), read).await.unwrap()["rows"],
+            json!([["5", "9"]])
+        );
+        let four = p.and(tag.compare(
+            ValueComparator::Equal,
+            &Value::literal(CanonicalValue::Long(4)),
+        ));
+        assert_eq!(
+            r.run(tags(four.step()), read).await.unwrap()["rows"],
+            json!([["2", "9"]])
+        );
+        assert_eq!(
+            r.run(tags(p.step().sort(vec![(p.field(attr("code")), OrderDirection::Ascending)]).limit(2)), read).await.unwrap()["rows"],
+            json!([["2","0"]])
+        );
+        let grouped = r
+            .run(p.step().reduce(vec![tag], vec![(Count, None)]), read)
+            .await
+            .unwrap();
+        let groups = grouped["rows"].as_array().unwrap();
+        assert_eq!(groups.len(), 2);
+        assert!(groups.contains(&json!(["4", "1"])) && groups.contains(&json!(["5", "1"])));
+        let missing = Thing::get(ty("person"), attr("code"), Value::literal(super::text("missing").unwrap()));
+        let write = p.set(vec![(type_bridge_contract::schema::OwnsFactId::new(ty("party"), attr("name")).unwrap(), Value::literal(super::text("updated").unwrap()))]);
+        let answer = write.reduce(vec![], vec![(Count, None), (Sum, Some(missing.field(attr("score"))))]);
+        assert_eq!(r.run(answer, TransactionKind::Write).await.unwrap()["rows"], json!([["4","0"]]));
+        assert_eq!(r.run(p.and(p.has(attr("name"))).step().count(), read).await.unwrap()["value"], 4);
+
+        let named = p.set(vec![(type_bridge_contract::schema::OwnsFactId::new(ty("party"), attr("name")).unwrap(),
+            Value::literal(super::text("written").unwrap()))]);
+        let grouped = r.run(named.reduce(vec![p.field(attr("tag"))], vec![(Count,None)]), TransactionKind::Write).await.unwrap();
+        assert_eq!(grouped["rows"].as_array().unwrap().len(), 2);
+        assert_eq!(r.run(p.and(p.has(attr("name"))).step().count(), read).await.unwrap()["value"], 4);
+    })
+    .await;
 }
 
 #[tokio::test]

@@ -4319,6 +4319,8 @@ return first $next;";
     let installed = installed.with_schema_authority(&verified);
     let registry = installed.manager_registry().unwrap();
     let account = Thing::exact(TypeId::new(TypeKind::Entity, "account").unwrap());
+    let balance = type_bridge_contract::id::AttributeId::new("balance").unwrap();
+    let account = account.and(account.has(balance.clone()));
     let doubled = Value::function(
         FunctionId::new("doubled-balance").unwrap(),
         vec![Value::thing(&account)],
@@ -4328,7 +4330,7 @@ return first $next;";
         select(vec![
             Column::Value(Value::function(
                 FunctionId::new("increment").unwrap(),
-                vec![account.field(type_bridge_contract::id::AttributeId::new("balance").unwrap())],
+                vec![account.field(balance)],
             )),
             Column::Value(doubled),
             Column::Model(account),

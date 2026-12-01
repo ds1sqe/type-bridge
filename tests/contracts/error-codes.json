@@ -8127,11 +8127,6 @@
     },
     {
       "category": "invalid_plan",
-      "code": "query_plan_reduce_optional_input",
-      "message": "this reducer is undefined over an optional input"
-    },
-    {
-      "category": "invalid_plan",
       "code": "query_plan_reduce_requires_groups",
       "message": "reducers undefined on empty streams require group bindings"
     },

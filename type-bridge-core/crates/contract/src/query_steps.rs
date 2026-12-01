@@ -36,6 +36,7 @@ use crate::value::CanonicalValue;
 #[path = "query_steps_kept.rs"]
 mod kept;
 use kept::StatementReads;
+pub(crate) use kept::check_expression_input;
 pub(crate) use kept::split_statement;
 
 #[derive(Debug)]
@@ -1069,17 +1070,24 @@ fn owners(value: &Value, out: &mut Vec<Thing>) {
 }
 
 fn visit_owners<'a>(value: &'a Value, visit: &mut impl FnMut(&'a Thing, Option<&'a AttributeId>)) {
+    visit_value_owners(value, &mut |_, thing, field| visit(thing, field));
+}
+
+fn visit_value_owners<'a>(
+    value: &'a Value,
+    visit: &mut impl FnMut(&'a Value, &'a Thing, Option<&'a AttributeId>),
+) {
     match value.0.as_ref() {
-        ValueNode::Field { thing, attribute } => visit(thing, Some(attribute)),
-        ValueNode::Iid(thing) | ValueNode::Thing(thing) => visit(thing, None),
+        ValueNode::Field { thing, attribute } => visit(value, thing, Some(attribute)),
+        ValueNode::Iid(thing) | ValueNode::Thing(thing) => visit(value, thing, None),
         ValueNode::Literal(_) => {}
         ValueNode::Arith { lhs, rhs, .. } => {
-            visit_owners(lhs, visit);
-            visit_owners(rhs, visit);
+            visit_value_owners(lhs, visit);
+            visit_value_owners(rhs, visit);
         }
         ValueNode::Call { args, .. } | ValueNode::Function { args, .. } => {
             for arg in args {
-                visit_owners(arg, visit);
+                visit_value_owners(arg, visit);
             }
         }
     }
@@ -1719,6 +1727,7 @@ impl Flatten {
         &mut self,
         columns: &[Column],
         bindings: &mut [BindingId],
+        rematched: bool,
     ) -> Result<(), Diagnostic> {
         if !columns
             .iter()
@@ -1734,7 +1743,9 @@ impl Flatten {
         };
         let kept: BTreeSet<BindingId> = self.kept.iter().copied().collect();
         let outside = self.things.clone();
-        self.builder.rematch();
+        if !rematched {
+            self.builder.rematch();
+        }
         let mut collected = BTreeSet::new();
         for (index, column) in columns.iter().enumerate() {
             let Column::Collect(thing) = column else {
@@ -1933,11 +1944,18 @@ impl Step {
                 reducers,
             } => {
                 flatten.mention_columns(columns, &mut pending);
-                for value in groups {
-                    flatten.mention_value(value, &mut pending);
-                }
-                for value in reducers.iter().filter_map(|(_, value)| value.as_ref()) {
-                    flatten.mention_value(value, &mut pending);
+                // A singleton used only by the answer is looked up on each
+                // fixed row. A missing key must not suppress a write.
+                let fixed = (writes || !pending.is_empty()) && kept::late_answer(node, writes);
+                for value in groups
+                    .iter()
+                    .chain(reducers.iter().filter_map(|(_, v)| v.as_ref()))
+                {
+                    visit_owners(value, &mut |thing, _| {
+                        if !fixed || !pinned(thing) || pending.iter().any(|t| t.same(thing)) {
+                            flatten.mention(thing, &mut pending);
+                        }
+                    });
                 }
             }
         }
@@ -2175,8 +2193,10 @@ impl Flatten {
         }
         let mut columns = BTreeSet::new();
         for value in answer.values() {
-            if let QueryOperand::Binding { binding } = self.operand(value)? {
-                columns.insert(binding);
+            let mut things = Vec::new();
+            owners(value, &mut things);
+            for thing in things {
+                columns.extend(self.things.get(&identity(&thing)).copied());
             }
         }
         for thing in &answer.things {
@@ -2235,7 +2255,6 @@ impl Flatten {
                         ));
                     }
                 }
-                let (bindings, shapes) = self.columns(columns)?;
                 // A key lookup returning its own thing answers at most one.
                 let keyed = matches!(columns.as_slice(), [Column::Model(thing)]
                     if pinned(thing));
@@ -2253,6 +2272,8 @@ impl Flatten {
                     }
                     None => {}
                 }
+                let rematched = self.read_answer(node, writes)?;
+                let (bindings, shapes) = self.columns(columns)?;
                 // A write's one model is fetched in place, its snapshot
                 // before a delete; several are read back after the write,
                 // so none may be a thing it deletes.
@@ -2275,7 +2296,7 @@ impl Flatten {
                     ));
                 }
                 let mut bindings = bindings;
-                self.collect(columns, &mut bindings)?;
+                self.collect(columns, &mut bindings, rematched)?;
                 if written.is_none() {
                     self.builder.returning(bindings);
                 }
@@ -2346,6 +2367,7 @@ impl Flatten {
             Shape::Reduce {
                 groups, reducers, ..
             } => {
+                self.read_answer(node, writes)?;
                 let groups = groups
                     .iter()
                     .map(|value| {
