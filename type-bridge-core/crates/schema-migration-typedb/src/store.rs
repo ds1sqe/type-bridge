@@ -337,25 +337,14 @@ impl ManagedDatabasePairAdministrator {
                 "existing journal database has no exact owned migration control schema",
             ));
         }
-        let mut transaction = Transaction::open(
-            &self.inner.journal_database,
-            TransactionKind::Read,
-            TransactionOptions::default(),
-        )
-        .await
-        .map_err(map_orm_error)?;
+        let mut transaction = open_read(&self.inner.journal_database).await?;
         let result = require_journal_owner(
             &mut transaction,
             self.inner.managed_database.database_name(),
             &self.inner.managed_scope_id,
         )
         .await;
-        let close = transaction.close().await.map_err(map_orm_error);
-        match (result, close) {
-            (Err(error), _) => Err(error),
-            (Ok(()), Err(error)) => Err(error),
-            (Ok(()), Ok(())) => Ok(()),
-        }
+        finish_read(&mut transaction, result).await
     }
 }
 
@@ -1707,13 +1696,7 @@ impl<'a> TypeDbMigrationStore<'a> {
         // inspection-local identity keeps this path honest about never
         // having acquired anything.
         let holder = LeaseHolderId::new("typebridge-read-only-inspection")?;
-        let mut transaction = Transaction::open(
-            &self.journal_database,
-            TransactionKind::Read,
-            TransactionOptions::default(),
-        )
-        .await
-        .map_err(map_orm_error)?;
+        let mut transaction = open_read(&self.journal_database).await?;
         let result = async {
             self.require_journal_owner(&mut transaction).await?;
             let ledger = self
@@ -1725,12 +1708,7 @@ impl<'a> TypeDbMigrationStore<'a> {
             ))
         }
         .await;
-        let close = transaction.close().await.map_err(map_orm_error);
-        match (result, close) {
-            (Err(error), _) => Err(error),
-            (Ok(_), Err(error)) => Err(error),
-            (Ok(records), Ok(())) => Ok(records),
-        }
+        finish_read(&mut transaction, result).await
     }
 
     pub(crate) async fn open_plan_diagnostic(
@@ -1968,13 +1946,7 @@ impl<'a> TypeDbMigrationStore<'a> {
         Option<std::collections::BTreeSet<type_bridge_contract::migration::MigrationId>>,
         Diagnostic,
     > {
-        let mut transaction = Transaction::open(
-            &self.journal_database,
-            TransactionKind::Read,
-            TransactionOptions::default(),
-        )
-        .await
-        .map_err(map_orm_error)?;
+        let mut transaction = open_read(&self.journal_database).await?;
         let result = async {
             load_active_control(&mut transaction, lease).await?;
             let rows = load_rows(
@@ -2015,10 +1987,7 @@ impl<'a> TypeDbMigrationStore<'a> {
             ))
         }
         .await;
-        let close = transaction.close().await.map_err(map_orm_error);
-        let result = result?;
-        close?;
-        Ok(result)
+        finish_read(&mut transaction, result).await
     }
 
     async fn load_applied_inner(
@@ -2026,23 +1995,12 @@ impl<'a> TypeDbMigrationStore<'a> {
         lease: &MigrationLease,
     ) -> Result<Vec<JournalEntry<AppliedRecord>>, Diagnostic> {
         self.ensure_schema_for_scope(lease.scope()).await?;
-        let mut transaction = Transaction::open(
-            &self.journal_database,
-            TransactionKind::Read,
-            TransactionOptions::default(),
-        )
-        .await
-        .map_err(map_orm_error)?;
+        let mut transaction = open_read(&self.journal_database).await?;
         load_active_control(&mut transaction, lease).await?;
         let result = self
             .load_applied_in_transaction(&mut transaction, lease.scope(), lease.holder())
             .await;
-        let close = transaction.close().await.map_err(map_orm_error);
-        match (result, close) {
-            (Err(error), _) => Err(error),
-            (Ok(_), Err(error)) => Err(error),
-            (Ok(records), Ok(())) => Ok(records),
-        }
+        finish_read(&mut transaction, result).await
     }
 
     async fn load_open_plan_inner(
@@ -2051,23 +2009,12 @@ impl<'a> TypeDbMigrationStore<'a> {
     ) -> Result<Option<OpenPlanRecord>, Diagnostic> {
         let plan = self.require_plan()?;
         self.ensure_schema_for_scope(lease.scope()).await?;
-        let mut transaction = Transaction::open(
-            &self.journal_database,
-            TransactionKind::Read,
-            TransactionOptions::default(),
-        )
-        .await
-        .map_err(map_orm_error)?;
+        let mut transaction = open_read(&self.journal_database).await?;
         load_active_control(&mut transaction, lease).await?;
         let result = self
             .load_open_plan_in_transaction(&mut transaction, lease, plan)
             .await;
-        let close = transaction.close().await.map_err(map_orm_error);
-        match (result, close) {
-            (Err(error), _) => Err(error),
-            (Ok(_), Err(error)) => Err(error),
-            (Ok(record), Ok(())) => Ok(record),
-        }
+        finish_read(&mut transaction, result).await
     }
 
     async fn load_applied_in_transaction(
@@ -2426,24 +2373,13 @@ impl<'a> TypeDbMigrationStore<'a> {
         lease: &MigrationLease,
     ) -> Result<Vec<JournalEntry<RolledBackRecord>>, Diagnostic> {
         self.ensure_schema_for_scope(lease.scope()).await?;
-        let mut transaction = Transaction::open(
-            &self.journal_database,
-            TransactionKind::Read,
-            TransactionOptions::default(),
-        )
-        .await
-        .map_err(map_orm_error)?;
+        let mut transaction = open_read(&self.journal_database).await?;
         load_active_control(&mut transaction, lease).await?;
         let result = self
             .load_ledger_in_transaction(&mut transaction, lease.scope(), lease.holder())
             .await
             .map(|ledger| ledger.rolled_back);
-        let close = transaction.close().await.map_err(map_orm_error);
-        match (result, close) {
-            (Err(error), _) => Err(error),
-            (Ok(_), Err(error)) => Err(error),
-            (Ok(records), Ok(())) => Ok(records),
-        }
+        finish_read(&mut transaction, result).await
     }
 
     async fn load_open_rollback_plan_inner(
@@ -2452,23 +2388,12 @@ impl<'a> TypeDbMigrationStore<'a> {
     ) -> Result<Option<OpenRollbackPlanRecord>, Diagnostic> {
         let plan = self.require_rollback_plan()?;
         self.ensure_schema_for_scope(lease.scope()).await?;
-        let mut transaction = Transaction::open(
-            &self.journal_database,
-            TransactionKind::Read,
-            TransactionOptions::default(),
-        )
-        .await
-        .map_err(map_orm_error)?;
+        let mut transaction = open_read(&self.journal_database).await?;
         load_active_control(&mut transaction, lease).await?;
         let result = self
             .load_open_rollback_plan_in_transaction(&mut transaction, lease, plan)
             .await;
-        let close = transaction.close().await.map_err(map_orm_error);
-        match (result, close) {
-            (Err(error), _) => Err(error),
-            (Ok(_), Err(error)) => Err(error),
-            (Ok(record), Ok(())) => Ok(record),
-        }
+        finish_read(&mut transaction, result).await
     }
 
     async fn load_open_rollback_plan_in_transaction(

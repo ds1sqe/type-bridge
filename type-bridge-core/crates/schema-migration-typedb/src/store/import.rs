@@ -312,14 +312,11 @@ impl TypeDbMigrationStore<'_> {
         scope: &ExecutionScope,
     ) -> Result<BTreeSet<MigrationId>, Diagnostic> {
         let source = self.import_source(scope, true).await?;
-        if source.database.is_none() {
-            let mut basis = BTreeSet::new();
-            if self.import_binding.is_some()
-                && let Some(bridge) = self.legacy_evidence().await?
-            {
-                basis.insert(MigrationId::new(bridge.bridge_app, bridge.bridge_name)?);
-            }
-            return Ok(basis);
+        if source.database.is_none()
+            && self.import_binding.is_some()
+            && let Some(bridge) = self.legacy_evidence().await?
+        {
+            return Ok([MigrationId::new(bridge.bridge_app, bridge.bridge_name)?].into());
         }
         let (applied, retired) = source
             .rows
