@@ -2467,7 +2467,8 @@ test("generated step values read, write and stage directly and over the proxy", 
       }
     });
 
-    await t.test("foreign step values are refused before a program fires", async () => {
+    const plain = database;
+    await t.test("foreign step values and plans", async (t) => {
       const foreignDir = resolve(stage, "step-foreign");
       run("cargo", ["run", "--quiet", "--locked", "-p", "type-bridge-schema-codegen", "--example", "emit_typescript_acceptance",
         "--", resolve(CORE, "crates/schema-codegen/tests/typescript_acceptance/schema-ordered.yaml"), foreignDir], CORE);
@@ -2496,6 +2497,16 @@ test("generated step values read, write and stage directly and over the proxy", 
       } finally {
         direct.close();
       }
+
+      await t.test("XFAIL 12.2d item 24: Database.connect accepts a foreign plan when its schema fits", async () => {
+        // Only the foreign schema lets Person own tag.
+        await defineSchema(plain, "define attribute tag, value string;");
+        // Both reads should refuse the authority mismatch before I/O.
+        assert.equal(await plain.read(foreign.Person.all().count()), 0n);
+        await assert.rejects(plain.read(foreign.Person.where(foreign.Person.tag.eq("missing")).count()), {
+          code: "provider_operation_failed", details: { operation: { kind: "text", value: "write" } },
+        });
+      });
     });
 
     const person = (identifier: string) => Person.insert({

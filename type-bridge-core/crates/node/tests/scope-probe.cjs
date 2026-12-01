@@ -95,7 +95,9 @@ function isRawTypeScriptForwarding(file, node, source) {
   if (ts.isMethodSignature(method)) return node === method.name;
   const body = method.body?.getText(source).replace(/\s+/g, "");
   const args = ["Database", "ProxyConnection"].includes(owner.name.text) ? "query,kind" : "query";
-  return body === `{returnplanNativePromise(planNativeCall(()=>this.#native.executeQuery(${args})));}`;
+  const guard = owner.name.text === "Database"
+    ? 'if(!this.isConnected())returnPromise.reject(tableError("query_resource_closed"));' : "";
+  return body === `{${guard}returnplanNativePromise(planNativeCall(()=>this.#native.executeQuery(${args})));}`;
 }
 
 function inspectTypeScript(file, text) {
