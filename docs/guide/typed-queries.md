@@ -400,6 +400,13 @@ typed `given` columns; see the
 Building and inspecting a plan performs no database I/O. Staging defers its
 execution until commit. A result can be read only after commit succeeds.
 
+In a [statement authored as steps](../reference/query-plan.md#statements-as-steps),
+each field read by a `set`, `insert` or `put` value must be guaranteed by
+the schema or a mandatory condition. The purchase below shows two such
+conditions. The stock comparison binds stock, and the affordability check
+binds price and balance. A window before a write selects from the rows
+that pass those conditions.
+
 #### Purchase: code
 
 The following examples select inserted `Purchase` models. The

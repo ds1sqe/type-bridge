@@ -45,27 +45,30 @@ fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
     {
         refuse(3, split);
     }
-    if c.ops.len() > 1 {
-        let uses_item = reads.iter().any(|r| r.0);
-        let uses_buyer = reads.iter().any(|r| r.1);
-        let joined = uses_item && uses_buyer;
-        let price = joined
-            || c.filter.is_some() && uses_item
-            || c.ops.iter().any(|op| matches!(op, Link | Unlink));
-        let stock = c.ops.contains(&Purchase) || c.ops.contains(&ConditionalPrice);
-        let buyer_stock = c.ops.contains(&IncrementBuyerStock {
-            require_stock: true,
-        });
-        if c.ops.iter().any(|op| match op {
-            Set(Own) => !price,
-            Set(Other | Both) | Charge => !joined,
-            Set(Increment | Decrement) => !stock,
-            CopyStockToPrice => true,
-            CopyStockToBalance | CopyBuyerStock | IncrementBuyerStock { .. } => !buyer_stock,
-            _ => false,
-        }) {
-            refuse(4, split);
-        }
+    // Section 14.4: stock, price and balance are nullable in this schema.
+    // A write may use them only when its owner's leading conditions bind them.
+    let uses_item = reads.iter().any(|r| r.0);
+    let joined = uses_item && reads.iter().any(|r| r.1);
+    let price = joined
+        || c.filter.is_some() && uses_item
+        || c.ops.iter().any(|op| matches!(op, Link | Unlink));
+    let stock = c.ops.contains(&Purchase) || c.ops.contains(&ConditionalPrice);
+    let buyer_stock = c.ops.contains(&IncrementBuyerStock {
+        require_stock: true,
+    });
+    if c.ops.iter().any(|op| match op {
+        Set(read) | Insert(read) | Put(read) => match read {
+            Own => !price,
+            Other | Both => !joined,
+            Increment | Decrement => !stock,
+            Literal | Multi => false,
+        },
+        Charge => !joined,
+        CopyStockToPrice => true,
+        CopyStockToBalance | CopyBuyerStock | IncrementBuyerStock { .. } => !buyer_stock,
+        _ => false,
+    }) {
+        refuse(4, "query_plan_expression_optional_input");
     }
     if matches!(c.ops.last(), Some(Insert(_) | Put(_) | Purchase | PutSale))
         && (c.end == End::Sum || c.window == Window::After)
@@ -175,6 +178,7 @@ fn matches(c: &Case, initial: &[Model], uses_a: bool, uses_b: bool) -> Vec<Row> 
             }
             if uses_a && uses_b && balance < price
                 || c.ops.contains(&Purchase) && stock.is_none_or(|n| n <= 0)
+                || c.ops.contains(&ConditionalPrice) && stock.is_none_or(|n| n <= 5)
             {
                 continue;
             }
@@ -276,16 +280,6 @@ pub fn evaluate<'a>(c: &Case, item_iid: impl Fn(i64) -> &'a str) -> Decision {
                 Some(Model::Buyer { balance, stock, .. }) => (*balance, *stock),
                 _ => unreachable!("matched buyer"),
             };
-            if stock.is_none()
-                && matches!(
-                    op,
-                    Set(Increment | Decrement)
-                        | Insert(Increment | Decrement)
-                        | Put(Increment | Decrement)
-                )
-            {
-                continue;
-            }
             let value = |r| match r {
                 Literal => 70 + i as i64,
                 Own => price.expect("live item"),
@@ -310,11 +304,10 @@ pub fn evaluate<'a>(c: &Case, item_iid: impl Fn(i64) -> &'a str) -> Decision {
             };
             let idx = match op {
                 IncrementBuyerStock { .. } => {
-                    let Some(value) = buyer_stock else { continue };
                     let Some(Model::Buyer { stock, .. }) = &mut db[buyer] else {
                         unreachable!()
                     };
-                    *stock = Some(value + 1);
+                    *stock = Some(buyer_stock.expect("guarded buyer stock") + 1);
                     buyer
                 }
                 SetBuyerBalance | CopyBuyerStock => {
@@ -322,17 +315,13 @@ pub fn evaluate<'a>(c: &Case, item_iid: impl Fn(i64) -> &'a str) -> Decision {
                         unreachable!()
                     };
                     *balance = if op == CopyBuyerStock {
-                        let Some(value) = buyer_stock else { continue };
-                        value
+                        buyer_stock.expect("guarded stock")
                     } else {
                         7
                     };
                     buyer
                 }
                 ConditionalPrice => {
-                    if stock.is_none_or(|s| s <= 5) {
-                        continue;
-                    }
                     let Some(Model::Item { price, .. }) = &mut db[item] else {
                         unreachable!()
                     };
@@ -390,8 +379,7 @@ pub fn evaluate<'a>(c: &Case, item_iid: impl Fn(i64) -> &'a str) -> Decision {
                         unreachable!()
                     };
                     *price = if op == CopyStockToPrice {
-                        let Some(value) = stock else { continue };
-                        value
+                        stock.expect("guarded stock")
                     } else {
                         id
                     };
@@ -409,8 +397,7 @@ pub fn evaluate<'a>(c: &Case, item_iid: impl Fn(i64) -> &'a str) -> Decision {
                     *target = if op == Charge {
                         balance - price.expect("live item")
                     } else {
-                        let Some(value) = *stock else { continue };
-                        value
+                        stock.expect("guarded stock")
                     };
                     buyer
                 }

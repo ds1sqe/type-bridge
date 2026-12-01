@@ -718,12 +718,12 @@ one step agree.
 3. Every value used by a write, sort or reducer must be single.
    Literals, inputs and fields with at most one value per owner qualify,
    as do scalar expressions over them. A `set` value can read only its
-   target or a pinned owner. A single set skips owners missing an operand
-   field. With several write stages, every nullable set operand field
-   needs a condition that requires it, such as a positive `has` or a
-   comparison on its owner outside `any` and `not`. A condition carried
-   by any step can supply that guard. Otherwise split the statement
-   (`query_plan_step_write_multiplies`).
+   target or a pinned owner. Every field read by a `set`, `insert` or `put`
+   value must be present on every candidate type or required by a mandatory
+   condition, such as `has(score)` or a comparison on the field outside
+   `any` and `not`. The condition filters the rows before a window.
+   An unguarded nullable input is refused with
+   `query_plan_expression_optional_input`.
 4. A `put` is a statement of its own. It runs once per distinct
    combination of the values and players it writes. Field clears and
    unlinks are terminal writes. `set(stock=3, price=None)` sets stock

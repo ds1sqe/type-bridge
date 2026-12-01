@@ -1883,7 +1883,7 @@ fn a_condition_first_mentioned_after_a_write_cannot_read_the_written_field() {
 }
 
 #[test]
-fn multi_stage_sets_require_nullable_operands_in_the_leading_match() {
+fn write_inputs_require_present_fields_in_the_leading_match() {
     let a = Thing::exact(entity("account"));
     let score = attribute("score");
     let set_balance = |t: &Thing| t.set(vec![(field("balance"), long(1))]);
@@ -1899,7 +1899,45 @@ fn multi_stage_sets_require_nullable_operands_in_the_leading_match() {
         vec![a.field(attribute("id"))],
     );
     build(&plan(&[set_balance(&a), a.set(vec![(field("score"), key_length)])]).count());
-    build(&increment(&a).count());
+    let window = a
+        .step()
+        .sort(vec![(a.field(attribute("id")), OrderDirection::Ascending)])
+        .limit(1);
+    for (source, guarded) in [(&a, false), (&a.and(has.clone()), true)] {
+        let value = source.field(score.clone());
+        let note = vec![(owns(entity("item"), "stock"), value)];
+        let add = insert(entity("item"), note.clone(), vec![]).0;
+        let put = type_bridge_contract::query_steps::put(entity("item"), note, vec![]).0;
+        // A put must be the only write, even when its input is present.
+        assert_eq!(
+            refusal(&plan(&[set_balance(&a), put.clone()]).count()),
+            "query_plan_step_write_multiplies"
+        );
+        for write in [
+            increment(source),
+            add.clone(),
+            put.clone(),
+            plan(&[set_balance(&a), add.clone()]),
+            plan(&[window.clone(), increment(source)]),
+            plan(&[window.clone(), add]),
+            plan(&[window.clone(), put]),
+        ] {
+            let built = write
+                .count()
+                .record()
+                .unwrap()
+                .builder
+                .build(&schema(), semantics());
+            if !guarded {
+                let err = built.unwrap_err();
+                assert_eq!(err.code().as_str(), "query_plan_expression_optional_input");
+                assert!(err.message().contains("account.score"));
+                assert!(err.message().contains("has(score)"));
+            } else {
+                built.unwrap();
+            }
+        }
+    }
     for condition in [
         has.clone(),
         a.field(score.clone())
@@ -1927,7 +1965,7 @@ fn multi_stage_sets_require_nullable_operands_in_the_leading_match() {
     ] {
         assert_eq!(
             refusal(&statement.count()),
-            "query_plan_step_write_multiplies"
+            "query_plan_expression_optional_input"
         );
     }
 }
@@ -1953,7 +1991,7 @@ fn a_transfer_requires_provably_different_accounts() {
     let copy_balance = |t: &Thing| t.set(vec![(field("balance"), t.field(attribute("balance")))]);
     assert_eq!(
         refusal(&plan(&[copy_balance(&a), copy_balance(&b)])),
-        "query_plan_step_write_multiplies"
+        "query_plan_expression_optional_input"
     );
     build(&transfer(a.clone(), b));
     assert_eq!(

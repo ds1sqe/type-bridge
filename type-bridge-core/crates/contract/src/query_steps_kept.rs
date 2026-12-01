@@ -114,7 +114,7 @@ impl Stage {
     }
 }
 
-pub(crate) fn split_statement() -> Diagnostic {
+fn split_statement() -> Diagnostic {
     Diagnostic::new(
         ErrorCode::QUERY_PLAN_STEP_WRITE_MULTIPLIES,
         ErrorCode::QUERY_PLAN_STEP_WRITE_MULTIPLIES.message(),
@@ -178,6 +178,10 @@ fn check_value(
                 ));
             }
             check_attribute(thing, attribute, earlier, &mut flatten.builder)?;
+            if usage == FieldRead::Required {
+                let owner = flatten.thing(thing)?;
+                flatten.builder.step_write_input(owner, attribute);
+            }
             if usage != FieldRead::GroupKey {
                 flatten.builder.step_field(
                     OwnsFactId::new(thing.type_id().clone(), attribute.clone())
@@ -336,23 +340,6 @@ impl StatementReads {
             .collect();
         if writing {
             check_conditions(node, &reads, &mut flatten.builder)?;
-        }
-        // Only the leading conditions have bound fields here. A set operand
-        // must not count its own field read as proof of presence.
-        if node.stages.iter().filter(|s| s.writes()).nth(1).is_some() {
-            for stage in &node.stages {
-                if let Stage::Set(_, fields) = stage {
-                    for (_, value) in fields {
-                        visit_owners(value, &mut |thing, field| {
-                            if let Some(field) = field
-                                && let Some(&owner) = flatten.things.get(&identity(thing))
-                            {
-                                flatten.builder.step_set_input(owner, field);
-                            }
-                        });
-                    }
-                }
-            }
         }
         // Record the answer's columns first, then the stages in order.
         reads.rotate_right(1);

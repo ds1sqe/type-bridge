@@ -36,7 +36,6 @@ use crate::value::CanonicalValue;
 #[path = "query_steps_kept.rs"]
 mod kept;
 use kept::StatementReads;
-pub(crate) use kept::split_statement;
 
 #[derive(Debug)]
 enum Root {

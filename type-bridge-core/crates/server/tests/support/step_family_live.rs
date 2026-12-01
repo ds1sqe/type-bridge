@@ -283,8 +283,8 @@ async fn sorting_preserves_the_rows_of_its_input() {
         assert_eq!(
             r.run(write(absent.field(attr("score"))), TransactionKind::Write)
                 .await
-                .unwrap()["value"],
-            0
+                .unwrap_err(),
+            "query_plan_expression_optional_input"
         );
         assert_eq!(
             r.run(
@@ -512,10 +512,10 @@ async fn reducers_skip_absent_values_and_keep_their_rows_and_groups() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
-async fn a_nullable_set_operand_only_narrows_its_own_write() {
+async fn write_input_guards_filter_the_rows_before_the_window() {
     use type_bridge_contract::{
         query_plan::ArithOp,
-        query_steps::{Value, plan},
+        query_steps::{Value, insert, plan, put},
         schema::OwnsFactId,
         value::CanonicalValue,
     };
@@ -539,12 +539,12 @@ async fn a_nullable_set_operand_only_narrows_its_own_write() {
         )]);
         let named = p.and(p.has(attr("name"))).step().count();
         let write = TransactionKind::Write;
-        assert_eq!(
-            r.run(plan(&[label(&p), increment.clone()]).count(), write)
-                .await
-                .unwrap_err(),
-            "query_plan_step_write_multiplies"
-        );
+        for unguarded in [increment.clone(), plan(&[label(&p), increment.clone()])] {
+            assert_eq!(
+                r.run(unguarded.count(), write).await.unwrap_err(),
+                "query_plan_expression_optional_input"
+            );
+        }
         assert_eq!(
             r.run(named, TransactionKind::Read).await.unwrap()["value"],
             0
@@ -564,12 +564,59 @@ async fn a_nullable_set_operand_only_narrows_its_own_write() {
             r.run(names, TransactionKind::Read).await.unwrap()["rows"],
             json!([["B"], ["C"]])
         );
-        assert_eq!(r.run(increment.count(), write).await.unwrap()["value"], 2);
+        let sorted = present
+            .step()
+            .sort(vec![(p.field(attr("code")), OrderDirection::Ascending)]);
+        assert_eq!(
+            r.run(
+                plan(&[sorted.clone().offset(1).limit(1), increment]).count(),
+                write
+            )
+            .await
+            .unwrap()["value"],
+            1
+        );
         let scores = select(vec![Column::Value(p.field(attr("score")))])
             .sort(vec![(p.field(attr("code")), OrderDirection::Ascending)]);
         assert_eq!(
             r.run(scores, TransactionKind::Read).await.unwrap()["rows"],
-            json!([[null], ["3"], ["4"]])
+            json!([[null], ["2"], ["4"]])
+        );
+        for (make, offset) in [(insert as fn(_, _, _) -> _, 0), (put, 1)] {
+            let (company, _) = make(
+                ty("company"),
+                vec![
+                    (
+                        OwnsFactId::new(ty("company"), attr("cid")).unwrap(),
+                        p.field(attr("code")),
+                    ),
+                    (
+                        OwnsFactId::new(ty("company"), attr("score")).unwrap(),
+                        p.field(attr("score")),
+                    ),
+                ],
+                vec![],
+            );
+            assert_eq!(
+                r.run(
+                    plan(&[sorted.clone().offset(offset).limit(1), company]).count(),
+                    write
+                )
+                .await
+                .unwrap()["value"],
+                1
+            );
+        }
+        let company = Thing::exact(ty("company"));
+        let cid = company.field(attr("cid"));
+        let created = select(vec![
+            Column::Value(cid.clone()),
+            Column::Value(company.field(attr("score"))),
+        ])
+        .sort(vec![(cid, OrderDirection::Ascending)]);
+        assert_eq!(
+            r.run(created, TransactionKind::Read).await.unwrap()["rows"],
+            json!([["B", "2"], ["C", "4"], ["K", null]])
         );
     })
     .await;

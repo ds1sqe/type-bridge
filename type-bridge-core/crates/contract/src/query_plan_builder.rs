@@ -101,7 +101,7 @@ pub struct PlanBuilder {
     step_sort: bool,
     step_disjoint_types: BTreeSet<(TypeId, TypeId)>,
     step_fields: BTreeSet<(OwnsFactId, ErrorCode)>,
-    step_set_inputs: BTreeSet<(BindingId, AttributeId)>,
+    step_write_inputs: BTreeSet<(BindingId, AttributeId)>,
     step_condition_count: usize,
     // Positions of step sort and answer reads, before canonicalization.
     step_reads: Vec<(Option<usize>, usize)>,
@@ -855,8 +855,8 @@ impl PlanBuilder {
         self.step_fields.insert((field, error));
     }
 
-    pub(crate) fn step_set_input(&mut self, owner: BindingId, field: &AttributeId) {
-        self.step_set_inputs.insert((owner, field.clone()));
+    pub(crate) fn step_write_input(&mut self, owner: BindingId, field: &AttributeId) {
+        self.step_write_inputs.insert((owner, field.clone()));
     }
 
     pub(crate) fn end_step_conditions(&mut self) {
@@ -953,12 +953,17 @@ impl PlanBuilder {
                 return Err(builder_error(*code, code.message()));
             }
         }
-        if self
-            .step_set_inputs
-            .iter()
-            .any(|(owner, field)| !field_guaranteed_present(*owner, field))
-        {
-            return Err(crate::query_steps::split_statement());
+        for (owner, field) in &self.step_write_inputs {
+            if !field_guaranteed_present(*owner, field) {
+                let ty = self.types[owner].label().as_str();
+                let label = field.label().as_str();
+                return Err(Diagnostic::new(
+                    ErrorCode::QUERY_PLAN_EXPRESSION_OPTIONAL_INPUT,
+                    format!(
+                        "{ty}.{label} may be absent: add a condition that it is present (has({label})) or split the statement"
+                    ),
+                ));
+            }
         }
         // Resolve only the scopes the step recorded for its sort and answer.
         // Work backwards so expanding a read preserves earlier positions.
