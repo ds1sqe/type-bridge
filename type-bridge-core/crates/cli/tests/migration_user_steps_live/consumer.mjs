@@ -99,7 +99,7 @@ for (const [mode, write] of [
   ])],
   ["catch-provider", tx => tx.write(Person.insert({ ssn: "1231" }))],
 ]) {
-  const label = `XFAIL 12.2d item 10 (${mode})`;
+  const label = `XFAIL 12.2d item 10 (${mode}): a swallowed write should report rollback-only`;
   let caught = false;
   caughtWrite = async tx => {
     const provider = mode === "catch-provider";
@@ -109,10 +109,9 @@ for (const [mode, write] of [
     }
     caught = true;
   };
-  await assert.rejects(plan([ids[0]], [ids[1]]).execute(db, mode), error => {
-    assert.doesNotMatch(error.message, /rollback[-_ ]only/i, `XPASS 12.2d item 10 (${mode}): migration reported rollback-only`);
-    assert.equal(error.code, "migration_typedb_schema_guard_cleanup_uncertain");
-    return true;
+  await assert.rejects(plan([ids[0]], [ids[1]]).execute(db, mode), {
+    code: "migration_typedb_provider_error",
+    message: "migration catalog rejected [migration_typedb_provider_error]",
   }, label);
   assert.ok(caught, label);
   assert.equal((await db.executeQuery(genderValues, "read")).answers.length, 0, label);
