@@ -525,7 +525,17 @@ pub unsafe extern "C" fn type_bridge_plan_step_any(
     count: usize,
 ) -> TypeBridgePlanCondition {
     // SAFETY: forwarded pointer contract.
-    unsafe { combine(builder, conditions, count, Condition::any) }
+    unsafe {
+        if count == 0 {
+            return condition(builder, &[], |b| {
+                b.fail(SdkExecutionDiagnostic::from_code(
+                    ErrorCode::EMPTY_PREDICATE,
+                ));
+                None
+            });
+        }
+        combine(builder, conditions, count, Condition::any)
+    }
 }
 
 /// The thing as a statement: rows of its model.

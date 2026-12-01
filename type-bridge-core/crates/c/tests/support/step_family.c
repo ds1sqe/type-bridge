@@ -426,6 +426,15 @@ static int write_through_parents(type_bridge_database_t *database,
   CHECK(READ(TYPE_BRIDGE_PLAN_STEP_COUNT));
   CHECK(type_bridge_rows_result_integer_64(rows, 0, 0, &number, &diagnostics));
   EXPECT(number == 0);
+  type_bridge_rows_result_free(&rows);
+
+  CHECK(tree_person_all(p, &person));
+  CHECK(tree_person_where(p, &person, type_bridge_plan_step_any(p, NULL, 0)));
+  CHECK(tree_person_rows(p, person, &step));
+  type_bridge_status_t status = READ(TYPE_BRIDGE_PLAN_STEP_ROWS);
+  if (!has_code(diagnostics, "empty_predicate")) report(diagnostics);
+  EXPECT(status == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT && rows == NULL &&
+         has_code(diagnostics, "empty_predicate"));
   failed = 0;
 cleanup:
   type_bridge_rows_result_free(&rows);
