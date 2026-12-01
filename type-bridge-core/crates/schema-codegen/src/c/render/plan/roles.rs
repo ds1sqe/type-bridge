@@ -85,10 +85,7 @@ pub(super) fn render_carrier_types(
     for model in models(projection).filter(|model| roles(model).next().is_some()) {
         for (_, role) in roles(model).filter(|(_, role)| role.accepted_players().len() > 1) {
             let ty = carrier(projection, model, role, prefix)?;
-            let _ = writeln!(
-                output,
-                "/* kind is the model token ordinal of the active player. */\ntypedef struct {ty} {{ uint32_t kind; union {{"
-            );
+            let _ = writeln!(output, "typedef union {ty} {{");
             for player in role.accepted_players() {
                 let player = &projection.models()[player];
                 let _ = writeln!(
@@ -98,7 +95,7 @@ pub(super) fn render_carrier_types(
                     escaped_member(prefix, player.target_name())?
                 );
             }
-            let _ = writeln!(output, "}} value; }} {ty};");
+            let _ = writeln!(output, "}} {ty};");
         }
     }
     Ok(())
@@ -160,34 +157,6 @@ pub(super) fn render_create_members(
     }
     Ok(())
 }
-fn player_call(
-    output: &mut String,
-    player: &str,
-    function: Option<&str>,
-    role_index: usize,
-    empty_is_absent: bool,
-    prefix: &str,
-) -> Result<(), Diagnostic> {
-    if empty_is_absent {
-        let _ = writeln!(
-            output,
-            "if ({player}.recording != NULL || {player}.binding != 0u || {player}.model_ordinal != 0u)"
-        );
-    }
-    if let Some(function) = function {
-        let _ = writeln!(output, "{{
-            status = type_bridge_plan_builder_check_handle(p, {player}.recording, {player}.binding); if (status != TYPE_BRIDGE_STATUS_OK) return status;
-            status = {function}(p, h.binding, type_bridge_plan_builder_model_role(p, h.model_ordinal, {role_index}u), {player}.binding); if (status != TYPE_BRIDGE_STATUS_OK) return status; }}");
-    } else {
-        // Reuse the create helper's alias inputs: a per-player array would grow the
-        // frame with every accepted player under MSVC stack analysis.
-        let [add_input, preflight] = generated_alias_helper_symbols(prefix)?;
-        let _ = writeln!(output, "{{ count = 0u;
-            {add_input}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, {player}.recording, 1u);
-            status = {preflight}(inputs, count, out, sizeof(*out), marker_output, marker_output_size); if (status != TYPE_BRIDGE_STATUS_OK) return status; }}");
-    }
-    Ok(())
-}
 pub(super) fn render_functions(
     output: &mut String,
     projection: &RuntimeProjection,
@@ -211,23 +180,26 @@ pub(super) fn render_functions(
     Ok(())
 }
 
-/// Ordinal zero can name a player. Only a zero tag with an empty handle
-/// omits the role. All union members share the same initial handle fields.
-pub(super) fn present_player_switch(
-    output: &mut String,
+/// All nominal handles share a common initial sequence, accessible through
+/// any member of the union. Its ordinal identifies the supplied player.
+pub(super) fn player_handle(
     projection: &RuntimeProjection,
     role: &RoleTokenProjection,
     prefix: &str,
     value: &str,
-) -> Result<(), Diagnostic> {
+) -> Result<(String, String), Diagnostic> {
+    if role.accepted_players().len() == 1 {
+        return Ok((value.to_owned(), "true".to_owned()));
+    }
     let first = role.accepted_players().first().expect("multi-player role");
     let member = escaped_member(prefix, projection.models()[first].target_name())?;
-    let h = format!("{value}.value.{member}");
-    let _ = writeln!(
-        output,
-        "if ({value}.kind != 0u || {h}.recording != NULL || {h}.binding != 0u || {h}.model_ordinal != 0u) switch ({value}.kind) {{"
-    );
-    Ok(())
+    let handle = format!("{value}.{member}");
+    let mut ordinals = Vec::new();
+    for player in role.accepted_players() {
+        let ordinal = model_token_ordinal(projection, player)?;
+        ordinals.push(format!("{handle}.model_ordinal == {ordinal}u"));
+    }
+    Ok((handle, ordinals.join(" || ")))
 }
 
 pub(super) fn render_assignments(
@@ -262,31 +234,16 @@ pub(super) fn render_assignments(
         } else {
             format!("values->{member}")
         };
-        if role.accepted_players().len() == 1 {
-            player_call(output, &value, native, index, true, prefix)?;
+        let (player, accepted) = player_handle(projection, role, prefix, &value)?;
+        if let Some(function) = native {
+            let _ = writeln!(output, "if ({player}.recording != NULL) {{
+                status = type_bridge_plan_builder_check_handle(p, {player}.recording, ({accepted}) ? {player}.binding : UINT32_MAX); if (status != TYPE_BRIDGE_STATUS_OK) return status;
+                status = {function}(p, h.binding, type_bridge_plan_builder_model_role(p, h.model_ordinal, {index}u), {player}.binding); if (status != TYPE_BRIDGE_STATUS_OK) return status; }}");
         } else {
-            present_player_switch(output, projection, role, prefix, &value)?;
-            for player in role.accepted_players() {
-                let member = escaped_member(prefix, projection.models()[player].target_name())?;
-                let tag = model_token_ordinal(projection, player)?;
-                let _ = writeln!(output, "case {tag}u: {{");
-                player_call(
-                    output,
-                    &format!("{value}.value.{member}"),
-                    native,
-                    index,
-                    false,
-                    prefix,
-                )?;
-                output.push_str("break; }\n");
-            }
-            if native.is_some() {
-                output.push_str(
-                    "default: return type_bridge_plan_builder_check_handle(p, p, UINT32_MAX); }\n",
-                );
-            } else {
-                output.push_str("default: break; }\n");
-            }
+            let [add_input, preflight] = generated_alias_helper_symbols(prefix)?;
+            let _ = writeln!(output, "if ({player}.recording != NULL) {{ count = 0u;
+                {add_input}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, {player}.recording, 1u);
+                status = {preflight}(inputs, count, out, sizeof(*out), marker_output, marker_output_size); if (status != TYPE_BRIDGE_STATUS_OK) return status; }}");
         }
         if sequence {
             output.push_str("} }\n");

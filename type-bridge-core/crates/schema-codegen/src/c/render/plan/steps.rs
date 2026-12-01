@@ -68,7 +68,7 @@ fn lower(
         ValueTypeTag::Boolean => call(&format!("tb_bool({host} ? 1u : 0u)")),
         ValueTypeTag::Long | ValueTypeTag::Double => call(&format!("tb_{domain}({host})")),
         _ => format!(
-            "if ({host} == NULL) {{ status = TYPE_BRIDGE_STATUS_INVALID_ARGUMENT; }} else {{ type_bridge_byte_view_t text = {{ (const uint8_t *){host}, strlen({host}) }}; {} }}",
+            "{{ type_bridge_byte_view_t text = {{ (const uint8_t *){host}, strlen({host}) }}; {} }}",
             call(&format!("tb_{domain}(text)"))
         ),
     })
@@ -192,17 +192,16 @@ return status;
         if let Some((index, field)) = key(projection, model)? {
             let get = name(model, "get")?;
             let host = host_type(projection, field)?;
-            let fence = if textual(projection, field)? {
-                format!(
-                    "{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, key, key == NULL ? 0u : strlen(key) + 1u);"
+            let (fence, null_key) = if textual(projection, field)? {
+                (
+                    format!(
+                        "const size_t key_size = key == NULL ? 0u : strlen(key) + 1u;
+{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, key, key_size);"
+                    ),
+                    " || key_size == 0u",
                 )
             } else {
-                String::new()
-            };
-            let null_key = if textual(projection, field)? {
-                " || key == NULL"
-            } else {
-                ""
+                (String::new(), "")
             };
             let _ = writeln!(output, "/* The {model} thing whose key is `key`: at most one. */
 static inline type_bridge_status_t {get}(type_bridge_plan_builder_t *p, {host} key, {handle} *out) {{
@@ -323,38 +322,21 @@ fn render_links(
     for (index, role) in roles::roles(model) {
         let member = roles::escaped_member(prefix, role.target_name())?;
         let carrier = roles::carrier(projection, model, role, prefix)?;
-        // The player's binding, from its handle or the union's live member.
-        // A player of another plan is an unknown id, refused when fired.
-        let linked = if role.accepted_players().len() == 1 {
-            "binding = player.recording == p ? player.binding : UINT32_MAX;".to_owned()
-        } else {
-            let mut cases = String::from("switch (player.kind) {");
-            for accepted in role.accepted_players() {
-                let variant =
-                    roles::escaped_member(prefix, projection.models()[accepted].target_name())?;
-                let tag = model_token_ordinal(projection, accepted)?;
-                let _ = write!(
-                    cases,
-                    "\ncase {tag}u: binding = player.value.{variant}.recording == p ? player.value.{variant}.binding : UINT32_MAX; break;"
-                );
-            }
-            cases.push_str("\ndefault: break; }");
-            cases
-        };
+        let (player, accepted) = roles::player_handle(projection, role, prefix, "player")?;
+        let linked =
+            format!("{player}.recording == p && ({accepted}) ? {player}.binding : UINT32_MAX");
         let links = name(model, &format!("links_{member}"))?;
         let _ = writeln!(output, "/* `h` links `player` in this role. */
 static inline tb_cond_t {links}(type_bridge_plan_builder_t *p, {handle} h, {carrier} player) {{
-uint32_t binding = UINT32_MAX;
-{linked}
+uint32_t binding = {linked};
 return type_bridge_plan_step_links(p, h.recording == p ? h.binding : UINT32_MAX, type_bridge_plan_builder_model_role(p, h.model_ordinal, {index}u), binding);
 }}");
         for (verb, unlink) in [("link", 0), ("unlink", 1)] {
             let function = name(model, &format!("{verb}_{member}"))?;
             let _ = writeln!(output, "static inline type_bridge_status_t {function}(type_bridge_plan_builder_t *p, {handle} h, {carrier} player, tb_step_t *out_step) {{
-uint32_t binding = UINT32_MAX;
 {handle_step}
 if (p == NULL || h.recording != p) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
-{linked}
+uint32_t binding = {linked};
 if (binding == UINT32_MAX) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
 return type_bridge_plan_step_link(p, h.binding, type_bridge_plan_builder_model_role(p, h.model_ordinal, {index}u), binding, {unlink}u, out_step);
 }}");
@@ -385,7 +367,8 @@ fn create_text_inputs(
         };
         let _ = writeln!(
             inputs,
-            "if ({present} && {row}{member} != NULL) {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, {row}{member}, strlen({row}{member}) + 1u);"
+            "if ({present}) {{ if ({row}{member} == NULL) valid_text = false;
+else {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, {row}{member}, strlen({row}{member}) + 1u); }}"
         );
     }
     Ok(inputs)
@@ -420,7 +403,7 @@ fn render_create(
     let capacity = 2 + create_fields.len();
     let _ = writeln!(output, "/* {comment} */\nstatic inline type_bridge_status_t {function}(type_bridge_plan_builder_t *p, const {values} *values, tb_step_t *out_step, {handle} *out_created) {{
 type_bridge_generated_opaque_input_v1_t inputs[{capacity}]; size_t count = 0u; type_bridge_status_t status; uint32_t type = 0u;
-uint32_t fields[{field_capacity}], ids[{field_capacity}], roles[{role_capacity}], players[{role_capacity}]; size_t n = 0u, r = 0u; {handle} h;
+uint32_t fields[{field_capacity}], ids[{field_capacity}], roles[{role_capacity}], players[{role_capacity}]; size_t n = 0u, r = 0u; {handle} h; bool valid_text = true;
 {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, p, 1u);
 {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, values, sizeof(*values));
 if (values != NULL) {{");
@@ -431,7 +414,7 @@ if (values != NULL) {{");
 status = {preflight}(inputs, count, out_step, out_step == NULL ? 0u : sizeof(*out_step), out_created, out_created == NULL ? 0u : sizeof(*out_created)); if (status != TYPE_BRIDGE_STATUS_OK) return status;
 if (out_step != NULL) memset(out_step, 0, sizeof(*out_step));
 if (out_created != NULL) memset(out_created, 0, sizeof(*out_created));
-if (p == NULL || values == NULL || out_step == NULL) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+if (p == NULL || values == NULL || out_step == NULL || !valid_text) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
 memset(&h, 0, sizeof(h)); h.recording = p; h.model_ordinal = {token}.ordinal;
 {opened}
 if (status != TYPE_BRIDGE_STATUS_OK) return status;");
@@ -455,38 +438,11 @@ if (status != TYPE_BRIDGE_STATUS_OK) return status;");
     }
     for (index, role) in &create_roles {
         let member = roles::escaped_member(prefix, role.target_name())?;
-        let bind = |player: &str| {
-            format!(
-                "if ({player}.recording != p) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT; roles[r] = type_bridge_plan_builder_model_role(p, h.model_ordinal, {index}u); players[r] = {player}.binding; ++r;"
-            )
-        };
-        if role.accepted_players().len() == 1 {
-            let player = format!("values->{member}");
-            let _ = writeln!(
-                output,
-                "if ({player}.recording != NULL || {player}.binding != 0u || {player}.model_ordinal != 0u) {{ {} }}",
-                bind(&player)
-            );
-        } else {
-            roles::present_player_switch(
-                output,
-                projection,
-                role,
-                prefix,
-                &format!("values->{member}"),
-            )?;
-            for player in role.accepted_players() {
-                let player_member =
-                    roles::escaped_member(prefix, projection.models()[player].target_name())?;
-                let tag = model_token_ordinal(projection, player)?;
-                let _ = writeln!(
-                    output,
-                    "case {tag}u: {{ {} break; }}",
-                    bind(&format!("values->{member}.value.{player_member}"))
-                );
-            }
-            output.push_str("default: return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT; }\n");
-        }
+        let (player, accepted) =
+            roles::player_handle(projection, role, prefix, &format!("values->{member}"))?;
+        let _ = writeln!(output, "if ({player}.recording != NULL) {{
+            if ({player}.recording != p || !({accepted})) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+            roles[r] = type_bridge_plan_builder_model_role(p, h.model_ordinal, {index}u); players[r] = {player}.binding; ++r; }}");
     }
     let _ = writeln!(output, "(void)r;
 status = type_bridge_plan_step_insert(p, type, {put}u, fields, ids, n, roles, players, r, out_step, &h.binding);
@@ -516,7 +472,7 @@ fn render_bulk(
     let capacity = width.max(2);
     let _ = writeln!(output, "static inline type_bridge_status_t {function}(type_bridge_plan_builder_t *p, const {values} *rows, size_t n, tb_step_t *out_step) {{
 type_bridge_generated_opaque_input_v1_t inputs[{capacity}]; size_t count = 0u; type_bridge_status_t status; uint32_t type = 0u;
-const bool valid_count = n <= SIZE_MAX / sizeof(*rows);
+bool valid_text = true; const bool valid_count = n <= SIZE_MAX / sizeof(*rows);
 {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, p, 1u);
 {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, rows, valid_count ? n * sizeof(*rows) : sizeof(*rows));
 status = {preflight}(inputs, count, out_step, sizeof(*out_step), NULL, 0u); if (status != TYPE_BRIDGE_STATUS_OK) return status;");
@@ -529,7 +485,7 @@ status = {preflight}(inputs, count, out_step, sizeof(*out_step), NULL, 0u); if (
 }}");
     }
     let _ = writeln!(output, "memset(out_step, 0, sizeof(*out_step));
-if (p == NULL || (rows == NULL && n != 0u) || !valid_count) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+if (p == NULL || (rows == NULL && n != 0u) || !valid_count || !valid_text) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
 {opened}
 if (status != TYPE_BRIDGE_STATUS_OK) return status;");
     if width == 0 {

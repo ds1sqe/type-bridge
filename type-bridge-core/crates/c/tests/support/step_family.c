@@ -438,13 +438,16 @@ static int write_through_parents(type_bridge_database_t *database,
   CHECK(tree_team_get(p, "T", &team));
   CHECK(tree_asset_exact(p, &asset));
   CHECK(tree_person_exact(p, &person));
-  tree_team_plan_member_player_t player = {.kind = tree_asset_model.ordinal,
-                                           .value.asset = asset};
+  _Static_assert(sizeof(tree_team_plan_member_player_t) == sizeof(tree_asset_handle_t),
+                 "a role input holds just the handle");
+  tree_team_plan_member_player_t player = {.asset = asset};
+  player.asset.model_ordinal = tree_team_model.ordinal;
+  EXPECT(tree_team_link_member(p, team, player, &step) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+  player.asset = asset;
   CHECK(tree_team_link_member(p, team, player, &step));
   CHECK(WRITE(&step, 1, TYPE_BRIDGE_PLAN_STEP_COUNT));
   type_bridge_rows_result_free(&rows);
-  player.kind = tree_person_model.ordinal;
-  player.value.person = person;
+  player.person = person;
   CHECK(tree_team_link_member(p, team, player, &step));
   CHECK(WRITE(&step, 1, TYPE_BRIDGE_PLAN_STEP_COUNT));
   type_bridge_rows_result_free(&rows);
@@ -464,19 +467,17 @@ static int write_through_parents(type_bridge_database_t *database,
   EXPECT(seen == 7);
   type_bridge_rows_result_free(&rows);
 
-  /* A zeroed guest is absent; ordinal zero with an asset handle is present. */
-  tree_visit_values_t visit = {.host = {.kind = tree_person_model.ordinal, .value.person = person}};
+  /* The recording decides presence even for a nonzero ordinal or binding. */
+  tree_visit_values_t visit = {.host.person = person, .guest.person = person};
+  visit.guest.person.recording = NULL;
   for (size_t guests = 0; guests < 2; ++guests) {
     const tree_visit_plan_view_t *v;
-    if (guests == 1) {
-      visit.guest.kind = tree_asset_model.ordinal;
-      visit.guest.value.asset = asset;
-    }
+    if (guests == 1) visit.guest.asset = asset;
     CHECK(tree_visit_insert(p, &visit, &step, NULL));
     CHECK(WRITE(&step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS));
     CHECK(tree_visit_at(rows, 0, 0, &v, &diagnostics));
     EXPECT(v->guest_count == guests);
-    if (guests == 1) EXPECT(v->guest[0].kind == visit.guest.kind);
+    if (guests == 1) EXPECT(v->guest[0].kind == tree_asset_model.ordinal);
     type_bridge_rows_result_free(&rows);
   }
 
