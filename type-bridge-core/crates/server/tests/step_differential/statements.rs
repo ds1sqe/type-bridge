@@ -357,7 +357,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
         };
     }
     if c.ops.is_empty() && c.window != Window::Price {
-        last = b;
+        last = b.clone();
         key = "stock";
         s = last.step();
         if c.window == Window::BuyerStock {
@@ -436,6 +436,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
         | End::ParentStock => unreachable!("handled above"),
         End::Models | End::Select | End::SelectItem | End::Pair => s,
         End::Count => s.count(),
+        End::CountAfterBuyerStep => plan(&[s, b.step()]).count(),
         End::Exists => s.exists(),
         End::First => s.first(),
         End::One => s.one(),

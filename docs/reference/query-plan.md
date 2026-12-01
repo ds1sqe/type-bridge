@@ -685,6 +685,9 @@ stage targets and players, conditions, and unpinned owners of value reads
 supply the row bindings. Earlier steps keep their row sources when a later
 step replaces the answer. With no other row source, selecting only a pinned
 owner's fields gives one row on a hit and none on a miss.
+A step anywhere in the statement can narrow even an earlier write, so
+`plan([persons.set(rank=7), get(person, "NOPE").step()]).count()`
+writes nothing and answers 0 when the key is missing.
 
 The leading selection keeps distinct tuples of row bindings. A reduction
 counts the rows of its input step, so purchases grouped by account count

@@ -403,6 +403,10 @@ impl Case {
             End::SelectItem => cols(Item),
             End::Pair => Answer::Columns(vec![Column::Model(last), Column::Model(Item)]),
             End::Count => Answer::Count,
+            End::CountAfterBuyerStep => {
+                sources.insert(Buyer);
+                Answer::Count
+            }
             End::Exists => Answer::Exists,
             End::Reduce => Answer::Reduce(vec![], vec![Count]),
             End::Sum => sum(field(key)),

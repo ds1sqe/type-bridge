@@ -912,6 +912,45 @@ async fn a_keyed_subtype_writes_inherited_ownership() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
+async fn step_later_key_match_narrows_an_earlier_write() {
+    use type_bridge_contract::{
+        query_steps::{Value, plan},
+        schema::OwnsFactId,
+        value::CanonicalValue,
+    };
+    each_route(async |r| {
+        let persons = Thing::subtypes(ty("person"));
+        let set = persons.set(vec![(
+            OwnsFactId::new(ty("person"), attr("score")).unwrap(),
+            Value::literal(CanonicalValue::Long(7)),
+        )]);
+        let statement = |key| {
+            let pin = Thing::get(
+                ty("person"),
+                attr("code"),
+                Value::literal(super::text(key).unwrap()),
+            );
+            plan(&[set.clone(), pin.step()])
+        };
+        let stored = "match $p isa person, has score 7; select $p;";
+        let write = TransactionKind::Write;
+        let miss = statement("NOPE");
+        assert_eq!(r.run(miss.count(), write).await.unwrap()["value"], 0);
+        assert_eq!(super::row_count(r.db, stored).await, 0);
+        // The set neither reads, writes nor creates the final pin's model.
+        assert_eq!(
+            r.run(miss, write).await.unwrap_err(),
+            "plan_returning_models_after_write"
+        );
+        // The count for a pin that hits awaits a ruling.
+        r.run(statement("A").count(), write).await.unwrap();
+        assert_eq!(super::row_count(r.db, stored).await, 3);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
 async fn step_answer_reads_keep_fixed_rows() {
     use type_bridge_contract::{
         id::FunctionId,
