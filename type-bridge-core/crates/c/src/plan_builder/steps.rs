@@ -248,15 +248,12 @@ impl TypeBridgePlanBuilder {
 
     /// Build the statement under `package`: its plan and, when it answers
     /// models, the statements that fetch them.
-    pub(crate) fn build_statement(
+    fn build_statement(
         &self,
         steps: &[u32],
         result: u32,
         package: &Arc<crate::abi::SchemaPackageState>,
     ) -> Result<BuiltStep, SdkExecutionDiagnostic> {
-        if let Some(error) = &self.error {
-            return Err(error.clone());
-        }
         let statement = self.statement(steps, result)?;
         // The plan's tokens name the package it captured.
         if self
@@ -1029,20 +1026,27 @@ enum Target {
     Proxy(*const TypeBridgeProxyConnection),
 }
 
-/// Copy the ids only from steps borrowed from this plan.
+/// Report the plan's first build error before checking which plan owns the steps.
 ///
 /// # Safety
-/// `steps` names `count` readable, possibly unaligned steps.
+/// `steps` names `count` readable, possibly unaligned steps. The diagnostics
+/// slot has been fenced against every input and initialized.
 unsafe fn step_ids(
-    builder: *const TypeBridgePlanBuilder,
+    builder: &TypeBridgePlanBuilder,
     steps: *const TypeBridgePlanStep,
     count: usize,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
 ) -> Result<Vec<u32>, TypeBridgeStatus> {
+    if let Some(error) = &builder.error {
+        return Err(guarded(|| {
+            return_execution_error(error.clone(), out_diagnostics)
+        }));
+    }
     (0..count)
         .map(|index| {
             // SAFETY: the caller has checked the array range.
             let step = unsafe { steps.add(index).read_unaligned() };
-            if step.recording != builder.cast() {
+            if step.recording != ptr::from_ref(builder).cast() {
                 return Err(TypeBridgeStatus::InvalidArgument);
             }
             Ok(step.id)
@@ -1097,8 +1101,8 @@ unsafe fn prepare_fire<T>(
     if builder.is_null() || target_null || (steps.is_null() && count != 0) {
         return Err(TypeBridgeStatus::InvalidArgument);
     }
-    // SAFETY: the array names `count` readable steps by contract.
-    unsafe { step_ids(builder, steps, count) }
+    // SAFETY: the plan is live, the step array readable and the diagnostics slot fenced.
+    unsafe { step_ids(&*builder, steps, count, out_diagnostics) }
 }
 
 /// Publish rows as an owned result handle.
@@ -1393,8 +1397,8 @@ pub unsafe extern "C" fn type_bridge_staged_transaction_stage_step(
     if transaction.is_null() || builder.is_null() || (steps.is_null() && count != 0) {
         return TypeBridgeStatus::InvalidArgument;
     }
-    // SAFETY: the array names `count` readable steps by contract.
-    let steps = match unsafe { step_ids(builder, steps, count) } {
+    // SAFETY: the plan is live, the step array readable and the diagnostics slot fenced.
+    let steps = match unsafe { step_ids(&*builder, steps, count, out_diagnostics) } {
         Ok(ids) => ids,
         Err(status) => return status,
     };

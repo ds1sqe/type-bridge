@@ -537,6 +537,14 @@ static int write_through_parents(type_bridge_database_t *database,
   if (!has_code(diagnostics, "empty_predicate")) report(diagnostics);
   EXPECT(status == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT && rows == NULL &&
          has_code(diagnostics, "empty_predicate"));
+  type_bridge_execution_diagnostics_close(&diagnostics);
+  /* The next generated statement has no usable step, but the plan still
+   * reports the original build error when fired. */
+  EXPECT(tree_person_all(p, &person) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+  EXPECT(tree_person_rows(p, person, &step) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+  EXPECT(step._recording == NULL);
+  EXPECT(READ(TYPE_BRIDGE_PLAN_STEP_COUNT) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+  EXPECT(rows == NULL && has_code(diagnostics, "empty_predicate"));
   failed = 0;
 cleanup:
   type_bridge_rows_result_free(&rows);
