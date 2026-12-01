@@ -29,6 +29,7 @@ declare const matchesOf: unique symbol;
 declare const out: unique symbol;
 declare const modelOf: unique symbol;
 declare const attrOf: unique symbol;
+declare const domainOf: unique symbol;
 declare const optionalOf: unique symbol;
 declare const collectedOf: unique symbol;
 
@@ -83,6 +84,10 @@ export interface Expr<S, V> extends Comparisons<S, V extends Date ? V | string :
   mod(other: V): Expr<S, V extends string ? number : V>;
   mod<S2>(other: Expr<S2, V>): Expr<S | S2, V extends string ? number : V>;
 }
+
+/** The TypeDB domain of a generated attribute, including domains with the same JS type. */
+export interface StepAttributeDomain<D extends string> { readonly [domainOf]: D }
+type DecimalField<S> = Field<S, StepAttributeDomain<"Decimal">, string>;
 
 /** A field: a value that may be absent, sorted on, and grouped by as attribute `A`. */
 export interface Field<S, A, V> extends Expr<S, V> {
@@ -615,7 +620,9 @@ export function count(): Agg<bigint, never> {
   return new StepAgg("count", null, (cell) => BigInt(cell as string)) as unknown as Agg<bigint, never>;
 }
 /** The sum of a numeric value; 0 over no rows. */
-export function sum<S, V extends bigint | number>(value: Expr<S, V>): Agg<V, S> {
+export function sum<S>(value: DecimalField<S>): Agg<string, S>;
+export function sum<S, V extends bigint | number>(value: Expr<S, V>): Agg<V, S>;
+export function sum<S, V>(value: Expr<S, V>): Agg<V, S> {
   const expr = value as unknown as StepExpr;
   return new StepAgg("sum", expr, valueCell(expr.kind)) as unknown as Agg<V, S>;
 }
@@ -630,7 +637,7 @@ export function max<S, V>(value: Expr<S, V>): Agg<V | null, S> {
   return new StepAgg("max", expr, valueCell(expr.kind)) as unknown as Agg<V | null, S>;
 }
 /** The mean; `null` over no rows. */
-export function mean<S>(value: Expr<S, bigint | number>): Agg<number | null, S> {
+export function mean<S>(value: Expr<S, bigint | number> | DecimalField<S>): Agg<number | null, S> {
   return new StepAgg("mean", value as unknown as StepExpr, numberCell) as unknown as Agg<number | null, S>;
 }
 /** The median; `null` over no rows. */

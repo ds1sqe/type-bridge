@@ -9,6 +9,7 @@ declare const matchesOf: unique symbol;
 declare const out: unique symbol;
 declare const modelOf: unique symbol;
 declare const attrOf: unique symbol;
+declare const domainOf: unique symbol;
 declare const optionalOf: unique symbol;
 declare const collectedOf: unique symbol;
 /** Whether a plan only reads or also writes. */
@@ -56,6 +57,11 @@ export interface Expr<S, V> extends Comparisons<S, V extends Date ? V | string :
     mod(other: V): Expr<S, V extends string ? number : V>;
     mod<S2>(other: Expr<S2, V>): Expr<S | S2, V extends string ? number : V>;
 }
+/** The TypeDB domain of a generated attribute, including domains with the same JS type. */
+export interface StepAttributeDomain<D extends string> {
+    readonly [domainOf]: D;
+}
+type DecimalField<S> = Field<S, StepAttributeDomain<"Decimal">, string>;
 /** A field: a value that may be absent, sorted on, and grouped by as attribute `A`. */
 export interface Field<S, A, V> extends Expr<S, V> {
     readonly [attrOf]: A;
@@ -342,13 +348,14 @@ export declare function stepFunction<V>(pkg: StepPackage, name: string, kind: st
 /** The number of rows. */
 export declare function count(): Agg<bigint, never>;
 /** The sum of a numeric value; 0 over no rows. */
+export declare function sum<S>(value: DecimalField<S>): Agg<string, S>;
 export declare function sum<S, V extends bigint | number>(value: Expr<S, V>): Agg<V, S>;
 /** The smallest value; `null` over no rows. */
 export declare function min<S, V>(value: Expr<S, V>): Agg<V | null, S>;
 /** The largest value; `null` over no rows. */
 export declare function max<S, V>(value: Expr<S, V>): Agg<V | null, S>;
 /** The mean; `null` over no rows. */
-export declare function mean<S>(value: Expr<S, bigint | number>): Agg<number | null, S>;
+export declare function mean<S>(value: Expr<S, bigint | number> | DecimalField<S>): Agg<number | null, S>;
 /** The median; `null` over no rows. */
 export declare function median<S>(value: Expr<S, bigint | number>): Agg<number | null, S>;
 /** The sample standard deviation; `null` over fewer than two rows. */

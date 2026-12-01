@@ -14,6 +14,7 @@ export {
   defineModel,
   fireSteps,
   stepFunction,
+  type StepAttributeDomain,
   type StepConnection,
   type StepFieldSpec,
   type StepModelSpec,

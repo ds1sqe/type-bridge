@@ -1,5 +1,6 @@
 import {
   type BatchWriteResult,
+  type StepAttributeDomain,
   type WriteResult,
   installGeneratedSchemaAuthority,
   installRuntimeProjection,
@@ -109,7 +110,7 @@ export interface ModelUse {
 }
 
 declare const QUERY_DOMAIN: unique symbol;
-export interface QueryAttribute<Domain extends string> {
+export interface QueryAttribute<Domain extends string> extends StepAttributeDomain<Domain> {
   readonly [QUERY_DOMAIN]: Domain;
 }
 

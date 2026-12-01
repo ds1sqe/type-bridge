@@ -2453,7 +2453,7 @@ test("generated step values read, write and stage directly and over the proxy", 
     await symlink(NODE_RUNTIME_PACKAGE, resolve(packageScope, "node"), process.platform === "win32" ? "junction" : "dir");
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["--project", resolve(generatedDirectory, "tsconfig.json")], generatedDirectory);
     const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
-    const { Actor, Person, Interaction, plan, cross, select, optional, collect, count, min, max } = generated;
+    const { Actor, Person, Interaction, plan, cross, select, optional, collect, count, min, max, sum, mean } = generated;
     assert.equal(Object.hasOwn(Actor, "get"), false);
     requireProfileServerVersion(REMOTE_PROFILE, await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT));
     database = connectIntegration();
@@ -2524,6 +2524,9 @@ test("generated step values read, write and stage directly and over the proxy", 
       assert.ok(!writeText.includes(first), "the matched key is redacted");
 
       const ours = Person.where(Person.identifier.endsWith(suffix));
+      const decimals = [sum(Person.valDecimal), mean(Person.valDecimal)] as const;
+      assert.deepEqual(await target.read(ours.reduce(...decimals)), ["7", 3.5]);
+      assert.deepEqual(await target.read(Person.get("absent").reduce(...decimals)), ["0", null]);
       const activity = Interaction.where(Interaction.actor.eq(ours));
       const maybeActivity = select(ours.identifier, optional(activity), activity.nickname).sort(ours.identifier);
       const optionalRows = await target.read(maybeActivity);

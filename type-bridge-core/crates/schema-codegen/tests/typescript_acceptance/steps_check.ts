@@ -5,7 +5,7 @@ import type { Database, MigrationTransaction } from "@type-bridge/node";
 import { Many } from "./generated_plan_idioms/src/index.js";
 import { Association, Person as Participant } from "./generated_query_complex/src/index.js";
 import { Chief, Observation, staffWeight } from "./generated_subtypes/src/index.js";
-import { Actor, Employee, Interaction, Manager, Membership, Party, Person, Robot, Score, collect, count, cross, max, min, optional, plan, qualifyingScore, select, sum } from "./generated_package/src/index.js";
+import { Actor, Employee, Interaction, Manager, Membership, Party, Person, Robot, Score, collect, count, cross, max, mean, min, optional, plan, qualifyingScore, select, sum } from "./generated_package/src/index.js";
 // The package root names every row type, attribute wrappers included.
 import type * as Models from "./generated_package/src/index.js";
 
@@ -176,6 +176,12 @@ export async function steps(): Promise<void> {
   const page = Person.all().sort(Person.nickname).limit(1);
   const l = await db.read(page.reduce(count(), sum(Person.score), max(Person.score)));
   is<typeof l, [bigint, bigint, bigint | null]>(true);
+  const decimals = await db.read(page.reduce(sum(Person.valDecimal), mean(Person.valDecimal)));
+  is<typeof decimals, [string, number | null]>(true);
+  // @ts-expect-error a text field has no numeric sum
+  sum(Person.identifier);
+  // @ts-expect-error duration is also a string, but has no numeric mean
+  mean(Person.valDuration);
   const m = await db.read(page.groupBy(Person.score).reduce(count()));
   is<typeof m, [Models.Score, [bigint]][]>(true);
   const n = await db.write(lines.delete().count());
