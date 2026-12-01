@@ -43,6 +43,7 @@ pub enum Pin {
     Key,
     Iid,
     NonKey,
+    Missing,
 }
 #[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Window {
@@ -75,6 +76,15 @@ pub enum End {
     ComputedStock,
     SubtypeAmounts,
     NamedAmount,
+    ItemPrice,
+    ModelPrice,
+    PinnedColumn,
+    PinnedSum,
+    BonusColumn,
+    BonusSum,
+    BonusOrder,
+    Related,
+    ParentStock,
     First,
     One,
     Count,
@@ -203,6 +213,90 @@ pub fn cases(n: usize) -> Vec<Case> {
             window,
             end,
         });
+    }
+
+    // A family varies only dimensions used by its generated statement.
+    let mut family = |name, ops: Vec<Op>, a, filter, window, end| {
+        cases.push(Case {
+            name: format!("{name}/{ops:?}/{a:?}/{filter:?}/{window:?}/{end:?}"),
+            ops,
+            a,
+            b: All,
+            filter,
+            window,
+            end,
+        })
+    };
+    for pin in [All, Key, Missing] {
+        for window in [None, Before] {
+            for (group, end) in [
+                ("missing-fields", ItemPrice),
+                ("missing-answer-pin", PinnedColumn),
+                ("missing-answer-pin", PinnedSum),
+                ("model-and-value", ModelPrice),
+                ("relation-field", Related),
+                ("function", BonusColumn),
+                ("function", BonusSum),
+            ] {
+                family(group, vec![], pin, Option::None, window, end);
+            }
+        }
+        family("function", vec![], pin, Option::None, None, BonusOrder);
+        for end in [BonusColumn, BonusSum, BonusOrder] {
+            family(
+                "writing-function",
+                vec![Set(Literal)],
+                pin,
+                Option::None,
+                None,
+                end,
+            );
+        }
+        for end in [ItemPrice, Models, Count, Select] {
+            family("delete-answer", vec![Delete], pin, Option::None, None, end);
+        }
+        for guarded in [Option::None, Some(0)] {
+            for write in [Insert(Own), Put(Own)] {
+                family(
+                    "nullable-beside-write",
+                    vec![Set(Literal), write],
+                    pin,
+                    guarded,
+                    None,
+                    Count,
+                );
+            }
+            for write in [Set(Own), Insert(Own), Put(Own)] {
+                family(
+                    "window-write-input",
+                    vec![write],
+                    pin,
+                    guarded,
+                    Before,
+                    Count,
+                );
+            }
+        }
+    }
+    for end in [Models, Count, Reduce] {
+        family(
+            "missing-step-pin",
+            vec![Set(Literal)],
+            Missing,
+            Option::None,
+            None,
+            end,
+        );
+    }
+    for window in [None, BuyerStock] {
+        family(
+            "abstract-parent",
+            vec![],
+            All,
+            Option::None,
+            window,
+            ParentStock,
+        );
     }
 
     fn grow(cases: &mut Vec<Case>, ops: &mut Vec<Op>, budget: usize) {

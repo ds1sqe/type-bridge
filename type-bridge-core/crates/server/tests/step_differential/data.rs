@@ -6,7 +6,7 @@ use serde::Serialize;
 pub enum Model {
     Item {
         id: i64,
-        price: i64,
+        price: Option<i64>,
         stock: Option<i64>,
         tags: Vec<i64>,
     },
@@ -28,6 +28,7 @@ pub enum Model {
 pub enum Answer {
     Models(Vec<Vec<(Model, bool)>>),
     RepeatedModels(Vec<Vec<(Model, bool)>>, usize),
+    ModelValues(Vec<((Model, bool), Option<i64>)>),
     Count(usize),
     Reduce(i64),
     AggregateRows(Vec<Vec<Option<i64>>>),
@@ -47,7 +48,7 @@ pub fn seed() -> Vec<Model> {
     for id in 1..=2 {
         rows.push(Model::Item {
             id,
-            price: 4,
+            price: Some(4),
             stock: Some(10 * id),
             tags: if id == 1 { vec![6, 7] } else { vec![8] },
         });
@@ -57,6 +58,12 @@ pub fn seed() -> Vec<Model> {
             stock: (id == 1).then_some(9),
         });
     }
+    rows.push(Model::Item {
+        id: 3,
+        price: None,
+        stock: None,
+        tags: vec![],
+    });
     // Every link stage gets its own empty role, unlink removes a seeded role.
     for ticket in 0..=3 {
         rows.push(Model::Sale {

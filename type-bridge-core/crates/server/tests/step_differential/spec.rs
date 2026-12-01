@@ -1,0 +1,538 @@
+//! Syntax of each generated statement. The oracle reasons about these operands,
+//! independent of the public step API used to build the actual statement.
+use super::cases::{Case, End, Op, Pin, Read, Window};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum Var {
+    Item,
+    Buyer,
+    Second,
+    Missing,
+    Gate,
+    Sale(i64),
+    Created(usize, &'static str),
+    Parent,
+    Notes,
+    Named,
+}
+use Var::*;
+impl Var {
+    pub fn ty(self) -> &'static str {
+        match self {
+            Item | Second | Missing => "item",
+            Buyer | Gate => "buyer",
+            Sale(_) => "sale",
+            Created(_, t) => t,
+            Parent => "stock-owner",
+            Notes => "note",
+            Named => "named-note",
+        }
+    }
+    pub fn field(self, name: &'static str) -> Field {
+        Field(self, name)
+    }
+    pub fn key(self) -> Field {
+        self.field(match self.ty() {
+            "item" => "item-id",
+            "buyer" => "buyer-id",
+            "sale" => "ticket",
+            "note" => "amount",
+            "named-note" => "note-key",
+            _ => panic!("no default key"),
+        })
+    }
+    pub fn pin(self, c: &Case) -> Pin {
+        match self {
+            Item => c.a,
+            Buyer => c.b,
+            Second | Missing | Sale(_) | Named => Pin::Key,
+            _ => Pin::All,
+        }
+    }
+    pub fn key_literal(self, c: &Case) -> Option<i64> {
+        match self {
+            Second => Some(2),
+            Missing => Some(999),
+            Sale(k) => Some(k),
+            _ => match self.pin(c) {
+                Pin::Key => Some(1),
+                Pin::Missing => Some(999),
+                _ => None,
+            },
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct Field(pub Var, pub &'static str);
+#[derive(Clone, Copy, Debug)]
+pub enum Value {
+    Literal(i64),
+    Field(Field),
+    Add(Field, i64),
+    Sum(Field, Field),
+    Sub(Field, Field),
+    Bonus(Var),
+}
+impl Value {
+    pub fn fields(self) -> Vec<Field> {
+        match self {
+            Self::Literal(_) | Self::Bonus(_) => vec![],
+            Self::Field(f) | Self::Add(f, _) => vec![f],
+            Self::Sum(a, b) | Self::Sub(a, b) => vec![a, b],
+        }
+    }
+    pub fn owners(self) -> Vec<Var> {
+        match self {
+            Self::Bonus(v) => vec![v],
+            _ => self.fields().into_iter().map(|f| f.0).collect(),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub enum Condition {
+    Present(Field),
+    Greater(Field, Value),
+    AtLeast(Field, Field),
+    Links(Var, &'static str, Var),
+}
+impl Condition {
+    pub fn fields(self) -> Vec<Field> {
+        match self {
+            Self::Present(f) => vec![f],
+            Self::Greater(f, v) => [vec![f], v.fields()].concat(),
+            Self::AtLeast(a, b) => vec![a, b],
+            Self::Links(..) => vec![],
+        }
+    }
+    pub fn owners(self) -> Vec<Var> {
+        match self {
+            Self::Links(r, _, p) => vec![r, p],
+            _ => self.fields().into_iter().map(|f| f.0).collect(),
+        }
+    }
+}
+#[derive(Clone, Debug)]
+pub enum Write {
+    Set(Field, Value),
+    Clear(Field),
+    Delete(Var),
+    Link {
+        relation: Var,
+        player: Var,
+        unlink: bool,
+    },
+    Create {
+        result: Var,
+        field: Field,
+        value: Value,
+        players: Vec<(&'static str, Var)>,
+        put: bool,
+    },
+}
+impl Write {
+    pub fn result(&self) -> Var {
+        match *self {
+            Self::Set(f, _) | Self::Clear(f) => f.0,
+            Self::Delete(v) => v,
+            Self::Link { relation, .. } => relation,
+            Self::Create { result, .. } => result,
+        }
+    }
+    pub fn value(&self) -> Option<Value> {
+        match *self {
+            Self::Set(_, v) | Self::Create { value: v, .. } => Some(v),
+            _ => None,
+        }
+    }
+    pub fn sources(&self) -> BTreeSet<Var> {
+        let mut s: BTreeSet<_> = self.value().into_iter().flat_map(Value::owners).collect();
+        match self {
+            Self::Create { players, .. } => s.extend(players.iter().map(|p| p.1)),
+            Self::Link {
+                relation, player, ..
+            } => s.extend([*relation, *player]),
+            _ => {
+                s.insert(self.result());
+            }
+        }
+        s
+    }
+    pub fn changed_field(&self) -> Option<Field> {
+        match *self {
+            Self::Set(f, _) | Self::Clear(f) => Some(f),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub enum Column {
+    Model(Var),
+    Value(Value),
+}
+#[derive(Clone, Copy, Debug)]
+pub enum Aggregate {
+    Count,
+    Sum(Value),
+    Max(Value),
+}
+#[derive(Clone, Debug)]
+pub enum Answer {
+    Columns(Vec<Column>),
+    Count,
+    Exists,
+    Reduce(Vec<Field>, Vec<Aggregate>),
+}
+impl Answer {
+    pub fn values(&self) -> Vec<Value> {
+        match self {
+            Self::Columns(cs) => cs
+                .iter()
+                .filter_map(|c| match c {
+                    Column::Value(v) => Some(*v),
+                    _ => None,
+                })
+                .collect(),
+            Self::Reduce(_, aggs) => aggs
+                .iter()
+                .filter_map(|a| match a {
+                    Aggregate::Sum(v) | Aggregate::Max(v) => Some(*v),
+                    _ => None,
+                })
+                .collect(),
+            _ => vec![],
+        }
+    }
+    pub fn models(&self) -> Vec<Var> {
+        match self {
+            Self::Columns(cs) => cs
+                .iter()
+                .filter_map(|c| match c {
+                    Column::Model(v) => Some(*v),
+                    _ => None,
+                })
+                .collect(),
+            _ => vec![],
+        }
+    }
+}
+#[derive(Debug, Default)]
+pub struct Slice {
+    pub sort: Vec<(Value, bool)>,
+    pub offset: usize,
+    pub limit: Option<usize>,
+}
+impl Slice {
+    fn window(key: Field) -> Self {
+        Self {
+            sort: vec![(Value::Field(key), false)],
+            offset: 1,
+            limit: Some(1),
+        }
+    }
+    pub fn values(&self) -> impl Iterator<Item = Value> + '_ {
+        self.sort.iter().map(|t| t.0)
+    }
+}
+pub struct Statement {
+    pub writes: Vec<Write>,
+    pub conditions: Vec<(usize, Condition)>,
+    pub sources: BTreeSet<Var>,
+    pub before: Slice,
+    pub after: Slice,
+    pub answer: Answer,
+}
+impl Case {
+    pub fn describe(&self) -> Statement {
+        let price = Item.field("price");
+        let stock = Item.field("stock");
+        let balance = Buyer.field("balance");
+        let bstock = Buyer.field("stock");
+        let field = Value::Field;
+        let mut conditions = vec![];
+        let mut writes = vec![];
+        for (i, op) in self.ops.iter().enumerate() {
+            let value = |r| match r {
+                Read::Literal => Value::Literal(70 + i as i64),
+                Read::Own => field(price),
+                Read::Other => field(balance),
+                Read::Both => Value::Sum(price, balance),
+                Read::Increment => Value::Add(stock, 1),
+                Read::Decrement => Value::Add(stock, -1),
+                Read::Multi => field(Item.field("tag")),
+            };
+            writes.push(match *op {
+                Op::Set(r) => Write::Set(stock, value(r)),
+                Op::Charge => Write::Set(balance, Value::Sub(balance, price)),
+                Op::SetBuyerBalance => Write::Set(balance, Value::Literal(7)),
+                Op::CopyBuyerStock | Op::CopyStockToBalance => Write::Set(balance, field(bstock)),
+                Op::IncrementBuyerStock { require_stock } => {
+                    if require_stock {
+                        conditions.push((i, Condition::Present(bstock)));
+                    }
+                    Write::Set(bstock, Value::Add(bstock, 1))
+                }
+                Op::CopyStockToPrice | Op::CopyIdToPrice => Write::Set(
+                    Second.field("price"),
+                    field(if *op == Op::CopyStockToPrice {
+                        Second.field("stock")
+                    } else {
+                        Second.key()
+                    }),
+                ),
+                Op::ConditionalPrice => {
+                    conditions.push((i, Condition::Greater(stock, Value::Literal(5))));
+                    Write::Set(price, Value::Literal(8))
+                }
+                Op::Clear => Write::Clear(stock),
+                Op::Delete => Write::Delete(Item),
+                Op::Link | Op::Unlink => {
+                    let unlink = *op == Op::Unlink;
+                    let relation = Sale(if unlink { 0 } else { i as i64 + 1 });
+                    conditions.push((i, Condition::AtLeast(price, relation.key())));
+                    Write::Link {
+                        relation,
+                        player: Item,
+                        unlink,
+                    }
+                }
+                Op::Insert(r) | Op::Put(r) => {
+                    let result = Created(i, "note");
+                    Write::Create {
+                        result,
+                        field: result.key(),
+                        value: value(r),
+                        players: vec![],
+                        put: matches!(op, Op::Put(_)),
+                    }
+                }
+                Op::Purchase | Op::PutSale => {
+                    let result = Created(i, "sale");
+                    let put = *op == Op::PutSale;
+                    Write::Create {
+                        result,
+                        field: result.key(),
+                        value: if put {
+                            Value::Add(Item.key(), 10)
+                        } else {
+                            Value::Literal(9)
+                        },
+                        players: vec![("buyer", Buyer), ("goods", Item)],
+                        put,
+                    }
+                }
+            })
+        }
+        let mut sources: BTreeSet<_> = writes.iter().flat_map(Write::sources).collect();
+        let has_item = sources.contains(&Item);
+        let has_buyer = sources.contains(&Buyer);
+        if has_item && has_buyer {
+            let i = writes
+                .iter()
+                .position(|w| w.sources().contains(&Buyer))
+                .unwrap();
+            conditions.push((i, Condition::AtLeast(balance, price)));
+        }
+        if self.ops.contains(&Op::Purchase) {
+            conditions.push((0, Condition::Greater(stock, Value::Literal(0))));
+        }
+        if let Some(floor) = self.filter {
+            let gate = Gate.field("balance");
+            conditions.push((0, Condition::Greater(gate, Value::Literal(floor))));
+            conditions.push((
+                0,
+                Condition::Greater(
+                    gate,
+                    if has_item {
+                        field(price)
+                    } else if has_buyer {
+                        field(Buyer.key())
+                    } else {
+                        Value::Literal(0)
+                    },
+                ),
+            ));
+        }
+        let last = writes
+            .last()
+            .map(Write::result)
+            .unwrap_or(if self.window == Window::Price {
+                Item
+            } else {
+                Buyer
+            });
+        let key = if writes.is_empty() && last == Buyer {
+            bstock
+        } else {
+            last.key()
+        };
+        let mut before = Slice::default();
+        let mut after = Slice::default();
+        match self.window {
+            Window::Before | Window::Between => before = Slice::window(Item.key()),
+            Window::Price => {
+                before.sort.push((field(price), true));
+                before.limit = Some(1);
+            }
+            Window::After => {
+                after = Slice::window(key);
+                if self.end == End::Pair {
+                    after.sort.push((field(Item.key()), false));
+                }
+            }
+            Window::AfterInput => after = Slice::window(price),
+            Window::BuyerStock => {
+                before.sort.push((
+                    field(if self.end == End::ParentStock {
+                        Parent.field("stock")
+                    } else {
+                        bstock
+                    }),
+                    false,
+                ));
+                before.limit = Some(2);
+            }
+            Window::None => {}
+        }
+        use Aggregate::*;
+        let cols = |v| Answer::Columns(vec![Column::Model(v)]);
+        let scalar = |v| Answer::Columns(vec![Column::Value(v)]);
+        let sum = |v| Answer::Reduce(vec![], vec![Sum(v)]);
+        let answer = match self.end {
+            End::Models | End::Select | End::First | End::One => cols(last),
+            End::SelectItem => cols(Item),
+            End::Pair => Answer::Columns(vec![Column::Model(last), Column::Model(Item)]),
+            End::Count => Answer::Count,
+            End::Exists => Answer::Exists,
+            End::Reduce => Answer::Reduce(vec![], vec![Count]),
+            End::Sum => sum(field(key)),
+            End::SumPinnedStock => sum(field(Second.field("stock"))),
+            End::GroupStock => Answer::Reduce(vec![last.field("stock")], vec![Count]),
+            End::StockTotals | End::StockTotalsByBuyer => {
+                let stock = field(last.field("stock"));
+                Answer::Reduce(
+                    if self.end == End::StockTotalsByBuyer {
+                        vec![Buyer.key()]
+                    } else {
+                        vec![]
+                    },
+                    vec![Count, Sum(stock), Max(stock)],
+                )
+            }
+            End::GroupTags => {
+                let tag = Item.field("tag");
+                conditions.push((0, Condition::Present(tag)));
+                before = Slice::window(Item.key());
+                before.offset = 0;
+                Answer::Reduce(vec![tag], vec![Count])
+            }
+            End::MaxTag => Answer::Reduce(vec![], vec![Count, Max(field(Item.field("tag")))]),
+            End::TiedPrices => {
+                before.sort = vec![(field(price), false), (field(Item.key()), true)];
+                before.limit = Some(1);
+                scalar(field(Item.key()))
+            }
+            End::TiedCount => {
+                before.sort.push((field(price), true));
+                before.limit = Some(2);
+                Answer::Count
+            }
+            End::UnsortedCount => {
+                sources.insert(Item);
+                before.offset = 1;
+                before.limit = Some(1);
+                Answer::Count
+            }
+            End::ItemId => scalar(field(Item.key())),
+            End::StockColumn => scalar(field(bstock)),
+            End::ComputedStock => sum(Value::Add(bstock, 1)),
+            End::NamedAmount | End::SubtypeAmounts => {
+                let v = if self.end == End::NamedAmount {
+                    Named
+                } else {
+                    Notes
+                };
+                sources.insert(v);
+                sum(field(v.field("amount")))
+            }
+            End::ItemPrice
+            | End::ModelPrice
+            | End::PinnedColumn
+            | End::PinnedSum
+            | End::BonusColumn
+            | End::BonusSum
+            | End::BonusOrder
+            | End::Related
+            | End::ParentStock => {
+                sources.insert(if self.end == End::ParentStock {
+                    Parent
+                } else {
+                    Item
+                });
+                match self.end {
+                    End::ItemPrice => scalar(field(price)),
+                    End::ModelPrice => {
+                        Answer::Columns(vec![Column::Model(Item), Column::Value(field(price))])
+                    }
+                    End::PinnedColumn => Answer::Columns(vec![
+                        Column::Model(Item),
+                        Column::Value(field(Missing.field("stock"))),
+                    ]),
+                    End::PinnedSum => {
+                        Answer::Reduce(vec![], vec![Count, Sum(field(Missing.field("stock")))])
+                    }
+                    End::BonusColumn => scalar(Value::Bonus(Item)),
+                    End::BonusSum => sum(Value::Bonus(Item)),
+                    End::BonusOrder => {
+                        let slice = if writes.is_empty() {
+                            &mut before
+                        } else {
+                            &mut after
+                        };
+                        slice.sort = vec![(Value::Bonus(Item), false)];
+                        slice.limit = Some(2);
+                        sum(field(Item.key()))
+                    }
+                    End::Related => {
+                        conditions.push((0, Condition::Links(Sale(0), "goods", Item)));
+                        scalar(field(price))
+                    }
+                    End::ParentStock => scalar(field(Parent.field("stock"))),
+                    _ => unreachable!(),
+                }
+            }
+        };
+        sources.extend(conditions.iter().flat_map(|(_, p)| p.owners()));
+        sources.extend(before.values().flat_map(Value::owners));
+        sources.extend(
+            answer
+                .models()
+                .into_iter()
+                .filter(|v| !matches!(v, Created(..))),
+        );
+        for v in answer
+            .values()
+            .iter()
+            .flat_map(|v| v.owners())
+            .chain(match &answer {
+                Answer::Reduce(g, _) => g.iter().map(|f| f.0).collect(),
+                _ => Vec::new(),
+            })
+        {
+            if v.pin(self) == Pin::All && !matches!(v, Created(..)) {
+                sources.insert(v);
+            }
+        }
+        if sources.is_empty() && writes.is_empty() {
+            sources.insert(last);
+        }
+        Statement {
+            writes,
+            conditions,
+            sources,
+            before,
+            after,
+            answer,
+        }
+    }
+}

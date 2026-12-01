@@ -8,50 +8,12 @@ use type_bridge_orm::session::{backend::QueryResult, database::Database};
 use type_bridge_orm::{InstalledRuntimeProjection, TxType};
 use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
 
-pub const TYPEQL: &str = r#"define
-attribute item-id, value integer; attribute buyer-id, value integer;
-attribute stock, value integer; attribute price, value integer;
-attribute tag, value integer; attribute balance, value integer;
-attribute amount, value integer; attribute ticket, value integer;
-entity item, owns item-id @key, owns stock, owns price, owns tag @card(0..3), plays sale:goods;
-entity buyer, owns buyer-id @key, owns balance, owns stock, plays sale:buyer;
-attribute note-key, value string; entity note, owns amount; entity named-note sub note, owns note-key @key;
-relation sale, owns ticket @key, relates buyer, relates goods @card(0..3);"#;
-
-const SOURCE: &str = r#"format: typebridge.schema/v2
-attributes:
-  item-id: {value: integer}
-  buyer-id: {value: integer}
-  stock: {value: integer}
-  price: {value: integer}
-  tag: {value: integer}
-  balance: {value: integer}
-  note-key: {value: string}
-  amount: {value: integer}
-  ticket: {value: integer}
-entities:
-  item:
-    owns: {item-id: {key: true}, stock: {}, price: {}, tag: {card: {min: 0, max: 3}}}
-  buyer:
-    owns: {buyer-id: {key: true}, balance: {}, stock: {}}
-  note:
-    owns: {amount: {}}
-  named-note:
-    sub: note
-    owns: {note-key: {key: true}}
-relations:
-  sale:
-    owns: {ticket: {key: true}}
-    relates: {buyer: {}, goods: {card: {min: 0, max: 3}}}
-plays:
-  item:
-    sale: [goods]
-  buyer:
-    sale: [buyer]
-"#;
-
 pub fn projection() -> (InstalledRuntimeProjection, DeclaredSchema) {
-    let docs = SchemaDocumentSet::parse([(DocumentId::new("diff.yaml").unwrap(), SOURCE)]).unwrap();
+    let docs = SchemaDocumentSet::parse([(
+        DocumentId::new("diff.yaml").unwrap(),
+        super::schema::definitions().0.as_str(),
+    )])
+    .unwrap();
     let declared = normalize_documents(&docs).unwrap();
     let resolved = resolve(
         &declared,
@@ -66,7 +28,25 @@ pub fn projection() -> (InstalledRuntimeProjection, DeclaredSchema) {
         &[],
     )
     .unwrap();
-    (InstalledRuntimeProjection::try_new(p).unwrap(), declared)
+    let authority = type_bridge_schema::build_schema_authority(
+        &declared,
+        declared.required_capabilities(),
+        &type_bridge_schema::ManagedDeltaContext::new(
+            type_bridge_contract::managed_scope::ManagedScopeId::new(
+                "typebridge-projection-plan-authority",
+            )
+            .unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+            type_bridge_schema::schema_authority_capability_vocabulary(),
+        ),
+    )
+    .unwrap();
+    (
+        InstalledRuntimeProjection::try_new(p)
+            .unwrap()
+            .with_schema_authority(&authority),
+        declared,
+    )
 }
 
 pub async fn reset(db: &Database) {
@@ -77,6 +57,7 @@ pub async fn reset(db: &Database) {
         $n isa note, has amount 200; $z isa named-note, has note-key "alpha", has amount 41;
         $a isa item, has item-id 1, has price 4, has stock 10, has tag 6, has tag 7;
         $b isa item, has item-id 2, has price 4, has stock 20, has tag 8;
+        $_ isa item, has item-id 3;
         $x isa buyer, has buyer-id 1, has balance 100, has stock 9;
         $y isa buyer, has buyer-id 2, has balance 200;
         $s0 isa sale, has ticket 0, links (buyer:$x, goods:$a, goods:$b);
@@ -136,7 +117,7 @@ pub async fn snapshot(db: &Database) -> Snapshot {
             let model = match doc["type"].as_str().unwrap() {
                 "item" => Model::Item {
                     id: key("item-id"),
-                    price: key("price"),
+                    price: numbers("price").first().copied(),
                     stock: numbers("stock").first().copied(),
                     tags: numbers("tag"),
                 },
@@ -228,7 +209,7 @@ pub fn model(
     let m = match cell[0].as_str() {
         Some("item") => Model::Item {
             id: num(&cell[3])?,
-            price: num(&cell[4])?,
+            price: (!cell[4].is_null()).then(|| num(&cell[4])).transpose()?,
             stock: if cell[5].is_null() {
                 None
             } else {

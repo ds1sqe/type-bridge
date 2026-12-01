@@ -11,6 +11,10 @@ mod data;
 mod fixture;
 #[path = "step_differential/oracle.rs"]
 mod oracle;
+#[path = "step_differential/schema.rs"]
+mod schema;
+#[path = "step_differential/spec.rs"]
+mod spec;
 #[path = "support/staged_live.rs"]
 mod staged_live;
 #[path = "step_differential/statements.rs"]
@@ -137,6 +141,26 @@ fn decode(
                     .ok_or_else(bad)?,
             ))
         }
+        Some("rows") if matches!(result, StepResult::Rows(cols) if matches!(cols.as_slice(), [ResultColumn::Model{..}, ResultColumn::Value{..}])) =>
+        {
+            let mut result = vec![];
+            for r in rows["rows"].as_array().ok_or_else(bad)? {
+                let [m, v] = r.as_array().ok_or_else(bad)?.as_slice() else {
+                    return Err(bad());
+                };
+                let (m, deleted, _) = fixture::model(m, before, after)?;
+                result.push((
+                    (m, deleted),
+                    if v.is_null() {
+                        None
+                    } else {
+                        Some(v.as_str().and_then(|n| n.parse().ok()).ok_or_else(bad)?)
+                    },
+                ));
+            }
+            result.sort();
+            Ok(Answer::ModelValues(result))
+        }
         Some("rows") => {
             let mut ids = BTreeSet::new();
             let mut models = vec![];
@@ -225,7 +249,6 @@ fn build_decisions_match_the_oracle() {
             "non_scalar_order_field",
             "query_plan_expression_optional_input",
             "query_plan_fetch_delete_prefix",
-            "query_plan_fetch_not_last",
             "query_plan_step_get_non_key",
             "query_plan_step_write_multiplies",
             "query_plan_step_write_value",
@@ -241,7 +264,11 @@ fn a_tied_window_follows_iid_order_even_when_item_keys_run_backwards() {
         .find(|c| c.end == cases::End::ItemId)
         .unwrap();
     for (iids, first) in [(["b", "a"], 2), (["a", "b"], 1)] {
-        let Decision::Run(want) = oracle::evaluate(&case, |id| iids[(id - 1) as usize]) else {
+        let Decision::Run(want) = oracle::evaluate(&case, |m| match m {
+            Model::Item { id: 1, .. } => iids[0],
+            Model::Item { id: 2, .. } => iids[1],
+            _ => "z",
+        }) else {
             panic!("the tied value selection builds");
         };
         assert_eq!(
@@ -252,7 +279,7 @@ fn a_tied_window_follows_iid_order_even_when_item_keys_run_backwards() {
 }
 
 #[test]
-fn a_multivalued_put_sorted_by_its_created_field_has_two_refusals() {
+fn an_unguarded_multivalued_put_sorted_by_its_created_field_reports_each_rule() {
     let case = cases::cases(3)
         .into_iter()
         .find(|c| {
@@ -267,6 +294,7 @@ fn a_multivalued_put_sorted_by_its_created_field_has_two_refusals() {
     assert_eq!(
         codes,
         BTreeSet::from([
+            "query_plan_expression_optional_input",
             "query_plan_step_write_multiplies",
             "query_plan_write_binding_not_fresh",
         ])
@@ -287,9 +315,12 @@ impl Actual {
 
 impl Runner<'_> {
     fn expected(&self, c: &Case) -> Decision {
-        oracle::evaluate(c, |key| {
+        oracle::evaluate(c, |m| {
             self.before
-                .iid(|m| matches!(m, Model::Item { id, .. } if *id == key))
+                .0
+                .iter()
+                .find(|(_, x)| *x == m)
+                .map_or("", |(id, _)| id.as_str())
         })
     }
 
@@ -366,7 +397,7 @@ impl Runner<'_> {
 
 async fn enumerate(db: &Database, name: &str) -> (usize, usize) {
     let began = Instant::now();
-    db.execute_raw(fixture::TYPEQL, TxType::Schema)
+    db.execute_raw(&schema::definitions().1, TxType::Schema)
         .await
         .unwrap();
     fixture::reset(db).await;

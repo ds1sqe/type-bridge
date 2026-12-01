@@ -34,7 +34,11 @@ fn pin(label: &str, key: &str, pin: Pin, iid: &str) -> Thing {
     let t = Thing::exact(ty(label));
     match pin {
         Pin::All => t,
-        Pin::Key => Thing::get(ty(label), attr(key), number(1)),
+        Pin::Key | Pin::Missing => Thing::get(
+            ty(label),
+            attr(key),
+            number(if pin == Pin::Missing { 999 } else { 1 }),
+        ),
         Pin::NonKey => Thing::get(ty(label), attr("price"), number(4)),
         Pin::Iid => t.and(t.iid().compare(
             Equal,
@@ -280,6 +284,78 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             s = window(s, &last, key);
         }
     }
+    // These reads start from the row owner even when all answer values
+    // come from a different pin. The relation is an explicit match condition.
+    if matches!(
+        c.end,
+        End::ItemPrice
+            | End::ModelPrice
+            | End::PinnedColumn
+            | End::PinnedSum
+            | End::BonusColumn
+            | End::BonusSum
+            | End::BonusOrder
+            | End::Related
+            | End::ParentStock
+    ) {
+        let owner = if c.end == End::ParentStock {
+            Thing::subtypes(ty("stock-owner"))
+        } else {
+            a.clone()
+        };
+        let base = if c.end == End::Related {
+            let sale = Thing::get(ty("sale"), attr("ticket"), number(0));
+            sale.and(sale.links(role("goods"), &owner)).step()
+        } else {
+            owner.step()
+        };
+        let base = if !c.ops.is_empty() {
+            s
+        } else if c.window == Window::Before {
+            window(base, &owner, "item-id")
+        } else if c.window == Window::BuyerStock {
+            base.sort(vec![(
+                owner.field(attr("stock")),
+                OrderDirection::Ascending,
+            )])
+            .limit(2)
+        } else {
+            base
+        };
+        let bonus = Value::function(
+            type_bridge_contract::id::FunctionId::new("bonus").unwrap(),
+            vec![Value::thing(&owner)],
+        );
+        let missing = Thing::get(ty("item"), attr("item-id"), number(999)).field(attr("stock"));
+        return match c.end {
+            End::PinnedSum => base.reduce(
+                vec![],
+                vec![(Reducer::Count, None), (Reducer::Sum, Some(missing))],
+            ),
+            End::BonusSum => base.reduce(vec![], vec![(Reducer::Sum, Some(bonus))]),
+            End::BonusOrder => base
+                .sort(vec![(bonus, OrderDirection::Ascending)])
+                .limit(2)
+                .reduce(
+                    vec![],
+                    vec![(Reducer::Sum, Some(owner.field(attr("item-id"))))],
+                ),
+            end => {
+                let value = match end {
+                    End::PinnedColumn => missing,
+                    End::BonusColumn => bonus,
+                    End::ParentStock => owner.field(attr("stock")),
+                    _ => owner.field(attr("price")),
+                };
+                let mut cols = vec![];
+                if matches!(end, End::ModelPrice | End::PinnedColumn) {
+                    cols.push(Column::Model(owner));
+                }
+                cols.push(Column::Value(value));
+                plan(&[base, select(cols)])
+            }
+        };
+    }
     if c.ops.is_empty() && c.window != Window::Price {
         last = b;
         key = "stock";
@@ -346,6 +422,15 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
                 vec![(Reducer::Sum, Some(note.field(attr("amount"))))],
             )
         }
+        End::ItemPrice
+        | End::ModelPrice
+        | End::PinnedColumn
+        | End::PinnedSum
+        | End::BonusColumn
+        | End::BonusSum
+        | End::BonusOrder
+        | End::Related
+        | End::ParentStock => unreachable!("handled above"),
         End::Models | End::Select | End::SelectItem | End::Pair => s,
         End::Count => s.count(),
         End::Exists => s.exists(),

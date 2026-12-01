@@ -1,8 +1,15 @@
-//! Section 13 and the step reference’s named diagnostics. Match the seed,
-//! project identities per write, then project the answer. No plan types.
-use super::cases::{Case, End, Op::*, Pin, Read::*, Window};
-use super::data::{Answer, Model, Observation, seed};
-use std::collections::BTreeSet;
+//! Sections 13 and 14 interpreted on the fixture's logical identities.
+//! No step API, lowered plan, or provider output enters a build decision.
+use super::{
+    cases::{Case, End, Pin, Window},
+    data::{Answer, Model, Observation, seed},
+    schema::{self, Cardinality},
+    spec::{self, Aggregate, Column, Condition, Field, Slice, Statement, Value, Var, Write},
+};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
+};
 
 #[derive(Clone, serde::Serialize)]
 pub enum Decision {
@@ -14,7 +21,7 @@ pub enum Decision {
     ByIid(Observation, usize),
 }
 
-fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
+fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
     let mut points = BTreeSet::new();
     let mut codes = BTreeSet::new();
     let mut refuse = |point, code| {
@@ -22,456 +29,400 @@ fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
         codes.insert(code);
     };
     let split = "query_plan_step_write_multiplies";
+    // 13.1: windows belong before all writes or after all writes.
     if c.window == Window::Between {
         refuse(1, split);
     }
-    if c.a == Pin::NonKey {
-        refuse(2, "query_plan_step_get_non_key");
+    for v in &s.sources {
+        if v.pin(c) == Pin::NonKey && schema::cardinality(v.ty(), "price") != Cardinality::Key {
+            refuse(2, "query_plan_step_get_non_key");
+        }
     }
+    let groups = match &s.answer {
+        spec::Answer::Reduce(g, _) => g.as_slice(),
+        _ => &[],
+    };
+    let outputs = s.answer.values();
+    let models = s.answer.models();
+    let mut earlier = BTreeSet::<Field>::new();
+    let mut created = BTreeSet::new();
+    let mut deleted = BTreeSet::new();
     let mut shared = None;
     let mut once = false;
-    for &(a, b) in reads {
-        let keys = (a && c.a == Pin::All, b && c.b == Pin::All);
-        if keys == (false, false) {
-            once = true;
-        } else if once || shared.replace(keys).is_some_and(|k| k != keys) {
-            refuse(2, split);
-        }
-    }
-    if c.ops.contains(&Set(Other)) && c.b == Pin::All
-        || c.ops
+    let guards: BTreeSet<_> = s
+        .conditions
+        .iter()
+        .flat_map(|(_, cond)| cond.fields())
+        .collect();
+    let distinct = |a: Var, b: Var| {
+        (!schema::is_a(a.ty(), b.ty()) && !schema::is_a(b.ty(), a.ty()))
+            || a.key_literal(c)
+                .zip(b.key_literal(c))
+                .is_some_and(|(x, y)| x != y)
+    };
+    let multi = |f: Field| schema::cardinality(f.0.ty(), f.1) == Cardinality::Many;
+    for i in 0..=s.writes.len() {
+        let stage = s.writes.get(i);
+        let mut reads: Vec<Field> = s
+            .conditions
             .iter()
-            .any(|op| matches!(op, Set(Multi) | Insert(Multi) | Put(Multi)))
-    {
-        refuse(3, split);
-    }
-    // Section 14.4: stock, price and balance are nullable in this schema.
-    // A write may use them only when its owner's leading conditions bind them.
-    let uses_item = reads.iter().any(|r| r.0);
-    let joined = uses_item && reads.iter().any(|r| r.1);
-    let price = joined
-        || c.filter.is_some() && uses_item
-        || c.ops.iter().any(|op| matches!(op, Link | Unlink));
-    let stock = c.ops.contains(&Purchase) || c.ops.contains(&ConditionalPrice);
-    let buyer_stock = c.ops.contains(&IncrementBuyerStock {
-        require_stock: true,
-    });
-    if c.ops.iter().any(|op| match op {
-        Set(read) | Insert(read) | Put(read) => match read {
-            Own => !price,
-            Other | Both => !joined,
-            Increment | Decrement => !stock,
-            Literal | Multi => false,
-        },
-        Charge => !joined,
-        CopyStockToPrice => true,
-        CopyStockToBalance | CopyBuyerStock | IncrementBuyerStock { .. } => !buyer_stock,
-        _ => false,
-    }) {
-        refuse(4, "query_plan_expression_optional_input");
-    }
-    if matches!(c.ops.last(), Some(Insert(_) | Put(_) | Purchase | PutSale))
-        && (c.end == End::Sum || c.window == Window::After)
-    {
-        refuse(3, "query_plan_write_binding_not_fresh");
-    }
-    let mut stock_written = false;
-    let mut balance_written = false;
-    for op in &c.ops {
-        let reads_written = match op {
-            Set(r) | Insert(r) | Put(r) => match r {
-                Increment | Decrement => stock_written,
-                Other | Both => balance_written,
-                _ => false,
-            },
-            Charge => balance_written,
-            ConditionalPrice => stock_written,
-            CopyStockToPrice => stock_written && c.a != Pin::Key,
-            _ => false,
-        };
-        if reads_written {
-            refuse(3, "query_plan_step_write_value");
+            .filter(|(pos, _)| *pos == i)
+            .flat_map(|(_, p)| p.fields())
+            .collect();
+        let mut values = Vec::new();
+        if i == 0 {
+            values.extend(s.before.values());
         }
-        stock_written |= matches!(op, Set(_) | Clear);
-        balance_written |= matches!(op, Charge);
+        if let Some(w) = stage {
+            // 13.2: every nonempty unpinned tuple is the same; once-only stages come last.
+            let tuple: BTreeSet<_> = w
+                .sources()
+                .into_iter()
+                .filter(|v| v.pin(c) == Pin::All)
+                .collect();
+            if tuple.is_empty() {
+                once = true;
+            } else if once
+                || shared
+                    .replace(tuple.clone())
+                    .is_some_and(|old| old != tuple)
+            {
+                refuse(2, split);
+            }
+            if let Some(value) = w.value() {
+                values.push(value);
+                // 13.3: a set's input is single for its target.
+                if let Write::Set(target, _) = w
+                    && value
+                        .owners()
+                        .iter()
+                        .any(|&v| v != target.0 && v.pin(c) == Pin::All)
+                {
+                    refuse(3, split);
+                }
+                for f in value.fields() {
+                    // 14.4: required on the owner or proved by a mandatory condition.
+                    if schema::cardinality(f.0.ty(), f.1) != Cardinality::Key
+                        && !guards.contains(&f)
+                    {
+                        refuse(4, "query_plan_expression_optional_input");
+                    }
+                }
+            }
+            // 13.4: put stands alone and answers only its writes; clears/unlinks finish a write.
+            if matches!(w, Write::Create { put: true, .. })
+                && (s.writes.len() != 1 || models.iter().any(|v| *v != w.result()))
+                || matches!(w, Write::Clear(_) | Write::Link { unlink: true, .. })
+                    && i + 1 < s.writes.len()
+            {
+                refuse(4, split);
+            }
+        } else {
+            values.extend(outputs.iter().copied());
+            values.extend(s.after.values());
+            reads.extend(groups.iter().copied());
+        }
+        for v in values {
+            // 13.3 and 14.5: write operands, sort terms, scalar columns and reducer arguments are single.
+            // A schema function hides its field reads in a writing statement (13.3).
+            if !s.writes.is_empty() && matches!(v, Value::Bonus(_)) {
+                refuse(3, split);
+            }
+            for f in v.fields() {
+                if multi(f) {
+                    refuse(
+                        5,
+                        if stage.is_some() {
+                            "query_plan_step_write_multiplies"
+                        } else {
+                            "non_scalar_order_field"
+                        },
+                    );
+                }
+                reads.push(f);
+            }
+        }
+        // 13.3 and 14.3: include the fields in a condition at its first mention.
+        for f in reads {
+            if created.contains(&f.0) {
+                refuse(3, "query_plan_write_binding_not_fresh");
+            }
+            if earlier.iter().any(|e| e.1 == f.1 && !distinct(e.0, f.0)) {
+                refuse(3, "query_plan_step_write_value");
+            }
+        }
+        if let Some(w) = stage {
+            earlier.extend(w.changed_field());
+            match w {
+                Write::Create { result, .. } => {
+                    created.insert(*result);
+                }
+                Write::Delete(v) => {
+                    deleted.insert(*v);
+                }
+                _ => {}
+            }
+        }
     }
-    if c.end == End::SumPinnedStock && stock_written && c.a != Pin::Key {
-        refuse(3, "query_plan_step_write_value");
-    }
-    // Section 14.9: a deleting statement counts rows or answers its deleted
-    // models. A sort after deletion reads a key to shape that answer.
-    let count = matches!(c.end, End::Count | End::Reduce);
-    let deleted_models = c.ops.last() == Some(&Delete)
-        && matches!(c.end, End::Models | End::Select | End::First | End::One);
-    if c.ops.contains(&Delete)
-        && (!count && !deleted_models || matches!(c.window, Window::After | Window::AfterInput))
-    {
-        refuse(9, "query_plan_step_write_value");
-    }
-    if c.end == End::MaxTag {
-        refuse(5, "non_scalar_order_field");
-    }
-    if c.ops.iter().enumerate().any(|(i, op)| match op {
-        Put(_) | PutSale => c.ops.len() != 1,
-        Clear | Unlink => i + 1 != c.ops.len(),
-        _ => false,
-    }) || matches!(c.ops.last(), Some(Put(_) | PutSale))
-        && matches!(c.end, End::Pair | End::SelectItem)
-    {
-        refuse(4, split);
-    }
-    if c.ops.len() > 1
-        && c.ops.last() == Some(&Delete)
-        && matches!(c.end, End::Models | End::First | End::One)
-    {
-        refuse(4, "query_plan_fetch_delete_prefix");
-    }
-    if c.end == End::Exists {
+    // 13.5: writing statements have no exists answer.
+    if !s.writes.is_empty() && matches!(s.answer, spec::Answer::Exists) {
         refuse(5, split);
     }
-    if c.end == End::Select && c.ops.last() == Some(&Delete) {
-        refuse(5, "query_plan_fetch_not_last");
+    if !deleted.is_empty() {
+        // 14.9: count (including reduce count) or the deleted models; a post-delete sort reads a value.
+        let count = matches!(&s.answer, spec::Answer::Count)
+            || matches!(&s.answer,spec::Answer::Reduce(g,a) if g.is_empty() && a.iter().all(|r|matches!(r,Aggregate::Count)));
+        let snapshots =
+            !models.is_empty() && models.iter().all(|v| deleted.contains(v)) && outputs.is_empty();
+        if (!count && !snapshots) || !s.after.sort.is_empty() {
+            refuse(9, "query_plan_step_write_value");
+        }
+        if snapshots && s.writes.len() > 1 {
+            refuse(4, "query_plan_fetch_delete_prefix");
+        }
     }
     (!codes.is_empty()).then_some(Decision::Refuse { points, codes })
 }
 
-#[derive(Clone, Copy)]
-struct Row {
-    item: usize,
-    buyer: usize,
-    a: i64,
-    b: i64,
+type Row = BTreeMap<Var, usize>;
+type Db = Vec<Option<Model>>;
+fn ty(m: &Model) -> &'static str {
+    match m {
+        Model::Item { .. } => "item",
+        Model::Buyer { .. } => "buyer",
+        Model::Note(_) => "note",
+        Model::NamedNote(..) => "named-note",
+        Model::Sale { .. } => "sale",
+    }
 }
-
-fn matches(c: &Case, initial: &[Model], uses_a: bool, uses_b: bool) -> Vec<Row> {
-    let mut rows = vec![];
-    for (item, m) in initial.iter().enumerate() {
-        let Model::Item {
-            id: a,
-            price,
-            stock,
-            ..
-        } = *m
-        else {
-            continue;
-        };
-        if a != 1 && (!uses_a || c.a != Pin::All) {
-            continue;
+fn numbers(m: &Model, k: &str) -> Vec<i64> {
+    match (m, k) {
+        (Model::Item { id, .. }, "item-id") | (Model::Buyer { id, .. }, "buyer-id") => vec![*id],
+        (Model::Item { price, .. }, "price") => price.iter().copied().collect(),
+        (Model::Item { stock, .. } | Model::Buyer { stock, .. }, "stock") => {
+            stock.iter().copied().collect()
         }
-        for (buyer, m) in initial.iter().enumerate() {
-            let Model::Buyer {
-                id: b,
-                balance,
-                stock: buyer_stock,
-            } = *m
-            else {
-                continue;
-            };
-            if c.ops.contains(&IncrementBuyerStock {
-                require_stock: true,
-            }) && buyer_stock.is_none()
-            {
-                continue;
-            }
-            if b != 1 && (!uses_b || c.b != Pin::All) {
-                continue;
-            }
-            if uses_a && uses_b && balance < price
-                || c.ops.contains(&Purchase) && stock.is_none_or(|n| n <= 0)
-                || c.ops.contains(&ConditionalPrice) && stock.is_none_or(|n| n <= 5)
-            {
-                continue;
-            }
-            if let Some(floor) = c.filter {
-                let minimum = if uses_a {
-                    price
-                } else if uses_b {
-                    b
-                } else {
-                    0
-                };
-                if !initial.iter().any(
-                    |m| matches!(m,Model::Buyer{balance,..} if *balance>floor && *balance>minimum),
-                ) {
-                    continue;
+        (Model::Item { tags, .. }, "tag") => tags.clone(),
+        (Model::Buyer { balance, .. }, "balance") => vec![*balance],
+        (Model::Note(v) | Model::NamedNote(_, v), "amount") => vec![*v],
+        (Model::Sale { ticket, .. }, "ticket") => vec![*ticket],
+        _ => panic!("unknown fixture field {}.{k}", ty(m)),
+    }
+}
+fn candidates<'a>(db: &'a Db, c: &'a Case, v: Var) -> impl Iterator<Item = usize> + 'a {
+    db.iter().enumerate().filter_map(move |(idx, m)| {
+        let m = m.as_ref()?;
+        if !schema::is_a(ty(m), v.ty()) {
+            return None;
+        }
+        if v == Var::Named {
+            return matches!(m,Model::NamedNote(k,_) if k=="alpha").then_some(idx);
+        }
+        let k = v.key_literal(c).or((v.pin(c) == Pin::Iid).then_some(1));
+        k.is_none_or(|k| numbers(m, v.key().1).contains(&k))
+            .then_some(idx)
+    })
+}
+fn values(db: &Db, c: &Case, row: &Row, f: Field) -> Vec<i64> {
+    let idx = row
+        .get(&f.0)
+        .copied()
+        .or_else(|| candidates(db, c, f.0).next());
+    idx.and_then(|i| db[i].as_ref())
+        .map(|m| numbers(m, f.1))
+        .unwrap_or_default()
+}
+fn scalar(db: &Db, c: &Case, row: &Row, v: Value) -> Option<i64> {
+    let get = |f| values(db, c, row, f).first().copied();
+    Some(match v {
+        Value::Literal(n) => n,
+        Value::Field(f) => get(f)?,
+        Value::Add(f, n) => get(f)? + n,
+        Value::Sum(a, b) => get(a)? + get(b)?,
+        Value::Sub(a, b) => get(a)? - get(b)?,
+        Value::Bonus(owner) => get(owner.field("stock"))? + 1,
+    })
+}
+fn matches(c: &Case, s: &Statement, db: &Db) -> Vec<Row> {
+    let mut rows = vec![Row::new()];
+    // 14.1: bind only step row sources. Answer-only pins are looked up when projecting.
+    for &v in &s.sources {
+        rows = rows
+            .into_iter()
+            .flat_map(|r| {
+                candidates(db, c, v).map(move |i| {
+                    let mut r = r.clone();
+                    r.insert(v, i);
+                    r
+                })
+            })
+            .collect();
+    }
+    rows.retain(|r| {
+        s.conditions.iter().all(|(_, cond)| {
+            let val = |v| scalar(db, c, r, v);
+            match *cond {
+                Condition::Present(f) => !values(db, c, r, f).is_empty(),
+                Condition::AtLeast(a, b) => val(Value::Field(a))
+                    .zip(val(Value::Field(b)))
+                    .is_some_and(|(a, b)| a >= b),
+                Condition::Greater(a, b) => {
+                    val(Value::Field(a)).zip(val(b)).is_some_and(|(a, b)| a > b)
+                }
+                Condition::Links(rel, role, player) => {
+                    let Some(Model::Sale { goods, .. }) = &db[r[&rel]] else {
+                        unreachable!()
+                    };
+                    role == "goods"
+                        && values(db, c, r, player.key())
+                            .iter()
+                            .any(|k| goods.contains(k))
                 }
             }
-            rows.push(Row { a, b, item, buyer });
+        })
+    });
+    // A condition witness is existential once the writing statement projects its input tuple.
+    if !s.writes.is_empty() {
+        for r in &mut rows {
+            r.remove(&Var::Gate);
         }
-    }
-    if c.window == Window::Before {
-        rows = rows.into_iter().skip(1).take(1).collect();
+        let mut seen = BTreeSet::new();
+        rows.retain(|r| seen.insert(r.clone()));
     }
     rows
 }
+fn window<'a>(rows: &mut Vec<Row>, s: &Slice, db: &Db, c: &Case, iid: &impl Fn(&Model) -> &'a str) {
+    if !s.sort.is_empty() {
+        rows.sort_by(|a, b| {
+            for &(v, desc) in &s.sort {
+                let ord = scalar(db, c, a, v).cmp(&scalar(db, c, b, v));
+                if ord != Ordering::Equal {
+                    return if desc { ord.reverse() } else { ord };
+                }
+            }
+            // 14.6: numeric keys may tie; TypeDB's last key is row identity.
+            let ids = |r: &Row| {
+                r.values()
+                    .filter_map(|i| db[*i].as_ref().map(iid))
+                    .collect::<Vec<_>>()
+            };
+            ids(a).cmp(&ids(b))
+        });
+    }
+    rows.drain(..s.offset.min(rows.len()));
+    if let Some(n) = s.limit {
+        rows.truncate(n);
+    }
+}
 
-pub fn evaluate<'a>(c: &Case, item_iid: impl Fn(i64) -> &'a str) -> Decision {
-    // Coordinates of the matched row that each stage reads. The sale in
-    // a link/unlink is always keyed. Conditions only filter the input.
-    let reads: Vec<_> = c
-        .ops
-        .iter()
-        .map(|op| {
-            let a = !matches!(
-                op,
-                Insert(Literal | Other)
-                    | Put(Literal | Other)
-                    | CopyStockToPrice
-                    | SetBuyerBalance
-                    | IncrementBuyerStock { .. }
-                    | CopyBuyerStock
-                    | CopyIdToPrice
-                    | CopyStockToBalance
-            );
-            let b = matches!(
-                op,
-                Charge
-                    | SetBuyerBalance
-                    | IncrementBuyerStock { .. }
-                    | CopyBuyerStock
-                    | CopyStockToBalance
-                    | Purchase
-                    | PutSale
-                    | Set(Other)
-                    | Insert(Other | Both)
-                    | Put(Other | Both)
-            );
-            (a, b)
-        })
-        .collect();
-    if let Some(refused) = refusal(c, &reads) {
-        return refused;
+pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
+    let s = c.describe();
+    if let Some(d) = refusal(c, &s) {
+        return d;
     }
     let initial = seed();
-    let second_item = || {
-        initial
-            .iter()
-            .position(|m| matches!(m, Model::Item { id: 2, .. }))
-            .unwrap()
-    };
-    let mut rows = matches(
-        c,
-        &initial,
-        c.window == Window::Price || reads.iter().any(|r| r.0),
-        reads.iter().any(|r| r.1),
-    );
-    if c.window == Window::Price {
-        rows.sort_by_key(|row| {
-            let Model::Item { price, .. } = initial[row.item] else {
-                unreachable!()
+    let mut db: Db = initial.iter().cloned().map(Some).collect();
+    let mut rows = matches(c, &s, &db);
+    window(&mut rows, &s.before, &db, c, &iid);
+    let mut deleted = BTreeMap::new();
+    for w in &s.writes {
+        let mut seen = BTreeSet::new();
+        rows.retain_mut(|r| {
+            let val = w
+                .value()
+                .map(|v| scalar(&db, c, r, v).expect("guaranteed write input"));
+            let sources = w.sources();
+            let tuple = match w {
+                Write::Create {
+                    put: true, players, ..
+                } => players.iter().map(|(_, p)| r[p]).collect(),
+                _ => sources.iter().map(|p| r[p]).collect::<Vec<_>>(),
             };
-            (std::cmp::Reverse(price), item_iid(row.a))
-        });
-        rows.truncate(1);
-    }
-    let mut db: Vec<Option<Model>> = initial.iter().cloned().map(Some).collect();
-    let mut answer = vec![];
-    let mut snapshots = db.clone();
-    for (i, (&op, &(ra, rb))) in c.ops.iter().zip(&reads).enumerate() {
-        let mut written = BTreeSet::new();
-        answer.clear();
-        for row in &rows {
-            let (a, b, item, buyer) = (row.a, row.b, row.item, row.buyer);
-            let (price, stock) = match &db[item] {
-                Some(Model::Item { price, stock, .. }) => (Some(*price), *stock),
-                _ => (None, None),
-            };
-            let (balance, buyer_stock) = match &db[buyer] {
-                Some(Model::Buyer { balance, stock, .. }) => (*balance, *stock),
-                _ => unreachable!("matched buyer"),
-            };
-            let value = |r| match r {
-                Literal => 70 + i as i64,
-                Own => price.expect("live item"),
-                Other => balance,
-                Both => price.expect("live item") + balance,
-                Increment => stock.unwrap() + 1,
-                Decrement => stock.unwrap() - 1,
-                Multi => unreachable!(),
-            };
-            let k = match op {
-                Put(r) => (value(r), 0, 0),
-                PutSale => (10 + a, b, a),
-                _ => (if ra { a } else { 0 }, if rb { b } else { 0 }, 0),
-            };
-            if !written.insert(k) {
-                continue;
+            let put = matches!(w, Write::Create { put: true, .. });
+            if !seen.insert((tuple, if put { val } else { None })) {
+                return false;
             }
-            let sale = |db: &[Option<Model>], key| {
-                db.iter()
-                    .position(|m| matches!(m,Some(Model::Sale {ticket,..}) if *ticket == key))
-                    .unwrap()
-            };
-            let idx = match op {
-                IncrementBuyerStock { .. } => {
-                    let Some(Model::Buyer { stock, .. }) = &mut db[buyer] else {
-                        unreachable!()
-                    };
-                    *stock = Some(buyer_stock.expect("guarded buyer stock") + 1);
-                    buyer
-                }
-                SetBuyerBalance | CopyBuyerStock => {
-                    let Some(Model::Buyer { balance, .. }) = &mut db[buyer] else {
-                        unreachable!()
-                    };
-                    *balance = if op == CopyBuyerStock {
-                        buyer_stock.expect("guarded stock")
-                    } else {
-                        7
-                    };
-                    buyer
-                }
-                ConditionalPrice => {
-                    let Some(Model::Item { price, .. }) = &mut db[item] else {
-                        unreachable!()
-                    };
-                    *price = 8;
-                    item
-                }
-                Set(_) | Clear => {
-                    let Some(Model::Item { stock, .. }) = &mut db[item] else {
-                        unreachable!()
-                    };
-                    *stock = if let Set(r) = op {
-                        Some(value(r))
-                    } else {
-                        None
-                    };
-                    item
-                }
-                Insert(r) | Put(r) => {
-                    let note = Some(Model::Note(value(r)));
-                    let existing = db.iter().position(|v| *v == note);
-                    if let (Put(_), Some(idx)) = (op, existing) {
-                        idx
-                    } else {
-                        db.push(note);
-                        db.len() - 1
+            match w {
+                Write::Set(f, _) | Write::Clear(f) => match (db[r[&f.0]].as_mut().unwrap(), f.1) {
+                    (Model::Item { stock, .. } | Model::Buyer { stock, .. }, "stock") => {
+                        *stock = val
                     }
+                    (Model::Item { price, .. }, "price") => *price = val,
+                    (Model::Buyer { balance, .. }, "balance") => *balance = val.unwrap(),
+                    _ => unreachable!(),
+                },
+                Write::Create {
+                    result,
+                    field,
+                    players,
+                    ..
+                } => {
+                    let n = val.unwrap();
+                    let m = match field.1 {
+                        "amount" => Model::Note(n),
+                        "ticket" => {
+                            let key = |role| {
+                                let v = players.iter().find(|(k, _)| *k == role).unwrap().1;
+                                values(&db, c, r, v.key())[0]
+                            };
+                            Model::Sale {
+                                ticket: n,
+                                buyer: key("buyer"),
+                                goods: vec![key("goods")],
+                            }
+                        }
+                        _ => unreachable!(),
+                    };
+                    let idx = db
+                        .iter()
+                        .position(|v| put && v.as_ref() == Some(&m))
+                        .unwrap_or_else(|| {
+                            db.push(Some(m));
+                            db.len() - 1
+                        });
+                    r.insert(*result, idx);
                 }
-                Delete => {
+                Write::Delete(v) => {
+                    let idx = r[v];
+                    let m = db[idx].take().unwrap();
+                    let id = numbers(&m, v.key().1)[0];
+                    deleted.insert(idx, m);
                     for m in db.iter_mut().flatten() {
                         if let Model::Sale { goods, .. } = m {
-                            goods.retain(|id| *id != a);
+                            goods.retain(|i| *i != id);
                         }
                     }
-                    item
                 }
-                Link | Unlink => {
-                    let idx = sale(&db, if op == Link { 1 + i as i64 } else { 0 });
-                    let Some(Model::Sale { goods, .. }) = &mut db[idx] else {
+                Write::Link {
+                    relation,
+                    player,
+                    unlink,
+                } => {
+                    let k = values(&db, c, r, player.key())[0];
+                    let Some(Model::Sale { goods, .. }) = &mut db[r[relation]] else {
                         unreachable!()
                     };
-                    if op == Link {
-                        goods.push(a);
-                        goods.sort_unstable();
+                    if *unlink {
+                        goods.retain(|n| *n != k);
                     } else {
-                        goods.retain(|id| *id != a);
+                        goods.push(k);
+                        goods.sort();
                     }
-                    idx
                 }
-                CopyStockToPrice | CopyIdToPrice => {
-                    let idx = second_item();
-                    let Some(Model::Item { id, stock, .. }) = db[idx] else {
-                        unreachable!()
-                    };
-                    let Some(Model::Item { price, .. }) = &mut db[idx] else {
-                        unreachable!()
-                    };
-                    *price = if op == CopyStockToPrice {
-                        stock.expect("guarded stock")
-                    } else {
-                        id
-                    };
-                    idx
-                }
-                Charge | CopyStockToBalance => {
-                    let Some(Model::Buyer {
-                        balance: target,
-                        stock,
-                        ..
-                    }) = &mut db[buyer]
-                    else {
-                        unreachable!()
-                    };
-                    *target = if op == Charge {
-                        balance - price.expect("live item")
-                    } else {
-                        stock.expect("guarded stock")
-                    };
-                    buyer
-                }
-                Purchase | PutSale => {
-                    db.push(Some(Model::Sale {
-                        ticket: if op == Purchase { 9 } else { 10 + a },
-                        buyer: b,
-                        goods: vec![a],
-                    }));
-                    db.len() - 1
-                }
-            };
-            answer.push(match c.end {
-                End::SelectItem => vec![item],
-                End::Pair => vec![idx, item],
-                _ => vec![idx],
-            });
-            if op == Delete {
-                snapshots[item] = db[item].take();
             }
+            true
+        });
+    }
+    if let Some(last) = s.writes.last() {
+        let mut cols = s.answer.models();
+        if cols.is_empty() {
+            cols.push(last.result());
         }
+        let mut seen = BTreeSet::new();
+        rows.retain(|r| seen.insert(cols.iter().map(|v| r[v]).collect::<Vec<_>>()));
     }
-    if c.ops.is_empty() && c.window == Window::Price {
-        answer = rows.iter().map(|row| vec![row.item]).collect();
-    } else if c.ops.is_empty() {
-        let mut buyers: Vec<_> = initial
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, m)| match m {
-                Model::Buyer { stock, .. } => Some((*stock, idx)),
-                _ => None,
-            })
-            .collect();
-        if c.window == Window::BuyerStock {
-            buyers.sort_unstable();
-            buyers.truncate(2);
-        }
-        answer = buyers.into_iter().map(|(_, idx)| vec![idx]).collect();
-    }
-    answer.sort_unstable();
-    answer.dedup();
-    let deleted = c.ops.last() == Some(&Delete);
-    let mut models: Vec<Vec<_>> = answer
-        .iter()
-        .map(|tuple| {
-            tuple
-                .iter()
-                .map(|&idx| {
-                    (
-                        if deleted { &snapshots[idx] } else { &db[idx] }
-                            .as_ref()
-                            .unwrap()
-                            .clone(),
-                        deleted,
-                    )
-                })
-                .collect()
-        })
-        .collect();
-    let mut iid_offset = None;
-    if matches!(c.window, Window::After | Window::AfterInput) {
-        models.sort(); // sort by the returned model's key (amount for a note)
-        if c.end == End::Models && models.len() > 1 && models[0] == models[1] {
-            // Identical created models still have distinct provider IIDs.
-            models.truncate(1);
-            iid_offset = Some(1);
-        } else {
-            models = models.into_iter().skip(1).take(1).collect();
-        }
-    }
-    if c.end == End::First && models.len() > 1 {
-        iid_offset = Some(0);
-    }
-    if c.end == End::One && models.len() != 1 {
+    window(&mut rows, &s.after, &db, c, &iid);
+    if c.end == End::One && rows.len() != 1 {
         return Decision::Run(Observation {
             state: initial,
             removed_from_seed: vec![],
@@ -479,172 +430,116 @@ pub fn evaluate<'a>(c: &Case, item_iid: impl Fn(i64) -> &'a str) -> Decision {
             committed: false,
         });
     }
-    let answer = match c.end {
-        End::GroupTags | End::TiedCount | End::TiedPrices | End::UnsortedCount => {
-            let mut items: Vec<_> = db
-                .iter()
-                .flatten()
-                .filter_map(|m| match m {
-                    Model::Item {
-                        id, price, tags, ..
-                    } => Some((*id, *price, tags)),
-                    _ => None,
-                })
-                .collect();
-            if c.end == End::TiedPrices {
-                items.sort_by_key(|(id, price, _)| (*price, std::cmp::Reverse(*id), item_iid(*id)));
-            } else if c.end == End::TiedCount {
-                items.sort_by_key(|(id, price, _)| (std::cmp::Reverse(*price), item_iid(*id)));
-            }
-            match c.end {
-                End::TiedCount => Answer::Count(items.iter().take(2).count()),
-                End::TiedPrices => Answer::AggregateRows(vec![vec![Some(items[0].0)]]),
-                End::UnsortedCount => Answer::Count(items.iter().skip(1).take(1).count()),
-                _ => {
-                    items.sort_by_key(|(id, _, _)| *id);
-                    let mut counts = std::collections::BTreeMap::new();
-                    for (_, _, tags) in items.iter().filter(|(_, _, tags)| !tags.is_empty()).take(1)
-                    {
-                        for &v in *tags {
-                            *counts.entry(v).or_insert(0) += 1;
-                        }
-                    }
-                    Answer::AggregateRows(
-                        counts
-                            .into_iter()
-                            .map(|(v, n)| vec![Some(v), Some(n)])
-                            .collect(),
-                    )
-                }
-            }
-        }
-        End::SubtypeAmounts | End::NamedAmount => Answer::Reduce(
-            db.iter()
-                .flatten()
-                .filter_map(|m| match m {
-                    Model::NamedNote(name, v)
-                        if c.end == End::SubtypeAmounts || name == "alpha" =>
-                    {
-                        Some(v)
-                    }
-                    Model::Note(v) if c.end == End::SubtypeAmounts => Some(v),
-                    _ => None,
-                })
-                .sum(),
-        ),
-        End::MaxTag => unreachable!("multi-valued argument refused"),
-        End::ComputedStock => Answer::Reduce(
-            models
-                .iter()
-                .filter_map(|row| match row[0].0 {
-                    Model::Item { stock, .. } | Model::Buyer { stock, .. } => stock.map(|s| s + 1),
-                    _ => None,
-                })
-                .sum(),
-        ),
-        End::ItemId => Answer::AggregateRows(rows.iter().map(|row| vec![Some(row.a)]).collect()),
-        End::StockColumn => {
-            let mut rows: Vec<_> = models
-                .iter()
-                .map(|row| match row[0].0 {
-                    Model::Buyer { stock, .. } => vec![stock],
-                    _ => unreachable!(),
-                })
-                .collect();
-            rows.sort();
-            Answer::AggregateRows(rows)
-        }
-        End::GroupStock => {
-            let mut counts = std::collections::BTreeMap::new();
-            for row in &models {
-                if let Model::Buyer { stock: Some(v), .. } = row[0].0 {
-                    *counts.entry(v).or_insert(0) += 1;
-                }
-            }
-            Answer::AggregateRows(
-                counts
-                    .into_iter()
-                    .map(|(v, n)| vec![Some(v), Some(n)])
-                    .collect(),
-            )
-        }
-        End::Count => Answer::Count(models.len()),
-        End::Reduce => Answer::Reduce(models.len() as i64),
-        End::SumPinnedStock => {
-            let Model::Item { stock, .. } = *db[second_item()].as_ref().unwrap() else {
-                unreachable!()
+    let mut by_iid = None;
+    if c.end == End::First && rows.len() > 1 {
+        by_iid = Some(0);
+    }
+    // 14.2, 14.7 and 14.8: cells preserve the fixed rows. Only group keys select groups.
+    let answer = match &s.answer {
+        spec::Answer::Count => Answer::Count(rows.len()),
+        spec::Answer::Exists => Answer::Exists(!rows.is_empty()),
+        spec::Answer::Columns(cols) => {
+            let model = |r: &Row, v| {
+                let i = r[&v];
+                (
+                    deleted.get(&i).or(db[i].as_ref()).unwrap().clone(),
+                    deleted.contains_key(&i),
+                )
             };
-            Answer::Reduce(models.len() as i64 * stock.unwrap_or(0))
-        }
-        End::StockTotals | End::StockTotalsByBuyer => {
-            let mut groups = std::collections::BTreeMap::<Option<i64>, Vec<Option<i64>>>::new();
-            if c.end == End::StockTotals {
-                groups.insert(None, vec![]);
-            }
-            for row in &models {
-                let Model::Buyer { id, stock, .. } = row[0].0 else {
-                    unreachable!()
-                };
-                groups
-                    .entry((c.end == End::StockTotalsByBuyer).then_some(id))
-                    .or_default()
-                    .push(stock);
-            }
-            Answer::AggregateRows(
-                groups
-                    .into_iter()
-                    .map(|(key, stocks)| {
-                        let mut row: Vec<_> = key.into_iter().map(Some).collect();
-                        row.extend([
-                            Some(stocks.len() as i64),
-                            Some(stocks.iter().flatten().sum()),
-                            stocks.into_iter().flatten().max(),
-                        ]);
-                        row
+            if cols.iter().all(|c| matches!(c, Column::Model(_))) {
+                let mut result: Vec<_> = rows
+                    .iter()
+                    .map(|r| s.answer.models().iter().map(|&v| model(r, v)).collect())
+                    .collect();
+                result.sort();
+                Answer::Models(result)
+            } else if cols.iter().all(|c| matches!(c, Column::Value(_))) {
+                let mut result: Vec<_> = rows
+                    .iter()
+                    .map(|r| {
+                        s.answer
+                            .values()
+                            .iter()
+                            .map(|&v| scalar(&db, c, r, v))
+                            .collect()
                     })
-                    .collect(),
-            )
+                    .collect();
+                result.sort();
+                Answer::AggregateRows(result)
+            } else {
+                let mut result: Vec<_> = rows
+                    .iter()
+                    .map(|r| {
+                        (
+                            model(r, s.answer.models()[0]),
+                            scalar(&db, c, r, s.answer.values()[0]),
+                        )
+                    })
+                    .collect();
+                result.sort();
+                Answer::ModelValues(result)
+            }
         }
-        End::Sum if c.window == Window::BuyerStock => Answer::Reduce(
-            models
-                .iter()
-                .filter_map(|row| match row[0].0 {
-                    Model::Buyer { stock, .. } => stock,
-                    _ => unreachable!(),
+        spec::Answer::Reduce(groups, aggs) => {
+            let mut buckets = BTreeMap::<Vec<Option<i64>>, Vec<&Row>>::new();
+            if groups.is_empty() {
+                buckets.insert(vec![], vec![]);
+            }
+            for r in &rows {
+                let mut keys = vec![vec![]];
+                for &f in groups {
+                    let vs = values(&db, c, r, f);
+                    keys = keys
+                        .into_iter()
+                        .flat_map(|k| {
+                            vs.iter().map(move |v| {
+                                let mut k = k.clone();
+                                k.push(Some(*v));
+                                k
+                            })
+                        })
+                        .collect();
+                }
+                for k in keys {
+                    buckets.entry(k).or_default().push(r);
+                }
+            }
+            let result: Vec<_> = buckets
+                .into_iter()
+                .map(|(mut key, rs)| {
+                    key.extend(aggs.iter().map(|a| match *a {
+                        Aggregate::Count => Some(rs.len() as i64),
+                        Aggregate::Sum(v) => {
+                            Some(rs.iter().filter_map(|r| scalar(&db, c, r, v)).sum())
+                        }
+                        Aggregate::Max(v) => rs.iter().filter_map(|r| scalar(&db, c, r, v)).max(),
+                    }));
+                    key
                 })
-                .sum(),
-        ),
-        End::Sum => Answer::Reduce(
-            models
-                .iter()
-                .map(|tuple| match tuple[0].0 {
-                    Model::Item { id, .. } | Model::Buyer { id, .. } => id,
-                    Model::Sale { ticket, .. } => ticket,
-                    Model::Note(n) | Model::NamedNote(_, n) => n,
-                })
-                .sum(),
-        ),
-        _ => {
-            models.sort();
-            Answer::Models(models)
+                .collect();
+            if groups.is_empty() && aggs.len() == 1 {
+                Answer::Reduce(result[0][0].unwrap())
+            } else {
+                Answer::AggregateRows(result)
+            }
         }
     };
-    let removed_from_seed = initial
-        .into_iter()
-        .zip(&db)
-        .filter_map(|(original, live)| live.is_none().then_some(original))
-        .collect();
     let mut state: Vec<_> = db.into_iter().flatten().collect();
     state.sort();
-    let observed = Observation {
+    let mut removed_from_seed: Vec<_> = deleted
+        .keys()
+        .filter_map(|i| initial.get(*i).cloned())
+        .collect();
+    removed_from_seed.sort();
+    let o = Observation {
         state,
         removed_from_seed,
         answer: Ok(answer),
         committed: true,
     };
-    if let Some(offset) = iid_offset {
-        Decision::ByIid(observed, offset)
+    if let Some(i) = by_iid {
+        Decision::ByIid(o, i)
     } else {
-        Decision::Run(observed)
+        Decision::Run(o)
     }
 }
