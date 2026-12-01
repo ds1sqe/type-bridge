@@ -419,12 +419,14 @@ impl Case {
                     vec![Count, Sum(stock), Max(stock)],
                 )
             }
-            End::GroupTags => {
+            End::GroupTags(other) => {
                 let tag = Item.field("tag");
                 conditions.push((0, Condition::Present(tag)));
                 before = Slice::window(Item.key());
                 before.offset = 0;
-                Answer::Reduce(vec![tag], vec![Count])
+                let mut groups = vec![tag];
+                groups.extend(other.map(|name| Second.field(name)));
+                Answer::Reduce(groups, vec![Count])
             }
             End::MaxTag => Answer::Reduce(vec![], vec![Count, Max(field(Item.field("tag")))]),
             End::TiedPrices => {

@@ -845,6 +845,45 @@ fn computed_sort_and_reducer_inputs_keep_nullable_fields() {
 }
 
 #[test]
+fn a_reduce_can_group_by_one_multi_valued_field() {
+    use type_bridge_contract::value::Cardinality;
+    let mut facts = schema_facts();
+    for name in ["price", "stock"] {
+        facts.push(SchemaFact::Annotation(
+            AnnotationFact::new(
+                AnnotationFactId::new(
+                    AnnotationSubjectId::Owns(owns(entity("item"), name)),
+                    AnnotationKindId::Card,
+                ),
+                SchemaAnnotationValue::Cardinality(Cardinality::new(0, None).unwrap()),
+            )
+            .unwrap(),
+        ));
+    }
+    let declared = declare(facts);
+    let item = Thing::exact(entity("item"));
+    let build_groups = |names: &[&str]| {
+        let groups = names
+            .iter()
+            .map(|name| item.field(attribute(name)))
+            .collect();
+        item.step()
+            .reduce(groups, vec![(Reducer::Count, None)])
+            .record()
+            .unwrap()
+            .builder
+            .build(&declared, semantics())
+    };
+    build_groups(&["price", "item-id"]).unwrap();
+    let err = build_groups(&["price", "stock"]).unwrap_err();
+    assert_eq!(err.code().as_str(), "non_scalar_order_field");
+    assert_eq!(
+        err.message(),
+        "a reduce may group by one multi-valued field"
+    );
+}
+
+#[test]
 fn a_delete_refuses_answer_reads_and_keeps_a_window_before_it() {
     let p = Thing::exact(entity("account"));
     let score = p.field(attribute("score"));

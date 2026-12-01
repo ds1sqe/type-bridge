@@ -39,6 +39,16 @@ use std::sync::Arc;
 #[path = "query_plan_canonical.rs"]
 mod canonical;
 
+/// How a step uses a field when checking its cardinality.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum FieldRead {
+    Required,
+    Selected,
+    GroupKey,
+    Sort,
+    Reducer,
+}
+
 /// The binding and field receiving a caller value. Use `"key"` for a
 /// positional key match, or the attribute label for comparisons and writes.
 #[derive(Clone, Debug)]
@@ -100,7 +110,8 @@ pub struct PlanBuilder {
     step_keys: BTreeSet<OwnsFactId>,
     step_sort: bool,
     step_disjoint_types: BTreeSet<(TypeId, TypeId)>,
-    step_fields: BTreeSet<(OwnsFactId, ErrorCode)>,
+    // Two row variables can read the same ownership independently.
+    step_fields: BTreeSet<(OwnsFactId, FieldRead, usize)>,
     step_write_inputs: BTreeSet<(BindingId, AttributeId)>,
     step_condition_count: usize,
     // Positions of step sort and answer reads, before canonicalization.
@@ -849,8 +860,8 @@ impl PlanBuilder {
         }
     }
 
-    pub(crate) fn step_field(&mut self, field: OwnsFactId, error: ErrorCode) {
-        self.step_fields.insert((field, error));
+    pub(crate) fn step_field(&mut self, field: OwnsFactId, usage: FieldRead, owner: usize) {
+        self.step_fields.insert((field, usage, owner));
     }
 
     pub(crate) fn step_write_input(&mut self, owner: BindingId, field: &AttributeId) {
@@ -938,7 +949,8 @@ impl PlanBuilder {
                     })
                 })
         };
-        for (field, code) in &self.step_fields {
+        let mut multi_group_fields = 0;
+        for (field, usage, _) in &self.step_fields {
             let (_, maximum) = index
                 .type_ownership_bounds(field.owner(), field.attribute(), &profile)
                 .ok_or_else(|| {
@@ -947,8 +959,24 @@ impl PlanBuilder {
                         ErrorCode::QUERY_PLAN_UNDECLARED_OWNS.message(),
                     )
                 })?;
-            if maximum.is_none_or(|n| n > 1) {
-                return Err(builder_error(*code, code.message()));
+            if maximum.is_some_and(|n| n <= 1) {
+                continue;
+            }
+            if *usage == FieldRead::GroupKey {
+                multi_group_fields += 1;
+                if multi_group_fields > 1 {
+                    return Err(builder_error(
+                        ErrorCode::NON_SCALAR_ORDER_FIELD,
+                        "a reduce may group by one multi-valued field",
+                    ));
+                }
+            } else {
+                let code = if self.writes() && *usage != FieldRead::Reducer {
+                    ErrorCode::QUERY_PLAN_STEP_WRITE_MULTIPLIES
+                } else {
+                    ErrorCode::NON_SCALAR_ORDER_FIELD
+                };
+                return Err(builder_error(code, code.message()));
             }
         }
         for (owner, field) in &self.step_write_inputs {

@@ -120,6 +120,11 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
         } else {
             values.extend(outputs.iter().copied());
             values.extend(s.after.values());
+            // 14.5: only one grouped field may contribute several values per row.
+            let multi_groups: BTreeSet<_> = groups.iter().copied().filter(|&f| multi(f)).collect();
+            if multi_groups.len() > 1 {
+                refuse(5, "non_scalar_order_field");
+            }
             reads.extend(groups.iter().copied());
         }
         for v in values {

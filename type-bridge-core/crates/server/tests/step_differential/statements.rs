@@ -374,12 +374,15 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
                 (Reducer::Max, Some(a.field(attr("tag")))),
             ],
         ),
-        End::GroupTags => a
-            .and(a.has(attr("tag")))
-            .step()
-            .sort(vec![(a.field(attr("item-id")), OrderDirection::Ascending)])
-            .limit(1)
-            .reduce(vec![a.field(attr("tag"))], vec![(Reducer::Count, None)]),
+        End::GroupTags(other) => {
+            let mut groups = vec![a.field(attr("tag"))];
+            groups.extend(other.map(|name| second().field(attr(name))));
+            a.and(a.has(attr("tag")))
+                .step()
+                .sort(vec![(a.field(attr("item-id")), OrderDirection::Ascending)])
+                .limit(1)
+                .reduce(groups, vec![(Reducer::Count, None)])
+        }
         End::ItemId => plan(&[s, select(vec![Column::Value(a.field(attr("item-id")))])]),
         End::TiedCount => a
             .step()

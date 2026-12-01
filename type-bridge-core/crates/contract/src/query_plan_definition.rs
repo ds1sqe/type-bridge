@@ -54,6 +54,7 @@ use expression::{ExprWire, numeric, operand_type};
 
 #[path = "query_plan_builder.rs"]
 mod builder;
+pub(crate) use builder::FieldRead;
 pub use builder::{BuildSelection, PlanBuilder, Site};
 #[path = "query_plan_bulk.rs"]
 mod bulk;

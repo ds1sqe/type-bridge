@@ -846,9 +846,10 @@ cell. A scalar function cell and an expression over a nullable input report
 input is refused with `non_scalar_order_field`.
 
 Group keys are required in the trailing match. A missing key contributes
-no group. A multi-valued key contributes once for each of its distinct
-values. Grouping affects the answer after the window and writes have
-consumed their rows.
+no group. A reduce may group by one multi-valued field alongside any
+number of single-valued keys. A second multi-valued field is refused with
+`non_scalar_order_field` at build. Each distinct value contributes to its
+group after the window and writes have consumed their rows.
 
 Sort keys use the same presence rule **before the sort**. A missing key
 sorts first ascending and last descending. Row IIDs break ties after the

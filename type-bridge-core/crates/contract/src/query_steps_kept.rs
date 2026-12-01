@@ -1,14 +1,7 @@
 //! The match projection and the identities that determine how often writes run.
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FieldRead {
-    Required,
-    Selected,
-    GroupKey,
-    Sort,
-    Reducer,
-}
+use crate::query_plan::FieldRead;
 
 #[derive(Default)]
 pub(super) struct Reads {
@@ -182,17 +175,11 @@ fn check_value(
                 let owner = flatten.thing(thing)?;
                 flatten.builder.step_write_input(owner, attribute);
             }
-            if usage != FieldRead::GroupKey {
-                flatten.builder.step_field(
-                    OwnsFactId::new(thing.type_id().clone(), attribute.clone())
-                        .expect("thing owner"),
-                    if writing && usage != FieldRead::Reducer {
-                        ErrorCode::QUERY_PLAN_STEP_WRITE_MULTIPLIES
-                    } else {
-                        ErrorCode::NON_SCALAR_ORDER_FIELD
-                    },
-                );
-            }
+            flatten.builder.step_field(
+                OwnsFactId::new(thing.type_id().clone(), attribute.clone()).expect("thing owner"),
+                usage,
+                identity(thing),
+            );
         }
         ValueNode::Arith { lhs, rhs, .. } => {
             check_value(lhs, earlier, flatten, writing, usage)?;
