@@ -59,6 +59,8 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             op,
             Insert(Read::Literal | Read::Other)
                 | Put(Read::Literal | Read::Other)
+                | SetBuyerBalance
+                | CopyBuyerStock
                 | CopyStockToPrice
                 | CopyIdToPrice
                 | CopyStockToBalance
@@ -68,6 +70,8 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
         matches!(
             op,
             Charge
+                | CopyBuyerStock
+                | SetBuyerBalance
                 | CopyStockToBalance
                 | Purchase
                 | PutSale
@@ -131,6 +135,24 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
                 a.clone(),
                 "item-id",
             ),
+            ConditionalPrice => (
+                a.and(a.field(attr("stock")).compare(Greater, &number(5)))
+                    .set(vec![(owns("item", "price"), number(8))]),
+                a.clone(),
+                "item-id",
+            ),
+            SetBuyerBalance | CopyBuyerStock => {
+                let value = if *op == CopyBuyerStock {
+                    b.field(attr("stock"))
+                } else {
+                    number(7)
+                };
+                (
+                    b.set(vec![(owns("buyer", "balance"), value)]),
+                    b.clone(),
+                    "buyer-id",
+                )
+            }
             CopyStockToPrice | CopyIdToPrice => {
                 let field = if *op == CopyStockToPrice {
                     "stock"
@@ -236,15 +258,64 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             s = window(s, &last, key);
         }
     }
-    if c.window == Window::BuyerStock {
+    if c.ops.is_empty() {
         last = b;
         key = "stock";
-        s = last
-            .step()
-            .sort(vec![(last.field(attr(key)), OrderDirection::Ascending)])
-            .limit(2);
+        s = last.step();
+        if c.window == Window::BuyerStock {
+            s = s
+                .sort(vec![(last.field(attr(key)), OrderDirection::Ascending)])
+                .limit(2);
+        }
     }
     match c.end {
+        End::GroupTags => a
+            .and(a.has(attr("tag")))
+            .step()
+            .sort(vec![(a.field(attr("item-id")), OrderDirection::Ascending)])
+            .limit(1)
+            .reduce(vec![a.field(attr("tag"))], vec![(Reducer::Count, None)]),
+        End::TiedCount => a
+            .step()
+            .sort(vec![(a.field(attr("price")), OrderDirection::Descending)])
+            .limit(2)
+            .count(),
+        End::TiedPrices => select(vec![Column::Value(a.field(attr("item-id")))])
+            .sort(vec![
+                (a.field(attr("price")), OrderDirection::Ascending),
+                (a.field(attr("item-id")), OrderDirection::Descending),
+            ])
+            .limit(1),
+        End::UnsortedCount => a.step().offset(1).limit(1).count(),
+        End::StockColumn => select(vec![Column::Value(last.field(attr("stock")))]),
+        End::ComputedStock => s.reduce(
+            vec![],
+            vec![(
+                Reducer::Sum,
+                Some(Value::arith(
+                    ArithOp::Add,
+                    last.field(attr("stock")),
+                    number(1),
+                )),
+            )],
+        ),
+        End::SubtypeAmounts | End::NamedAmount => {
+            let note = if c.end == End::SubtypeAmounts {
+                Thing::subtypes(ty("note"))
+            } else {
+                Thing::get(
+                    ty("named-note"),
+                    attr("note-key"),
+                    Value::literal(CanonicalValue::String(
+                        CanonicalString::new("alpha").unwrap(),
+                    )),
+                )
+            };
+            note.step().reduce(
+                vec![],
+                vec![(Reducer::Sum, Some(note.field(attr("amount"))))],
+            )
+        }
         End::Models | End::Select | End::SelectItem | End::Pair => s,
         End::Count => s.count(),
         End::Exists => s.exists(),
@@ -255,6 +326,21 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             vec![],
             vec![(Reducer::Sum, Some(second().field(attr("stock"))))],
         ),
+        End::StockTotals | End::StockTotalsByBuyer => {
+            let groups = if c.end == End::StockTotalsByBuyer {
+                vec![last.field(attr("buyer-id"))]
+            } else {
+                vec![]
+            };
+            s.reduce(
+                groups,
+                vec![
+                    (Reducer::Count, None),
+                    (Reducer::Sum, Some(last.field(attr("stock")))),
+                    (Reducer::Max, Some(last.field(attr("stock")))),
+                ],
+            )
+        }
         End::GroupStock => s.reduce(
             vec![last.field(attr("stock"))],
             vec![(Reducer::Count, None)],

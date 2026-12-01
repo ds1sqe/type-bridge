@@ -16,6 +16,7 @@ pub enum Model {
         stock: Option<i64>,
     },
     Note(i64),
+    NamedNote(String, i64),
     Sale {
         ticket: i64,
         buyer: i64,
@@ -29,6 +30,7 @@ pub enum Answer {
     RepeatedModels(Vec<Vec<(Model, bool)>>, usize),
     Count(usize),
     Reduce(i64),
+    AggregateRows(Vec<Vec<Option<i64>>>),
     Exists(bool),
 }
 
@@ -41,13 +43,13 @@ pub struct Observation {
 }
 
 pub fn seed() -> Vec<Model> {
-    let mut rows = vec![Model::Note(200)];
+    let mut rows = vec![Model::Note(200), Model::NamedNote("alpha".into(), 41)];
     for id in 1..=2 {
         rows.push(Model::Item {
             id,
             price: 4,
             stock: Some(10 * id),
-            tags: vec![6, 7],
+            tags: if id == 1 { vec![6, 7] } else { vec![8] },
         });
         rows.push(Model::Buyer {
             id,

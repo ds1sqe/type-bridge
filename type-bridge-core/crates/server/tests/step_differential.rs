@@ -95,7 +95,39 @@ fn decode(rows: Json, before: &Snapshot, after: &Snapshot, c: &Case) -> Result<A
         Some("rows")
             if matches!(
                 c.end,
-                cases::End::Reduce | cases::End::Sum | cases::End::SumPinnedStock
+                cases::End::StockTotals
+                    | cases::End::StockTotalsByBuyer
+                    | cases::End::GroupStock
+                    | cases::End::TiedPrices
+                    | cases::End::GroupTags
+                    | cases::End::StockColumn
+            ) =>
+        {
+            let mut groups = vec![];
+            for row in rows["rows"].as_array().ok_or_else(bad)? {
+                let cells = row.as_array().ok_or_else(bad)?.iter().map(|cell| {
+                    if cell.is_null() {
+                        Ok(None)
+                    } else {
+                        cell.as_str()
+                            .and_then(|n| n.parse().ok())
+                            .map(Some)
+                            .ok_or_else(bad)
+                    }
+                });
+                groups.push(cells.collect::<Result<Vec<_>, _>>()?);
+            }
+            groups.sort();
+            Ok(Answer::AggregateRows(groups))
+        }
+        Some("rows")
+            if matches!(
+                c.end,
+                cases::End::Reduce
+                    | cases::End::Sum
+                    | cases::End::SumPinnedStock
+                    | cases::End::NamedAmount
+                    | cases::End::SubtypeAmounts
             ) =>
         {
             let values = rows["rows"].as_array().ok_or_else(bad)?;

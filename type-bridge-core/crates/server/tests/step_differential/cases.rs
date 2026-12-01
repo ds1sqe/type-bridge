@@ -29,6 +29,9 @@ pub enum Op {
     /// Read a field of the separately keyed item 2.
     CopyStockToPrice,
     CopyIdToPrice,
+    ConditionalPrice,
+    SetBuyerBalance,
+    CopyBuyerStock,
     CopyStockToBalance,
 }
 #[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -56,6 +59,16 @@ pub enum End {
     Sum,
     SumPinnedStock,
     GroupStock,
+    StockTotals,
+    StockTotalsByBuyer,
+    GroupTags,
+    TiedPrices,
+    TiedCount,
+    UnsortedCount,
+    StockColumn,
+    ComputedStock,
+    SubtypeAmounts,
+    NamedAmount,
     First,
     One,
     Count,
@@ -120,6 +133,22 @@ pub fn cases(n: usize) -> Vec<Case> {
         Witness("distinct-item-keys-sum", &[Set(Literal)], (Key, All), Option::None, None, SumPinnedStock),
         Witness("different-field", &[Set(Literal), CopyIdToPrice], (All, All), Option::None, None, Count),
         Witness("unrelated-stock-owners", &[Set(Literal), CopyStockToBalance], (All, Key), Option::None, None, Count),
+        Witness("deleted-owner-answer", &[Delete], (Key, All), Option::None, None, Sum),
+        Witness("write-group-optional", &[SetBuyerBalance], (All, All), Option::None, None, GroupStock),
+        Witness("condition-after-write", &[Set(Literal), ConditionalPrice], (Key, All), Option::None, None, Count),
+        Witness("nullable-write-input", &[CopyBuyerStock], (All, All), Option::None, None, Count),
+        Witness("write-reduce-optional", &[SetBuyerBalance], (All, All), Option::None, None, StockTotals),
+        Witness("multi-group-window", &[], (All, All), Option::None, None, GroupTags),
+        Witness("sort-ties", &[], (All, All), Option::None, None, TiedCount),
+        Witness("descending-tie-multiple-terms", &[], (All, All), Option::None, None, TiedPrices),
+        Witness("unsorted-window", &[], (All, All), Option::None, None, UnsortedCount),
+        Witness("subtype-reduce", &[], (All, All), Option::None, None, SubtypeAmounts),
+        Witness("string-key-reduce", &[], (All, All), Option::None, None, NamedAmount),
+        Witness("two-iid-pins", &[Charge], (Iid, Iid), Option::None, None, Count),
+        Witness("clear-then-read", &[Clear], (Key, All), Option::None, None, SumPinnedStock),
+        Witness("clear-then-read-same-owner", &[Clear], (All, All), Option::None, None, SumPinnedStock),
+        Witness("selected-optional-stock", &[], (All, All), Option::None, None, StockColumn),
+        Witness("nullable-computed-reducer", &[], (All, All), Option::None, None, ComputedStock),
         Witness("non-key", &[Set(Literal)], (NonKey, All), Option::None, None, Models),
     ];
     let mut cases: Vec<_> = named
@@ -135,14 +164,27 @@ pub fn cases(n: usize) -> Vec<Case> {
         })
         .collect();
 
-    for end in [Count, Reduce, Sum, GroupStock] {
+    for (window, end) in [
+        (BuyerStock, Count),
+        (BuyerStock, Reduce),
+        (BuyerStock, Sum),
+        (BuyerStock, GroupStock),
+        (BuyerStock, StockTotals),
+        (BuyerStock, StockTotalsByBuyer),
+        (None, StockTotals),
+        (None, StockTotalsByBuyer),
+    ] {
         cases.push(Case {
-            name: format!("nullable-buyer-stock/{end:?}"),
+            name: if window == BuyerStock {
+                format!("nullable-buyer-stock/{end:?}")
+            } else {
+                format!("buyer-stock/{end:?}")
+            },
             ops: vec![],
             a: All,
             b: All,
             filter: Option::None,
-            window: BuyerStock,
+            window,
             end,
         });
     }

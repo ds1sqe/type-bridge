@@ -60,6 +60,7 @@ fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
                 _ => false,
             },
             Charge => balance_written,
+            ConditionalPrice => stock_written,
             CopyStockToPrice => stock_written && c.a != Pin::Key,
             _ => false,
         };
@@ -72,7 +73,10 @@ fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
     if c.end == End::SumPinnedStock && stock_written && c.a != Pin::Key {
         refuse(3, "query_plan_step_write_value");
     }
-    if c.window == Window::BuyerStock && matches!(c.end, End::Sum | End::GroupStock) {
+    if c.ops.last() == Some(&Delete) && c.end == End::Sum {
+        refuse(3, "query_plan_step_write_value");
+    }
+    if c.end == End::ComputedStock {
         refuse(5, "query_plan_step_field_presence");
     }
     if c.ops.iter().enumerate().any(|(i, op)| match op {
@@ -105,9 +109,6 @@ struct Row {
     buyer: usize,
     a: i64,
     b: i64,
-    stock: i64,
-    price: i64,
-    balance: i64,
 }
 
 fn matches(c: &Case, initial: &[Model], uses_a: bool, uses_b: bool) -> Vec<Row> {
@@ -116,7 +117,7 @@ fn matches(c: &Case, initial: &[Model], uses_a: bool, uses_b: bool) -> Vec<Row> 
         let Model::Item {
             id: a,
             price,
-            stock: Some(stock),
+            stock,
             ..
         } = *m
         else {
@@ -132,7 +133,9 @@ fn matches(c: &Case, initial: &[Model], uses_a: bool, uses_b: bool) -> Vec<Row> 
             if b != 1 && (!uses_b || c.b != Pin::All) {
                 continue;
             }
-            if uses_a && uses_b && balance < price || c.ops.contains(&Purchase) && stock <= 0 {
+            if uses_a && uses_b && balance < price
+                || c.ops.contains(&Purchase) && stock.is_none_or(|n| n <= 0)
+            {
                 continue;
             }
             if let Some(floor) = c.filter {
@@ -149,15 +152,7 @@ fn matches(c: &Case, initial: &[Model], uses_a: bool, uses_b: bool) -> Vec<Row> 
                     continue;
                 }
             }
-            rows.push(Row {
-                a,
-                b,
-                item,
-                buyer,
-                price,
-                stock,
-                balance,
-            });
+            rows.push(Row { a, b, item, buyer });
         }
     }
     if c.window == Window::Before {
@@ -178,12 +173,16 @@ pub fn evaluate(c: &Case) -> Decision {
                 Insert(Literal | Other)
                     | Put(Literal | Other)
                     | CopyStockToPrice
+                    | SetBuyerBalance
+                    | CopyBuyerStock
                     | CopyIdToPrice
                     | CopyStockToBalance
             );
             let b = matches!(
                 op,
                 Charge
+                    | SetBuyerBalance
+                    | CopyBuyerStock
                     | CopyStockToBalance
                     | Purchase
                     | PutSale
@@ -218,13 +217,31 @@ pub fn evaluate(c: &Case) -> Decision {
         answer.clear();
         for row in &rows {
             let (a, b, item, buyer) = (row.a, row.b, row.item, row.buyer);
+            let (price, stock) = match &db[item] {
+                Some(Model::Item { price, stock, .. }) => (Some(*price), *stock),
+                _ => (None, None),
+            };
+            let (balance, buyer_stock) = match &db[buyer] {
+                Some(Model::Buyer { balance, stock, .. }) => (*balance, *stock),
+                _ => unreachable!("matched buyer"),
+            };
+            if stock.is_none()
+                && matches!(
+                    op,
+                    Set(Increment | Decrement)
+                        | Insert(Increment | Decrement)
+                        | Put(Increment | Decrement)
+                )
+            {
+                continue;
+            }
             let value = |r| match r {
                 Literal => 70 + i as i64,
-                Own => row.price,
-                Other => row.balance,
-                Both => row.price + row.balance,
-                Increment => row.stock + 1,
-                Decrement => row.stock - 1,
+                Own => price.expect("live item"),
+                Other => balance,
+                Both => price.expect("live item") + balance,
+                Increment => stock.unwrap() + 1,
+                Decrement => stock.unwrap() - 1,
                 Multi => unreachable!(),
             };
             let k = match op {
@@ -241,6 +258,28 @@ pub fn evaluate(c: &Case) -> Decision {
                     .unwrap()
             };
             let idx = match op {
+                SetBuyerBalance | CopyBuyerStock => {
+                    let Some(Model::Buyer { balance, .. }) = &mut db[buyer] else {
+                        unreachable!()
+                    };
+                    *balance = if op == CopyBuyerStock {
+                        let Some(value) = buyer_stock else { continue };
+                        value
+                    } else {
+                        7
+                    };
+                    buyer
+                }
+                ConditionalPrice => {
+                    if stock.is_none_or(|s| s <= 5) {
+                        continue;
+                    }
+                    let Some(Model::Item { price, .. }) = &mut db[item] else {
+                        unreachable!()
+                    };
+                    *price = 8;
+                    item
+                }
                 Set(_) | Clear => {
                     let Some(Model::Item { stock, .. }) = &mut db[item] else {
                         unreachable!()
@@ -285,27 +324,34 @@ pub fn evaluate(c: &Case) -> Decision {
                 }
                 CopyStockToPrice | CopyIdToPrice => {
                     let idx = second_item();
-                    let Model::Item { id, stock, .. } = initial[idx] else {
+                    let Some(Model::Item { id, stock, .. }) = db[idx] else {
                         unreachable!()
                     };
                     let Some(Model::Item { price, .. }) = &mut db[idx] else {
                         unreachable!()
                     };
                     *price = if op == CopyStockToPrice {
-                        stock.unwrap()
+                        let Some(value) = stock else { continue };
+                        value
                     } else {
                         id
                     };
                     idx
                 }
                 Charge | CopyStockToBalance => {
-                    let Some(Model::Buyer { balance, stock, .. }) = &mut db[buyer] else {
+                    let Some(Model::Buyer {
+                        balance: target,
+                        stock,
+                        ..
+                    }) = &mut db[buyer]
+                    else {
                         unreachable!()
                     };
-                    *balance = if op == Charge {
-                        row.balance - row.price
+                    *target = if op == Charge {
+                        balance - price.expect("live item")
                     } else {
-                        stock.unwrap()
+                        let Some(value) = *stock else { continue };
+                        value
                     };
                     buyer
                 }
@@ -328,7 +374,7 @@ pub fn evaluate(c: &Case) -> Decision {
             }
         }
     }
-    if c.window == Window::BuyerStock {
+    if c.ops.is_empty() {
         let mut buyers: Vec<_> = initial
             .iter()
             .enumerate()
@@ -337,12 +383,11 @@ pub fn evaluate(c: &Case) -> Decision {
                 _ => None,
             })
             .collect();
-        buyers.sort_unstable();
-        answer = buyers
-            .into_iter()
-            .take(2)
-            .map(|(_, idx)| vec![idx])
-            .collect();
+        if c.window == Window::BuyerStock {
+            buyers.sort_unstable();
+            buyers.truncate(2);
+        }
+        answer = buyers.into_iter().map(|(_, idx)| vec![idx]).collect();
     }
     answer.sort_unstable();
     answer.dedup();
@@ -381,21 +426,133 @@ pub fn evaluate(c: &Case) -> Decision {
         });
     }
     let answer = match c.end {
+        End::GroupTags | End::TiedCount | End::TiedPrices | End::UnsortedCount => {
+            let mut items: Vec<_> = db
+                .iter()
+                .flatten()
+                .filter_map(|m| match m {
+                    Model::Item {
+                        id, price, tags, ..
+                    } => Some((*id, *price, tags)),
+                    _ => None,
+                })
+                .collect();
+            items.sort_by_key(|(id, price, _)| (*price, std::cmp::Reverse(*id)));
+            match c.end {
+                End::TiedCount => Answer::Count(items.iter().take(2).count()),
+                End::TiedPrices => Answer::AggregateRows(vec![vec![Some(items[0].0)]]),
+                End::UnsortedCount => Answer::Count(items.iter().skip(1).take(1).count()),
+                _ => {
+                    items.sort_by_key(|(id, _, _)| *id);
+                    let mut counts = std::collections::BTreeMap::new();
+                    for (_, _, tags) in items.iter().filter(|(_, _, tags)| !tags.is_empty()).take(1)
+                    {
+                        for &v in *tags {
+                            *counts.entry(v).or_insert(0) += 1;
+                        }
+                    }
+                    Answer::AggregateRows(
+                        counts
+                            .into_iter()
+                            .map(|(v, n)| vec![Some(v), Some(n)])
+                            .collect(),
+                    )
+                }
+            }
+        }
+        End::SubtypeAmounts | End::NamedAmount => Answer::Reduce(
+            db.iter()
+                .flatten()
+                .filter_map(|m| match m {
+                    Model::NamedNote(name, v)
+                        if c.end == End::SubtypeAmounts || name == "alpha" =>
+                    {
+                        Some(v)
+                    }
+                    Model::Note(v) if c.end == End::SubtypeAmounts => Some(v),
+                    _ => None,
+                })
+                .sum(),
+        ),
+        End::ComputedStock => unreachable!("nullable expression refused"),
+        End::StockColumn => {
+            let mut rows: Vec<_> = models
+                .iter()
+                .map(|row| match row[0].0 {
+                    Model::Buyer { stock, .. } => vec![stock],
+                    _ => unreachable!(),
+                })
+                .collect();
+            rows.sort();
+            Answer::AggregateRows(rows)
+        }
+        End::GroupStock => {
+            let mut counts = std::collections::BTreeMap::new();
+            for row in &models {
+                if let Model::Buyer { stock: Some(v), .. } = row[0].0 {
+                    *counts.entry(v).or_insert(0) += 1;
+                }
+            }
+            Answer::AggregateRows(
+                counts
+                    .into_iter()
+                    .map(|(v, n)| vec![Some(v), Some(n)])
+                    .collect(),
+            )
+        }
         End::Count => Answer::Count(models.len()),
         End::Reduce => Answer::Reduce(models.len() as i64),
         End::SumPinnedStock => {
-            let Model::Item { stock, .. } = initial[second_item()] else {
+            let Model::Item { stock, .. } = *db[second_item()].as_ref().unwrap() else {
                 unreachable!()
             };
-            Answer::Reduce(models.len() as i64 * stock.unwrap())
+            Answer::Reduce(models.len() as i64 * stock.unwrap_or(0))
         }
+        End::StockTotals | End::StockTotalsByBuyer => {
+            let mut groups = std::collections::BTreeMap::<Option<i64>, Vec<Option<i64>>>::new();
+            if c.end == End::StockTotals {
+                groups.insert(None, vec![]);
+            }
+            for row in &models {
+                let Model::Buyer { id, stock, .. } = row[0].0 else {
+                    unreachable!()
+                };
+                groups
+                    .entry((c.end == End::StockTotalsByBuyer).then_some(id))
+                    .or_default()
+                    .push(stock);
+            }
+            Answer::AggregateRows(
+                groups
+                    .into_iter()
+                    .map(|(key, stocks)| {
+                        let mut row: Vec<_> = key.into_iter().map(Some).collect();
+                        row.extend([
+                            Some(stocks.len() as i64),
+                            Some(stocks.iter().flatten().sum()),
+                            stocks.into_iter().flatten().max(),
+                        ]);
+                        row
+                    })
+                    .collect(),
+            )
+        }
+        End::Sum if c.window == Window::BuyerStock => Answer::Reduce(
+            models
+                .iter()
+                .filter_map(|row| match row[0].0 {
+                    Model::Buyer { stock, .. } => stock,
+                    _ => unreachable!(),
+                })
+                .sum(),
+        ),
         End::Sum => Answer::Reduce(
             models
                 .iter()
                 .map(|tuple| match tuple[0].0 {
                     Model::Item { id, .. } | Model::Buyer { id, .. } => id,
                     Model::Sale { ticket, .. } => ticket,
-                    Model::Note(n) => n,
+                    Model::Note(n) | Model::NamedNote(_, n) => n,
                 })
                 .sum(),
         ),
