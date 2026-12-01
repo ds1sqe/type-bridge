@@ -263,7 +263,19 @@ Call every required setter on a named `insert` or `put` before using it as
 a step, column or plan. Omitting a required setter is a compile error.
 A required list given no values is refused with `missing_required_member`
 at that field before any I/O.
-The Rust step API does not yet expose bulk `insert_many` / `put_many`.
+
+For concrete entities with only scalar fields (including inherited fields),
+pass literal rows to a standalone write. The returned models follow input
+order. Equal `put_many` rows return the same model at each position, and an
+empty input returns an empty vector.
+
+```rust
+let items = db.write(Item::insert_many([Item::insert("I1"), Item::insert("I2")])).await?;
+let items = db.write(Item::put_many([Item::put("I1"), Item::put("I1")])).await?;
+```
+
+Fire a bulk plan with `db.write` or stage it in a write transaction.
+A migration callback rejects it with `plan_batch_requires_staging`.
 
 ## Transactions
 

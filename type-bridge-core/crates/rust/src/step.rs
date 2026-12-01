@@ -1240,6 +1240,25 @@ impl<M: ThingModel, V: Verb> Insert<M, One, V> {
     }
 }
 
+impl<M: ThingModel, V: Verb, R: Complete> Insert<M, One, V, R> {
+    /// Build a standalone bulk write from the generated constructor's literal rows.
+    #[doc(hidden)]
+    pub fn __many(rows: impl IntoIterator<Item = Self>) -> Plan<Vec<M>, Write, M::Schema> {
+        let (type_id, mut fault) = type_of::<M>();
+        let mut fields = Vec::new();
+        for row in rows {
+            fault = fault.and(&row.fault);
+            fields.push(row.fields);
+        }
+        let create = if V::PUT {
+            core_steps::put_many
+        } else {
+            core_steps::insert_many
+        };
+        Plan::new(create(type_id, fields), fault)
+    }
+}
+
 impl<M: ThingModel, C, V: Verb, R> Insert<M, C, V, R> {
     fn build(
         fields: Vec<(OwnsFactId, Value)>,

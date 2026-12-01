@@ -2823,7 +2823,7 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
                 )?;
             }
             if id.kind() == TypeKind::Entity && crate::supports_scalar_plan_writes(model) {
-                for name in ["__insert_many", "__put_many"] {
+                for name in ["__insert_many", "__put_many", "insert_many", "put_many"] {
                     reserve_rust_name(
                         &mut reservations,
                         model_name,

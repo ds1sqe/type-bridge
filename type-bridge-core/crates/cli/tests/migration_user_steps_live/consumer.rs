@@ -13,6 +13,12 @@ async fn derive(tx: MigrationTransaction<AppSchema>) -> type_bridge::Result<()> 
     let people: Vec<Person> = tx.read(Person::all()).await?;
     assert_eq!(people.len(), 2);
     assert_eq!(tx.read(Person::all().count()).await?, 2);
+    let refused = tx
+        .write(Person::insert_many([Person::insert("bulk")]))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "plan_batch_requires_staging");
+    assert!(tx.read(Person::get("bulk")).await?.is_none());
     for person in people {
         let ssn = person.ssn().value();
         let gender = if ssn.as_bytes().last().unwrap() % 2 == 0 {

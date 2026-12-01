@@ -114,6 +114,12 @@ fn main() {
     let _: PhantomData<Vec<(Employee, Person)>> = out(&rows);
     let error = rows.explain().expect_err("the employee insert does not read the person");
     assert_eq!(error.code().as_str(), "plan_returning_models_after_write");
+    let hires = Employee::insert_many([employee.clone()]);
+    let _: PhantomData<Vec<Employee>> = out(&hires);
+    explained(&hires);
+    let invalid = Employee::insert().rank(4).identifier("E2").party_name("x".repeat(2 * 1024 * 1024));
+    let refused = Employee::insert_many([employee.clone(), invalid]).explain().unwrap_err();
+    assert_eq!(refused.code().as_str(), "canonical_string_limit_exceeded");
     let hired = plan((bump, employee));
     let _: PhantomData<Vec<Employee>> = out(&hired);
     explained(&hired);

@@ -405,6 +405,7 @@ are no longer part of the public API. See [Rust Client](rust.md#plans).
 | `item.set().stock(item.stock() - 1_i64)` in a recording | `item.set(Item::STOCK, item.stock() - 1)` |
 | `handle.unset(Item::PRICE)` | `item.set(Item::PRICE, None)` |
 | `Item::insert(p, Item::new("M1").price(3))` | `Item::insert("M1").price(3)` |
+| `Item::insert_many(p, rows_of_ItemNew)` | `Item::insert_many(rows_of_Item::insert(..))` |
 | `db.entities::<Item>().insert(x).await?` | `db.write(Item::insert(..)).await?` |
 | `db.entities::<Item>().filter()?.iid(i)?.all()` | `db.read(Item::where_(..))` |
 | `.update(model)` / `.delete_returning(iid)` | `db.write(item.set(..))` / `db.write(item.delete())`; `.count()` for the number |
@@ -416,8 +417,7 @@ are no longer part of the public API. See [Rust Client](rust.md#plans).
 | `EntityManager::add_hook` | wrap the call site |
 
 Limits for one call come from a derived handle,
-`db.with_limits(limits)`, whose limits only tighten. Clearing an optional
-field and bulk inserts are not available as step values yet.
+`db.with_limits(limits)`, whose limits only tighten.
 
 ## Rust model identifiers
 

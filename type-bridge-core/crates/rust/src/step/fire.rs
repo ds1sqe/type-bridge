@@ -197,7 +197,6 @@ impl StepAnswer {
         outcome: &StepOutcome,
         deadline: Option<QueryExecutionDeadline>,
     ) -> Result<Decoding<'_>> {
-        let plan = self.program.plans().first().ok_or_else(result_shape)?;
         let materialize = |request: &ValidatedMatchRequest, result: &ValidatedMatchResult| {
             self.origin
                 .clone()
@@ -229,7 +228,7 @@ impl StepAnswer {
             _ => None,
         };
         Ok(Decoding {
-            plan,
+            value_plan: self.program.plans().first(),
             installed: &self.installed,
             layout: layout(self.program.result()),
             models,

@@ -3,7 +3,7 @@
 //! role players. Run it explicitly with `-- --ignored`.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use type_bridge_schema_codegen::RustEmitter;
 
@@ -186,6 +186,34 @@ async fn run(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
     Ok(())
 }
 
+async fn bulk(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()> {
+    let batch = Company::insert_many((0..10_000).map(|n| Company::insert(format!("B{n}"))));
+    assert_eq!(batch.explain()?.steps.len(), 3);
+    let companies = db.write(batch).await?;
+    assert_eq!(companies.len(), 10_000);
+    for (n, company) in companies.iter().enumerate() {
+        assert_eq!(company.person_id().value(), &format!("B{n}"));
+    }
+    assert_eq!(db.read(Company::all().count()).await?, 10_000);
+
+    // The row order crosses field shapes. Equal puts share an IID.
+    let rows = db.write(Letter::put_many([
+        Letter::put("a").nickname("draft"), Letter::put("b"), Letter::put("a").nickname("draft"),
+    ])).await?;
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].iid(), rows[2].iid());
+    assert_eq!(rows[0].nickname().unwrap().value(), "draft");
+    assert!(rows[1].nickname().is_none());
+
+    let empty = Letter::insert_many([]);
+    assert!(empty.explain()?.steps.is_empty());
+    assert!(db.write(empty).await?.is_empty());
+    let stored = db.read(Document::all().sort(Document::TITLE)).await?;
+    assert!(matches!(&stored[..], [DocumentFamily::Letter(a), DocumentFamily::Letter(b)]
+        if a == &rows[0] && b == &rows[1] && a.title().value() == "a" && b.title().value() == "b"));
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> type_bridge::Result<()> {
     let unbound = type_bridge::Database::connect(options()).await?;
@@ -195,6 +223,16 @@ async fn main() -> type_bridge::Result<()> {
     let case = std::env::args().nth(1);
     let outcome = tokio::spawn(async move {
         match case.as_deref() {
+            Some("bulk-direct") => bulk(type_bridge::Connection::Direct(db)).await?,
+            Some("bulk-proxy") => {
+                let declared = type_bridge_contract::schema::decode_declared_schema(include_bytes!("declared.json")).unwrap();
+                let policy = staged_live::LivePolicy { vouch: true, ..Default::default() };
+                let proxy = staged_live::proxy_with(db.database_name(), policy, false, declared, "rust-step-live").await;
+                let remote = type_bridge::ProxyDatabase::connect(type_bridge::ProxyConnectionPolicy::with_exchange(
+                    router_exchange::RouterExchange(proxy.router),
+                )).await?.with_schema(SCHEMA)?;
+                bulk(type_bridge::Connection::Proxy(remote)).await?;
+            }
             Some("abstract-write") => {
                 db.write(Memo::insert("m1")).await?;
                 let rows: Vec<DocumentFamily> = db.write(Document::all().set(Document::NICKNAME, "revised")).await?;
@@ -225,25 +263,48 @@ async fn main() -> type_bridge::Result<()> {
 "##;
 
 fn write_consumer(root: &Path) {
-    let rust = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("rust")
-        .to_string_lossy()
-        .replace('\\', "\\\\");
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let rust = crates.join("rust");
     fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(
-        root.join("Cargo.toml"),
-        format!(
-            "[package]\nname = \"rust-step-live\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\nmodels = {{ package = \"type-bridge-generated-schema\", path = \"../generated\" }}\ntokio = {{ version = \"1\", features = [\"macros\", \"rt-multi-thread\"] }}\ntype-bridge = {{ path = \"{rust}\" }}\n\n[patch.crates-io]\ntype-bridge = {{ path = \"{rust}\" }}\n\n[workspace]\n"
-        ),
-    )
-    .unwrap();
+    let mut manifest = format!(
+        r#"[package]
+name = "rust-step-live"
+version = "0.0.0"
+edition = "2024"
+
+[patch.crates-io]
+type-bridge = {{ path = {rust:?} }}
+
+[workspace]
+
+[dependencies]
+models = {{ package = "type-bridge-generated-schema", path = "../generated" }}
+tokio = {{ version = "1", features = ["macros", "rt-multi-thread"] }}
+axum = "0.8"
+tower = {{ version = "0.5", features = ["util"] }}
+http-body-util = "0.1"
+serde_json = "1"
+"#
+    );
+    for (name, dir) in [
+        ("type-bridge", "rust"),
+        ("type-bridge-contract", "contract"),
+        ("type-bridge-core-lib", "core"),
+        ("type-bridge-orm", "orm"),
+        ("type-bridge-schema", "schema"),
+        ("type-bridge-server", "server"),
+    ] {
+        manifest.push_str(&format!("{name} = {{ path = {:?} }}\n", crates.join(dir)));
+    }
+    fs::write(root.join("Cargo.toml"), manifest).unwrap();
     fs::write(
         root.join("src/main.rs"),
-        format!("const DEFINE: &str = {DEFINE:?};\n{CONSUMER}"),
-    )
-    .unwrap();
+        format!(
+            "#[path = {:?}] mod staged_live;\n#[path = {:?}] mod router_exchange;\nconst DEFINE: &str = {DEFINE:?};\n{CONSUMER}",
+            crates.join("server/tests/support/staged_live.rs"),
+            rust.join("tests/support/router_exchange.rs"),
+        ),
+    ).unwrap();
 }
 
 /// Several values of a multi-valued field, and of a required one, are
@@ -254,6 +315,13 @@ fn write_consumer(root: &Path) {
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 fn generated_step_plans_answer_live() {
     run_consumer(&[]);
+}
+
+#[test]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+fn bulk_rows_answer_in_input_order_on_both_routes() {
+    run_consumer(&["bulk-direct"]);
+    run_consumer(&["bulk-proxy"]);
 }
 
 #[test]
@@ -286,6 +354,11 @@ fn run_consumer(args: &[&str]) {
     write_package(&package, &stage.path().join("generated"));
     let consumer = stage.path().join("consumer");
     write_consumer(&consumer);
+    fs::write(
+        consumer.join("src/declared.json"),
+        type_bridge_contract::schema::encode_declared_schema(authority.declared_schema()).unwrap(),
+    )
+    .unwrap();
     let manifest = consumer.join("Cargo.toml");
     let mut command = vec![
         "run",

@@ -4663,7 +4663,7 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
     let stage = Stage::new();
     let source = include_str!("acceptance/schema.yaml").replace(
         "entities:\n",
-        "entities:\n  clock:\n    owns:\n      val_datetime_tz: { key: true }\n      score: { card: { min: 0, max: 3 } }\n",
+        "entities:\n  alarm: { sub: clock }\n  clock:\n    owns:\n      val_datetime_tz: { key: true }\n      score: { card: { min: 0, max: 3 } }\n",
     );
     let package = emit_from_source(&source);
     write_package(&package, &stage.path().join("generated"));
@@ -4967,6 +4967,41 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
         (
             "get-with-a-read-value",
             "let _ = Interaction::get(person.identifier());",
+            "E0271",
+        ),
+        (
+            "bulk-inherited-multivalued",
+            "let _ = Alarm::insert_many([]);",
+            "no function or associated item named `insert_many`",
+        ),
+        (
+            "bulk-read-value",
+            "let _ = Counter::insert_many([Counter::insert(counter.counter_value())]);",
+            "E0271",
+        ),
+        (
+            "bulk-insert-with-put",
+            "let _ = Counter::insert_many([Counter::put(1)]);",
+            "E0271",
+        ),
+        (
+            "bulk-put-with-insert",
+            "let _ = Counter::put_many([Counter::insert(1)]);",
+            "E0271",
+        ),
+        (
+            "bulk-joined",
+            "let _ = plan((Counter::insert_many([Counter::insert(1)]), counter.delete()));",
+            "is not a step",
+        ),
+        (
+            "bulk-count",
+            "let _ = Counter::insert_many([Counter::insert(1)]).count();",
+            "error[E0599]",
+        ),
+        (
+            "bulk-incomplete-named-row",
+            "let _ = Employee::insert_many([Employee::insert().identifier(\"E2\").rank(3)]);",
             "E0271",
         ),
         (

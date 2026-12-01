@@ -75,7 +75,7 @@ pub(super) struct Companions {
 /// rows, and for model rows the column layout and the models.
 #[doc(hidden)]
 pub struct Decoding<'a> {
-    pub(super) plan: &'a QueryPlan,
+    pub(super) value_plan: Option<&'a QueryPlan>,
     pub(super) installed: &'a InstalledRuntimeProjection,
     pub(super) layout: Vec<Slot>,
     pub(super) models: Option<Companions>,
@@ -400,7 +400,7 @@ fn rows<R: Cell>(outcome: &StepOutcome, decoding: &Decoding<'_>) -> Result<Vec<R
             })
             .collect(),
         StepOutcome::Values(answer) => answer
-            .optional_scalar_rows(decoding.plan)
+            .optional_scalar_rows(decoding.value_plan.ok_or_else(result_shape)?)
             .map_err(Error::from_contract_diagnostic)?
             .iter()
             .map(|row| R::__cell(&RowCells::Values(row), 0))

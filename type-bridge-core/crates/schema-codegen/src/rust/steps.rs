@@ -375,6 +375,13 @@ fn render_creates(
             doc,
             params.join(", ")
         );
+        if model.id().kind() == TypeKind::Entity && crate::supports_scalar_plan_writes(model) {
+            let complete = state_arg(&|_| "type_bridge::step::IsSet".to_owned());
+            let _ = writeln!(
+                output,
+                "/// {action} literal rows built with [`Self::{method}`] as a standalone write, answering one model per input row in order.\npub fn {method}_many(rows: impl IntoIterator<Item = type_bridge::step::Insert<Self, type_bridge::step::One, type_bridge::step::{verb}{complete}>>) -> type_bridge::step::Plan<Vec<Self>, type_bridge::step::Write, crate::AppSchema> {{ type_bridge::step::Insert::__many(rows) }}"
+            );
+        }
     }
 
     // Setters for the members the constructor does not take.
