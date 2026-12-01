@@ -698,6 +698,10 @@ pub(crate) fn rebuild_pattern(
     limits: crate::limits::CodecLimits,
 ) -> Result<QueryPattern, Diagnostic> {
     match value.get("kind").and_then(Value::as_str) {
+        Some("let") => {
+            let (binding, expr) = crate::query_plan::decode_let(value, limits)?;
+            return Ok(QueryPattern::Let { binding, expr });
+        }
         Some("iid") => {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]

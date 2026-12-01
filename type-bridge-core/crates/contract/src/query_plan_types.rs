@@ -142,6 +142,13 @@ pub enum QueryOperand {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum QueryPattern {
+    /// Assign a fresh scalar inside an optional match.
+    Let {
+        /// Binding that is absent when the body has no answer.
+        binding: BindingId,
+        /// Expression over bindings available at this point in the body.
+        expr: super::Expr,
+    },
     /// Constrain a binding to one schema type, optionally including subtypes.
     Isa {
         /// The constrained binding.

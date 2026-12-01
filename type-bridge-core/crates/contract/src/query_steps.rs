@@ -36,7 +36,6 @@ use crate::value::CanonicalValue;
 #[path = "query_steps_kept.rs"]
 mod kept;
 use kept::StatementReads;
-pub(crate) use kept::check_expression_input;
 pub(crate) use kept::split_statement;
 
 #[derive(Debug)]
@@ -487,48 +486,46 @@ struct StepNode {
     result_early: bool,
 }
 
-/// The things a result reads; an optional column does not filter.
+impl Shape {
+    fn columns(&self) -> &[Column] {
+        match self {
+            Self::Rows(cols)
+            | Self::Count(cols)
+            | Self::Exists(cols)
+            | Self::Reduce { columns: cols, .. } => cols,
+            _ => &[],
+        }
+    }
+
+    fn value_row_source(&self, owner: &Thing) -> bool {
+        !pinned(owner) && !self.optional_models().any(|model| model.same(owner))
+    }
+
+    fn optional_models(&self) -> impl Iterator<Item = &Thing> {
+        self.columns().iter().filter_map(|c| match c {
+            Column::Optional(t) => Some(t),
+            _ => None,
+        })
+    }
+}
+
+/// A result keeps its row sources when another step follows.
 fn shape_things(shape: &Shape) -> Vec<Thing> {
     let mut things = Vec::new();
-    match shape {
-        Shape::Rows(columns) | Shape::Count(columns) | Shape::Exists(columns) => {
-            // A value reading an optional column's thing keeps it optional.
-            let optional: Vec<usize> = columns
-                .iter()
-                .filter_map(|column| match column {
-                    Column::Optional(thing) => Some(identity(thing)),
-                    _ => None,
-                })
-                .collect();
-            for column in columns {
-                match column {
-                    Column::Model(thing) => things.push(thing.clone()),
-                    Column::Value(value) => {
-                        let mut read = Vec::new();
-                        owners(value, &mut read);
-                        things.extend(
-                            read.into_iter()
-                                .filter(|thing| !optional.contains(&identity(thing))),
-                        );
-                    }
-                    Column::Optional(_) | Column::Collect(_) => {}
-                }
-            }
+    if let Shape::Written(thing) | Shape::Created(thing) = shape {
+        things.push(thing.clone());
+    }
+    for column in shape.columns() {
+        if let Column::Model(thing) = column {
+            things.push(thing.clone());
         }
-        Shape::Written(thing) | Shape::Created(thing) => things.push(thing.clone()),
-        Shape::Reduce {
-            columns,
-            groups,
-            reducers,
-        } => {
-            things.extend(shape_things(&Shape::Rows(columns.clone())));
-            for value in groups
-                .iter()
-                .chain(reducers.iter().filter_map(|(_, value)| value.as_ref()))
-            {
-                owners(value, &mut things);
+    }
+    for value in kept::Reads::result(shape).values() {
+        visit_owners(value, &mut |owner, _| {
+            if shape.value_row_source(owner) {
+                things.push(owner.clone());
             }
-        }
+        });
     }
     things
 }
@@ -928,7 +925,7 @@ pub enum Models {
 pub struct Recorded {
     /// The recording; build it with the schema authority.
     pub builder: PlanBuilder,
-    /// What the plan answers.
+    /// The recorded shape. Value-column optionality is resolved when the plan is built.
     pub result: StepResult,
     /// How its models come back.
     pub models: Models,
@@ -969,10 +966,6 @@ struct Flatten {
     matched: bool,
     /// Optional columns' things matched inside their `try`.
     in_try: BTreeSet<usize>,
-    /// The things of the statement's optional columns.
-    optional: BTreeSet<usize>,
-    /// Values read inside an optional column's `try`, by value identity.
-    optional_values: BTreeSet<usize>,
     /// Things read inside a `not` or `any`, for refinements of matched
     /// things to join the scope that matches them.
     nested: Vec<Thing>,
@@ -1070,61 +1063,47 @@ fn owners(value: &Value, out: &mut Vec<Thing>) {
 }
 
 fn visit_owners<'a>(value: &'a Value, visit: &mut impl FnMut(&'a Thing, Option<&'a AttributeId>)) {
-    visit_value_owners(value, &mut |_, thing, field| visit(thing, field));
-}
-
-fn visit_value_owners<'a>(
-    value: &'a Value,
-    visit: &mut impl FnMut(&'a Value, &'a Thing, Option<&'a AttributeId>),
-) {
     match value.0.as_ref() {
-        ValueNode::Field { thing, attribute } => visit(value, thing, Some(attribute)),
-        ValueNode::Iid(thing) | ValueNode::Thing(thing) => visit(value, thing, None),
+        ValueNode::Field { thing, attribute } => visit(thing, Some(attribute)),
+        ValueNode::Iid(thing) | ValueNode::Thing(thing) => visit(thing, None),
         ValueNode::Literal(_) => {}
         ValueNode::Arith { lhs, rhs, .. } => {
-            visit_value_owners(lhs, visit);
-            visit_value_owners(rhs, visit);
+            visit_owners(lhs, visit);
+            visit_owners(rhs, visit);
         }
         ValueNode::Call { args, .. } | ValueNode::Function { args, .. } => {
             for arg in args {
-                visit_value_owners(arg, visit);
+                visit_owners(arg, visit);
             }
         }
     }
 }
 
-/// The things a statement's write stages write, read or create, by
-/// identity.
-fn written_things(node: &StepNode) -> BTreeSet<usize> {
+/// Stage targets, players and value owners in first-mention order.
+fn write_inputs(stage: &Stage) -> Vec<Thing> {
     let mut things = Vec::new();
-    for stage in &node.stages {
-        match stage {
-            Stage::Set(thing, fields) => {
-                things.push(thing.clone());
-                for (_, value) in fields {
-                    owners(value, &mut things);
-                }
+    match stage {
+        Stage::Set(thing, fields) => {
+            things.push(thing.clone());
+            for (_, value) in fields {
+                owners(value, &mut things);
             }
-            Stage::Unset(thing, _) | Stage::Delete(thing) => things.push(thing.clone()),
-            Stage::Create {
-                thing,
-                fields,
-                players,
-                ..
-            } => {
-                things.push(thing.clone());
-                for (_, value) in fields {
-                    owners(value, &mut things);
-                }
-                things.extend(players.iter().map(|(_, player)| player.clone()));
-            }
-            Stage::Link {
-                relation, player, ..
-            } => things.extend([relation.clone(), player.clone()]),
-            Stage::Sort(_) | Stage::Offset(_) | Stage::Limit(_) | Stage::CreateRows { .. } => {}
         }
+        Stage::Unset(thing, _) | Stage::Delete(thing) => things.push(thing.clone()),
+        Stage::Create {
+            fields, players, ..
+        } => {
+            for (_, value) in fields {
+                owners(value, &mut things);
+            }
+            things.extend(players.iter().map(|(_, player)| player.clone()));
+        }
+        Stage::Link {
+            relation, player, ..
+        } => things.extend([relation.clone(), player.clone()]),
+        Stage::Sort(_) | Stage::Offset(_) | Stage::Limit(_) | Stage::CreateRows { .. } => {}
     }
-    things.iter().map(identity).collect()
+    things
 }
 
 /// The singleton proof for this thing. Build validates the key's domain
@@ -1202,8 +1181,6 @@ impl Flatten {
             fresh: false,
             matched: false,
             in_try: BTreeSet::new(),
-            optional: BTreeSet::new(),
-            optional_values: BTreeSet::new(),
             nested: Vec::new(),
             planned: BTreeSet::new(),
             refined: BTreeSet::new(),
@@ -1289,18 +1266,6 @@ impl Flatten {
         }
     }
 
-    /// Mention what a selected or sorted value reads, but an optional
-    /// column's thing: the value is read inside that thing's `try`.
-    fn mention_beside_optional(&mut self, value: &Value, pending: &mut Vec<Thing>) {
-        let mut things = Vec::new();
-        owners(value, &mut things);
-        for thing in &things {
-            if !self.optional.contains(&identity(thing)) {
-                self.mention(thing, pending);
-            }
-        }
-    }
-
     /// A thing first read inside a `not` or `any` is matched there.
     fn mention_condition(&mut self, condition: &Condition, pending: &mut Vec<Thing>) {
         condition.visit_reads(false, &mut |thing, _, nested| {
@@ -1378,17 +1343,6 @@ impl Flatten {
             }
             for condition in thing.conditions.iter() {
                 self.mention_condition(condition, pending);
-            }
-        }
-    }
-
-    fn mention_columns(&mut self, columns: &[Column], pending: &mut Vec<Thing>) {
-        for column in columns {
-            match column {
-                Column::Model(thing) => self.mention(thing, pending),
-                Column::Value(value) => self.mention_beside_optional(value, pending),
-                // Matched in its `try`, after the window for a collect.
-                Column::Optional(_) | Column::Collect(_) => {}
             }
         }
     }
@@ -1704,9 +1658,8 @@ impl Flatten {
                 Column::Value(value) => {
                     let operand = self.operand(value)?;
                     bindings.push(binding_of(operand, "a selected value must read a thing")?);
-                    shapes.push(ResultColumn::Value {
-                        optional: self.optional_values.contains(&value_key(value)),
-                    });
+                    // StepProgram fills value presence from the built output.
+                    shapes.push(ResultColumn::Value { optional: false });
                 }
                 // Bound after the window, by `collect`.
                 Column::Collect(thing) => {
@@ -1727,7 +1680,6 @@ impl Flatten {
         &mut self,
         columns: &[Column],
         bindings: &mut [BindingId],
-        rematched: bool,
     ) -> Result<(), Diagnostic> {
         if !columns
             .iter()
@@ -1743,9 +1695,6 @@ impl Flatten {
         };
         let kept: BTreeSet<BindingId> = self.kept.iter().copied().collect();
         let outside = self.things.clone();
-        if !rematched {
-            self.builder.rematch();
-        }
         let mut collected = BTreeSet::new();
         for (index, column) in columns.iter().enumerate() {
             let Column::Collect(thing) = column else {
@@ -1814,61 +1763,28 @@ impl Step {
                 "a count, exists, reduce or select decides the result only as the last step of a plan",
             ));
         }
+        kept::check_stage_order(node)?;
         let mut flatten = Flatten::new();
-        if let Shape::Rows(columns) = &node.shape {
-            flatten.optional = columns
-                .iter()
-                .filter_map(|column| match column {
-                    Column::Optional(thing) => Some(identity(thing)),
-                    _ => None,
-                })
-                .collect();
-        }
         // Things, in first-mention order: earlier and parent steps' results,
         // stages in order, then the result.
         let mut pending = Vec::new();
         for (_, thing) in &node.mentions {
             flatten.mention(thing, &mut pending);
         }
-        let mut writes = false;
+        let writes = node.stages.iter().any(Stage::writes);
         for stage in &node.stages {
-            match stage {
-                Stage::Sort(terms) => {
-                    for (value, _) in terms {
-                        flatten.mention_beside_optional(value, &mut pending);
-                    }
+            if let Stage::Sort(terms) = stage {
+                for (value, _) in terms {
+                    visit_owners(value, &mut |owner, _| {
+                        if node.shape.value_row_source(owner) {
+                            flatten.mention(owner, &mut pending);
+                        }
+                    });
                 }
-                Stage::Offset(_) | Stage::Limit(_) => {}
-                Stage::Set(thing, fields) => {
-                    writes = true;
-                    flatten.mention(thing, &mut pending);
-                    for (_, value) in fields {
-                        flatten.mention_value(value, &mut pending);
-                    }
+            } else {
+                for thing in write_inputs(stage) {
+                    flatten.mention(&thing, &mut pending);
                 }
-                Stage::Unset(thing, _) | Stage::Delete(thing) => {
-                    writes = true;
-                    flatten.mention(thing, &mut pending);
-                }
-                Stage::Create {
-                    fields, players, ..
-                } => {
-                    writes = true;
-                    for (_, value) in fields {
-                        flatten.mention_value(value, &mut pending);
-                    }
-                    for (_, player) in players {
-                        flatten.mention(player, &mut pending);
-                    }
-                }
-                Stage::Link {
-                    relation, player, ..
-                } => {
-                    writes = true;
-                    flatten.mention(relation, &mut pending);
-                    flatten.mention(player, &mut pending);
-                }
-                Stage::CreateRows { .. } => unreachable!("rows are a statement of their own"),
             }
         }
         if writes
@@ -1894,13 +1810,12 @@ impl Step {
             ));
         }
 
-        kept::check_stage_order(node)?;
         if writes && let Shape::Rows(columns) = &node.shape {
-            let written = written_things(node);
+            let written: Vec<_> = node.stages.iter().flat_map(write_inputs).collect();
             if columns.iter().any(|column| {
                 matches!(column, Column::Model(thing) | Column::Optional(thing)
                     if matches!(thing.root.as_ref(), Root::Matched { .. })
-                        && !written.contains(&identity(thing)))
+                        && !written.iter().any(|input| input.same(thing)))
             }) {
                 return Err(Diagnostic::new(
                     ErrorCode::PLAN_RETURNING_MODELS_AFTER_WRITE,
@@ -1908,60 +1823,19 @@ impl Step {
                 ));
             }
         }
-        // Selected and sorted values: one reading an optional column's
-        // thing is read inside its `try`, absent with it.
-        let mut values: Vec<&Value> = node
-            .stages
-            .iter()
-            .filter_map(|stage| match stage {
-                Stage::Sort(terms) => Some(terms.iter().map(|(value, _)| value)),
-                _ => None,
-            })
-            .flatten()
-            .collect();
-        if let Shape::Rows(columns) = &node.shape {
-            values.extend(columns.iter().filter_map(|column| match column {
-                Column::Value(value) => Some(value),
-                _ => None,
-            }));
-        }
-        let mut optional: Vec<Thing> = Vec::new();
-        match &node.shape {
-            Shape::Rows(columns) | Shape::Count(columns) | Shape::Exists(columns) => {
-                flatten.mention_columns(columns, &mut pending);
-                for column in columns {
-                    if let Column::Optional(thing) = column {
-                        optional.push(thing.clone());
-                    }
-                }
-            }
-            Shape::Written(thing) | Shape::Created(thing) => {
-                flatten.mention(thing, &mut pending);
-            }
-            Shape::Reduce {
-                columns,
-                groups,
-                reducers,
-            } => {
-                flatten.mention_columns(columns, &mut pending);
-                // A singleton used only by the answer is looked up on each
-                // fixed row. A missing key must not suppress a write.
-                let fixed = (writes || !pending.is_empty()) && kept::late_answer(node, writes);
-                for value in groups
-                    .iter()
-                    .chain(reducers.iter().filter_map(|(_, v)| v.as_ref()))
-                {
-                    visit_owners(value, &mut |thing, _| {
-                        if !fixed || !pinned(thing) || pending.iter().any(|t| t.same(thing)) {
-                            flatten.mention(thing, &mut pending);
-                        }
-                    });
-                }
-            }
+        let mut optional: Vec<_> = node.shape.optional_models().cloned().collect();
+        for thing in shape_things(&node.shape) {
+            flatten.mention(&thing, &mut pending);
         }
         for (left, right) in &node.crosses {
             flatten.mention(left, &mut pending);
             flatten.mention(right, &mut pending);
+        }
+        // With no other row source, the answer's pins supply the rows.
+        if pending.is_empty() && optional.is_empty() && !writes {
+            for value in kept::Reads::result(&node.shape).values() {
+                flatten.mention_value(value, &mut pending);
+            }
         }
         flatten.settle(&mut pending, &|_, _| false);
         // An optional column refining a thing the plan matches is that
@@ -1991,6 +1865,22 @@ impl Step {
         // their conditions outside, and a thing the plan also requires is
         // required.
         optional.retain(|thing| !flatten.things.contains_key(&identity(thing)));
+        let last = node.stages.iter().rposition(Stage::writes);
+        let (leading, trailing) = node
+            .stages
+            .split_at(last.map_or(node.stages.len(), |i| i + 1));
+        let sort_values = |stages: &'_ [Stage]| -> Vec<Value> {
+            stages
+                .iter()
+                .filter_map(|stage| match stage {
+                    Stage::Sort(terms) => Some(terms),
+                    _ => None,
+                })
+                .flatten()
+                .map(|(value, _)| value.clone())
+                .collect()
+        };
+        let leading_keys = sort_values(leading);
         for thing in &optional {
             let mut inner = Vec::new();
             flatten.mention(thing, &mut inner);
@@ -2008,27 +1898,12 @@ impl Step {
                     flatten.emit_conditions(other)?;
                 }
             }
-            for value in &values {
+            for value in &leading_keys {
                 let mut read = Vec::new();
                 owners(value, &mut read);
-                if !read.iter().any(|other| other.same(thing)) {
-                    continue;
+                if read.iter().any(|owner| owner.same(thing)) {
+                    flatten.sort_operand(value)?;
                 }
-                // Each `try` binds only its own thing.
-                if read.iter().any(|other| {
-                    !other.same(thing) && optional.iter().any(|tried| tried.same(other))
-                }) {
-                    return Err(Diagnostic::new(
-                        ErrorCode::QUERY_PLAN_STEP_OPTIONAL_VALUE,
-                        "a value reads the things of two optional columns",
-                    ));
-                }
-                // In a `try` of its own: the thing is there without it.
-                flatten.nested(PlanBuilder::optional, false);
-                let operand = flatten.operand(value);
-                flatten.end();
-                flatten.operands.insert(value_key(value), operand?);
-                flatten.optional_values.insert(value_key(value));
             }
             flatten.end();
             flatten.in_try.insert(identity(thing));
@@ -2049,25 +1924,9 @@ impl Step {
                 "a collected thing is read only by its own column and joins only things its row keeps",
             ));
         }
-        let reads = StatementReads::new(&mut flatten, node, writes)?;
-        if !flatten.in_try.is_empty()
-            && node
-                .stages
-                .iter()
-                .any(|stage| matches!(stage, Stage::Sort(_)))
-            && (node.narrow != Narrow::All
-                || node
-                    .stages
-                    .iter()
-                    .any(|stage| matches!(stage, Stage::Offset(_) | Stage::Limit(_)))
-                || !flatten.things.iter().any(|(thing, binding)| {
-                    !flatten.in_try.contains(thing) && reads.columns.contains(binding)
-                }))
-        {
-            return Err(Diagnostic::new(
-                ErrorCode::QUERY_PLAN_IID_UNTYPED_THING,
-                "a sorted window needs a present thing for each row's IID; window the required things in a separate statement",
-            ));
+        let mut reads = StatementReads::new(&mut flatten, node, writes)?;
+        for value in &leading_keys {
+            reads.columns.insert(flatten.sort_operand(value)?);
         }
         flatten.kept = reads.columns.iter().copied().collect();
         if !flatten.kept.is_empty() {
@@ -2075,7 +1934,6 @@ impl Step {
         }
         let mut windowed = false;
         let mut final_columns = None;
-        let last = node.stages.iter().rposition(Stage::writes);
         for (index, stage) in node.stages.iter().enumerate() {
             if flatten.matched
                 && reads.first_once == Some(index)
@@ -2086,19 +1944,7 @@ impl Step {
                 flatten.builder.step_limit(1);
             }
             match stage {
-                Stage::Sort(terms) => {
-                    let terms = terms
-                        .iter()
-                        .map(|(value, direction)| {
-                            let operand = flatten.operand(value)?;
-                            Ok(OrderTerm::new(
-                                binding_of(operand, "a sort key must read a thing")?,
-                                *direction,
-                            ))
-                        })
-                        .collect::<Result<Vec<_>, Diagnostic>>()?;
-                    flatten.builder.step_sort(terms);
-                }
+                Stage::Sort(terms) => flatten.sort(terms)?,
                 Stage::Offset(rows) => {
                     flatten.builder.offset(*rows);
                 }
@@ -2171,6 +2017,14 @@ impl Step {
             }
 
             if Some(index) == last {
+                let keys = sort_values(trailing);
+                if !keys.is_empty() {
+                    flatten.builder.rematch();
+                    flatten.operands.clear();
+                    for value in &keys {
+                        flatten.sort_operand(value)?;
+                    }
+                }
                 final_columns = flatten.project_answer(node, index, &reads)?;
             }
         }
@@ -2291,7 +2145,7 @@ impl Flatten {
                     }
                     None => {}
                 }
-                let rematched = self.read_answer(node, writes)?;
+                self.read_answer(&node.shape)?;
                 let (bindings, shapes) = self.columns(columns)?;
                 // A write's one model is fetched in place, its snapshot
                 // before a delete; several are read back after the write,
@@ -2315,7 +2169,7 @@ impl Flatten {
                     ));
                 }
                 let mut bindings = bindings;
-                self.collect(columns, &mut bindings, rematched)?;
+                self.collect(columns, &mut bindings)?;
                 if written.is_none() {
                     self.builder.returning(bindings);
                 }
@@ -2386,7 +2240,7 @@ impl Flatten {
             Shape::Reduce {
                 groups, reducers, ..
             } => {
-                self.read_answer(node, writes)?;
+                self.read_answer(&node.shape)?;
                 let groups = groups
                     .iter()
                     .map(|value| {

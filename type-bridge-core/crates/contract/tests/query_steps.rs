@@ -9,8 +9,8 @@ use support::*;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::ValueComparator;
 use type_bridge_contract::query_plan::{
-    ArithOp, Expr, Operation, OrderDirection, PlanBuilder, QueryOperand, QueryPattern, QueryPlan,
-    Reducer, Site, Stage, WriteReturns,
+    ArithOp, Expr, Operation, OrderDirection, PlanBuilder, QueryOperand, QueryOutput, QueryPattern,
+    QueryPlan, Reducer, Site, Stage, WriteReturns,
 };
 use type_bridge_contract::query_steps::{
     Column, Condition, Models, ResultColumn, Step, StepResult, Thing, Value, cross, insert, plan,
@@ -705,7 +705,7 @@ fn an_insert_that_reads_no_matched_thing_comes_after_what_reads_them() {
 }
 
 #[test]
-fn bare_sort_and_reducer_fields_share_the_optional_read() {
+fn sort_and_answer_fields_use_the_same_presence_rule() {
     use type_bridge_contract::query_plan::Pattern;
     let account = Thing::exact(entity("account"));
     let sorted = |step: Step, field| {
@@ -714,49 +714,81 @@ fn bare_sort_and_reducer_fields_share_the_optional_read() {
             OrderDirection::Ascending,
         )])
     };
-    for (source, field, optional) in [
-        (account.step(), "score", true),
-        (
-            account.and(account.has(attribute("score"))).step(),
-            "score",
-            false,
-        ),
-        (account.step(), "id", false),
-    ] {
-        let count_field = |s: Step| {
-            s.reduce(
-                vec![],
-                vec![(Reducer::Count, Some(account.field(attribute(field))))],
-            )
-        };
-        for step in [
-            sorted(source.clone(), field),
-            count_field(source.clone()),
-            count_field(sorted(source, field)),
-        ] {
-            let plan = build(&step);
-            let Stage::Match { patterns } = &plan.pipeline()[0] else {
-                panic!("leading match")
-            };
-            let is_field = |p: &QueryPattern| matches!(p, QueryPattern::Has { attribute_id, .. } if attribute_id == &attribute(field));
-            assert_eq!(
-                patterns
-                    .iter()
-                    .any(|p| matches!(p, Pattern::Read(p) if is_field(p))),
-                !optional
-            );
-            assert_eq!(patterns.iter().filter(|p| matches!(p, Pattern::Read(QueryPattern::Try { patterns }) if patterns.iter().any(is_field))).count(), usize::from(optional));
-        }
+    for field in ["score", "id"] {
+        let step = sorted(account.step(), field).reduce(
+            vec![],
+            vec![(Reducer::Count, Some(account.field(attribute(field))))],
+        );
+        let plan = build(&step);
+        let sort = plan
+            .pipeline()
+            .iter()
+            .position(|s| matches!(s, Stage::Sort { .. }))
+            .unwrap();
+        assert_eq!(
+            plan.pipeline()
+                .iter()
+                .filter(|s| matches!(s, Stage::Match { .. }))
+                .count(),
+            2
+        );
+        let optional_read = |stage: &Stage| matches!(stage, Stage::Match { patterns } if patterns.iter().any(|p| matches!(p, Pattern::Read(QueryPattern::Try { patterns }) if patterns.iter().any(|p| matches!(p, QueryPattern::Has { attribute_id, .. } if attribute_id == &attribute(field))))));
+        assert_eq!(
+            plan.pipeline()[..sort].iter().any(optional_read),
+            field == "score"
+        );
+        assert_eq!(
+            plan.pipeline()[sort + 1..].iter().any(optional_read),
+            field == "score"
+        );
     }
-    let key = sorted(
-        select(vec![Column::Value(account.field(attribute("id")))]),
-        "id",
-    );
-    assert_eq!(
-        key.record().unwrap().result,
-        StepResult::Rows(vec![ResultColumn::Value { optional: false }])
-    );
+    for (thing, optional) in [
+        (account.and(account.has(attribute("score"))), false),
+        (account.and(account.lacks(attribute("score"))), true),
+    ] {
+        let length = Value::call(
+            type_bridge_contract::query_plan::Builtin::Length,
+            vec![thing.field(attribute("id"))],
+        );
+        let score = Value::arith(ArithOp::Add, thing.field(attribute("score")), length);
+        let selection = build(&select(vec![Column::Value(score)]));
+        let last = selection
+            .pipeline()
+            .iter()
+            .rev()
+            .find_map(|stage| match stage {
+                Stage::Match { patterns } => Some(patterns),
+                _ => None,
+            })
+            .unwrap();
+        assert!(last.iter().any(|p| matches!(p, Pattern::Read(QueryPattern::Has { attribute_id, .. }) if *attribute_id == attribute("id"))));
+        let QueryOutput::Rows { columns } = selection.output() else {
+            panic!("selected rows")
+        };
+        assert_eq!(selection.output_is_optional(columns[0]), optional);
+    }
 
+    let child_score = owns(entity("child_account"), "score");
+    let mut facts = schema_facts();
+    facts.push(SchemaFact::Owns(OwnsFact::new(child_score.clone())));
+    facts.push(key_annotation(child_score));
+    let declared = declare(facts);
+    let parent = Thing::subtypes(entity("account"));
+    for (thing, optional) in [
+        (parent.clone(), true),
+        (parent.and(parent.is(entity("child_account"), false)), false),
+    ] {
+        let plan = select(vec![Column::Value(thing.field(attribute("score")))])
+            .record()
+            .unwrap()
+            .builder
+            .build(&declared, semantics())
+            .unwrap();
+        let QueryOutput::Rows { columns } = plan.output() else {
+            panic!("selected rows")
+        };
+        assert_eq!(plan.output_is_optional(columns[0]), optional);
+    }
     let mut facts = schema_facts();
     facts.push(SchemaFact::Owns(OwnsFact::new(owns(
         entity("child_account"),
@@ -778,7 +810,7 @@ fn bare_sort_and_reducer_fields_share_the_optional_read() {
 }
 
 #[test]
-fn only_computed_inputs_require_present_fields() {
+fn computed_sort_and_reducer_inputs_keep_nullable_fields() {
     let account = Thing::exact(entity("account"));
     let score = account.field(attribute("score"));
     let sum = |step: Step| step.reduce(vec![], vec![(Reducer::Sum, Some(score.clone()))]);
@@ -799,7 +831,7 @@ fn only_computed_inputs_require_present_fields() {
         sort_expr(account.step(), plus.clone()),
         sort_expr(account.step(), abs),
     ] {
-        assert_eq!(refusal(&step), "query_plan_step_field_presence");
+        build(&step);
     }
     build(&sum(account.step().limit(2)));
     build(&sum(present.limit(2)));
@@ -813,17 +845,43 @@ fn only_computed_inputs_require_present_fields() {
 }
 
 #[test]
-fn a_reduction_cannot_read_the_field_of_a_deleted_thing() {
+fn a_delete_refuses_answer_reads_and_keeps_a_window_before_it() {
     let p = Thing::exact(entity("account"));
     let score = p.field(attribute("score"));
     for step in [
         p.delete()
             .reduce(vec![], vec![(Reducer::Sum, Some(score.clone()))]),
-        p.delete().reduce(vec![score], vec![(Reducer::Count, None)]),
+        p.delete()
+            .reduce(vec![score.clone()], vec![(Reducer::Count, None)]),
+        p.delete()
+            .sort(vec![(score.clone(), OrderDirection::Ascending)])
+            .limit(2),
+        plan(&[p.delete(), select(vec![Column::Value(score.clone())])]),
+        p.delete().reduce(
+            vec![],
+            vec![(
+                Reducer::Sum,
+                Some(Thing::exact(entity("item")).field(attribute("stock"))),
+            )],
+        ),
     ] {
-        assert_eq!(refusal(&step), "query_plan_step_write_value");
+        let error = step
+            .record()
+            .expect_err("refused before building the native plan");
+        assert_eq!(error.code().as_str(), "query_plan_step_write_value");
+        assert_eq!(
+            error.message(),
+            "read the value in a statement before the delete, in the same transaction"
+        );
     }
     build(&p.delete().count());
+    build(
+        &p.step()
+            .sort(vec![(score, OrderDirection::Ascending)])
+            .limit(2)
+            .delete(&p)
+            .count(),
+    );
 }
 
 #[test]
@@ -850,7 +908,7 @@ fn a_step_sort_ends_in_the_things_iid_even_without_a_window() {
         assert_eq!(terms.len(), 2);
         assert_eq!(terms[0].direction(), OrderDirection::Descending);
         assert_eq!(terms[1].direction(), OrderDirection::Ascending);
-        assert!(patterns.iter().any(|p| matches!(p, Pattern::Let { binding, expr: Expr::Iid { .. } } if *binding == terms[1].binding())));
+        assert!(patterns.iter().any(|p| matches!(p, Pattern::Let { binding, expr: Expr::Iid { .. } } if *binding == terms[1].binding())) || plan.pipeline().iter().any(|s| matches!(s, Stage::Match { patterns } if patterns.iter().any(|p| matches!(p, Pattern::Read(QueryPattern::Try { patterns }) if patterns.iter().any(|p| matches!(p,QueryPattern::Let { binding, expr: Expr::Iid { .. } } if *binding == terms[1].binding())))))));
     }
 }
 
@@ -1300,7 +1358,7 @@ fn a_collected_column_is_matched_after_the_window_of_its_rows() {
         &pipeline[limit + 2..],
         [Stage::Select { .. }, Stage::Distinct]
     ));
-    let type_bridge_contract::query_plan::QueryOutput::Rows { columns } = built.output() else {
+    let QueryOutput::Rows { columns } = built.output() else {
         panic!()
     };
     assert_eq!(columns.len(), 2);
@@ -1418,7 +1476,7 @@ fn two_collected_columns_join_the_rows_own_thing() {
         Column::Collect(purchase),
         Column::Collect(other),
     ]));
-    let type_bridge_contract::query_plan::QueryOutput::Rows { columns } = built.output() else {
+    let QueryOutput::Rows { columns } = built.output() else {
         panic!()
     };
     assert_eq!(columns.len(), 3);
@@ -1433,7 +1491,7 @@ fn two_collected_columns_join_the_rows_own_thing() {
 }
 
 #[test]
-fn a_value_reading_an_optional_columns_thing_is_read_inside_its_try() {
+fn an_optional_model_orders_by_its_optional_iid_and_keeps_its_window() {
     // Selected or sorted, the purchase's field is read where the purchase
     // is matched, so the purchase stays optional and the value is absent
     // with it, or without it.
@@ -1441,7 +1499,7 @@ fn a_value_reading_an_optional_columns_thing_is_read_inside_its_try() {
     let id = purchase.field(attribute("purchase-id"));
     let optional_only = select(vec![Column::Optional(purchase.clone())])
         .sort(vec![(id.clone(), OrderDirection::Ascending)]);
-    assert_eq!(refusal(&optional_only), "query_plan_iid_untyped_thing");
+    build(&optional_only);
     let read = select(vec![
         Column::Model(account.clone()),
         Column::Optional(purchase.clone()),
@@ -1451,23 +1509,17 @@ fn a_value_reading_an_optional_columns_thing_is_read_inside_its_try() {
         id,
         type_bridge_contract::query_plan::OrderDirection::Ascending,
     )]);
-    assert_eq!(refusal(&read.limit(1)), "query_plan_iid_untyped_thing");
+    for window in [read.limit(1), read.first(), read.one()] {
+        build(&window);
+    }
     let recorded = read.record().unwrap();
-    assert_eq!(
-        recorded.result,
-        StepResult::Rows(vec![
-            ResultColumn::Model {
-                type_id: entity("account"),
-                optional: false
-            },
-            ResultColumn::Model {
-                type_id: purchase_type(),
-                optional: true
-            },
-            ResultColumn::Value { optional: true },
-        ])
-    );
     let built = recorded.builder.build(&schema(), semantics()).unwrap();
+    let QueryOutput::Rows { columns } = built.output() else {
+        panic!("selected rows")
+    };
+    assert!(!built.output_is_optional(columns[0]));
+    assert!(built.output_is_optional(columns[1]));
+    assert!(built.output_is_optional(columns[2]));
     let Some(Stage::Match { patterns }) = built.pipeline().first() else {
         panic!("a leading match");
     };
@@ -1483,22 +1535,13 @@ fn a_value_reading_an_optional_columns_thing_is_read_inside_its_try() {
     let [tried] = tried.as_slice() else {
         panic!("one try: {patterns:#?}");
     };
-    // The value sits in a `try` of its own inside the purchase's: a
-    // purchase without the value is still there.
-    assert!(
-        !tried
-            .iter()
-            .any(|pattern| matches!(pattern, QueryPattern::Has { .. })),
-        "{tried:#?}"
-    );
-    assert!(
-        tried
-            .iter()
-            .any(|pattern| matches!(pattern, QueryPattern::Try { patterns }
-            if patterns.iter().any(|inner| matches!(inner, QueryPattern::Has { .. })))),
-        "{tried:#?}"
-    );
-    // A value reading two optional columns' things has no one `try`.
+    assert!(tried.iter().any(|pattern| matches!(
+        pattern,
+        QueryPattern::Let {
+            expr: Expr::Iid { .. },
+            ..
+        }
+    )));
     let other = Thing::exact(purchase_type());
     let other = other.and(other.links(buyer_role(), &account));
     let both = select(vec![
@@ -1511,7 +1554,16 @@ fn a_value_reading_an_optional_columns_thing_is_read_inside_its_try() {
             other.field(attribute("price")),
         )),
     ]);
-    assert_eq!(refusal(&both), "query_plan_step_optional_value");
+    let mut facts = schema_facts();
+    facts.push(SchemaFact::Owns(OwnsFact::new(owns(
+        purchase_type(),
+        "price",
+    ))));
+    both.record()
+        .unwrap()
+        .builder
+        .build(&declare(facts), semantics())
+        .unwrap();
 }
 
 #[test]
@@ -1544,7 +1596,7 @@ fn a_write_selecting_its_models_answers_them_as_rows() {
         buyer.set(vec![(owns(entity("account"), "balance"), long(0))]),
         select(vec![Column::Model(item), Column::Model(buyer)]),
     ]);
-    assert_eq!(refusal(&deleted), "query_plan_fetch_not_last");
+    assert_eq!(refusal(&deleted), "query_plan_step_write_value");
 }
 
 #[test]
@@ -1655,6 +1707,14 @@ fn a_thing_is_a_value_only_as_a_schema_functions_argument() {
         type_bridge_contract::id::FunctionId::new("rank").unwrap(),
         vec![Value::thing(&account)],
     );
+    let set = account.set(vec![(owns(entity("account"), "balance"), long(7))]);
+    for writing in [
+        set.sort(vec![(call.clone(), OrderDirection::Ascending)]),
+        set.reduce(vec![], vec![(Reducer::Sum, Some(call.clone()))]),
+        plan(&[set, select(vec![Column::Value(call.clone())])]),
+    ] {
+        assert_eq!(refusal(&writing), "query_plan_step_write_multiplies");
+    }
     assert_eq!(
         refusal(&select(vec![
             Column::Model(account.clone()),

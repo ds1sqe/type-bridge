@@ -28,22 +28,38 @@ attributes:
   score: {value: integer}
   tag: {value: integer}
   nick: {value: string}
+  cid: {value: string}
 entities:
   party: {abstract: true, owns: {name: {}}}
   person: {sub: party, owns: {code: {key: true}, score: {}, tag: {card: {min: 0, max: 3}}}}
   employee: {sub: person, owns: {nick: {}}}
-  company: {sub: party}
+  company: {sub: party, owns: {cid: {key: true}, score: {}}}
 relations:
   membership: {relates: {member: {}}}
 plays:
   person: {membership: [member]}
+functions:
+  bonus:
+    parameters: [{name: p, type: person}]
+    returns: {scalar: integer}
+    body:
+      typeql: |-
+        match
+          $p has score $s;
+          let $b = $s + 1;
+        return first $b;
 ";
 const DEFINE: &str = "define attribute code, value string; attribute name, value string;
 attribute score, value integer; attribute tag, value integer; attribute nick, value string; entity party @abstract, owns name;
 entity person sub party, owns code @key, owns score, owns tag @card(0..3); entity employee sub person, owns nick;
-entity company sub party; relation membership, relates member; person plays membership:member;";
+attribute cid, value string; entity company sub party, owns cid @key, owns score; relation membership, relates member; person plays membership:member;
+fun bonus($p: person) -> integer:
+match
+  $p has score $s;
+  let $b = $s + 1;
+return first $b;";
 const SEED: &str = r#"insert $a isa person, has code "A"; $b isa person, has code "B", has score 1;
-$c isa employee, has code "C", has score 2; $d isa company;"#;
+$c isa employee, has code "C", has score 2; $d isa company, has cid "K";"#;
 
 fn ty(name: &str) -> TypeId {
     TypeId::new(TypeKind::Entity, name).unwrap()
@@ -254,8 +270,8 @@ async fn sorting_preserves_the_rows_of_its_input() {
         assert_eq!(
             r.run(sort(select(vec![Column::Value(plus)])), read)
                 .await
-                .unwrap_err(),
-            "query_plan_expression_optional_input"
+                .unwrap()["rows"],
+            json!([[null], ["2"], ["3"]])
         );
         let field = OwnsFactId::new(ty("person"), attr("score")).unwrap();
         let absent = p.and(p.lacks(attr("score")));
@@ -676,6 +692,30 @@ async fn step_delete_returns_the_models_captured_before_commit() {
                 remaining
             );
         }
+        r.db.execute_raw(SEED, TxType::Write).await.unwrap();
+        let p = Thing::subtypes(ty("person"));
+        let first_two = p
+            .step()
+            .sort(vec![(p.field(attr("code")), OrderDirection::Ascending)])
+            .limit(2);
+        let rows = r
+            .run(first_two.delete(&p), TransactionKind::Write)
+            .await
+            .unwrap();
+        let mut codes: Vec<_> = rows["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row[0][3].as_str().unwrap())
+            .collect();
+        codes.sort_unstable();
+        assert_eq!(codes, ["A", "B"]);
+        assert_eq!(
+            r.run(p.step().count(), TransactionKind::Read)
+                .await
+                .unwrap()["value"],
+            1
+        );
     })
     .await
 }
@@ -764,6 +804,145 @@ async fn a_keyed_subtype_writes_inherited_ownership() {
             .await
             .unwrap();
         assert_eq!(result["rows"], json!([["updated"]]));
+        let missing = Thing::get(
+            ty("person"),
+            attr("code"),
+            Value::literal(super::text("NOPE").unwrap()),
+        );
+        let selected = select(vec![Column::Value(missing.field(attr("name")))]);
+        assert_eq!(
+            r.run(selected, TransactionKind::Read).await.unwrap()["rows"],
+            json!([])
+        );
     })
     .await
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn step_answer_reads_keep_fixed_rows() {
+    use type_bridge_contract::{
+        id::FunctionId,
+        query_plan::{
+            ArithOp,
+            Reducer::{Count, Sum},
+        },
+        query_steps::{ResultColumn, StepResult, Value},
+        schema::OwnsFactId,
+        value::CanonicalValue,
+    };
+    async fn check(r: &Route<'_>) {
+        let p = Thing::subtypes(ty("person"));
+        let nil = Thing::get(
+            ty("company"),
+            attr("cid"),
+            Value::literal(super::text("NOPE").unwrap()),
+        );
+        let bonus = Value::function(FunctionId::new("bonus").unwrap(), vec![Value::thing(&p)]);
+        let expr = Value::arith(
+            ArithOp::Add,
+            p.field(attr("score")),
+            Value::literal(CanonicalValue::Long(1)),
+        );
+        let read = TransactionKind::Read;
+        for (value, cells, total) in [
+            (bonus, json!([null, "2", "3"]), "5"),
+            (expr, json!([null, "2", "3"]), "5"),
+            (nil.field(attr("score")), json!([null, null, null]), "0"),
+        ] {
+            let select =
+                select(vec![Column::Model(p.clone()), Column::Value(value.clone())]).sort(vec![
+                    (value.clone(), OrderDirection::Ascending),
+                    (p.field(attr("code")), OrderDirection::Ascending),
+                ]);
+            let program = StepProgram::new(
+                r.installed.shared_match_registry().unwrap(),
+                select.record().unwrap(),
+            )
+            .unwrap();
+            let StepResult::Rows(cols) = program.result() else {
+                panic!("selected rows")
+            };
+            assert_eq!(cols[1], ResultColumn::Value { optional: true });
+            let result = r.run(select.clone(), read).await.unwrap();
+            assert_eq!(
+                result["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| &row[1])
+                    .collect::<Vec<_>>(),
+                cells.as_array().unwrap().iter().collect::<Vec<_>>()
+            );
+            assert_eq!(
+                r.run(select.offset(1).limit(2), read).await.unwrap()["rows"][0][0][3],
+                "B"
+            );
+            assert_eq!(
+                r.run(
+                    p.step()
+                        .reduce(vec![], vec![(Count, None), (Sum, Some(value))]),
+                    read
+                )
+                .await
+                .unwrap()["rows"],
+                json!([["3", total]])
+            );
+        }
+        let e = Thing::subtypes(ty("employee"));
+        let e = e.and(e.field(attr("code")).compare(
+            type_bridge_contract::migration_assertion::ValueComparator::Equal,
+            &p.field(attr("code")),
+        ));
+        let optional = select(vec![
+            Column::Model(p.clone()),
+            Column::Optional(e.clone()),
+            Column::Value(e.field(attr("score"))),
+        ])
+        .sort(vec![
+            (e.field(attr("score")), OrderDirection::Ascending),
+            (p.field(attr("code")), OrderDirection::Ascending),
+        ]);
+        let two = r.run(optional.limit(2), read).await.unwrap();
+        assert_eq!(two["rows"].as_array().unwrap().len(), 2);
+        assert!(two["rows"][0][1].is_null() && two["rows"][1][1].is_null());
+        assert!(r.run(optional.first(), read).await.is_ok());
+        assert_eq!(
+            r.run(optional.one(), read).await.unwrap_err(),
+            "query_model_exactly_one"
+        );
+        let written = p
+            .set(vec![(
+                OwnsFactId::new(ty("person"), attr("score")).unwrap(),
+                Value::literal(CanonicalValue::Long(7)),
+            )])
+            .sort(vec![(nil.field(attr("name")), OrderDirection::Ascending)])
+            .limit(2);
+        assert_eq!(
+            r.run(written, TransactionKind::Write).await.unwrap()["rows"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            r.run(
+                p.step()
+                    .reduce(vec![], vec![(Sum, Some(p.field(attr("score"))))]),
+                read
+            )
+            .await
+            .unwrap()["rows"],
+            json!([["21"]])
+        );
+        let deleted = r
+            .run(p.delete().limit(2), TransactionKind::Write)
+            .await
+            .unwrap();
+        let rows = deleted["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row[0][2] == true));
+        assert_eq!(r.run(p.step().count(), read).await.unwrap()["value"], 0);
+    }
+    each_route(check).await;
 }

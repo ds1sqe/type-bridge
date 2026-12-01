@@ -163,9 +163,6 @@ impl StepProgram {
                     })
                     .map(|(binding, _)| *binding)
                     .collect();
-                // The selection's match runs once; staging bounds the
-                // hydrations' provider bytes by the statement's limits.
-                stack.prepare_select_once(&registry, u64::MAX)?;
                 Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry))
             }
             Models::Written { thing, type_id } => {

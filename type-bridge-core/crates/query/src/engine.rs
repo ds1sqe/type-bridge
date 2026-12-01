@@ -445,7 +445,9 @@ fn ensure_value_bindings_stay_scalar(
                         .iter()
                         .any(|player| value_bindings.contains_key(&player.player()))
             }
-            QueryPattern::Value { .. } | QueryPattern::FunctionCall { .. } => false,
+            QueryPattern::Let { .. }
+            | QueryPattern::Value { .. }
+            | QueryPattern::FunctionCall { .. } => false,
             QueryPattern::Reachable { source, target, .. } => {
                 value_bindings.contains_key(source) || value_bindings.contains_key(target)
             }
@@ -740,6 +742,7 @@ fn refine_pattern(
         | QueryPattern::Value { .. }
         | QueryPattern::Not { .. }
         | QueryPattern::Try { .. }
+        | QueryPattern::Let { .. }
         | QueryPattern::FunctionCall { .. } => Ok(false),
     }
 }
@@ -758,6 +761,14 @@ fn collect_scope_topology(
 ) {
     for pattern in patterns {
         match pattern {
+            QueryPattern::Let { binding, expr } => {
+                referenced.insert(*binding);
+                positive.insert(*binding);
+                expr.visit_bindings(&mut |read| {
+                    referenced.insert(read);
+                    connect(topology, *binding, read);
+                });
+            }
             QueryPattern::Iid { binding, .. } => {
                 referenced.insert(*binding);
             }
@@ -1178,6 +1189,12 @@ fn collect_references(patterns: &[QueryPattern], output: &mut BTreeSet<BindingId
         match pattern {
             QueryPattern::Isa { binding, .. } | QueryPattern::Iid { binding, .. } => {
                 output.insert(*binding);
+            }
+            QueryPattern::Let { binding, expr } => {
+                output.insert(*binding);
+                expr.visit_bindings(&mut |read| {
+                    output.insert(read);
+                });
             }
             QueryPattern::Has {
                 attribute, owner, ..

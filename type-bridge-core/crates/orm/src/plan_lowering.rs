@@ -688,6 +688,13 @@ fn lower_scoped_patterns_inner(
                     output.push(tql::or(branches));
                 }
             }
+            QueryPattern::Let { binding, expr } => {
+                output.push(ast(tql::let_value(
+                    &[local_variable(bindings, *binding)?],
+                    crate::query_plan_exec::lower_expr(inputs, bindings, expr, row)?,
+                    false,
+                ))?);
+            }
             QueryPattern::FunctionCall {
                 arguments,
                 assigned,

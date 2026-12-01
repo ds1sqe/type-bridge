@@ -156,8 +156,11 @@ Comparators are `contains`, `starts_with`, `ends_with`, `like`,
 with root-only reachability and expanded-hop node-budget checks. Functions use checked declarations and
 argument/return types. Nested boolean bodies retain the released read patterns
 and the native optional unions described below. Local functions keep their
-released body vocabulary. Let remains a root-match assignment; nested IID
-operands are the additive staged exception described below.
+released body vocabulary. A `let` or scalar `function_call` can appear at
+the root or directly in a native `try` body. In a `try`, its inputs must
+be bound outside the body or earlier in it. The result is optional
+outside the body. Both forms require `query.pattern.optional-assignment`
+when scoped, together with their ordinary expression or function capabilities.
 A root string iid pattern names a canonical thing IID (`0x` followed by 1..256
 hexadecimal digits) and constrains a mandatory binding that positive patterns
 of the same match type only as entities or relations; it adds
@@ -172,7 +175,7 @@ escape. Every write target must be mandatory and alive.
 
 A native `try` body may contain disjunctions of the existing positive patterns.
 Only bindings established in every arm become optional output bindings.
-Negation, nested `try`, reachability and function calls remain refused inside
+Negation, nested `try`, reachability, assignments and function calls remain refused inside
 these arms.
 
 Local functions have `name`, `bindings`, `parameters`, `body`, `returns`.
@@ -508,8 +511,8 @@ the same program gives the same canonical bytes in every language:
   window: see selected-window re-matching).
 - `not`, `optional` (TypeQL `try`) and `or`/`or_branch` open a nested
   conjunction that later patterns join until `end`; `isa`, `links_as`,
-  `reachable` and `function_call` add the remaining patterns. `let_` always
-  joins the leading match. A `field_value` first read inside a nested
+  `reachable` and `function_call` add the remaining patterns. Inside
+  `optional`, `let_` assigns its result in that body. A `field_value` first read inside a nested
   conjunction (or one `or` branch) is reused only there.
 - `links` reads the relation as its binding was matched: through a
   `subtypes` binding it also matches a relation of a subtype
@@ -742,7 +745,7 @@ statement into several statements in one transaction.
 - A delete returning its deleted models after an earlier write
   (`query_plan_fetch_delete_prefix`).
 - A multi-valued field used by a write or its sort, or a schema function
-  result used by a write, sort, group or reducer.
+  used as an operand in a writing statement, including in its sort or answer.
 - A set value that can vary for the same target.
 - `exists` after a write.
 - Stages with different nonempty sets of unpinned things, or a once-only
@@ -800,9 +803,14 @@ number of rows is rolled back (`query_model_exactly_one`): with the
 models on a direct or borrowed target, and by the server over a proxy,
 whose staged entry carries the row range (`answer_rows`). A model-answering
 delete returns the captured IIDs, fields and role players on direct and proxy
-connections. Only the deleted root is marked as deleted. A window shapes
-the snapshots returned while the delete processes every matched thing.
-A window without an explicit sort uses the IID tie-break.
+connections. Only the deleted root is marked as deleted. A deleting statement
+answers its count or its deleted models. Any other answer read, including
+a sort key after the delete, a group key or a reducer argument from any
+owner, is refused at build with `query_plan_step_write_value`. Read the
+value in a statement before the delete, in the same transaction.
+A sorted window before deletion limits which things are deleted.
+A limit alone after deletion bounds the snapshots returned while the
+delete processes every matched thing.
 
 A write's `select` answers only things its steps write, read or create
 (`plan_returning_models_after_write`): another thing would make the write
@@ -828,42 +836,30 @@ where it does not match), a value or a collected list. An optional
 column's refinements of required things stay outside its `try`, and a
 thing the plan also requires is reported as required. A created thing is
 there, not matched: an optional column of one is
-`query_plan_step_optional_created`. A value column or
-a sort reading an optional column's thing reads it in a `try` of its own
-inside that thing's, so the value is absent with the thing or without it,
-and the thing's presence depends on neither (`Value { optional: true }`,
-`null` in positional rows). A sort preserves the rows its selection and filters admit, ordering absent
-values first ascending and last descending. After the authored keys, step sorts
-break ties by ascending IID of the required things in the row, including a
-newly created model when ordering a write’s answer. Models, values, counts,
-reductions and writes cut the same tied rows at a window boundary.
-An optional model has no IID when absent. Within one required row, optional
-models with equal sort keys can appear in any order. A sorted selection of
-optional models needs a required thing, and an explicitly bounded sorted
-selection needs every model in its row to be required
-(`query_plan_iid_untyped_thing`).
-A nullable field selected as a value
-or used only by a sort or reducer is read in a `try`. A missing selected
-value is a JSON `null` in its positional cell. The built program reports
-`ResultColumn::Value { optional: true }`.
-A required value stays non-optional. A bare multi-valued value column is
-refused with `non_scalar_order_field`; its model carries the values.
+`query_plan_step_optional_created`. After the row selection, window and writes, one trailing match supplies
+the answer's values. A scalar column or reducer argument reads a field
+directly when its owner is present and either every candidate type
+requires the field or a mandatory condition requires it. Expressions over
+guaranteed inputs are direct assignments. Other reads use a `try`,
+including a scalar function, which can return no value.
+A lookup used only by that read shares the scope with its fields.
+When a statement has no other row source, its pinned answer owners supply
+the rows. A sole keyed field selection returns one row on a hit and none
+on a miss.
+Missing owners, missing fields and functions with no result leave a null
+cell and preserve the row. A function result or an expression over a
+nullable input reports `optional: true`. A required field on a present
+owner stays non-optional. A bare multi-valued field is refused with
+`non_scalar_order_field` as a selected column or reducer input.
 
-After a window or a write, the answer reads its fields in a new match.
-A keyed owner introduced only by a reducer is looked up there, so a missing
-owner contributes no value and the write still runs.
-A group key is required there: a missing key forms no group and a
-multi-valued key contributes each of its values. Neither changes which things
-the window selected or the write changed. A reducer argument that reads a
-multi-valued field is refused at build with `non_scalar_order_field`.
-A sort or reducer expression
-over a nullable field must have that field required by the steps
-(`query_plan_step_field_presence`); filter on presence first or split
-the statement. A computed value column likewise needs its inputs present
-(`query_plan_expression_optional_input`). A reduce or group key cannot read a
-deleted owner's field (`query_plan_step_write_value`). An unsorted window
-uses IID order before a count, group or reduction. A value reading the things of two optional
-columns has no one `try` (`query_plan_step_optional_value`). Rows of
+Group keys are required in the trailing match. A missing key contributes
+no group, and a multi-valued key contributes each of its values. The
+window and the writes have already consumed their rows.
+
+Sort keys use the same presence rule before the sort. Missing keys
+sort first ascending and last descending. IID breaks ties, including
+the IID bound inside each optional model's own `try`. A window counts
+each row even when an optional model is absent. Rows of
 optional models alone answer too: each optional column's models are
 proved on their own.
 
@@ -938,8 +934,9 @@ native layers return the same text.
 
 `{"kind":"iid","value":{"binding":0}}` reads the canonical provider IID
 of a present, schema-typed entity or relation binding and has string type. It
-requires `query.expr.iid`. Unbound, optional, attribute and scalar bindings are
-refused with `query_plan_iid_untyped_thing`.
+requires `query.expr.iid`. An optional model can supply its IID in the
+`try` that establishes it. A root assignment requires a present thing
+(`query_plan_iid_untyped_thing`).
 
 Assign it with `let` and compare the scalar inside ordinary boolean scopes.
 Caller IID values stay in `given` rows; the expression adds no inlined value.
@@ -947,7 +944,7 @@ It lowers through the shared AST's `iid($thing)` builtin.
 
 ## Selected-window re-matching
 
-A read plan may append one `match` after `select; distinct` and its optional
+A read plan may append a `match` after `select; distinct` and its optional
 `sort; offset; limit` window, or after a read-only reduce. Only bindings
 retained by the selection remain visible; the second match may reintroduce
 discarded bindings under those roots.
@@ -956,10 +953,9 @@ answer may match again after its last mutation or its final window. A write
 plan may also match again immediately after `select; distinct`, with no window
 between, as often as it needs: its later stages see the selected bindings
 and the earlier writes, and a write there binds only fresh things
-(`query_plan_write_binding_not_fresh`). A read's second re-match, a
-re-match after neither that selection nor (for a read) a reduce, and a
-write's re-match after a reduce remain refused with
-`query_plan_stage_order`. This order requires
+(`query_plan_write_binding_not_fresh`). A read binds its sort keys in the leading match. Its one re-match reads
+the answer values and collection members after the window. Consecutive match stages and
+a write’s re-match after a reduce are refused with `query_plan_stage_order`. This order requires
 `query.pipeline.rematch`.
 
 The window and re-match run in one TypeQL pipeline and consume one provider
@@ -970,6 +966,10 @@ transaction. The response preserves window order and a missing score gives
 a null cell.
 
 ## TypeQL lowering
+
+An optional calculation lowers in its lexical scope, for example
+`try { $p has score $s; let $v = $s + 1; };` or
+`try { let $b = bonus($p); };`. Explain renders the same placement.
 
 Plain plans lower their stages into one pipeline. Opt-in deletion snapshots
 lower to a capture statement followed by a deletion statement in the same

@@ -42,13 +42,13 @@ impl Reads {
                 groups,
                 reducers,
             } => {
-                reads.columns(columns);
                 reads.values.extend(
                     groups
                         .iter()
                         .cloned()
                         .map(|value| (value, FieldRead::GroupKey)),
                 );
+                reads.columns(columns);
                 reads.values.extend(
                     reducers
                         .iter()
@@ -167,7 +167,6 @@ fn check_value(
     earlier: &[Stage],
     flatten: &mut Flatten,
     writing: bool,
-    answer: bool,
     usage: FieldRead,
 ) -> Result<(), Diagnostic> {
     match value.0.as_ref() {
@@ -179,9 +178,6 @@ fn check_value(
                 ));
             }
             check_attribute(thing, attribute, earlier, &mut flatten.builder)?;
-            if answer {
-                check_deleted_owner(thing, earlier, &mut flatten.builder)?;
-            }
             if usage != FieldRead::GroupKey {
                 flatten.builder.step_field(
                     OwnsFactId::new(thing.type_id().clone(), attribute.clone())
@@ -195,13 +191,15 @@ fn check_value(
             }
         }
         ValueNode::Arith { lhs, rhs, .. } => {
-            check_value(lhs, earlier, flatten, writing, answer, usage)?;
-            check_value(rhs, earlier, flatten, writing, answer, usage)?;
+            check_value(lhs, earlier, flatten, writing, usage)?;
+            check_value(rhs, earlier, flatten, writing, usage)?;
         }
-        ValueNode::Function { .. } if writing => return Err(split_statement()),
+        ValueNode::Function { .. } if writing => {
+            return Err(split_statement());
+        }
         ValueNode::Call { args, .. } | ValueNode::Function { args, .. } => {
             for arg in args {
-                check_value(arg, earlier, flatten, writing, answer, usage)?;
+                check_value(arg, earlier, flatten, writing, usage)?;
             }
         }
         _ => {}
@@ -264,135 +262,60 @@ fn check_conditions(
     Ok(())
 }
 
-fn check_deleted_owner(
-    thing: &Thing,
-    stages: &[Stage],
-    builder: &mut PlanBuilder,
-) -> Result<(), Diagnostic> {
-    for stage in stages {
-        if let Stage::Delete(deleted) = stage
-            && !different_literal_pins(deleted, thing)
-        {
-            builder.require_disjoint_step_types(deleted.type_id(), thing.type_id())?;
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn late_answer(node: &StepNode, writing: bool) -> bool {
-    writing
-        || node
-            .stages
-            .iter()
-            .any(|s| matches!(s, Stage::Limit(_) | Stage::Offset(_)))
-        || matches!(&node.shape, Shape::Reduce { groups, .. } if !groups.is_empty())
-}
-
-/// The TypeQL expression assignment is outside the optional match.
-pub(crate) fn check_expression_input(
-    code: Option<ErrorCode>,
-    nullable: bool,
-) -> Result<(), Diagnostic> {
-    if nullable && let Some(code) = code {
-        return Err(Diagnostic::new(code, code.message()));
-    }
-    Ok(())
-}
-
 impl Flatten {
     fn read_operand(
         &mut self,
         value: &Value,
         usage: FieldRead,
     ) -> Result<QueryOperand, Diagnostic> {
-        if matches!(
-            usage,
-            FieldRead::Selected | FieldRead::Sort | FieldRead::Reducer
-        ) {
-            let mut fields = Vec::new();
-            visit_value_owners(value, &mut |leaf, thing, field| {
-                if let Some(field) = field {
-                    fields.push((value_key(leaf), thing, field));
-                }
-            });
-            let expression = matches!(
-                value.0.as_ref(),
-                ValueNode::Arith { .. } | ValueNode::Call { .. } | ValueNode::Function { .. }
-            )
-            .then_some(if usage == FieldRead::Selected || fields.is_empty() {
-                ErrorCode::QUERY_PLAN_EXPRESSION_OPTIONAL_INPUT
-            } else {
-                ErrorCode::QUERY_PLAN_STEP_FIELD_PRESENCE
-            });
-            if self.optional_values.contains(&value_key(value)) {
-                check_expression_input(expression, true)?;
-                return self.operand(value);
-            }
-            for (key, thing, attribute) in fields {
-                let owner = self.thing(thing)?;
-                let field = OwnsFactId::new(thing.type_id().clone(), attribute.clone())
-                    .expect("thing owner");
-                let binding = self.builder.step_optional_field(owner, field, expression);
-                self.operands.insert(key, QueryOperand::Binding { binding });
-            }
+        let key = value_key(value);
+        if let Some(operand) = self.operands.get(&key) {
+            return Ok(operand.clone());
         }
-        self.operand(value)
+        if usage == FieldRead::GroupKey || matches!(value.0.as_ref(), ValueNode::Literal(_)) {
+            return self.operand(value);
+        }
+        self.nested(PlanBuilder::optional, true);
+        let previous = std::mem::replace(&mut self.fresh, true);
+        let operand = self.operand(value)?;
+        self.fresh = previous;
+        self.end();
+        if self.depth() == 0 {
+            self.builder.step_read();
+        }
+        self.operands.insert(key, operand.clone());
+        Ok(operand)
     }
 
-    pub(super) fn read_answer(
-        &mut self,
-        node: &StepNode,
-        writing: bool,
-    ) -> Result<bool, Diagnostic> {
-        if !late_answer(node, writing) {
-            return Ok(false);
+    pub(super) fn sort_operand(&mut self, value: &Value) -> Result<BindingId, Diagnostic> {
+        binding_of(
+            self.read_operand(value, FieldRead::Sort)?,
+            "a sort key must read a thing",
+        )
+    }
+
+    pub(super) fn sort(&mut self, terms: &[(Value, OrderDirection)]) -> Result<(), Diagnostic> {
+        let mut keys = Vec::with_capacity(terms.len());
+        for (value, direction) in terms {
+            keys.push(OrderTerm::new(self.sort_operand(value)?, *direction));
         }
-        let reads = Reads::result(&node.shape);
-        let values: Vec<_> = reads
-            .values
-            .iter()
-            .filter(|(v, _)| !self.optional_values.contains(&value_key(v)))
-            .collect();
-        if values.is_empty() {
-            return Ok(false);
+        self.builder.step_sort(keys);
+        Ok(())
+    }
+
+    pub(super) fn read_answer(&mut self, shape: &Shape) -> Result<(), Diagnostic> {
+        let reads = Reads::result(shape);
+        if reads.values.is_empty()
+            && !matches!(shape, Shape::Rows(cols) if cols.iter().any(|c| matches!(c, Column::Collect(_))))
+        {
+            return Ok(());
         }
         self.builder.rematch();
-        self.operands
-            .retain(|key, _| self.optional_values.contains(key));
-        for &(value, usage) in &values {
-            let mut things = Vec::new();
-            owners(value, &mut things);
-            for thing in things {
-                if self.things.contains_key(&identity(&thing)) {
-                    continue;
-                }
-                if *usage == FieldRead::GroupKey {
-                    self.thing(&thing)?;
-                    continue;
-                }
-                // The pin and its fields belong to one optional scope. A
-                // missing pin leaves the input row and all its cells absent.
-                self.nested(PlanBuilder::optional, false);
-                self.thing(&thing)?;
-                for &(v, _) in &values {
-                    let mut reads_pin = false;
-                    visit_owners(v, &mut |owner, _| reads_pin |= owner.same(&thing));
-                    if !reads_pin {
-                        continue;
-                    }
-                    self.optional_values.insert(value_key(v));
-                    if matches!(v.0.as_ref(), ValueNode::Field { .. }) {
-                        self.nested(PlanBuilder::optional, false);
-                        let operand = self.operand(v)?;
-                        self.end();
-                        self.operands.insert(value_key(v), operand);
-                    }
-                }
-                self.end();
-            }
-            self.read_operand(value, *usage)?;
+        self.operands.clear();
+        for (value, usage) in reads.values {
+            self.read_operand(&value, usage)?;
         }
-        Ok(true)
+        Ok(())
     }
 }
 
@@ -402,6 +325,7 @@ impl StatementReads {
         node: &StepNode,
         writing: bool,
     ) -> Result<Self, Diagnostic> {
+        flatten.builder.end_step_conditions();
         let mut uses = Self::default();
         let mut reads: Vec<_> = node
             .stages
@@ -423,11 +347,7 @@ impl StatementReads {
                             if let Some(field) = field
                                 && let Some(&owner) = flatten.things.get(&identity(thing))
                             {
-                                flatten.builder.step_set_input(
-                                    owner,
-                                    OwnsFactId::new(thing.type_id().clone(), field.clone())
-                                        .expect("thing owner"),
-                                );
+                                flatten.builder.step_set_input(owner, field);
                             }
                         });
                     }
@@ -463,21 +383,13 @@ impl StatementReads {
                 }
             }
         }
-        let late = late_answer(node, writing);
         let mut outside = BTreeSet::new();
         let mut created_per_match = BTreeSet::new();
         for (i, read) in &mut reads {
             let stage = node.stages.get(*i);
             let mut dependencies = Vec::new();
             for (value, usage) in &read.values {
-                check_value(
-                    value,
-                    &node.stages[..*i],
-                    flatten,
-                    writing,
-                    stage.is_none(),
-                    *usage,
-                )?;
+                check_value(value, &node.stages[..*i], flatten, writing, *usage)?;
                 owners(value, &mut dependencies);
                 if *usage == FieldRead::Required
                     && let QueryOperand::Binding { binding } = flatten.operand(value)?
@@ -526,24 +438,9 @@ impl StatementReads {
         if writing && !outside.is_subset(&uses.unpinned) {
             return Err(split_statement());
         }
-        reads.rotate_left(1); // Bind sort terms before the answer that may reuse them.
-        for (i, read) in reads {
-            for (value, usage) in &read.values {
-                if (*usage == FieldRead::Sort
-                    || i == node.stages.len()
-                        && (!late || flatten.optional_values.contains(&value_key(value))))
-                    && let QueryOperand::Binding { binding } =
-                        flatten.read_operand(value, *usage)?
-                {
-                    uses.columns.insert(binding);
-                }
-            }
+        for (_, read) in reads {
             for thing in read.things {
-                if matched(&thing)
-                    && (i != node.stages.len()
-                        || !late
-                        || flatten.things.contains_key(&identity(&thing)))
-                {
+                if matched(&thing) && flatten.things.contains_key(&identity(&thing)) {
                     uses.columns.insert(flatten.thing(&thing)?);
                 }
             }
@@ -557,6 +454,38 @@ pub(super) fn check_stage_order(node: &StepNode) -> Result<(), Diagnostic> {
         return Ok(());
     };
     let last = node.stages.iter().rposition(Stage::writes).unwrap();
+    if let Some(index) = node
+        .stages
+        .iter()
+        .position(|s| matches!(s, Stage::Delete(_)))
+    {
+        let tail = &node.stages[index..];
+        let deleted = |thing: &Thing| {
+            tail.iter()
+                .any(|s| matches!(s, Stage::Delete(t) if t.same(thing)))
+        };
+        let allowed = match &node.shape {
+            Shape::Count(_) => true,
+            Shape::Reduce {
+                groups, reducers, ..
+            } => groups.is_empty() && reducers.iter().all(|r| matches!(r, (Reducer::Count, None))),
+            Shape::Written(t) => deleted(t),
+            Shape::Rows(cols) => cols
+                .iter()
+                .all(|col| matches!(col, Column::Model(t) if deleted(t))),
+            _ => false,
+        };
+        if !allowed
+            || tail
+                .iter()
+                .any(|s| matches!(s, Stage::Sort(terms) if !terms.is_empty()))
+        {
+            return Err(Diagnostic::new(
+                ErrorCode::QUERY_PLAN_STEP_WRITE_VALUE,
+                "read the value in a statement before the delete, in the same transaction",
+            ));
+        }
+    }
     if matches!(node.shape, Shape::Exists(_))
         || node.stages[first..last]
             .iter()

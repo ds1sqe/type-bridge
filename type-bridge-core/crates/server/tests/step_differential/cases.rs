@@ -254,9 +254,6 @@ pub fn cases(n: usize) -> Vec<Case> {
                             {
                                 continue;
                             }
-                            if end == Sum && ops.last() == Some(&Delete) {
-                                continue;
-                            }
                             let cost = [a != All, b != All, filter, window != None, end != Models]
                                 .into_iter()
                                 .filter(|v| *v)

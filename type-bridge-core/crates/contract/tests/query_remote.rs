@@ -63,6 +63,7 @@ fn advertisement() -> RemoteCapabilities {
                         | "query.fetch.role-lists"
                         | "query.pipeline.write-projection"
                         | "query.pattern.nested-iid"
+                        | "query.pattern.optional-assignment"
                         | "query.pattern.negated-given-iid"
                         | "query.write.put-subtypes"
                         | "query.write.optional-attach"
@@ -1564,6 +1565,7 @@ fn current_vocabulary_only_adds_explicitly_named_capabilities_to_frozen_advertis
         "query.fetch.role-lists",
         "query.pipeline.write-projection",
         "query.pattern.nested-iid",
+        "query.pattern.optional-assignment",
         "query.pattern.negated-given-iid",
         "query.write.put-subtypes",
         "query.write.optional-attach",

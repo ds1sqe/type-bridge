@@ -99,18 +99,19 @@ impl PlanFetchStack {
         let QueryOutput::Rows { columns } = self.plans[selection].output() else {
             return Ok(());
         };
-        if selection == mapping
-            || self
-                .partitions
-                .iter()
-                .any(|(_, binding, _)| !columns.contains(binding))
+        if self
+            .partitions
+            .iter()
+            .any(|(_, binding, _)| !columns.contains(binding))
         {
             return Ok(());
         }
         // Drop the mapping, then point every index past it one back.
-        let shift = |index: usize| if index > mapping { index - 1 } else { index };
+        let shift = |index: usize| index - usize::from(selection != mapping && index > mapping);
         let mut plans = self.plans.clone();
-        plans.remove(mapping);
+        if selection != mapping {
+            plans.remove(mapping);
+        }
         let selection = shift(selection);
         let partitions: Vec<_> = self
             .partitions
@@ -248,13 +249,15 @@ pub fn build_collected_plan_fetch_stack(
     model_slots: &[(BindingId, DescriptorId)],
     collected: &[BindingId],
 ) -> Result<PlanFetchStack, Diagnostic> {
-    build_fetch_stack(registry, plan, model_slots, |authority| {
+    let mut stack = build_fetch_stack(registry, plan, model_slots, |authority| {
         if collected.is_empty() {
             build_selected_rows(registry, plan, model_slots, authority)
         } else {
-            build_collected(registry, plan, model_slots, authority, false, collected)
+            build_collected(registry, plan, model_slots, authority, collected)
         }
-    })
+    })?;
+    stack.prepare_select_once(registry, u64::MAX)?;
+    Ok(stack)
 }
 
 /// Manager selections already collapse roots before sorting and windowing.
@@ -721,20 +724,6 @@ fn build_selected_rows(
             &mut plans,
         )?);
     }
-    let sources: Vec<super::plan_adapter::HydrationSource> = partitions
-        .iter()
-        .map(|(index, binding, concrete)| (*index, *binding, concrete.clone(), 0))
-        .collect();
-    let entries = super::plan_adapter::staged_hydration_entries(
-        &plans,
-        &sources,
-        authority.declared(),
-        u64::MAX,
-    )?;
-    type_bridge_contract::query_remote::validate_staged_result_refs(
-        &entries,
-        authority.declared(),
-    )?;
     Ok(PlanFetchStack {
         plans,
         selection: Some(0),
@@ -743,10 +732,7 @@ fn build_selected_rows(
         hydration,
         model_slots: slots,
         schema_proof: None,
-        prepared: Some(Box::new(super::plan_adapter::PreparedHydration {
-            entries,
-            authority: MatchRequestAdapterAuthority::from_registry(registry)?,
-        })),
+        prepared: None,
         rows: None,
         collected: Vec::new(),
         optional: Vec::new(),
@@ -764,7 +750,6 @@ fn build_collected(
     plan: &QueryPlan,
     model_slots: &[(BindingId, DescriptorId)],
     authority: &MatchRequestAdapterAuthority,
-    unique_selection: bool,
     collected: &[BindingId],
 ) -> Result<PlanFetchStack, Diagnostic> {
     let refusal = || {
@@ -779,9 +764,7 @@ fn build_collected(
     let pipeline = plan.pipeline();
     let later = pipeline
         .iter()
-        .skip(1)
-        .position(|stage| matches!(stage, Stage::Match { .. }))
-        .map(|offset| offset + 1)
+        .rposition(|stage| matches!(stage, Stage::Match { .. }))
         .ok_or_else(refusal)?;
     let QueryOutput::Rows { columns } = plan.output() else {
         return Err(refusal());
@@ -795,10 +778,12 @@ fn build_collected(
     ) {
         return Err(refusal());
     }
-    let mut members = Vec::with_capacity(patterns.len());
+    let mut values = Vec::new();
+    let mut members = Vec::with_capacity(collected.len());
     for pattern in patterns {
         let Pattern::Read(QueryPattern::Try { patterns: inner }) = pattern else {
-            return Err(refusal());
+            values.push(pattern.clone());
+            continue;
         };
         let bound: Vec<BindingId> = collected
             .iter()
@@ -810,6 +795,10 @@ fn build_collected(
             })
             .copied()
             .collect();
+        if bound.is_empty() {
+            values.push(pattern.clone());
+            continue;
+        }
         let [member] = bound.as_slice() else {
             return Err(refusal());
         };
@@ -818,7 +807,7 @@ fn build_collected(
             .find(|(binding, _)| binding == member)
             .map(|(_, descriptor)| descriptor.clone())
             .ok_or_else(refusal)?;
-        members.push((*member, descriptor, inner.clone(), pattern.clone()));
+        members.push((*member, descriptor, pattern.clone()));
     }
     // Every collected column is one `try` block's, and nothing else is.
     if members.len() != collected.len()
@@ -844,17 +833,15 @@ fn build_collected(
         return Err(refusal());
     }
     let window = &pipeline[..later];
-    let selection = rebuild(plan, window.to_vec(), outer.clone(), authority, None)?;
-    let mut stack = build_under_authority(
-        registry,
-        &selection,
-        &outer_slots,
-        authority,
-        unique_selection,
-        &[],
-        FetchProof::CompleteModel,
-    )?;
-    for (member, descriptor, inner, pattern) in members {
+    let mut selection = window.to_vec();
+    if !values.is_empty() {
+        selection.push(Stage::Match {
+            patterns: values.clone(),
+        });
+    }
+    let selection = rebuild(plan, selection, outer.clone(), authority, None)?;
+    let mut stack = build_selected_rows(registry, &selection, &outer_slots, authority)?;
+    for (member, descriptor, pattern) in members {
         let mut row = outer.clone();
         row.push(member);
         let mut selected = row.clone();
@@ -862,36 +849,30 @@ fn build_collected(
         let mut stages = window.to_vec();
         stages.extend([
             Stage::Match {
-                patterns: vec![pattern],
+                patterns: values.iter().cloned().chain([pattern]).collect(),
             },
             Stage::Select { bindings: selected },
             Stage::Distinct,
         ]);
         let index = stack.plans.len();
-        stack
-            .plans
-            .push(rebuild(plan, stages, row, authority, None)?);
-        let hydration = slot_hydration(registry, plan, &[(member, descriptor.clone())], authority)?;
-        let rematch: Vec<Pattern> = inner.into_iter().map(Pattern::Read).collect();
-        let partitions = append_hydration_partitions(
-            FetchPrefix {
-                source: plan,
-                stages: window,
-                rematch: &rematch,
-                origins: &[],
-                baseline: None,
-            },
-            hydration.bindings(),
-            &hydration,
+        let selection = rebuild(plan, stages, row, authority, None)?;
+        let member_stack = build_selected_rows(
+            registry,
+            &selection,
+            &[(member, descriptor.clone())],
             authority,
-            &mut stack.plans,
         )?;
+        stack.plans.extend(member_stack.plans);
         stack.collected.push(CollectedColumn {
             binding: member,
             descriptor,
             members: index,
-            hydration,
-            partitions,
+            hydration: member_stack.hydration,
+            partitions: member_stack
+                .partitions
+                .into_iter()
+                .map(|(i, b, types)| (index + i, b, types))
+                .collect(),
         });
     }
     Ok(stack)

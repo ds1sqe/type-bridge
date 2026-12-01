@@ -878,6 +878,116 @@ fn wrong_typed_or_wrong_arity_builtins_are_value_free_errors() {
 }
 
 #[test]
+fn optional_assignments_read_earlier_bindings_and_round_trip() {
+    use type_bridge_contract::query_plan::{Expr, Pattern, QueryOperand};
+    use type_bridge_contract::{id::AttributeId, query_plan::QueryPattern};
+    let field = QueryPattern::Has {
+        owner: id(0),
+        attribute: id(1),
+        attribute_id: AttributeId::new("score").unwrap(),
+    };
+    let assign = |out, from| QueryPattern::Let {
+        binding: id(out),
+        expr: Expr::Operand(QueryOperand::Binding { binding: id(from) }),
+    };
+    let build = |body| {
+        QueryPlan::new(
+            spec(
+                vec![Stage::Match {
+                    patterns: vec![
+                        pat(0, entity("account")),
+                        Pattern::Read(QueryPattern::Try { patterns: body }),
+                    ],
+                }],
+                vec![0, 2],
+            ),
+            &schema(),
+        )
+    };
+    let plan = build(vec![field.clone(), assign(2, 1)]).unwrap();
+    assert!(plan.output_is_optional(id(2)));
+    assert!(
+        plan.required_capabilities()
+            .iter()
+            .any(|cap| cap.as_str() == "query.pattern.optional-assignment")
+    );
+    // An explicit try declares an optional binding even when it reads a key.
+    let key = QueryPattern::Has {
+        owner: id(0),
+        attribute: id(1),
+        attribute_id: AttributeId::new("id").unwrap(),
+    };
+    assert!(
+        build(vec![key, assign(2, 1)])
+            .unwrap()
+            .output_is_optional(id(2))
+    );
+    let decoded = decode_query_plan(&plan.canonical_bytes().unwrap(), &schema()).unwrap();
+    assert_eq!(plan.fingerprint().unwrap(), decoded.fingerprint().unwrap());
+    for body in [
+        vec![assign(2, 1), field.clone()],
+        vec![field.clone(), assign(1, 1)],
+        vec![field, assign(2, 1), assign(2, 1)],
+    ] {
+        assert!(build(body).is_err());
+    }
+}
+
+#[test]
+fn a_scoped_scalar_call_requires_a_fresh_result_and_earlier_inputs() {
+    use type_bridge_contract::{
+        id::{FunctionId, Label},
+        query_plan::{LocalFunction, LocalReturn, QueryOperand, QueryPattern},
+        value::ValueTypeTag,
+    };
+    let function = FunctionId::new("account_count").unwrap();
+    let call = |out, args: &[u16]| QueryPattern::FunctionCall {
+        function: function.clone(),
+        assigned: id(out),
+        arguments: args
+            .iter()
+            .map(|arg| QueryOperand::Binding { binding: id(*arg) })
+            .collect(),
+    };
+    let build = |body| {
+        let mut request = spec(
+            vec![Stage::Match {
+                patterns: vec![
+                    pat(0, entity("account")),
+                    QueryPattern::Try { patterns: body }.into(),
+                ],
+            }],
+            vec![0, 2],
+        );
+        request.functions.push(LocalFunction::new(
+            function.clone(),
+            vec![binding(0, "account")],
+            vec![Label::new("account").unwrap()],
+            vec![isa(0, entity("account"))],
+            LocalReturn::new(Reducer::Count, id(0), ValueTypeTag::Long),
+        ));
+        QueryPlan::new(request, &schema())
+    };
+    let plan = build(vec![call(2, &[0])]).unwrap();
+    assert!(plan.output_is_optional(id(2)));
+    let decoded = decode_query_plan(&plan.canonical_bytes().unwrap(), &schema()).unwrap();
+    assert_eq!(decoded.fingerprint().unwrap(), plan.fingerprint().unwrap());
+    for body in [
+        vec![call(0, &[0])],
+        vec![call(2, &[1])],
+        vec![call(2, &[])],
+        vec![QueryPattern::Not {
+            patterns: vec![call(2, &[0])],
+        }],
+        vec![QueryPattern::Or {
+            branches: vec![vec![call(2, &[0])]],
+        }],
+    ] {
+        assert!(build(body).is_err());
+    }
+}
+
+#[test]
 fn let_assignments_are_fresh_and_references_are_already_typed() {
     use type_bridge_contract::query_plan::QueryOperand;
     use type_bridge_contract::query_plan::{Expr, Pattern};

@@ -185,7 +185,38 @@ impl Expr {
         }
     }
 
-    pub(super) fn capabilities(&self, capabilities: &mut CapabilitySet) -> Result<(), Diagnostic> {
+    /// Test the scalar operands of an expression in source order.
+    pub fn any_operand(&self, test: &mut impl FnMut(&QueryOperand) -> bool) -> bool {
+        match self {
+            Self::Operand(o) => test(o),
+            Self::Arith { lhs, rhs, .. } => lhs.any_operand(test) || rhs.any_operand(test),
+            Self::Call { args, .. } => args.iter().any(|arg| arg.any_operand(test)),
+            Self::Iid { .. } => false,
+        }
+    }
+
+    /// Visit binding references, including the operand of `iid`.
+    pub fn visit_bindings(&self, visit: &mut impl FnMut(BindingId)) {
+        match self {
+            Self::Operand(QueryOperand::Binding { binding }) | Self::Iid { binding } => {
+                visit(*binding)
+            }
+            Self::Arith { lhs, rhs, .. } => {
+                lhs.visit_bindings(visit);
+                rhs.visit_bindings(visit);
+            }
+            Self::Call { args, .. } => args.iter().for_each(|arg| arg.visit_bindings(visit)),
+            Self::Operand(_) => {}
+        }
+    }
+
+    pub(super) fn binding_inputs(&self) -> Vec<BindingId> {
+        let mut bindings = Vec::new();
+        self.visit_bindings(&mut |binding| bindings.push(binding));
+        bindings
+    }
+
+    pub(crate) fn capabilities(&self, capabilities: &mut CapabilitySet) -> Result<(), Diagnostic> {
         let capability = match self {
             Self::Iid { .. } => "query.expr.iid",
             Self::Operand(operand) => {

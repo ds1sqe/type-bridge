@@ -90,6 +90,10 @@ fn json<T: serde::Serialize>(value: &T) -> String {
 /// Visit every binding of a pattern in a fixed order.
 fn pattern_bindings(pattern: &mut QueryPattern, f: &mut dyn FnMut(&mut BindingId)) {
     match pattern {
+        QueryPattern::Let { binding, expr } => {
+            expr_bindings(expr, f);
+            f(binding);
+        }
         QueryPattern::Isa { binding, .. } => f(binding),
         QueryPattern::Iid { binding, iid } => {
             f(binding);
@@ -420,6 +424,9 @@ impl<'a> Keys<'a> {
                     | QueryPattern::HasType { attribute, .. } => {
                         keys.fields.entry(*attribute).or_insert(pattern);
                     }
+                    QueryPattern::Let { binding, expr } => {
+                        keys.lets.insert(*binding, expr);
+                    }
                     QueryPattern::FunctionCall { assigned, .. } => {
                         keys.calls.entry(*assigned).or_insert(pattern);
                     }
@@ -525,26 +532,71 @@ impl<'a> Keys<'a> {
     }
 }
 
-/// The binding a root `let` or function call defines, and those it reads.
-fn definition(pattern: &Pattern) -> Option<(BindingId, Vec<BindingId>)> {
-    let mut reads = Vec::new();
+fn read_definition(pattern: &QueryPattern) -> Option<(BindingId, Vec<BindingId>)> {
     match pattern {
-        Pattern::Let { binding, expr } => {
-            expr_bindings(&mut expr.clone(), &mut |read| reads.push(*read));
-            Some((*binding, reads))
-        }
-        Pattern::Read(QueryPattern::FunctionCall {
-            arguments,
+        QueryPattern::Let { binding, expr } => Some((*binding, expr.binding_inputs())),
+        QueryPattern::FunctionCall {
             assigned,
+            arguments,
             ..
-        }) => {
-            for argument in &mut arguments.clone() {
-                operand_bindings(argument, &mut |read| reads.push(*read));
-            }
-            Some((*assigned, reads))
-        }
+        } => Some((
+            *assigned,
+            arguments
+                .iter()
+                .filter_map(|arg| match arg {
+                    QueryOperand::Binding { binding } => Some(*binding),
+                    _ => None,
+                })
+                .collect(),
+        )),
         _ => None,
     }
+}
+
+fn definition(pattern: &Pattern) -> Option<(BindingId, Vec<BindingId>)> {
+    match pattern {
+        Pattern::Let { binding, expr } => Some((*binding, expr.binding_inputs())),
+        Pattern::Read(pattern) => read_definition(pattern),
+        Pattern::Iid { .. } => None,
+    }
+}
+
+fn order_definitions<T>(
+    mut keyed: Vec<(T, String)>,
+    definition: impl Fn(&T) -> Option<(BindingId, Vec<BindingId>)>,
+) -> Vec<(T, String)> {
+    keyed.sort_by(|left, right| left.1.cmp(&right.1));
+    // A definition (`let` or function call) follows the definitions it
+    // reads, so nested calls read inside out.
+    let defined: BTreeSet<BindingId> = keyed
+        .iter()
+        .filter_map(|(pattern, _)| definition(pattern).map(|(binding, _)| binding))
+        .collect();
+    let mut placed = BTreeSet::new();
+    let mut pending: Vec<(T, String)> = Vec::new();
+    let mut ordered = Vec::with_capacity(keyed.len());
+    let ready = |pattern: &T, placed: &BTreeSet<BindingId>| {
+        definition(pattern).is_none_or(|(_, reads)| {
+            reads
+                .iter()
+                .all(|binding| !defined.contains(binding) || placed.contains(binding))
+        })
+    };
+    for entry in keyed {
+        pending.push(entry);
+        while let Some(position) = pending
+            .iter()
+            .position(|(pattern, _)| ready(pattern, &placed))
+        {
+            let (pattern, key) = pending.remove(position);
+            if let Some((binding, _)) = definition(&pattern) {
+                placed.insert(binding);
+            }
+            ordered.push((pattern, key));
+        }
+    }
+    ordered.extend(pending);
+    ordered
 }
 
 /// Sort a pattern's nested conjunctions; return it with its sort key.
@@ -560,11 +612,11 @@ fn canonical_pattern(
     };
     let conjunction =
         |patterns: Vec<QueryPattern>, key: &mut dyn FnMut(&QueryOperandOrBinding) -> String| {
-            let mut keyed: Vec<_> = patterns
+            let keyed: Vec<_> = patterns
                 .into_iter()
                 .map(|pattern| canonical_pattern(pattern, key))
                 .collect();
-            keyed.sort_by(|left, right| left.1.cmp(&right.1));
+            let keyed = order_definitions(keyed, read_definition);
             let joined = keyed
                 .iter()
                 .map(|(_, key)| key.as_str())
@@ -672,6 +724,9 @@ fn canonical_pattern(
                     operand(left, key),
                     operand(right, key)
                 ),
+                QueryPattern::Let { binding: b, expr } => {
+                    format!("{RANK_LET}let:{}={}", binding(*b, key), expr_key(expr, key))
+                }
                 QueryPattern::Reachable {
                     min_depth,
                     max_depth,
@@ -1069,7 +1124,20 @@ impl ReadPlan {
         {
             return;
         }
-        let things = self.root_things();
+        let mut things = self.root_things();
+        let mut optional = BTreeMap::new();
+        for (position, pattern) in self.patterns.iter().enumerate() {
+            if let Pattern::Read(QueryPattern::Try { patterns }) = pattern {
+                for pattern in patterns {
+                    if let QueryPattern::Isa { binding, .. } = pattern
+                        && !things.contains(binding)
+                    {
+                        optional.insert(*binding, position);
+                    }
+                }
+            }
+        }
+        things.extend(optional.keys().copied());
         let select = self.stages[..window]
             .iter()
             .rposition(|stage| matches!(stage, Stage::Select { .. }));
@@ -1146,7 +1214,37 @@ impl ReadPlan {
             )
         };
         let mut terms = Vec::new();
-        for thing in selected {
+        // An authored IID key already breaks ties for its own thing.
+        let mut authored_iids = BTreeSet::new();
+        if let Stage::Sort { terms } = &self.stages[window] {
+            let reads = self.patterns.iter().chain(
+                self.stages[..window]
+                    .iter()
+                    .filter_map(|s| match s {
+                        Stage::Match { patterns } => Some(patterns),
+                        _ => None,
+                    })
+                    .flatten(),
+            );
+            for pattern in reads {
+                if let Pattern::Read(pattern) = pattern {
+                    walk(std::slice::from_ref(pattern), &mut |p| {
+                        if let QueryPattern::Let {
+                            binding,
+                            expr: Expr::Iid { binding: owner },
+                        } = p
+                            && terms.iter().any(|term| term.binding() == *binding)
+                        {
+                            authored_iids.insert(*owner);
+                        }
+                    });
+                }
+            }
+        }
+        for thing in selected
+            .into_iter()
+            .filter(|thing| !authored_iids.contains(thing))
+        {
             let existing = self.patterns.iter().find_map(|pattern| match pattern {
                 Pattern::Let {
                     binding,
@@ -1156,7 +1254,19 @@ impl ReadPlan {
             });
             let iid = existing.unwrap_or_else(|| {
                 let (iid, pattern) = declare_iid(thing);
-                self.patterns.push(pattern);
+                if let Some(position) = optional.get(&thing) {
+                    let Pattern::Read(QueryPattern::Try { patterns }) =
+                        &mut self.patterns[*position]
+                    else {
+                        unreachable!()
+                    };
+                    patterns.push(QueryPattern::Let {
+                        binding: iid,
+                        expr: Expr::Iid { binding: thing },
+                    });
+                } else {
+                    self.patterns.push(pattern);
+                }
                 iid
             });
             terms.push(OrderTerm::new(iid, OrderDirection::Ascending));
@@ -1208,8 +1318,13 @@ impl ReadPlan {
             self.stages.insert(window, Stage::Sort { terms });
         }
         if !late.is_empty() {
-            self.stages
-                .insert(window - 2, Stage::Match { patterns: late });
+            let before_select = window - 2;
+            if let Some(Stage::Match { patterns }) = self.stages[..before_select].last_mut() {
+                patterns.extend(late);
+            } else {
+                self.stages
+                    .insert(before_select, Stage::Match { patterns: late });
+            }
         }
     }
 
@@ -1256,7 +1371,7 @@ impl ReadPlan {
             .collect();
         let base = self.refined_keys(&inputs);
         let mut key = |request: &QueryOperandOrBinding| key_of(request, &base, None, &inputs);
-        let mut keyed: Vec<(Pattern, String)> = std::mem::take(&mut self.patterns)
+        let keyed: Vec<(Pattern, String)> = std::mem::take(&mut self.patterns)
             .into_iter()
             .map(|pattern| match pattern {
                 Pattern::Read(pattern) => {
@@ -1273,38 +1388,10 @@ impl ReadPlan {
                 }
             })
             .collect();
-        keyed.sort_by(|left, right| left.1.cmp(&right.1));
-        // A definition (`let` or function call) follows the definitions it
-        // reads, so nested calls read inside out.
-        let defined: BTreeSet<BindingId> = keyed
-            .iter()
-            .filter_map(|(pattern, _)| definition(pattern).map(|(binding, _)| binding))
+        self.patterns = order_definitions(keyed, definition)
+            .into_iter()
+            .map(|(pattern, _)| pattern)
             .collect();
-        let mut placed = BTreeSet::new();
-        let mut pending: Vec<(Pattern, String)> = Vec::new();
-        let mut ordered = Vec::with_capacity(keyed.len());
-        let ready = |pattern: &Pattern, placed: &BTreeSet<BindingId>| {
-            definition(pattern).is_none_or(|(_, reads)| {
-                reads
-                    .iter()
-                    .all(|binding| !defined.contains(binding) || placed.contains(binding))
-            })
-        };
-        for entry in keyed {
-            pending.push(entry);
-            while let Some(position) = pending
-                .iter()
-                .position(|(pattern, _)| ready(pattern, &placed))
-            {
-                let (pattern, _) = pending.remove(position);
-                if let Some((binding, _)) = definition(&pattern) {
-                    placed.insert(binding);
-                }
-                ordered.push(pattern);
-            }
-        }
-        ordered.extend(pending.into_iter().map(|(pattern, _)| pattern));
-        self.patterns = ordered;
     }
 
     /// Binding keys free of derived ids. Derived bindings that share a key
@@ -1534,32 +1621,34 @@ impl ReadPlan {
             values.push(value.clone());
             *operand = QueryOperand::Input { column };
         };
-        for pattern in &mut self.patterns {
+        let assignment_stem = |binding: BindingId| match origins.get(usize::from(binding.get())) {
+            Some(Origin::Site { field, .. }) => variable_stem(field),
+            Some(Origin::Named) => self.bindings[usize::from(binding.get())]
+                .variable()
+                .as_str()
+                .to_owned(),
+            _ => "value".into(),
+        };
+        let later = self
+            .stages
+            .iter_mut()
+            .filter_map(|stage| match stage {
+                Stage::Match { patterns } => Some(patterns),
+                _ => None,
+            })
+            .flatten();
+        for pattern in self.patterns.iter_mut().chain(later) {
             match pattern {
-                Pattern::Read(pattern) => parameterize(pattern, &mut parameter, &stem_of),
+                Pattern::Read(pattern) => parameterize(
+                    pattern,
+                    &mut parameter,
+                    &stem_of,
+                    writes.then_some(&assignment_stem),
+                ),
                 Pattern::Let { binding, expr } if writes => {
-                    let stem = match origins.get(usize::from(binding.get())) {
-                        Some(Origin::Site { field, .. }) => variable_stem(field),
-                        Some(Origin::Named) => self.bindings[usize::from(binding.get())]
-                            .variable()
-                            .as_str()
-                            .to_owned(),
-                        _ => "value".into(),
-                    };
-                    let_parameters(expr, &stem, &stem_of, &mut parameter);
+                    let_parameters(expr, &assignment_stem(*binding), &stem_of, &mut parameter)
                 }
                 _ => {}
-            }
-        }
-        // A later match (a read's collected list) parameterizes its
-        // comparisons like the leading one.
-        for stage in &mut self.stages {
-            if let Stage::Match { patterns } = stage {
-                for pattern in patterns {
-                    if let Pattern::Read(pattern) = pattern {
-                        parameterize(pattern, &mut parameter, &stem_of);
-                    }
-                }
             }
         }
         if writes {
@@ -1903,8 +1992,14 @@ fn parameterize(
     pattern: &mut QueryPattern,
     f: &mut dyn FnMut(&mut QueryOperand, String),
     stem_of: &dyn Fn(&QueryOperand) -> String,
+    assignment_stem: Option<&dyn Fn(BindingId) -> String>,
 ) {
     match pattern {
+        QueryPattern::Let { binding, expr } => {
+            if let Some(stem) = assignment_stem {
+                let_parameters(expr, &stem(*binding), stem_of, f);
+            }
+        }
         QueryPattern::Value { left, right, .. } => {
             let left_stem = stem_of(right);
             let right_stem = stem_of(left);
@@ -1923,12 +2018,12 @@ fn parameterize(
         }
         QueryPattern::Or { branches } => {
             for pattern in branches.iter_mut().flatten() {
-                parameterize(pattern, f, stem_of);
+                parameterize(pattern, f, stem_of, assignment_stem);
             }
         }
         QueryPattern::Not { patterns } | QueryPattern::Try { patterns } => {
             for pattern in patterns {
-                parameterize(pattern, f, stem_of);
+                parameterize(pattern, f, stem_of, assignment_stem);
             }
         }
         _ => {}
@@ -1943,6 +2038,7 @@ fn function_label(function: &FunctionId) -> &str {
 fn operands(pattern: &mut Pattern, f: &mut dyn FnMut(&mut QueryOperand, ())) {
     fn query(pattern: &mut QueryPattern, f: &mut dyn FnMut(&mut QueryOperand, ())) {
         match pattern {
+            QueryPattern::Let { expr: value, .. } => expr(value, f),
             QueryPattern::Iid { iid, .. } => f(iid, ()),
             QueryPattern::Value { left, right, .. } => {
                 f(left, ());

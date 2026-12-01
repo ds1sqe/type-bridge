@@ -95,14 +95,18 @@ fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
     if c.end == End::SumPinnedStock && stock_written && c.a != Pin::Key {
         refuse(3, "query_plan_step_write_value");
     }
-    if c.ops.last() == Some(&Delete) && c.end == End::Sum {
-        refuse(3, "query_plan_step_write_value");
+    // Section 14.9: a deleting statement counts rows or answers its deleted
+    // models. A sort after deletion reads a key to shape that answer.
+    let count = matches!(c.end, End::Count | End::Reduce);
+    let deleted_models = c.ops.last() == Some(&Delete)
+        && matches!(c.end, End::Models | End::Select | End::First | End::One);
+    if c.ops.contains(&Delete)
+        && (!count && !deleted_models || matches!(c.window, Window::After | Window::AfterInput))
+    {
+        refuse(9, "query_plan_step_write_value");
     }
     if c.end == End::MaxTag {
         refuse(5, "non_scalar_order_field");
-    }
-    if c.end == End::ComputedStock {
-        refuse(5, "query_plan_step_field_presence");
     }
     if c.ops.iter().enumerate().any(|(i, op)| match op {
         Put(_) | PutSale => c.ops.len() != 1,
@@ -542,7 +546,15 @@ pub fn evaluate<'a>(c: &Case, item_iid: impl Fn(i64) -> &'a str) -> Decision {
                 .sum(),
         ),
         End::MaxTag => unreachable!("multi-valued argument refused"),
-        End::ComputedStock => unreachable!("nullable expression refused"),
+        End::ComputedStock => Answer::Reduce(
+            models
+                .iter()
+                .filter_map(|row| match row[0].0 {
+                    Model::Item { stock, .. } | Model::Buyer { stock, .. } => stock.map(|s| s + 1),
+                    _ => None,
+                })
+                .sum(),
+        ),
         End::ItemId => Answer::AggregateRows(rows.iter().map(|row| vec![Some(row.a)]).collect()),
         End::StockColumn => {
             let mut rows: Vec<_> = models

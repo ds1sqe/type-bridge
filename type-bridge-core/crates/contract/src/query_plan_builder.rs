@@ -7,7 +7,7 @@
 //! - `exact`, `subtypes`, `field`, `links`, `compare` and `let_` add to the
 //!   plan's single leading `match`, in call order. `not`, `optional` and
 //!   `or` open a nested conjunction that later patterns join until `end`;
-//!   `let_` always joins the leading match, since a `let` cannot nest.
+//!   an assignment in `optional` stays in its body.
 //!   After [`PlanBuilder::rematch`] they join a match stage after the
 //!   stages so far instead; a read keeps that stage's patterns in call
 //!   order.
@@ -99,9 +99,12 @@ pub struct PlanBuilder {
     limits: QueryLimits,
     step_keys: BTreeSet<OwnsFactId>,
     step_sort: bool,
-    step_expressions: BTreeMap<BindingId, ErrorCode>,
     step_disjoint_types: BTreeSet<(TypeId, TypeId)>,
-    step_fields: BTreeSet<(OwnsFactId, StepFieldUse)>,
+    step_fields: BTreeSet<(OwnsFactId, ErrorCode)>,
+    step_set_inputs: BTreeSet<(BindingId, AttributeId)>,
+    step_condition_count: usize,
+    // Positions of step sort and answer reads, before canonicalization.
+    step_reads: Vec<(Option<usize>, usize)>,
     bindings: Vec<AssertionBinding>,
     origins: Vec<Origin>,
     types: BTreeMap<BindingId, TypeId>,
@@ -126,17 +129,6 @@ pub struct PlanBuilder {
     returning_called: bool,
     fetch: Option<(usize, ThingDocument)>,
     error: Option<Diagnostic>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum StepFieldUse {
-    Scalar(ErrorCode),
-    SetInput,
-    OptionalField {
-        owner: BindingId,
-        binding: BindingId,
-        stage: Option<usize>,
-    },
 }
 
 /// A nested conjunction still open for patterns.
@@ -781,7 +773,11 @@ impl PlanBuilder {
             return Self::placeholder();
         }
         let binding = self.declare(name.to_owned(), Origin::Named);
-        self.push_root(Pattern::Let { binding, expr });
+        if matches!(self.scopes.last().map(|s| s.kind), Some(ScopeKind::Try)) {
+            self.push_read(QueryPattern::Let { binding, expr });
+        } else {
+            self.push_root(Pattern::Let { binding, expr });
+        }
         binding
     }
 
@@ -856,76 +852,38 @@ impl PlanBuilder {
     }
 
     pub(crate) fn step_field(&mut self, field: OwnsFactId, error: ErrorCode) {
-        self.step_fields
-            .insert((field, StepFieldUse::Scalar(error)));
+        self.step_fields.insert((field, error));
     }
 
-    pub(crate) fn step_set_input(&mut self, owner: BindingId, field: OwnsFactId) {
-        if self.matched_field(owner, field.attribute()).is_none() {
-            self.step_fields.insert((field, StepFieldUse::SetInput));
-        }
+    pub(crate) fn step_set_input(&mut self, owner: BindingId, field: &AttributeId) {
+        self.step_set_inputs.insert((owner, field.clone()));
     }
 
-    fn matched_field(&self, owner: BindingId, field: &AttributeId) -> Option<BindingId> {
-        self.patterns.iter().find_map(|pattern| match pattern {
-            Pattern::Read(QueryPattern::Has {
-                owner: other,
-                attribute_id,
-                attribute,
-            }) if *other == owner && attribute_id == field => Some(*attribute),
-            _ => None,
-        })
+    pub(crate) fn end_step_conditions(&mut self) {
+        self.step_condition_count = self.patterns.len();
     }
 
-    /// The steps may already require this ownership. A re-match still
-    /// reads its own value, since its input projection kept the owner.
-    pub(crate) fn step_optional_field(
-        &mut self,
-        owner: BindingId,
-        field: OwnsFactId,
-        expression: Option<ErrorCode>,
-    ) -> BindingId {
-        let key = (owner, field.attribute().clone());
-        let required = self.matched_field(owner, &key.1);
-        let binding = if let Some(&binding) = self.field_values.get(&key) {
-            binding
-        } else if let Some(binding) = required {
-            if self.rematch.is_some() {
-                self.field_value(owner, key.1)
-            } else {
-                binding
-            }
-        } else {
-            let binding = self.field_binding(owner, &key.1);
-            self.field_values.insert(key, binding);
-            self.step_fields.insert((
-                field,
-                StepFieldUse::OptionalField {
-                    owner,
-                    binding,
-                    stage: self.rematch,
-                },
-            ));
-            binding
+    pub(crate) fn step_read(&mut self) {
+        let patterns = match self.rematch.map(|i| &self.stages[i]) {
+            Some(Stage::Match { patterns }) => patterns,
+            _ => &self.patterns,
         };
-        if let Some(code) = expression {
-            self.step_expressions.insert(binding, code);
-        }
-        binding
+        self.step_reads.push((self.rematch, patterns.len() - 1));
     }
 
-    fn step_field_patterns(
+    fn resolve_step_fields(
         &self,
         schema: &DeclaredSchema,
         semantics: &ManagedSemanticSchemaFingerprint,
+        leading: &mut Vec<Pattern>,
         stages: &mut [Stage],
-    ) -> Result<Vec<Pattern>, Diagnostic> {
-        let mut patterns = Vec::new();
+    ) -> Result<(), Diagnostic> {
         if self.step_keys.is_empty()
             && self.step_fields.is_empty()
             && self.step_disjoint_types.is_empty()
+            && self.step_reads.is_empty()
         {
-            return Ok(patterns);
+            return Ok(());
         }
         let index = SchemaIndex::new(schema);
         for (writer, reader) in &self.step_disjoint_types {
@@ -942,66 +900,106 @@ impl PlanBuilder {
                 ));
             }
         }
-        let profile = semantics
-            .as_fingerprint()
-            .semantic_profile()
-            .map(crate::semantic_profile::SemanticProfile::resolve)
-            .transpose()?;
-        for (field, usage) in &self.step_fields {
-            let bounds = profile
-                .as_ref()
-                .and_then(|p| index.type_ownership_bounds(field.owner(), field.attribute(), p));
-            if bounds.is_none()
-                && profile.is_some()
-                && !matches!(usage, StepFieldUse::OptionalField { .. })
-            {
-                return Err(builder_error(
-                    ErrorCode::QUERY_PLAN_UNDECLARED_OWNS,
-                    ErrorCode::QUERY_PLAN_UNDECLARED_OWNS.message(),
-                ));
-            }
-            let (min, max) = bounds.unwrap_or((0, None));
-            match usage {
-                StepFieldUse::SetInput if min == 0 => {
-                    return Err(crate::query_steps::split_statement());
-                }
-                StepFieldUse::Scalar(code) if max.is_none_or(|n| n > 1) => {
-                    return Err(builder_error(*code, code.message()));
-                }
-                StepFieldUse::OptionalField {
+        let profile = plan_profile(semantics)?;
+        let mut types = BTreeMap::new();
+        let mut guards = BTreeSet::new();
+        for pattern in &self.patterns[..self.step_condition_count] {
+            match pattern {
+                Pattern::Read(QueryPattern::Has {
                     owner,
-                    binding,
-                    stage,
-                } => {
-                    crate::query_steps::check_expression_input(
-                        self.step_expressions.get(binding).copied(),
-                        min == 0,
-                    )?;
-                    let patterns = match stage.map(|i| &mut stages[i]) {
-                        Some(Stage::Match { patterns }) => patterns,
-                        None => &mut patterns,
-                        _ => unreachable!("field in a match"),
-                    };
-                    let has = QueryPattern::Has {
-                        owner: *owner,
-                        attribute: *binding,
-                        attribute_id: field.attribute().clone(),
-                    };
-                    patterns.push(
-                        if min == 0 {
-                            QueryPattern::Try {
-                                patterns: vec![has],
-                            }
-                        } else {
-                            has
-                        }
-                        .into(),
-                    );
+                    attribute_id,
+                    ..
+                }) => {
+                    guards.insert((*owner, attribute_id));
+                }
+                Pattern::Read(
+                    p @ (QueryPattern::Isa { .. }
+                    | QueryPattern::Links { .. }
+                    | QueryPattern::Or { .. }),
+                ) => {
+                    index.pattern_types(p, &mut types)?;
                 }
                 _ => {}
             }
         }
-        Ok(patterns)
+        for stage in stages.iter() {
+            if let Stage::Insert { things } | Stage::Put { things, .. } = stage {
+                for thing in things {
+                    types.insert(thing.binding, BTreeSet::from([thing.type_id.clone()]));
+                }
+            }
+        }
+        let field_guaranteed_present = |owner, attribute: &AttributeId| {
+            guards.contains(&(owner, attribute))
+                || types.get(&owner).is_some_and(|candidates| {
+                    candidates.iter().all(|ty| {
+                        index.is_abstract(ty)
+                            || index
+                                .type_ownership_bounds(ty, attribute, &profile)
+                                .is_some_and(|(minimum, _)| minimum > 0)
+                    })
+                })
+        };
+        for (field, code) in &self.step_fields {
+            let (_, maximum) = index
+                .type_ownership_bounds(field.owner(), field.attribute(), &profile)
+                .ok_or_else(|| {
+                    builder_error(
+                        ErrorCode::QUERY_PLAN_UNDECLARED_OWNS,
+                        ErrorCode::QUERY_PLAN_UNDECLARED_OWNS.message(),
+                    )
+                })?;
+            if maximum.is_none_or(|n| n > 1) {
+                return Err(builder_error(*code, code.message()));
+            }
+        }
+        if self
+            .step_set_inputs
+            .iter()
+            .any(|(owner, field)| !field_guaranteed_present(*owner, field))
+        {
+            return Err(crate::query_steps::split_statement());
+        }
+        // Resolve only the scopes the step recorded for its sort and answer.
+        // Work backwards so expanding a read preserves earlier positions.
+        for &(stage, position) in self.step_reads.iter().rev() {
+            let patterns = match stage.map(|i| &mut stages[i]) {
+                Some(Stage::Match { patterns }) => patterns,
+                _ => &mut *leading,
+            };
+            let Pattern::Read(QueryPattern::Try { patterns: body }) = &mut patterns[position]
+            else {
+                unreachable!("recorded step read")
+            };
+            let mut direct = Vec::new();
+            let mut optional = Vec::new();
+            for pattern in std::mem::take(body) {
+                match pattern {
+                    QueryPattern::Has {
+                        owner,
+                        ref attribute_id,
+                        ..
+                    } if field_guaranteed_present(owner, attribute_id) => {
+                        direct.push(Pattern::Read(pattern))
+                    }
+                    QueryPattern::Let { binding, expr }
+                        if optional.is_empty()
+                            && expr
+                                .binding_inputs()
+                                .iter()
+                                .all(|b| !self.types.contains_key(b) || types.contains_key(b)) =>
+                    {
+                        direct.push(Pattern::Let { binding, expr })
+                    }
+                    p => optional.push(p),
+                }
+            }
+            if !optional.is_empty() {
+                direct.push(Pattern::Read(QueryPattern::Try { patterns: optional }));
+            }
+            patterns.splice(position..=position, direct);
+        }
+        Ok(())
     }
 
     /// Keep only the rows' `bindings`, in ascending order.
@@ -1409,12 +1407,8 @@ impl PlanBuilder {
             return Err(error.clone());
         }
         let mut stages = self.stages.clone();
-        let patterns = self
-            .patterns
-            .iter()
-            .cloned()
-            .chain(self.step_field_patterns(schema, &semantics, &mut stages)?)
-            .collect();
+        let mut patterns = self.patterns.clone();
+        self.resolve_step_fields(schema, &semantics, &mut patterns, &mut stages)?;
         if !self.scopes.is_empty() {
             return Err(builder_error(
                 ErrorCode::QUERY_PLAN_BUILDER_SCOPE,

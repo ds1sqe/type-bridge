@@ -1882,7 +1882,6 @@ codes! {
     QUERY_PLAN_STAGE_UNSUPPORTED = "query_plan_stage_unsupported", UnsupportedCapability, "Query plan stage unsupported";
     QUERY_PLAN_STEP_COLLECT_SCOPE = "query_plan_step_collect_scope", InvalidPlan, "a collected thing is read only by its own column and joins only things its row keeps";
     QUERY_PLAN_STEP_COLLECT_WRITE = "query_plan_step_collect_write", InvalidPlan, "a collected column is read only by a plan that does not write";
-    QUERY_PLAN_STEP_FIELD_PRESENCE = "query_plan_step_field_presence", InvalidPlan, "filter on the field's presence before the sort or window, or split the statement";
     QUERY_PLAN_STEP_GET_NON_KEY = "query_plan_step_get_non_key", InvalidPlan, "get requires a key attribute of the matched type";
     QUERY_PLAN_STEP_NARROWED_EARLY = "query_plan_step_narrowed_early", InvalidPlan, "first and one narrow only the last step of a plan; use limit to narrow before another step";
     QUERY_PLAN_STEP_NOT_CREATED = "query_plan_step_not_created", InvalidPlan, "a step uses a thing before the step that inserts or puts it";

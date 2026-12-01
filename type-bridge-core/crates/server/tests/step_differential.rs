@@ -85,25 +85,29 @@ async fn fire(
         )
     }
 }
-fn decode(rows: Json, before: &Snapshot, after: &Snapshot, c: &Case) -> Result<Answer, String> {
+fn decode(
+    rows: Json,
+    before: &Snapshot,
+    after: &Snapshot,
+    result: &type_bridge_contract::query_steps::StepResult,
+) -> Result<Answer, String> {
+    use type_bridge_contract::query_steps::{ResultColumn, StepResult};
+    let scalar_rows = match result {
+        StepResult::Rows(columns) | StepResult::Optional(columns) | StepResult::One(columns) => {
+            columns
+                .iter()
+                .all(|column| matches!(column, ResultColumn::Value { .. }))
+        }
+        StepResult::Values { groups, reducers } => *groups > 0 || reducers.len() > 1,
+        _ => false,
+    };
     let bad = || format!("unexpected answer {rows}");
     match rows["kind"].as_str() {
         Some("count") => Ok(Answer::Count(
             rows["value"].as_u64().ok_or_else(bad)? as usize
         )),
         Some("exists") => Ok(Answer::Exists(rows["value"].as_bool().ok_or_else(bad)?)),
-        Some("rows")
-            if matches!(
-                c.end,
-                cases::End::StockTotals
-                    | cases::End::StockTotalsByBuyer
-                    | cases::End::GroupStock
-                    | cases::End::ItemId
-                    | cases::End::TiedPrices
-                    | cases::End::GroupTags
-                    | cases::End::StockColumn
-            ) =>
-        {
+        Some("rows") if scalar_rows => {
             let mut groups = vec![];
             for row in rows["rows"].as_array().ok_or_else(bad)? {
                 let cells = row.as_array().ok_or_else(bad)?.iter().map(|cell| {
@@ -121,16 +125,7 @@ fn decode(rows: Json, before: &Snapshot, after: &Snapshot, c: &Case) -> Result<A
             groups.sort();
             Ok(Answer::AggregateRows(groups))
         }
-        Some("rows")
-            if matches!(
-                c.end,
-                cases::End::Reduce
-                    | cases::End::Sum
-                    | cases::End::SumPinnedStock
-                    | cases::End::NamedAmount
-                    | cases::End::SubtypeAmounts
-            ) =>
-        {
+        Some("rows") if matches!(result, StepResult::Values { .. }) => {
             let values = rows["rows"].as_array().ok_or_else(bad)?;
             if values.len() != 1 || values[0].as_array().map(Vec::len) != Some(1) {
                 return Err(bad());
@@ -230,7 +225,6 @@ fn build_decisions_match_the_oracle() {
             "non_scalar_order_field",
             "query_plan_fetch_delete_prefix",
             "query_plan_fetch_not_last",
-            "query_plan_step_field_presence",
             "query_plan_step_get_non_key",
             "query_plan_step_write_multiplies",
             "query_plan_step_write_value",
@@ -343,7 +337,7 @@ impl Runner<'_> {
                     return Err("window returned the wrong eligible IID".to_owned());
                 }
             }
-            decode(rows, &self.before, &after, c)
+            decode(rows, &self.before, &after, program.result())
         });
         let state = after.state();
         let mut removed_from_seed: Vec<_> = self

@@ -22,7 +22,7 @@ use type_bridge_contract::query_plan::{
     QueryPlan, Set, Stage, ThingDocument, WriteReturns,
 };
 use type_bridge_contract::query_plan::{
-    DocumentSource, InputColumn, OrderDirection, QueryOperand, QueryOutput, QueryPattern,
+    DocumentSource, InputColumn, InputRow, OrderDirection, QueryOperand, QueryOutput, QueryPattern,
 };
 use type_bridge_contract::query_remote::StagedAnswer;
 use type_bridge_contract::query_remote::{RemoteFieldValue, RemoteValue};
@@ -2103,6 +2103,47 @@ pub(crate) fn string_comparison(
     }
 }
 
+pub(crate) fn lower_expr(
+    inputs: &[InputColumn],
+    bindings: &[AssertionBinding],
+    expr: &Expr,
+    row: Option<&InputRow>,
+) -> Result<tql::Expr, Diagnostic> {
+    match expr {
+        Expr::Operand(operand) => lower_operand(inputs, bindings, operand, row),
+        Expr::Iid { binding } => ast(tql::function(
+            "iid",
+            vec![ast(tql::var(local_variable(bindings, *binding)?))?],
+        )),
+        Expr::Arith { op, lhs, rhs } => ast(tql::arithmetic(
+            lower_expr(inputs, bindings, lhs, row)?,
+            match op {
+                ArithOp::Add => "+",
+                ArithOp::Sub => "-",
+                ArithOp::Mul => "*",
+                ArithOp::Div => "/",
+                ArithOp::Mod => "%",
+                ArithOp::Pow => "^",
+            },
+            lower_expr(inputs, bindings, rhs, row)?,
+        )),
+        Expr::Call { func, args } => ast(tql::function(
+            match func {
+                Builtin::Abs => "abs",
+                Builtin::Ceil => "ceil",
+                Builtin::Floor => "floor",
+                Builtin::Round => "round",
+                Builtin::Min => "min",
+                Builtin::Max => "max",
+                Builtin::Length => "len",
+            },
+            args.iter()
+                .map(|arg| lower_expr(inputs, bindings, arg, row))
+                .collect::<Result<_, _>>()?,
+        )),
+    }
+}
+
 /// Every binding a read pattern mentions, in any scope.
 pub(crate) fn referenced_bindings(pattern: &QueryPattern, bindings: &mut BTreeSet<BindingId>) {
     let operand = |operand: &QueryOperand, bindings: &mut BTreeSet<BindingId>| {
@@ -2111,6 +2152,10 @@ pub(crate) fn referenced_bindings(pattern: &QueryPattern, bindings: &mut BTreeSe
         }
     };
     match pattern {
+        QueryPattern::Let { binding, expr } => {
+            bindings.insert(*binding);
+            expr_bindings(expr, bindings);
+        }
         QueryPattern::Iid { binding, iid } => {
             bindings.insert(*binding);
             operand(iid, bindings);
@@ -2144,21 +2189,9 @@ pub(crate) fn referenced_bindings(pattern: &QueryPattern, bindings: &mut BTreeSe
 }
 
 pub(crate) fn expr_bindings(expr: &Expr, bindings: &mut BTreeSet<BindingId>) {
-    match expr {
-        Expr::Operand(QueryOperand::Binding { binding }) | Expr::Iid { binding } => {
-            bindings.insert(*binding);
-        }
-        Expr::Operand(_) => {}
-        Expr::Arith { lhs, rhs, .. } => {
-            expr_bindings(lhs, bindings);
-            expr_bindings(rhs, bindings);
-        }
-        Expr::Call { args, .. } => {
-            for arg in args {
-                expr_bindings(arg, bindings);
-            }
-        }
-    }
+    expr.visit_bindings(&mut |binding| {
+        bindings.insert(binding);
+    });
 }
 
 /// Positions of `try { has ... }` blocks in match stage `stage` that nothing
@@ -2284,6 +2317,7 @@ fn dead_input_forwards(plan: &QueryPlan) -> BTreeSet<BindingId> {
                 operand(right);
             }
             QueryPattern::Iid { iid, .. } => operand(iid),
+            QueryPattern::Let { expr, .. } => expr_inputs(expr, inputs),
             QueryPattern::FunctionCall { arguments, .. } => arguments.iter().for_each(operand),
             QueryPattern::Or { branches } => {
                 for pattern in branches.iter().flatten() {
@@ -2299,17 +2333,12 @@ fn dead_input_forwards(plan: &QueryPlan) -> BTreeSet<BindingId> {
         }
     }
     fn expr_inputs(expr: &Expr, inputs: &mut BTreeSet<u16>) {
-        match expr {
-            Expr::Operand(QueryOperand::Input { column }) => {
+        expr.any_operand(&mut |operand| {
+            if let QueryOperand::Input { column } = operand {
                 inputs.insert(column.get());
             }
-            Expr::Arith { lhs, rhs, .. } => {
-                expr_inputs(lhs, inputs);
-                expr_inputs(rhs, inputs);
-            }
-            Expr::Call { args, .. } => args.iter().for_each(|arg| expr_inputs(arg, inputs)),
-            Expr::Operand(_) | Expr::Iid { .. } => {}
-        }
+            false
+        });
     }
     let mut read = BTreeSet::new();
     let mut mentioned = BTreeSet::new();
@@ -2385,7 +2414,10 @@ fn produced_bindings(pattern: &QueryPattern, bindings: &mut BTreeSet<BindingId>)
         QueryPattern::Reachable { source, target, .. } => {
             bindings.extend([*source, *target]);
         }
-        QueryPattern::FunctionCall { assigned, .. } => {
+        QueryPattern::Let {
+            binding: assigned, ..
+        }
+        | QueryPattern::FunctionCall { assigned, .. } => {
             bindings.insert(*assigned);
         }
         QueryPattern::Or { branches } => {
@@ -2562,51 +2594,15 @@ impl Scope<'_> {
                     if self.literal_policy.redact_inputs {
                         ast(tql::literal_placeholder(name))?
                     } else {
-                        self.expr(expr)?
+                        lower_expr(&self.inputs, self.bindings, expr, None)?
                     }
                 } else {
-                    self.expr(expr)?
+                    lower_expr(&self.inputs, self.bindings, expr, None)?
                 };
                 output.push(ast(tql::let_value(&[self.name(*binding)?], value, false))?);
             }
         }
         Ok(output)
-    }
-
-    fn expr(&self, expr: &Expr) -> Result<tql::Expr, Diagnostic> {
-        match expr {
-            Expr::Operand(operand) => self.operand(operand),
-            Expr::Iid { binding } => ast(tql::function(
-                "iid",
-                vec![ast(tql::var(self.name(*binding)?))?],
-            )),
-            Expr::Arith { op, lhs, rhs } => ast(tql::arithmetic(
-                self.expr(lhs)?,
-                match op {
-                    ArithOp::Add => "+",
-                    ArithOp::Sub => "-",
-                    ArithOp::Mul => "*",
-                    ArithOp::Div => "/",
-                    ArithOp::Mod => "%",
-                    ArithOp::Pow => "^",
-                },
-                self.expr(rhs)?,
-            )),
-            Expr::Call { func, args } => ast(tql::function(
-                match func {
-                    Builtin::Abs => "abs",
-                    Builtin::Ceil => "ceil",
-                    Builtin::Floor => "floor",
-                    Builtin::Round => "round",
-                    Builtin::Min => "min",
-                    Builtin::Max => "max",
-                    Builtin::Length => "len",
-                },
-                args.iter()
-                    .map(|arg| self.expr(arg))
-                    .collect::<Result<_, _>>()?,
-            )),
-        }
     }
 
     /// `has A == $v` for every bound variable and `has A <literal>` for

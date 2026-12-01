@@ -623,6 +623,7 @@ fn supported_optional_body(pattern: &QueryPattern, unions: bool) -> bool {
         QueryPattern::Not { .. }
         | QueryPattern::Try { .. }
         | QueryPattern::Reachable { .. }
+        | QueryPattern::Let { .. }
         | QueryPattern::FunctionCall { .. } => false,
         _ => true,
     }
@@ -647,7 +648,7 @@ fn inspect_try_body(
     }
     for child in patterns {
         if let QueryPattern::Try { patterns } = child {
-            *nodes += 1;
+            charge_pattern(depth + 1, limits, nodes)?;
             inspect_try_body(
                 patterns,
                 depth + 1,
@@ -658,6 +659,25 @@ fn inspect_try_body(
                 native_optional_union,
             )?;
             continue;
+        }
+        if native_optional_union {
+            match child {
+                QueryPattern::Let { binding, .. } => {
+                    charge_pattern(depth + 1, limits, nodes)?;
+                    check_binding(*binding, binding_count)?;
+                    continue;
+                }
+                QueryPattern::FunctionCall {
+                    arguments,
+                    assigned,
+                    ..
+                } => {
+                    check_call(arguments, *assigned, binding_count, input_count, limits)?;
+                    charge_pattern(depth + 1, limits, nodes)?;
+                    continue;
+                }
+                _ => {}
+            }
         }
         if !supported_optional_body(child, native_optional_union) {
             return Err(Diagnostic::new(
@@ -712,14 +732,10 @@ fn collect_optional_bindings(
     Ok(())
 }
 
-fn inspect_pattern(
-    pattern: &QueryPattern,
+fn charge_pattern(
     depth: usize,
-    binding_count: usize,
-    input_count: usize,
     limits: StructuralLimits,
     nodes: &mut usize,
-    native_optional_union: bool,
 ) -> Result<(), Diagnostic> {
     *nodes += 1;
     if !limits.allows_predicate_nodes(*nodes) {
@@ -734,7 +750,24 @@ fn inspect_pattern(
             "plan pattern depth exceeds the structural ceiling",
         ));
     }
+    Ok(())
+}
+
+fn inspect_pattern(
+    pattern: &QueryPattern,
+    depth: usize,
+    binding_count: usize,
+    input_count: usize,
+    limits: StructuralLimits,
+    nodes: &mut usize,
+    native_optional_union: bool,
+) -> Result<(), Diagnostic> {
+    charge_pattern(depth, limits, nodes)?;
     match pattern {
+        QueryPattern::Let { .. } => Err(Diagnostic::new(
+            ErrorCode::QUERY_PLAN_TRY_BODY_UNSUPPORTED,
+            "nested let requires a try body",
+        )),
         QueryPattern::Isa { binding, .. } => check_binding(*binding, binding_count),
         QueryPattern::Iid { binding, iid } => {
             check_binding(*binding, binding_count)?;
@@ -905,18 +938,28 @@ fn inspect_pattern(
                     "function calls are admitted only in the root conjunction",
                 ));
             }
-            if arguments.len() > limits.boolean_terms {
-                return Err(Diagnostic::new(
-                    crate::error_code::ErrorCode::QUERY_PLAN_FUNCTION_ARGUMENT_LIMIT,
-                    "function call arguments exceed the term ceiling",
-                ));
-            }
-            for argument in arguments {
-                check_operand(argument, binding_count, input_count)?;
-            }
-            check_binding(*assigned, binding_count)
+            check_call(arguments, *assigned, binding_count, input_count, limits)
         }
     }
+}
+
+fn check_call(
+    arguments: &[QueryOperand],
+    assigned: BindingId,
+    binding_count: usize,
+    input_count: usize,
+    limits: StructuralLimits,
+) -> Result<(), Diagnostic> {
+    if arguments.len() > limits.boolean_terms {
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::QUERY_PLAN_FUNCTION_ARGUMENT_LIMIT,
+            "function call arguments exceed the term ceiling",
+        ));
+    }
+    for argument in arguments {
+        check_operand(argument, binding_count, input_count)?;
+    }
+    check_binding(assigned, binding_count)
 }
 
 fn collect_pattern_bindings(pattern: &QueryPattern, bindings: &mut BTreeSet<BindingId>) {
@@ -926,6 +969,12 @@ fn collect_pattern_bindings(pattern: &QueryPattern, bindings: &mut BTreeSet<Bind
         }
     };
     match pattern {
+        QueryPattern::Let { binding, expr } => {
+            expr.visit_bindings(&mut |id| {
+                bindings.insert(id);
+            });
+            bindings.insert(*binding);
+        }
         QueryPattern::Iid { binding, iid } => {
             operand(iid);
             bindings.insert(*binding);
@@ -1008,7 +1057,10 @@ fn collect_direct_positive_bindings(pattern: &QueryPattern, bindings: &mut BTree
         QueryPattern::Reachable { source, target, .. } => {
             bindings.extend([*source, *target]);
         }
-        QueryPattern::FunctionCall { assigned, .. } => {
+        QueryPattern::Let {
+            binding: assigned, ..
+        }
+        | QueryPattern::FunctionCall { assigned, .. } => {
             bindings.insert(*assigned);
         }
         QueryPattern::Or { branches } => {
@@ -1059,6 +1111,7 @@ fn collect_negation_positive_bindings(pattern: &QueryPattern, bindings: &mut BTr
         | QueryPattern::Value { .. }
         | QueryPattern::Try { .. }
         | QueryPattern::Reachable { .. }
+        | QueryPattern::Let { .. }
         | QueryPattern::FunctionCall { .. } => {}
     }
 }
@@ -1201,6 +1254,14 @@ fn collect_pattern_capabilities(
         }
         QueryPattern::Try { patterns } => {
             insert_capability(capabilities, CAP_TRY)?;
+            if patterns.iter().any(|child| {
+                matches!(
+                    child,
+                    QueryPattern::Let { .. } | QueryPattern::FunctionCall { .. }
+                )
+            }) {
+                insert_capability(capabilities, "query.pattern.optional-assignment")?;
+            }
             for child in patterns {
                 collect_pattern_capabilities(child, capabilities, negative)?;
             }
@@ -1213,6 +1274,10 @@ fn collect_pattern_capabilities(
             for child in patterns {
                 collect_pattern_capabilities(child, capabilities, true)?;
             }
+        }
+        QueryPattern::Let { expr, .. } => {
+            insert_capability(capabilities, "query.let")?;
+            expr.capabilities(capabilities)?;
         }
         QueryPattern::FunctionCall { .. } => {
             insert_capability(capabilities, CAP_FUNCTION_CALL)?;

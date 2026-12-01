@@ -63,10 +63,9 @@ pub use bulk::{
 };
 
 /// A closed match pattern, including a fresh scalar expression assignment.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Pattern {
-    /// A released closed read pattern.
-    Read(QueryPattern),
     /// Assign a fresh value binding in source order.
     Let {
         /// Fresh declared scalar binding.
@@ -82,48 +81,15 @@ pub enum Pattern {
         /// Canonical TypeDB thing IID.
         iid: String,
     },
+    /// A closed read pattern already carries its wire tag.
+    #[serde(untagged)]
+    Read(QueryPattern),
 }
 impl From<QueryPattern> for Pattern {
     fn from(pattern: QueryPattern) -> Self {
         Self::Read(pattern)
     }
 }
-impl Serialize for Pattern {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Read(pattern) => pattern.serialize(serializer),
-            Self::Let { binding, expr } => {
-                #[derive(Serialize)]
-                struct View<'a> {
-                    kind: &'static str,
-                    binding: BindingId,
-                    expr: &'a Expr,
-                }
-                View {
-                    kind: "let",
-                    binding: *binding,
-                    expr,
-                }
-                .serialize(serializer)
-            }
-            Self::Iid { binding, iid } => {
-                #[derive(Serialize)]
-                struct View<'a> {
-                    kind: &'static str,
-                    binding: BindingId,
-                    iid: &'a str,
-                }
-                View {
-                    kind: "iid",
-                    binding: *binding,
-                    iid,
-                }
-                .serialize(serializer)
-            }
-        }
-    }
-}
-
 /// The terminal operation is part of staged plan identity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -229,6 +195,7 @@ pub fn query_plan_capability_vocabulary() -> CapabilitySet {
         "query.expr.length",
         "query.expr.iid",
         "query.pattern.nested-iid",
+        "query.pattern.optional-assignment",
         "query.write.put-subtypes",
         "query.write.optional-attach",
         "query.write.attach-key",
@@ -1277,137 +1244,72 @@ impl QueryPlan {
     }
 }
 
+fn read_has_operand(pattern: &QueryPattern, test: &mut impl FnMut(&QueryOperand) -> bool) -> bool {
+    match pattern {
+        QueryPattern::Iid { iid, .. } => test(iid),
+        QueryPattern::Let { expr, .. } => expr.any_operand(test),
+        QueryPattern::Value { left, right, .. } => test(left) || test(right),
+        QueryPattern::FunctionCall { arguments, .. } => arguments.iter().any(test),
+        QueryPattern::Or { branches } => {
+            branches.iter().flatten().any(|p| read_has_operand(p, test))
+        }
+        QueryPattern::Try { patterns } | QueryPattern::Not { patterns } => {
+            patterns.iter().any(|p| read_has_operand(p, test))
+        }
+        _ => false,
+    }
+}
+
+fn stage_has_operand(stage: &Stage, test: &mut impl FnMut(&QueryOperand) -> bool) -> bool {
+    match stage {
+        Stage::Match { patterns } => patterns.iter().any(|p| match p {
+            Pattern::Read(p) => read_has_operand(p, test),
+            Pattern::Let { expr, .. } => expr.any_operand(test),
+            Pattern::Iid { .. } => false,
+        }),
+        Stage::Insert { things } | Stage::Put { things, .. } => things
+            .iter()
+            .flat_map(|t| &t.fields)
+            .any(|(_, value)| test(value)),
+        Stage::Update { sets } => sets
+            .iter()
+            .any(|s| matches!(s, Set::Field { operand, .. } if test(operand))),
+        Stage::Attach { items } => items
+            .iter()
+            .any(|i| matches!(i, AttachItem::Has { operand, .. } if test(operand))),
+        _ => false,
+    }
+}
+
 fn has_wide_strings(spec: &PlanSpec) -> bool {
-    fn wide(value: &CanonicalValue) -> bool {
-        matches!(value, CanonicalValue::String(text) if text.as_str().len() > crate::limits::MAX_CANONICAL_STRING_BYTES)
-    }
-    fn operand(value: &QueryOperand) -> bool {
-        matches!(value, QueryOperand::Literal { value } if wide(value))
-    }
-    fn read(pattern: &QueryPattern) -> bool {
-        match pattern {
-            QueryPattern::Value { left, right, .. } => operand(left) || operand(right),
-            QueryPattern::FunctionCall { arguments, .. } => arguments.iter().any(operand),
-            QueryPattern::Or { branches } => branches.iter().flatten().any(read),
-            QueryPattern::Not { patterns } | QueryPattern::Try { patterns } => {
-                patterns.iter().any(read)
-            }
-            _ => false,
-        }
-    }
-    fn expr(value: &Expr) -> bool {
-        match value {
-            Expr::Operand(value) => operand(value),
-            Expr::Arith { lhs, rhs, .. } => expr(lhs) || expr(rhs),
-            Expr::Call { args, .. } => args.iter().any(expr),
-            Expr::Iid { .. } => false,
-        }
-    }
+    let wide = |value: &CanonicalValue| matches!(value, CanonicalValue::String(s) if s.as_str().len() > crate::limits::MAX_CANONICAL_STRING_BYTES);
+    let mut literal =
+        |o: &QueryOperand| matches!(o, QueryOperand::Literal { value } if wide(value));
     spec.given_rows
         .iter()
         .flatten()
-        .flat_map(|row| row.values())
+        .flat_map(|r| r.values())
         .flatten()
         .any(wide)
         || spec
             .functions
             .iter()
-            .flat_map(|function| function.body())
-            .any(read)
-        || spec.pipeline.iter().any(|stage| match stage {
-            Stage::Match { patterns } => patterns.iter().any(|pattern| match pattern {
-                Pattern::Read(pattern) => read(pattern),
-                Pattern::Let { expr: value, .. } => expr(value),
-                Pattern::Iid { .. } => false,
-            }),
-            Stage::Insert { things } | Stage::Put { things, .. } => things
-                .iter()
-                .flat_map(|thing| &thing.fields)
-                .any(|(_, value)| operand(value)),
-            Stage::Update { sets } => sets
-                .iter()
-                .any(|set| matches!(set, Set::Field { operand: value, .. } if operand(value))),
-            Stage::Attach { items } => items.iter().any(
-                |item| matches!(item, AttachItem::Has { operand: value, .. } if operand(value)),
-            ),
-            _ => false,
-        })
+            .flat_map(|f| f.body())
+            .any(|p| read_has_operand(p, &mut literal))
+        || spec
+            .pipeline
+            .iter()
+            .any(|s| stage_has_operand(s, &mut literal))
 }
 
-/// The plan inputs a stage reads. A `select` drops the inputs, so a stage
-/// after one reads an input only through a forward the select keeps.
 fn inputs_read(stage: &Stage) -> BTreeSet<InputColumnId> {
-    fn operand(value: &QueryOperand, read: &mut BTreeSet<InputColumnId>) {
-        if let QueryOperand::Input { column } = value {
+    let mut read = BTreeSet::new();
+    stage_has_operand(stage, &mut |operand| {
+        if let QueryOperand::Input { column } = operand {
             read.insert(*column);
         }
-    }
-    fn pattern(value: &QueryPattern, read: &mut BTreeSet<InputColumnId>) {
-        match value {
-            QueryPattern::Iid { iid, .. } => operand(iid, read),
-            QueryPattern::Value { left, right, .. } => {
-                operand(left, read);
-                operand(right, read);
-            }
-            QueryPattern::FunctionCall { arguments, .. } => {
-                arguments
-                    .iter()
-                    .for_each(|argument| operand(argument, read));
-            }
-            QueryPattern::Or { branches } => {
-                branches
-                    .iter()
-                    .flatten()
-                    .for_each(|value| pattern(value, read));
-            }
-            QueryPattern::Not { patterns } | QueryPattern::Try { patterns } => {
-                patterns.iter().for_each(|value| pattern(value, read));
-            }
-            _ => {}
-        }
-    }
-    fn expr(value: &Expr, read: &mut BTreeSet<InputColumnId>) {
-        match value {
-            Expr::Operand(value) => operand(value, read),
-            Expr::Arith { lhs, rhs, .. } => {
-                expr(lhs, read);
-                expr(rhs, read);
-            }
-            Expr::Call { args, .. } => args.iter().for_each(|arg| expr(arg, read)),
-            Expr::Iid { .. } => {}
-        }
-    }
-    let mut read = BTreeSet::new();
-    match stage {
-        Stage::Match { patterns } => {
-            for value in patterns {
-                match value {
-                    Pattern::Read(value) => pattern(value, &mut read),
-                    Pattern::Let { expr: value, .. } => expr(value, &mut read),
-                    Pattern::Iid { .. } => {}
-                }
-            }
-        }
-        Stage::Insert { things } | Stage::Put { things, .. } => things
-            .iter()
-            .flat_map(|thing| &thing.fields)
-            .for_each(|(_, value)| operand(value, &mut read)),
-        Stage::Update { sets } => {
-            for set in sets {
-                if let Set::Field { operand: value, .. } = set {
-                    operand(value, &mut read);
-                }
-            }
-        }
-        Stage::Attach { items } => {
-            for item in items {
-                if let AttachItem::Has { operand: value, .. } = item {
-                    operand(value, &mut read);
-                }
-            }
-        }
-        _ => {}
-    }
+        false
+    });
     read
 }
 
@@ -1500,6 +1402,17 @@ struct ValidatedRows {
     optional: BTreeSet<BindingId>,
 }
 
+fn plan_profile(
+    semantics: &ManagedSemanticSchemaFingerprint,
+) -> Result<crate::semantic_profile::SemanticProfile, Diagnostic> {
+    crate::semantic_profile::SemanticProfile::resolve(
+        semantics
+            .as_fingerprint()
+            .semantic_profile()
+            .expect("managed schema fingerprints carry a profile"),
+    )
+}
+
 fn validate_stages(
     spec: &PlanSpec,
     schema: &DeclaredSchema,
@@ -1514,12 +1427,7 @@ fn validate_stages(
             "a plan requires at least one stage",
         ));
     };
-    let profile = crate::semantic_profile::SemanticProfile::resolve(
-        spec.managed_semantics
-            .as_fingerprint()
-            .semantic_profile()
-            .expect("managed schema fingerprints carry a profile"),
-    )?;
+    let profile = plan_profile(&spec.managed_semantics)?;
     let index = SchemaIndex::new(schema);
     let mut mandatory = BTreeSet::new();
     let mut optional = BTreeSet::new();
@@ -1529,7 +1437,6 @@ fn validate_stages(
     let mut read_tail = Vec::new();
     let mut reading = false;
     let mut after_write = false;
-    let mut rematched = false;
     let mut reduced_dropped = BTreeSet::new();
     let mut fetched: Option<&ThingDocument> = None;
     let mut captured_environment = None;
@@ -1577,15 +1484,9 @@ fn validate_stages(
         let reproject = after_write
             && matches!(stage, Stage::Select { .. })
             && matches!(spec.pipeline.get(stage_index + 1), Some(Stage::Distinct))
-            && matches!(
-                read_tail.as_slice(),
-                [
-                    ReadStage::Select { .. },
-                    ReadStage::Distinct,
-                    ReadStage::Sort { .. },
-                    ..
-                ]
-            );
+            && read_tail
+                .iter()
+                .any(|s| matches!(s, ReadStage::Sort { .. }));
         if stage.is_write() {
             after_write = true;
         }
@@ -1670,7 +1571,10 @@ fn validate_stages(
                                         )
                                     }))
                     } else {
-                        !rematched && (selected_window || reduced)
+                        (selected_window || reduced)
+                            && !spec.pipeline[1..stage_index]
+                                .iter()
+                                .any(|s| matches!(s, Stage::Match { .. }))
                     };
                     if !allowed {
                         return Err(invalid(
@@ -1715,7 +1619,6 @@ fn validate_stages(
                     scalar_types.retain(|binding, _| {
                         visible.0.contains(binding) || visible.1.contains(binding)
                     });
-                    rematched = true;
                     Some(visible)
                 };
                 reading = false;
@@ -1746,11 +1649,11 @@ fn validate_stages(
                     }
                 }
                 *nodes -= reads.len();
+                let carried: BTreeSet<_> = retained
+                    .as_ref()
+                    .map(|(required, optional)| required.union(optional).copied().collect())
+                    .unwrap_or_default();
                 if !reads.is_empty() {
-                    let kept = retained
-                        .as_ref()
-                        .map(|(mandatory, _)| mandatory.clone())
-                        .unwrap_or_default();
                     (mandatory, optional, _) = validate_native_pipeline(
                         &[ReadStage::Match {
                             patterns: reads.clone(),
@@ -1759,7 +1662,7 @@ fn validate_stages(
                         spec.inputs.len(),
                         limits.structural,
                         nodes,
-                        &kept,
+                        &carried,
                     )?;
                 }
                 if let Some((retained_mandatory, retained_optional)) = retained {
@@ -1801,26 +1704,34 @@ fn validate_stages(
                                 "let requires a fresh value binding",
                             ));
                         }
-                        let things = mandatory
-                            .iter()
-                            .filter(|binding| {
-                                types.get(binding).is_some_and(|domains| {
-                                    !domains.is_empty()
-                                        && domains.iter().all(|domain| {
-                                            matches!(
-                                                domain.kind(),
-                                                TypeKind::Entity | TypeKind::Relation
-                                            )
-                                        })
-                                })
-                            })
-                            .copied()
-                            .collect();
-                        let domain =
-                            expr.infer(&scalar_types, &spec.inputs, &things, limits, 1, nodes)?;
+                        let domain = index.expression_type(
+                            expr,
+                            &mandatory,
+                            &types,
+                            &scalar_types,
+                            spec,
+                            limits,
+                            nodes,
+                        )?;
                         mandatory.insert(*binding);
                         referenced.insert(*binding);
                         scalar_types.insert(*binding, domain);
+                    }
+                }
+                let mut outside = mandatory.clone();
+                outside.extend(carried);
+                for pattern in &reads {
+                    if let QueryPattern::Try { patterns } = pattern {
+                        index.optional_assignments(
+                            patterns,
+                            outside.clone(),
+                            &types,
+                            &mut scalar_types,
+                            spec,
+                            limits,
+                            nodes,
+                            &mut BTreeSet::new(),
+                        )?;
                     }
                 }
                 let attribute_bindings = types
@@ -2357,12 +2268,6 @@ fn validate_stages(
                 ));
             }
         }
-        let profile = crate::semantic_profile::SemanticProfile::resolve(
-            spec.managed_semantics
-                .as_fingerprint()
-                .semantic_profile()
-                .expect("managed schema fingerprints carry a profile"),
-        )?;
         return Ok(ValidatedRows {
             fetch_document_shape: Some(FetchDocumentShape::new(
                 &index,
@@ -2790,12 +2695,7 @@ impl<'a> SchemaIndex<'a> {
     }
     fn read_type(&self, type_id: &TypeId, include_subtypes: bool) -> Result<(), Diagnostic> {
         self.exists(type_id)?;
-        if !include_subtypes
-            && self.annotation(
-                AnnotationSubjectId::Type(type_id.clone()),
-                AnnotationKindId::Abstract,
-            )
-        {
+        if !include_subtypes && self.is_abstract(type_id) {
             return Err(Diagnostic::new(
                 crate::error_code::ErrorCode::QUERY_PLAN_ABSTRACT_EXACT_READ,
                 format!(
@@ -2816,12 +2716,7 @@ impl<'a> SchemaIndex<'a> {
     ) -> Result<TypeId, Diagnostic> {
         let label = TypeId::new(TypeKind::Attribute, attribute.label().as_str())?;
         self.exists(&label)?;
-        if mode == TypeMatchMode::IsaExact
-            && self.annotation(
-                AnnotationSubjectId::Type(label.clone()),
-                AnnotationKindId::Abstract,
-            )
-        {
+        if mode == TypeMatchMode::IsaExact && self.is_abstract(&label) {
             return Err(invalid(
                 ErrorCode::QUERY_PLAN_ABSTRACT_EXACT_OWNERSHIP,
                 "abstract ownership labels require isa, not isa!",
@@ -2864,12 +2759,15 @@ impl<'a> SchemaIndex<'a> {
             )))
             .is_some()
     }
-    fn concrete(&self, type_id: &TypeId) -> Result<(), Diagnostic> {
-        self.exists(type_id)?;
-        if self.annotation(
+    fn is_abstract(&self, type_id: &TypeId) -> bool {
+        self.annotation(
             AnnotationSubjectId::Type(type_id.clone()),
             AnnotationKindId::Abstract,
-        ) {
+        )
+    }
+    fn concrete(&self, type_id: &TypeId) -> Result<(), Diagnostic> {
+        self.exists(type_id)?;
+        if self.is_abstract(type_id) {
             return Err(invalid(
                 ErrorCode::QUERY_PLAN_ABSTRACT_INSERT,
                 "insert and put require concrete types",
@@ -2907,18 +2805,12 @@ impl<'a> SchemaIndex<'a> {
                 mode,
             } => {
                 let label = self.ownership_mode_label(attribute_id, *mode)?;
-                let concrete = |id: &TypeId| {
-                    !self.annotation(
-                        AnnotationSubjectId::Type(id.clone()),
-                        AnnotationKindId::Abstract,
-                    )
-                };
                 let mut attributes = self
                     .schema
                     .facts()
                     .filter_map(|fact| match fact {
                         SchemaFact::Type(fact)
-                            if concrete(fact.id())
+                            if !self.is_abstract(fact.id())
                                 && (fact.id() == &label
                                     || (*mode == TypeMatchMode::Isa
                                         && self.ancestors(fact.id()).contains(&label))) =>
@@ -2937,7 +2829,7 @@ impl<'a> SchemaIndex<'a> {
                     .facts()
                     .filter_map(|fact| match fact {
                         SchemaFact::Type(fact)
-                            if concrete(fact.id())
+                            if !self.is_abstract(fact.id())
                                 && attributes
                                     .iter()
                                     .any(|attribute| owns(fact.id(), attribute)) =>
@@ -3538,6 +3430,23 @@ impl WriteWire {
         })
     }
 }
+pub(crate) fn decode_let(
+    value: serde_json::Value,
+    limits: crate::limits::CodecLimits,
+) -> Result<(BindingId, Expr), Diagnostic> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct LetWire {
+        kind: String,
+        binding: u16,
+        expr: ExprWire,
+    }
+    let wire: LetWire = serde_json::from_value(value)
+        .map_err(|_| invalid(ErrorCode::INVALID_CANONICAL_VALUE, "invalid let pattern"))?;
+    debug_assert_eq!(wire.kind, "let");
+    Ok((BindingId::new(wire.binding)?, wire.expr.rebuild(limits)?))
+}
+
 fn decode_stage(
     value: serde_json::Value,
     limits: crate::limits::CodecLimits,
@@ -3548,13 +3457,6 @@ fn decode_stage(
         struct MatchWire {
             kind: String,
             patterns: Vec<serde_json::Value>,
-        }
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct LetWire {
-            kind: String,
-            binding: u16,
-            expr: ExprWire,
         }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -3572,14 +3474,8 @@ fn decode_stage(
                 .into_iter()
                 .map(|value| {
                     if value.get("kind").and_then(serde_json::Value::as_str) == Some("let") {
-                        let wire: LetWire = serde_json::from_value(value).map_err(|_| {
-                            invalid(ErrorCode::INVALID_CANONICAL_VALUE, "invalid let pattern")
-                        })?;
-                        debug_assert_eq!(wire.kind, "let");
-                        Ok(Pattern::Let {
-                            binding: BindingId::new(wire.binding)?,
-                            expr: wire.expr.rebuild(limits)?,
-                        })
+                        let (binding, expr) = decode_let(value, limits)?;
+                        Ok(Pattern::Let { binding, expr })
                     } else if value.get("kind").and_then(serde_json::Value::as_str) == Some("iid")
                         && value.get("iid").is_some_and(serde_json::Value::is_string)
                     {
@@ -3867,6 +3763,154 @@ impl SchemaIndex<'_> {
         }
         Ok(())
     }
+    #[allow(clippy::too_many_arguments)]
+    fn expression_type(
+        &self,
+        expr: &Expr,
+        visible: &BTreeSet<BindingId>,
+        types: &BTreeMap<BindingId, BTreeSet<TypeId>>,
+        values: &BTreeMap<BindingId, ValueTypeTag>,
+        spec: &PlanSpec,
+        limits: QueryLimits,
+        nodes: &mut usize,
+    ) -> Result<ValueTypeTag, Diagnostic> {
+        let mut scalars = BTreeMap::new();
+        let mut things = BTreeSet::new();
+        expr.visit_bindings(&mut |b| {
+            if visible.contains(&b) {
+                if let Some(domain) = values
+                    .get(&b)
+                    .copied()
+                    .or_else(|| types.get(&b).and_then(|ts| self.scalar_domain(ts)))
+                {
+                    scalars.insert(b, domain);
+                } else if types.get(&b).is_some_and(|ts| {
+                    !ts.is_empty()
+                        && ts
+                            .iter()
+                            .all(|t| matches!(t.kind(), TypeKind::Entity | TypeKind::Relation))
+                }) {
+                    things.insert(b);
+                }
+            }
+        });
+        expr.infer(&scalars, &spec.inputs, &things, limits, 1, nodes)
+    }
+
+    /// A try establishes its assignments in order. Only the body's scalar
+    /// domains escape, so a later stage can reduce or sort its optional result.
+    #[allow(clippy::too_many_arguments)]
+    fn optional_assignments(
+        &self,
+        patterns: &[QueryPattern],
+        mut visible: BTreeSet<BindingId>,
+        types: &BTreeMap<BindingId, BTreeSet<TypeId>>,
+        values: &mut BTreeMap<BindingId, ValueTypeTag>,
+        spec: &PlanSpec,
+        limits: QueryLimits,
+        nodes: &mut usize,
+        assigned: &mut BTreeSet<BindingId>,
+    ) -> Result<(), Diagnostic> {
+        for pattern in patterns {
+            if let QueryPattern::Try { patterns } = pattern {
+                self.optional_assignments(
+                    patterns,
+                    visible.clone(),
+                    types,
+                    values,
+                    spec,
+                    limits,
+                    nodes,
+                    assigned,
+                )?;
+                continue;
+            }
+            let output = match pattern {
+                QueryPattern::Let { binding, expr } => {
+                    let domain =
+                        self.expression_type(expr, &visible, types, values, spec, limits, nodes)?;
+                    values.insert(*binding, domain);
+                    Some(*binding)
+                }
+                QueryPattern::FunctionCall {
+                    assigned: binding,
+                    arguments,
+                    function,
+                } => {
+                    if arguments.iter().any(|arg| matches!(arg, QueryOperand::Binding { binding } if !visible.contains(binding))) {
+                        return Err(invalid(ErrorCode::QUERY_PLAN_EXPRESSION_BINDING, "function argument must be bound before its call"));
+                    }
+                    let domain = self
+                        .function_domain(function, &spec.functions, arguments.len())?
+                        .ok_or_else(|| {
+                            invalid(
+                                ErrorCode::FUNCTION_RETURN_SHAPE_UNSUPPORTED,
+                                "optional calls require a scalar result",
+                            )
+                        })?;
+                    values.insert(*binding, domain);
+                    Some(*binding)
+                }
+                _ => None,
+            };
+            let mut produced = BTreeSet::new();
+            collect_direct_positive_bindings(pattern, &mut produced);
+            if !produced.is_disjoint(assigned) || output.is_some_and(|b| visible.contains(&b)) {
+                return Err(invalid(
+                    ErrorCode::QUERY_PLAN_LET_BINDING_NOT_FRESH,
+                    "an assignment requires a fresh binding",
+                ));
+            }
+            assigned.extend(output);
+            visible.extend(produced);
+        }
+        Ok(())
+    }
+
+    fn function_domain(
+        &self,
+        function: &crate::id::FunctionId,
+        functions: &[LocalFunction],
+        arity: usize,
+    ) -> Result<Option<ValueTypeTag>, Diagnostic> {
+        use crate::schema::{FunctionReturnMode, TypeReference};
+        let check_arity = |expected| {
+            if arity == expected {
+                Ok(())
+            } else {
+                Err(invalid(
+                    ErrorCode::FUNCTION_ARGUMENT_ARITY,
+                    ErrorCode::FUNCTION_ARGUMENT_ARITY.message(),
+                ))
+            }
+        };
+        let domain = if let Some(local) = functions.iter().find(|local| local.name() == function) {
+            check_arity(local.parameters().len())?;
+            Some(local.returns().value_type())
+        } else if let Some(SchemaFact::Function(function)) =
+            self.schema.fact(&SchemaFactId::Function(function.clone()))
+        {
+            check_arity(function.signature().parameters().len())?;
+            match function.signature().returns() {
+                FunctionReturnMode::Scalar(element) if !element.optional() => {
+                    match element.type_ref() {
+                        TypeReference::Value(domain) => Some(*domain),
+                        TypeReference::Schema(label) => {
+                            self.attribute_domain(&AttributeId::new(label.as_str())?)
+                        }
+                    }
+                }
+                _ => None,
+            }
+        } else {
+            return Err(invalid(
+                ErrorCode::QUERY_PLAN_UNKNOWN_FUNCTION,
+                "expression references an undeclared function",
+            ));
+        };
+        Ok(domain)
+    }
+
     fn function_values(
         &self,
         patterns: &[QueryPattern],
@@ -3874,36 +3918,14 @@ impl SchemaIndex<'_> {
         mandatory: &BTreeSet<BindingId>,
         values: &mut BTreeMap<BindingId, ValueTypeTag>,
     ) -> Result<(), Diagnostic> {
-        use crate::schema::{FunctionReturnMode, TypeReference};
         for pattern in patterns {
             match pattern {
                 QueryPattern::FunctionCall {
-                    assigned, function, ..
+                    assigned,
+                    function,
+                    arguments,
                 } if mandatory.contains(assigned) => {
-                    let domain = if let Some(local) =
-                        functions.iter().find(|local| local.name() == function)
-                    {
-                        Some(local.returns().value_type())
-                    } else if let Some(SchemaFact::Function(function)) =
-                        self.schema.fact(&SchemaFactId::Function(function.clone()))
-                    {
-                        match function.signature().returns() {
-                            FunctionReturnMode::Scalar(element) if !element.optional() => {
-                                match element.type_ref() {
-                                    TypeReference::Value(domain) => Some(*domain),
-                                    TypeReference::Schema(label) => {
-                                        self.attribute_domain(&AttributeId::new(label.as_str())?)
-                                    }
-                                }
-                            }
-                            _ => None,
-                        }
-                    } else {
-                        return Err(invalid(
-                            ErrorCode::QUERY_PLAN_UNKNOWN_FUNCTION,
-                            "expression references an undeclared function",
-                        ));
-                    };
+                    let domain = self.function_domain(function, functions, arguments.len())?;
                     if let Some(domain) = domain
                         && values
                             .insert(*assigned, domain)
