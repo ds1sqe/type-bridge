@@ -2741,6 +2741,18 @@ test("generated step models hydrate concrete subtypes and role players directly 
       assert.deepEqual(await target.read(Vendor.get(code)), []);
       const throughStaff = await target.read(Staff.where(Staff.code.eq(code)).one());
       const directLeaf = await target.read(Chief.exact().where(Chief.code.eq(code)).one());
+      const bytes = Chief.encodeSnapshot(directLeaf);
+      for (const [parentModel, row] of [[Party, leaf], [Staff, throughStaff]]) {
+        const encoded = parentModel.encodeSnapshot(row);
+        assert.deepEqual(encoded, bytes);
+        const copy = parentModel.decodeSnapshot(encoded);
+        assert.equal(copy.__typebridgeModel, chief.__typebridgeModel);
+        assert.ok(copy.iid.equals(chief.iid));
+        assert.equal(copy.badge.value, "boss");
+        assert.deepEqual(Chief.encodeSnapshot(copy), bytes);
+      }
+      assert.throws(() => Vendor.encodeSnapshot(leaf), /subtree/);
+      assert.throws(() => Vendor.decodeSnapshot(bytes), /subtree/);
       for (const model of [written, throughStaff, byKey[0], await target.read(Staff.get(code).first()), directLeaf]) {
         assert.equal(model.constructor, leaf.constructor);
         assert.ok(model.iid.equals(leaf.iid));

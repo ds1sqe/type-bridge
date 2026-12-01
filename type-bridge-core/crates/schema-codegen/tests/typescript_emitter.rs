@@ -125,7 +125,7 @@ fn emits_exact_deterministic_es_module_package() {
     assert!(!authority_resource.contains("SEMANTIC_PROFILE_ID"));
     let steps = String::from_utf8(first.get("src/steps.ts").unwrap().to_vec()).unwrap();
     assert!(steps.contains(
-        "export const Person: _Steps.Model<Person, PersonFields, \"identifier\", true> & _ModelCodecs<typeof _Models.Person> = __stepModel(_Models.Person, \"identifier\", true);"
+        "export const Person: _Steps.Model<Person, PersonFields, \"identifier\", true> & _ModelCodecs<typeof _Models.Person, Person> = __stepModel(_Models.Person, \"identifier\", true);"
     ));
     assert!(steps.contains(
         "readonly identifier: _Steps.Key<_Models.Identifier, _Models.IdentifierCreate>;"

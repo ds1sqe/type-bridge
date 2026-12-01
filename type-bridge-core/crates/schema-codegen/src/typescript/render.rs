@@ -617,6 +617,16 @@ fn render_steps(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
     output.push_str(
         "import * as _Models from \"./models.js\";\nimport { __stepAttribute, __stepModel, type StepAttributeCodecs as _AttributeCodecs, type StepModelCodecs as _ModelCodecs } from \"./runtime.js\";\nimport type * as _Steps from \"@type-bridge/node\";\n\nexport { collect, count, cross, max, mean, median, min, optional, plan, select, std, sum } from \"@type-bridge/node\";\n\n",
     );
+    let mut children = BTreeMap::<_, String>::new();
+    for model in projection.models().values() {
+        if let Some(parent) = model.declaration().parent() {
+            let _ = write!(
+                children.entry(parent).or_default(),
+                " | {}",
+                model.target_name().as_str()
+            );
+        }
+    }
     for id in projection.emission().model_shells() {
         let model = projection
             .models()
@@ -681,10 +691,11 @@ fn render_steps(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
                 token.target_name().as_str()
             );
         }
+        let subtypes = children.get(id).map_or("", String::as_str);
         let concrete = !model.declaration().is_abstract();
         let _ = writeln!(
             output,
-            "}}\nexport type {name} = _Models.{name};\nexport const {name}: _Steps.Model<{name}, {name}Fields, {key}, {concrete}> & _ModelCodecs<typeof _Models.{name}> = __stepModel(_Models.{name}, {key}, {concrete});\n"
+            "}}\nexport type {name} = _Models.{name}{subtypes};\nexport const {name}: _Steps.Model<{name}, {name}Fields, {key}, {concrete}> & _ModelCodecs<typeof _Models.{name}, {name}> = __stepModel(_Models.{name}, {key}, {concrete});\n"
         );
     }
     Ok(output)
@@ -760,7 +771,7 @@ fn render_structs(projection: &RuntimeProjection) -> Result<String, Diagnostic> 
 fn render_functions(projection: &RuntimeProjection) -> Result<(String, String), Diagnostic> {
     let mut steps = String::from(header());
     steps.push_str(
-        "import type { Expr, Thing } from \"@type-bridge/node\";\nimport { stepFunction as _stepFunction } from \"@type-bridge/node/internal\";\nimport { __stepPackage } from \"./runtime.js\";\nimport type * as Models from \"./models.js\";\n\n",
+        "import type { Expr, Thing } from \"@type-bridge/node\";\nimport { stepFunction as _stepFunction } from \"@type-bridge/node/internal\";\nimport { __stepPackage } from \"./runtime.js\";\nimport type * as Models from \"./steps.js\";\n\n",
     );
     let mut output = render_legacy();
     output.push_str(

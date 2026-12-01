@@ -2984,18 +2984,20 @@ impl NodeRuntimeProjection {
         )?)
     }
 
-    /// Encode one exact generated hydrated model as a detached canonical snapshot.
+    /// Encode a hydrated model of the requested type or a subtype as a detached canonical snapshot.
     #[napi(js_name = "encodeSnapshotJson")]
     pub fn encode_snapshot_json(
         &self,
         type_key: String,
         value_json: String,
     ) -> napi::Result<Buffer> {
-        let id = manageable_type(self.package.as_ref(), &type_key)?;
+        let expected = manageable_type(self.package.as_ref(), &type_key)?;
         let wire = parse_wire(&value_json)?;
-        if wire.type_key != type_key || wire.form != WireForm::Complete || wire.iid.is_none() {
+        let id = type_id_from_key(&wire.type_key)?;
+        self.require_snapshot_type(&expected, &id)?;
+        if wire.form != WireForm::Complete || wire.iid.is_none() {
             return Err(invalid_error(
-                "snapshot wire has the wrong exact generated type or no IID",
+                "snapshot wire must be complete and have an IID",
             ));
         }
         let projected =
@@ -3015,12 +3017,21 @@ impl NodeRuntimeProjection {
         let ProjectedCodecValue::Snapshot(value) = value else {
             return Err(invalid_error("canonical record is not a snapshot"));
         };
-        if value.type_id() != &expected {
-            return Err(invalid_error(
-                "canonical snapshot has the wrong exact generated type",
-            ));
-        }
+        self.require_snapshot_type(&expected, value.type_id())?;
         wire_json(&projected_thing_wire(self.package.as_ref(), &value)?)
+    }
+
+    fn require_snapshot_type(&self, expected: &TypeId, actual: &TypeId) -> napi::Result<()> {
+        let model = self.package.projection.projection().models().get(actual);
+        if actual == expected
+            || model.is_some_and(|model| model.complete_read().nominal_upcasts().contains(expected))
+        {
+            Ok(())
+        } else {
+            Err(invalid_error(
+                "snapshot is outside the requested model's subtree",
+            ))
+        }
     }
 
     /// Create the opaque mutation fence installed on one decoded snapshot facade.

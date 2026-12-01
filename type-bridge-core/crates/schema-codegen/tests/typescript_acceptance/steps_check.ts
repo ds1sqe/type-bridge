@@ -50,6 +50,17 @@ export async function steps(): Promise<void> {
   Actor.get;
   const family = await db.read(Party.get("M1"));
   is<typeof family, Models.Party[]>(true);
+  const [employee] = await db.read(Employee.all());
+  const copy = Employee.decodeSnapshot(Employee.encodeSnapshot(employee!));
+  is<typeof copy, Models.Employee>(true);
+  Party.encodeSnapshot(copy);
+  if (employee?.__typebridgeModel === '{"kind":"entity","label":"manager"}') {
+    is<typeof employee, Models.Manager>(true);
+    is<typeof employee.managerNote.value, string>(true);
+  }
+  Employee.where(Manager.identifier.eq("M1"));
+  // @ts-expect-error a Party condition can also match outside Manager
+  Manager.where(Party.identifier.eq("M1"));
   const parent = Party.where(Party.identifier.eq("M1"));
   const updated = await db.write(parent.set({ partyName: "renamed" }));
   const deleted = await db.write(parent.delete());

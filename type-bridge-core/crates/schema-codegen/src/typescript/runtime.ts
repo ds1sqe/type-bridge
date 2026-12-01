@@ -463,6 +463,11 @@ function createFunctionCall<Domain>(
   return new FunctionCall(handle, projection);
 }
 
+interface SnapshotCodecs<Row> {
+  readonly encodeSnapshot: (value: Row, options?: CanonicalCodecOptions) => Uint8Array;
+  readonly decodeSnapshot: (bytes: Uint8Array, options?: CanonicalCodecOptions) => Row;
+}
+
 export type ModelToken<
   Id extends string,
   Complete,
@@ -470,7 +475,7 @@ export type ModelToken<
   ReferenceFactory,
   Fields extends object,
   Roles extends object,
-> = TypeToken<Id> &
+> = TypeToken<Id> & SnapshotCodecs<Complete> &
   Fields &
   Roles & {
     readonly name: string;
@@ -484,8 +489,6 @@ export type ModelToken<
     readonly decodeCreate: (bytes: Uint8Array, options?: CanonicalCodecOptions) => Complete;
     readonly encodeReference: (value: FactoryResult<ReferenceFactory>, options?: CanonicalCodecOptions) => Uint8Array;
     readonly decodeReference: (bytes: Uint8Array, options?: CanonicalCodecOptions) => FactoryResult<ReferenceFactory>;
-    readonly encodeSnapshot: (value: Complete, options?: CanonicalCodecOptions) => Uint8Array;
-    readonly decodeSnapshot: (bytes: Uint8Array, options?: CanonicalCodecOptions) => Complete;
     readonly manager: (
       connection: RuntimeProjectionConnection,
     ) => ProjectedModelManager<Complete>;
@@ -751,6 +754,26 @@ export function defineRoleToken<
   >;
   roleTokenStates.set(token, definition);
   return Object.freeze(token);
+}
+
+function snapshotCodecs<Row>(typeKey: string, exact: boolean): SnapshotCodecs<Row> {
+  return {
+    encodeSnapshot(value: Row, options: CanonicalCodecOptions = {}): Uint8Array {
+      const wire = lowerProjectedValue(value);
+      if ((exact && wire.typeKey !== typeKey) || wire.form !== "complete" || wire.iid === null) {
+        throw new TypeError("encodeSnapshot requires a hydrated model of the requested type");
+      }
+      return requireProjection().encodeRecordJsonControlled("snapshot", typeKey, JSON.stringify(wire), options);
+    },
+    decodeSnapshot(bytes: Uint8Array, options: CanonicalCodecOptions = {}): Row {
+      const projection = requireProjection();
+      const wire = parseProjectedWire(JSON.parse(projection.decodeRecordJsonControlled("snapshot", typeKey, bytes, options)));
+      if (wire.form !== "complete" || wire.iid === null || wire.value !== null) {
+        throw tableError("internal_failure", "decodeSnapshot returned an invalid snapshot wire");
+      }
+      return retainDecodedSnapshot(projection, hydrateProjectedValue(wire, exact ? typeKey : undefined) as Row);
+    },
+  };
 }
 
 export function defineModel<
@@ -1056,66 +1079,7 @@ export function defineModel<
         }
         return reference(wire.iid === null ? null : new Iid(wire.iid), keys) as FactoryResult<ReferenceFactory>;
       },
-      encodeSnapshot: (
-        value: Complete,
-        options: CanonicalCodecOptions = {},
-      ): Uint8Array => {
-        const wire = lowerProjectedValue(value);
-        if (
-          wire.typeKey !== definition.typeKey ||
-          wire.form !== "complete" ||
-          wire.iid === null
-        ) {
-          throw new TypeError(
-            `${definition.name}.encodeSnapshot requires its exact hydrated model`,
-          );
-        }
-        return requireProjection().encodeRecordJsonControlled(
-          "snapshot",
-          definition.typeKey,
-          JSON.stringify(wire),
-          options,
-        );
-      },
-      decodeSnapshot: (
-        bytes: Uint8Array,
-        options: CanonicalCodecOptions = {},
-      ): Complete => {
-        const wire = parseProjectedWire(
-          JSON.parse(
-            requireProjection().decodeRecordJsonControlled(
-              "snapshot",
-              definition.typeKey,
-              bytes,
-              options,
-            ),
-          ) as unknown,
-        );
-        if (
-          wire.typeKey !== definition.typeKey ||
-          wire.form !== "complete" ||
-          wire.iid === null ||
-          wire.value !== null
-        ) {
-          throw tableError(
-            "internal_failure",
-            `${definition.name}.decodeSnapshot returned an invalid snapshot wire`,
-          );
-        }
-        const values = Object.fromEntries(
-          definition.completeMembers.map((member) => [
-            member.name,
-            hydrateMemberValue(wire.values[member.name]),
-          ]),
-        );
-        const snapshot = materializeComplete(
-          values,
-          wire.iid,
-          definition.completeMembers,
-          `${definition.name}.decodeSnapshot`,
-        );
-        return retainDecodedSnapshot(requireProjection(), snapshot);
-      },
+      ...snapshotCodecs<Complete>(definition.typeKey, true),
       metadata: definition.metadata,
     },
     Object.freeze(definition.fields),
@@ -2483,14 +2447,12 @@ export const __stepPackage: StepPackage = {
   model: (cell) => new (stepModelClass(stepTypeKey(cell[0]), "root"))(cell),
 };
 
-/** @internal The step value of a generated model token (see `steps.ts`). */
-/** The canonical codecs and factories a step model value carries from its token. */
-export type StepModelCodecs<Token> = Pick<Token, Extract<keyof Token,
-  "create" | "reference" | "encodeCreate" | "decodeCreate" | "encodeReference" | "decodeReference" | "encodeSnapshot" | "decodeSnapshot">>;
+const MODEL_CODECS = ["create", "reference", "encodeCreate", "decodeCreate", "encodeReference", "decodeReference"] as const;
+
+/** A step model keeps exact create and reference codecs and snapshots its whole subtree. */
+export type StepModelCodecs<Token, Row> = Pick<Token, Extract<keyof Token, typeof MODEL_CODECS[number]>> & SnapshotCodecs<Row>;
 /** The canonical codec and factory of an attribute model. */
 export type StepAttributeCodecs<Token> = Pick<Token, Extract<keyof Token, "create" | "encodeAttribute" | "decodeAttribute">>;
-
-const MODEL_CODECS = ["create", "reference", "encodeCreate", "decodeCreate", "encodeReference", "decodeReference", "encodeSnapshot", "decodeSnapshot"] as const;
 
 function tokenMembers(token: object, names: readonly string[]): Record<string, unknown> {
   return Object.fromEntries(names.map((name) => [name, (token as Record<string, unknown>)[name]]));
@@ -2503,7 +2465,7 @@ export function __stepAttribute<Token extends object>(token: Token): StepAttribu
 
 export function __stepModel<Model, Fields, Token extends object, K extends (keyof Fields & string) | null, Concrete extends boolean>(
   token: Token, key: K, concrete: Concrete,
-): StepModel<Model, Fields, K, Concrete> & StepModelCodecs<Token> {
+): StepModel<Model, Fields, K, Concrete> & StepModelCodecs<Token, Model> {
   const entry = [...runtimeModels.values()].find((candidate) => candidate.token === token);
   if (entry === undefined) throw tableError("internal_failure", "step model is not registered by this package");
   const fields: Record<string, StepFieldSpec> = {};
@@ -2526,13 +2488,14 @@ export function __stepModel<Model, Fields, Token extends object, K extends (keyo
     const role = roleTokenStates.get(issued);
     if (role !== undefined) roles[name] = { role: role.role };
   }
+  const members = { ...tokenMembers(token, MODEL_CODECS), ...snapshotCodecs<Model>(entry.token.typeKey, false) };
   return defineStepModel<Model, Fields, K, Concrete>(__stepPackage, {
     type: entry.token.typeKey,
     key,
     concrete,
     fields,
     roles,
-  }, tokenMembers(token, MODEL_CODECS)) as StepModel<Model, Fields, K, Concrete> & StepModelCodecs<Token>;
+  }, members) as StepModel<Model, Fields, K, Concrete> & StepModelCodecs<Token, Model>;
 }
 
 /** Compose exact-package canonical records into one deterministic archive. */
