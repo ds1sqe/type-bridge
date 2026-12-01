@@ -203,6 +203,37 @@ async fn run(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
     Ok(())
 }
 
+async fn iid_lookup(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()> {
+    let letter = db.write(Letter::insert("source")).await?;
+    let memo = db.write(Memo::insert("target")).await?;
+    let company = db.write(Company::insert("owner")).await?;
+    let iid = letter.iid();
+    let source = Letter::all().where_iid(iid);
+    assert_eq!(db.read(source.clone().one()).await?, letter);
+    assert_eq!(db.read(Document::all().where_iid(iid).one()).await?, DocumentFamily::Letter(letter.clone()));
+    assert_eq!(db.read(Memo::all().where_iid(iid).one()).await?, MemoFamily::Letter(letter.clone()));
+    assert!(db.read(Memo::exact().where_iid(iid)).await?.is_empty());
+    assert!(db.read(Document::all().where_iid(company.iid())).await?.is_empty());
+    assert!(db.read(Memo::get("target").where_iid(iid)).await?.is_none());
+
+    // The set reads another binding's field. Its IID pins the source for both writes.
+    let owner = Company::get("owner");
+    let linked = db.write(plan((
+        Memo::get("target").set(Memo::NICKNAME, source.title()),
+        Ownership::insert(&source, &owner),
+    ))).await?;
+    assert_eq!(linked.len(), 1);
+    assert_eq!(db.read(Ownership::all()).await?, linked);
+    let target = Memo::exact().where_iid(memo.iid());
+    let updated = db.read(target.clone().one()).await?;
+    assert_eq!(updated.nickname().unwrap().value(), "source");
+
+    assert_eq!(db.write(target.delete().count()).await?, 1);
+    assert!(db.read(Document::all().where_iid(memo.iid())).await?.is_empty());
+    assert_eq!(db.read(Document::all()).await?, [DocumentFamily::Letter(letter)]);
+    Ok(())
+}
+
 async fn bulk(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()> {
     let batch = Company::insert_many((0..10_000).map(|n| Company::insert(format!("B{n}"))));
     assert_eq!(batch.explain()?.steps.len(), 3);
@@ -309,6 +340,8 @@ async fn main() -> type_bridge::Result<()> {
         match case.as_deref() {
             Some("functions-direct") => schema_functions(type_bridge::Connection::Direct(db)).await?,
             Some("functions-proxy") => schema_functions(proxy(&db).await?).await?,
+            Some("iid-direct") => iid_lookup(type_bridge::Connection::Direct(db)).await?,
+            Some("iid-proxy") => iid_lookup(proxy(&db).await?).await?,
             Some("bulk-direct") => bulk(type_bridge::Connection::Direct(db)).await?,
             Some("bulk-proxy") => bulk(proxy(&db).await?).await?,
             Some("values-direct") => value_columns(type_bridge::Connection::Direct(db)).await?,
@@ -415,6 +448,13 @@ serde_json = "1"
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 fn generated_step_plans_answer_live() {
     run_consumer(&[]);
+}
+
+#[test]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+fn iid_lookup_matches_and_pins_on_both_routes() {
+    run_consumer(&["iid-direct"]);
+    run_consumer(&["iid-proxy"]);
 }
 
 #[test]

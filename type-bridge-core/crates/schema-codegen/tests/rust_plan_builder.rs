@@ -88,6 +88,7 @@ async fn example(
     database: &type_bridge::Database<models::AppSchema>,
     mut tx: type_bridge::step::Transaction<models::AppSchema, type_bridge::step::Write>,
     use_proxy: bool,
+    iid: &type_bridge::Iid,
 ) -> Result<(), Box<dyn std::error::Error>> {{
     {context}
     {body}
@@ -506,6 +507,9 @@ fn generated_builder_setters_preserve_reserved_methods_and_name_overlapping_role
 fn main() {
     let _ = Shared::X;
     let _ = Shared::X_2;
+    let iid = type_bridge::Iid::new("0x1234").unwrap();
+    let matched = HelperNames::all().where_iid(&iid);
+    let _: type_bridge::step::Expr<Option<String>, AppSchema> = matched.where_iid_();
     let _: Plan<Vec<Shared>> = Plan::build(|p| {
         let account = Account::matching(p);
         Shared::__insert(p, Shared::new().x("text").x_2(&account))

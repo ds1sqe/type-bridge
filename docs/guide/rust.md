@@ -105,6 +105,12 @@ use models::*; // models, tokens and the step functions
 // One by key: Option<Item>.
 let item = db.read(Item::get("I1")).await?;
 
+// A stored model supplies the typed IID for a lookup.
+if let Some(stored) = item {
+    let same = db.read(Item::all().where_iid(stored.iid()).one()).await?;
+    assert_eq!(same, stored);
+}
+
 // Matches: Vec<Item>. Conditions combine with `and`, `or` and `!`.
 let cheap = db
     .read(
@@ -134,7 +140,9 @@ several with `query_model_exactly_one`.
 `Party::all()` returns rows of `PartyFamily`, with one variant per concrete
 type. A concrete parent also has `exact()`, which returns its own
 model and accepts `where_(condition)`. Updates and deletes follow the
-binding's selection.
+binding's selection. With a `type_bridge::Iid`,
+`Item::all().where_iid(&iid)` keeps only the matching item. A subtype IID also
+matches a parent binding created with `all()`.
 
 A keyed lookup needs a key declared on the model or inherited from its
 parent. For a zoned datetime key, use `Model::where_(Model::KEY.eq(value))`.

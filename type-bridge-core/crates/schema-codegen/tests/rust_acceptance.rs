@@ -4705,6 +4705,16 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "cannot be written to a",
         ),
         (
+            "iid-lookup-rejects-string",
+            r#"let _ = counter.where_iid("0x1234");"#,
+            "mismatched types\n&Iid",
+        ),
+        (
+            "iid-lookup-rejects-field",
+            "let _ = counter.where_iid(&person.identifier());",
+            "mismatched types\n&Iid",
+        ),
+        (
             "other-model-condition",
             "let _ = Counter::where_(Person::SCORE.gt(1));",
             "NominalUpcast",

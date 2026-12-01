@@ -27,10 +27,11 @@ attributes:
   token: { value: string }
   type-id-json: { value: string }
   where_: { value: string }
+  where-iid: { value: string }
   deleted: { value: string }
 entities:
   helper-names:
-    owns: [new, build, From, into, into-encoded-create, clone, handle, matching, matching-by, by-iid, Insert, Put, insert-many, put-many, link, unlink, Delete, delete-returning, set, unset, models, subtypes, player-reference, token, type-id-json, where_, deleted]
+    owns: [new, build, From, into, into-encoded-create, clone, handle, matching, matching-by, by-iid, Insert, Put, insert-many, put-many, link, unlink, Delete, delete-returning, set, unset, models, subtypes, player-reference, token, type-id-json, where_, where-iid, deleted]
   account: {}
 relations:
   shared: { owns: [x], relates: [x] }

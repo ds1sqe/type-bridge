@@ -407,7 +407,7 @@ are no longer part of the public API. See [Rust Client](rust.md#plans).
 | `Item::insert(p, Item::new("M1").price(3))` | `Item::insert("M1").price(3)` |
 | `Item::insert_many(p, rows_of_ItemNew)` | `Item::insert_many(rows_of_Item::insert(..))` |
 | `db.entities::<Item>().insert(x).await?` | `db.write(Item::insert(..)).await?` |
-| `db.entities::<Item>().filter()?.iid(i)?.all()` | Use an owned key with `Item::get(key)`, or raw TypeQL for an IID lookup. |
+| `db.entities::<Item>().filter()?.iid(i)?.all()` | `db.read(Item::all().where_iid(i)).await?` |
 | `.update(model)` / `.delete_returning(iid)` | `db.write(item.set(..))` / `db.write(item.delete())`; `.count()` for the number |
 | `db.query().select(..).rows(n)`, `#[derive(SelectedRow)]` | `db.read(select((&a, &b)).limit(n))`, tuples of models or scalar field values |
 | `allow_cross_join(a, b)` | `cross((&a, &b))` |

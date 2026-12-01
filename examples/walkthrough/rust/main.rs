@@ -340,7 +340,7 @@ let items: Vec<Item> = updated.result()?;"#,
     let found = manager(
         capture,
         "typed_iid",
-        "Rust steps have no lookup by IID yet.",
+        "let items: Vec<Item> = db.read(Item::all().where_iid(iid)).await?;",
         Some(item_manager.filter()?.iid(iid)?.explain().all()?),
         async { Ok(item_manager.filter()?.iid(iid)?.all().await?) },
         1,
@@ -351,7 +351,8 @@ let items: Vec<Item> = updated.result()?;"#,
     manager(
         capture,
         "update",
-        "Rust steps have no IID selector for this update yet.",
+        "let item = Item::all().where_iid(iid);
+let updated: Vec<Item> = db.write(item.set(Item::PRICE, 3).set(Item::STOCK, 8)).await?;",
         // Its program adds a key check that runs only when nothing was written.
         None,
         async {
@@ -389,7 +390,7 @@ let items: Vec<Item> = updated.result()?;"#,
     let deleted = manager(
         capture,
         "delete_returning",
-        "Rust steps have no IID selector for this snapshot delete yet.",
+        "let deleted: Vec<Item> = db.write(Item::all().where_iid(iid).delete()).await?;",
         Some(item_manager.explain().delete_returning(iid)?),
         async { Ok(item_manager.delete_returning(iid).await?.into_items()) },
         2,

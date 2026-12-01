@@ -1213,7 +1213,9 @@ Item.manager(db).filter({ iid }).all()
 ### Rust
 
 <!-- walkthrough:typed_iid:call:rust -->
-Rust steps have no lookup by IID yet.
+```rust
+let items: Vec<Item> = db.read(Item::all().where_iid(iid)).await?;
+```
 
 ### C
 
@@ -1395,7 +1397,10 @@ Item.manager(db).filter({ iid }).update(Item.create({ sku: Sku.create("M1"), pri
 ### Rust
 
 <!-- walkthrough:update:call:rust -->
-Rust steps have no IID selector for this update yet.
+```rust
+let item = Item::all().where_iid(iid);
+let updated: Vec<Item> = db.write(item.set(Item::PRICE, 3).set(Item::STOCK, 8)).await?;
+```
 
 ### C
 
@@ -1643,7 +1648,9 @@ Item.manager(db).deleteReturning(iid)
 ### Rust
 
 <!-- walkthrough:delete_returning:call:rust -->
-Rust steps have no IID selector for this snapshot delete yet.
+```rust
+let deleted: Vec<Item> = db.write(Item::all().where_iid(iid).delete()).await?;
+```
 
 ### C
 

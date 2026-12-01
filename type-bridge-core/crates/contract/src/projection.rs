@@ -955,6 +955,7 @@ pub const RUST_MODEL_RESERVED_NAMES: &[&str] = &[
     "deleted",
     "subtypes",
     "where_",
+    "where_iid",
     "models",
     "delete",
     "delete_returning",

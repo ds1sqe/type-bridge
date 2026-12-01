@@ -764,6 +764,14 @@ impl<M: Model, C> Binding<M, C> {
         Self::from_thing(thing, self.fault.and(&condition.fault))
     }
 
+    /// Keep the thing with this provider IID among the binding's matches.
+    #[must_use]
+    pub fn where_iid(self, iid: &crate::Iid) -> Self {
+        let (value, fault) = literal(iid.to_string().into_plan_scalar());
+        let condition = self.thing.iid().compare(ValueComparator::Equal, &value);
+        Self::from_thing(self.thing.and(condition), self.fault.and(&fault))
+    }
+
     /// This binding as a generated schema function's thing argument.
     #[doc(hidden)]
     pub fn __function_argument(&self) -> (Value, Fault) {
