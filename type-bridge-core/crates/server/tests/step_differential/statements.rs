@@ -284,6 +284,13 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
         }
     }
     match c.end {
+        End::MaxTag => a.step().reduce(
+            vec![],
+            vec![
+                (Reducer::Count, None),
+                (Reducer::Max, Some(a.field(attr("tag")))),
+            ],
+        ),
         End::GroupTags => a
             .and(a.has(attr("tag")))
             .step()

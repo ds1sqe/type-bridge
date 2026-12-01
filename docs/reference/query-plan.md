@@ -712,7 +712,7 @@ one step agree.
    `query_plan_step_get_non_key`. A key comparison in `where`, an IID
    comparison nested in `all`, or an IID refined in another step does
    not establish a pin.
-3. Every value used by a write, sort, group or reducer must be single.
+3. Every value used by a write, sort or reducer must be single.
    Literals, inputs and fields with at most one value per owner qualify,
    as do scalar expressions over them. A `set` value can read only its
    target or a pinned owner. A single set skips owners missing an operand
@@ -741,8 +741,8 @@ statement into several statements in one transaction.
 - A put selecting a source model. A put answers only what it writes.
 - A delete returning its deleted models after an earlier write
   (`query_plan_fetch_delete_prefix`).
-- A multi-valued field or a schema function result as a write, sort,
-  group or reducer value.
+- A multi-valued field used by a write or its sort, or a schema function
+  result used by a write, sort, group or reducer.
 - A set value that can vary for the same target.
 - `exists` after a write.
 - Stages with different nonempty sets of unpinned things, or a once-only
@@ -843,7 +843,9 @@ A keyed owner introduced only by a reducer is looked up there, so a missing
 owner contributes no value and the write still runs.
 A group key is required there: a missing key forms no group and a
 multi-valued key contributes each of its values. Neither changes which things
-the window selected or the write changed. A sort or reducer expression
+the window selected or the write changed. A reducer argument that reads a
+multi-valued field is refused at build with `non_scalar_order_field`.
+A sort or reducer expression
 over a nullable field must have that field required by the steps
 (`query_plan_step_field_presence`); filter on presence first or split
 the statement. A computed value column likewise needs its inputs present

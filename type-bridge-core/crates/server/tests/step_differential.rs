@@ -226,6 +226,7 @@ fn build_decisions_match_the_oracle() {
     assert_eq!(
         sole,
         BTreeSet::from([
+            "non_scalar_order_field",
             "query_plan_fetch_delete_prefix",
             "query_plan_fetch_not_last",
             "query_plan_step_field_presence",

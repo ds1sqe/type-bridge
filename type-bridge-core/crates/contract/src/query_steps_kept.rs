@@ -186,6 +186,11 @@ fn check_value(
                 flatten.builder.step_field(
                     OwnsFactId::new(thing.type_id().clone(), attribute.clone())
                         .expect("thing owner"),
+                    if writing && usage != FieldRead::Reducer {
+                        ErrorCode::QUERY_PLAN_STEP_WRITE_MULTIPLIES
+                    } else {
+                        ErrorCode::NON_SCALAR_ORDER_FIELD
+                    },
                 );
             }
         }
@@ -327,12 +332,7 @@ impl Flatten {
                 let owner = self.thing(thing)?;
                 let field = OwnsFactId::new(thing.type_id().clone(), attribute.clone())
                     .expect("thing owner");
-                let binding = self.builder.step_optional_field(
-                    owner,
-                    field,
-                    usage == FieldRead::Reducer,
-                    expression,
-                );
+                let binding = self.builder.step_optional_field(owner, field, expression);
                 self.operands.insert(key, QueryOperand::Binding { binding });
             }
         }
@@ -470,16 +470,14 @@ impl StatementReads {
             let stage = node.stages.get(*i);
             let mut dependencies = Vec::new();
             for (value, usage) in &read.values {
-                if writing || matches!(usage, FieldRead::Sort | FieldRead::Selected) {
-                    check_value(
-                        value,
-                        &node.stages[..*i],
-                        flatten,
-                        writing,
-                        stage.is_none(),
-                        *usage,
-                    )?;
-                }
+                check_value(
+                    value,
+                    &node.stages[..*i],
+                    flatten,
+                    writing,
+                    stage.is_none(),
+                    *usage,
+                )?;
                 owners(value, &mut dependencies);
                 if *usage == FieldRead::Required
                     && let QueryOperand::Binding { binding } = flatten.operand(value)?

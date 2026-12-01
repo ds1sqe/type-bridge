@@ -411,24 +411,15 @@ async fn reducers_skip_absent_values_and_keep_their_rows_and_groups() {
 
         let tag = p.field(attr("tag"));
         let tags = |s: Step| s.reduce(vec![], vec![(Count, None), (Sum, Some(tag.clone()))]);
-        assert_eq!(
-            r.run(tags(p.step()), read).await.unwrap()["rows"],
-            json!([["5", "9"]])
-        );
         let four = p.and(tag.compare(
             ValueComparator::Equal,
             &Value::literal(CanonicalValue::Long(4)),
         ));
-        assert_eq!(
-            r.run(tags(four.step()), read).await.unwrap()["rows"],
-            json!([["2", "9"]])
-        );
-        assert_eq!(
-            r.run(tags(p.step().sort(vec![(p.field(attr("code")), OrderDirection::Ascending)]).limit(2)), read).await.unwrap()["rows"],
-            json!([["2","0"]])
-        );
+        for source in [p.step(), four.step(), window(p.step())] {
+            assert_eq!(r.run(tags(source), read).await.unwrap_err(), "non_scalar_order_field");
+        }
         let grouped = r
-            .run(p.step().reduce(vec![tag], vec![(Count, None)]), read)
+            .run(p.step().reduce(vec![tag.clone()], vec![(Count, None)]), read)
             .await
             .unwrap();
         let groups = grouped["rows"].as_array().unwrap();
@@ -436,6 +427,7 @@ async fn reducers_skip_absent_values_and_keep_their_rows_and_groups() {
         assert!(groups.contains(&json!(["4", "1"])) && groups.contains(&json!(["5", "1"])));
         let missing = Thing::get(ty("person"), attr("code"), Value::literal(super::text("missing").unwrap()));
         let write = p.set(vec![(type_bridge_contract::schema::OwnsFactId::new(ty("party"), attr("name")).unwrap(), Value::literal(super::text("updated").unwrap()))]);
+        assert_eq!(r.run(tags(write.clone()), TransactionKind::Write).await.unwrap_err(), "non_scalar_order_field");
         let answer = write.reduce(vec![], vec![(Count, None), (Sum, Some(missing.field(attr("score"))))]);
         assert_eq!(r.run(answer, TransactionKind::Write).await.unwrap()["rows"], json!([["4","0"]]));
         assert_eq!(r.run(p.and(p.has(attr("name"))).step().count(), read).await.unwrap()["value"], 4);

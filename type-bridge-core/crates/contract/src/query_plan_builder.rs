@@ -129,7 +129,7 @@ pub struct PlanBuilder {
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum StepFieldUse {
-    Scalar,
+    Scalar(ErrorCode),
     SetInput,
     OptionalField {
         owner: BindingId,
@@ -848,8 +848,9 @@ impl PlanBuilder {
         }
     }
 
-    pub(crate) fn step_field(&mut self, field: OwnsFactId) {
-        self.step_fields.insert((field, StepFieldUse::Scalar));
+    pub(crate) fn step_field(&mut self, field: OwnsFactId, error: ErrorCode) {
+        self.step_fields
+            .insert((field, StepFieldUse::Scalar(error)));
     }
 
     pub(crate) fn step_set_input(&mut self, owner: BindingId, field: OwnsFactId) {
@@ -875,7 +876,6 @@ impl PlanBuilder {
         &mut self,
         owner: BindingId,
         field: OwnsFactId,
-        reducer: bool,
         expression: Option<ErrorCode>,
     ) -> BindingId {
         let key = (owner, field.attribute().clone());
@@ -883,7 +883,7 @@ impl PlanBuilder {
         let binding = if let Some(&binding) = self.field_values.get(&key) {
             binding
         } else if let Some(binding) = required {
-            if self.rematch.is_some() || reducer {
+            if self.rematch.is_some() {
                 self.field_value(owner, key.1)
             } else {
                 binding
@@ -958,14 +958,8 @@ impl PlanBuilder {
                 StepFieldUse::SetInput if min == 0 => {
                     return Err(crate::query_steps::split_statement());
                 }
-                StepFieldUse::Scalar if max.is_none_or(|n| n > 1) => {
-                    if self.writes() {
-                        return Err(crate::query_steps::split_statement());
-                    }
-                    return Err(builder_error(
-                        ErrorCode::NON_SCALAR_ORDER_FIELD,
-                        ErrorCode::NON_SCALAR_ORDER_FIELD.message(),
-                    ));
+                StepFieldUse::Scalar(code) if max.is_none_or(|n| n > 1) => {
+                    return Err(builder_error(*code, code.message()));
                 }
                 StepFieldUse::OptionalField {
                     owner,

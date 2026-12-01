@@ -98,6 +98,9 @@ fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
     if c.ops.last() == Some(&Delete) && c.end == End::Sum {
         refuse(3, "query_plan_step_write_value");
     }
+    if c.end == End::MaxTag {
+        refuse(5, "non_scalar_order_field");
+    }
     if c.end == End::ComputedStock {
         refuse(5, "query_plan_step_field_presence");
     }
@@ -517,6 +520,7 @@ pub fn evaluate(c: &Case) -> Decision {
                 })
                 .sum(),
         ),
+        End::MaxTag => unreachable!("multi-valued argument refused"),
         End::ComputedStock => unreachable!("nullable expression refused"),
         End::StockColumn => {
             let mut rows: Vec<_> = models
