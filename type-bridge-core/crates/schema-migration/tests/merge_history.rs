@@ -2086,23 +2086,13 @@ fn an_ordinary_multi_parent_migration_can_share_one_applied_join_checkpoint() {
 fn a_branch_continuing_an_exposed_arm_is_refused() {
     let mut h = common_seed_joins();
     let c = h.make(Some("0004_p-arm-1"), "side", COMPANY_TEAM_SITE);
-    // Include the owning join even though it is not a selected head.
-    let g = h.graph();
-    let e = generate_merge_migration(
-        &g,
-        &MigrationMergeRequest {
-            app_label: "example",
-            base_name: "z",
-            heads: &[id(&c), id("0004_q")],
-            genesis_source: &schema(""),
-            desired: &schema(COMPANY_TEAM_SITE),
-            accepted_drops: &BTreeSet::new(),
-            context: &context(),
-        },
-    )
-    .unwrap_err()
-    .diagnostic();
-    assert_eq!(code(&e), "migration_merge_common_cut_unproven");
+    let error = MigrationHistoryGraph::from_verified(h.0).unwrap_err();
+    assert_eq!(code(&error), "migration_manifest_join_shape");
+    assert_eq!(error.details()["arm"], "example/0004_p-arm-1".into());
+    assert_eq!(
+        error.details()["children"],
+        vec!["example/0004_p".to_owned(), format!("example/{c}")].into()
+    );
 }
 
 #[test]

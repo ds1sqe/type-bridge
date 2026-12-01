@@ -410,64 +410,40 @@ impl<'g> Routes<'g> {
         comparison: &Comparison,
     ) -> Result<Vec<Replay>, Diagnostic> {
         let frontier = self.graph.applied_frontier(common)?;
-        if self.is_arm(self.get(donor)) || frontier.iter().any(|id| self.is_arm(self.get(id))) {
-            return Err(cut(donor, &frontier, "the comparison exposes a merge arm"));
-        }
-        let path = if frontier.len() <= 1 {
-            self.graph
+        if frontier.len() <= 1 {
+            return Ok(self
+                .graph
                 .apply_route(common, &Ids::from([donor.clone()]))?
                 .iter()
                 .map(Replay::whole)
-                .collect()
-        } else {
-            let logical: Ids = common
-                .iter()
-                .filter(|id| !self.is_arm(self.get(id)))
-                .cloned()
-                .collect();
-            let mut tail = Vec::new();
-            let mut j = self.get(donor);
-            while !j.is_join() {
-                let [parent] = j.parents() else {
-                    return Err(cut(
-                        donor,
-                        &frontier,
-                        "no join separates common inputs from the donor",
-                    ));
-                };
-                tail.push(Replay::whole(j.id()));
-                j = self.get(parent);
-            }
-            let mut schedule = self.join_suffix(j, &logical, &comparison.schema, &frontier)?;
-            schedule.push(Replay {
-                donor: j.id().clone(),
-                offset: 0,
-                project_target: true,
-            });
-            schedule.extend(tail.into_iter().rev());
-            schedule
-        };
-        let selected: BTreeSet<_> = path.iter().map(|r| &r.donor).collect();
-        for replay in &path {
-            let m = self.get(&replay.donor);
-            if self.is_arm(m)
-                && !owning_join(self.graph, m).is_some_and(|j| selected.contains(j.id()))
-            {
-                return Err(cut(m.id(), &frontier, "an arm is exposed outside its join"));
-            }
-            for parent in m.parents().iter().map(|id| self.get(id)) {
-                if self.is_arm(parent)
-                    && owning_join(self.graph, parent).is_none_or(|j| j.id() != m.id())
-                {
-                    return Err(cut(
-                        parent.id(),
-                        &frontier,
-                        "a manifest continues an arm outside its join",
-                    ));
-                }
-            }
+                .collect());
         }
-        Ok(path)
+        let logical: Ids = common
+            .iter()
+            .filter(|id| !self.is_arm(self.get(id)))
+            .cloned()
+            .collect();
+        let mut tail = Vec::new();
+        let mut j = self.get(donor);
+        while !j.is_join() {
+            let [parent] = j.parents() else {
+                return Err(cut(
+                    donor,
+                    &frontier,
+                    "no join separates common inputs from the donor",
+                ));
+            };
+            tail.push(Replay::whole(j.id()));
+            j = self.get(parent);
+        }
+        let mut schedule = self.join_suffix(j, &logical, &comparison.schema, &frontier)?;
+        schedule.push(Replay {
+            donor: j.id().clone(),
+            offset: 0,
+            project_target: true,
+        });
+        schedule.extend(tail.into_iter().rev());
+        Ok(schedule)
     }
 
     fn join_suffix(

@@ -303,20 +303,21 @@ fn the_join_shape_is_closed() {
 }
 
 #[test]
-fn discovery_reads_joins_and_refuses_parents_at_different_states() {
+fn discovery_validates_the_joins_arms_and_parent_states() {
     let directory = TempDirectory::new("discovery");
-    for manifest in merged() {
-        fs::write(
-            directory.0.join(format!(
-                "{}.tbmigration.json",
-                manifest.id().name().as_str()
-            )),
-            encode_verified_manifest(&manifest).unwrap(),
-        )
-        .unwrap();
+    let write = |m: &VerifiedSchemaMigrationManifest| {
+        let path = directory
+            .0
+            .join(format!("{}.tbmigration.json", m.id().name().as_str()));
+        fs::write(&path, encode_verified_manifest(m).unwrap()).unwrap();
+        path
+    };
+    let discover = || discover_verified_migration_chain(&directory.0, &declared(&[]), &context());
+    let manifests = merged();
+    for m in &manifests {
+        write(m);
     }
-    let discovered =
-        discover_verified_migration_chain(&directory.0, &declared(&[]), &context()).unwrap();
+    let discovered = discover().unwrap();
     assert_eq!(discovered.heads(), list(&["0003_sync"]));
     assert!(discovered.manifest(&id("0003_sync")).unwrap().is_join());
     assert_eq!(
@@ -324,24 +325,21 @@ fn discovery_reads_joins_and_refuses_parents_at_different_states() {
         graph(merged()).topological_order()
     );
 
+    let foreign = write(&join("0004_other", &[&manifests[3], &manifests[5]]));
+    let error = discover().unwrap_err();
+    assert_eq!(error.code().as_str(), "migration_manifest_join_shape");
+    assert_eq!(error.details()["arm"], "example/0003_sync-arm-1".into());
+    fs::remove_file(foreign).unwrap();
+
     // arm-2 now stops short of W, so the join's parents diverge.
-    let short = manifest(
+    write(&manifest(
         "0003_sync-arm-2",
         &["0002_b"],
         &["person", "team"],
         &["person", "team", "x"],
-    );
-    fs::write(
-        directory.0.join("0003_sync-arm-2.tbmigration.json"),
-        encode_verified_manifest(&short).unwrap(),
-    )
-    .unwrap();
+    ));
     assert_eq!(
-        code(discover_verified_migration_chain(
-            &directory.0,
-            &declared(&[]),
-            &context()
-        )),
+        code(discover()),
         "migration_discovery_divergent_merge_sources"
     );
 }

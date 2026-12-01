@@ -589,6 +589,8 @@ parent of `J` in the same application, and is named `<J>-arm-<digits>`
 (one or more ASCII digits). Merge numbers the inputs from one in identity
 order. An input needing no steps is itself a join parent. An existing
 migration with an arm-shaped name is ordinary unless it meets the rule.
+Discovery requires an arm's only child to be its owning join
+(`migration_manifest_join_shape`).
 Authoring commands such as `migration make` refuse new migrations with
 these names (`migration_generation_reserved_name`).
 
@@ -764,9 +766,10 @@ of discovery. A target outside history is
 states: the first planned manifest starts at the frontier's state (or
 genesis), each next one at the previous target
 (`migration_apply_state_chain_mismatch`, `migration_apply_schema_chain_mismatch`).
-An unapplied arm reached directly or through an ordinary child must continue
-the whole frontier (`migration_apply_join_unreachable`). Apply
-executes the physical steps on the selected route.
+An explicitly targeted unapplied arm must continue the whole frontier
+(`migration_apply_join_unreachable`). Otherwise a later join can become
+unreachable even if each effect runs once. Apply executes the physical
+steps on the selected route.
 The same walk serves `verify`'s pending check and SDK authorization; during
 `verify` a walk refusal is an applied-ledger finding.
 
@@ -1076,9 +1079,9 @@ origins.
 3. After skipping or splitting, project the earlier join's verified target
    onto the receiver, then replay its follow-ups in order. This carries
    the join's resolution even if neither input contained it. A projection
-   may emit no steps. A missing safe boundary, an arm exposed outside its
-   join, or a two-tip projection that temporarily changes a receiver fact
-   retained by `W` is `migration_merge_common_cut_unproven`.
+   may emit no steps. A missing safe boundary or a two-tip projection that
+   temporarily changes a receiver fact retained by `W` is
+   `migration_merge_common_cut_unproven`.
 
 For each selected step, merge and rebase use the receiving head's target
 `X0`, the base `B`, the workspace `W` and the keys classified structural or
@@ -1142,9 +1145,9 @@ is offline:
    its database will apply, in order.
 
 **Known limit.** A merge needs at most two common tips at each comparison
-and a provable entry and split for every earlier join it crosses. More
-than two tips, an earlier join requiring a split that has no safe boundary,
-or an exposed arm is `migration_merge_common_cut_unproven`. An arm whose
+and a provable entry and split for every earlier join it crosses. If a
+comparison has more than two tips or a required split has no safe boundary,
+merge refuses with `migration_merge_common_cut_unproven`. An arm whose
 copies cannot be verified against its donors is
 `migration_merge_join_provenance_unverified`.
 

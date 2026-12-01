@@ -257,13 +257,27 @@ impl MigrationHistoryGraph {
             .filter(|(_, children)| children.is_empty())
             .map(|(id, _)| id.clone())
             .collect();
-        Ok(Self {
+        let graph = Self {
             children,
             heads,
             manifests: by_id,
             parents,
             topological,
-        })
+        };
+        for (id, children) in &graph.children {
+            if children.len() > 1 && graph.is_merge_arm(&graph.manifests[id]) {
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_MANIFEST_JOIN_SHAPE,
+                    "a merge arm can have only its owning join as a child",
+                )
+                .with_detail("arm", display_id(id))
+                .with_detail(
+                    "children",
+                    children.iter().map(display_id).collect::<Vec<_>>(),
+                ));
+            }
+        }
+        Ok(graph)
     }
 
     /// Return the number of verified history nodes.
@@ -446,7 +460,7 @@ impl MigrationHistoryGraph {
         let required = self.walk_apply(targets, applied, &covered, |join| {
             self.reachable_join_parent(join, applied, &frontier)
         })?;
-        // An explicit target or an ordinary child can reach an arm without its join.
+        // An explicit target can reach an arm without its join.
         if !frontier.is_empty() {
             for id in &required {
                 if self.is_merge_arm(&self.manifests[id]) && !self.continues_frontier(id, &frontier)

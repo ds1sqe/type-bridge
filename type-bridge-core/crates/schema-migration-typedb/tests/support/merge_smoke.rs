@@ -400,6 +400,50 @@ fn bonus_history() -> [Manifest; 8] {
 }
 
 #[test]
+fn an_explicit_arm_cannot_strand_a_private_branch_before_its_final_join() {
+    let inner = bonus_history();
+    let [_, _, _, _, west, _, arm, cross] = &inner;
+    let private = authored("0005_private", Some(west), west.target_schema(), "private");
+    let mut history = inner.to_vec();
+    history.push(private.clone());
+    let sync = merge(&history, [cross, &private], "sync", west.target_schema());
+    history.extend(sync);
+    let graph = MigrationHistoryGraph::from_verified(history).unwrap();
+    let held = graph
+        .plan_apply(&BTreeSet::new(), &[private.id().clone()].into())
+        .unwrap()
+        .into_iter()
+        .collect();
+    assert!(graph.plan_apply_to_default_head(&held).is_ok());
+    let targets = [arm.id().clone()].into();
+    let error = graph.plan_apply(&held, &targets).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE);
+    assert_eq!(
+        error.details()["migration_id"],
+        "live-runner/0005_cross-arm-1".into()
+    );
+
+    // The arm copies only bonus, but neither entry of sync covers both tips.
+    let mut stranded = held;
+    stranded.extend(targets);
+    assert!(
+        graph
+            .plan_apply(&stranded, &BTreeSet::new())
+            .unwrap()
+            .is_empty()
+    );
+    let unreachable = graph.plan_apply_to_default_head(&stranded).unwrap_err();
+    assert_eq!(
+        unreachable.code(),
+        ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE
+    );
+    assert_eq!(
+        unreachable.details()["migration_id"],
+        "live-runner/0006_sync".into()
+    );
+}
+
+#[test]
 fn a_join_with_an_applied_parent_skips_the_bonus_arm() {
     let history = bonus_history();
     let [_, _, _, _, west, bonus, arm, join] = &history;
