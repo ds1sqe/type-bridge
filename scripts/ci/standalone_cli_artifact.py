@@ -34,9 +34,6 @@ TOOLCHAIN_INVENTORY = ROOT / "scripts/ci/cargo_release_inventory.toml"
 # committed native 3.13.6 copy, which the CLI tests keep equal to the native
 # per-run move.
 SDK = ROOT / "tests/contracts/sdk_conformance/administration/native-workspace"
-# The committed workspace keeps its historical format-1 backfill, which cannot
-# execute as new work; the connected smoke applies the regenerated format-2
-# history whose fingerprint is pinned here.
 FORMAT2_HISTORY_PINS = (
     ROOT / "tests/contracts/sdk_conformance/administration/new-authoring-format2-history.json"
 )
@@ -633,7 +630,6 @@ def smoke(archive_path: Path) -> dict[str, Any]:
 def connected_smoke(
     archive_path: Path,
     *,
-    workspace_source: Path,
     address: str,
     http_port: str,
     database: str,
@@ -653,9 +649,7 @@ def connected_smoke(
         sentinel = root / "forbidden-tool-used"
         installed.mkdir()
         write_validated_files(files, installed)
-        if not workspace_source.is_dir() or workspace_source.is_symlink():
-            raise ArtifactError("connected-smoke workspace is not a directory")
-        shutil.copytree(workspace_source, workspace)
+        shutil.copytree(SDK, workspace)
         workspace_manifest = workspace / "typebridge.yaml"
         source = workspace_manifest.read_text(encoding="utf-8")
         expected_environment = (
@@ -740,7 +734,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     smoke_parser.add_argument("archive", type=Path)
     connected_parser = commands.add_parser("connected-smoke")
     connected_parser.add_argument("archive", type=Path)
-    connected_parser.add_argument("--workspace", type=Path, required=True)
     connected_parser.add_argument("--address", default="127.0.0.1:1729")
     connected_parser.add_argument("--http-port", default="8000")
     connected_parser.add_argument("--database", required=True)
@@ -768,7 +761,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             result = connected_smoke(
                 arguments.archive,
-                workspace_source=arguments.workspace,
                 address=arguments.address,
                 http_port=arguments.http_port,
                 database=arguments.database,

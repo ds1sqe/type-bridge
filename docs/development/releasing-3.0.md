@@ -232,7 +232,8 @@ done
 
 Complete the TLS, migration, relocation, C17/C++17 and full application
 journeys required by [C release procedure](c-release.md) using the same public
-archives. Connected migrations retain their exact 3.13.6 requirement.
+archives. Connected migrations require exactly TypeDB 3.13.6 and apply the
+committed `administration/native-workspace/` fixture.
 Do not claim FULL C support from the shorter connected probe alone.
 
 After publication, inspect the release-triggered Perf workflow and compare

@@ -802,7 +802,6 @@
       "Download immutable C package artifacts": "success",
       "Download immutable standalone CLI artifact": "success",
       "Download provider-free clean-consumer evidence": "success",
-      "Generate the format-2 sdk administration workspace": "success",
       "Independently revalidate exact live artifact evidence": "success",
       "Install exact fixture Rust toolchain": "success",
       "Remove isolated plaintext and TLS fixture": "success",
@@ -1463,7 +1462,6 @@
       "Checkout code": "success",
       "Consume the relocated artifact without language toolchains": "success",
       "Generate reproducible Python, Node, and Rust artifacts surfaces": "success",
-      "Generate the format-2 sdk administration workspace": "success",
       "Install exact artifact Rust toolchain": "success",
       "Prune cargo target": "success",
       "Require native archive and binary inspectors": "success",
@@ -1521,7 +1519,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "34447242b7358c09959ae325a7b37e66d78e8afec985f26c707cce5eda3176b1",
+  "ci_workflow_sha256": "f1d21d78bd6f2f8a33aad751c09e0d5e404096032e689b66bfaa2ab88c120d21",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",

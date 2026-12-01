@@ -284,9 +284,7 @@ fn native_profile_copies_keep_four_reversible_migrations() {
     );
 }
 
-/// Not a test: writes the format-2 administration workspace that the
-/// standalone CLI artifact smoke applies with the shipped binary alone.
-/// The historical format-1 fixture cannot execute its backfill as new work.
+/// Regenerate the native administration fixture in a new directory for review.
 #[test]
 #[ignore = "workspace writer; requires TYPE_BRIDGE_FORMAT2_ADMINISTRATION_WORKSPACE"]
 fn write_format2_administration_workspace() {
