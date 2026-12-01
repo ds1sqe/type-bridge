@@ -28,6 +28,26 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   Python entries in this section that describe managers or sessions
   predate this change.
 
+- Generated C packages write statements as steps. `<pkg>_plan_open`
+  opens a plan; the generated calls in `<pkg>/models.h` name things,
+  conditions and writes on it (`<m>_all`, `<m>_get`, `<m>_where`,
+  `<m>_set`, `<m>_delete`, `<m>_insert`, `<m>_put`, `<m>_insert_many`,
+  `<m>_put_many`, `<rel>_link_<role>`, `<m>_rows`), and each write
+  gives a `tb_step_t` that belongs to its plan. A statement is the
+  array of steps passed to `type_bridge_database_read` or
+  `type_bridge_database_write`, whose `result` argument says how it
+  answers; rows are read with `<m>_at` and `<m>_collect_at`. Reads
+  include subtypes: a row's view carries a `kind` tag and a union of
+  the concrete models of its subtree, and `<m>_exact` reads one
+  concrete type. A step of another plan, a NULL string and an empty
+  `all` or `any` are refused as argument errors. The 2.x generated
+  manager, session and plan-builder calls are no longer part of the
+  runtime ABI (378 exported functions); `TYPE_BRIDGE_C_LEGACY_V2` and
+  `type_bridge_legacy.h` exist only for the compatibility suites. The
+  "C statements of steps" section of the "Upgrading to 3.0" guide
+  lists the replacements. Other C entries in this section that
+  describe the 2.x calls predate this change.
+
 - `QueryPattern::Links` gains `include_subtypes: bool`. Rust code that
   builds the variant with a struct literal sets it (`false` keeps the
   exact meaning), and a match on the variant without `..` names it. In
