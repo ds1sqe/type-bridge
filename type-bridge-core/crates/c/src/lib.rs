@@ -134,6 +134,7 @@ pub use plan_builder::idioms::{
     TypeBridgePlanDateTimeTz, TypeBridgePlanDecimal, TypeBridgePlanDouble64,
     TypeBridgePlanDuration, TypeBridgePlanInteger64, TypeBridgePlanString,
 };
+pub use plan_builder::steps::TypeBridgePlanStep;
 
 pub use plan_builder::bulk::{
     TypeBridgePlanBulkCell, TypeBridgePlanBulkColumn, TypeBridgePlanBulkHostColumn,

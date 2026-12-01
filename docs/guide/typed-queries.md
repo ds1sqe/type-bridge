@@ -484,7 +484,7 @@ not perform a second query while it is read.
 === "C"
 
     ```c
-    uint32_t removed;
+    tb_step_t removed;
     CHECK(shop_item_delete(p, item, &removed));
     CHECK(type_bridge_database_write(db, p, &removed, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
                                      &rows, &diagnostics));
@@ -557,7 +557,7 @@ arguments; optional fields may be omitted.
     ```c
     tb_writes_item_values_t items[] = {{.item_id = "I2", .has_item_id = true,
                                        .price = 3, .has_price = true}};
-    uint32_t inserted;
+    tb_step_t inserted;
     CHECK(tb_writes_item_insert_many(p, items, 1, &inserted));
     CHECK(type_bridge_database_write(db, p, &inserted, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
                                      &rows, &diagnostics));
@@ -589,7 +589,7 @@ fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $it
 The result is an ordered sequence of generated `Item` models, or borrowed C
 views. An empty input is an empty model result and performs no provider I/O.
 
-C can fire the same step ids again or add steps to the plan after firing.
+C can fire the same steps again or add steps to the plan after firing.
 Returned rows outlive the plan. See [C plan lifetimes](c.md#read-rows).
 
 ### Reading a thing back

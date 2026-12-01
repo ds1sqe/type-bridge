@@ -51,17 +51,6 @@ pub struct TypeBridgePlanBulkCell {
     pub value: TypeBridgePlanBulkLiteral,
 }
 
-fn array_range<T>(
-    data: *const T,
-    count: usize,
-) -> Result<(*const c_void, usize), TypeBridgeStatus> {
-    let bytes = count
-        .checked_mul(size_of::<T>())
-        .filter(|bytes| *bytes <= isize::MAX as usize)
-        .ok_or(TypeBridgeStatus::InvalidArgument)?;
-    Ok((data.cast(), bytes))
-}
-
 unsafe fn scalar(
     cell: TypeBridgePlanBulkCell,
     domain: ValueTypeTag,
@@ -150,7 +139,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_model_rows(
             _ => return TypeBridgeStatus::InvalidArgument,
         };
         // SAFETY: checks array extents and the live builder before any dereference.
-        if let Err(status) = unsafe { enter(builder, None, &ranges) } {
+        if let Err(status) = unsafe { enter(builder, &[], &ranges) } {
             return status;
         }
         let mut metadata = Vec::with_capacity(column_count);
@@ -285,7 +274,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_model_host_rows(
             return host_rows_layout_invalid(recorder);
         }
         // SAFETY: the complete descriptor and row ranges are fenced before reads.
-        if unsafe { enter(builder, None, &[columns_range, (rows, bytes)]) }.is_err() {
+        if unsafe { enter(builder, &[], &[columns_range, (rows, bytes)]) }.is_err() {
             return host_rows_layout_invalid(recorder);
         }
         let mut metadata = Vec::with_capacity(column_count);

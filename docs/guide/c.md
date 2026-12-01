@@ -76,10 +76,11 @@ the installed runtime's `lib` directory.
 A plan object, opened with the generated `shop_plan_open(options, &p,
 &diagnostics)`, holds the steps of any number of statements. The generated
 wrappers in `<shop/models.h>` name things, values and conditions on it, and
-each write gives a step id. A statement is the list of step ids you pass
-when you fire it; its last step is its result. How it answers (every row,
-at most one, exactly one, a count, whether a read matches) is the firing
-call's `result` argument, so no step can follow a narrowing.
+each write gives a `tb_step_t` that borrows that plan. A statement is the
+list of steps you pass when you fire it. Its last step is its result. How
+it answers (every row, at most one, exactly one, a count, whether a read
+matches) is the firing call's `result` argument, so no step can follow a
+narrowing.
 
 The purchase: the item in stock, a buyer who can pay, take one, charge the
 price, record the order line.
@@ -88,7 +89,7 @@ price, record the order line.
 type_bridge_plan_builder_t *p = NULL;
 shop_item_handle_t item;
 shop_account_handle_t buyer;
-uint32_t steps[3];
+tb_step_t steps[3];
 
 OK(shop_plan_open(NULL, &p, &diagnostics));
 OK(shop_item_get(p, "I1", &item));
@@ -145,10 +146,11 @@ optional one has a `has_` flag, a role takes the player's handle.
 zero member leaves its field unchanged. Set an optional member to
 `tb_<domain>_none()` to clear it, for example
 `(shop_item_set_t){.stock = tb_integer_64_none()}`. A single set step can
-assign one field and clear another. Handles, carriers and step ids
-borrow their plan. Their types keep a model's handle out of another model's
-calls, a player out of the wrong role and a value out of another domain's
-field: such code does not compile.
+assign one field and clear another. Handles, carriers and steps
+borrow their plan. A step used with another plan returns
+`TYPE_BRIDGE_STATUS_INVALID_ARGUMENT`. Their types keep a model's handle
+out of another model's calls, a player out of the wrong role and a value
+out of another domain's field: such code does not compile.
 
 Values and conditions use the typed carriers `tb_<domain>_t` and
 `tb_cond_t`: literals such as `tb_integer_64(1)` and `tb_string(view)`,
@@ -169,7 +171,8 @@ things nothing connects. The buyer once with its order lines:
 
 ```c
 uint32_t kinds[2] = {TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL, TYPE_BRIDGE_PLAN_STEP_COLUMN_COLLECT};
-uint32_t ids[2], step;
+uint32_t ids[2];
+tb_step_t step;
 shop_order_line_handle_t lines;
 
 OK(shop_order_line_all(p, &lines));

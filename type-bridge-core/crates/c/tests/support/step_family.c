@@ -14,7 +14,7 @@ static int core_regression(const char *scenario, type_bridge_database_t *databas
                            type_bridge_proxy_connection_t *proxy, type_bridge_plan_builder_t *p) {
   int failed = 1;
   const bool direct = database != NULL;
-  uint32_t step;
+  tb_step_t step;
   size_t count;
   int64_t number;
   tree_person_handle_t person;
@@ -111,17 +111,28 @@ static int read_families(type_bridge_database_t *database, type_bridge_proxy_con
   const bool direct = database != NULL;
   type_bridge_rows_result_t *rows = NULL;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
-  uint32_t step;
+  tb_step_t step;
   tree_person_handle_t person;
   tree_party_handle_t party;
+  type_bridge_plan_builder_t *other = NULL;
   const tree_party_plan_view_t *family;
   const tree_person_plan_view_t *plain;
   int64_t number;
   size_t count;
   CHECK(tree_party_all(p, &party));
   CHECK(tree_party_rows(p, party, &step));
+  /* Both plans have a first step. Fire must check which plan owns it. */
+  tb_step_t foreign;
+  CHECK(tree_plan_open(NULL, &other, &diagnostics));
+  CHECK(tree_person_exact(other, &person));
+  CHECK(tree_person_rows(other, person, &foreign));
+  EXPECT(WRITE(&foreign, 1, TYPE_BRIDGE_PLAN_STEP_COUNT) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+  EXPECT(rows == NULL);
+  type_bridge_execution_diagnostics_close(&diagnostics);
+  tb_step_t derived;
+  EXPECT(type_bridge_plan_step_limit(p, foreign, 1, &derived) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
   const struct {
-    const uint32_t *steps;
+    const tb_step_t *steps;
     size_t count;
     uint32_t result;
   } invalid[] = {{&step, 1, 77}, {&step, 0, TYPE_BRIDGE_PLAN_STEP_ROWS},
@@ -213,6 +224,7 @@ static int read_families(type_bridge_database_t *database, type_bridge_proxy_con
 
   failed = 0;
 cleanup:
+  type_bridge_plan_builder_free(&other);
   type_bridge_rows_result_free(&rows);
   type_bridge_execution_diagnostics_close(&diagnostics);
   return failed;
@@ -224,7 +236,7 @@ static int read_scalar_columns(type_bridge_database_t *database, type_bridge_pro
   const bool direct = database != NULL;
   type_bridge_rows_result_t *rows = NULL;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
-  uint32_t step;
+  tb_step_t step;
   tree_lead_handle_t lead;
   int64_t number;
   CHECK(tree_lead_all(p, &lead));
@@ -283,7 +295,7 @@ static int write_through_parents(type_bridge_database_t *database,
   const bool direct = database != NULL;
   type_bridge_rows_result_t *rows = NULL;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
-  uint32_t step;
+  tb_step_t step;
   tree_lead_handle_t lead;
   tree_person_handle_t person;
   tree_team_handle_t team;
@@ -306,7 +318,7 @@ static int write_through_parents(type_bridge_database_t *database,
   type_bridge_rows_result_free(&rows);
 
   /* An early assignment followed by a forbidden clear rolls back as a unit. */
-  uint32_t changes[2];
+  tb_step_t changes[2];
   CHECK(tree_lead_set(p, lead, &(tree_lead_set_t){.score = tb_integer_64(10)}, &changes[0]));
   CHECK(tree_lead_set(p, lead, &(tree_lead_set_t){.title = tb_string_none()}, &changes[1]));
   EXPECT(WRITE(changes, 2, TYPE_BRIDGE_PLAN_STEP_COUNT) != TYPE_BRIDGE_STATUS_OK);

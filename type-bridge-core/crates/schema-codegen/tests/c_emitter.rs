@@ -6459,7 +6459,7 @@ int purchase(type_bridge_database_t *db, type_bridge_execution_diagnostics_t **d
 int purchase(type_bridge_database_t *db, type_bridge_execution_diagnostics_t **diag) {
   const acme_order_line_plan_view_t *view = NULL;
   type_bridge_plan_builder_t *p = NULL; type_bridge_rows_result_t *line = NULL;
-  acme_item_handle_t item; acme_account_handle_t buyer; uint32_t take, charge, record;
+  acme_item_handle_t item; acme_account_handle_t buyer; tb_step_t take, charge, record;
   OK(acme_plan_open(NULL, &p, diag));
   OK(acme_item_get(p, "I1", &item));
   OK(acme_item_where(p, &item, tb_integer_64_gt(acme_item_plan_stock(p, item), tb_integer_64(0))));
@@ -6471,10 +6471,10 @@ int purchase(type_bridge_database_t *db, type_bridge_execution_diagnostics_t **d
       .balance = tb_integer_64_sub(acme_account_plan_balance(p, buyer), acme_item_plan_price(p, item)) }, &charge));
   OK(acme_order_line_insert(p, &(acme_order_line_values_t){
       .order_id = "O1", .has_order_id = true, .quantity = 1, .has_quantity = true, .buyer = buyer, .item = item }, &record, NULL));
-  OK(type_bridge_database_write(db, p, (uint32_t[]){take, charge, record}, 3, TYPE_BRIDGE_PLAN_STEP_FIRST, &line, diag));
+  OK(type_bridge_database_write(db, p, (tb_step_t[]){take, charge, record}, 3, TYPE_BRIDGE_PLAN_STEP_FIRST, &line, diag));
   OK(acme_order_line_at(line, 0, 0, &view, diag));
   {
-    acme_order_line_handle_t lines; uint32_t moved;
+    acme_order_line_handle_t lines; tb_step_t moved;
     OK(acme_order_line_all(p, &lines));
     OK(acme_order_line_unlink_item(p, lines, item, &moved));
 #if defined(WRONG_LINK)
@@ -6484,7 +6484,7 @@ int purchase(type_bridge_database_t *db, type_bridge_execution_diagnostics_t **d
   {
     /* The buyer with its lines collected: a member count, then each line. */
     acme_order_line_handle_t mine; const acme_order_line_plan_view_t *member = NULL;
-    uint32_t kinds[2] = {TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL, TYPE_BRIDGE_PLAN_STEP_COLUMN_COLLECT}, ids[2], step;
+    uint32_t kinds[2] = {TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL, TYPE_BRIDGE_PLAN_STEP_COLUMN_COLLECT}, ids[2]; tb_step_t step;
     size_t members = 0;
     OK(acme_order_line_all(p, &mine));
     OK(acme_order_line_where(p, &mine, acme_order_line_links_buyer(p, mine, buyer)));

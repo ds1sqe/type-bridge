@@ -378,24 +378,24 @@ impl TypeBridgePlanBuilder {
     }
 }
 
-/// Fence the output slot against the builder handle and every input range,
-/// clear it, then require the builder and every non-empty input pointer.
+fn output_slot<T>(out: *mut T) -> (*mut c_void, usize) {
+    (out.cast(), size_of::<T>())
+}
+
+/// Fence the output slots against each other, the builder and every input,
+/// then clear them and require all non-empty pointers.
 ///
 /// # Safety
-/// A non-null `out` names one writable, possibly unaligned, `u32` slot.
+/// Each non-null output names the stated number of writable bytes.
 unsafe fn enter(
     builder: *const TypeBridgePlanBuilder,
-    out: Option<*mut u32>,
+    outputs: &[(*mut c_void, usize)],
     inputs: &[(*const c_void, usize)],
 ) -> Result<(), TypeBridgeStatus> {
-    let slot = out.unwrap_or(ptr::null_mut());
-    let preflight = match out {
-        Some(out) => direct_output_preflight(&[(out.cast(), size_of::<u32>())])?,
-        None => direct_output_preflight(&[])?,
-    };
+    let preflight = direct_output_preflight(outputs)?;
     if !builder.is_null() {
         preflight.check_bytes(builder.cast(), size_of::<TypeBridgePlanBuilder>())?;
-        if out.is_some() {
+        if !outputs.is_empty() {
             // SAFETY: the caller lends the live builder and its immutable captured package.
             unsafe { &*builder }.check_borrowed_ranges(&preflight)?;
         }
@@ -405,12 +405,14 @@ unsafe fn enter(
             preflight.check_bytes(pointer, length)?;
         }
     }
-    if !slot.is_null() {
-        // SAFETY: the slot is writable and overlaps no fenced input.
-        unsafe { slot.write_unaligned(0) };
+    for &(slot, length) in outputs {
+        if !slot.is_null() {
+            // SAFETY: the slot is writable and disjoint from every other range.
+            unsafe { slot.cast::<u8>().write_bytes(0, length) };
+        }
     }
     if builder.is_null()
-        || (out.is_some() && slot.is_null())
+        || outputs.iter().any(|(slot, _)| slot.is_null())
         || inputs
             .iter()
             .any(|&(pointer, length)| pointer.is_null() && length != 0)
@@ -424,11 +426,15 @@ fn view_range(view: TypeBridgeByteView) -> (*const c_void, usize) {
     (view.data.cast(), view.length)
 }
 
-fn id_range(values: *const u32, count: usize) -> Result<(*const c_void, usize), TypeBridgeStatus> {
-    let length = count
-        .checked_mul(size_of::<u32>())
+fn array_range<T>(
+    data: *const T,
+    count: usize,
+) -> Result<(*const c_void, usize), TypeBridgeStatus> {
+    let bytes = count
+        .checked_mul(size_of::<T>())
+        .filter(|bytes| *bytes <= isize::MAX as usize)
         .ok_or(TypeBridgeStatus::InvalidArgument)?;
-    Ok((values.cast(), length))
+    Ok((data.cast(), bytes))
 }
 
 /// Run one builder call after its pointer contract holds.
@@ -436,14 +442,28 @@ fn id_range(values: *const u32, count: usize) -> Result<(*const c_void, usize), 
 /// # Safety
 /// `builder` is null or a live handle not used concurrently; a non-null
 /// `out` is one writable slot; each input range is readable for the call.
-unsafe fn run(
+unsafe fn run<T>(
     builder: *mut TypeBridgePlanBuilder,
-    out: Option<*mut u32>,
+    out: Option<*mut T>,
     inputs: &[(*const c_void, usize)],
-    call: impl FnOnce(&mut TypeBridgePlanBuilder) -> u32,
+    call: impl FnOnce(&mut TypeBridgePlanBuilder) -> T,
 ) -> TypeBridgeStatus {
     // SAFETY: forwarded caller contract.
-    if let Err(status) = unsafe { enter(builder, out, inputs) } {
+    unsafe { run_checked(builder, out, inputs, |b| Ok(call(b))) }
+}
+
+/// As `run`, with a call that can refuse an argument after fencing outputs.
+///
+/// # Safety
+/// As `run`.
+unsafe fn run_checked<T>(
+    builder: *mut TypeBridgePlanBuilder,
+    out: Option<*mut T>,
+    inputs: &[(*const c_void, usize)],
+    call: impl FnOnce(&mut TypeBridgePlanBuilder) -> Result<T, TypeBridgeStatus>,
+) -> TypeBridgeStatus {
+    // SAFETY: forwarded caller contract.
+    if let Err(status) = unsafe { enter(builder, out.map(output_slot).as_slice(), inputs) } {
         return status;
     }
     guarded(|| {
@@ -452,10 +472,13 @@ unsafe fn run(
         if let Err(status) = recorder.require_open() {
             return status;
         }
-        let id = call(recorder);
+        let value = match call(recorder) {
+            Ok(value) => value,
+            Err(status) => return status,
+        };
         if let Some(out) = out {
             // SAFETY: the slot was fenced and cleared above.
-            unsafe { out.write_unaligned(id) };
+            unsafe { out.write_unaligned(value) };
         }
         TypeBridgeStatus::Ok
     })
@@ -1039,7 +1062,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_row(
     values: *const u32,
     count: usize,
 ) -> TypeBridgeStatus {
-    let range = match id_range(values, count) {
+    let range = match array_range(values, count) {
         Ok(range) => range,
         Err(status) => return status,
     };
@@ -1073,7 +1096,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_returning(
     bindings: *const u32,
     count: usize,
 ) -> TypeBridgeStatus {
-    let range = match id_range(bindings, count) {
+    let range = match array_range(bindings, count) {
         Ok(range) => range,
         Err(status) => return status,
     };

@@ -6,10 +6,10 @@
 //! builder's identities, which they reuse: a step thing has a registered
 //! type, a field a registered ownership. Values and conditions are written
 //! with the typed carriers (`tb_integer_64_t`, `tb_cond_t`, ..., see
-//! `idioms`); `*_step_value` names a value as a step id, and conditions
+//! `idioms`); `*_step_value` names a value by its id, and conditions
 //! pass as `tb_cond_t` in and out of the condition calls.
 //!
-//! A statement is the list of step ids handed to `read`, `write`, `stage`
+//! A statement is the list of plan-owned steps handed to `read`, `write`, `stage`
 //! or `explain`, with how its last step answers (rows, first, one, count,
 //! exists). The ids join in order through the core flatten every SDK uses,
 //! and the statement is built under the target's schema package. Firing
@@ -68,6 +68,14 @@ pub const TYPE_BRIDGE_PLAN_STEP_REDUCE_STD: u32 = 7;
 /// Sort directions accepted by [`type_bridge_plan_step_sort`].
 pub const TYPE_BRIDGE_PLAN_STEP_ASCENDING: u32 = 1;
 pub const TYPE_BRIDGE_PLAN_STEP_DESCENDING: u32 = 2;
+
+/// A statement step borrowed from its recording plan.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct TypeBridgePlanStep {
+    recording: *const c_void,
+    id: u32,
+}
 
 /// The step values recorded on one plan object.
 #[derive(Default)]
@@ -151,8 +159,11 @@ impl TypeBridgePlanBuilder {
         self.get(|b| &b.steps.conditions, id)
     }
 
-    fn step_of(&mut self, id: u32) -> Option<Step> {
-        self.get(|b| &b.steps.steps, id)
+    fn step_of(&mut self, step: TypeBridgePlanStep) -> Result<Option<Step>, TypeBridgeStatus> {
+        if !ptr::eq(step.recording, ptr::from_ref(self).cast()) {
+            return Err(TypeBridgeStatus::InvalidArgument);
+        }
+        Ok(self.get(|b| &b.steps.steps, step.id))
     }
 
     fn constant<T>(&mut self, value: Option<T>) -> Option<T> {
@@ -174,8 +185,11 @@ impl TypeBridgePlanBuilder {
         push(&mut self.steps.conditions, condition)
     }
 
-    fn push_step(&mut self, step: Option<Step>) -> u32 {
-        push(&mut self.steps.steps, step)
+    fn push_step(&mut self, step: Option<Step>) -> TypeBridgePlanStep {
+        TypeBridgePlanStep {
+            recording: ptr::from_ref(self).cast(),
+            id: push(&mut self.steps.steps, step),
+        }
     }
 
     /// Field assignments: registered ownerships paired with step values.
@@ -275,28 +289,23 @@ impl TypeBridgePlanBuilder {
     }
 }
 
-/// Run a call that writes two ids, fenced like [`run`].
+/// Run a call that writes a step and a thing id, fenced like [`run`].
 ///
 /// # Safety
 /// As [`run`]; both outputs name one writable, possibly unaligned, slot.
 unsafe fn run_two(
     builder: *mut TypeBridgePlanBuilder,
-    first: *mut u32,
+    first: *mut TypeBridgePlanStep,
     second: *mut u32,
     inputs: &[(*const c_void, usize)],
-    call: impl FnOnce(&mut TypeBridgePlanBuilder) -> (u32, u32),
+    call: impl FnOnce(&mut TypeBridgePlanBuilder) -> (TypeBridgePlanStep, u32),
 ) -> TypeBridgeStatus {
-    let mut fenced = inputs.to_vec();
-    fenced.push((second.cast_const().cast(), size_of::<u32>()));
-    // SAFETY: the second slot is fenced against the first and every input.
-    if let Err(status) = unsafe { enter(builder, Some(first), &fenced) } {
+    // SAFETY: both slots are fenced against each other and every input.
+    if let Err(status) =
+        unsafe { enter(builder, &[output_slot(first), output_slot(second)], inputs) }
+    {
         return status;
     }
-    if second.is_null() {
-        return TypeBridgeStatus::InvalidArgument;
-    }
-    // SAFETY: writable by contract and disjoint from every fenced range.
-    unsafe { second.write_unaligned(0) };
     guarded(|| {
         // SAFETY: a live handle, fenced against both output slots.
         let recorder = unsafe { &mut *builder };
@@ -326,7 +335,7 @@ unsafe fn condition(
     call: impl FnOnce(&mut TypeBridgePlanBuilder) -> Option<Condition>,
 ) -> TypeBridgePlanCondition {
     // SAFETY: forwarded caller contract; no output slot.
-    if unsafe { enter(builder, None, inputs) }.is_err() {
+    if unsafe { enter(builder, &[], inputs) }.is_err() {
         return TypeBridgePlanCondition::poisoned();
     }
     let mut result = TypeBridgePlanCondition::poisoned();
@@ -540,7 +549,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_any(
 pub unsafe extern "C" fn type_bridge_plan_step_of(
     builder: *mut TypeBridgePlanBuilder,
     thing: u32,
-    out_step: *mut u32,
+    out_step: *mut TypeBridgePlanStep,
 ) -> TypeBridgeStatus {
     // SAFETY: forwarded pointer contract.
     unsafe {
@@ -560,9 +569,9 @@ pub unsafe extern "C" fn type_bridge_plan_step_set(
     fields: *const u32,
     values: *const u32,
     count: usize,
-    out_step: *mut u32,
+    out_step: *mut TypeBridgePlanStep,
 ) -> TypeBridgeStatus {
-    let ranges = match (id_range(fields, count), id_range(values, count)) {
+    let ranges = match (array_range(fields, count), array_range(values, count)) {
         (Ok(fields), Ok(values)) => [fields, values],
         (Err(status), _) | (_, Err(status)) => return status,
     };
@@ -590,12 +599,12 @@ pub unsafe extern "C" fn type_bridge_plan_step_insert_rows(
     field_count: usize,
     values: *const u32,
     row_count: usize,
-    out_step: *mut u32,
+    out_step: *mut TypeBridgePlanStep,
 ) -> TypeBridgeStatus {
     let Some(cells) = field_count.checked_mul(row_count) else {
         return TypeBridgeStatus::InvalidArgument;
     };
-    let ranges = match (id_range(fields, field_count), id_range(values, cells)) {
+    let ranges = match (array_range(fields, field_count), array_range(values, cells)) {
         (Ok(fields), Ok(values)) => [fields, values],
         (Err(status), _) | (_, Err(status)) => return status,
     };
@@ -642,7 +651,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_insert_rows(
 pub unsafe extern "C" fn type_bridge_plan_step_delete(
     builder: *mut TypeBridgePlanBuilder,
     thing: u32,
-    out_step: *mut u32,
+    out_step: *mut TypeBridgePlanStep,
 ) -> TypeBridgeStatus {
     // SAFETY: forwarded pointer contract.
     unsafe {
@@ -668,14 +677,14 @@ pub unsafe extern "C" fn type_bridge_plan_step_insert(
     roles: *const u32,
     players: *const u32,
     player_count: usize,
-    out_step: *mut u32,
+    out_step: *mut TypeBridgePlanStep,
     out_thing: *mut u32,
 ) -> TypeBridgeStatus {
     let ranges = match (
-        id_range(fields, field_count),
-        id_range(values, field_count),
-        id_range(roles, player_count),
-        id_range(players, player_count),
+        array_range(fields, field_count),
+        array_range(values, field_count),
+        array_range(roles, player_count),
+        array_range(players, player_count),
     ) {
         (Ok(a), Ok(b), Ok(c), Ok(d)) => [a, b, c, d],
         _ => return TypeBridgeStatus::InvalidArgument,
@@ -722,9 +731,9 @@ pub unsafe extern "C" fn type_bridge_plan_step_select(
     kinds: *const u32,
     columns: *const u32,
     count: usize,
-    out_step: *mut u32,
+    out_step: *mut TypeBridgePlanStep,
 ) -> TypeBridgeStatus {
-    let ranges = match (id_range(kinds, count), id_range(columns, count)) {
+    let ranges = match (array_range(kinds, count), array_range(columns, count)) {
         (Ok(kinds), Ok(columns)) => [kinds, columns],
         (Err(status), _) | (_, Err(status)) => return status,
     };
@@ -756,20 +765,20 @@ pub unsafe extern "C" fn type_bridge_plan_step_select(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_plan_step_sort(
     builder: *mut TypeBridgePlanBuilder,
-    step: u32,
+    step: TypeBridgePlanStep,
     values: *const u32,
     directions: *const u32,
     count: usize,
-    out_step: *mut u32,
+    out_step: *mut TypeBridgePlanStep,
 ) -> TypeBridgeStatus {
-    let ranges = match (id_range(values, count), id_range(directions, count)) {
+    let ranges = match (array_range(values, count), array_range(directions, count)) {
         (Ok(values), Ok(directions)) => [values, directions],
         (Err(status), _) | (_, Err(status)) => return status,
     };
     // SAFETY: both arrays are read only after the pointer contract holds.
     unsafe {
-        run(builder, Some(out_step), &ranges, |b| {
-            let base = b.step_of(step);
+        run_checked(builder, Some(out_step), &ranges, |b| {
+            let base = b.step_of(step)?;
             let mut terms = Some(Vec::with_capacity(count));
             for (value, direction) in ids(values, count).into_iter().zip(ids(directions, count)) {
                 let direction = b.constant(match direction {
@@ -786,7 +795,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_sort(
                 (Some(base), Some(terms)) => Some(base.sort(terms)),
                 _ => None,
             };
-            b.push_step(sorted)
+            Ok(b.push_step(sorted))
         })
     }
 }
@@ -795,15 +804,15 @@ pub unsafe extern "C" fn type_bridge_plan_step_sort(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_plan_step_offset(
     builder: *mut TypeBridgePlanBuilder,
-    step: u32,
+    step: TypeBridgePlanStep,
     rows: u64,
-    out_step: *mut u32,
+    out_step: *mut TypeBridgePlanStep,
 ) -> TypeBridgeStatus {
     // SAFETY: forwarded pointer contract.
     unsafe {
-        run(builder, Some(out_step), &[], |b| {
-            let step = b.step_of(step).map(|step| step.offset(rows));
-            b.push_step(step)
+        run_checked(builder, Some(out_step), &[], |b| {
+            let step = b.step_of(step)?.map(|step| step.offset(rows));
+            Ok(b.push_step(step))
         })
     }
 }
@@ -812,15 +821,15 @@ pub unsafe extern "C" fn type_bridge_plan_step_offset(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_plan_step_limit(
     builder: *mut TypeBridgePlanBuilder,
-    step: u32,
+    step: TypeBridgePlanStep,
     rows: u64,
-    out_step: *mut u32,
+    out_step: *mut TypeBridgePlanStep,
 ) -> TypeBridgeStatus {
     // SAFETY: forwarded pointer contract.
     unsafe {
-        run(builder, Some(out_step), &[], |b| {
-            let step = b.step_of(step).map(|step| step.limit(rows));
-            b.push_step(step)
+        run_checked(builder, Some(out_step), &[], |b| {
+            let step = b.step_of(step)?.map(|step| step.limit(rows));
+            Ok(b.push_step(step))
         })
     }
 }
@@ -909,7 +918,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_link(
     role: u32,
     player: u32,
     unlink: u8,
-    out_step: *mut u32,
+    out_step: *mut TypeBridgePlanStep,
 ) -> TypeBridgeStatus {
     // SAFETY: forwarded pointer contract.
     unsafe {
@@ -942,7 +951,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_cross(
     builder: *mut TypeBridgePlanBuilder,
     left: u32,
     right: u32,
-    out_step: *mut u32,
+    out_step: *mut TypeBridgePlanStep,
 ) -> TypeBridgeStatus {
     // SAFETY: forwarded pointer contract.
     unsafe {
@@ -965,26 +974,26 @@ pub unsafe extern "C" fn type_bridge_plan_step_cross(
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn type_bridge_plan_step_reduce(
     builder: *mut TypeBridgePlanBuilder,
-    step: u32,
+    step: TypeBridgePlanStep,
     groups: *const u32,
     group_count: usize,
     reducers: *const u32,
     values: *const u32,
     reducer_count: usize,
-    out_step: *mut u32,
+    out_step: *mut TypeBridgePlanStep,
 ) -> TypeBridgeStatus {
     let ranges = match (
-        id_range(groups, group_count),
-        id_range(reducers, reducer_count),
-        id_range(values, reducer_count),
+        array_range(groups, group_count),
+        array_range(reducers, reducer_count),
+        array_range(values, reducer_count),
     ) {
         (Ok(a), Ok(b), Ok(c)) => [a, b, c],
         _ => return TypeBridgeStatus::InvalidArgument,
     };
     // SAFETY: the arrays are read only after the pointer contract holds.
     unsafe {
-        run(builder, Some(out_step), &ranges, |b| {
-            let base = b.step_of(step);
+        run_checked(builder, Some(out_step), &ranges, |b| {
+            let base = b.step_of(step)?;
             let grouped = ids(groups, group_count)
                 .into_iter()
                 .map(|id| b.step_value(id))
@@ -1018,7 +1027,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_reduce(
                 (Some(base), Some(groups), Some(terms)) => Some(base.reduce(groups, terms)),
                 _ => None,
             };
-            b.push_step(reduced)
+            Ok(b.push_step(reduced))
         })
     }
 }
@@ -1030,20 +1039,41 @@ enum Target {
     Proxy(*const TypeBridgeProxyConnection),
 }
 
+/// Copy the ids only from steps borrowed from this plan.
+///
+/// # Safety
+/// `steps` names `count` readable, possibly unaligned steps.
+unsafe fn step_ids(
+    builder: *const TypeBridgePlanBuilder,
+    steps: *const TypeBridgePlanStep,
+    count: usize,
+) -> Result<Vec<u32>, TypeBridgeStatus> {
+    (0..count)
+        .map(|index| {
+            // SAFETY: the caller has checked the array range.
+            let step = unsafe { steps.add(index).read_unaligned() };
+            if step.recording != builder.cast() {
+                return Err(TypeBridgeStatus::InvalidArgument);
+            }
+            Ok(step.id)
+        })
+        .collect()
+}
+
 /// Fence a fire call's two outputs against the plan, the step array and
 /// the target, then clear them.
 ///
 /// # Safety
-/// Non-null handles are live; `steps` names `count` readable ids.
+/// Non-null handles are live; `steps` names `count` readable steps.
 unsafe fn prepare_fire<T>(
     builder: *const TypeBridgePlanBuilder,
-    steps: *const u32,
+    steps: *const TypeBridgePlanStep,
     count: usize,
     target: Option<Target>,
     out_handle: *mut *mut T,
     out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
 ) -> Result<Vec<u32>, TypeBridgeStatus> {
-    let (pointer, length) = id_range(steps, count)?;
+    let (pointer, length) = array_range(steps, count)?;
     let inputs = |outputs: &DirectOutputPreflight| {
         if !builder.is_null() {
             outputs.check_bytes(builder.cast(), size_of::<TypeBridgePlanBuilder>())?;
@@ -1077,8 +1107,8 @@ unsafe fn prepare_fire<T>(
     if builder.is_null() || target_null || (steps.is_null() && count != 0) {
         return Err(TypeBridgeStatus::InvalidArgument);
     }
-    // SAFETY: the array names `count` readable ids by contract.
-    Ok(unsafe { ids(steps, count) })
+    // SAFETY: the array names `count` readable steps by contract.
+    unsafe { step_ids(builder, steps, count) }
 }
 
 /// Publish rows as an owned result handle.
@@ -1121,7 +1151,7 @@ unsafe fn fire(
     target: Target,
     kind: TransactionKind,
     builder: *mut TypeBridgePlanBuilder,
-    steps: *const u32,
+    steps: *const TypeBridgePlanStep,
     count: usize,
     result: u32,
     out_rows: *mut *mut TypeBridgeRowsResult,
@@ -1193,7 +1223,7 @@ unsafe fn fire(
 pub unsafe extern "C" fn type_bridge_database_read(
     database: *const TypeBridgeDatabase,
     builder: *mut TypeBridgePlanBuilder,
-    steps: *const u32,
+    steps: *const TypeBridgePlanStep,
     count: usize,
     result: u32,
     out_rows: *mut *mut TypeBridgeRowsResult,
@@ -1221,7 +1251,7 @@ pub unsafe extern "C" fn type_bridge_database_read(
 pub unsafe extern "C" fn type_bridge_database_write(
     database: *const TypeBridgeDatabase,
     builder: *mut TypeBridgePlanBuilder,
-    steps: *const u32,
+    steps: *const TypeBridgePlanStep,
     count: usize,
     result: u32,
     out_rows: *mut *mut TypeBridgeRowsResult,
@@ -1247,7 +1277,7 @@ pub unsafe extern "C" fn type_bridge_database_write(
 pub unsafe extern "C" fn type_bridge_proxy_connection_read(
     proxy: *const TypeBridgeProxyConnection,
     builder: *mut TypeBridgePlanBuilder,
-    steps: *const u32,
+    steps: *const TypeBridgePlanStep,
     count: usize,
     result: u32,
     out_rows: *mut *mut TypeBridgeRowsResult,
@@ -1274,7 +1304,7 @@ pub unsafe extern "C" fn type_bridge_proxy_connection_read(
 pub unsafe extern "C" fn type_bridge_proxy_connection_write(
     proxy: *const TypeBridgeProxyConnection,
     builder: *mut TypeBridgePlanBuilder,
-    steps: *const u32,
+    steps: *const TypeBridgePlanStep,
     count: usize,
     result: u32,
     out_rows: *mut *mut TypeBridgeRowsResult,
@@ -1301,7 +1331,7 @@ pub unsafe extern "C" fn type_bridge_proxy_connection_write(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_plan_step_explain(
     builder: *mut TypeBridgePlanBuilder,
-    steps: *const u32,
+    steps: *const TypeBridgePlanStep,
     count: usize,
     result: u32,
     out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
@@ -1343,13 +1373,13 @@ pub unsafe extern "C" fn type_bridge_plan_step_explain(
 pub unsafe extern "C" fn type_bridge_staged_transaction_stage_step(
     transaction: *mut crate::staged::TypeBridgeStagedTransaction,
     builder: *mut TypeBridgePlanBuilder,
-    steps: *const u32,
+    steps: *const TypeBridgePlanStep,
     count: usize,
     result: u32,
     out_staged: *mut *mut TypeBridgeStagedStep,
     out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
 ) -> TypeBridgeStatus {
-    let (pointer, length) = match id_range(steps, count) {
+    let (pointer, length) = match array_range(steps, count) {
         Ok(range) => range,
         Err(status) => return status,
     };
@@ -1373,8 +1403,11 @@ pub unsafe extern "C" fn type_bridge_staged_transaction_stage_step(
     if transaction.is_null() || builder.is_null() || (steps.is_null() && count != 0) {
         return TypeBridgeStatus::InvalidArgument;
     }
-    // SAFETY: the array names `count` readable ids by contract.
-    let steps = unsafe { ids(steps, count) };
+    // SAFETY: the array names `count` readable steps by contract.
+    let steps = match unsafe { step_ids(builder, steps, count) } {
+        Ok(ids) => ids,
+        Err(status) => return status,
+    };
     guarded(|| {
         // SAFETY: live handles, not shared across threads, by contract.
         let (transaction, recorder) = unsafe { (&mut *transaction, &*builder) };
@@ -1483,12 +1516,14 @@ mod tests {
     }
 
     /// Rows of every person, on a plan captured under `package`.
-    fn people(package: &crate::abi::TypeBridgeSchemaPackage) -> (Box<TypeBridgePlanBuilder>, u32) {
+    fn people(
+        package: &crate::abi::TypeBridgeSchemaPackage,
+    ) -> (Box<TypeBridgePlanBuilder>, TypeBridgePlanStep) {
         let mut builder = Box::new(TypeBridgePlanBuilder::new());
         builder.package = Some(Arc::clone(package.state()));
         let person =
             builder.register_type(TYPE_BRIDGE_PLAN_THING_ENTITY, Some("person".to_owned()));
-        let (mut thing, mut rows) = (u32::MAX, u32::MAX);
+        let (mut thing, mut rows) = (u32::MAX, TypeBridgePlanStep::default());
         // SAFETY: a live builder and one writable slot per call.
         unsafe {
             assert_eq!(
@@ -1536,26 +1571,28 @@ mod tests {
     fn only_recorded_build_errors_persist_across_statements() {
         let fixture = fixture(vec![], COMMIT_SUCCESS);
         let (mut builder, rows) = people(&fixture.package);
-        let explain_error = |builder: &mut TypeBridgePlanBuilder, steps: &[u32], result| {
-            let (mut out, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
-            // SAFETY: live plan, readable ids and distinct output slots.
-            let status = unsafe {
-                type_bridge_plan_step_explain(
-                    builder,
-                    steps.as_ptr(),
-                    steps.len(),
-                    result,
-                    &mut out,
-                    &mut diagnostics,
-                )
+        let unknown = TypeBridgePlanStep { id: 7, ..rows };
+        let explain_error =
+            |builder: &mut TypeBridgePlanBuilder, steps: &[TypeBridgePlanStep], result| {
+                let (mut out, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+                // SAFETY: live plan, readable ids and distinct output slots.
+                let status = unsafe {
+                    type_bridge_plan_step_explain(
+                        builder,
+                        steps.as_ptr(),
+                        steps.len(),
+                        result,
+                        &mut out,
+                        &mut diagnostics,
+                    )
+                };
+                assert_eq!(status, TypeBridgeStatus::InvalidArgument);
+                assert!(out.is_null());
+                code(diagnostics)
             };
-            assert_eq!(status, TypeBridgeStatus::InvalidArgument);
-            assert!(out.is_null());
-            code(diagnostics)
-        };
         for (steps, result, expected) in [
             (
-                &[7][..],
+                &[unknown][..],
                 TYPE_BRIDGE_PLAN_STEP_ROWS,
                 "c_plan_builder_id_unknown",
             ),
@@ -1565,11 +1602,11 @@ mod tests {
             assert_eq!(explain_error(&mut builder, steps, result), expected);
             assert!(builder.error.is_none());
         }
-        let mut unused = 0;
+        let mut unused = TypeBridgePlanStep::default();
         // SAFETY: live plan and a distinct writable step slot.
         unsafe {
             assert_eq!(
-                type_bridge_plan_step_offset(&mut *builder, 7, 1, &mut unused),
+                type_bridge_plan_step_offset(&mut *builder, unknown, 1, &mut unused),
                 TypeBridgeStatus::Ok
             );
         }
@@ -1586,6 +1623,7 @@ mod tests {
     fn staged_rows_are_refused_before_commit_and_the_handle_frees_once() {
         let fixture = fixture(vec![], COMMIT_SUCCESS);
         let (mut builder, rows) = people(&fixture.package);
+        let (_other, foreign) = people(&fixture.package);
         let (mut tx, mut staged, mut out, mut diagnostics) = (
             ptr::null_mut(),
             ptr::null_mut(),
@@ -1604,6 +1642,20 @@ mod tests {
                 ),
                 TypeBridgeStatus::Ok
             );
+            let mixed = [rows, foreign];
+            assert_eq!(
+                type_bridge_staged_transaction_stage_step(
+                    tx,
+                    &mut *builder,
+                    mixed.as_ptr(),
+                    mixed.len(),
+                    TYPE_BRIDGE_PLAN_STEP_COUNT,
+                    &mut staged,
+                    &mut diagnostics,
+                ),
+                TypeBridgeStatus::InvalidArgument
+            );
+            assert!(staged.is_null() && diagnostics.is_null());
             assert_eq!(
                 type_bridge_staged_transaction_stage_step(
                     tx,

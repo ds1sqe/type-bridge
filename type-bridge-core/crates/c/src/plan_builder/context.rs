@@ -146,7 +146,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_type_token(
     if let Err(status) = unsafe {
         enter(
             builder,
-            Some(out_type),
+            &[output_slot(out_type)],
             &[
                 (token.cast(), size_of::<TypeBridgeProjectedTokenV1>()),
                 view_range(opener),

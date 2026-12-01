@@ -126,8 +126,8 @@ pub(super) fn render(
     let opener = generated_symbol(prefix, "plan_open")?;
     output.push_str(
         "\n/* Statements of steps on a plan object. A handle names a binding of its
- * plan; where refines it in place. set, delete, insert and put give a step
- * id; a statement is the step ids passed to type_bridge_database_read/write,
+ * plan; where refines it in place. set, delete, insert and put give a
+ * tb_step_t on that plan. Pass steps in order to type_bridge_database_read/write,
  * stage_step or plan_step_explain. A zero set_t member leaves its field
  * unchanged; tb_<domain>_none() clears it. Strings are borrowed for the call. */\n",
     );
@@ -235,7 +235,7 @@ return type_bridge_plan_{domain}_step_field(p, h.recording == p ? h.binding : UI
             .collect();
         let capacity = writable_fields.len().max(1);
         let _ = writeln!(output, "/* Write the non-zero members of `values` on `h`, once per matched row. */
-static inline type_bridge_status_t {set}(type_bridge_plan_builder_t *p, {handle} h, const {set_t} *values, uint32_t *out_step) {{
+static inline type_bridge_status_t {set}(type_bridge_plan_builder_t *p, {handle} h, const {set_t} *values, tb_step_t *out_step) {{
 uint32_t fields[{capacity}], ids[{capacity}]; size_t n = 0u; type_bridge_status_t status = TYPE_BRIDGE_STATUS_OK;
 if (p == NULL || h.recording != p || values == NULL) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;");
         for (index, field) in &writable_fields {
@@ -257,12 +257,12 @@ return type_bridge_plan_step_set(p, h.binding, fields, ids, n, out_step);
         let rows = name(model, "rows")?;
         let at = name(model, "at")?;
         let view = name(model, "plan_view_t")?;
-        let _ = writeln!(output, "static inline type_bridge_status_t {delete}(type_bridge_plan_builder_t *p, {handle} h, uint32_t *out_step) {{
+        let _ = writeln!(output, "static inline type_bridge_status_t {delete}(type_bridge_plan_builder_t *p, {handle} h, tb_step_t *out_step) {{
 if (p == NULL || h.recording != p) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
 return type_bridge_plan_step_delete(p, h.binding, out_step);
 }}
 /* `h` as a statement: rows of its model. */
-static inline type_bridge_status_t {rows}(type_bridge_plan_builder_t *p, {handle} h, uint32_t *out_step) {{
+static inline type_bridge_status_t {rows}(type_bridge_plan_builder_t *p, {handle} h, tb_step_t *out_step) {{
 if (p == NULL || h.recording != p) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
 return type_bridge_plan_step_of(p, h.binding, out_step);
 }}
@@ -340,7 +340,7 @@ return type_bridge_plan_step_links(p, h.recording == p ? h.binding : UINT32_MAX,
 }}");
         for (verb, unlink) in [("link", 0), ("unlink", 1)] {
             let function = name(model, &format!("{verb}_{member}"))?;
-            let _ = writeln!(output, "static inline type_bridge_status_t {function}(type_bridge_plan_builder_t *p, {handle} h, {carrier} player, uint32_t *out_step) {{
+            let _ = writeln!(output, "static inline type_bridge_status_t {function}(type_bridge_plan_builder_t *p, {handle} h, {carrier} player, tb_step_t *out_step) {{
 uint32_t binding;
 if (p == NULL || h.recording != p) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
 {player}
@@ -373,7 +373,7 @@ fn render_create(
     let role_capacity = create_roles.len().max(1);
     let capacity = 2 + create_fields.len();
     let helper = generated_symbol(&create, "with")?;
-    let _ = writeln!(output, "static inline type_bridge_status_t {helper}(type_bridge_plan_builder_t *p, uint8_t put, const {values} *values, uint32_t *out_step, {handle} *out_created) {{
+    let _ = writeln!(output, "static inline type_bridge_status_t {helper}(type_bridge_plan_builder_t *p, uint8_t put, const {values} *values, tb_step_t *out_step, {handle} *out_created) {{
 type_bridge_generated_opaque_input_v1_t inputs[{capacity}]; size_t count = 0u; type_bridge_status_t status; uint32_t type = 0u;
 uint32_t fields[{field_capacity}], ids[{field_capacity}], roles[{role_capacity}], players[{role_capacity}]; size_t n = 0u, r = 0u; {handle} h;
 {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, p, 1u);
@@ -460,9 +460,9 @@ if (status == TYPE_BRIDGE_STATUS_OK && out_created != NULL) memcpy(out_created, 
 return status;
 }}
 /* Insert one thing from `values`; `out_created`, when given, names it for later steps. */
-static inline type_bridge_status_t {create}(type_bridge_plan_builder_t *p, const {values} *values, uint32_t *out_step, {handle} *out_created) {{ return {helper}(p, 0u, values, out_step, out_created); }}
+static inline type_bridge_status_t {create}(type_bridge_plan_builder_t *p, const {values} *values, tb_step_t *out_step, {handle} *out_created) {{ return {helper}(p, 0u, values, out_step, out_created); }}
 /* Put: insert unless an equal thing exists. */
-static inline type_bridge_status_t {put}(type_bridge_plan_builder_t *p, const {values} *values, uint32_t *out_step, {handle} *out_created) {{ return {helper}(p, 1u, values, out_step, out_created); }}");
+static inline type_bridge_status_t {put}(type_bridge_plan_builder_t *p, const {values} *values, tb_step_t *out_step, {handle} *out_created) {{ return {helper}(p, 1u, values, out_step, out_created); }}");
     Ok(())
 }
 
@@ -480,7 +480,7 @@ fn render_bulk(
     let token = model_token_symbol(projection, model.id())?;
     let fields = model.query_tokens().fields();
     let width = model.create().fields().len();
-    let _ = writeln!(output, "static inline type_bridge_status_t {helper}(type_bridge_plan_builder_t *p, uint8_t put, const {values} *rows, size_t n, uint32_t *out_step) {{
+    let _ = writeln!(output, "static inline type_bridge_status_t {helper}(type_bridge_plan_builder_t *p, uint8_t put, const {values} *rows, size_t n, tb_step_t *out_step) {{
 type_bridge_generated_opaque_input_v1_t inputs[2]; size_t count = 0u; type_bridge_status_t status; uint32_t type = 0u;
 if (p == NULL || (rows == NULL && n != 0u) || n > SIZE_MAX / sizeof(*rows)) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
 {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, p, 1u);
@@ -544,7 +544,7 @@ return status;
         let function = name(model, verb)?;
         let _ = writeln!(
             output,
-            "static inline type_bridge_status_t {function}(type_bridge_plan_builder_t *p, const {values} *rows, size_t n, uint32_t *out_step) {{ return {helper}(p, {put}u, rows, n, out_step); }}"
+            "static inline type_bridge_status_t {function}(type_bridge_plan_builder_t *p, const {values} *rows, size_t n, tb_step_t *out_step) {{ return {helper}(p, {put}u, rows, n, out_step); }}"
         );
     }
     Ok(())

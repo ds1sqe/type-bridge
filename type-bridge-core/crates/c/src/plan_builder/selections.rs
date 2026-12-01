@@ -202,7 +202,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_hold(
     out_selection: *mut u32,
 ) -> TypeBridgeStatus {
     // SAFETY: forwarded caller contract; fences and clears the output first.
-    if let Err(status) = unsafe { enter(builder, Some(out_selection), &[]) } {
+    if let Err(status) = unsafe { enter(builder, &[output_slot(out_selection)], &[]) } {
         return status;
     }
     guarded(|| {

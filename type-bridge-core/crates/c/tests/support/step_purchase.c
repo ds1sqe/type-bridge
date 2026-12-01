@@ -22,7 +22,7 @@ static void TYPE_BRIDGE_CALL listen(type_bridge_byte_view_t json, void *context)
 
 /* The purchase's three steps on plan `p`, for order `order`. */
 static type_bridge_status_t purchase(type_bridge_plan_builder_t *p, const char *order,
-                                     uint32_t steps[3]) {
+                                     tb_step_t steps[3]) {
   type_bridge_status_t status;
   shop_item_handle_t item;
   shop_account_handle_t buyer;
@@ -46,7 +46,7 @@ static type_bridge_status_t purchase(type_bridge_plan_builder_t *p, const char *
 
 /* Rows returned by writes use the same typed readers on either connection. */
 static type_bridge_status_t write_rows(type_bridge_database_t *db, type_bridge_proxy_connection_t *proxy,
-                                       type_bridge_plan_builder_t *p, const uint32_t *steps, size_t n,
+                                       type_bridge_plan_builder_t *p, const tb_step_t *steps, size_t n,
                                        type_bridge_rows_result_t **rows, type_bridge_execution_diagnostics_t **diag) {
   return db ? type_bridge_database_write(db, p, steps, n, TYPE_BRIDGE_PLAN_STEP_ROWS, rows, diag)
             : type_bridge_proxy_connection_write(proxy, p, steps, n, TYPE_BRIDGE_PLAN_STEP_ROWS, rows, diag);
@@ -65,7 +65,7 @@ static int bulk_and_clear(type_bridge_database_t *db, type_bridge_proxy_connecti
   shop_item_handle_t h;
   shop_account_handle_t buyer;
   shop_order_line_handle_t lines;
-  uint32_t steps[3];
+  tb_step_t steps[3];
   size_t count = 0;
   enum { batch = 10000 };
   shop_item_values_t *values = NULL;
@@ -190,7 +190,7 @@ int main(int argc, char **argv) {
   int failed = 1, direct;
   size_t count = 0, index;
   int64_t number = -1;
-  uint32_t first[3], second[3], third[3], rows_step = 0;
+  tb_step_t first[3], second[3], third[3], rows_step;
   shop_order_line_handle_t lines;
   const shop_order_line_plan_view_t *line = NULL;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
@@ -451,7 +451,8 @@ int main(int argc, char **argv) {
   /* MAX is absent over no items; COUNT is present even when it is zero. */
   for (index = 0; index < 2; ++index) {
     shop_item_handle_t item;
-    uint32_t base, values[] = {0, TYPE_BRIDGE_PLAN_STEP_NO_VALUE};
+    tb_step_t base;
+    uint32_t values[] = {0, TYPE_BRIDGE_PLAN_STEP_NO_VALUE};
     const uint32_t reducers[] = {TYPE_BRIDGE_PLAN_STEP_REDUCE_MAX, TYPE_BRIDGE_PLAN_STEP_REDUCE_COUNT};
     CHECK(shop_item_get(p, index == 0 ? "missing" : "I1", &item));
     CHECK(shop_item_rows(p, item, &base));

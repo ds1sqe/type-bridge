@@ -14,7 +14,7 @@ use std::ptr;
 
 use type_bridge_c::{
     TypeBridgeByteView, TypeBridgeExecutionDiagnosticCategory, TypeBridgeExecutionDiagnosticViewV1,
-    TypeBridgePlanCondition, TypeBridgePlanInteger64, TypeBridgePlanString,
+    TypeBridgePlanCondition, TypeBridgePlanInteger64, TypeBridgePlanStep, TypeBridgePlanString,
     TypeBridgeSchemaPackageDescriptorV1, TypeBridgeStatus,
 };
 
@@ -460,6 +460,15 @@ impl B {
     /// Run a call that writes one id and expect `OK`.
     fn id(&self, call: impl FnOnce(*mut Builder, *mut u32) -> TypeBridgeStatus) -> u32 {
         let mut out = u32::MAX;
+        assert_eq!(call(self.0, &mut out), TypeBridgeStatus::Ok);
+        out
+    }
+
+    fn step(
+        &self,
+        call: impl FnOnce(*mut Builder, *mut TypeBridgePlanStep) -> TypeBridgeStatus,
+    ) -> TypeBridgePlanStep {
+        let mut out = TypeBridgePlanStep::default();
         assert_eq!(call(self.0, &mut out), TypeBridgeStatus::Ok);
         out
     }
@@ -2018,7 +2027,7 @@ unsafe extern "C" {
         fields: *const u32,
         values: *const u32,
         count: usize,
-        out: *mut u32,
+        out: *mut TypeBridgePlanStep,
     ) -> TypeBridgeStatus;
     #[allow(clippy::too_many_arguments)]
     fn type_bridge_plan_step_insert(
@@ -2031,7 +2040,7 @@ unsafe extern "C" {
         roles: *const u32,
         players: *const u32,
         player_count: usize,
-        out_step: *mut u32,
+        out_step: *mut TypeBridgePlanStep,
         out_thing: *mut u32,
     ) -> TypeBridgeStatus;
     #[allow(clippy::too_many_arguments)]
@@ -2043,11 +2052,11 @@ unsafe extern "C" {
         field_count: usize,
         values: *const u32,
         row_count: usize,
-        out: *mut u32,
+        out: *mut TypeBridgePlanStep,
     ) -> TypeBridgeStatus;
     fn type_bridge_plan_step_explain(
         b: *mut Builder,
-        steps: *const u32,
+        steps: *const TypeBridgePlanStep,
         count: usize,
         result: u32,
         out: *mut *mut CanonicalBytes,
@@ -2059,7 +2068,11 @@ unsafe extern "C" {
         ty: u32,
         out: *mut u32,
     ) -> TypeBridgeStatus;
-    fn type_bridge_plan_step_of(b: *mut Builder, thing: u32, out: *mut u32) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_of(
+        b: *mut Builder,
+        thing: u32,
+        out: *mut TypeBridgePlanStep,
+    ) -> TypeBridgeStatus;
     fn type_bridge_plan_step_links(
         b: *mut Builder,
         relation: u32,
@@ -2096,7 +2109,7 @@ unsafe extern "C" {
     fn type_bridge_staged_transaction_stage_step(
         transaction: *mut StagedTransaction,
         b: *mut Builder,
-        steps: *const u32,
+        steps: *const TypeBridgePlanStep,
         count: usize,
         result: u32,
         out: *mut *mut StagedStep,
@@ -2192,7 +2205,7 @@ fn step_plan(package: &OpenPackage) -> B {
 /// The design's purchase as native steps on the plan object, with typed
 /// values: the item in stock, a buyer who can pay, take one, charge the
 /// price, record the purchase.
-fn step_purchase(p: &B, order: &str) -> [u32; 3] {
+fn step_purchase(p: &B, order: &str) -> [TypeBridgePlanStep; 3] {
     // SAFETY (every call below): a live builder, valid views and arrays,
     // and one writable output slot per id.
     unsafe {
@@ -2248,7 +2261,7 @@ fn step_purchase(p: &B, order: &str) -> [u32; 3] {
             type_bridge_plan_integer_64_le(field(item, price), field(buyer, balance)),
         );
         let set = |thing, field, value| {
-            p.id(|b, out| type_bridge_plan_step_set(b, thing, &field, &value, 1, out))
+            p.step(|b, out| type_bridge_plan_step_set(b, thing, &field, &value, 1, out))
         };
         let take = set(
             item,
@@ -2265,7 +2278,7 @@ fn step_purchase(p: &B, order: &str) -> [u32; 3] {
         );
         let (fields, values) = ([order_id], [text(order)]);
         let (roles, players) = ([buyer_role, item_role], [buyer, item]);
-        let mut record = u32::MAX;
+        let mut record = TypeBridgePlanStep::default();
         let mut created = u32::MAX;
         assert_eq!(
             type_bridge_plan_step_insert(
@@ -2287,7 +2300,7 @@ fn step_purchase(p: &B, order: &str) -> [u32; 3] {
     }
 }
 
-fn explain_steps(p: &B, steps: &[u32], result: u32) -> String {
+fn explain_steps(p: &B, steps: &[TypeBridgePlanStep], result: u32) -> String {
     let mut bytes = ptr::null_mut();
     let mut diagnostics = ptr::null_mut();
     // SAFETY: a live plan, a readable id array and two distinct output slots.
@@ -2347,7 +2360,7 @@ fn typed_step_conditions_refine_things_and_refuse_poison_and_other_plans() {
                 out,
             )
         });
-        let rows = p.id(|b, out| type_bridge_plan_step_of(b, refined, out));
+        let rows = p.step(|b, out| type_bridge_plan_step_of(b, refined, out));
         let explained = explain_steps(&p, &[rows], STEP_ROWS);
         let statement = explained.split("\n\n").next().unwrap();
         for part in ["has stock", "not {", "or {", "isa! ", "links (item:"] {
@@ -2365,7 +2378,7 @@ fn typed_step_conditions_refine_things_and_refuse_poison_and_other_plans() {
             let ty = p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("item"), out));
             let item = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, ty, out));
             let item = p.id(|b, out| type_bridge_plan_step_thing_and(b, item, condition, out));
-            let rows = p.id(|b, out| type_bridge_plan_step_of(b, item, out));
+            let rows = p.step(|b, out| type_bridge_plan_step_of(b, item, out));
             let (mut bytes, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
             assert_ne!(
                 type_bridge_plan_step_explain(
@@ -2432,7 +2445,7 @@ fn c_step_rows_and_unset_build_and_explain_as_text() {
             type_bridge_plan_integer_64_step_value(b, type_bridge_plan_integer_64_literal(5), out)
         });
         let values = [key("N1"), price, key("N2"), NO_VALUE];
-        let insert = p.id(|b, out| {
+        let insert = p.step(|b, out| {
             type_bridge_plan_step_insert_rows(
                 b,
                 ty,
@@ -2446,7 +2459,7 @@ fn c_step_rows_and_unset_build_and_explain_as_text() {
         });
         let item = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, ty, out));
         let unset =
-            p.id(|b, out| type_bridge_plan_step_set(b, item, &fields[1], &NO_VALUE, 1, out));
+            p.step(|b, out| type_bridge_plan_step_set(b, item, &fields[1], &NO_VALUE, 1, out));
         let inserted = explain_steps(&p, &[insert], STEP_ROWS);
         let cleared = explain_steps(&p, &[unset], STEP_ROWS);
         let fetch = r#"match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};"#;
@@ -2463,7 +2476,7 @@ fn c_step_rows_and_unset_build_and_explain_as_text() {
         assert!(cleared.contains("delete try { has $PlanHas3x0 of $item; }"));
         assert!(cleared.ends_with(fetch));
         let mixed_fields = [fields[1], owns("stock")];
-        let mixed = p.id(|b, out| {
+        let mixed = p.step(|b, out| {
             type_bridge_plan_step_set(
                 b,
                 item,
@@ -2479,9 +2492,9 @@ fn c_step_rows_and_unset_build_and_explain_as_text() {
             "{mixed}"
         );
         let set =
-            p.id(|b, out| type_bridge_plan_step_set(b, item, &mixed_fields[1], &price, 1, out));
+            p.step(|b, out| type_bridge_plan_step_set(b, item, &mixed_fields[1], &price, 1, out));
         let clear_key =
-            p.id(|b, out| type_bridge_plan_step_set(b, item, &fields[0], &NO_VALUE, 1, out));
+            p.step(|b, out| type_bridge_plan_step_set(b, item, &fields[0], &NO_VALUE, 1, out));
         for (steps, code) in [
             (vec![unset, set], "query_plan_step_write_multiplies"),
             (vec![clear_key], "query_plan_key_delete"),
@@ -2516,7 +2529,7 @@ fn c_step_get_requires_a_declared_key() {
             type_bridge_plan_integer_64_step_value(b, type_bridge_plan_integer_64_literal(1), out)
         });
         let thing = p.id(|b, out| type_bridge_plan_step_thing_key(b, item, stock, one, out));
-        let rows = p.id(|b, out| type_bridge_plan_step_of(b, thing, out));
+        let rows = p.step(|b, out| type_bridge_plan_step_of(b, thing, out));
         let (mut bytes, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
         assert_ne!(
             type_bridge_plan_step_explain(p.0, &rows, 1, STEP_COUNT, &mut bytes, &mut diagnostics),
@@ -2595,7 +2608,7 @@ fn c_step_purchase_stages_and_fires_on_a_direct_transaction() {
                 type_bridge_database_transaction(database, 2, &mut transaction, &mut errors),
                 TypeBridgeStatus::Ok
             );
-            let stage = |steps: &[u32; 3]| {
+            let stage = |steps: &[TypeBridgePlanStep; 3]| {
                 let mut staged = ptr::null_mut();
                 let mut errors = ptr::null_mut();
                 assert_eq!(
@@ -3074,21 +3087,21 @@ unsafe extern "C" {
         kinds: *const u32,
         columns: *const u32,
         count: usize,
-        out: *mut u32,
+        out: *mut TypeBridgePlanStep,
     ) -> TypeBridgeStatus;
     fn type_bridge_plan_step_sort(
         b: *mut Builder,
-        step: u32,
+        step: TypeBridgePlanStep,
         values: *const u32,
         directions: *const u32,
         count: usize,
-        out: *mut u32,
+        out: *mut TypeBridgePlanStep,
     ) -> TypeBridgeStatus;
     fn type_bridge_plan_step_limit(
         b: *mut Builder,
-        step: u32,
+        step: TypeBridgePlanStep,
         rows: u64,
-        out: *mut u32,
+        out: *mut TypeBridgePlanStep,
     ) -> TypeBridgeStatus;
     fn type_bridge_plan_string_step_field(
         b: *mut Builder,
@@ -3120,7 +3133,7 @@ unsafe extern "C" {
 /// Each account once with its purchases (`kind` COLLECT), or once per
 /// purchase and alone without one (`kind` OPTIONAL), sorted by id, under
 /// `limit`.
-fn step_account_purchases(p: &B, kind: u32, limit: u64) -> u32 {
+fn step_account_purchases(p: &B, kind: u32, limit: u64) -> TypeBridgePlanStep {
     // SAFETY (every call below): a live builder, valid views and arrays,
     // and one writable output slot per id.
     unsafe {
@@ -3145,8 +3158,9 @@ fn step_account_purchases(p: &B, kind: u32, limit: u64) -> u32 {
         });
         let kinds = [STEP_COLUMN_MODEL, kind];
         let columns = [account, purchase];
-        let rows = p
-            .id(|b, out| type_bridge_plan_step_select(b, kinds.as_ptr(), columns.as_ptr(), 2, out));
+        let rows = p.step(|b, out| {
+            type_bridge_plan_step_select(b, kinds.as_ptr(), columns.as_ptr(), 2, out)
+        });
         let key = p.id(|b, out| {
             type_bridge_plan_string_step_value(
                 b,
@@ -3154,10 +3168,10 @@ fn step_account_purchases(p: &B, kind: u32, limit: u64) -> u32 {
                 out,
             )
         });
-        let sorted = p.id(|b, out| {
+        let sorted = p.step(|b, out| {
             type_bridge_plan_step_sort(b, rows, [key].as_ptr(), [STEP_ASCENDING].as_ptr(), 1, out)
         });
-        p.id(|b, out| type_bridge_plan_step_limit(b, sorted, limit, out))
+        p.step(|b, out| type_bridge_plan_step_limit(b, sorted, limit, out))
     }
 }
 
@@ -3169,7 +3183,7 @@ fn fire_rows(
     name: &str,
     package: &OpenPackage,
     p: &B,
-    statements: &[u32],
+    statements: &[TypeBridgePlanStep],
 ) -> Vec<*mut RowsResult> {
     let (mut errors, mut runtime, mut database, mut transaction) = (
         ptr::null_mut(),
