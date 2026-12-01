@@ -52,7 +52,7 @@ required, `0..1` is optional, and a maximum above one generates a collection.
 === "Rust"
 
     ```rust
-    let ada = Person::new().person_id("ada").name("Ada").age(36);
+    let insert = Person::insert().person_id("ada").name("Ada").age(36);
     ```
 
 Target-language names are generated deterministically from schema labels. The

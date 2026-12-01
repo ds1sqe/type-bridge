@@ -75,7 +75,7 @@ schema engine.
 
     ```rust
     let age = Age::new(36)?;
-    let email = Email::new("ada@example.com".to_owned())?;
+    let email = Email::new("ada@example.com")?;
     ```
 
 Integer values use Python `int`, JavaScript `bigint`, and the generated Rust

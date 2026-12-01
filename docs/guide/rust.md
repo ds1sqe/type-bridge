@@ -198,8 +198,8 @@ multiply on purpose.
 
 `select(..)` and `group_by(..).reduce(..)` end a plan: no step follows
 them. A selection narrows with `first`, `one`, `limit` and `offset`.
-`explain()` checks that a binding, insert or scalar expression supplies the
-rows for `optional(..)` and `collect(..)` columns.
+Select a required binding or insert alongside `optional(..)` and `collect(..)`
+to supply their rows.
 
 A single scalar column, such as `select((item.price(),))`, returns one-element
 tuples. A required field has cell type `T`. An optional field or the result
@@ -223,7 +223,7 @@ let rows: Vec<(Person, Option<i64>)> = db.read(select((&matches, score))).await?
 ```
 
 Only a single required built-in scalar result has a step callable.
-Thing, tuple and stream results have no step callable.
+Functions with an attribute-typed parameter or a thing, tuple or stream result have no step callable.
 Compare a call in the root conjunction. Passing a field directly to a scalar
 parameter currently raises TypeDB error `REP35`. A function result used as
 the value of `set` reports `query_plan_step_write_multiplies`.

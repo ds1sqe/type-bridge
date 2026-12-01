@@ -47,6 +47,10 @@ fn wrap_guide_example(path: &str, code: String) -> String {
     {
         context.push_str("use models::*; use type_bridge::raw::TransactionKind;\n");
     }
+    if path.ends_with("entities.md") {
+        // This page's Person requires both person-id and name.
+        context.push_str("use models::IdentifiedPerson as Person;\n");
+    }
     if path.ends_with("debugging.md") {
         context.push_str("let plan = purchase(\"O1\");\n");
     }
@@ -106,8 +110,10 @@ fn guide_examples(src: &Path) -> String {
     );
     for path in [
         "docs/guide/rust.md",
+        "docs/guide/attributes.md",
         "docs/guide/concurrency.md",
         "docs/guide/debugging.md",
+        "docs/guide/entities.md",
         "docs/guide/generator.md",
         "docs/guide/migrations.md",
         "docs/guide/typed-queries.md",
