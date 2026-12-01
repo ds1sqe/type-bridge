@@ -1059,8 +1059,8 @@ migration ID and local step ID that first defined it. Equal programs in
 distinct ordinary migrations, including rebased migrations, have distinct
 origins. Merge proves the arms in the history it copies.
 It does not audit arms in history both heads share, and [apply](#apply)
-counts the effects the graph assigns to an arm even if its steps differ
-because it was written before the guard or edited by hand.
+counts the effects the graph assigns to an arm even if its steps were
+edited by hand.
 
 1. Prove earlier joins required by the unshared histories, ancestors first.
    On **each** entry the input and its arm together must supply the union of
