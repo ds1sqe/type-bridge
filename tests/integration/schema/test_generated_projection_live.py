@@ -39,7 +39,7 @@ from type_bridge_core import (
     _StepProgram,
 )
 
-from type_bridge import Database, Iid, model_values
+from type_bridge import Database, Iid, RawQueryError, model_values
 from type_bridge._native import core_database_for
 from type_bridge.migration import MigrationTransaction
 from type_bridge.steps import AsyncStepConnection, StepConnection
@@ -4170,6 +4170,45 @@ def test_step_callback_reports_rollback_only_live(
     assert "rollback-only" in detail, f"callback diagnostic: {caught.value}"
 
 
+@pytest.mark.xfail(
+    reason="core, 12.2d item 10",
+    strict=True,
+    raises=pytest.RaisesExc(
+        AssertionError, match="(?m)^step after raw failure reported stale_schema$"
+    ),
+)
+def test_step_callback_reports_failed_raw_transaction_live(
+    callback_models: ModuleType,
+    callback_connection: tuple[Database, StepConnection],
+    apply_callback: Callable[[Callable[[MigrationTransaction], None]], None],
+) -> None:
+    direct, client = callback_connection
+    invalid = "insert $p isa no-such-type;"
+    count = callback_models.Person.all().count()
+    assert client.read(count) == 2
+    with pytest.raises(RawQueryError) as refused:
+        with direct.raw_transaction("write", commit_on_exit=False) as tx:
+            with pytest.raises(RawQueryError) as raw:
+                tx.execute_query(invalid)
+            assert raw.value.code == "provider_operation_failed"
+            tx.execute_query("match $p isa person; reduce $n = count;")
+    assert refused.value.code == "raw_transaction_failed"
+    observed = None
+
+    def execute_after_failure(tx: MigrationTransaction) -> None:
+        nonlocal observed
+        with pytest.raises(RawQueryError) as raw:
+            tx.execute_query(invalid)
+        assert raw.value.code == "provider_operation_failed"
+        with pytest.raises(TypeBridgeError) as step:
+            tx.execute(count)
+        observed = step.value.code
+
+    with pytest.raises(TypeBridgeError):
+        apply_callback(execute_after_failure)
+    assert observed == refused.value.code, f"step after raw failure reported {observed}"
+
+
 @pytest.mark.parametrize("operation", ["read", "write"])
 @pytest.mark.xfail(
     reason="core, 12.2d item 10",
@@ -4251,6 +4290,24 @@ def test_generated_step_optional_sort_preserves_rows_live(
         db.write(m.Person.insert(code=code, **fields))
     ordered = db.read(m.Person.all().sort(m.Person.n))
     assert {p.code.value for p in ordered} == {"A", "B", "C"}
+
+
+@pytest.mark.xfail(
+    reason="core, 12.2d item 12",
+    strict=True,
+    raises=pytest.RaisesExc(AssertionError, match="(?m)^count alongside sum: 1$"),
+)
+def test_step_count_includes_products_missing_sum_input_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    db.write(m.Product.insert(code="A", n=1))
+    db.write(m.Product.insert(code="B"))
+    products = m.Product.all()
+    assert db.read(products.count()) == 2
+    count, total = db.read(products.reduce(m.count(), m.sum_(m.Product.n)))
+    assert type(total) is model_values.Integer and total.value == 1
+    assert count == 2, f"count alongside sum: {count}"
 
 
 @pytest.mark.parametrize("grouped", [False, True], ids=["reduce", "group_by"])
@@ -7287,8 +7344,6 @@ def test_generated_raw_pair_live(
     clean_db: Database, generated_package: ModuleType, tmp_path: Path
 ) -> None:
     from typedb.driver import TransactionType as DriverTransactionType
-
-    from type_bridge import RawQueryError
 
     generated = generated_package
     _, provider_schema, _ = _acceptance_contract(clean_db)
