@@ -82,8 +82,10 @@ it answers (every row, at most one, exactly one, a count, whether a read
 matches) is the firing call's `result` argument, so no step can follow a
 narrowing.
 
-The purchase: the item in stock, a buyer who can pay, take one, charge the
-price, record the order line.
+In a [statement of steps](../reference/query-plan.md#how-often-a-write-runs),
+add a mandatory condition for each nullable field used in a write value.
+The purchase checks stock and affordability, takes one item, charges the
+price and records the order line.
 
 ```c
 type_bridge_plan_builder_t *p = NULL;

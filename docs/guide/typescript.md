@@ -254,6 +254,10 @@ a relation accepts are checked against its `plays` facts at compile time.
 
 ## One statement: `plan(...)`
 
+In a [statement authored as steps](../reference/query-plan.md#how-often-a-write-runs),
+add a mandatory condition for each nullable field used in a write value.
+Here the stock and affordability checks guarantee the inputs to both updates:
+
 ```ts
 import { plan } from "./generated/typescript/dist/index.js";
 

@@ -959,9 +959,10 @@ ordinals. Generated bindings consume `selection()`, `request()`, `result()` and
 `model_ordinal()` without reconstructing model graphs or joining IIDs. Unsupported
 split shapes fail with `plan_returning_models_shape`, optional inputs with
 `plan_returning_models_optional_input`, and distinct windows over multiple given
-rows with `plan_returning_models_given_window`; model projection after writes
-requires one complete model-only fetch or fails with
-`plan_returning_models_after_write`. Shared staged plan carriers retain the
+rows with `plan_returning_models_given_window`. A write can fetch a single model
+in place or return model columns for hydration by selected IID. The step
+rules govern [which models a write may return](../reference/query-plan.md#result-shapes).
+Shared staged plan carriers retain the
 original canonical Arc allocation and refuse a source that changes its plan
 identity after admission.
 

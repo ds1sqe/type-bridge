@@ -763,7 +763,8 @@ impl PlanBuilder {
         self
     }
 
-    /// Bind `name` to `expr`, evaluated per matched row.
+    /// Bind `name` to `expr` at the match root or directly in an optional body.
+    /// A binding assigned in an optional body can be absent outside it.
     pub fn let_(&mut self, name: &str, expr: Expr) -> BindingId {
         if self.names.contains(name) {
             self.fail(builder_error(
@@ -798,12 +799,9 @@ impl PlanBuilder {
         binding
     }
 
-    /// Open a match stage after the stages so far: later pattern calls
-    /// join it instead of the leading match. A read's window followed by
-    /// such a match reads, for each windowed row, what the new patterns
-    /// add (a collected list). Field bindings of the leading match are
-    /// not reused there, since the window's `select` may drop them. Plan
-    /// validation decides where the stage is valid.
+    /// Append a match over retained bindings. Step statements use it for
+    /// answer values and collected models after row selection, windows and writes.
+    /// Fields are bound afresh because a preceding `select` may drop them.
     pub fn rematch(&mut self) -> &mut Self {
         if !self.scopes.is_empty() {
             self.fail(builder_error(

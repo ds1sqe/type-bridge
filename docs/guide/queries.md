@@ -11,6 +11,9 @@ adults = Person.where(Person.age >= 18)
 page = db.read(adults.sort(Person.person_id).offset(0).limit(25))
 ```
 
+An [optional sort key](../reference/query-plan.md#result-shapes) keeps the row.
+A missing value sorts first in ascending order and last in descending order.
+
 ## Comparison and string predicates
 
 Use `==`, `!=` and the ordering operators with compatible values. String fields

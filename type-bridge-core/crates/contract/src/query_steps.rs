@@ -11,13 +11,14 @@
 //! [`Thing::subtypes`], [`Thing::get`], or the thing an [`insert`] or [`put`]
 //! creates). [`Thing::and`] refines a thing without changing its identity,
 //! so a plan that mentions several refinements puts all their conditions on
-//! one variable. Every matched thing a plan mentions is declared once, in
-//! the leading match, just before its own conditions, in the order the
-//! plan first mentions it (its stages in order, then its result); steps
-//! become stages in plan order. So a plan's bytes follow from its steps,
-//! not from the order its values were made in. A read keeps one row per distinct tuple of what it returns, sorts
-//! by and reduces (with the things those values read), as typed reads do;
-//! write stages run once per matched row, as in TypeQL.
+//! one variable. Matches, conditions and the window fix the rows. Sort keys
+//! are read before the sort. Answer-only values and collected models share
+//! one trailing match. A missing scalar leaves its cell absent.
+//!
+//! Writes run once per distinct combination of the matched things they read.
+//! Fields in set, insert and put values must be required on every candidate
+//! type or by a mandatory condition. Add a presence condition for a nullable
+//! input or split the statement (`query_plan_expression_optional_input`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -264,7 +265,7 @@ impl Value {
         Self(Arc::new(ValueNode::Thing(thing.clone())))
     }
 
-    /// The scalar a schema function returns for `args`.
+    /// A scalar schema-function result. As a selected cell it is nullable even for present arguments.
     #[must_use]
     pub fn function(function: FunctionId, args: Vec<Value>) -> Self {
         Self(Arc::new(ValueNode::Function { function, args }))
@@ -582,7 +583,7 @@ impl Step {
         }))
     }
 
-    /// Order the rows.
+    /// Order by single-valued terms, with row IIDs breaking ties. Absent values sort first ascending.
     #[must_use]
     pub fn sort(&self, terms: Vec<(Value, OrderDirection)>) -> Self {
         self.then(Some(Stage::Sort(terms)), self.0.shape.clone())
@@ -622,7 +623,8 @@ impl Step {
         )
     }
 
-    /// Delete `thing` once per row; the plan answers the deleted models.
+    /// Delete `thing` once per row. The answer is a count or, with a read-only
+    /// prefix, the deleted snapshots. Selecting only the target model also returns its snapshot.
     #[must_use]
     pub fn delete(&self, thing: &Thing) -> Self {
         self.replaced(
@@ -661,8 +663,7 @@ impl Step {
         self.narrowed(None, self.0.shape.clone(), Narrow::One)
     }
 
-    /// The number of rows: matched by a read, or written by a write (which
-    /// then reads nothing back).
+    /// The number of rows the statement ends with, after its window.
     #[must_use]
     pub fn count(&self) -> Self {
         self.replaced(None, Shape::Count(self.columns()), true)
@@ -892,7 +893,7 @@ pub enum ResultColumn {
     },
     /// A value.
     Value {
-        /// Absent in rows without the optional column's thing it reads.
+        /// Whether this cell can be absent, including a missing field, pin or function result.
         optional: bool,
     },
     /// The models of this declared type that match with the row, in IID
@@ -961,8 +962,7 @@ struct Flatten {
     builder: PlanBuilder,
     things: BTreeMap<usize, BindingId>,
     keyed: BTreeSet<usize>,
-    /// Operands recorded in the leading match, by value identity, so a
-    /// value used twice (a sort key that is also selected) is one binding.
+    /// Operands reusable in the current match, keyed by value identity.
     operands: BTreeMap<usize, QueryOperand>,
     /// The leading match first; the innermost nested scope last.
     scopes: Vec<Scope>,

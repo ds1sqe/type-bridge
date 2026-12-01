@@ -28,7 +28,7 @@ pub const QUERY_PLAN_FORMAT: &str = "typebridge.query-plan/v3";
 pub const QUERY_PLAN_CANONICALIZATION: &str = "typebridge.query-plan-c14n/v3";
 /// Domain for diagnostic plan shapes, excluding transported caller values.
 pub const QUERY_PLAN_SHAPE_FINGERPRINT_DOMAIN: &str = "typebridge.query.plan-shape";
-/// Read-only re-match after a selected window or reduction, retaining visible bindings.
+/// A match over retained bindings after selection, a read-only reduction or a final write.
 pub const CAP_QUERY_PIPELINE_REMATCH: &str = "query.pipeline.rematch";
 /// Nonliteral IID predicates under negation; TypeDB 3.12 cannot safely execute them.
 pub const CAP_NEGATED_GIVEN_IID: &str = "query.pattern.negated-given-iid";

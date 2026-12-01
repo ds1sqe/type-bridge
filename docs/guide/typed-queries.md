@@ -402,10 +402,11 @@ execution until commit. A result can be read only after commit succeeds.
 
 In a [statement authored as steps](../reference/query-plan.md#statements-as-steps),
 each field read by a `set`, `insert` or `put` value must be guaranteed by
-the schema or a mandatory condition. The purchase below shows two such
-conditions. The stock comparison binds stock, and the affordability check
-binds price and balance. A window before a write selects from the rows
-that pass those conditions.
+the schema or a mandatory condition. If a field may be absent, add a
+presence condition or split the statement (`query_plan_expression_optional_input`).
+The purchase's stock and affordability checks guarantee stock, price and
+balance before any window. An answer-only scalar is read after the rows
+are fixed, so a missing value gives a null cell.
 
 #### Purchase: code
 

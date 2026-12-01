@@ -251,6 +251,10 @@ complete conditional write. Which writes make it race-safe is in
 The purchase checks the stock and the balance, takes the item and charges
 the price, and records the purchase:
 
+In a [statement authored as steps](../reference/query-plan.md#how-often-a-write-runs),
+add a mandatory condition for each nullable field used in a write value.
+Here the stock and affordability checks guarantee the inputs to both updates:
+
 <!-- rust-plan-example:begin -->
 ```rust
 use models::*;

@@ -154,13 +154,12 @@ Comparators are `contains`, `starts_with`, `ends_with`, `like`,
 `greater_or_equal`. Boolean branches are nonempty. Reachability bounds satisfy
 `0 <= min_depth <= max_depth <= 64` (the receiver's predicate-depth limit),
 with root-only reachability and expanded-hop node-budget checks. Functions use checked declarations and
-argument/return types. Nested boolean bodies retain the released read patterns
-and the native optional unions described below. Local functions keep their
-released body vocabulary. A `let` or scalar `function_call` can appear at
-the root or directly in a native `try` body. In a `try`, its inputs must
-be bound outside the body or earlier in it. The result is optional
-outside the body. Both forms require `query.pattern.optional-assignment`
-when scoped, together with their ordinary expression or function capabilities.
+argument and return types. A `let` or scalar `function_call` can appear at the
+match root or directly in a native `try` body. It assigns a fresh binding
+using inputs available outside the body or bound earlier in it. A row where
+the body has no answer keeps an absent result. Either assignment inside
+`try` adds `query.pattern.optional-assignment` to the capabilities for the
+`try` and the assignment itself.
 A root string iid pattern names a canonical thing IID (`0x` followed by 1..256
 hexadecimal digits) and constrains a mandatory binding that positive patterns
 of the same match type only as entities or relations; it adds
@@ -203,8 +202,8 @@ in their one order) may also come before a write stage: it shapes the rows the
 write runs over, and a `select` keeps only the selected bindings and their type
 scope. Any read stage directly before a write requires
 `query.pipeline.write-projection`, so an executor without it refuses the plan
-before running it. A `reduce` before a write and a match after a write are
-refused. Write stage payloads are nonempty.
+before running it. A `reduce` before a write is refused. A match after a write
+follows the [re-match rules](#selected-window-re-matching). Write stage payloads are nonempty.
 
 | `kind` | Additional members |
 | --- | --- |
@@ -474,7 +473,8 @@ read syntax also derives `query.plan`. New stages add `query.write.insert`,
 `query.write.put`, `query.write.update`, `query.write.delete`,
 `query.write.attach` and `query.fetch.thing`. A deletion snapshot also requires
 `query.write.delete-snapshot`. Let adds `query.let`; an iid
-pattern adds `query.pattern.iid`; expression operators/builtins add
+pattern adds `query.pattern.iid`. A `let` or scalar call inside `try` also adds
+`query.pattern.optional-assignment`. Expression operators and builtins add
 `query.expr.` plus their exact wire name, including `query.expr.length`.
 
 The retained read vocabulary is `query.pattern.isa`, `query.pattern.isa-subtypes`,
@@ -680,24 +680,18 @@ plan like any other:
   distinct in both the put and its answer. TypeDB also stores `0.0` and
   `-0.0` separately. An empty input answers no models without provider work.
 
-`Step::record` declares every matched thing the statement mentions once,
-in the leading match, just before its own conditions, in the order the
-statement first mentions it: the results of earlier and parent steps
-first (a later step replaces a result, but its things still filter the
-rows), then the stages, then the result. Stages follow in step order. The
-canonical form keeps matched things' ids, so the bytes follow the steps,
-not the order their values were made in. A thing
-an `insert` or `put` creates is visible from that step on; using it
-earlier is `query_plan_step_not_created`. A sorted, selected, grouped,
-reduced or computed value must read a thing
-(`query_plan_step_value_unbound`).
+The steps fix the rows. Their model columns (including optional models),
+stage targets and players, conditions, and unpinned owners of value reads
+supply the row bindings. Earlier steps keep their row sources when a later
+step replaces the answer. With no other row source, selecting only a pinned
+owner's fields gives one row on a hit and none on a miss.
 
-A read keeps one row per distinct tuple of what it returns, sorts by or
-reduces, with the matched things those values read (`select
-...; distinct` before its own stages), as typed reads do. A reduce counts
-the rows of the step it reduces: that step's things stay distinct, so
-purchases per account count purchases, and a count and a count reduce of
-one step agree.
+The leading selection keeps distinct tuples of row bindings. A reduction
+counts the rows of its input step, so purchases grouped by account count
+purchases. Bindings follow first mention in the statement. Using a created
+thing before its `insert` or `put` is `query_plan_step_not_created`.
+A sorted, selected, grouped, reduced or computed value must read a thing
+(`query_plan_step_value_unbound`).
 
 ### How often a write runs
 
@@ -719,11 +713,12 @@ one step agree.
    Literals, inputs and fields with at most one value per owner qualify,
    as do scalar expressions over them. A `set` value can read only its
    target or a pinned owner. Every field read by a `set`, `insert` or `put`
-   value must be present on every candidate type or required by a mandatory
-   condition, such as `has(score)` or a comparison on the field outside
-   `any` and `not`. The condition filters the rows before a window.
-   An unguarded nullable input is refused with
-   `query_plan_expression_optional_input`.
+   value must be required on every concrete candidate type or by a mandatory
+   condition such as `has(score)`. A comparison on the field outside
+   `any` and `not` also guarantees presence. The condition filters rows
+   before a window. If presence is unproven, the build names the field in
+   `query_plan_expression_optional_input`. Add a presence condition or
+   split the statement.
 4. A `put` is a statement of its own. It runs once per distinct
    combination of the values and players it writes. Field clears and
    unlinks are terminal writes. `set(stock=3, price=None)` sets stock
@@ -738,18 +733,19 @@ one step agree.
 `query_plan_step_write_multiplies` unless another code is given. Split the
 statement into several statements in one transaction.
 
-- A write after a put, clear or unlink.
+- A write after a clear or unlink.
 - A window between writes.
 - A put alongside another write.
 - A put selecting a source model. A put answers only what it writes.
-- A delete returning its deleted models after an earlier write
-  (`query_plan_fetch_delete_prefix`).
 - A multi-valued field used by a write or its sort, or a schema function
-  used as an operand in a writing statement, including in its sort or answer.
+  used in a write value, sort key or answer. A function hides its field reads.
 - A set value that can vary for the same target.
 - `exists` after a write.
 - Stages with different nonempty sets of unpinned things, or a once-only
   stage before one that reads unpinned things.
+
+A function in a later condition can see the value from before a write.
+Run that condition in a separate statement in the same transaction.
 
 Reading a newly inserted thing’s field is `query_plan_write_binding_not_fresh`.
 Pass the value that was written.
@@ -780,16 +776,17 @@ The last step decides what the statement answers (`StepResult`):
 |---|---|---|
 | a thing, `select`, `cross` (read) | `returning` the columns; without a limit of its own (an offset alone is not one), `limit 100001` | `Rows`; more than 100000 rows is `query_model_complete_rows_exceeded` |
 | `select` with a collected column | the window over the other columns, the members' later match, `returning` the columns | `Rows`, each collected column a list per row |
-| A pinned single-model lookup as the result | `limit 2` | `Optional`; two rows is `query_model_exactly_one` |
+| A pinned model lookup or a select of just that pinned model (except a delete snapshot) | `limit 2` | `Optional`; two rows is `query_model_exactly_one` |
 | `.first()` | `limit 1` | `Optional` |
 | `.one()` | `limit 2` | `One`; zero or two rows is `query_model_exactly_one` |
 | `.count()` | a read count or, for a writing statement, a [write count](#write-counts) (`Write { Matched }`) | `Count` |
 | `.exists()` | a read exists | `Exists` |
 | `.reduce(groups, reducers)` | `reduce`, returning groups then reducers | `Values` |
-| `set`, `delete`, `link` | the write, then a fetch of the written thing (a snapshot before a delete) | `Rows` of its model |
+| `set`, `unset`, `delete`, `link` | the write, then a fetch of the written thing (a snapshot before a delete) | `Rows` of its model |
 | `insert` with no leading match | the insert and its fetch | `One` model |
 | a literal `insert` behind a match | `limit 1`, the write and its fetch | `Optional` model |
 | `insert` reading unpinned things, or a standalone `put` | the write and its fetch | `Rows` of its model |
+| a write, then `select` of just the created model | an in-place fetch | `Rows` |
 | a write, then `select` of several models | the write answering their columns as rows, then each column's models by literal IID | `Rows` of the columns |
 
 `first` and `one` narrow only the last step of a plan; before another
@@ -801,30 +798,27 @@ it writes: `set(..).first()` updates every match and answers one, so
 proved before the provider commits, so `set(..).one()` over another
 number of rows is rolled back (`query_model_exactly_one`): with the
 models on a direct or borrowed target, and by the server over a proxy,
-whose staged entry carries the row range (`answer_rows`). A model-answering
-delete returns the captured IIDs, fields and role players on direct and proxy
-connections. Only the deleted root is marked as deleted. A deleting statement
-answers its count or its deleted models. Any other answer read, including
-a sort key after the delete, a group key or a reducer argument from any
-owner, is refused at build with `query_plan_step_write_value`. Read the
-value in a statement before the delete, in the same transaction.
-A sorted window before deletion limits which things are deleted.
-A limit alone after deletion bounds the snapshots returned while the
-delete processes every matched thing.
+whose staged entry carries the row range (`answer_rows`).
 
-A write's `select` answers only things its steps write, read or create
-(`plan_returning_models_after_write`): another thing would make the write
-run once per match of it. A write through an abstract relation that returns
-models is refused with the same code. A single model is fetched in place.
-Selecting the deleted target as the sole model returns the same snapshot
-as the delete's implicit answer. Both require a read-only prefix
-(`query_plan_fetch_delete_prefix`). For several models, the write answers
-their columns as rows and each column's models are read back by literal IID after it, in
-the same transaction, so they are what was written. None may be a thing
-the write deletes (`query_plan_fetch_not_last`), a value column is
-`query_plan_step_write_value` (values come from a read), and over a proxy
-the executor must advertise `query.stage.hydration-v1`
-(`staged_proxy_unsupported`).
+A deleting statement answers its count or its deleted models. For example,
+`plan([p.delete(), select([Model(p)])])` gives the same snapshot as
+`p.delete()`, including its IID, fields and players. Only the root is marked
+deleted. Both spellings require a read-only prefix (`query_plan_fetch_delete_prefix`).
+A window before deletion limits which things are deleted. A limit alone
+after deletion bounds the returned snapshots while all matched things are deleted.
+Any other answer read, including a sort key after deletion, is refused at
+build with `query_plan_step_write_value`. TypeDB 3.14.0 and 3.13.6 disagree
+on how many rows a later match sees once the deleted variable is gone.
+Read the value before the delete in a separate statement in the same transaction.
+
+A write's `select` can return models its stages write, read or create.
+Selecting another model, or returning models through an abstract relation,
+is `plan_returning_models_after_write`. A single model is fetched in place.
+For several models, each column is hydrated by literal IID in the same
+transaction. This requires `query.stage.hydration-v1` over a proxy
+(`staged_proxy_unsupported`). A selected value column in a writing
+statement is refused with `query_plan_step_write_value`.
+
 Reading an attribute set or unset earlier, including in a condition first
 mentioned by a later stage or by the answer, is refused
 with `query_plan_step_write_value` unless the owners have unrelated types,
@@ -838,32 +832,28 @@ where it does not match), a value or a collected list. An optional
 column's refinements of required things stay outside its `try`, and a
 thing the plan also requires is reported as required. A created thing is
 there, not matched: an optional column of one is
-`query_plan_step_optional_created`. After the row selection, window and writes, one trailing match supplies
-the answer's values. A scalar column or reducer argument reads a field
-directly when its owner is present and either every candidate type
-requires the field or a mandatory condition requires it. Expressions over
-guaranteed inputs are direct assignments. Other reads use a `try`,
-including a scalar function, which can return no value.
-A lookup used only by that read shares the scope with its fields.
-When a statement has no other row source, its pinned answer owners supply
-the rows. A sole keyed field selection returns one row on a hit and none
-on a miss.
-Missing owners, missing fields and functions with no result leave a null
-cell and preserve the row. A function result or an expression over a
-nullable input reports `optional: true`. A required field on a present
-owner stays non-optional. A bare multi-valued field is refused with
-`non_scalar_order_field` as a selected column or reducer input.
+`query_plan_step_optional_created`.
+
+One trailing re-match supplies the answer's scalar columns, reducer inputs
+and collected members after the rows are fixed, including on a read without
+a window and after the last write or its answer window. A field of a present
+owner is read directly when the schema or a mandatory condition guarantees
+it. An expression over guaranteed inputs is also direct. Other scalar reads
+use `try`. An answer-only pin is looked up in the same `try` as its field.
+A missing pin, field or function result preserves the row and gives a null
+cell. A scalar function cell and an expression over a nullable input report
+`optional: true`. A bare multi-valued field as a selected column or reducer
+input is refused with `non_scalar_order_field`.
 
 Group keys are required in the trailing match. A missing key contributes
-no group, and a multi-valued key contributes each of its values. The
-window and the writes have already consumed their rows.
+no group. A multi-valued key contributes once for each of its distinct
+values. Grouping affects the answer after the window and writes have
+consumed their rows.
 
-Sort keys use the same presence rule before the sort. Missing keys
-sort first ascending and last descending. IID breaks ties, including
-the IID bound inside each optional model's own `try`. A window counts
-each row even when an optional model is absent. Rows of
-optional models alone answer too: each optional column's models are
-proved on their own.
+Sort keys use the same presence rule **before the sort**. A missing key
+sorts first ascending and last descending. Row IIDs break ties after the
+authored keys. An optional model supplies its IID inside its own `try`.
+A limit counts rows even when that model is absent.
 
 A collected column (`Column::Collect(thing)`) gives each row of the other
 columns the distinct models of `thing` that match with it, in IID order,
@@ -896,10 +886,9 @@ beside each row, proved as models of their own.
 
 Each comparison reads its own field binding, as typed reads record a
 predicate, so two comparisons of a multi-valued attribute are about two
-of its values; `set`, `sort` and `select` of a field share one binding. A
-thing read only inside `not` or `any` is matched there, so "items with no
-purchase" needs no cross join. Overlapping refinements add each
-condition once.
+of its values. A thing read only inside `not` or `any` is matched there,
+so "items with no purchase" needs no cross join. Overlapping refinements
+add each condition once.
 
 ### Programs
 
@@ -911,9 +900,8 @@ read matches its selection once, as a typed read does: each model column
 then hydrates by literal IID from its column of the selection (a
 collected column's members from their own plan), and a proxy without
 `query.stage.hydration-v1` gets the static fetch stack instead.
-Every statement is fixed when the program is built, so the program is the
-same on every target: `explain()` needs no connection, and staging emits
-the same program as its `type_bridge.plan.program` TRACE event.
+`StepProgram::explain()` needs no connection. Staging emits the program
+chosen for its target in the `type_bridge.plan.program` TRACE event.
 `stage(transaction, limits)` queues it on a direct or proxy transaction;
 models over `limits` refuse the commit (the proof runs before the
 provider commits directly, and inside the atomic reply on a proxy). A
@@ -946,19 +934,17 @@ It lowers through the shared AST's `iid($thing)` builtin.
 
 ## Selected-window re-matching
 
-A read plan may append a `match` after `select; distinct` and its optional
-`sort; offset; limit` window, or after a read-only reduce. Only bindings
-retained by the selection remain visible; the second match may reintroduce
-discarded bindings under those roots.
-The remaining read tail and fetch use the ordinary stage order. A write's
-answer may match again after its last mutation or its final window. A write
-plan may also match again immediately after `select; distinct`, with no window
-between, as often as it needs: its later stages see the selected bindings
-and the earlier writes, and a write there binds only fresh things
-(`query_plan_write_binding_not_fresh`). A read binds its sort keys in the leading match. Its one re-match reads
-the answer values and collection members after the window. Consecutive match stages and
-a write’s re-match after a reduce are refused with `query_plan_stage_order`. This order requires
+A read plan admits one further `match` after `select; distinct` and an
+optional window, or after a read-only reduce. The match sees the retained
+bindings and can introduce others under them. A write plan may match again
+immediately after `select; distinct`, directly after its last mutation, or
+after the final window. Consecutive matches and a write's re-match after
+a reduce are refused with `query_plan_stage_order`. Re-matching requires
 `query.pipeline.rematch`.
+
+A read or a sort before the first write binds its sort keys in the leading
+match. A sort after the last write binds them in a match before that sort.
+The answer's values and collection members share the trailing re-match.
 
 The window and re-match run in one TypeQL pipeline and consume one provider
 statement. Its complete answer is metered normally. In a step selection
@@ -971,14 +957,14 @@ a null cell.
 
 An optional calculation lowers in its lexical scope, for example
 `try { $p has score $s; let $v = $s + 1; };` or
-`try { let $b = bonus($p); };`. Explain renders the same placement.
+`try { let $b = bonus($p); };`.
 
 Plain plans lower their stages into one pipeline. Opt-in deletion snapshots
 lower to a capture statement followed by a deletion statement in the same
 write transaction. A snapshot charges one read and one write statement to the
-staged request budgets. Both use the same read-only prefix and given rows. A sort, offset or limit
-after the delete applies only to the capture. Capture
-is bounded and schema-validated before deletion; any failure aborts the staged
+staged request budgets. Both use the same read-only prefix and given rows.
+In a native snapshot plan a sort, offset or limit after the delete applies
+only to the capture. Capture is bounded and schema-validated before deletion; any failure aborts the staged
 stack or makes a borrowed transaction rollback-only. Snapshot role expansion
 uses optional matches so it cannot silently remove a deletion target; required
 role evidence is still validated before mutation.
@@ -1010,7 +996,7 @@ values. The forms below describe the shared Rust lowering.
 | select / require / distinct | `select $x;` / `require $x;` / `distinct;`; a pipeline ending in `select $x; distinct;` gets no repeated output `select` |
 | fetch | `match $x isa! $T; $x links (member: $P0); $P0 isa! $P0T;` (optional roles inside `try`), then `fetch { "_iid": iid($x), "_type": label($T), "attributes": { $x.* }, "_role_0_iid": iid($P0), "_role_0_type": label($P0T), "_role_0_attributes": { $P0.* } };` |
 | reduce | `reduce $n = count($x) groupby $group;` |
-| sort / offset / limit | `sort $x asc;` / `offset 10;` / `limit 10;`; a stable window adds `iid()` tie-breakers only for selected bindings not already ordered by one of their present unique fields of a string, integer, boolean, date, datetime or decimal type; the authority's `@key`/`@unique` is trusted, so duplicates in the data make that order arbitrary |
+| sort / offset / limit | `sort $x asc;` / `offset 10;` / `limit 10;`; step sorts end in row IID tie-breakers. A typed-query stable window adds `iid()` tie-breakers only for selected bindings not already ordered by one of their present unique fields of a string, integer, boolean, date, datetime or decimal type; the authority's `@key`/`@unique` is trusted, so duplicates in the data make that order arbitrary |
 | output / operation | Resolve the declared rows, documents, count, presence or write result from that pipeline |
 
 The exact-ownership and tie-break rows trust the declared schema; see
@@ -1480,7 +1466,10 @@ used to identify and verify invocations. `given` exposes counts only.
 | `read_statements` | Number of provider read statements |
 | `write_statements` | Number of provider write statements |
 
-A delete snapshot explains the capture read followed by the delete pipeline.
+In a step program's bound plan, `statements` shows sort inputs before
+the sort and answer reads in their trailing match, including scoped `let`
+and function calls. A delete snapshot shows the capture read followed by
+the delete pipeline.
 These are two statements even though they belong to one plan. Statement counts
 reflect execution, so each capture read also consumes the request's read
 budget. `given.canonical_bytes` uses the bounded canonical JSON encoder over

@@ -133,12 +133,7 @@ pub enum QueryOperand {
     },
 }
 
-/// The closed typed pattern algebra of the first public vocabulary.
-///
-/// Exactly the V1-parity graph shapes: typed `isa` with optional subtype
-/// inclusion, effective-ownership `has`, role-qualified `links`, typed value
-/// comparison, and negation over a closed conjunction. No variant accepts an
-/// arbitrary TypeQL fragment.
+/// Typed match patterns for thing and value bindings, boolean scopes and scalar assignments.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum QueryPattern {
@@ -226,9 +221,9 @@ pub enum QueryPattern {
     ///
     /// Bindings established only inside the body survive as optional: rows
     /// where the body matched carry them, other rows carry an explicit
-    /// absence. The optional vocabulary admits `isa`, `has`, `links`, value
-    /// comparisons and nested optional blocks in the body, at the root
-    /// conjunction only.
+    /// absence. In a native plan a `let` or scalar function call directly in
+    /// the body may use earlier or enclosing bindings and requires
+    /// `query.pattern.optional-assignment`.
     Try {
         /// The optional conjunction.
         patterns: Vec<QueryPattern>,
@@ -261,9 +256,8 @@ pub enum QueryPattern {
     },
     /// Assign one scalar schema-function result to a binding.
     ///
-    /// The first function vocabulary admits scalar, non-optional returns
-    /// only; tuple and stream returns stay reserved behind later
-    /// capabilities.
+    /// The declared return is scalar. Inside a native `try`, a call with no
+    /// result leaves its assigned binding absent.
     FunctionCall {
         /// Ordered call arguments.
         arguments: Vec<QueryOperand>,
