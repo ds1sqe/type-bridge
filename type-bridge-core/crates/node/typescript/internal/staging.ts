@@ -2,6 +2,7 @@
  * Staged transactions behind `read`/`write` and the legacy surfaces: not
  * public, since a plan's block form is the one way to stage.
  */
+import { tableError } from "../errors.js";
 import type { Database } from "../index.js";
 import type { QueryCancellation } from "../runtime-projection.js";
 import { normalizeTimeoutMilliseconds } from "../timeouts.js";
@@ -17,6 +18,7 @@ export function stagedTransaction(
 ): StagedTransaction {
   const native = rustDatabaseHandle(database);
   if (native === undefined) throw new TypeError("a staged transaction needs a type-bridge Database");
+  if (!database.isConnected()) throw tableError("query_resource_closed");
   return new StagedTransaction(planNativeCall(() =>
     native.stagedTransaction(kind, normalizeTimeoutMilliseconds(options.timeoutMilliseconds), options.collectPhaseTimestamps)));
 }

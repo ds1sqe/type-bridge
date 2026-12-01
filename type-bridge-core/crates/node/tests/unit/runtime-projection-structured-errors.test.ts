@@ -32,6 +32,7 @@ test("package-owned native databases are registered and retain idempotent close"
 
 test("a retained stage method closes as soon as its block returns or throws", async () => {
   const db = createRustDatabaseFromNative({
+    isConnected: () => true,
     stagedTransaction: () => ({ async commit() {}, close() {} }),
   } as NativeDatabase);
   const items = defineModel({} as StepPackage, {

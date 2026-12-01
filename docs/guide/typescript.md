@@ -372,7 +372,9 @@ The native `.value` getter is non-enumerable, so object spread and
 `structuredClone` do not request a potentially unrepresentable native view.
 
 A value column of `select` carries the native view and refuses precision or
-range loss; select the model to access `.canonical`. Canonical duration
+range loss; select the model to access `.canonical`. A `min` or `max` aggregate
+that returns a datetime with sub-millisecond precision raises
+`temporal_native_view_unrepresentable`. Canonical duration
 strings follow the same grammar as [Python](attributes.md#python-value-ranges).
 
 ## Identifiers
