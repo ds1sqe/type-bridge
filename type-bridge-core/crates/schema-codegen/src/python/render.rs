@@ -289,9 +289,12 @@ fn render_schema(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
     let fingerprint = canonical_text!(projection.projection_fingerprint());
     let mut output = String::from(
         "from __future__ import annotations\n\n\
-         from importlib.resources import files as _files\nfrom types import MappingProxyType as _MappingProxyType\nfrom typing import Final\n\
-         from ._runtime import load_mapping as _load_mapping\n\n",
+         from collections.abc import Mapping as _Mapping\nfrom importlib.resources import files as _files\nfrom types import MappingProxyType as _MappingProxyType\nfrom typing import Final\n",
     );
+    if !projection.playing_facts().is_empty() {
+        output.push_str("from ._runtime import load_mapping as _load_mapping\n");
+    }
+    output.push('\n');
     let _ = writeln!(
         output,
         "SEMANTIC_SCHEMA_FINGERPRINT_JSON: Final[str] = {}",
@@ -303,7 +306,9 @@ fn render_schema(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
         python_string(&fingerprint)?
     );
     output.push_str("RUNTIME_PROJECTION_JSON: Final[str] = _files(__package__).joinpath(\"typebridge\", \"runtime-projection.json\").read_text(encoding=\"utf-8\")\n");
-    output.push_str("\nPLAYING_FACTS = _MappingProxyType({\n");
+    output.push_str(
+        "\nPLAYING_FACTS: Final[_Mapping[str, _Mapping[str, object]]] = _MappingProxyType({\n",
+    );
     for (id, playing) in projection.playing_facts() {
         if let Some(documentation) = documentation_annotation(playing.annotations()) {
             render_python_doc_comment(&mut output, "    ", documentation);
@@ -927,9 +932,21 @@ fn render_descriptors(
             .declaration()
             .value_type()
             .ok_or_else(|| facet_error("plan field has no scalar domain"))?;
+        // A redeclared field specializes the descriptor's owner to this model.
+        let override_note = if model.declaration().parent().is_some_and(|parent| {
+            projection.models()[parent]
+                .query_tokens()
+                .fields()
+                .values()
+                .any(|field| field.target_name() == token.target_name())
+        }) {
+            "  # pyright: ignore[reportIncompatibleVariableOverride]"
+        } else {
+            ""
+        };
         let _ = writeln!(
             output,
-            "    {}: _FieldDescriptor[{owner}, {}, {read}, {assign}, {}, {}]",
+            "    {}: _FieldDescriptor[{owner}, {}, {read}, {assign}, {}, {}]{override_note}",
             token.target_name().as_str(),
             projection.models()[&attribute].target_name().as_str(),
             scalar_type(tag),

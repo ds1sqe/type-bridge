@@ -566,7 +566,9 @@ fn emits_exact_deterministic_compound_package_with_migration_resource() {
     );
     assert!(schema.contains("SEMANTIC_SCHEMA_FINGERPRINT_JSON"));
     assert!(schema.contains("PROJECTION_FINGERPRINT_JSON"));
-    assert!(schema.contains("PLAYING_FACTS = _MappingProxyType({"));
+    assert!(schema.contains(
+        "PLAYING_FACTS: Final[_Mapping[str, _Mapping[str, object]]] = _MappingProxyType({"
+    ));
     let authority_source = std::str::from_utf8(first.get("_authority.py").unwrap()).unwrap();
     assert!(authority_source.contains("authority.json"));
     assert!(authority_source.contains("SCHEMA_AUTHORITY_BYTES"));

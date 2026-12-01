@@ -271,6 +271,7 @@ def main() -> None:
         (HERE / "schema.yaml", "generated_package"),
         (HERE / "schema-python-step-shop.yaml", "shop"),
         (HERE / "schema-python-step-inheritance.yaml", "rv"),
+        (CORE / "crates/cli/tests/migration_user_steps_live/person.yaml", "no_relations"),
         (ROOT / "tests/unit/core_engine/fixtures/pydantic-models.yaml", "input_models"),
     ):
         command(
@@ -322,7 +323,6 @@ def main() -> None:
             str(STAGE / "generated_reserved"),
         ]
     )
-    pyright(STAGE / "generated_ordered", *sorted(STAGE.glob("*/models")), expected_exit=0)
     command(
         [
             "uv",
@@ -408,6 +408,7 @@ def main() -> None:
             str(STAGE / "generated_projected_foreign"),
         ]
     )
+    pyright(*(marker.parent for marker in sorted(STAGE.glob("*/py.typed"))), expected_exit=0)
     external_projected_report = os.environ.get("TYPE_BRIDGE_PROJECTED_PARITY_REPORT")
     projected_report = (
         Path(external_projected_report)
