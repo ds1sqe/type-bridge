@@ -2710,6 +2710,32 @@ relation order-line, relates buyer, relates item, owns order-id @card(0..1), own
     .await
 }
 
+const FAMILY_SCHEMA: &str = "define
+attribute code, value string; attribute tag, value string; attribute score, value integer;
+attribute title, value string; attribute weight, value double; attribute active, value boolean;
+attribute day, value date; attribute clock, value datetime; attribute zone, value datetime-tz;
+attribute fixed, value datetime-tz; attribute span, value duration; attribute amount, value decimal;
+entity party @abstract, owns code @key, owns score @card(0..1);
+entity person sub party, owns tag @card(0..3), plays team:member;
+entity staff sub person;
+entity lead sub staff, owns title @card(1), owns weight @card(1), owns active @card(1),
+  owns day @card(1), owns clock @card(1), owns zone @card(1), owns fixed @card(1),
+  owns span @card(1), owns amount @card(1);
+entity asset, plays team:member;
+entity timed sub asset, owns zone @key;
+entity ticket sub asset, owns zone @key, owns code @key;
+relation team, relates member @card(0..6), owns code @key;";
+const FAMILY_DATA: &str = r#"insert
+$p isa person, has code "P", has tag "first";
+$s isa staff, has code "S", has score 2, has tag "second";
+$l isa lead, has code "L", has score 3, has tag "a", has tag "b", has title "chief",
+  has weight 1.2345678901234567, has active true, has day 2024-01-02,
+  has clock 2024-01-02T03:04:05.123456789, has zone 2024-01-02T03:04:05.123456789 Europe/Berlin,
+  has fixed 2024-01-02T03:04:05.123456789+05:30, has span P2M3DT4.123456789S,
+  has amount 123456789.9876543210123456789dec;
+$k isa ticket, has code "taken", has zone 2024-03-02T03:04:05Z;
+$a isa asset; $t isa team, links (member: $s), has code "T";"#;
+
 async fn live_database(
     address: &str,
     http_port: u32,
@@ -2725,12 +2751,15 @@ async fn live_database(
     .await
     .unwrap();
     db.create_database().await.unwrap();
-    db.execute_raw(schema, type_bridge_orm::TxType::Schema)
-        .await
-        .unwrap();
-    db.execute_raw(data, type_bridge_orm::TxType::Write)
-        .await
-        .unwrap();
+    for (statement, tx) in [
+        (schema, type_bridge_orm::TxType::Schema),
+        (data, type_bridge_orm::TxType::Write),
+    ] {
+        if let Err(error) = db.execute_raw(statement, tx).await {
+            db.delete_database().await.unwrap();
+            panic!("fixture failed: {error}");
+        }
+    }
     db
 }
 
@@ -2767,6 +2796,67 @@ async fn finish_database(admin: type_bridge_orm::Database, pattern: &str) -> usi
 #[test]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT) and the C shared library"]
 fn compiled_c_step_purchase_fires_direct_and_over_a_proxy() {
+    compiled_c_steps_live(None);
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires live TypeDB and the C shared library"]
+fn compiled_c_step_family_fires_direct_and_over_a_proxy() {
+    compiled_c_steps_live(Some("family"));
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "expected to fail until 12.2d: Thing::get on a parent still uses isa!"]
+fn compiled_c_step_get_finds_a_subtype_by_inherited_key() {
+    compiled_c_steps_live(Some("get"));
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "expected to fail until 12.2d: sorting by an optional field drops rows"]
+fn compiled_c_step_family_optional_sort() {
+    compiled_c_steps_live(Some("optional_sort"));
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "expected to fail until 12.2d: sorting by a multi-valued field changes row multiplicity"]
+fn compiled_c_step_family_list_sort() {
+    compiled_c_steps_live(Some("list_sort"));
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "expected to fail until 12.2d: a window before reduce reports query_plan_stage_order"]
+fn compiled_c_step_family_window_reduce() {
+    compiled_c_steps_live(Some("window_reduce"));
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "expected to fail until 12.2d: a non-unique read over the proxy reports commit_outcome_unknown"]
+fn compiled_c_step_family_one() {
+    compiled_c_steps_live(Some("one"));
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "expected to fail until 12.2d: a write returning an abstract parent reports plan_returning_models_shape"]
+fn compiled_c_step_family_abstract_write() {
+    compiled_c_steps_live(Some("abstract_write"));
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "expected to fail until 12.2d: a positive type test reports query_plan_fetch_untyped_thing"]
+fn compiled_c_step_family_type_test() {
+    compiled_c_steps_live(Some("type_test"));
+}
+
+#[cfg(unix)]
+fn compiled_c_steps_live(case: Option<&str>) {
     let library = native_library().expect("set TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1");
     let address = std::env::var("TYPEDB_ADDRESS").expect("TYPEDB_ADDRESS");
     let http_port: u32 = std::env::var("TYPEDB_HTTP_PORT")
@@ -2782,8 +2872,16 @@ fn compiled_c_step_purchase_fires_direct_and_over_a_proxy() {
     };
     // Exercise a required, non-key ownership as well as the shop's optional fields.
     let shop = SHOP_SOURCE.replace("quantity: { card: { min: 0", "quantity: { card: { min: 1");
-    let fixture = purchase_package::package_from_source(&shop, "shop");
-    let stage = TempDirectory::new("step_purchase");
+    let (source, package, program) = match case {
+        None => (shop.as_str(), "shop", "step_purchase"),
+        Some(_) => (
+            include_str!("../../schema-codegen/tests/fixtures/c-step-family.yaml"),
+            "tree",
+            "step_family",
+        ),
+    };
+    let fixture = purchase_package::package_from_source(source, package);
+    let stage = TempDirectory::new(program);
     for (path, bytes) in fixture.package.files() {
         let target = stage.path().join(path);
         fs::create_dir_all(target.parent().unwrap()).unwrap();
@@ -2797,7 +2895,7 @@ fn compiled_c_step_purchase_fires_direct_and_over_a_proxy() {
     .unwrap();
     let support = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support");
     let directory = library.parent().unwrap();
-    let executable = stage.path().join("step_purchase");
+    let executable = stage.path().join(program);
     let mut compile = Command::new("cc");
     compile.args([
         "-std=c17",
@@ -2819,7 +2917,7 @@ fn compiled_c_step_purchase_fires_direct_and_over_a_proxy() {
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("include"))
         .arg("-I")
         .arg(stage.path().join("include"))
-        .arg(support.join("step_purchase.c"))
+        .arg(support.join(format!("{program}.c")))
         .arg(stage.path().join("src/models.c"))
         .arg("-L")
         .arg(directory)
@@ -2834,12 +2932,14 @@ fn compiled_c_step_purchase_fires_direct_and_over_a_proxy() {
         "the C step purchase failed to build:\n{}",
         String::from_utf8_lossy(&compiled.stderr)
     );
-    let offline = Command::new(&executable).arg("offline").output().unwrap();
-    assert!(
-        offline.status.success(),
-        "{}",
-        String::from_utf8_lossy(&offline.stderr)
-    );
+    if case.is_none() {
+        let offline = Command::new(&executable).arg("offline").output().unwrap();
+        assert!(
+            offline.status.success(),
+            "{}",
+            String::from_utf8_lossy(&offline.stderr)
+        );
+    }
     let setup = tokio::runtime::Runtime::new().unwrap();
     let server = std::env::var_os("TYPE_BRIDGE_SMOKE_SERVER");
     let targets: &[&str] = if server.is_some() {
@@ -2847,9 +2947,24 @@ fn compiled_c_step_purchase_fires_direct_and_over_a_proxy() {
     } else {
         &["direct"]
     };
+    let mut failures = Vec::new();
     for target in targets {
-        let name = format!("{prefix}c_step_{target}_{}", std::process::id());
-        let admin = setup.block_on(live_shop_database(&address, http_port, &name));
+        let name = format!(
+            "{prefix}c_{}_{target}_{}",
+            case.unwrap_or("step"),
+            std::process::id()
+        );
+        let admin = if case.is_some() {
+            setup.block_on(live_database(
+                &address,
+                http_port,
+                &name,
+                FAMILY_SCHEMA,
+                FAMILY_DATA,
+            ))
+        } else {
+            setup.block_on(live_shop_database(&address, http_port, &name))
+        };
         let mut proxy = None;
         let mut endpoint = "-".to_owned();
         if *target == "proxy" {
@@ -2896,8 +3011,16 @@ fn compiled_c_step_purchase_fires_direct_and_over_a_proxy() {
                 &name,
                 &endpoint,
             ])
+            .env("TB_STEP_CASE", case.unwrap_or("purchase"))
             // The provider statements reach the listener at TRACE.
-            .env("RUST_LOG", "type_bridge=trace")
+            .env(
+                "RUST_LOG",
+                if case.is_none() {
+                    "type_bridge=trace"
+                } else {
+                    "warn"
+                },
+            )
             .env("ASAN_OPTIONS", "detect_leaks=1:halt_on_error=1")
             .env("UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1")
             .output()
@@ -2906,15 +3029,23 @@ fn compiled_c_step_purchase_fires_direct_and_over_a_proxy() {
             let _ = child.kill();
             let _ = child.wait();
         }
-        // Both lines hold the item again after the unlink and link.
-        let purchases = setup.block_on(finish_database(admin, "order-line, links (item: $i)"));
-        assert!(
-            run.status.success(),
-            "the C step purchase failed {target} with {}:\n{}\nserver:\n{}",
-            run.status,
-            String::from_utf8_lossy(&run.stderr),
-            fs::read_to_string(stage.path().join("smoke-server.log")).unwrap_or_default()
-        );
+        let purchases = if case.is_some() {
+            setup.block_on(admin.delete_database()).unwrap();
+            None
+        } else {
+            Some(setup.block_on(finish_database(admin, "order-line, links (item: $i)")))
+        };
+        if !run.status.success() {
+            failures.push(format!(
+                "{program} {case:?} failed {target} with {}:\n{}",
+                run.status,
+                String::from_utf8_lossy(&run.stderr)
+            ));
+            continue;
+        }
+        if case.is_some() {
+            continue;
+        }
         if *target == "direct" {
             let output = std::str::from_utf8(&run.stdout).unwrap();
             let (events, explained) = output.split_once("\n\n").expect("trace then explanation");
@@ -2927,8 +3058,9 @@ fn compiled_c_step_purchase_fires_direct_and_over_a_proxy() {
             assert!(!statements.is_empty());
             assert_eq!(explained, statements.join("\n\n"));
         }
-        assert_eq!(purchases, 2, "{target}");
+        assert_eq!(purchases, Some(2), "{target}");
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 const STEP_COLUMN_MODEL: u32 = 1;

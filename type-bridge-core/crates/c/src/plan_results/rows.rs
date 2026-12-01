@@ -337,7 +337,11 @@ impl RowsResultState {
                                     None => Err(SdkExecutionDiagnostic::internal_failure()),
                                 },
                                 ColumnLayout::Optional(member)
-                                    if members[*member].rows[row].is_empty() =>
+                                    if members
+                                        .get(*member)
+                                        .and_then(|column| column.rows.get(row))
+                                        .ok_or_else(SdkExecutionDiagnostic::internal_failure)?
+                                        .is_empty() =>
                                 {
                                     Ok(Cell::Absent)
                                 }
@@ -709,9 +713,11 @@ pub unsafe extern "C" fn type_bridge_rows_result_model_view(
             match state.layout.get(column).copied() {
                 // An optional model absent from this row is a null view.
                 Some(ColumnLayout::Optional(_)) if matches!(cell, Cell::Absent) => Ok(ptr::null()),
-                Some(ColumnLayout::Optional(member)) => {
-                    state.members[member].view(&state.package, token, row, 0)
-                }
+                Some(ColumnLayout::Optional(member)) => state
+                    .members
+                    .get(member)
+                    .ok_or_else(SdkExecutionDiagnostic::internal_failure)?
+                    .view(&state.package, token, row, 0),
                 Some(ColumnLayout::Own(binding)) => {
                     let models = state.models.as_ref().ok_or_else(cell_kind)?;
                     let Some(PlanFetchCell::Model { row, slot }) = models.proof.cell(row, binding)
@@ -737,7 +743,10 @@ impl RowsResultState {
         let Some(ColumnLayout::Collect(member)) = self.layout.get(column).copied() else {
             return Err(cell_kind());
         };
-        let member = &self.members[member];
+        let member = self
+            .members
+            .get(member)
+            .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
         let count = member
             .rows
             .get(row)

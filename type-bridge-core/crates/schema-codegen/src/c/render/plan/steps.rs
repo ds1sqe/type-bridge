@@ -20,20 +20,28 @@ fn scalar_roles(model: &ModelProjection) -> bool {
 fn has_step_insert(model: &ModelProjection) -> bool {
     has_insert(model) && scalar_roles(model)
 }
-/// The one key field and its token index, when the model has exactly one.
-fn key(model: &ModelProjection) -> Option<(usize, &FieldTokenProjection)> {
-    match model
-        .query_tokens()
-        .fields()
-        .values()
-        .enumerate()
-        .filter(|(_, field)| field.is_key())
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        [(index, field)] => Some((*index, field)),
-        _ => None,
+/// Each projected field is owned by the model itself or inherited from an ancestor.
+fn key<'a>(
+    projection: &RuntimeProjection,
+    model: &'a ModelProjection,
+) -> Result<Option<(usize, &'a FieldTokenProjection)>, Diagnostic> {
+    let mut key = None;
+    for (index, field) in model.query_tokens().fields().values().enumerate() {
+        if field.is_key() && query::field_domain(projection, field)? != ValueTypeTag::DateTimeTz {
+            if key.is_some() {
+                return Ok(None);
+            }
+            key = Some((index, field));
+        }
     }
+    Ok(key)
+}
+
+fn has_subtypes(projection: &RuntimeProjection, model: &ModelProjection) -> bool {
+    projection
+        .models()
+        .values()
+        .any(|child| child.declaration().parent() == Some(model.id()))
 }
 fn textual(
     projection: &RuntimeProjection,
@@ -75,7 +83,10 @@ pub(super) fn symbols(
         for suffix in ["all", "where", "set", "delete", "rows", "at", "collect_at"] {
             symbols.push(name(model, suffix)?);
         }
-        if key(model).is_some() {
+        if has_subtypes(projection, model) && !model.declaration().is_abstract() {
+            symbols.push(name(model, "exact")?);
+        }
+        if key(projection, model)?.is_some() {
             symbols.push(name(model, "get")?);
         }
         if has_step_insert(model) {
@@ -138,8 +149,25 @@ pub(super) fn render(
             "{{ type_bridge_byte_view_t opener = {{(const uint8_t *){opener:?}, {}}}; status = type_bridge_plan_builder_type_token(p, &{token}, opener, &type); }}",
             opener.len()
         );
-        let all = name(model, "all")?;
-        let _ = writeln!(output, "/* Every {model} thing, subtypes included. */
+        let emit_exact = has_subtypes(projection, model) && !model.declaration().is_abstract();
+        let label = model.id().label().as_str();
+        for (suffix, mode, comment) in [
+            (
+                "all",
+                "SUBTYPES",
+                format_args!("Every {label} thing, subtypes included."),
+            ),
+            (
+                "exact",
+                "EXACT",
+                format_args!("Only things of exactly {label}."),
+            ),
+        ] {
+            if suffix == "exact" && !emit_exact {
+                continue;
+            }
+            let all = name(model, suffix)?;
+            let _ = writeln!(output, "/* {comment} */
 static inline type_bridge_status_t {all}(type_bridge_plan_builder_t *p, {handle} *out) {{
 type_bridge_generated_opaque_input_v1_t inputs[1]; size_t count = 0u; type_bridge_status_t status; uint32_t type = 0u; {handle} h;
 {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, p, 1u);
@@ -148,11 +176,12 @@ memset(out, 0, sizeof(*out)); if (p == NULL) return TYPE_BRIDGE_STATUS_INVALID_A
 memset(&h, 0, sizeof(h)); h.recording = p; h.model_ordinal = {token}.ordinal;
 {opened}
 if (status != TYPE_BRIDGE_STATUS_OK) return status;
-status = type_bridge_plan_step_thing(p, TYPE_BRIDGE_PLAN_STEP_SUBTYPES, type, &h.binding);
+status = type_bridge_plan_step_thing(p, TYPE_BRIDGE_PLAN_STEP_{mode}, type, &h.binding);
 memcpy(out, &h, sizeof(h));
 return status;
-}}", model = model.id().label().as_str());
-        if let Some((index, field)) = key(model) {
+}}");
+        }
+        if let Some((index, field)) = key(projection, model)? {
             let get = name(model, "get")?;
             let host = host_type(projection, field)?;
             let fence = if textual(projection, field)? {

@@ -6578,3 +6578,68 @@ done:
     }
     assert!(invocations > 0, "one strict C compiler is required");
 }
+
+#[cfg(unix)]
+#[test]
+fn generated_step_subtype_constructors_and_readers_match_the_schema() {
+    let emitter = CEmitter::new();
+    let (projection, authority) = projected_source(
+        include_str!("fixtures/c-step-family.yaml"),
+        &emitter.code_resources().unwrap(),
+    );
+    let package = emitter.emit(&projection, &authority).unwrap();
+    let stage = TempDirectory::new();
+    write_package(&package, stage.path());
+    let header = std::str::from_utf8(package.get("include/acme/models.h").unwrap()).unwrap();
+    for present in [
+        "party_get",
+        "person_get",
+        "lead_get",
+        "ticket_get",
+        "person_exact",
+        "person_at",
+        "lead_at",
+        "party_at",
+        "party_collect_at",
+        "person_collect_at",
+        "ticket_insert_many",
+        "ticket_put_many",
+    ] {
+        assert!(header.contains(&format!("acme_{present}(")), "{present}");
+    }
+    for absent in [
+        "party_exact",
+        "lead_exact",
+        "person_subtypes",
+        "asset_get",
+        "timed_get",
+        "staff_insert_many",
+        "staff_put_many",
+        "person_insert_many",
+        "person_put_many",
+    ] {
+        assert!(!header.contains(&format!("acme_{absent}(")), "{absent}");
+    }
+    let probe = stage.path().join("exact.c");
+    fs::write(
+        &probe,
+        "#include <acme/models.h>\nint probe(void) { return acme_party_exact(0, 0); }\n",
+    )
+    .unwrap();
+    let compiled = Command::new("cc")
+        .args([
+            "-std=c17",
+            "-pedantic-errors",
+            "-Werror",
+            "-fsyntax-only",
+            "-I",
+        ])
+        .arg(runtime_include())
+        .arg("-I")
+        .arg(stage.path().join("include"))
+        .arg(probe)
+        .output()
+        .unwrap();
+    assert!(!compiled.status.success());
+    assert!(String::from_utf8_lossy(&compiled.stderr).contains("acme_party_exact"));
+}

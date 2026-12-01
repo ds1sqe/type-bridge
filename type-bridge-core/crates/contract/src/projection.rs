@@ -720,6 +720,7 @@ pub fn c_model_suffixes(kind: TypeKind) -> impl Iterator<Item = String> {
                 "rows",
                 "at",
                 "collect_at",
+                "exact",
                 "insert_with",
                 "insert_rows",
             ],

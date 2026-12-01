@@ -424,6 +424,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_thing_key(
         run(builder, Some(out_thing), &[], |b| {
             let thing = match (b.type_id(type_id), b.field_id(field), b.step_value(value)) {
                 (Some(type_id), Some(field), Some(value)) => {
+                    // The subtype lookup switches here when the core supplies it.
                     Some(Thing::get(type_id, field.attribute().clone(), value))
                 }
                 _ => None,
