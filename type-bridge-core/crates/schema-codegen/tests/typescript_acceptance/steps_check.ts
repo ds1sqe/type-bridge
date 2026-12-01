@@ -1,7 +1,7 @@
 // The step surface over the acceptance package: each result type as an exact
 // equality, and every wrong call rejected (`@ts-expect-error`). Type-checked
 // only; the live suite runs the same shapes.
-import type { Database, MigrationTransaction } from "@type-bridge/node";
+import type { Binding, Database, Grouped, MigrationTransaction, Model } from "@type-bridge/node";
 import { Many } from "./generated_plan_idioms/src/index.js";
 import { Association, Person as Participant } from "./generated_query_complex/src/index.js";
 import { Chief, Observation, Roster, Staff, staffWeight } from "./generated_subtypes/src/index.js";
@@ -76,6 +76,24 @@ export async function steps(): Promise<void> {
   }
   Employee.where(Employee.identifier.eq("M1"));
   Manager.where(Manager.identifier.eq("M1"));
+  const employeeBinding = Employee.all();
+  type UnionBinding = Binding<Models.Employee, Models.EmployeeFields, Models.Employee>;
+  // @ts-expect-error the Employee row union cannot replace the binding's exact field owner
+  const wide: UnionBinding = employeeBinding;
+  // @ts-expect-error selecting just the reducer cannot widen its field owner either
+  const wideReducer: UnionBinding["reduce"] = employeeBinding.reduce;
+  // @ts-expect-error the model's where also requires its exact field owner
+  const wideModel: Model<Models.Employee, Models.EmployeeFields, "identifier", Models.Employee, true> = Employee;
+  // @ts-expect-error grouped reducers can only use fields of the original binding
+  const wideGroup: Grouped<Models.Rank, Models.Employee> = employeeBinding.groupBy(Employee.rank);
+  // @ts-expect-error Manager.rank belongs to Manager even though Employee declares rank
+  employeeBinding.where(Manager.rank.gt(1n));
+  // @ts-expect-error a parent binding cannot sort by a subtype's rank
+  employeeBinding.sort(Manager.rank);
+  // @ts-expect-error a parent binding cannot sum a subtype's rank
+  employeeBinding.reduce(sum(Manager.rank));
+  // @ts-expect-error a parent binding cannot group by a subtype's rank
+  employeeBinding.groupBy(Manager.rank);
   // @ts-expect-error even an inherited field belongs to the model it is spelled on
   Employee.where(Manager.identifier.eq("M1"));
   // @ts-expect-error a subtype-only predicate cannot filter the parent binding
@@ -87,7 +105,7 @@ export async function steps(): Promise<void> {
   // @ts-expect-error a parent binding cannot group by a subtype's field
   Party.all().groupBy(Employee.rank);
   // @ts-expect-error an update cannot read a subtype's field on the receiving binding
-  Employee.all().set({ partyName: Manager.managerNote });
+  employeeBinding.set({ partyName: Manager.managerNote });
   // @ts-expect-error a Party condition can also match outside Manager
   Manager.where(Party.identifier.eq("M1"));
   const parent = Party.where(Party.identifier.eq("M1"));

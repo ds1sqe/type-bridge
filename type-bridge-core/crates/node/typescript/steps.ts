@@ -153,16 +153,18 @@ export interface ReadRows<R> extends Rows<R, "read"> {
   offset(rows: number): ReadRows<R>;
   limit(rows: number): ReadRows<R>;
   exists(): Plan<boolean, "read">;
-  reduce<const A extends readonly Agg<unknown, never>[]>(...aggregates: A): Plan<AggOuts<A>, "read">;
+  reduce: Reduce<never>;
   groupBy<F extends Field<never, unknown, unknown>>(key: F): Grouped<GroupKey<F>, never>;
 }
 
 type GroupKey<F> = F extends { readonly [attrOf]: infer A } ? A : never;
 type AggOuts<A extends readonly unknown[]> = { -readonly [I in keyof A]: A[I] extends Agg<infer V, unknown> ? V : never };
+type Reduce<in S> = <const A extends readonly Agg<unknown, S>[]>(...aggregates: A) => Plan<AggOuts<A>, "read">;
+type GroupReduce<G, in S> = <const A extends readonly Agg<unknown, S>[]>(...aggregates: A) => Plan<[G, AggOuts<A>][], "read">;
 
 /** Rows grouped by one field; `S` as for {@link Pred}. */
 export interface Grouped<G, S> {
-  reduce<const A extends readonly Agg<unknown, S>[]>(...aggregates: A): Plan<[G, AggOuts<A>][], "read">;
+  reduce: GroupReduce<G, S>;
 }
 
 /** One reducer's output `V`; `S` as for {@link Pred}. */
@@ -212,28 +214,28 @@ type BulkWrites<M, F> = Extract<F[keyof F], Many<unknown, unknown> | Role<unknow
 
 /** A binding returning rows of `M`; `S` is the exact model declaring its fields. */
 export type Binding<M, F, S> = {
-  where(...conditions: Pred<S>[]): Binding<M, F, S>;
-  sort(...keys: SortTerm<S>[]): Binding<M, F, S>;
+  where: (...conditions: Pred<S>[]) => Binding<M, F, S>;
+  sort: (...keys: SortTerm<S>[]) => Binding<M, F, S>;
   offset(rows: number): Binding<M, F, S>;
   limit(rows: number): Binding<M, F, S>;
   /** Write the fields once per row and return the updated models. Use null to clear an optional field. */
-  set(values: SetInput<S, F>): Rows<M, "write">;
+  set: (values: SetInput<S, F>) => Rows<M, "write">;
   /** Delete the matched things; the plan answers their models as deleted snapshots. */
   delete(): Rows<M, "write">;
   /** Add players to the matched relations. */
   link(players: PlayerInput<F>): Rows<M, "write">;
   /** Remove players from the matched relations. */
   unlink(players: PlayerInput<F>): Rows<M, "write">;
-  reduce<const A extends readonly Agg<unknown, S>[]>(...aggregates: A): Plan<AggOuts<A>, "read">;
-  groupBy<G extends Field<S, unknown, unknown>>(key: G): Grouped<GroupKey<G>, S>;
-} & ReadRows<M> & Thing<M> & { readonly [N in keyof F]: FieldOn<never, F[N]> };
+  reduce: Reduce<S>;
+  groupBy: <G extends Field<S, unknown, unknown>>(key: G) => Grouped<GroupKey<G>, S>;
+} & Omit<ReadRows<M>, "reduce" | "groupBy"> & Thing<M> & { readonly [N in keyof F]: FieldOn<never, F[N]> };
 
 /** A generated model's value: field references and the ways to bind it. */
 export type Model<M, F, K extends keyof F | null, S, Concrete extends boolean> = { readonly [N in keyof F]: FieldOn<S, F[N]> } & {
   /** Match a stored thing by its provider IID. */
   readonly iid: { eq(iid: Iid): Pred<S> };
   /** Things of this model (or a subtype) satisfying every condition. */
-  where(...conditions: Pred<S>[]): Binding<M, F, S>;
+  where: (...conditions: Pred<S>[]) => Binding<M, F, S>;
   /** Every thing of this model (or a subtype). */
   all(): Binding<M, F, S>;
 } & (Concrete extends true ? BulkWrites<M, F> & {
