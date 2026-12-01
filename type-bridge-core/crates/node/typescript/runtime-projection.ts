@@ -1,7 +1,7 @@
 /// <reference types="node" preserve="true" />
 /** The connection policy and the proxy connection of generated packages. */
 export type { TimeoutMilliseconds } from "./timeouts.js";
-import { fireSteps, type Kind as StepKind, type Plan as StepPlan, type Results as StepResults, type Staged as StepStaged, type Tx as StepTx } from "./steps.js";
+import { bindStepPackage, connectionPackages, fireSteps, type Kind as StepKind, type Plan as StepPlan, type Results as StepResults, type Staged as StepStaged, type Tx as StepTx } from "./steps.js";
 import { normalizeTimeoutMilliseconds, type TimeoutMilliseconds } from "./timeouts.js";
 import { RawTransaction, type RawValue } from "./raw-query.js";
 import type { PlanAuthority } from "./index.js";
@@ -303,7 +303,8 @@ export class ProxyConnection {
    * handle's own (the connection's `answerLimits`) is clamped to it.
    */
   withLimits(limits: QueryExecutionResourceLimits): ProxyConnection {
-    return new ProxyConnection(planNativeCall(() => this.#native.withAnswerLimits(limits.nativeHandle())));
+    const derived = new ProxyConnection(planNativeCall(() => this.#native.withAnswerLimits(limits.nativeHandle())));
+    return bindStepPackage(derived, connectionPackages.get(this));
   }
 
   /** Fire a read plan in its own read transaction. */
@@ -311,7 +312,7 @@ export class ProxyConnection {
   /** Stage read plans in one read transaction; resolves to the results the block returns. */
   read<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<"read">) => S): Promise<StepResults<S>>;
   read(target: unknown): Promise<unknown> {
-    return fireSteps((kind) => proxyTransaction(this, kind), "read", target);
+    return fireSteps((kind) => proxyTransaction(this, kind), "read", target, connectionPackages.get(this));
   }
 
   /** Fire a plan in its own write transaction and commit it. */
@@ -319,7 +320,7 @@ export class ProxyConnection {
   /** Stage plans in one write transaction and commit; resolves to the results the block returns. */
   write<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<StepKind>) => S): Promise<StepResults<S>>;
   write(target: unknown): Promise<unknown> {
-    return fireSteps((kind) => proxyTransaction(this, kind), "write", target);
+    return fireSteps((kind) => proxyTransaction(this, kind), "write", target, connectionPackages.get(this));
   }
 
 

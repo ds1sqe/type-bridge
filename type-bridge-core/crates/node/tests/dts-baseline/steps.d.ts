@@ -320,6 +320,9 @@ export interface StepPackage {
     /** A model cell. */
     model(cell: readonly unknown[]): object;
 }
+/** The generated factories and their derived handles retain the issuing package. */
+export declare const connectionPackages: WeakMap<object, StepPackage>;
+export declare function bindStepPackage<C extends object>(connection: C, pkg: StepPackage | undefined): C;
 /** @internal One generated field. */
 export interface StepFieldSpec {
     /** Attribute label. */
@@ -378,5 +381,5 @@ export declare function cross<A, B>(left: Thing<A> & ReadRows<A>, right: Thing<B
 /**
  * @internal Fire a plan or synchronous block on an owned or borrowed transaction.
  */
-export declare function fireSteps(connection: ((kind: Kind) => StagedTransaction | Promise<StagedTransaction>) | NativeTransactionContext, kind: Kind, target: unknown): Promise<unknown>;
+export declare function fireSteps(connection: ((kind: Kind) => StagedTransaction | Promise<StagedTransaction>) | NativeTransactionContext, kind: Kind, target: unknown, pkg?: StepPackage): Promise<unknown>;
 export {};

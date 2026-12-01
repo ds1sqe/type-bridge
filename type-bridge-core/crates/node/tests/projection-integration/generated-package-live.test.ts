@@ -2427,7 +2427,7 @@ test("native steps under a generated projection answer models directly and over 
   }
 });
 
-test("generated step values read, write and stage directly and over the proxy", { timeout: 360_000 }, async () => {
+test("generated step values read, write and stage directly and over the proxy", { timeout: 360_000 }, async (t) => {
   // The fired program is a TRACE record, and subscriber filters are fixed at
   // native initialization: run in a child with TRACE enabled.
   if (process.env.TYPE_BRIDGE_STEP_VALUES_TEST_CHILD !== "1") {
@@ -2464,6 +2464,37 @@ test("generated step values read, write and stage directly and over the proxy", 
     setDebugListener((event: { name: string; fields: Record<string, unknown> }) => {
       if (event.name === "type_bridge.plan.program" && typeof event.fields.program === "string") {
         programs.push(JSON.parse(event.fields.program));
+      }
+    });
+
+    await t.test("foreign step values are refused before a program fires", async () => {
+      const foreignDir = resolve(stage, "step-foreign");
+      run("cargo", ["run", "--quiet", "--locked", "-p", "type-bridge-schema-codegen", "--example", "emit_typescript_acceptance",
+        "--", resolve(CORE, "crates/schema-codegen/tests/typescript_acceptance/schema-ordered.yaml"), foreignDir], CORE);
+      run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["-p", "tsconfig.json"], foreignDir);
+      const foreign = await import(pathToFileURL(resolve(foreignDir, "dist/index.js")).href);
+      const other = foreign.Person.get("other");
+      const mismatch = { code: "generated_token_package_mismatch", category: "integrity" };
+      assert.throws(() => Interaction.insert({ identifier: "x", actor: other, target: Person.get("p") }), mismatch);
+      assert.throws(() => Person.where(foreign.Person.identifier.eq("p")), mismatch);
+      assert.throws(() => Person.where(foreign.Person.tag.eq("foreign-only")), mismatch);
+      assert.throws(() => select(Person.all(), other), mismatch);
+
+      const direct = generated.connect(new generated.DirectConnectionPolicy(TYPEDB_ADDRESS, INTG_DATABASE, {
+        username: TYPEDB_USERNAME, password: TYPEDB_PASSWORD, httpPort: TYPEDB_HTTP_PORT,
+        ...(process.env.TYPEDB_TLS_ROOT_CA === undefined ? {} : { tls: "custom_root", tlsRootCa: process.env.TYPEDB_TLS_ROOT_CA }),
+      }));
+      try {
+        const write = other.set({ score: 1n });
+        for (const connection of [direct, proxy]) {
+          await assert.rejects(connection.write(write), mismatch);
+          const limited = connection.withLimits(new generated.QueryExecutionResourceLimits({ items: 1n }));
+          await assert.rejects(limited.read((tx: any) => [tx.stage(Person.all().count()), tx.stage(other)]), mismatch);
+        }
+        await debug.flush();
+        assert.deepEqual(programs, []);
+      } finally {
+        direct.close();
       }
     });
 

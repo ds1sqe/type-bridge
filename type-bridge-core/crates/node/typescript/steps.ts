@@ -305,6 +305,18 @@ export interface StepPackage {
   model(cell: readonly unknown[]): object;
 }
 
+/** The generated factories and their derived handles retain the issuing package. */
+export const connectionPackages = new WeakMap<object, StepPackage>();
+export function bindStepPackage<C extends object>(connection: C, pkg: StepPackage | undefined): C {
+  if (pkg !== undefined) connectionPackages.set(connection, pkg);
+  return connection;
+}
+
+function inPackage<T extends { readonly pkg: StepPackage }>(value: T, expected: StepPackage | undefined): T {
+  if (expected !== undefined && value.pkg !== expected) throw tableError("generated_token_package_mismatch");
+  return value;
+}
+
 /** @internal One generated field. */
 export interface StepFieldSpec {
   /** Attribute label. */
@@ -349,31 +361,21 @@ const COMPARATORS = {
 
 class StepPred {
   declare readonly [selfOf]: unknown;
-  constructor(readonly lower: (self: NativeStepThing) => NativeStepCondition) {}
+  constructor(readonly pkg: StepPackage, readonly lower: (self: NativeStepThing) => NativeStepCondition) {}
   and(other: StepPred): StepPred {
-    return new StepPred((self) => call(() => native().NodeStepCondition.all([this.lower(self), other.lower(self)])));
+    return new StepPred(this.pkg, (self) => call(() => native().NodeStepCondition.all([this.lower(self), inPackage(other, this.pkg).lower(self)])));
   }
   or(other: StepPred): StepPred {
-    return new StepPred((self) => call(() => native().NodeStepCondition.any([this.lower(self), other.lower(self)])));
+    return new StepPred(this.pkg, (self) => call(() => native().NodeStepCondition.any([this.lower(self), inPackage(other, this.pkg).lower(self)])));
   }
   not(): StepPred {
-    return new StepPred((self) => call(() => this.lower(self).not()));
+    return new StepPred(this.pkg, (self) => call(() => this.lower(self).not()));
   }
 }
 
-const iid = Object.freeze({
-  eq(value: Iid): StepPred {
-    if (!(value instanceof Iid)) throw new TypeError("IID arguments require Iid values");
-    return new StepPred((self) => call(() => {
-      const literal = native().NodeStepValue.literal("string", value.toString());
-      return self.iid().compare("equal", literal);
-    }));
-  },
-});
-
 /** An expression's native value, or a host value of plan type `kind` as a literal. */
 function operand(pkg: StepPackage, kind: string, value: unknown, self: Self): NativeStepValue {
-  if (value instanceof StepExpr) return value.lower(self);
+  if (value instanceof StepExpr) return inPackage(value, pkg).lower(self);
   const literal = pkg.literal(kind, value);
   return call(() => native().NodeStepValue.literal(kind, literal));
 }
@@ -388,7 +390,7 @@ class StepExpr {
   ) {}
 
   compare(comparator: string, other: unknown): StepPred {
-    return new StepPred((self) => call(() => this.lower(self).compare(comparator, operand(this.pkg, this.kind, other, self))));
+    return new StepPred(this.pkg, (self) => call(() => this.lower(self).compare(comparator, operand(this.pkg, this.kind, other, self))));
   }
 
   arith(op: string, other: unknown): StepExpr {
@@ -427,7 +429,7 @@ class StepField extends StepExpr {
     return `<plan field ${owner.label}.${attribute}>`;
   }
   isPresent(): StepPred {
-    return new StepPred((self) => call(() => (this.thing ?? self).has(this.spec.attribute)));
+    return new StepPred(this.pkg, (self) => call(() => (this.thing ?? self).has(this.spec.attribute)));
   }
   desc(): StepSortKey {
     return new StepSortKey(this, "descending");
@@ -441,9 +443,9 @@ class StepSortKey {
 }
 
 class StepRole {
-  constructor(readonly role: string, readonly thing: NativeStepThing | null) {}
+  constructor(readonly pkg: StepPackage, readonly role: string, readonly thing: NativeStepThing | null) {}
   eq(player: { readonly thing: NativeStepThing }): StepPred {
-    return new StepPred((self) => call(() => (this.thing ?? self).links(this.role, thingOf(player))));
+    return new StepPred(this.pkg, (self) => call(() => (this.thing ?? self).links(this.role, thingOf(player, this.pkg))));
   }
 }
 
@@ -451,8 +453,8 @@ function isThing(value: unknown): value is StepBinding | StepInserted | StepInse
   return value instanceof StepBinding || value instanceof StepInserted || value instanceof StepInsertedRows;
 }
 
-function thingOf(value: unknown): NativeStepThing {
-  if (isThing(value)) return value.thing;
+function thingOf(value: unknown, pkg: StepPackage): NativeStepThing {
+  if (isThing(value)) return inPackage(value, pkg).thing;
   throw new TypeError("expected a model binding or insert");
 }
 
@@ -462,7 +464,7 @@ export function stepFunction<V>(
 ): Expr<never, V> {
   return new StepExpr(pkg, kind, (self) => call(() => {
     const values = args.map(([domain, value]) => domain === null
-      ? native().NodeStepValue.thing(thingOf(value))
+      ? native().NodeStepValue.thing(thingOf(value, pkg))
       : operand(pkg, domain, value, self));
     return native().NodeStepValue.function(name, values);
   })) as unknown as Expr<never, V>;
@@ -545,7 +547,7 @@ class StepRows extends StepPlan {
   /** The thing a class field in a reducer means: a binding's own. */
   protected receiver(): Self { return null; }
   sort(...keys: readonly (StepExpr | StepSortKey)[]): StepRows {
-    return this.window((step) => sorted(step, keys, null));
+    return this.window((step) => sorted(step, keys, this.receiver(), this.pkg));
   }
   offset(rows: number): StepRows { return this.window((step) => call(() => step.offset(rows))); }
   limit(rows: number): StepRows { return this.window((step) => call(() => step.limit(rows))); }
@@ -564,7 +566,7 @@ class StepRows extends StepPlan {
   reduce(...aggregates: readonly StepAgg[]): StepPlan {
     return new StepPlan(
       this.pkg,
-      () => reduced(this.build(), [], aggregates, this.receiver()),
+      () => reduced(this.build(), [], aggregates, this.receiver(), this.pkg),
       (outcome, pkg) => decodeValues(outcome.rows?.[0] ?? [], aggregates, pkg),
       "values",
     );
@@ -573,7 +575,7 @@ class StepRows extends StepPlan {
     return {
       reduce: (...aggregates: readonly StepAgg[]) => new StepPlan(
         this.pkg,
-        () => reduced(this.build(), [key], aggregates, this.receiver()),
+        () => reduced(this.build(), [key], aggregates, this.receiver(), this.pkg),
         (outcome, pkg) => (outcome.rows ?? []).map((row) => [
           row[0] === null ? null : pkg.attribute(key.spec.attributeType, row[0]),
           decodeValues(row.slice(1), aggregates, pkg),
@@ -584,17 +586,17 @@ class StepRows extends StepPlan {
   }
 }
 
-function sorted(step: NativeStep, keys: readonly (StepExpr | StepSortKey)[], self: Self): NativeStep {
-  const values = keys.map((key) => (key instanceof StepSortKey ? key.expr : key).lower(self));
+function sorted(step: NativeStep, keys: readonly (StepExpr | StepSortKey)[], self: Self, pkg: StepPackage): NativeStep {
+  const values = keys.map((key) => inPackage(key instanceof StepSortKey ? key.expr : key, pkg).lower(self));
   const directions = keys.map((key) => (key instanceof StepSortKey ? key.direction : "ascending"));
   return call(() => step.sort(values, directions));
 }
 
-function reduced(step: NativeStep, groups: readonly StepExpr[], aggregates: readonly StepAgg[], self: Self): NativeStep {
+function reduced(step: NativeStep, groups: readonly StepExpr[], aggregates: readonly StepAgg[], self: Self, pkg: StepPackage): NativeStep {
   return call(() => step.reduce(
-    groups.map((group) => group.lower(self)),
+    groups.map((group) => inPackage(group, pkg).lower(self)),
     aggregates.map((aggregate) => aggregate.reducer),
-    aggregates.map((aggregate) => aggregate.input?.lower(self) ?? null),
+    aggregates.map((aggregate) => aggregate.input === null ? null : inPackage(aggregate.input, pkg).lower(self)),
   ));
 }
 
@@ -667,7 +669,7 @@ class StepBinding extends StepRows {
   where(...conditions: readonly StepPred[]): StepBinding {
     let thing = this.thing;
     for (const condition of conditions) {
-      const lowered = condition.lower(thing);
+      const lowered = inPackage(condition, this.pkg).lower(thing);
       thing = call(() => thing.and(lowered));
     }
     return this.model.binding(thing, this.windows);
@@ -677,9 +679,6 @@ class StepBinding extends StepRows {
     return this.model.binding(this.thing, [...this.windows, apply]);
   }
   protected override receiver(): Self { return this.thing; }
-  override sort(...keys: readonly (StepExpr | StepSortKey)[]): StepBinding {
-    return this.window((step) => sorted(step, keys, this.thing));
-  }
   override offset(rows: number): StepBinding { return this.window((step) => call(() => step.offset(rows))); }
   override limit(rows: number): StepBinding { return this.window((step) => call(() => step.limit(rows))); }
 
@@ -717,7 +716,7 @@ class StepBinding extends StepRows {
   private players(players: Readonly<Record<string, unknown>>, unlink: boolean): StepRows {
     const entries = Object.entries(players).filter(([, player]) => player !== undefined);
     return this.written((step) => entries.reduce(
-      (current, [name, player]) => call(() => current.link(this.thing, this.model.role(name).role, thingOf(player), unlink)),
+      (current, [name, player]) => call(() => current.link(this.thing, this.model.role(name).role, thingOf(player, this.pkg), unlink)),
       step,
     ));
   }
@@ -772,7 +771,7 @@ class StepModel {
     }
     for (const [name, role] of Object.entries(spec.roles)) {
       Object.defineProperty(Bound.prototype, name, {
-        get(this: StepBinding) { return new StepRole(role.role, this.thing); },
+        get(this: StepBinding) { return new StepRole(pkg, role.role, this.thing); },
       });
     }
     this.bindingClass = Bound;
@@ -817,7 +816,7 @@ class StepModel {
       if (value === undefined) continue;
       if (Object.hasOwn(this.spec.roles, name)) {
         roles.push(this.role(name).role);
-        things.push(thingOf(value));
+        things.push(thingOf(value, this.pkg));
         matched = true;
         continue;
       }
@@ -863,7 +862,15 @@ export function defineModel<M, F, K extends keyof F | null, Concrete extends boo
   const model = new StepModel(pkg, spec);
   const value: Record<string, unknown> = {
     ...members,
-    iid,
+    iid: Object.freeze({
+      eq(value: Iid): StepPred {
+        if (!(value instanceof Iid)) throw new TypeError("IID arguments require Iid values");
+        return new StepPred(pkg, (self) => call(() => {
+          const literal = native().NodeStepValue.literal("string", value.toString());
+          return self.iid().compare("equal", literal);
+        }));
+      },
+    }),
     where: (...conditions: StepPred[]) => model.matching(conditions),
     all: () => model.matching([]),
   };
@@ -874,7 +881,7 @@ export function defineModel<M, F, K extends keyof F | null, Concrete extends boo
   }
   if (spec.key !== null) value["get"] = (key: unknown) => model.get(key);
   for (const [name, field] of Object.entries(spec.fields)) value[name] = new StepField(pkg, field, null);
-  for (const [name, role] of Object.entries(spec.roles)) value[name] = new StepRole(role.role, null);
+  for (const [name, role] of Object.entries(spec.roles)) value[name] = new StepRole(pkg, role.role, null);
   return Object.freeze(value) as unknown as Model<M, F, K, Concrete>;
 }
 
@@ -890,7 +897,7 @@ export function plan(...steps: readonly unknown[]): unknown {
   const last = plans.at(-1);
   if (last === undefined) throw new TypeError("plan(...) needs a step");
   const build = () => {
-    const built = plans.map((step) => step.build());
+    const built = plans.map((step) => inPackage(step, last.pkg).build());
     return call(() => native().stepPlan(built));
   };
   if (last instanceof StepInserted) {
@@ -930,17 +937,18 @@ function columnsOf(columns: readonly unknown[]): { kinds: string[]; things: (Nat
   const values: (NativeStepValue | null)[] = [];
   const decoders: CellDecoder[] = [];
   for (const column of columns as readonly ColumnValue[]) {
-    if (column instanceof StepModelColumn) {
-      kinds.push(column.kind); things.push(column.binding.thing); values.push(null);
-      decoders.push(column.kind === "collect" ? collectedModelCell : optionalModelCell); pkg ??= column.binding.pkg;
-    } else if (isThing(column)) {
-      kinds.push("model"); things.push(column.thing); values.push(null);
-      decoders.push(modelCell); pkg ??= column.pkg;
-    } else if (column instanceof StepExpr) {
-      kinds.push("value"); things.push(null); values.push(column.lower(null));
-      decoders.push(valueCell(column.kind)); pkg ??= column.pkg;
-    } else {
+    const source = column instanceof StepModelColumn ? column.binding : column;
+    if (!(source instanceof StepExpr) && !isThing(source)) {
       throw new TypeError("a column is a binding, optional(binding), collect(binding) or a value");
+    }
+    pkg = inPackage(source, pkg).pkg;
+    if (source instanceof StepExpr) {
+      kinds.push("value"); things.push(null); values.push(source.lower(null));
+      decoders.push(valueCell(source.kind));
+    } else {
+      const kind = column instanceof StepModelColumn ? column.kind : "model";
+      kinds.push(kind); things.push(source.thing); values.push(null);
+      decoders.push(kind === "model" ? modelCell : kind === "collect" ? collectedModelCell : optionalModelCell);
     }
   }
   if (pkg === undefined) throw new TypeError("select(...) needs a column");
@@ -975,6 +983,7 @@ export async function fireSteps(
   connection: ((kind: Kind) => StagedTransaction | Promise<StagedTransaction>) | NativeTransactionContext,
   kind: Kind,
   target: unknown,
+  pkg?: StepPackage,
 ): Promise<unknown> {
   const block = typeof target === "function";
   // Every staged plan fires, in staging order; a block returns the ones
@@ -1004,7 +1013,7 @@ export async function fireSteps(
     staged.push(new StagedPlan(stageOf(target)));
     returned = staged;
   }
-  const programs = staged.map((entry) => entry.plan.program());
+  const programs = staged.map((entry) => inPackage(entry.plan, pkg).program());
   function results(outcomeAt: (index: number) => string): unknown {
     const values = returned.map((entry) => {
       const outcome = JSON.parse(outcomeAt(staged.indexOf(entry))) as Outcome;

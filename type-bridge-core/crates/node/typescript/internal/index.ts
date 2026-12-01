@@ -11,6 +11,7 @@ export * from "./staged-transaction.js";
 export * from "./staging.js";
 export * from "./eager.js";
 export {
+  bindStepPackage,
   defineModel,
   fireSteps,
   stepFunction,

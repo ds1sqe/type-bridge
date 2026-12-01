@@ -47,7 +47,7 @@ export {
 import type { ExecutionProgramExplanation, PlanAuthority } from "@type-bridge/node";
 import type { Database, Model as StepModel } from "@type-bridge/node";
 import { Iid } from "@type-bridge/node";
-import { defineModel as defineStepModel, type StepFieldSpec, type StepPackage, type StepRoleSpec } from "@type-bridge/node/internal";
+import { bindStepPackage, defineModel as defineStepModel, type StepFieldSpec, type StepPackage, type StepRoleSpec } from "@type-bridge/node/internal";
 import { Pending, StagedTransaction } from "@type-bridge/node/internal";
 import { Plan, Handle as PlanHandle, Value as PlanValue, Expr as PlanExpr, PlanInput, planFieldToken, planMatch, planInsert, planInsertMany, type FieldToken as AuthoringFieldToken, type PlanModelAuthoring } from "@type-bridge/node/internal";
 export { Iid, Plan, PlanHandle, PlanValue, PlanExpr, PlanInput, planMatch, planInsertMany };
@@ -2614,7 +2614,7 @@ export function connect(
   if (!(policy instanceof DirectConnectionPolicy)) {
     throw new TypeError("connect requires this generated package's DirectConnectionPolicy");
   }
-  return policy.__connect(requireProjection(), cancellation);
+  return bindStepPackage(policy.__connect(requireProjection(), cancellation), __stepPackage);
 }
 
 function requireQueryAuthority(): PlanAuthority {
@@ -3786,7 +3786,7 @@ export function connectProxy(
   endpoint: string,
   options: ProxyConnectionOptions = {},
 ): Promise<ProxyConnection> {
-  return ProxyConnection.connect(requireQueryAuthority(), endpoint, options);
+  return ProxyConnection.connect(requireQueryAuthority(), endpoint, options).then(connection => bindStepPackage(connection, __stepPackage));
 }
 
 /** Bind one connection to the session's executor. The only connection-kind branch. */
