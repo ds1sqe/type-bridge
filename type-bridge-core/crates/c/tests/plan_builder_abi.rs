@@ -2367,20 +2367,16 @@ fn typed_step_conditions_refine_things_and_refuse_poison_and_other_plans() {
             assert!(statement.contains(part), "{part} in {statement}");
         }
 
-        // A condition made without a plan, or on another plan, fails the
-        // plan where it is used, and the statement is refused when fired.
-        let poisoned = type_bridge_plan_step_not(ptr::null_mut(), every[0]);
-        for (condition, expected) in [
-            (poisoned, "c_plan_constructor_missing_builder"),
-            (every[0], "c_plan_builder_id_unknown"),
-        ] {
+        let refused = |make_condition: &dyn Fn(*mut Builder) -> TypeBridgePlanCondition,
+                       expected: &str| {
             let p = step_plan(&package);
             let ty = p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("item"), out));
             let item = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, ty, out));
+            let condition = make_condition(p.0);
             let item = p.id(|b, out| type_bridge_plan_step_thing_and(b, item, condition, out));
             let rows = p.step(|b, out| type_bridge_plan_step_of(b, item, out));
             let (mut bytes, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
-            assert_ne!(
+            assert_eq!(
                 type_bridge_plan_step_explain(
                     p.0,
                     &rows,
@@ -2389,11 +2385,24 @@ fn typed_step_conditions_refine_things_and_refuse_poison_and_other_plans() {
                     &mut bytes,
                     &mut diagnostics
                 ),
-                TypeBridgeStatus::Ok
+                TypeBridgeStatus::InvalidArgument
             );
             assert!(bytes.is_null());
             assert_eq!(take_code(diagnostics), expected);
-        }
+        };
+        refused(
+            &|_| type_bridge_plan_step_not(ptr::null_mut(), every[0]),
+            "c_plan_constructor_missing_builder",
+        );
+        refused(&|_| every[0], "c_plan_builder_id_unknown");
+        refused(
+            &|b| type_bridge_plan_step_any(b, ptr::null(), 0),
+            "empty_predicate",
+        );
+        refused(
+            &|b| type_bridge_plan_step_all(b, ptr::null(), 0),
+            "empty_predicate",
+        );
     }
 }
 
