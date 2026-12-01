@@ -14,7 +14,7 @@ attribute stock, value integer; attribute price, value integer;
 attribute tag, value integer; attribute balance, value integer;
 attribute amount, value integer; attribute ticket, value integer;
 entity item, owns item-id @key, owns stock, owns price, owns tag @card(0..3), plays sale:goods;
-entity buyer, owns buyer-id @key, owns balance, plays sale:buyer;
+entity buyer, owns buyer-id @key, owns balance, owns stock, plays sale:buyer;
 entity note, owns amount;
 relation sale, owns ticket @key, relates buyer, relates goods @card(0..3);"#;
 
@@ -32,7 +32,7 @@ entities:
   item:
     owns: {item-id: {key: true}, stock: {}, price: {}, tag: {card: {min: 0, max: 3}}}
   buyer:
-    owns: {buyer-id: {key: true}, balance: {}}
+    owns: {buyer-id: {key: true}, balance: {}, stock: {}}
   note:
     owns: {amount: {}}
 relations:
@@ -73,7 +73,7 @@ pub async fn reset(db: &Database) {
         $n isa note, has amount 200;
         $a isa item, has item-id 1, has price 4, has stock 10, has tag 6, has tag 7;
         $b isa item, has item-id 2, has price 4, has stock 20, has tag 6, has tag 7;
-        $x isa buyer, has buyer-id 1, has balance 100;
+        $x isa buyer, has buyer-id 1, has balance 100, has stock 9;
         $y isa buyer, has buyer-id 2, has balance 200;
         $s0 isa sale, has ticket 0, links (buyer:$x, goods:$a, goods:$b);
         $s1 isa sale, has ticket 1, links (buyer:$x);
@@ -139,6 +139,7 @@ pub async fn snapshot(db: &Database) -> Snapshot {
                 "buyer" => Model::Buyer {
                     id: key("buyer-id"),
                     balance: key("balance"),
+                    stock: numbers("stock").first().copied(),
                 },
                 "note" => Model::Note(key("amount")),
                 "sale" => {
@@ -230,6 +231,7 @@ pub fn model(
         Some("buyer") => Model::Buyer {
             balance: num(&cell[3])?,
             id: num(&cell[4])?,
+            stock: (!cell[5].is_null()).then(|| num(&cell[5])).transpose()?,
         },
         Some("note") => Model::Note(num(&cell[3])?),
         Some("sale") => {

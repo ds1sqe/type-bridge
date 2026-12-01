@@ -92,7 +92,12 @@ fn decode(rows: Json, before: &Snapshot, after: &Snapshot, c: &Case) -> Result<A
             rows["value"].as_u64().ok_or_else(bad)? as usize
         )),
         Some("exists") => Ok(Answer::Exists(rows["value"].as_bool().ok_or_else(bad)?)),
-        Some("rows") if matches!(c.end, cases::End::Reduce | cases::End::Sum) => {
+        Some("rows")
+            if matches!(
+                c.end,
+                cases::End::Reduce | cases::End::Sum | cases::End::SumPinnedStock
+            ) =>
+        {
             let values = rows["rows"].as_array().ok_or_else(bad)?;
             if values.len() != 1 || values[0].as_array().map(Vec::len) != Some(1) {
                 return Err(bad());
@@ -156,6 +161,8 @@ fn build(
 fn build_decisions_match_the_oracle() {
     let (installed, _) = fixture::projection();
     let registry = installed.manager_registry().unwrap();
+    let mut applicable = BTreeSet::new();
+    let mut sole = BTreeSet::new();
     for case in cases::cases(3) {
         let actual = build(
             &case,
@@ -166,14 +173,36 @@ fn build_decisions_match_the_oracle() {
         .err()
         .map(|d| d.code().as_str());
         match oracle::evaluate(&case) {
-            Decision::Refuse { codes, .. } => assert!(
-                actual.is_some_and(|code| codes.contains(code)),
-                "{}: expected {codes:?}, got {actual:?}",
-                case.name
-            ),
+            Decision::Refuse { codes, .. } => {
+                applicable.extend(&codes);
+                if codes.len() == 1 {
+                    sole.extend(&codes);
+                }
+                assert!(
+                    actual.is_some_and(|code| codes.contains(code)),
+                    "{}: expected {codes:?}, got {actual:?}",
+                    case.name
+                );
+            }
             Decision::Run(_) | Decision::FirstByIid(_) => assert_eq!(actual, None, "{}", case.name),
         }
     }
+    assert_eq!(
+        applicable, sole,
+        "every refusal must be isolated by a statement"
+    );
+    assert_eq!(
+        sole,
+        BTreeSet::from([
+            "query_plan_fetch_delete_prefix",
+            "query_plan_fetch_not_last",
+            "query_plan_step_field_presence",
+            "query_plan_step_get_non_key",
+            "query_plan_step_write_multiplies",
+            "query_plan_step_write_value",
+            "query_plan_write_binding_not_fresh",
+        ])
+    );
 }
 
 #[test]
@@ -359,7 +388,7 @@ async fn enumerate(db: &Database, name: &str) -> (usize, usize) {
 #[ignore = "requires a live TypeDB"]
 async fn step_differential() {
     use futures::FutureExt;
-    let name = format!("tb270_p3_diff_{}", uuid::Uuid::new_v4().simple());
+    let name = staged_live::database_name("diff");
     let db = staged_live::connect(&name).await;
     db.create_database().await.unwrap();
     let result = std::panic::AssertUnwindSafe(enumerate(&db, &name))

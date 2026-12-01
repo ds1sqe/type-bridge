@@ -57,13 +57,18 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
     let uses_a = c.ops.iter().any(|op| {
         !matches!(
             op,
-            Insert(Read::Literal | Read::Other) | Put(Read::Literal | Read::Other)
+            Insert(Read::Literal | Read::Other)
+                | Put(Read::Literal | Read::Other)
+                | CopyStockToPrice
+                | CopyIdToPrice
+                | CopyStockToBalance
         )
     });
     let uses_b = c.ops.iter().any(|op| {
         matches!(
             op,
             Charge
+                | CopyStockToBalance
                 | Purchase
                 | PutSale
                 | Set(Read::Other)
@@ -77,6 +82,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
                 .compare(GreaterOrEqual, &a.field(attr("price"))),
         );
     }
+    let second = || Thing::get(ty("item"), attr("item-id"), number(2));
     let mut steps = vec![];
     if let Some(floor) = c.filter {
         let gate = Thing::exact(ty("buyer"));
@@ -124,6 +130,24 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
                 a.set(vec![(owns("item", "stock"), val(r))]),
                 a.clone(),
                 "item-id",
+            ),
+            CopyStockToPrice | CopyIdToPrice => {
+                let field = if *op == CopyStockToPrice {
+                    "stock"
+                } else {
+                    "item-id"
+                };
+                let t = second();
+                (
+                    t.set(vec![(owns("item", "price"), t.field(attr(field)))]),
+                    t,
+                    "item-id",
+                )
+            }
+            CopyStockToBalance => (
+                b.set(vec![(owns("buyer", "balance"), b.field(attr("stock")))]),
+                b.clone(),
+                "buyer-id",
             ),
             Delete => (a.delete(), a.clone(), "item-id"),
             Clear => (a.unset(vec![owns("item", "stock")]), a.clone(), "item-id"),
@@ -212,6 +236,14 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             s = window(s, &last, key);
         }
     }
+    if c.window == Window::BuyerStock {
+        last = b;
+        key = "stock";
+        s = last
+            .step()
+            .sort(vec![(last.field(attr(key)), OrderDirection::Ascending)])
+            .limit(2);
+    }
     match c.end {
         End::Models | End::Select | End::SelectItem | End::Pair => s,
         End::Count => s.count(),
@@ -219,6 +251,14 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
         End::First => s.first(),
         End::One => s.one(),
         End::Sum => s.reduce(vec![], vec![(Reducer::Sum, Some(last.field(attr(key))))]),
+        End::SumPinnedStock => s.reduce(
+            vec![],
+            vec![(Reducer::Sum, Some(second().field(attr("stock"))))],
+        ),
+        End::GroupStock => s.reduce(
+            vec![last.field(attr("stock"))],
+            vec![(Reducer::Count, None)],
+        ),
         End::Reduce => s.reduce(vec![], vec![(Reducer::Count, None)]),
     }
 }

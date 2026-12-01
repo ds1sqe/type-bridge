@@ -13,6 +13,7 @@ pub enum Model {
     Buyer {
         id: i64,
         balance: i64,
+        stock: Option<i64>,
     },
     Note(i64),
     Sale {
@@ -51,6 +52,7 @@ pub fn seed() -> Vec<Model> {
         rows.push(Model::Buyer {
             id,
             balance: 100 * id,
+            stock: (id == 1).then_some(9),
         });
     }
     // Every link stage gets its own empty role, unlink removes a seeded role.

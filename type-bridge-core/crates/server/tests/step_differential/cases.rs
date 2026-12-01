@@ -26,6 +26,10 @@ pub enum Op {
     Charge,
     Purchase,
     PutSale,
+    /// Read a field of the separately keyed item 2.
+    CopyStockToPrice,
+    CopyIdToPrice,
+    CopyStockToBalance,
 }
 #[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pin {
@@ -41,6 +45,7 @@ pub enum Window {
     After,
     Between,
     AfterInput,
+    BuyerStock,
 }
 #[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum End {
@@ -49,6 +54,8 @@ pub enum End {
     SelectItem,
     Pair,
     Sum,
+    SumPinnedStock,
+    GroupStock,
     First,
     One,
     Count,
@@ -107,6 +114,12 @@ pub fn cases(n: usize) -> Vec<Case> {
         Witness("after-put", &[Put(Literal), Insert(Literal)], (All, All), Option::None, None, Count),
         Witness("before-put", &[Set(Literal), Put(Literal)], (Key, All), Option::None, None, Count),
         Witness("three-plus-clear", &[Set(Literal), Insert(Own), Link, Clear], (All, All), Option::None, None, Count),
+        Witness("unbounded-writer-keyed-reader", &[Set(Literal), CopyStockToPrice], (All, All), Option::None, None, Count),
+        Witness("unbounded-writer-keyed-sum", &[Set(Literal)], (All, All), Option::None, None, SumPinnedStock),
+        Witness("distinct-item-keys", &[Set(Literal), CopyStockToPrice], (Key, All), Option::None, None, Count),
+        Witness("distinct-item-keys-sum", &[Set(Literal)], (Key, All), Option::None, None, SumPinnedStock),
+        Witness("different-field", &[Set(Literal), CopyIdToPrice], (All, All), Option::None, None, Count),
+        Witness("unrelated-stock-owners", &[Set(Literal), CopyStockToBalance], (All, Key), Option::None, None, Count),
         Witness("non-key", &[Set(Literal)], (NonKey, All), Option::None, None, Models),
     ];
     let mut cases: Vec<_> = named
@@ -121,6 +134,18 @@ pub fn cases(n: usize) -> Vec<Case> {
             end,
         })
         .collect();
+
+    for end in [Count, Reduce, Sum, GroupStock] {
+        cases.push(Case {
+            name: format!("nullable-buyer-stock/{end:?}"),
+            ops: vec![],
+            a: All,
+            b: All,
+            filter: Option::None,
+            window: BuyerStock,
+            end,
+        });
+    }
 
     fn grow(cases: &mut Vec<Case>, ops: &mut Vec<Op>, budget: usize) {
         let mut choices = vec![Delete, Link, Clear, Unlink, Set(Increment)];

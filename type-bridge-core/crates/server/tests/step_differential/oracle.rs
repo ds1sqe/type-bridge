@@ -60,6 +60,7 @@ fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
                 _ => false,
             },
             Charge => balance_written,
+            CopyStockToPrice => stock_written && c.a != Pin::Key,
             _ => false,
         };
         if reads_written {
@@ -67,6 +68,12 @@ fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
         }
         stock_written |= matches!(op, Set(_) | Clear);
         balance_written |= matches!(op, Charge);
+    }
+    if c.end == End::SumPinnedStock && stock_written && c.a != Pin::Key {
+        refuse(3, "query_plan_step_write_value");
+    }
+    if c.window == Window::BuyerStock && matches!(c.end, End::Sum | End::GroupStock) {
+        refuse(5, "query_plan_step_field_presence");
     }
     if c.ops.iter().enumerate().any(|(i, op)| match op {
         Put(_) | PutSale => c.ops.len() != 1,
@@ -119,7 +126,7 @@ fn matches(c: &Case, initial: &[Model], uses_a: bool, uses_b: bool) -> Vec<Row> 
             continue;
         }
         for (buyer, m) in initial.iter().enumerate() {
-            let Model::Buyer { id: b, balance } = *m else {
+            let Model::Buyer { id: b, balance, .. } = *m else {
                 continue;
             };
             if b != 1 && (!uses_b || c.b != Pin::All) {
@@ -166,10 +173,23 @@ pub fn evaluate(c: &Case) -> Decision {
         .ops
         .iter()
         .map(|op| {
-            let a = !matches!(op, Insert(Literal | Other) | Put(Literal | Other));
+            let a = !matches!(
+                op,
+                Insert(Literal | Other)
+                    | Put(Literal | Other)
+                    | CopyStockToPrice
+                    | CopyIdToPrice
+                    | CopyStockToBalance
+            );
             let b = matches!(
                 op,
-                Charge | Purchase | PutSale | Set(Other) | Insert(Other | Both) | Put(Other | Both)
+                Charge
+                    | CopyStockToBalance
+                    | Purchase
+                    | PutSale
+                    | Set(Other)
+                    | Insert(Other | Both)
+                    | Put(Other | Both)
             );
             (a, b)
         })
@@ -178,6 +198,12 @@ pub fn evaluate(c: &Case) -> Decision {
         return refused;
     }
     let initial = seed();
+    let second_item = || {
+        initial
+            .iter()
+            .position(|m| matches!(m, Model::Item { id: 2, .. }))
+            .unwrap()
+    };
     let rows = matches(
         c,
         &initial,
@@ -257,11 +283,30 @@ pub fn evaluate(c: &Case) -> Decision {
                     }
                     idx
                 }
-                Charge => {
-                    db[buyer] = Some(Model::Buyer {
-                        id: b,
-                        balance: row.balance - row.price,
-                    });
+                CopyStockToPrice | CopyIdToPrice => {
+                    let idx = second_item();
+                    let Model::Item { id, stock, .. } = initial[idx] else {
+                        unreachable!()
+                    };
+                    let Some(Model::Item { price, .. }) = &mut db[idx] else {
+                        unreachable!()
+                    };
+                    *price = if op == CopyStockToPrice {
+                        stock.unwrap()
+                    } else {
+                        id
+                    };
+                    idx
+                }
+                Charge | CopyStockToBalance => {
+                    let Some(Model::Buyer { balance, stock, .. }) = &mut db[buyer] else {
+                        unreachable!()
+                    };
+                    *balance = if op == Charge {
+                        row.balance - row.price
+                    } else {
+                        stock.unwrap()
+                    };
                     buyer
                 }
                 Purchase | PutSale => {
@@ -282,6 +327,22 @@ pub fn evaluate(c: &Case) -> Decision {
                 snapshots[item] = db[item].take();
             }
         }
+    }
+    if c.window == Window::BuyerStock {
+        let mut buyers: Vec<_> = initial
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, m)| match m {
+                Model::Buyer { stock, .. } => Some((*stock, idx)),
+                _ => None,
+            })
+            .collect();
+        buyers.sort_unstable();
+        answer = buyers
+            .into_iter()
+            .take(2)
+            .map(|(_, idx)| vec![idx])
+            .collect();
     }
     answer.sort_unstable();
     answer.dedup();
@@ -322,6 +383,12 @@ pub fn evaluate(c: &Case) -> Decision {
     let answer = match c.end {
         End::Count => Answer::Count(models.len()),
         End::Reduce => Answer::Reduce(models.len() as i64),
+        End::SumPinnedStock => {
+            let Model::Item { stock, .. } = initial[second_item()] else {
+                unreachable!()
+            };
+            Answer::Reduce(models.len() as i64 * stock.unwrap())
+        }
         End::Sum => Answer::Reduce(
             models
                 .iter()
