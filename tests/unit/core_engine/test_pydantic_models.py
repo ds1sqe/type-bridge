@@ -298,13 +298,22 @@ def test_relation_create_player_forms(generated: ModuleType) -> None:
 def test_bulk_write_inputs(generated: ModuleType) -> None:
     m = generated
     meter = m.KeyedMeter(stock=1)
-    for write in (m.KeyedMeter.insert, m.KeyedMeter.put):
+    named = m.NamedMeter(stock=2, code="different")
+    foreign = importlib.import_module("input_models._legacy").KeyedMeter(stock=1)
+    for write, write_named in (
+        (m.KeyedMeter.insert, m.NamedMeter.insert),
+        (m.KeyedMeter.put, m.NamedMeter.put),
+    ):
         with pytest.raises(TypeBridgeError, match="query_plan_step_rows_alone"):
             m.plan(m.KeyedMeter.get(1), write([meter])).explain()
         with pytest.raises(TypeBridgeError, match="step_binding_requires_loaded_model"):
             write([m.KeyedMeter.get(1)])
+        with pytest.raises(TypeError, match="row 1 must be exactly KeyedMeter, got NamedMeter"):
+            write([meter, named])
+        with pytest.raises(TypeError, match="row 0 must be exactly NamedMeter, got KeyedMeter"):
+            write_named([meter])
         with pytest.raises(TypeBridgeError, match="generated_token_package_mismatch") as wrong:
-            write([meter, m.NamedMeter(stock=2, code="different")])
+            write([meter, foreign])
         assert wrong.value.path == [{"kind": "index", "value": 1}]
         with pytest.raises(TypeBridgeError):
             write([meter.model_copy(update={"stock": m.Code("wrong domain")})])

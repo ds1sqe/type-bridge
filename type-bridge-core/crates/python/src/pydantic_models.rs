@@ -129,8 +129,16 @@ impl ModelRegistry {
         for (index, instance) in instances.iter().enumerate() {
             require_loaded(&instance)?;
             let path = [SdkDiagnosticPathSegment::Index(projected_index(index))];
-            if !instance.get_type().is(model.bind(py)) {
-                return Err(py_sdk_diagnostic(generated_token_package_mismatch_at(path)));
+            let actual = instance.get_type();
+            if !actual.is(model.bind(py)) {
+                package
+                    .model_id_for_class(py, actual.as_unbound())
+                    .map_err(|_| py_sdk_diagnostic(generated_token_package_mismatch_at(path)))?;
+                return Err(py_type_error(format!(
+                    "list write row {index} must be exactly {}, got {}",
+                    model.bind(py).name()?,
+                    actual.name()?,
+                )));
             }
             let create = project_create_at(py, package, &id, &instance, &path)?;
             let mut row = Vec::new();
