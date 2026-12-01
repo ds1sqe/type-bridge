@@ -338,6 +338,18 @@ static int write_through_parents(type_bridge_database_t *database,
   EXPECT(seen == 7);
   type_bridge_rows_result_free(&rows);
 
+  /* A supplied string needs a pointer, including in a later bulk row. */
+  const tree_ticket_values_t invalid[] = {
+      {.code = NULL, .zone = "2024-02-02T03:04:05Z"},
+      {.code = "bad-title", .zone = "2024-02-02T03:04:05Z", .has_title = true, .title = NULL}};
+  for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+    const tree_ticket_values_t batch[] = {{.code = "prefix", .zone = "2024-01-02T03:04:05Z"}, invalid[i]};
+    EXPECT(tree_ticket_insert(p, &invalid[i], &step, NULL) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+    EXPECT(tree_ticket_put(p, &invalid[i], &step, NULL) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+    EXPECT(tree_ticket_insert_many(p, batch, 2, &step) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+    EXPECT(tree_ticket_put_many(p, batch, 2, &step) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+  }
+
   /* A duplicate key at commit must roll back the fresh row in the same bulk write. */
   const tree_ticket_values_t tickets[] = {{.code = "fresh", .zone = "2024-01-02T03:04:05Z"},
                                           {.code = "taken", .zone = "2024-02-02T03:04:05Z"}};
@@ -352,6 +364,17 @@ static int write_through_parents(type_bridge_database_t *database,
   const tree_ticket_plan_view_t *retained = NULL;
   CHECK(tree_ticket_at(rows, 0, 0, &retained, &diagnostics));
   EXPECT(strcmp(retained->code, "taken") == 0 && strcmp(retained->zone, "2024-03-02T03:04:05Z") == 0);
+  type_bridge_rows_result_free(&rows);
+
+  const tree_ticket_values_t valid[] = {
+      {.code = "", .zone = "2024-01-02T03:04:05Z", .has_title = true, .title = ""},
+      {.code = "untitled", .zone = "2024-02-02T03:04:05Z"}};
+  CHECK(tree_ticket_insert_many(p, valid, 2, &step));
+  CHECK(WRITE(&step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS));
+  CHECK(tree_ticket_at(rows, 0, 0, &retained, &diagnostics));
+  EXPECT(strcmp(retained->code, "") == 0 && retained->has_title && strcmp(retained->title, "") == 0);
+  CHECK(tree_ticket_at(rows, 1, 0, &retained, &diagnostics));
+  EXPECT(strcmp(retained->code, "untitled") == 0 && !retained->has_title);
   type_bridge_rows_result_free(&rows);
   CHECK(tree_person_all(p, &person));
   CHECK(tree_person_where(p, &person,

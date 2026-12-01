@@ -2723,7 +2723,7 @@ entity lead sub staff, owns title @card(1), owns weight @card(1), owns active @c
   owns span @card(1), owns amount @card(1);
 entity asset, plays team:member;
 entity timed sub asset, owns zone @key;
-entity ticket sub asset, owns zone @key, owns code @key;
+entity ticket sub asset, owns zone @key, owns code @key, owns title @card(0..1);
 relation team, relates member @card(0..6), owns code @key;";
 const FAMILY_DATA: &str = r#"insert
 $p isa person, has code "P", has tag "first";

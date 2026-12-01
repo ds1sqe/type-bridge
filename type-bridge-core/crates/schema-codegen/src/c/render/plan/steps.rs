@@ -68,7 +68,7 @@ fn lower(
         ValueTypeTag::Boolean => call(&format!("tb_bool({host} ? 1u : 0u)")),
         ValueTypeTag::Long | ValueTypeTag::Double => call(&format!("tb_{domain}({host})")),
         _ => format!(
-            "{{ type_bridge_byte_view_t text; text.data = (const uint8_t *)({host}); text.length = ({host}) == NULL ? 0u : strlen({host}); {} }}",
+            "if ({host} == NULL) {{ status = TYPE_BRIDGE_STATUS_INVALID_ARGUMENT; }} else {{ type_bridge_byte_view_t text = {{ (const uint8_t *){host}, strlen({host}) }}; {} }}",
             call(&format!("tb_{domain}(text)"))
         ),
     })
