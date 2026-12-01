@@ -30,6 +30,7 @@ declare const out: unique symbol;
 declare const modelOf: unique symbol;
 declare const attrOf: unique symbol;
 declare const optionalOf: unique symbol;
+declare const collectedOf: unique symbol;
 
 // ---------------------------------------------------------------- types
 
@@ -251,8 +252,11 @@ type PlanOf<S extends readonly AnyStage[], L> =
 
 /** A binding wrapped by `optional`: its cell is `null` where it does not match (TypeQL `try`). */
 export interface Optional<M> { readonly [optionalOf]: M }
-type Column = Thing<unknown> | Optional<unknown> | Expr<never, unknown>;
+/** A binding wrapped by `collect`: its cell is an array of matching models. */
+export interface Collected<M> { readonly [collectedOf]: M }
+type Column = Thing<unknown> | Optional<unknown> | Collected<unknown> | Expr<never, unknown>;
 type Cell<C, Absent> = C extends Optional<infer M> ? M | null
+  : C extends Collected<infer M> ? M[]
   : C extends Thing<infer M> ? M
   : C extends Expr<never, infer V> ? V | Absent : never;
 type Selected<C extends readonly Column[]> = {
@@ -519,6 +523,7 @@ const existed: Decode = (outcome) => outcome.value as boolean;
 
 const modelCell: CellDecoder = (cell, pkg) => pkg.model(cell as unknown[]);
 const optionalModelCell: CellDecoder = (cell, pkg) => (cell === null ? null : pkg.model(cell as unknown[]));
+const collectedModelCell: CellDecoder = (cell, pkg) => (cell as unknown[][]).map((member) => pkg.model(member));
 const valueCell = (kind: string): CellDecoder => (cell, pkg) => (cell === null ? null : pkg.value(kind, cell));
 
 /** Rows: a binding, a selection or written models. */
@@ -892,17 +897,25 @@ export function plan(...steps: readonly unknown[]): unknown {
   throw new TypeError("plan(...) ends with rows or an insert; take .count() or .first() from the plan it returns");
 }
 
-class StepOptional {
-  constructor(readonly binding: StepBinding) {}
+class StepModelColumn {
+  readonly binding: StepBinding;
+  constructor(readonly kind: "optional" | "collect", binding: unknown) {
+    if (!(binding instanceof StepBinding)) throw new TypeError(`${kind}(...) takes a binding`);
+    this.binding = binding;
+  }
 }
 
 /** TypeQL `try`: the row is kept, with a `null` cell, where `binding` does not match. */
 export function optional<M>(binding: Thing<M> & ReadRows<M>): Optional<M> {
-  if (!(binding instanceof StepBinding)) throw new TypeError("optional(...) takes a binding");
-  return new StepOptional(binding) as unknown as Optional<M>;
+  return new StepModelColumn("optional", binding) as unknown as Optional<M>;
 }
 
-type ColumnValue = StepBinding | StepInserted | StepInsertedRows | StepOptional | StepExpr;
+/** Gather each row's related models in IID order. A row with no matches gets an empty array. */
+export function collect<M>(binding: Thing<M> & ReadRows<M>): Collected<M> {
+  return new StepModelColumn("collect", binding) as unknown as Collected<M>;
+}
+
+type ColumnValue = StepBinding | StepInserted | StepInsertedRows | StepModelColumn | StepExpr;
 
 function columnsOf(columns: readonly unknown[]): { kinds: string[]; things: (NativeStepThing | null)[]; values: (NativeStepValue | null)[]; decoders: CellDecoder[]; pkg: StepPackage } {
   let pkg: StepPackage | undefined;
@@ -911,9 +924,9 @@ function columnsOf(columns: readonly unknown[]): { kinds: string[]; things: (Nat
   const values: (NativeStepValue | null)[] = [];
   const decoders: CellDecoder[] = [];
   for (const column of columns as readonly ColumnValue[]) {
-    if (column instanceof StepOptional) {
-      kinds.push("optional"); things.push(column.binding.thing); values.push(null);
-      decoders.push(optionalModelCell); pkg ??= column.binding.pkg;
+    if (column instanceof StepModelColumn) {
+      kinds.push(column.kind); things.push(column.binding.thing); values.push(null);
+      decoders.push(column.kind === "collect" ? collectedModelCell : optionalModelCell); pkg ??= column.binding.pkg;
     } else if (isThing(column)) {
       kinds.push("model"); things.push(column.thing); values.push(null);
       decoders.push(modelCell); pkg ??= column.pkg;
@@ -921,7 +934,7 @@ function columnsOf(columns: readonly unknown[]): { kinds: string[]; things: (Nat
       kinds.push("value"); things.push(null); values.push(column.lower(null));
       decoders.push(valueCell(column.kind)); pkg ??= column.pkg;
     } else {
-      throw new TypeError("a column is a binding, optional(binding) or a value");
+      throw new TypeError("a column is a binding, optional(binding), collect(binding) or a value");
     }
   }
   if (pkg === undefined) throw new TypeError("select(...) needs a column");

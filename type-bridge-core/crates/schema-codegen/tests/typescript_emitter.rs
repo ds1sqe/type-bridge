@@ -355,6 +355,7 @@ fn schema_functions_named_like_package_exports_are_escaped() {
     let emitter = TypeScriptEmitter::new();
     let resources = emitter.code_resources().unwrap();
     for (label, expected) in [
+        ("collect", "collect_"),
         ("sum", "sum_"),
         ("select", "select_"),
         ("open-migration-catalog", "openMigrationCatalog_"),
@@ -365,8 +366,8 @@ fn schema_functions_named_like_package_exports_are_escaped() {
             .functions()
             .values()
             .map(|function| function.target_name().as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(names, ["count_", expected]);
+            .collect::<BTreeSet<_>>();
+        assert_eq!(names, BTreeSet::from(["count_", expected]));
         emitter.emit(&projection, &authority).unwrap();
     }
 }

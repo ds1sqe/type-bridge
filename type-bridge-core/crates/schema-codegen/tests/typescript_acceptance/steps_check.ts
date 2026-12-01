@@ -3,7 +3,7 @@
 // only; the live suite runs the same shapes.
 import type { Database, MigrationTransaction } from "@type-bridge/node";
 import { Many } from "./generated_plan_idioms/src/index.js";
-import { Actor, BaseActivity, Employee, Interaction, Manager, Membership, Party, Person, Robot, Score, count, cross, max, min, optional, plan, qualifyingScore, select, sum } from "./generated_package/src/index.js";
+import { Actor, BaseActivity, Employee, Interaction, Manager, Membership, Party, Person, Robot, Score, collect, count, cross, max, min, optional, plan, qualifyingScore, select, sum } from "./generated_package/src/index.js";
 // The package root names every row type, attribute wrappers included.
 import type * as Models from "./generated_package/src/index.js";
 
@@ -103,6 +103,10 @@ export async function steps(): Promise<void> {
   const g2 = await db.write(plan(actor.set({ score: 0n }), Employee.insert({ identifier: "E2", partyName: "Ed", rank: 2n })));
   is<typeof g2, Models.Employee | null>(true);
   const lines = Interaction.where(Interaction.target.eq(target), Interaction.nickname.startsWith("f"));
+  const groupedLines = await db.read(select(target, collect(lines)));
+  is<typeof groupedLines, [Models.Person, Models.Interaction[]][]>(true);
+  // @ts-expect-error collect takes a model binding
+  collect(lines.nickname);
   const recorded = Interaction.get("X1").where(Interaction.actor.eq(actor));
   const update = plan(actor.set({ score: 1n }), recorded.set({ nickname: "updated" }), select(recorded, actor));
   const h = await db.write(update);

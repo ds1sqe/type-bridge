@@ -10,6 +10,7 @@ declare const out: unique symbol;
 declare const modelOf: unique symbol;
 declare const attrOf: unique symbol;
 declare const optionalOf: unique symbol;
+declare const collectedOf: unique symbol;
 /** Whether a plan only reads or also writes. */
 export type Kind = "read" | "write";
 /** A condition; `S` is the model whose class field it reads ("this binding"), `never` when none. */
@@ -272,8 +273,12 @@ type PlanOf<S extends readonly AnyStage[], L> = [
 export interface Optional<M> {
     readonly [optionalOf]: M;
 }
-type Column = Thing<unknown> | Optional<unknown> | Expr<never, unknown>;
-type Cell<C, Absent> = C extends Optional<infer M> ? M | null : C extends Thing<infer M> ? M : C extends Expr<never, infer V> ? V | Absent : never;
+/** A binding wrapped by `collect`: its cell is an array of matching models. */
+export interface Collected<M> {
+    readonly [collectedOf]: M;
+}
+type Column = Thing<unknown> | Optional<unknown> | Collected<unknown> | Expr<never, unknown>;
+type Cell<C, Absent> = C extends Optional<infer M> ? M | null : C extends Collected<infer M> ? M[] : C extends Thing<infer M> ? M : C extends Expr<never, infer V> ? V | Absent : never;
 type Selected<C extends readonly Column[]> = {
     -readonly [I in keyof C]: Cell<C[I], Extract<C[number], Optional<unknown>> extends never ? never : null>;
 };
@@ -364,6 +369,8 @@ export declare function defineModel<M, F, K extends keyof F | null = SingleKey<F
 export declare function plan<const S extends readonly AnyStage[], L extends Inserted<unknown> | Rows<unknown, Kind>>(...steps: [...S, L]): PlanOf<S, L>;
 /** TypeQL `try`: the row is kept, with a `null` cell, where `binding` does not match. */
 export declare function optional<M>(binding: Thing<M> & ReadRows<M>): Optional<M>;
+/** Gather each row's related models in IID order. A row with no matches gets an empty array. */
+export declare function collect<M>(binding: Thing<M> & ReadRows<M>): Collected<M>;
 /** Select the columns as the result: a tuple per row. */
 export declare function select<const C extends readonly Column[]>(...columns: C): Writes<C> extends true ? Rows<Selected<C>, "write"> : ReadRows<Selected<C>>;
 /** As `select`, for two bindings nothing connects: every pair of their matches; may stand before another step. */

@@ -45,6 +45,7 @@ export type {
 } from "./index.js";
 
 export {
+  collect,
   count,
   cross,
   max,
@@ -60,6 +61,7 @@ export {
 export type {
   Agg,
   Binding,
+  Collected,
   Explanation,
   Expr,
   Field,

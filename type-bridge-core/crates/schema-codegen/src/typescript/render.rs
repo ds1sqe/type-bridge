@@ -615,7 +615,7 @@ fn render_model_link(
 fn render_steps(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
     let mut output = String::from(header());
     output.push_str(
-        "import * as _Models from \"./models.js\";\nimport { __stepAttribute, __stepModel, type StepAttributeCodecs as _AttributeCodecs, type StepModelCodecs as _ModelCodecs } from \"./runtime.js\";\nimport type * as _Steps from \"@type-bridge/node\";\n\nexport { count, cross, max, mean, median, min, optional, plan, select, std, sum } from \"@type-bridge/node\";\n\n",
+        "import * as _Models from \"./models.js\";\nimport { __stepAttribute, __stepModel, type StepAttributeCodecs as _AttributeCodecs, type StepModelCodecs as _ModelCodecs } from \"./runtime.js\";\nimport type * as _Steps from \"@type-bridge/node\";\n\nexport { collect, count, cross, max, mean, median, min, optional, plan, select, std, sum } from \"@type-bridge/node\";\n\n",
     );
     for id in projection.emission().model_shells() {
         let model = projection

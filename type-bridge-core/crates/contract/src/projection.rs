@@ -1326,6 +1326,7 @@ pub const TYPESCRIPT_PUBLIC_RUNTIME_NAMES: &[&str] = &[
     "WriteResult",
     "connect",
     "connectProxy",
+    "collect",
     "cross",
     "optional",
     "plan",

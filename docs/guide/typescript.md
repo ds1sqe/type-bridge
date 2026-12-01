@@ -155,15 +155,16 @@ const dearer = await db.read(Item.where(Item.price.gt(pen.price))); // items pri
 A plan is an immutable value. It holds no connection, can be fired again, and
 a function that returns one takes the place of a template.
 
-## Select, optional and cross
+## Select, optional, collect and cross
 
 ```ts
-import { Account, OrderLine, cross, optional, select } from "./generated/typescript/dist/index.js";
+import { Account, OrderLine, collect, cross, optional, select } from "./generated/typescript/dist/index.js";
 
 const buyer = Account.all();
 const lines = OrderLine.where(OrderLine.buyer.eq(buyer), OrderLine.quantity.gt(1n));
 const rows = await db.read(select(buyer, lines, buyer.balance).limit(10)); // [Account, OrderLine, bigint][]
 const everyone = await db.read(select(buyer, optional(lines)).limit(10)); // [Account, OrderLine | null][]
+const byBuyer = await db.read(select(buyer, collect(lines)).limit(10)); // [Account, OrderLine[]][]
 const pairs = await db.read(cross(Account.all(), Item.all()).limit(10)); // [Account, Item][]
 ```
 
@@ -172,6 +173,9 @@ of a binding, and `null` where an `optional(binding)` does not match (TypeQL
 `try`). Conditions connect the selected bindings; `cross(a, b)` declares the
 product of two bindings that nothing connects. Selected rows sort by fields of
 their bindings (`.sort(buyer.balance)`).
+
+`collect(lines)` gives each buyer an array of matching lines in IID order,
+or an empty array if none match. The limit applies to buyers.
 
 With an `optional(...)` column, TypeScript includes `null` in the type of
 every value column. A field read from the optional binding can be absent

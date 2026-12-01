@@ -2453,7 +2453,7 @@ test("generated step values read, write and stage directly and over the proxy", 
     await symlink(NODE_RUNTIME_PACKAGE, resolve(packageScope, "node"), process.platform === "win32" ? "junction" : "dir");
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["--project", resolve(generatedDirectory, "tsconfig.json")], generatedDirectory);
     const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
-    const { Actor, Person, Interaction, plan, cross, select, optional, count, min, max } = generated;
+    const { Actor, Person, Interaction, plan, cross, select, optional, collect, count, min, max } = generated;
     assert.equal(Object.hasOwn(Actor, "get"), false);
     requireProfileServerVersion(REMOTE_PROFILE, await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT));
     database = connectIntegration();
@@ -2553,6 +2553,13 @@ test("generated step values read, write and stage directly and over the proxy", 
       assert.equal(interaction.nickname.value, "updated");
       assert.equal((await target.read(maybeActivity))[0][2], "updated");
       assert.equal(updatedActor.score.value, 5n);
+      const [extra] = await target.write(Interaction.insert({ identifier: `A${suffix}`, actor, target: right }));
+      const grouped = select(ours, collect(activity)).sort(ours.identifier);
+      const members = [interaction, extra].sort((a, b) => a.iid.toString().localeCompare(b.iid.toString()));
+      const groupedRows = await target.read(grouped.limit(2));
+      assert.deepEqual(groupedRows, [[updatedActor, members], [p2, []]]);
+      assert.deepEqual(groupedRows[0][1].map((m: typeof interaction) => m.iid.toString()), members.map(m => m.iid.toString()));
+      assert.deepEqual(await target.read(grouped.limit(1)), groupedRows.slice(0, 1));
       for (const [selection, code] of [
         [select(actor, Person.get(second)), "plan_returning_models_after_write"],
         [select(actor, actor.score), "query_plan_step_write_value"],
