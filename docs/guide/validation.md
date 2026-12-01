@@ -26,7 +26,7 @@ person = Person(person_id=PersonId("ada"), age=Age(36))
 ```
 
 ```ts
-const insert = Person.insert({ personId: "ada", age: 36n }); // a string age does not compile
+const insert = Person.insert({ personId: "ada", displayName: "Ada", age: 36n }); // a string age does not compile
 ```
 
 Pyright, TypeScript, and Rust reject wrong projected types before execution.

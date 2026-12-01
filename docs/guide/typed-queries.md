@@ -52,7 +52,7 @@ accepted.
 ```ts
 const person = Person.where(Person.age.ge(18n));
 const employment = Employment.where(Employment.employee.eq(person));
-const rows = await db.read(select(person, employment).sort(person.name_).limit(100)); // [Person, Employment][]
+const rows = await db.read(select(person, employment).sort(person.displayName).limit(100)); // [Person, Employment][]
 ```
 
 ```rust
@@ -214,8 +214,8 @@ Reduce a binding or a selection. Its `count()` takes no binding and
 `groupBy` takes one field.
 
 ```ts
-const [people, total] = await db.read(Person.all().reduce(count(), sum(Person.score))); // [bigint, bigint]
-const byScore = await db.read(Person.all().groupBy(Person.score).reduce(count())); // [Score, [bigint]][]
+const [population, totalAge] = await db.read(Person.all().reduce(count(), sum(Person.age))); // [bigint, bigint]
+const byAge = await db.read(Person.all().groupBy(Person.age).reduce(count())); // groups by age
 ```
 
 ```rust
@@ -234,13 +234,13 @@ handle accepts the same read and write steps as a direct connection.
 TypeScript fires the same plans on a proxy connection's `read` and `write`.
 
 ```ts
-import { Person, QueryExecutionResourceLimits, connectProxy } from "app-models";
+import { QueryExecutionResourceLimits, connectProxy } from "app-models";
 
 const proxy = await connectProxy("https://typebridge.example", {
   headers: [["Authorization", `Bearer ${token}`]],
 });
 const bounded = proxy.withLimits(new QueryExecutionResourceLimits({ items: 100n, timeoutMilliseconds: 30_000n }));
-const rows = await bounded.read(Person.all().limit(50)); // Person[]
+const boundedRows = await bounded.read(Person.all().limit(50)); // Person[]
 ```
 
 `connectProxy` takes `advertisement`, `headers`, `tls`, and `answerLimits`
@@ -397,14 +397,14 @@ For the equivalent Python steps see [an atomic purchase](models.md#an-atomic-pur
 === "TypeScript"
 
     ```typescript
-    const item = Item.get("I1").where(Item.stock.gt(0n)); // Binding of Item
-    const buyer = Account.get("A1").where(Account.balance.ge(item.price)); // Binding of Account
+    const item = Item.where(Item.itemId.eq("I1"), Item.stock.gt(0n)); // Binding of Item
+    const buyer = Account.where(Account.accountId.eq("A1"), Account.balance.ge(item.price)); // Binding of Account
     const order = plan( // Rows<Purchase, "write">
       item.set({ stock: item.stock.sub(1n) }),
       buyer.set({ balance: buyer.balance.sub(item.price) }),
       Purchase.insert({ orderId: "O1", buyer, item }),
     );
-    const orders = await db.write(order); // Purchase[]; orders[0].orderId.value === "O1"
+    const orders = await db.write(order); // Purchase[]; orders[0]?.orderId?.value === "O1"
     ```
 
 === "Rust"
@@ -497,7 +497,7 @@ not perform a second query while it is read.
 === "TypeScript"
 
     ```typescript
-    const removed = Item.get("I1").delete(); // Rows<Item, "write">
+    const removed = Item.where(Item.itemId.eq("I1")).delete(); // Rows<Item, "write">
     const snapshots = await db.write(removed); // Item[], marked deleted
     ```
 
@@ -563,9 +563,8 @@ arguments; optional fields may be omitted.
 === "TypeScript"
 
     ```typescript
-    // A list insert is not available yet: stage one insert per row in one transaction.
-    const rows = [{ itemId: "I2", price: 3n }, { itemId: "I3", price: 5n }];
-    const items = await db.write((tx) => rows.map((row) => tx.stage(Item.insert(row)))); // Item[]
+    const batch = [{ itemId: "I2", price: 3n }, { itemId: "I3", price: 5n }];
+    const items = await db.write(Item.insert(batch)); // Item[]
     ```
 
 === "Rust"
@@ -759,7 +758,7 @@ import { Database } from "@type-bridge/node";
 import { QueryLimits } from "app-models";
 
 // TypeScript sets query limits on the connection.
-const db = Database.connect("localhost:1729", "app", {
+const limitedDb = Database.connect("localhost:1729", "app", {
   queryLimits: new QueryLimits({ canonical_bytes: 64n * 1024n * 1024n }),
 });
 ```
@@ -910,7 +909,7 @@ staged plan in one read transaction and resolves to their results, with
 their exact generated model and scalar types.
 
 ```typescript
-const [people, count] = await db.read((tx) => [
+const [firstTen, headCount] = await db.read((tx) => [
   tx.stage(Person.all().limit(10)),
   tx.stage(Person.all().count()),
 ]); // [Person[], bigint]

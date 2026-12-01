@@ -247,7 +247,7 @@ collect provider statement events on the server.
 === "TypeScript"
 
     ```typescript
-    import { debug, setDebugListener } from "@type-bridge/node";
+    import { debug } from "@type-bridge/node";
 
     const statements: string[] = [];
     setDebugListener((event) => {

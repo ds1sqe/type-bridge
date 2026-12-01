@@ -112,7 +112,7 @@ Node exposes the same options:
 ```ts
 import { Database } from "@type-bridge/node";
 
-const db = Database.connect("localhost:1729", "application", {
+const pinned = Database.connect("localhost:1729", "application", {
   httpPort: 9000,
   serverVersion: "3.14.0",
 });
@@ -142,7 +142,7 @@ import {
   connect,
   DirectConnectionPolicy,
   Person,
-} from "generated-application";
+} from "app-models";
 
 const db = connect(
   new DirectConnectionPolicy("localhost:1729", "application"),

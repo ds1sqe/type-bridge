@@ -248,7 +248,8 @@ async def ownership() -> None:
 TypeScript states these cases with step values: a model value binds things
 (`Person.all()`, `Event.where(..)`), a role condition (`Event.subject.eq(person)`)
 links two bindings, and `db.read` fires the plan. `where` and `all` match
-subtypes, and collected selections are not available yet.
+subtypes. Use `select(person, collect(event))` to return each person with an
+array of matching events.
 
 <!-- typed-query-example: typescript-models-and-session -->
 ```typescript

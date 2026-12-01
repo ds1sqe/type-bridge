@@ -43,6 +43,70 @@ function command(program, args, cwd = ROOT, environment = process.env) {
   }
 }
 
+function checkGuideExamples() {
+  const markdown = page => readFileSync(resolve(ROOT, `docs/${page}.md`), "utf8");
+  const pages = [
+    "SKILL", "development/typed-query-contract", "development/typedb", "reference/query-plan",
+    ...("abstract-types attributes concurrency crud data debugging entities functions generator " +
+      "migrations models sdks typed-queries typescript upgrade-3.0 validation").split(" ").map(name => `guide/${name}`),
+  ];
+  const writes = "tests/contracts/sdk_conformance/writes";
+  const schemas = [
+    ["generated/typescript", `${writes}/shop/schema/fragments/shop.yaml`],
+    ["doc-purchase", `${writes}/purchase/schema/fragments/purchase.yaml`],
+    ["node_modules/app-models", "examples/schema/application.yaml"],
+    ["doc-migration", "type-bridge-core/crates/cli/tests/migration_user_steps_live/person.yaml"],
+  ];
+  for (const [page, output] of [["SKILL", "generated/app-models"], ["guide/attributes", "generated/models"], ["guide/entities", "doc-entities"]]) {
+    const schema = resolve(STAGE, `schema-${output.split("/").pop()}.yaml`);
+    writeFileSync(schema, markdown(page).match(/^```yaml\n(format: typebridge\.schema\/v2\n[\s\S]*?)^```/m)[1]);
+    schemas.push([output, schema]);
+  }
+  for (const [output, schema] of schemas) {
+    command("cargo", ["run", "--quiet", "--manifest-path", resolve(CORE, "Cargo.toml"), "-p", "type-bridge-schema-codegen",
+      "--example", "emit_typescript_acceptance", "--", resolve(ROOT, schema), resolve(STAGE, output)]);
+    command(TSC, ["-p", resolve(STAGE, output, "tsconfig.json")]);
+  }
+
+  const db = 'declare const db: import("@type-bridge/node").Database;';
+  const token = "declare const token: string;";
+  const migration = 'declare const plan: import("@type-bridge/node").MigrationPlan, database: import("@type-bridge/node").Database;';
+  const shop = 'import { Account, Item, Purchase } from "./doc-purchase/dist/index.js";';
+  const purchase = `${shop}\nconst purchase = Purchase.insert({orderId: "O1", buyer: Account.all(), item: Item.all()}).first();`;
+  const entity = 'import { Person } from "./doc-entities/dist/index.js";';
+  const preludes = {
+    attributes: db,
+    concurrency: `import { Account, Item, Purchase } from "./doc-purchase/dist/legacy.js";
+      import { Plan, type PlanAnswer, type Matched } from "@type-bridge/node/internal";
+      import type { PlanAuthority } from "@type-bridge/node";
+      type Built = Plan<PlanAnswer | Matched>;`,
+    debugging: [db, entity, purchase].join("\n"),
+    entities: [db, entity].join("\n"),
+    generator: db,
+    migrations: [migration, 'import { Person, openMigrationCatalog } from "./doc-migration/dist/index.js";',
+      "const catalog = openMigrationCatalog();"].join("\n"),
+    "typed-queries": [db, token, 'import { Person, Employment, count, sum, select } from "app-models";', shop, 'import { plan } from "./doc-purchase/dist/index.js";'].join("\n"),
+    typescript: [token, 'declare const error: import("@type-bridge/node").RawQueryError;'].join("\n"),
+    "upgrade-3.0": [db, token, migration, purchase, 'import { Person, connectProxy, count, sum } from "app-models";',
+      'declare const advertisement: Uint8Array, error: unknown, retry: () => void, reconcile: () => void;',
+      'const options = { timeoutMilliseconds: 30_000n };'].join("\n"),
+    validation: 'import { Person } from "app-models";',
+  };
+  let checked = 0;
+  for (const page of pages) {
+    const blocks = [...markdown(page).matchAll(/^[ \t]*```(?:ts|typescript)\b[^\n]*\n([\s\S]*?)^[ \t]*```[ \t]*$/gm)];
+    const name = page.split("/").pop();
+    const examples = blocks.map(([, code]) => code.replace(/--8<-- "([^":]+):([\w-]+)"/g, (_, path, section) => {
+      const source = readFileSync(resolve(ROOT, path), "utf8");
+      return source.split(`// --8<-- [start:${section}]\n`)[1].split(`// --8<-- [end:${section}]`)[0];
+    }));
+    writeFileSync(resolve(STAGE, `doc-${name}.ts`), [preludes[name] ?? "", ...examples, "export {};"].join("\n"));
+    checked += blocks.length;
+  }
+  command(TSC, ["-p", resolve(STAGE, "tsconfig.json")]);
+  console.log(`Checked ${checked} TypeScript documentation blocks across ${pages.length} pages`);
+}
+
 for (const fixture of [
   "blockers_positive.ts",
   "positive.ts",
@@ -288,6 +352,7 @@ writeFileSync(
       skipLibCheck: false,
     },
     include: [
+      "doc-*.ts",
       "blockers_positive.ts",
       "positive.ts",
       "negative.ts",
@@ -306,7 +371,7 @@ writeFileSync(
   }, null, 2)}\n`,
 );
 checkPublicTypes(STAGE, NODE_PACKAGE, [GENERATED, BLOCKERS, ORDERED, PLAN_IDIOMS, PLAN_NAMES, FOREIGN, PROJECTED, PROJECTED_FOREIGN]);
-command(TSC, ["--project", resolve(STAGE, "tsconfig.json")]);
+checkGuideExamples();
 command("node", [resolve(STAGE, "authority_rejection_check.mjs")]);
 command("node", [resolve(STAGE, "blockers_check.mjs")]);
 command("node", [resolve(STAGE, "runtime_check.mjs")]);

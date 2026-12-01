@@ -161,7 +161,7 @@ npm install @type-bridge/node
 ```
 
 ```ts
-import { Person } from "./generated/app-models/index.js";
+import { Person } from "./generated/app-models/dist/index.js";
 import { Database } from "@type-bridge/node";
 
 const db = Database.connect("localhost:1729", "example");

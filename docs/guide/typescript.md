@@ -61,9 +61,9 @@ type:
 - the value `Item` builds plans: field references (`Item.price`), `where`,
   `all`, `insert`, `put`, and `get` when the model has exactly one key;
 - the type `Item` is the row a read answers. Each field holds an attribute
-  wrapper (`item.price.value` is a `bigint`), each role its player model, and
-  `iid` and `deleted` identify the stored thing. Rows are frozen; change
-  stored data with a write plan.
+  wrapper (`item.price?.value` is a `bigint` when present). Roles hold player
+  models, and `iid` and `deleted` identify the stored thing. Rows are frozen;
+  change stored data with a write plan.
 
 The value also carries the canonical codecs: `Item.encodeSnapshot(row)`
 turns a read row into canonical bytes and `Item.decodeSnapshot(bytes)` turns
@@ -72,7 +72,8 @@ them back, and `create`/`reference` build detached values for
 `encodeAttribute` and `decodeAttribute`:
 
 ```ts
-const bytes = Item.encodeSnapshot(page[0]!); // Uint8Array, stable across SDKs
+const stored = await db.read(Item.get("pen").one());
+const bytes = Item.encodeSnapshot(stored); // Uint8Array, stable across SDKs
 const again = Item.decodeSnapshot(bytes); // Item
 ```
 
@@ -107,13 +108,14 @@ const page = await db.read(Item.where(Item.price.gt(0n)).sort(Item.sku).offset(2
 const found = await db.read(Item.get("pen").first()); // Item | null
 const total = await db.read(Item.all().count()); // bigint
 const soldOut = await db.read(Item.where(Item.stock.eq(0n)).exists()); // boolean
-page[0]?.price.value; // bigint
+page[0]?.price?.value; // bigint | undefined
 ```
 
 `Item.all()`, `Item.where(...conditions)` and `Item.get(key)` include subtypes.
-A read through a parent has the parent's static type. Each row hydrates as its
-concrete model. Use `Item.exact()` to scan only the named type. Only concrete
-models expose this method.
+Compare a row's `__typebridgeModel` with a concrete tag to narrow the row
+to that model and access its fields. The parent's snapshot codecs accept rows
+from its whole subtree and preserve their concrete types. Use `Item.exact()`
+to scan only the named type. Only concrete models expose this method.
 
 A model exposes `get` when it declares or inherits exactly one key whose
 equality pins a single thing. A bare `db.read(Item.get(key))` returns an
@@ -160,11 +162,11 @@ a function that returns one takes the place of a template.
 ```ts
 import { Account, OrderLine, collect, cross, optional, select } from "./generated/typescript/dist/index.js";
 
-const buyer = Account.all();
-const lines = OrderLine.where(OrderLine.buyer.eq(buyer), OrderLine.quantity.gt(1n));
-const rows = await db.read(select(buyer, lines, buyer.balance).limit(10)); // [Account, OrderLine, bigint][]
-const everyone = await db.read(select(buyer, optional(lines)).limit(10)); // [Account, OrderLine | null][]
-const byBuyer = await db.read(select(buyer, collect(lines)).limit(10)); // [Account, OrderLine[]][]
+const accounts = Account.all();
+const lines = OrderLine.where(OrderLine.buyer.eq(accounts), OrderLine.quantity.gt(1n));
+const rows = await db.read(select(accounts, lines, accounts.balance).limit(10)); // [Account, OrderLine, bigint][]
+const everyone = await db.read(select(accounts, optional(lines)).limit(10)); // [Account, OrderLine | null][]
+const byBuyer = await db.read(select(accounts, collect(lines)).limit(10)); // [Account, OrderLine[]][]
 const pairs = await db.read(cross(Account.all(), Item.all()).limit(10)); // [Account, Item][]
 ```
 
@@ -172,7 +174,7 @@ const pairs = await db.read(cross(Account.all(), Item.all()).limit(10)); // [Acc
 of a binding, and `null` where an `optional(binding)` does not match (TypeQL
 `try`). Conditions connect the selected bindings; `cross(a, b)` declares the
 product of two bindings that nothing connects. Selected rows sort by fields of
-their bindings (`.sort(buyer.balance)`).
+their bindings (`.sort(accounts.balance)`).
 
 `collect(lines)` gives each buyer an array of matching lines in IID order,
 or an empty array if none match. The limit applies to buyers.
@@ -184,8 +186,9 @@ have their native read types, such as `bigint` for an integer and `Date`
 for a datetime.
 
 A schema function with a single required scalar result and model or scalar
-parameters is available from the generated package. Pass a binding for a
-model parameter and a literal or bound expression for a scalar parameter.
+parameters is available from the generated package. A model parameter accepts
+a binding of that model or any subtype. Pass a literal or bound expression
+for a scalar parameter.
 For example, `select(qualifyingScore(person, 1n))` selects the integer
 returned by the schema's `qualifying-score` function as a `bigint`. Passing
 a bare field as a scalar argument currently raises TypeDB error `REP35`.
@@ -198,7 +201,7 @@ operands and a `number` for decimal or double operands.
 ```ts
 import { count, sum } from "./generated/typescript/dist/index.js";
 
-const [lines, units] = await db.read(OrderLine.all().reduce(count(), sum(OrderLine.quantity))); // [bigint, bigint]
+const [lineCount, units] = await db.read(OrderLine.all().reduce(count(), sum(OrderLine.quantity))); // [bigint, bigint]
 const byPrice = await db.read(Item.all().groupBy(Item.price).reduce(count())); // [Price, [bigint]][]
 ```
 
@@ -207,12 +210,14 @@ rows. `count()` counts rows; `sum`, `min`, `max`, `mean`, `median` and `std`
 take a field. Over no rows `count()` and `sum` are 0 and `min`, `max`,
 `mean` and `median` are `null`; `std` is `null` below two rows. Integer sums,
 minima and maxima stay `bigint`; `mean`, `median` and `std` answer `number`.
+For a decimal field, `sum` returns an exact decimal string (`"0"` over no rows),
+and `mean` returns a `number` or `null`.
 A group key is the field's attribute wrapper (`Price`).
 
 ## Write
 
 ```ts
-const pen = await db.write(Item.insert({ sku: "pen", price: 3n, stock: 10n })); // Item
+const insertedPen = await db.write(Item.insert({ sku: "pen", price: 3n, stock: 10n })); // Item
 const lamps = await db.write(Item.put({ sku: "lamp", price: 10n, stock: 1n })); // Item[]
 const mugs = await db.write(Item.insert([{ sku: "mug", price: 4n, stock: 2n }])); // Item[]
 
@@ -225,11 +230,11 @@ const cleared = await db.write(Item.where(Item.stock.eq(0n)).delete().count()); 
 await db.write(OrderLine.insert({ orderId: "O1", quantity: 1n, buyer: Account.get("A1"), item: Item.get("pen") })); // OrderLine[]
 ```
 
-Pass an array of literal field objects to `insert` or `put` for a standalone
-write. This form is available only on entities whose declared and inherited
-ownerships are all single-valued. Each row needs the model's required fields
-and may omit optional fields. The result is an array of models in input order,
-including an empty array for an empty input.
+Only concrete models expose `insert` and `put`. Pass an array of literal field
+objects to either method for a standalone write on an entity whose declared
+and inherited ownerships are all single-valued. Each row needs the model's
+required fields and may omit optional fields. The result is an array of models
+in input order, including an empty array for an empty input.
 
 An insert of one literal object answers its model. An insert that reads a
 binding, as a player or a field value, inserts once per match and answers the
@@ -277,13 +282,13 @@ that the write reads, creates or updates and that still exists.
 
 ```ts
 // One write transaction: the plans run in staging order, then one commit.
-const [line, restocked] = await db.write((tx) => [
+const [purchased, restocked] = await db.write((tx) => [
   tx.stage(purchase),
   tx.stage(Item.get("lamp").set({ stock: 5n })),
 ]); // [OrderLine | null, Item[]]
 
 // One read transaction: a page and its total on one snapshot.
-const [page, total] = await db.read((tx) => [
+const [items, itemCount] = await db.read((tx) => [
   tx.stage(Item.all().sort(Item.sku).offset(20).limit(10)),
   tx.stage(Item.all().count()),
 ]); // [Item[], bigint]
@@ -354,7 +359,7 @@ integral values such as `5.0`. Decimal strings are unchanged. Raw
 outside the JavaScript safe range. Use a replacer when serializing bigint:
 
 ```ts
-JSON.stringify(result, (_key, value) =>
+JSON.stringify(items, (_key, value) =>
   typeof value === "bigint" ? value.toString() : value);
 ```
 
@@ -486,13 +491,13 @@ error.details.actual_is_lower_bound; // { kind: "boolean", value: true }
 ## Proxy connections
 
 ```ts
-import { Item, connectProxy } from "./generated/typescript/dist/index.js";
+import { connectProxy } from "./generated/typescript/dist/index.js";
 
 const proxy = await connectProxy("https://typebridge.example", {
   headers: [["Authorization", `Bearer ${token}`]],
 });
-const page = await proxy.read(Item.all().sort(Item.sku).limit(50)); // Item[]
-const line = await proxy.write(purchase); // OrderLine | null
+const proxyPage = await proxy.read(Item.all().sort(Item.sku).limit(50)); // Item[]
+const proxyLine = await proxy.write(purchase); // OrderLine | null
 ```
 
 A `ProxyConnection` runs the same plans and blocks against a TypeBridge server,

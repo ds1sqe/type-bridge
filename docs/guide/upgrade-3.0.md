@@ -541,7 +541,7 @@ released 2.x writers stay fenced. Custom backends drop their
 
 ## Core manager construction
 
-Construct core query builders through a registry-backed manager’s `.query()`.
+Construct core query builders through a registry-backed manager's `.query()`.
 The database-only `EntityQuery::new` and `RelationQuery::new` constructors are
 removed. Use `.group_by()` on those queries instead of
 `GroupByEntityQuery::new` or `GroupByRelationQuery::new`.
@@ -623,11 +623,10 @@ headers in `headers`, and pass a provisioned advertisement as
 `advertisement`. The proxy connection reads and writes plans like a direct
 `Database`.
 
-```ts
-// before
-const session = new QuerySession(new ExchangeConnection(advertisement, exchange));
+Replace `new QuerySession(new ExchangeConnection(advertisement, exchange))` with
+the generated proxy connection.
 
-// after
+```ts
 const proxy = await connectProxy("https://bridge.example", {
   headers: [["Authorization", `Bearer ${token}`]],
   advertisement,
@@ -646,17 +645,11 @@ limit classes from it, and `Database` and the error classes from
 `@type-bridge/node`. See the [TypeScript guide](typescript.md) for the whole
 surface.
 
-```ts
-// before
-const people = Person.manager(db);
-const adults = people.filter({ age__gte: Age.create(18n) }).all();
-people.update(ada.iid, Person.create({ personId: PersonId.create("ada"), age: Age.create(37n) }));
-await using tx = db.stagedTransaction();
-const bought = tx.stage(purchase); // a Plan.build recording
-await tx.commit();
-const ok = bought.result().kind === "matched";
+Replace `Person.manager(db).filter(...).all()` with a read, and
+`manager.update(iid, model)` with a field assignment. Fire a purchase plan
+with `db.write`; it owns the transaction.
 
-// after
+```ts
 const adults = await db.read(Person.where(Person.age.ge(18n)).limit(100)); // Person[]
 await db.write(Person.get("ada").set({ age: 37n })); // Person[]
 const line = await db.write(purchase); // a plan(...) value; null wrote nothing
@@ -665,17 +658,17 @@ const line = await db.write(purchase); // a plan(...) value; null wrote nothing
 | Removed TypeScript surface | Step values |
 | --- | --- |
 | `Item.manager(db).insert(item)` / `.put(item)` | `await db.write(Item.insert({ .. }))` / `Item.put({ .. })` with plain field values |
-| `insertMany` / `putMany`, `Item.insertMany(rows)` | Not available yet; stage one insert per row in a write block |
+| `insertMany` / `putMany`, `Item.insertMany(rows)` | `await db.write(Item.insert(rows))` / `Item.put(rows)` on concrete entities with only single-valued fields |
 | `manager.filter({ sku }).all()` / `.first()` / `.count()` / `.exists()`, `manager.where(field, "eq", value)` | `db.read(Item.where(Item.sku.eq(..)).limit(n))`, `.first()`, `.count()`, `.exists()`; `Item.get(key)` for a key |
-| `manager.getByIid(iid)`, `Item.byIid(iid)`, `filter({ iid })` | Not available yet; match by key or fields |
+| `manager.getByIid(iid)`, `Item.byIid(iid)`, `filter({ iid })` | `await db.read(Item.where(Item.iid.eq(iid)).first())` |
 | `filter(..).update(model)`, `update(iid, model)`, `updateMany` | `binding.set({ .. })`, answering the written models |
 | `delete`, `deleteMany`, `deleteReturning`, `deleteManyReturning` | `binding.delete()`, answering the deleted models; `.count()` for the number |
-| `handle.unset(field)` | Not available yet |
+| `handle.unset(field)` | `binding.set({ field: null })` for an optional field |
 | `query(db)`, `new QuerySession(db)`, `session.exact/subtypes/var/match`, `.where`, `.rows({ limit })`, `.first/one/count/exists` | `Item.where(..)` / `Item.all()`, `select(a, b)`, `.limit(n)`, `.first()`, `.one()`, `.count()`, `.exists()` |
 | `.allowCrossJoin(a, b)` | `cross(a, b)` |
 | `.pageBy(..)`, `countBy`, `existsBy` | `.sort(..).offset(n).limit(n)` and the same binding's `.count()`, in one `db.read((tx) => [..])` |
 | `.groupBy(..)`, `reduce` with `count(binding)`, `sum`, ... | `.groupBy(Item.price).reduce(count(), ..)`, `.reduce(count(), sum(Item.stock))` |
-| `queryNamed({ .. })`, `binding.collect()` | Tuples from `select(..)`; collected values are not available yet |
+| `queryNamed({ .. })`, `binding.collect()` | Tuples from `select(..)`; `select(owner, collect(binding))` returns an array for each owner |
 | `Plan.build((p) => ..)`, `Plan.builder()`, `PlanBuilder`, `Item.match/subtypes`, handles, `handle.set/link/unlink/delete/deleteReturning`, `p.returning/count/exists/require` | `Item.get(key)` / `Item.where(..)`, `binding.set/link/unlink/delete`, `plan(..)`, `select(..)` |
 | `Plan.template()`, `plan.bind(rows)` | A function returning a plan |
 | Manager `explain.*`, query `explain`, `Plan.explainProgram()` | `plan.explain()`; `String(plan.explain())` for the statements |
@@ -684,7 +677,7 @@ const line = await db.write(purchase); // a plan(...) value; null wrote nothing
 | Session and transaction `timeoutMilliseconds`, `resources` and `cancellation` options | `db.withLimits(new QueryExecutionResourceLimits({ .. }))`, `proxy.withLimits(..)` |
 | `integer64`, `double64`, `decimal`, `date`, `datetime`, `datetimetz`, `duration`, `boolean`, `string`, `integer64FromNumberUnsafe`, `AttributeValue` | Plain values typed by the field: a `bigint` for an integer, a `number` for a double, a `string` for a decimal or duration, a `Date` or canonical text for a temporal |
 | `ExchangeConnection` | `connectProxy(endpoint, { headers, advertisement })`; see [Node host-exchange connections](#node-host-exchange-connections) |
-| Generated schema functions taking a session | Not available yet; call them in raw TypeQL |
+| Generated schema functions taking a session | Call the generated function in `select(..)` for a single required scalar result; pass bindings for model parameters |
 | Imports from `@type-bridge/node/runtime-projection` or `@type-bridge/node/steps` | The generated package (`ProxyConnection`, `QueryLimits`, `QueryExecutionResourceLimits`, `QueryCancellation`), or the `@type-bridge/node` root (`plan`, `select`, the aggregates) |
 
 Behavior that changes with the move:
@@ -1083,13 +1076,10 @@ from `type_bridge`. Retry a retry-safe commit conflict. For an unknown outcome,
 read back durable state before deciding whether to retry. Other errors carry
 `category`, `code` and `message`.
 
-```ts
-// before
-import { PlanError } from "@type-bridge/node";
-if (error instanceof PlanError && error.failure?.reason === "conflict" && error.failure.retry_safe) retry();
-console.log(error.sdkCategory, error.queryCategory, error.diagnosticMessage);
+Replace `PlanError.failure`, `sdkCategory`, `queryCategory` and
+`diagnosticMessage` with the typed error classes and their shared fields.
 
-// after
+```ts
 import { CommitConflict, CommitOutcomeUnknown, TypeBridgeError } from "@type-bridge/node";
 if (error instanceof CommitConflict) retry();
 else if (error instanceof CommitOutcomeUnknown) reconcile();
@@ -1446,13 +1436,10 @@ For Python, use `people = Person.where(Person.age >= 18).sort(Person.person_id).
 
 TypeScript:
 
-```ts
-// before
-const session = new QuerySession(db);
-const person = session.exact(Person);
-await session.query(person).where(person.field(Person.age).ge(Age.create(18n))).rows({ limit: 10n });
+Replace `session.query(person).where(...).rows({ limit })` with a read of the
+filtered binding.
 
-// after
+```ts
 await db.read(Person.where(Person.age.ge(18n)).limit(10));
 ```
 
@@ -1500,11 +1487,10 @@ are unchanged.
 
 In Python use `db.read(people.sort(Person.name).limit(10))` or `db.read(people.sort(Person.name).first())`.
 
+Move the `rows({ limit, sort })` arguments onto the binding.
+
 ```ts
-// before
-await people.rows({ limit: 10n, sort: [person.name.asc()] });
-// after
-await db.read(Person.all().sort(Person.name_).limit(10));
+await db.read(Person.all().sort(Person.displayName).limit(10));
 ```
 
 Rust sorts a binding: `Person::all().sort(Person::NAME).limit(10)`.
@@ -1547,13 +1533,12 @@ reductions previously spelled `.aggregate(terms)` are `.reduce(terms)`.
 In Python reduce the bound rows with `db.read(people.reduce(count(), sum_(people.score)))`.
 For counts per score, use `db.read(people.group_by(people.score).reduce(count()))`.
 
+Replace `people.reduce(person, [aggregate.count(), ...])` and
+`groupBy(person, field)` with reducers and field grouping on the binding.
+
 ```ts
-// before
-await people.reduce(person, [aggregate.count(), aggregate.sum(score)]);
-await people.groupBy(person, person.valBool).reduce([aggregate.count()]);
-// after
-await db.read(Person.all().reduce(count(), sum(Person.score)));
-await db.read(Person.all().groupBy(Person.valBool).reduce(count()));
+await db.read(Person.all().reduce(count(), sum(Person.age)));
+await db.read(Person.all().groupBy(Person.age).reduce(count()));
 ```
 
 Rust reduces a binding: `Person::all().reduce((count(), sum(Person::SCORE)))`.

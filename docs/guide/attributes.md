@@ -34,6 +34,14 @@ attributes:
   audit-note:
     independent: true
     value: string
+
+entities:
+  person:
+    owns:
+      person-id: {key: true}
+      age: {}
+      email: {}
+      balance: {}
 ```
 
 The built-in value types are `string`, `integer`, `double`, `decimal`,
@@ -64,7 +72,7 @@ schema engine.
 === "TypeScript"
 
     ```ts
-    import { Person } from "./generated/models/index.js";
+    import { Person } from "./generated/models/dist/index.js";
 
     // Writes take plain values typed by the field (a person owning these
     // attributes); rows hold the attribute wrappers.

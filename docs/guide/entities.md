@@ -6,6 +6,7 @@ produces exact application classes and query tokens for each target language.
 ## Declare an entity
 
 ```yaml
+format: typebridge.schema/v2
 attributes:
   person-id: {value: string}
   name: {value: string}
