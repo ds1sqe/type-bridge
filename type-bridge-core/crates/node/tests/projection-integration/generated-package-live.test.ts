@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-import { copyFile, link, lstat, mkdtemp, mkdir, open, readFile, rm, symlink } from "node:fs/promises";
+import { copyFile, cp, link, lstat, mkdtemp, mkdir, open, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import net from "node:net";
@@ -2724,6 +2724,8 @@ test("generated step models hydrate concrete subtypes and role players directly 
     await copyFile(resolve(fixture, "check.ts"), resolve(stage, "src/check.ts"));
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["-p", "tsconfig.json"], stage);
     const { Party, Staff, Chief, Vendor, Robot, Observation, Roster, connectProxy, count, plan, select, staffWeight } = await import(pathToFileURL(resolve(stage, "dist/index.js")).href);
+    await cp(resolve(stage, "dist"), resolve(stage, "foreign"), { recursive: true });
+    const foreign = await import(pathToFileURL(resolve(stage, "foreign/index.js")).href);
 
     for (const method of ["exact", "insert", "put"]) {
       assert.equal(Object.hasOwn(Party, method), false);
@@ -2818,8 +2820,10 @@ test("generated step models hydrate concrete subtypes and role players directly 
         assert.equal(copy.badge.value, "boss");
         assert.deepEqual(Chief.encodeSnapshot(copy), bytes);
       }
-      assert.throws(() => Vendor.encodeSnapshot(leaf), /subtree/);
-      assert.throws(() => Vendor.decodeSnapshot(bytes), /subtree/);
+      assert.throws(() => foreign.Chief.encodeSnapshot(leaf), TypeError);
+      const outsideSubtree = { constructor: TypeError, message: /subtree/ };
+      assert.throws(() => Vendor.encodeSnapshot(leaf), outsideSubtree);
+      assert.throws(() => Vendor.decodeSnapshot(bytes), outsideSubtree);
       for (const model of [written, throughStaff, byKey[0], await target.read(Staff.get(code).first()), directLeaf]) {
         assert.equal(model.constructor, leaf.constructor);
         assert.ok(model.iid.equals(leaf.iid));

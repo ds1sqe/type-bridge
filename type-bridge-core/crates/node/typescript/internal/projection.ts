@@ -444,6 +444,17 @@ export function projectedManagerNativeCall<Result>(operation: () => Result): Res
   return planNativeCall(operation);
 }
 
+function recordCodecCall<Result>(operation: () => Result): Result {
+  try {
+    return planNativeCall(operation);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "InvalidArg") {
+      throw new TypeError(error.message, { cause: error });
+    }
+    throw error;
+  }
+}
+
 export interface NativeProjectionHandle {
   connectDirect(
     endpoint: string,
@@ -760,7 +771,7 @@ export class InstalledRuntimeProjection {
     valueJson: string,
     options: CanonicalCodecOptions = {},
   ): Uint8Array {
-    return planNativeCall(() => this.#native.encodeRecordJsonControlled(
+    return recordCodecCall(() => this.#native.encodeRecordJsonControlled(
       recordKind,
       typeKey,
       valueJson,
@@ -780,7 +791,7 @@ export class InstalledRuntimeProjection {
     bytes: Uint8Array,
     options: CanonicalCodecOptions = {},
   ): string {
-    return planNativeCall(() => this.#native.decodeRecordJsonControlled(
+    return recordCodecCall(() => this.#native.decodeRecordJsonControlled(
       recordKind,
       typeKey,
       ownedByteSnapshot(bytes, loadNative().MAX_CANONICAL_BYTES),
