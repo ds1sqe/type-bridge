@@ -182,6 +182,11 @@ fn attr_base(tag: ValueTypeTag) -> &'static str {
     }
 }
 
+fn uses_name(code: &str, name: &str) -> bool {
+    code.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .any(|word| word == name)
+}
+
 fn input(tag: ValueTypeTag) -> String {
     if tag == ValueTypeTag::Duration {
         return "_timedelta".into();
@@ -570,9 +575,7 @@ impl Module<'_> {
             let attr_name = attr.target_name().as_str();
             let raw = token.target_name().as_str();
             let field = member_name(raw, self.occupied);
-            if self.stub {
-                self.use_name(attr_name);
-            } else {
+            if !self.stub {
                 writeln!(
                     metadata,
                     "        {}: ({}, {}, {}),",
@@ -599,6 +602,7 @@ impl Module<'_> {
             literals.push(format!("{field}: {literal}{default}"));
             expressions.push(format!("{field}: {operand}{default}"));
             if !many && !token.is_key() {
+                self.use_name(attr_name);
                 let nullable = if mult.required() { "" } else { " | None" };
                 setters.push(format!("{field}: {scalar}{nullable} = ..."));
             }
@@ -704,6 +708,7 @@ impl Module<'_> {
                     python_string(&field)?
                 ),
             );
+            self.use_name(attr);
         }
         if m.create().enabled() {
             // A schema subtype can add required keywords or replace a role.
@@ -962,9 +967,10 @@ pub(super) fn emit(
                 aliases.push('\n');
                 render.code.insert_str(0, &aliases);
             }
-            let mut out = String::from(
-                "from __future__ import annotations\nfrom type_bridge import model_values as _tb\n",
-            );
+            let mut out = String::from("from __future__ import annotations\n");
+            if render.code.contains("_tb.") {
+                out.push_str("from type_bridge import model_values as _tb\n");
+            }
             if render.code.contains("_s.") {
                 out.push_str("from type_bridge import steps as _s\n");
             }
@@ -984,11 +990,7 @@ pub(super) fn emit(
                 ("Never", "typing", "_Never"),
                 ("ClassVar", "typing", "_ClassVar"),
             ] {
-                if render
-                    .code
-                    .split(|c: char| !c.is_alphanumeric() && c != '_')
-                    .any(|word| word == alias)
-                {
+                if uses_name(&render.code, alias) {
                     writeln!(out, "from {module} import {ty} as {alias}").unwrap();
                 }
             }
@@ -1004,11 +1006,7 @@ pub(super) fn emit(
                         ""
                     };
                     writeln!(out, "from .{} import {dep}{hint}", owners[&dep]).unwrap();
-                } else if render
-                    .code
-                    .split(|c: char| !c.is_alphanumeric() && c != '_')
-                    .any(|word| word == dep)
-                {
+                } else if uses_name(&render.code, &dep) {
                     deferred.push(format!("    from .{} import {dep}", owners[&dep]));
                 }
             }
@@ -1236,7 +1234,7 @@ fn emit_step_functions(
         ("timedelta", "datetime"),
         ("Decimal", "decimal"),
     ] {
-        if stub.contains(&format!("_{ty}")) {
+        if uses_name(&stub, &format!("_{ty}")) {
             writeln!(header, "from {module} import {ty} as _{ty}").unwrap();
         }
     }

@@ -144,7 +144,7 @@ fn schema_api(stub: bool) -> String {
              PLAYING_FACTS: Final[Mapping[str, object]]\n\n\
              def open_migration_catalog() -> MigrationCatalog: ...\n\
              def schema_authority() -> _PlanAuthority:\n\
-             \x20\x20\x20\x20\"\"\"This package's verified schema authority; build plans with `plan.build(schema_authority())`.\"\"\"\n",
+             \x20\x20\x20\x20\"\"\"Return this package's verified schema authority.\"\"\"\n",
         );
     } else {
         output.push_str(
@@ -164,7 +164,7 @@ fn schema_api(stub: bool) -> String {
              \x20\x20\x20\x20return _open_migration_catalog(_SCHEMA_AUTHORITY_BYTES, history)\n\n\
              _schema_authority: list[_PlanAuthority] = []\n\n\
              def schema_authority() -> _PlanAuthority:\n\
-             \x20\x20\x20\x20\"\"\"This package's verified schema authority; build plans with `plan.build(schema_authority())`.\"\"\"\n\
+             \x20\x20\x20\x20\"\"\"Return this package's verified schema authority.\"\"\"\n\
              \x20\x20\x20\x20if not _schema_authority:\n\
              \x20\x20\x20\x20\x20\x20\x20\x20_schema_authority.append(\n\
              \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20_plan_authority_from_schema_authority(\n\

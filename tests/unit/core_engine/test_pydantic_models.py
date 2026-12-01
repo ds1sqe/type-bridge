@@ -481,7 +481,16 @@ def test_loaded_attribute_keys_and_display(generated: ModuleType) -> None:
     assert len({stock, m.Amount(Decimal("3.0")), 3}) == 1
     assert repr(stock - 1) == "Integer(2)" and hash(stock - 1) == hash(2)
     assert str(m.Sku("I1")) == "I1" and repr(m.Sku("I1")) == "Sku('I1')"
-    for attr in (m.Span("P1M"), m.Stamp("2024-01-01T00:00:00.000000001")):
+    assert repr(m.Flag(False)) == "Flag(False)"
+    assert repr(m.Reading(-0.0)) == "Reading(-0.0)"
+    amount = m.Amount(Decimal("2.5"))
+    assert repr(amount) == "Amount(2.5)" and repr(amount + 0) == "Decimal(2.5)"
+    for attr in (
+        m.Day("2024-01-01"),
+        m.Stamp("2024-01-01T00:00:00.000000001"),
+        m.Zoned("2024-01-01T09:00:00+09:00[Asia/Seoul]"),
+        m.Span("P1M"),
+    ):
         assert str(attr) == attr.canonical
         assert repr(attr) == f"{type(attr).__name__}({attr.canonical!r})"
     for field in (m.Item.stock, m.Item.get("I1").stock, m.Item.all().stock, m.Item.stock - 1):

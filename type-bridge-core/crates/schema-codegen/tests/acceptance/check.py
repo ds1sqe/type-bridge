@@ -46,7 +46,7 @@ def command(
 
 
 def pyright(
-    path: Path, *, expected_exit: int, config: str = "pyrightconfig.json"
+    *paths: Path, expected_exit: int, config: str = "pyrightconfig.json"
 ) -> dict[str, object]:
     completed = command(
         [
@@ -56,7 +56,7 @@ def pyright(
             "--outputjson",
             "--project",
             str(STAGE / config),
-            str(path),
+            *map(str, paths),
             str(STAGE / "generated_package"),
         ],
         expected=expected_exit,
@@ -322,9 +322,7 @@ def main() -> None:
             str(STAGE / "generated_reserved"),
         ]
     )
-    ordered = pyright(STAGE / "generated_ordered", expected_exit=0)
-    if ordered["summary"]["errorCount"] != 0:
-        raise AssertionError(f"ordered generated package Pyright failed: {ordered}")
+    pyright(STAGE / "generated_ordered", *sorted(STAGE.glob("*/models")), expected_exit=0)
     command(
         [
             "uv",

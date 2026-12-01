@@ -135,7 +135,9 @@ class Attribute(_Scalar):
     def __repr__(self) -> str:
         if self._reference is not None:
             return super().__repr__()
-        return f"{type(self).__name__}({self._display_value()!r})"
+        value = self._display_value()
+        display = str(value) if isinstance(value, DecimalValue) else repr(value)
+        return f"{type(self).__name__}({display})"
 
     @property
     def _view_type(self) -> type[Self] | str:
