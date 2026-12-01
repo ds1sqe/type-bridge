@@ -815,12 +815,7 @@ fn authorize_plan(
     match &state.plan {
         PyMigrationPreviewInner::Apply(plan) => state
             .catalog
-            .authorize_apply(
-                &plan.applied_migrations().iter().cloned().collect(),
-                plan.requested_target(),
-                &policy,
-                approvals,
-            )
+            .authorize_apply_preview(plan, &policy, approvals)
             .map(PyMigrationPreviewInner::Apply),
         PyMigrationPreviewInner::Rollback(plan) => state
             .catalog
@@ -1071,10 +1066,6 @@ mod tests {
         assert_eq!(approvals.__len__(), 0);
         let authorized = preview.authorize(&approvals).unwrap();
         assert!(authorized.execution_authorized());
-        assert!(
-            matches!(authorized.plan, super::PyMigrationPreviewInner::Apply(plan)
-            if plan.requested_target() == &super::MigrationApplyTarget::DefaultHead)
-        );
         let foreign = catalog.preview_apply(Vec::new(), None).unwrap();
         assert!(foreign.authorize(&approvals).is_err());
     }

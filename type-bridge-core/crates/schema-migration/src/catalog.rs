@@ -120,6 +120,27 @@ impl MigrationCatalog {
         )
     }
 
+    /// Replan the preview's exact physical route under the caller's approvals.
+    /// A joined frontier can hide a separately requested migration.
+    pub fn authorize_apply_preview(
+        &self,
+        preview: &VerifiedMigrationApplyPlan,
+        policy: &MigrationSafetyPolicy,
+        approvals: &[MigrationApplyApproval],
+    ) -> Result<VerifiedMigrationApplyPlan, MigrationApplyPlanError> {
+        let targets = preview
+            .migrations()
+            .iter()
+            .map(|m| m.manifest().id().clone())
+            .collect();
+        self.authorize_apply(
+            &preview.applied_migrations().iter().cloned().collect(),
+            &MigrationApplyTarget::Explicit(targets),
+            policy,
+            approvals,
+        )
+    }
+
     /// Build an executable rollback plan from exact policy and approval authority.
     pub fn authorize_rollback(
         &self,

@@ -538,12 +538,7 @@ impl MigrationPlanState {
         let catalog = &self.catalog.catalog;
         let plan = match &self.plan {
             MigrationPlanKind::Apply(plan) => catalog
-                .authorize_apply(
-                    &plan.applied_migrations().iter().cloned().collect(),
-                    plan.requested_target(),
-                    &policy,
-                    &approvals.approvals,
-                )
+                .authorize_apply_preview(plan, &policy, &approvals.approvals)
                 .map(MigrationPlanKind::Apply),
             MigrationPlanKind::Rollback(plan) => catalog
                 .authorize_rollback(
@@ -1040,9 +1035,20 @@ mod tests {
         let executable = preview.authorize(&approvals).unwrap();
         assert!(executable.execution_authorized());
         assert_eq!(executable.len(), 1);
-        assert!(
-            matches!(&executable.plan, super::MigrationPlanKind::Apply(plan)
-            if plan.requested_target() == &super::MigrationApplyTarget::DefaultHead)
-        );
+        let held = graph.heads().iter().cloned().collect();
+        let applied = graph.manifest(&graph.heads()[0]).unwrap();
+        let report = type_bridge_schema_migration::verify_migration_state(
+            &graph,
+            &held,
+            &source,
+            Some(&target),
+            Some(applied.target_state()),
+            &context,
+        )
+        .unwrap();
+        assert!(report.is_clean());
+        let rollback = catalog.catalog.preview_rollback(&held, &held).unwrap();
+        assert!(rollback.remaining_applied().is_empty());
+        assert_eq!(rollback.target_state(), applied.source_state());
     }
 }

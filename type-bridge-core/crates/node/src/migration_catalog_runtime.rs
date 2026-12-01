@@ -615,12 +615,7 @@ fn authorize_plan(
     match &state.plan {
         NodeMigrationPreviewInner::Apply(plan) => state
             .catalog
-            .authorize_apply(
-                &plan.applied_migrations().iter().cloned().collect(),
-                plan.requested_target(),
-                &policy,
-                approvals,
-            )
+            .authorize_apply_preview(plan, &policy, approvals)
             .map(NodeMigrationPreviewInner::Apply),
         NodeMigrationPreviewInner::Rollback(plan) => state
             .catalog
@@ -855,10 +850,6 @@ mod tests {
         assert_eq!(approvals.length(), 0);
         let authorized = preview.authorize(&approvals).unwrap();
         assert!(authorized.execution_authorized());
-        assert!(
-            matches!(authorized.plan.as_ref(), super::NodeMigrationPreviewInner::Apply(plan)
-            if plan.requested_target() == &super::MigrationApplyTarget::DefaultHead)
-        );
         let foreign = catalog.preview_apply(Vec::new(), None).unwrap();
         assert!(foreign.authorize(&approvals).is_err());
     }

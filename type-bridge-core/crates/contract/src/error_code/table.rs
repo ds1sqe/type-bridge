@@ -758,7 +758,6 @@ codes! {
     MIGRATION_ADOPTION_AUTHORITY_INCOMPLETE = "migration_adoption_authority_incomplete", Integrity, "adopted genesis and one sole-root legacy bridge must be present together";
     MIGRATION_ADOPTION_AUTHORITY_PRESENCE_UNREADABLE = "migration_adoption_authority_presence_unreadable", Integrity, "canonical adoption-authority presence cannot be inspected";
     MIGRATION_APPLY_APPROVAL_REQUIRED = "migration_apply_approval_required", InvalidContract, "manifest safety requires an approval bound to this exact transition";
-    MIGRATION_APPLY_ARM_TARGET = "migration_apply_arm_target", InvalidInput, "a merge arm cannot be an explicit apply target; target its join instead";
     MIGRATION_APPLY_ASSERTION_BEFORE_BACKFILL = "migration_apply_assertion_before_backfill", InvalidContract, "assertion evidence cannot precede a backfill group";
     MIGRATION_APPLY_ASSERTION_BEFORE_DATA = "migration_apply_assertion_before_data", InvalidContract, "assertion evidence cannot precede a data step";
     MIGRATION_APPLY_CAPABILITY_CONTEXT_MISMATCH = "migration_apply_capability_context_mismatch", InvalidContract, "schema and lowering contexts must expose the same capability set";

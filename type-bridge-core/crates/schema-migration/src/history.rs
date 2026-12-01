@@ -416,12 +416,12 @@ impl MigrationHistoryGraph {
     /// At an unapplied join it continues through one parent only: an applied
     /// parent when the join continues the whole frontier, otherwise (with
     /// no applied parent) the smallest parent continuing the whole frontier.
-    /// No reachable entry is `migration_apply_join_unreachable`. An arm
-    /// is never an explicit target (`migration_apply_arm_target`). Each
+    /// No reachable entry is `migration_apply_join_unreachable`. Each
     /// non-join continues through all its parents. Reaching a manifest an
     /// applied join superseded (covered but not applied) is
     /// `migration_apply_target_superseded`. The result is in deterministic
-    /// topological order. Without joins this is the missing ancestor closure.
+    /// topological order. Two nodes supplying the same ordinary effect in the
+    /// outcome are refused with `migration_apply_duplicate_effect`.
     pub fn plan_apply(
         &self,
         applied: &BTreeSet<MigrationId>,
@@ -441,21 +441,12 @@ impl MigrationHistoryGraph {
         applied: &BTreeSet<MigrationId>,
         targets: &BTreeSet<MigrationId>,
     ) -> Result<Vec<MigrationId>, Diagnostic> {
-        for target in targets {
-            if self.manifest(target).is_some_and(|m| self.is_merge_arm(m)) {
-                return Err(Diagnostic::new(
-                    ErrorCode::MIGRATION_APPLY_ARM_TARGET,
-                    ErrorCode::MIGRATION_APPLY_ARM_TARGET.message(),
-                )
-                .with_detail("migration_id", display_id(target)));
-            }
-        }
         let covered = self.covered(applied)?;
         let frontier = self.maximal(&covered);
         let required = self.walk_apply(targets, applied, &covered, |join| {
             self.reachable_join_parent(join, applied, &frontier)
         })?;
-        // An ordinary child can reach an arm without visiting its join.
+        // An explicit target or an ordinary child can reach an arm without its join.
         if !frontier.is_empty() {
             for id in &required {
                 if self.is_merge_arm(&self.manifests[id]) && !self.continues_frontier(id, &frontier)

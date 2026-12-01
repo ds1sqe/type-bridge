@@ -116,8 +116,9 @@ async fn merged_history() -> (serde_json::Value, bool) {
         .applied_migrations(&database)
         .await
         .expect("applied ledger reads");
+    let south_state = catalog.verify(&database).await.unwrap();
     let preview = catalog
-        .preview_apply(applied, None)
+        .preview_apply(applied.clone(), None)
         .expect("join preview builds");
     let join = order(&preview);
     let report = preview
@@ -126,6 +127,7 @@ async fn merged_history() -> (serde_json::Value, bool) {
         .execute(&database, "administration-rust-merged-join")
         .await
         .expect("arm and join apply");
+    assert!(catalog.verify(&database).await.unwrap().is_clean());
     let joined = catalog.applied_migrations(&database).await.expect("joined ledger reads");
     let remaining = catalog
         .preview_apply(joined.clone(), None)
@@ -145,12 +147,19 @@ async fn merged_history() -> (serde_json::Value, bool) {
     let arm = catalog.identity("administration", "0003_sync-arm-2").unwrap();
     assert!(on_arm.contains(&arm) && !on_arm.contains(&sync));
     let noop = catalog
-        .preview_apply(on_arm, Some(vec![south]))
+        .preview_apply(on_arm.clone(), Some(vec![south]))
         .expect("applied south head previews");
     assert!(noop.is_empty());
     let authorized = noop.authorize(&noop.approval_builder().finish().unwrap())
-        .expect("the original head authorizes even with the arm at the frontier");
+        .expect("the no-op authorizes with the arm at the frontier");
     assert!(authorized.execution_authorized());
+    let undo_arm = catalog.preview_rollback(on_arm, [arm]).unwrap();
+    let mut approvals = undo_arm.approval_builder();
+    approvals.approve(0).unwrap();
+    undo_arm.authorize(&approvals.finish().unwrap()).unwrap()
+        .execute(&database, "administration-rust-arm-rollback").await.unwrap();
+    assert_eq!(catalog.applied_migrations(&database).await.unwrap(), applied);
+    assert_eq!(catalog.verify(&database).await.unwrap(), south_state);
     database
         .plan_database_delete()
         .await

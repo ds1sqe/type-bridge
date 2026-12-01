@@ -280,12 +280,7 @@ impl<S: Schema> MigrationPreview<S> {
             MigrationPreviewInner::Apply(plan) => self
                 .inner
                 .catalog
-                .authorize_apply(
-                    &plan.applied_migrations().iter().cloned().collect(),
-                    plan.requested_target(),
-                    &policy,
-                    &approvals.approvals,
-                )
+                .authorize_apply_preview(plan, &policy, &approvals.approvals)
                 .map(MigrationPreviewInner::Apply),
             MigrationPreviewInner::Rollback(plan) => self
                 .inner

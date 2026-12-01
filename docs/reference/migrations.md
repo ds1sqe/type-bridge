@@ -591,9 +591,6 @@ order. An input needing no steps is itself a join parent. An existing
 migration with an arm-shaped name is ordinary unless it meets the rule.
 Authoring commands such as `migration make` refuse new migrations with
 these names (`migration_generation_reserved_name`).
-An arm is never an explicit apply target, even when already applied
-(`migration_apply_arm_target`). Target the join and let the planner
-choose the entry.
 
 For an arm whose parent is input `h`, let `o` be the other input. Take
 the history common to `h` and `o` and compute the
@@ -738,8 +735,7 @@ an SDK `preview_apply` without targets use the default head.
 
 ### Apply
 
-To bring applied set `A` to targets `T`, first reject any explicit target
-that is a [merge arm](#merge-arms), then walk down from each target:
+To bring applied set `A` to targets `T`, walk down from each target:
 
 - at a manifest in `A`, stop;
 - at a manifest covered but not in `A`, refuse
@@ -768,9 +764,8 @@ of discovery. A target outside history is
 states: the first planned manifest starts at the frontier's state (or
 genesis), each next one at the previous target
 (`migration_apply_state_chain_mismatch`, `migration_apply_schema_chain_mismatch`).
-An unapplied arm must continue the whole frontier even when reached
-through an ordinary child. Otherwise copying its steps could repeat work
-the database already holds (`migration_apply_join_unreachable`). Apply
+An unapplied arm reached directly or through an ordinary child must continue
+the whole frontier (`migration_apply_join_unreachable`). Apply
 executes the physical steps on the selected route.
 The same walk serves `verify`'s pending check and SDK authorization; during
 `verify` a walk refusal is an applied-ledger finding.
@@ -1057,8 +1052,9 @@ For a merge, determine what the receiving head still needs before copying
 steps. An effect is a data step or backfill, identified by the ordinary
 migration ID and local step ID that first defined it. Equal programs in
 distinct ordinary migrations, including rebased migrations, have distinct
-origins. Merge proves the history it copies. Its [apply previews](#apply) also check
-the complete routes from genesis and both heads for duplicate origins.
+origins. Merge proves the history it copies. Its [apply previews](#apply)
+also check the complete routes from genesis and both heads for duplicate
+origins.
 
 1. Prove earlier joins required by the unshared histories, ancestors first.
    On **each** entry the input and its arm together must supply the union of

@@ -3361,11 +3361,6 @@
       "message": "manifest safety requires an approval bound to this exact transition"
     },
     {
-      "category": "invalid_input",
-      "code": "migration_apply_arm_target",
-      "message": "a merge arm cannot be an explicit apply target; target its join instead"
-    },
-    {
       "category": "invalid_contract",
       "code": "migration_apply_assertion_before_backfill",
       "message": "assertion evidence cannot precede a backfill group"

@@ -247,8 +247,6 @@ impl VerifiedMigrationApplyManifest {
 /// An opaque, deterministic, pre-I/O migration apply plan.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VerifiedMigrationApplyPlan {
-    /// Authorization replans from the caller's original apply target.
-    requested_target: MigrationApplyTarget,
     schema_authorities: Vec<DeclaredSchema>,
     applied_migrations: Vec<MigrationId>,
     applied_frontier: Vec<MigrationId>,
@@ -263,11 +261,6 @@ pub struct VerifiedMigrationApplyPlan {
 }
 
 impl VerifiedMigrationApplyPlan {
-    /// Borrow the target supplied when the plan was built.
-    pub const fn requested_target(&self) -> &MigrationApplyTarget {
-        &self.requested_target
-    }
-
     /// Return replay-authoritative schemas at every planned data/schema boundary.
     /// Providers use these declared domains without rediscovering schema during data execution.
     pub fn schema_authorities(&self) -> &[DeclaredSchema] {
@@ -663,7 +656,6 @@ fn build_verified_migration_apply_plan_inner(
     resulting_applied.extend(migrations.iter().map(|entry| entry.manifest().id().clone()));
     let target_frontier = graph.applied_frontier(&resulting_applied)?;
     Ok(VerifiedMigrationApplyPlan {
-        requested_target: target.clone(),
         schema_authorities,
         applied_migrations: applied.iter().cloned().collect(),
         applied_frontier,

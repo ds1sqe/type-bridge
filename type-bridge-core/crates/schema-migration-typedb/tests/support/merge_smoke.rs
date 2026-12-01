@@ -408,11 +408,8 @@ fn a_join_with_an_applied_parent_skips_the_bonus_arm() {
     let both = BTreeSet::from([west.id().clone(), bonus.id().clone()]);
     let arm_target = BTreeSet::from([migration_id("0004_bonus"), migration_id("0005_cross-arm-1")]);
     let err = graph.plan_apply(&BTreeSet::new(), &arm_target).unwrap_err();
-    assert_eq!(err.code(), ErrorCode::MIGRATION_APPLY_ARM_TARGET);
-    assert_eq!(
-        err.details()["migration_id"],
-        "live-runner/0005_cross-arm-1".into()
-    );
+    assert_eq!(err.code(), ErrorCode::MIGRATION_APPLY_DUPLICATE_EFFECT);
+    assert_eq!(err.details()["origin"], "live-runner/0004_bonus".into());
     let held = graph
         .plan_apply(&BTreeSet::new(), &both)
         .unwrap()
@@ -431,16 +428,11 @@ fn a_join_with_an_applied_parent_skips_the_bonus_arm() {
     // The west arm already copied bonus. Its ledger contains an applied
     // parent of east, but east cannot continue this frontier. Entering east
     // on that old parent would let the ordinary bonus run a second time.
-    let mut on_west_arm = graph
-        .plan_apply(&BTreeSet::new(), &BTreeSet::from([west.id().clone()]))
+    let on_west_arm = graph
+        .plan_apply(&BTreeSet::new(), &[arm.id().clone()].into())
         .unwrap()
         .into_iter()
         .collect();
-    assert_eq!(
-        graph.plan_apply(&on_west_arm, &target).unwrap(),
-        [arm.id().clone(), join.id().clone()]
-    );
-    on_west_arm.insert(arm.id().clone());
     assert_eq!(
         graph
             .plan_apply(&on_west_arm, &BTreeSet::from([bonus.id().clone()]))
@@ -501,24 +493,16 @@ fn a_split_frontier_cannot_enter_an_unapplied_arm_or_request_it_directly() {
     };
     // Neither arm is applied. Each would copy the other head's private work.
     let held = plan_to(&[bonus, &follow]);
-    for (target, code) in [
-        (&join, ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE),
-        (&first, ErrorCode::MIGRATION_APPLY_ARM_TARGET),
-        (&second, ErrorCode::MIGRATION_APPLY_ARM_TARGET),
-    ] {
+    for target in [&join, &first, &second] {
         let diagnostic = graph
-            .plan_apply(&held, &BTreeSet::from([target.id().clone()]))
+            .plan_apply(&held, &[target.id().clone()].into())
             .unwrap_err();
-        assert_eq!(diagnostic.code(), code);
+        assert_eq!(
+            diagnostic.code(),
+            ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE
+        );
     }
-    let mut on_arm = plan_to(&[bonus]);
-    assert_eq!(
-        graph
-            .plan_apply(&on_arm, &BTreeSet::from([join.id().clone()]))
-            .unwrap(),
-        [first.id().clone(), join.id().clone()]
-    );
-    on_arm.insert(first.id().clone());
+    let on_arm = plan_to(&[&first]);
     assert_eq!(
         graph
             .plan_apply(&on_arm, &BTreeSet::from([final_join.id().clone()]))
@@ -535,17 +519,18 @@ fn a_split_frontier_cannot_enter_an_unapplied_arm_or_request_it_directly() {
             .code(),
         ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE
     );
-    // An old ledger holding both the arm and the head it copied already
-    // contains the duplicate, even though the join adds no steps.
-    let mut held = on_arm;
-    held.extend(plan_to(&[&follow]));
-    assert_eq!(
-        graph
-            .plan_apply(&held, &BTreeSet::from([join.id().clone()]))
-            .unwrap_err()
-            .code(),
-        ErrorCode::MIGRATION_APPLY_DUPLICATE_EFFECT
-    );
+    // Older ledgers can hold both the arm and the head it copied.
+    for arm in [&first, &second] {
+        let mut duplicated = held.clone();
+        duplicated.insert(arm.id().clone());
+        assert_eq!(
+            graph
+                .plan_apply(&duplicated, &[join.id().clone()].into())
+                .unwrap_err()
+                .code(),
+            ErrorCode::MIGRATION_APPLY_DUPLICATE_EFFECT
+        );
+    }
 }
 
 async fn bonus_counts(db: &Database) -> [usize; 3] {
@@ -623,7 +608,21 @@ pub(super) async fn bonus_routes() {
             write_manifest(dir.path(), manifest);
         }
         let expected_fills = usize::from(heads.is_empty() || undo_arm);
-        let fills = apply(&runner, dir.path(), join, &approvals).await;
+        let mut fills = Vec::new();
+        if undo_arm {
+            fills = apply(&runner, dir.path(), arm, &approvals).await;
+            let partial = runner
+                .verify(dir.path(), Some(join.target_schema()))
+                .await
+                .unwrap();
+            assert_eq!(
+                partial.findings(),
+                &[MigrationDriftFinding::PendingMigrations {
+                    pending: vec![join.id().clone()]
+                }]
+            );
+        }
+        fills.extend(apply(&runner, dir.path(), join, &approvals).await);
         let joined = bonus_counts(&managed).await;
         eprintln!("{route}: before {before:?}, joined {joined:?}");
         assert_eq!(joined, [2, 1, 1], "{route} joined");

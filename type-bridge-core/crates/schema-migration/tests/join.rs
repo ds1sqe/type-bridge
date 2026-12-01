@@ -33,7 +33,6 @@ use type_bridge_schema_migration::{
     MigrationApplyPlanError, MigrationApplyTarget, MigrationCatalog, MigrationDriftFinding,
     MigrationHistoryGraph, MigrationSafetyPolicy, SchemaLoweringBinding, SchemaMigrationDraft,
     VerifiedMigrationHistoryBundle, VerifiedSchemaMigrationManifest, build_verified_manifest,
-    build_verified_migration_apply_plan, build_verified_migration_apply_preview,
     build_verified_migration_rollback_preview, decode_verified_manifest,
     decode_verified_migration_history_bundle, discover_verified_migration_chain,
     encode_verified_manifest, encode_verified_migration_history_bundle,
@@ -145,6 +144,15 @@ fn merged() -> Vec<VerifiedSchemaMigrationManifest> {
 
 fn graph(manifests: Vec<VerifiedSchemaMigrationManifest>) -> MigrationHistoryGraph {
     MigrationHistoryGraph::from_verified(manifests).unwrap()
+}
+
+fn catalog(manifests: Vec<VerifiedSchemaMigrationManifest>) -> MigrationCatalog {
+    let bundle = VerifiedMigrationHistoryBundle::from_graph(&graph(manifests)).unwrap();
+    MigrationCatalog::open(
+        &encode_verified_migration_history_bundle(&bundle).unwrap(),
+        &context(),
+    )
+    .unwrap()
 }
 
 fn code<T: std::fmt::Debug>(
@@ -573,17 +581,18 @@ fn a_join_may_name_a_join_as_a_parent() {
 fn a_superseded_branch_and_an_unreachable_join_are_refused() {
     let via_a = ids(&["0001_base", "0002_a", "0003_sync-arm-1", "0003_sync"]);
     let history = graph(merged());
-    assert_eq!(
-        code(history.plan_apply(&via_a, &ids(&["0002_b"]))),
-        "migration_apply_target_superseded"
-    );
-    // Even a covered arm or the arm already taken is an invalid target.
-    for arm in ["0003_sync-arm-2", "0003_sync-arm-1"] {
+    for target in ["0002_b", "0003_sync-arm-2"] {
         assert_eq!(
-            code(history.plan_apply(&via_a, &ids(&[arm]))),
-            "migration_apply_arm_target"
+            code(history.plan_apply(&via_a, &ids(&[target]))),
+            "migration_apply_target_superseded"
         );
     }
+    assert!(
+        history
+            .plan_apply(&via_a, &ids(&["0003_sync-arm-1"]))
+            .unwrap()
+            .is_empty()
+    );
     // A database that moved past head a on a branch no arm continues.
     let mut manifests = merged();
     manifests.push(manifest(
@@ -638,48 +647,49 @@ fn a_converged_join_applies_directly_when_both_heads_are_applied() {
 
 #[test]
 fn apply_plans_from_either_head_reach_the_join_and_reauthorize_identically() {
-    let history = graph(merged());
-    let context = context();
-    let lowering = SchemaLoweringBinding::for_context(&context).unwrap();
-    let w = managed_schema_state(&declared(W), &context).unwrap();
+    let catalog = catalog(merged());
+    let w = managed_schema_state(&declared(W), &context()).unwrap();
     for (applied, arm) in [
         (ids(&["0001_base", "0002_a"]), "0003_sync-arm-1"),
         (ids(&["0001_base", "0002_b"]), "0003_sync-arm-2"),
     ] {
-        let preview = build_verified_migration_apply_preview(
-            &history,
-            &applied,
-            &MigrationApplyTarget::DefaultHead,
-            &context,
-            &lowering,
-        )
-        .unwrap();
-        let planned = |plan: &type_bridge_schema_migration::VerifiedMigrationApplyPlan| {
-            plan.migrations()
-                .iter()
-                .map(|entry| entry.manifest().id().clone())
-                .collect::<Vec<_>>()
+        let preview = catalog
+            .preview_apply(&applied, &MigrationApplyTarget::DefaultHead)
+            .unwrap();
+        let [entry, join] = preview.migrations() else {
+            panic!("expected an arm and its join")
         };
-        assert_eq!(planned(&preview), list(&[arm, "0003_sync"]));
+        assert_eq!(entry.manifest().id(), &id(arm));
+        assert_eq!(join.manifest().id(), &id("0003_sync"));
         assert_eq!(preview.target_frontier(), list(&["0003_sync"]));
         assert_eq!(preview.target_state(), Some(&w));
-        assert!(preview.migrations()[1].transaction_groups().is_empty());
-        assert_eq!(
-            preview.requested_target(),
-            &MigrationApplyTarget::DefaultHead
-        );
-        let authorized = build_verified_migration_apply_plan(
-            &history,
-            &applied,
-            preview.requested_target(),
-            &context,
-            &lowering,
-            &MigrationSafetyPolicy::default_policy(),
-            &[],
-        )
-        .unwrap();
-        assert_eq!(planned(&authorized), planned(&preview));
+        assert!(join.transaction_groups().is_empty());
+        let authorized = catalog
+            .authorize_apply_preview(&preview, &MigrationSafetyPolicy::default_policy(), &[])
+            .unwrap();
+        assert_eq!(authorized.migrations(), preview.migrations());
     }
+}
+
+#[test]
+fn authorizing_a_join_keeps_a_separately_requested_head() {
+    let [a, b] = ["a", "b"].map(|name| manifest(name, &[], &[], &["person"]));
+    let [east, west] = ["east", "west"].map(|name| join(name, &[&a, &b]));
+    let cross = join("cross", &[&east, &west]);
+    let catalog = catalog(vec![a, b, east, west, cross]);
+    let targets = MigrationApplyTarget::Explicit(ids(&["west", "cross"]));
+    let preview = catalog.preview_apply(&ids(&[]), &targets).unwrap();
+    assert_eq!(preview.target_frontier(), list(&["cross"]));
+    let route: Vec<_> = preview
+        .migrations()
+        .iter()
+        .map(|m| m.manifest().id().clone())
+        .collect();
+    assert_eq!(route, list(&["a", "east", "west", "cross"]));
+    let authorized = catalog
+        .authorize_apply_preview(&preview, &MigrationSafetyPolicy::default_policy(), &[])
+        .unwrap();
+    assert_eq!(authorized.migrations(), preview.migrations());
 }
 
 #[test]
@@ -793,27 +803,31 @@ fn rolling_back_a_join_and_its_arm_returns_to_the_head() {
 #[test]
 fn authorizing_an_applied_head_after_join_only_rollback_keeps_the_arm_frontier() {
     let context = context();
-    let bundle = VerifiedMigrationHistoryBundle::from_graph(&graph(merged())).unwrap();
-    let catalog = MigrationCatalog::open(
-        &encode_verified_migration_history_bundle(&bundle).unwrap(),
-        &context,
-    )
-    .unwrap();
+    let catalog = catalog(merged());
     let via_b = ids(&["0001_base", "0002_b", "0003_sync-arm-2", "0003_sync"]);
     let rollback = catalog
         .preview_rollback(&via_b, &ids(&["0003_sync"]))
         .unwrap();
     let applied = rollback.remaining_applied().iter().cloned().collect();
+    let partial = verify_migration_state(
+        catalog.graph(),
+        &applied,
+        &declared(&[]),
+        Some(&declared(W)),
+        Some(rollback.target_state()),
+        &context,
+    )
+    .unwrap();
+    assert_eq!(
+        partial.findings(),
+        &[MigrationDriftFinding::PendingMigrations {
+            pending: list(&["0003_sync"])
+        }]
+    );
     let target = MigrationApplyTarget::Explicit(ids(&["0002_b"]));
     let preview = catalog.preview_apply(&applied, &target).unwrap();
-    assert_eq!(preview.requested_target(), &target);
     let authorized = catalog
-        .authorize_apply(
-            &preview.applied_migrations().iter().cloned().collect(),
-            preview.requested_target(),
-            &MigrationSafetyPolicy::default_policy(),
-            &[],
-        )
+        .authorize_apply_preview(&preview, &MigrationSafetyPolicy::default_policy(), &[])
         .unwrap();
     assert!(authorized.execution_authorized());
     for plan in [preview, authorized] {
@@ -907,12 +921,7 @@ fn history_bundles_carry_joins_and_the_graph_rules() {
         .preview_apply(&at_b, &MigrationApplyTarget::DefaultHead)
         .unwrap();
     let authorized = catalog
-        .authorize_apply(
-            &at_b,
-            preview.requested_target(),
-            &MigrationSafetyPolicy::default_policy(),
-            &[],
-        )
+        .authorize_apply_preview(&preview, &MigrationSafetyPolicy::default_policy(), &[])
         .unwrap();
     for plan in [&preview, &authorized] {
         assert_eq!(
