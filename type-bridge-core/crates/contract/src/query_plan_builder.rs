@@ -130,6 +130,7 @@ pub struct PlanBuilder {
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum StepFieldUse {
     Scalar,
+    SetInput,
     OptionalField {
         owner: BindingId,
         binding: BindingId,
@@ -851,6 +852,12 @@ impl PlanBuilder {
         self.step_fields.insert((field, StepFieldUse::Scalar));
     }
 
+    pub(crate) fn step_set_input(&mut self, owner: BindingId, field: OwnsFactId) {
+        if self.matched_field(owner, field.attribute()).is_none() {
+            self.step_fields.insert((field, StepFieldUse::SetInput));
+        }
+    }
+
     fn matched_field(&self, owner: BindingId, field: &AttributeId) -> Option<BindingId> {
         self.patterns.iter().find_map(|pattern| match pattern {
             Pattern::Read(QueryPattern::Has {
@@ -948,6 +955,9 @@ impl PlanBuilder {
             }
             let (min, max) = bounds.unwrap_or((0, None));
             match usage {
+                StepFieldUse::SetInput if min == 0 => {
+                    return Err(crate::query_steps::split_statement());
+                }
                 StepFieldUse::Scalar if max.is_none_or(|n| n > 1) => {
                     if self.writes() {
                         return Err(crate::query_steps::split_statement());

@@ -45,6 +45,28 @@ fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
     {
         refuse(3, split);
     }
+    if c.ops.len() > 1 {
+        let uses_item = reads.iter().any(|r| r.0);
+        let uses_buyer = reads.iter().any(|r| r.1);
+        let joined = uses_item && uses_buyer;
+        let price = joined
+            || c.filter.is_some() && uses_item
+            || c.ops.iter().any(|op| matches!(op, Link | Unlink));
+        let stock = c.ops.contains(&Purchase) || c.ops.contains(&ConditionalPrice);
+        let buyer_stock = c.ops.contains(&IncrementBuyerStock {
+            require_stock: true,
+        });
+        if c.ops.iter().any(|op| match op {
+            Set(Own) => !price,
+            Set(Other | Both) | Charge => !joined,
+            Set(Increment | Decrement) => !stock,
+            CopyStockToPrice => true,
+            CopyStockToBalance | CopyBuyerStock | IncrementBuyerStock { .. } => !buyer_stock,
+            _ => false,
+        }) {
+            refuse(4, split);
+        }
+    }
     if matches!(c.ops.last(), Some(Insert(_) | Put(_) | Purchase | PutSale))
         && (c.end == End::Sum || c.window == Window::After)
     {
@@ -127,9 +149,20 @@ fn matches(c: &Case, initial: &[Model], uses_a: bool, uses_b: bool) -> Vec<Row> 
             continue;
         }
         for (buyer, m) in initial.iter().enumerate() {
-            let Model::Buyer { id: b, balance, .. } = *m else {
+            let Model::Buyer {
+                id: b,
+                balance,
+                stock: buyer_stock,
+            } = *m
+            else {
                 continue;
             };
+            if c.ops.contains(&IncrementBuyerStock {
+                require_stock: true,
+            }) && buyer_stock.is_none()
+            {
+                continue;
+            }
             if b != 1 && (!uses_b || c.b != Pin::All) {
                 continue;
             }
@@ -174,6 +207,7 @@ pub fn evaluate(c: &Case) -> Decision {
                     | Put(Literal | Other)
                     | CopyStockToPrice
                     | SetBuyerBalance
+                    | IncrementBuyerStock { .. }
                     | CopyBuyerStock
                     | CopyIdToPrice
                     | CopyStockToBalance
@@ -182,6 +216,7 @@ pub fn evaluate(c: &Case) -> Decision {
                 op,
                 Charge
                     | SetBuyerBalance
+                    | IncrementBuyerStock { .. }
                     | CopyBuyerStock
                     | CopyStockToBalance
                     | Purchase
@@ -258,6 +293,14 @@ pub fn evaluate(c: &Case) -> Decision {
                     .unwrap()
             };
             let idx = match op {
+                IncrementBuyerStock { .. } => {
+                    let Some(value) = buyer_stock else { continue };
+                    let Some(Model::Buyer { stock, .. }) = &mut db[buyer] else {
+                        unreachable!()
+                    };
+                    *stock = Some(value + 1);
+                    buyer
+                }
                 SetBuyerBalance | CopyBuyerStock => {
                     let Some(Model::Buyer { balance, .. }) = &mut db[buyer] else {
                         unreachable!()

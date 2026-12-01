@@ -451,6 +451,71 @@ async fn reducers_skip_absent_values_and_keep_their_rows_and_groups() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
+async fn a_nullable_set_operand_only_narrows_its_own_write() {
+    use type_bridge_contract::{
+        query_plan::ArithOp,
+        query_steps::{Value, plan},
+        schema::OwnsFactId,
+        value::CanonicalValue,
+    };
+    each_route(async |r| {
+        let p = Thing::subtypes(ty("person"));
+        let name = OwnsFactId::new(ty("party"), attr("name")).unwrap();
+        let score = OwnsFactId::new(ty("person"), attr("score")).unwrap();
+        let label = |owner: &Thing| {
+            owner.set(vec![(
+                name.clone(),
+                Value::literal(super::text("updated").unwrap()),
+            )])
+        };
+        let increment = p.set(vec![(
+            score,
+            Value::arith(
+                ArithOp::Add,
+                p.field(attr("score")),
+                Value::literal(CanonicalValue::Long(1)),
+            ),
+        )]);
+        let named = p.and(p.has(attr("name"))).step().count();
+        let write = TransactionKind::Write;
+        assert_eq!(
+            r.run(plan(&[label(&p), increment.clone()]).count(), write)
+                .await
+                .unwrap_err(),
+            "query_plan_step_write_multiplies"
+        );
+        assert_eq!(
+            r.run(named, TransactionKind::Read).await.unwrap()["value"],
+            0
+        );
+        let present = p.and(p.has(attr("score")));
+        assert_eq!(
+            r.run(plan(&[label(&present), increment.clone()]).count(), write)
+                .await
+                .unwrap()["value"],
+            2
+        );
+        let names = select(vec![Column::Value(
+            p.and(p.has(attr("name"))).field(attr("code")),
+        )])
+        .sort(vec![(p.field(attr("code")), OrderDirection::Ascending)]);
+        assert_eq!(
+            r.run(names, TransactionKind::Read).await.unwrap()["rows"],
+            json!([["B"], ["C"]])
+        );
+        assert_eq!(r.run(increment.count(), write).await.unwrap()["value"], 2);
+        let scores = select(vec![Column::Value(p.field(attr("score")))])
+            .sort(vec![(p.field(attr("code")), OrderDirection::Ascending)]);
+        assert_eq!(
+            r.run(scores, TransactionKind::Read).await.unwrap()["rows"],
+            json!([[null], ["3"], ["4"]])
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
 async fn a_failed_one_reports_its_check_in_read_and_write_transactions() {
     each_route(async |r| {
         for kind in [TransactionKind::Read, TransactionKind::Write] {

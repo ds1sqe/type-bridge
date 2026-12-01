@@ -413,6 +413,27 @@ impl StatementReads {
         if writing {
             check_conditions(node, &reads, &mut flatten.builder)?;
         }
+        // Only the leading conditions have bound fields here. A set operand
+        // must not count its own field read as proof of presence.
+        if node.stages.iter().filter(|s| s.writes()).nth(1).is_some() {
+            for stage in &node.stages {
+                if let Stage::Set(_, fields) = stage {
+                    for (_, value) in fields {
+                        visit_owners(value, &mut |thing, field| {
+                            if let Some(field) = field
+                                && let Some(&owner) = flatten.things.get(&identity(thing))
+                            {
+                                flatten.builder.step_set_input(
+                                    owner,
+                                    OwnsFactId::new(thing.type_id().clone(), field.clone())
+                                        .expect("thing owner"),
+                                );
+                            }
+                        });
+                    }
+                }
+            }
+        }
         // Record the answer's columns first, then the stages in order.
         reads.rotate_right(1);
         let matched = |thing: &Thing| matches!(thing.root.as_ref(), Root::Matched { .. });

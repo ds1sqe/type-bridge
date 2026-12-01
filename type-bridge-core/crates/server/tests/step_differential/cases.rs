@@ -31,6 +31,9 @@ pub enum Op {
     CopyIdToPrice,
     ConditionalPrice,
     SetBuyerBalance,
+    IncrementBuyerStock {
+        require_stock: bool,
+    },
     CopyBuyerStock,
     CopyStockToBalance,
 }
@@ -136,6 +139,8 @@ pub fn cases(n: usize) -> Vec<Case> {
         Witness("deleted-owner-answer", &[Delete], (Key, All), Option::None, None, Sum),
         Witness("write-group-optional", &[SetBuyerBalance], (All, All), Option::None, None, GroupStock),
         Witness("condition-after-write", &[Set(Literal), ConditionalPrice], (Key, All), Option::None, None, Count),
+        Witness("multi-write-nullable-set", &[SetBuyerBalance, IncrementBuyerStock { require_stock: false }], (All, All), Option::None, None, Count),
+        Witness("multi-write-stock-required", &[SetBuyerBalance, IncrementBuyerStock { require_stock: true }], (All, All), Option::None, None, Count),
         Witness("nullable-write-input", &[CopyBuyerStock], (All, All), Option::None, None, Count),
         Witness("write-reduce-optional", &[SetBuyerBalance], (All, All), Option::None, None, StockTotals),
         Witness("multi-group-window", &[], (All, All), Option::None, None, GroupTags),

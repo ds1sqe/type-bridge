@@ -1791,6 +1791,56 @@ fn a_condition_first_mentioned_after_a_write_cannot_read_the_written_field() {
 }
 
 #[test]
+fn multi_stage_sets_require_nullable_operands_in_the_leading_match() {
+    let a = Thing::exact(entity("account"));
+    let score = attribute("score");
+    let set_balance = |t: &Thing| t.set(vec![(field("balance"), long(1))]);
+    let increment = |t: &Thing| {
+        t.set(vec![(
+            field("score"),
+            Value::arith(ArithOp::Add, t.field(score.clone()), long(1)),
+        )])
+    };
+    let has = a.has(score.clone());
+    let key_length = Value::call(
+        type_bridge_contract::query_plan::Builtin::Length,
+        vec![a.field(attribute("id"))],
+    );
+    build(&plan(&[set_balance(&a), a.set(vec![(field("score"), key_length)])]).count());
+    build(&increment(&a).count());
+    for condition in [
+        has.clone(),
+        a.field(score.clone())
+            .compare(ValueComparator::Greater, &long(0)),
+    ] {
+        build(&plan(&[set_balance(&a.and(condition.clone())), increment(&a)]).count());
+        build(&plan(&[set_balance(&a), increment(&a.and(condition))]).count());
+    }
+    build(
+        &plan(&[
+            a.set(vec![(field("balance"), a.field(score.clone()))]),
+            set_balance(&a.and(has.clone())),
+        ])
+        .count(),
+    );
+    for statement in [
+        plan(&[set_balance(&a), increment(&a)]),
+        plan(&[increment(&a), set_balance(&a)]),
+        plan(&[set_balance(&a.and(a.lacks(score.clone()))), increment(&a)]),
+        plan(&[set_balance(&a.and(has.not())), increment(&a)]),
+        plan(&[
+            set_balance(&a.and(Condition::any(vec![has, a.has(attribute("balance"))]))),
+            increment(&a),
+        ]),
+    ] {
+        assert_eq!(
+            refusal(&statement.count()),
+            "query_plan_step_write_multiplies"
+        );
+    }
+}
+
+#[test]
 fn a_transfer_requires_provably_different_accounts() {
     let account = |value| Thing::get(entity("account"), attribute("id"), value);
     let transfer = |a: Thing, b: Thing| {
@@ -1800,10 +1850,19 @@ fn a_transfer_requires_provably_different_accounts() {
                 Value::arith(op, t.field(attribute("balance")), long(1)),
             )])
         };
-        plan(&[change(&a, ArithOp::Sub), change(&b, ArithOp::Add)]).count()
+        plan(&[
+            change(&a.and(a.has(attribute("balance"))), ArithOp::Sub),
+            change(&b.and(b.has(attribute("balance"))), ArithOp::Add),
+        ])
+        .count()
     };
     let a = account(Value::literal(text("A")));
     let b = account(Value::literal(text("B")));
+    let copy_balance = |t: &Thing| t.set(vec![(field("balance"), t.field(attribute("balance")))]);
+    assert_eq!(
+        refusal(&plan(&[copy_balance(&a), copy_balance(&b)])),
+        "query_plan_step_write_multiplies"
+    );
     build(&transfer(a.clone(), b));
     assert_eq!(
         refusal(&transfer(a, account(Value::literal(text("A"))))),
@@ -1871,7 +1930,7 @@ fn a_later_write_or_reduction_cannot_read_a_possibly_updated_field() {
         "query_plan_step_write_multiplies"
     );
     build(&plan(&[
-        set(&a),
+        set(&a.and(a.has(attribute("score")))),
         a.set(vec![(field("score"), a.field(attribute("score")))]),
     ]));
 }
@@ -1901,7 +1960,8 @@ fn distinct_key_literals_must_share_the_key_and_value_type() {
     let copy = |b: Thing| {
         plan(&[
             score.set(vec![(field("balance"), long(1))]),
-            b.set(vec![(field("balance"), b.field(attribute("balance")))]),
+            b.and(b.has(attribute("balance")))
+                .set(vec![(field("balance"), b.field(attribute("balance")))]),
         ])
         .count()
         .record()
@@ -1936,7 +1996,9 @@ fn the_same_key_literal_on_unrelated_owner_types_allows_a_later_read() {
     let schema = declare(facts);
     let write = account.set(vec![(field("balance"), long(10))]);
     for next in [
-        other.set(vec![(balance.clone(), other.field(attribute("balance")))]),
+        other
+            .and(other.has(attribute("balance")))
+            .set(vec![(balance.clone(), other.field(attribute("balance")))]),
         other
             .and(other.has(attribute("balance")))
             .set(vec![(balance, long(2))]),

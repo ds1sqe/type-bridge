@@ -715,7 +715,12 @@ one step agree.
 3. Every value used by a write, sort, group or reducer must be single.
    Literals, inputs and fields with at most one value per owner qualify,
    as do scalar expressions over them. A `set` value can read only its
-   target or a pinned owner.
+   target or a pinned owner. A single set skips owners missing an operand
+   field. With several write stages, every nullable set operand field
+   needs a condition that requires it, such as a positive `has` or a
+   comparison on its owner outside `any` and `not`. A condition carried
+   by any step can supply that guard. Otherwise split the statement
+   (`query_plan_step_write_multiplies`).
 4. A `put` is a statement of its own. It runs once per distinct
    combination of the values and players it writes. Field clears and
    unlinks are terminal writes. `set(stock=3, price=None)` sets stock
@@ -813,7 +818,8 @@ mentioned by a later stage or by the answer, is refused
 with `query_plan_step_write_value` unless the owners have unrelated types,
 different IID literals, or unequal literals of the same value type for the
 same key. Two input keys can name the same owner, so split a debit and credit
-that use them into two statements in one transaction.
+that use them into two statements in one transaction. For a transfer between
+distinct literal keys, a condition on each account can require its nullable balance.
 
 A column is a model, an optional model (TypeQL `try`, absent in rows
 where it does not match), a value or a collected list. An optional

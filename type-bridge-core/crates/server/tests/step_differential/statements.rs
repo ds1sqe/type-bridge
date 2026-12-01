@@ -60,6 +60,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             Insert(Read::Literal | Read::Other)
                 | Put(Read::Literal | Read::Other)
                 | SetBuyerBalance
+                | IncrementBuyerStock { .. }
                 | CopyBuyerStock
                 | CopyStockToPrice
                 | CopyIdToPrice
@@ -72,6 +73,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             Charge
                 | CopyBuyerStock
                 | SetBuyerBalance
+                | IncrementBuyerStock { .. }
                 | CopyStockToBalance
                 | Purchase
                 | PutSale
@@ -141,6 +143,19 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
                 a.clone(),
                 "item-id",
             ),
+            IncrementBuyerStock { require_stock } => {
+                let owner = if require_stock {
+                    b.and(b.has(attr("stock")))
+                } else {
+                    b.clone()
+                };
+                let value = Value::arith(ArithOp::Add, b.field(attr("stock")), number(1));
+                (
+                    owner.set(vec![(owns("buyer", "stock"), value)]),
+                    b.clone(),
+                    "buyer-id",
+                )
+            }
             SetBuyerBalance | CopyBuyerStock => {
                 let value = if *op == CopyBuyerStock {
                     b.field(attr("stock"))
