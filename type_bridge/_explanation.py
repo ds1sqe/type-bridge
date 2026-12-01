@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 from typing import Literal, NotRequired, TypedDict
 
-from type_bridge_core import JsonValue
+from type_bridge_core import JsonValue, _program_explanation_text
 
 
 class ExplainedType(TypedDict):
@@ -193,6 +193,10 @@ class ExecutionProgramExplanation:
     write_statements: ExplainedStatementCount
     provisional: ExplainedProvisional | None = None
     possible_statement_limit_refusal: int | None = None
+
+    def __str__(self) -> str:
+        """Render the provider statements and dependent templates in dispatch order."""
+        return _program_explanation_text(json.dumps(vars(self)))
 
     @classmethod
     def from_json(cls, text: str) -> ExecutionProgramExplanation:

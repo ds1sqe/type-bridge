@@ -229,7 +229,9 @@ For example, a raw insert after a matching prefix returns a model or
 
 `explain()` returns an `ExecutionProgramExplanation` built offline from
 the core’s program JSON. Its fingerprint, ordered steps and statement
-bounds describe the compiled program for the installed schema.
+bounds describe the compiled program for the installed schema. Use
+`str(explanation)` to see the provider statements in dispatch order,
+including templates for steps that depend on earlier answers.
 
 ## An atomic purchase
 

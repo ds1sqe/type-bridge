@@ -655,11 +655,19 @@ def test_composed_steps_use_the_native_program(generated: ModuleType) -> None:
         assert json.loads(program.result_json())["kind"] == kind
         explanation = step.explain()
         assert isinstance(explanation, ExecutionProgramExplanation)
+        assert str(explanation) == program.explain_text()
         assert asdict(explanation) == {
             "provisional": None,
             "possible_statement_limit_refusal": None,
             **json.loads(program.explain_json()),
         }
+
+    hydrated = m.plan(item, select(item, purchases))
+    program = hydrated._program()
+    text = str(hydrated.explain())
+    assert "\n\n{hydration_iids}" in text
+    assert text == program.explain_text()
+    assert str(ExecutionProgramExplanation.from_json(program.explain_json())) == text
 
     optional_value = select(item, m.optional(purchases), purchases.code)
     assert json.loads(optional_value._program().result_json())["columns"][-1] == {

@@ -769,6 +769,15 @@ fn step_error(error: StepError) -> PyErr {
     }
 }
 
+/// Render an offline explanation, including one restored from JSON.
+#[pyfunction]
+fn _program_explanation_text(json: &str) -> PyResult<String> {
+    let explanation: type_bridge_orm::execution_program::ExecutionProgramExplanation =
+        serde_json::from_str(json)
+            .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
+    Ok(explanation.text())
+}
+
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyStepThing>()?;
     module.add_class::<PyStepValue>()?;
@@ -783,5 +792,6 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(_step_select, module)?)?;
     module.add_function(wrap_pyfunction!(_step_cross, module)?)?;
     module.add_function(wrap_pyfunction!(_step_plan, module)?)?;
+    module.add_function(wrap_pyfunction!(_program_explanation_text, module)?)?;
     Ok(())
 }

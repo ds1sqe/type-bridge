@@ -44,6 +44,7 @@ _StepValue = type_bridge_core._StepValue
 _StepCondition = type_bridge_core._StepCondition
 _Step = type_bridge_core._Step
 _StepProgram = type_bridge_core._StepProgram
+_program_explanation_text = type_bridge_core._program_explanation_text
 _StagedStep = type_bridge_core._StagedStep
 _step_insert = type_bridge_core._step_insert
 _step_put = type_bridge_core._step_put
