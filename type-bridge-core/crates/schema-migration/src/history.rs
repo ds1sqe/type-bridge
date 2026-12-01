@@ -460,19 +460,6 @@ impl MigrationHistoryGraph {
         let required = self.walk_apply(targets, applied, &covered, |join| {
             self.reachable_join_parent(join, applied, &frontier)
         })?;
-        // An explicit target can reach an arm without its join.
-        if !frontier.is_empty() {
-            for id in &required {
-                if self.is_merge_arm(&self.manifests[id]) && !self.continues_frontier(id, &frontier)
-                {
-                    return Err(Diagnostic::new(
-                        ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE,
-                        "the requested merge arm does not continue the whole applied frontier",
-                    )
-                    .with_detail("migration_id", display_id(id)));
-                }
-            }
-        }
         order_apply_subset(&required, applied, &self.parents, &self.children)
     }
 

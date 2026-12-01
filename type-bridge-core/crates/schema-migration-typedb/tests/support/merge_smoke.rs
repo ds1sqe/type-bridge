@@ -400,7 +400,7 @@ fn bonus_history() -> [Manifest; 8] {
 }
 
 #[test]
-fn an_explicit_arm_cannot_strand_a_private_branch_before_its_final_join() {
+fn rolling_back_an_explicit_arm_makes_the_private_branch_join_reachable_again() {
     let inner = bonus_history();
     let [_, _, _, _, west, _, arm, cross] = &inner;
     let private = authored("0005_private", Some(west), west.target_schema(), "private");
@@ -414,32 +414,64 @@ fn an_explicit_arm_cannot_strand_a_private_branch_before_its_final_join() {
         .unwrap()
         .into_iter()
         .collect();
-    assert!(graph.plan_apply_to_default_head(&held).is_ok());
-    let targets = [arm.id().clone()].into();
-    let error = graph.plan_apply(&held, &targets).unwrap_err();
-    assert_eq!(error.code(), ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE);
-    assert_eq!(
-        error.details()["migration_id"],
-        "live-runner/0005_cross-arm-1".into()
-    );
+    let recovery_route = graph.plan_apply_to_default_head(&held).unwrap();
+    let target = [arm.id().clone()].into();
+    let route = graph.plan_apply(&held, &target).unwrap();
+    assert_eq!(route, [arm.id().clone()]);
+    let mut applied = held.clone();
+    applied.extend(route);
 
-    // The arm copies only bonus, but neither entry of sync covers both tips.
-    let mut stranded = held;
-    stranded.extend(targets);
-    assert!(
-        graph
-            .plan_apply(&stranded, &BTreeSet::new())
-            .unwrap()
-            .is_empty()
-    );
-    let unreachable = graph.plan_apply_to_default_head(&stranded).unwrap_err();
+    let effects: Vec<_> = applied
+        .iter()
+        .flat_map(|id| {
+            graph
+                .manifest(id)
+                .unwrap()
+                .steps()
+                .iter()
+                .filter(|s| s.as_data().is_some() || s.as_backfill().is_some())
+                .map(|s| (id.name().as_str(), s.id().as_str()))
+        })
+        .collect();
     assert_eq!(
-        unreachable.code(),
+        effects,
+        [
+            ("0001_root", "seed"),
+            ("0005_cross-arm-1", "t1-seed"),
+            ("0005_cross-arm-1", "t1-fill"),
+            ("0005_private", "seed"),
+        ]
+    );
+    let report = type_bridge_schema_migration::verify_migration_state(
+        &graph,
+        &applied,
+        &declared_facts(vec![]),
+        None,
+        None,
+        &context(),
+    )
+    .unwrap();
+    let [MigrationDriftFinding::AppliedLedger { diagnostic }] = report.findings() else {
+        panic!("expected an unreachable join: {:?}", report.findings());
+    };
+    assert_eq!(
+        diagnostic.code(),
         ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE
     );
     assert_eq!(
-        unreachable.details()["migration_id"],
+        diagnostic.details()["migration_id"],
         "live-runner/0006_sync".into()
+    );
+
+    let rollback = graph.plan_rollback(&applied, &target).unwrap();
+    assert_eq!(rollback, [arm.id().clone()]);
+    for id in rollback {
+        applied.remove(&id);
+    }
+    assert_eq!(applied, held);
+    assert_eq!(
+        graph.plan_apply_to_default_head(&applied).unwrap(),
+        recovery_route
     );
 }
 
@@ -495,7 +527,7 @@ fn a_join_with_an_applied_parent_skips_the_bonus_arm() {
 }
 
 #[test]
-fn a_split_frontier_cannot_enter_an_unapplied_arm_or_request_it_directly() {
+fn a_split_frontier_cannot_reach_the_join_and_each_arm_duplicates_an_effect() {
     let history = bonus_history();
     let [_, _, _, _, west, bonus, _, _] = &history;
     let mut input = history[..6].to_vec();
@@ -537,14 +569,15 @@ fn a_split_frontier_cannot_enter_an_unapplied_arm_or_request_it_directly() {
     };
     // Neither arm is applied. Each would copy the other head's private work.
     let held = plan_to(&[bonus, &follow]);
-    for target in [&join, &first, &second] {
+    for (target, code) in [
+        (&join, ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE),
+        (&first, ErrorCode::MIGRATION_APPLY_DUPLICATE_EFFECT),
+        (&second, ErrorCode::MIGRATION_APPLY_DUPLICATE_EFFECT),
+    ] {
         let diagnostic = graph
             .plan_apply(&held, &[target.id().clone()].into())
             .unwrap_err();
-        assert_eq!(
-            diagnostic.code(),
-            ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE
-        );
+        assert_eq!(diagnostic.code(), code);
     }
     let on_arm = plan_to(&[&first]);
     assert_eq!(

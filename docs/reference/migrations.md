@@ -766,10 +766,11 @@ of discovery. A target outside history is
 states: the first planned manifest starts at the frontier's state (or
 genesis), each next one at the previous target
 (`migration_apply_state_chain_mismatch`, `migration_apply_schema_chain_mismatch`).
-An explicitly targeted unapplied arm must continue the whole frontier
-(`migration_apply_join_unreachable`). Otherwise a later join can become
-unreachable even if each effect runs once. Apply executes the physical
-steps on the selected route.
+An explicit request can leave a join unreachable even though each effect
+has run exactly once, in which case `verify` reports
+`migration_apply_join_unreachable` and rolling back the extra migration
+makes the join reachable again. Apply executes the physical steps on the
+selected route.
 The same walk serves `verify`'s pending check and SDK authorization; during
 `verify` a walk refusal is an applied-ledger finding.
 
