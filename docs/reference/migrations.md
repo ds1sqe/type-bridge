@@ -755,10 +755,11 @@ To bring applied set `A` to targets `T`, walk down from each target:
 
 Across the already applied and planned manifests together, each ordinary
 data step or backfill may occur at most once. An ordinary migration supplies
-its own steps. An arm supplies the origins in the other inputs' lineages
-that its own input lacks. If two migrations supply the same origin, the
-planner refuses with `migration_apply_duplicate_effect` and names the
-original migration and step and both supplying migrations.
+its own steps. For an arm, apply counts the origins in the other inputs'
+lineages that its own input lacks, without reading the arm's steps. If two
+migrations supply the same origin, the planner refuses with
+`migration_apply_duplicate_effect` and names the original migration and
+step and both supplying migrations.
 
 The visited manifests not in `A` run in the deterministic topological order
 of discovery. A target outside history is
@@ -1056,9 +1057,10 @@ For a merge, determine what the receiving head still needs before copying
 steps. An effect is a data step or backfill, identified by the ordinary
 migration ID and local step ID that first defined it. Equal programs in
 distinct ordinary migrations, including rebased migrations, have distinct
-origins. Merge proves the history it copies. Its [apply previews](#apply)
-also check the complete routes from genesis and both heads for duplicate
-origins.
+origins. Merge proves the arms in the history it copies.
+It does not audit arms in history both heads share, and [apply](#apply)
+counts the effects the graph assigns to an arm even if its steps differ
+because it was written before the guard or edited by hand.
 
 1. Prove earlier joins required by the unshared histories, ancestors first.
    On **each** entry the input and its arm together must supply the union of

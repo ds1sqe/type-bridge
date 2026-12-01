@@ -297,6 +297,9 @@ type-bridge migration apply --environment prod
 
 Staging gains `league`; prod gains `office`. Both finish at `0005_sync`
 with one seeded company. Each database ran the data step once.
+Merge trusts arms both heads already share and [proves the arms it
+copies](../reference/migrations.md#transplanting-a-branch), while apply
+counts each arm's expected effects from the graph.
 
 If a merge refuses:
 
@@ -307,8 +310,7 @@ If a merge refuses:
   donor migration ends at the common schema, then regenerate its merge.
 - **An arm's copies differ from its donors, or its route misses or
   repeats an effect** (`migration_merge_join_provenance_unverified`).
-  Regenerate the affected merge if it is unpublished. Merge checks the
-  work it copies and previews the complete apply routes.
+  Regenerate the affected merge if it is unpublished.
 
 Before replacing **applied** history, roll back the discarded join, its
 applied arm and all applied descendants in every affected environment.
