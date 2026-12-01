@@ -4,7 +4,7 @@
 import type { Database, MigrationTransaction } from "@type-bridge/node";
 import { Many } from "./generated_plan_idioms/src/index.js";
 import { Association, Person as Participant } from "./generated_query_complex/src/index.js";
-import { Chief, Observation, staffWeight } from "./generated_subtypes/src/index.js";
+import { Chief, Observation, Roster, Staff, staffWeight } from "./generated_subtypes/src/index.js";
 import { Actor, Employee, Interaction, Manager, Membership, Party, Person, Robot, Score, collect, count, cross, max, mean, min, optional, plan, qualifyingScore, select, sum } from "./generated_package/src/index.js";
 // The package root names every row type, attribute wrappers included.
 import type * as Models from "./generated_package/src/index.js";
@@ -60,7 +60,20 @@ export async function steps(): Promise<void> {
     is<typeof employee, Models.Manager>(true);
     is<typeof employee.managerNote.value, string>(true);
   }
+  Employee.where(Employee.identifier.eq("M1"));
+  Manager.where(Manager.identifier.eq("M1"));
+  // @ts-expect-error even an inherited field belongs to the model it is spelled on
   Employee.where(Manager.identifier.eq("M1"));
+  // @ts-expect-error a subtype-only predicate cannot filter the parent binding
+  Party.all().where(Employee.rank.gt(0n));
+  // @ts-expect-error a parent binding cannot sort by a subtype's field
+  Party.all().sort(Employee.rank);
+  // @ts-expect-error a parent reduction cannot sum a subtype's field
+  Party.all().reduce(count(), sum(Employee.rank));
+  // @ts-expect-error a parent binding cannot group by a subtype's field
+  Party.all().groupBy(Employee.rank);
+  // @ts-expect-error an update cannot read a subtype's field on the receiving binding
+  Employee.all().set({ partyName: Manager.managerNote });
   // @ts-expect-error a Party condition can also match outside Manager
   Manager.where(Party.identifier.eq("M1"));
   const parent = Party.where(Party.identifier.eq("M1"));
@@ -143,7 +156,10 @@ export async function steps(): Promise<void> {
   const i = await db.read(select(target, optional(lines), target.score, lines.nickname, target.valDatetime).limit(10));
   is<typeof i, [Models.Person, Models.Interaction | null, bigint | null, string | null, Date | null][]>(true);
   const call = qualifyingScore(target, 1n);
-  staffWeight(Chief.get("C1"));
+  const chief = Chief.get("C1");
+  Staff.encodeSnapshot(await db.read(chief.one()));
+  Roster.where(Roster.member.eq(chief));
+  staffWeight(chief);
   // @ts-expect-error Observation is outside the Staff subtree
   staffWeight(Observation.all());
   const qualified = await db.read(select(call, qualifyingScore(target, call)));

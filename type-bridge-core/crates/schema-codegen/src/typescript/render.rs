@@ -695,7 +695,7 @@ fn render_steps(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
         let concrete = !model.declaration().is_abstract();
         let _ = writeln!(
             output,
-            "}}\nexport type {name} = _Models.{name}{subtypes};\nexport const {name}: _Steps.Model<{name}, {name}Fields, {key}, {concrete}> & _ModelCodecs<typeof _Models.{name}, {name}> = __stepModel(_Models.{name}, {key}, {concrete});\n"
+            "}}\nexport type {name} = _Models.{name}{subtypes};\nexport const {name}: _Steps.Model<{name}, {name}Fields, {key}, _Models.{name}, {concrete}> & _ModelCodecs<typeof _Models.{name}, {name}> = __stepModel(_Models.{name}, {key}, {concrete});\n"
         );
     }
     Ok(output)

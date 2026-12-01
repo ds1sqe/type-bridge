@@ -2464,9 +2464,9 @@ export function __stepAttribute<Token extends object>(token: Token): StepAttribu
   return Object.freeze(tokenMembers(token, ["create", "encodeAttribute", "decodeAttribute"])) as StepAttributeCodecs<Token>;
 }
 
-export function __stepModel<Model, Fields, Token extends object, K extends (keyof Fields & string) | null, Concrete extends boolean>(
+export function __stepModel<Model, Fields, Token extends object, K extends (keyof Fields & string) | null, Self, Concrete extends boolean>(
   token: Token, key: K, concrete: Concrete,
-): StepModel<Model, Fields, K, Concrete> & StepModelCodecs<Token, Model> {
+): StepModel<Model, Fields, K, Self, Concrete> & StepModelCodecs<Token, Model> {
   const entry = [...runtimeModels.values()].find((candidate) => candidate.token === token);
   if (entry === undefined) throw tableError("internal_failure", "step model is not registered by this package");
   const fields: Record<string, StepFieldSpec> = {};
@@ -2490,13 +2490,13 @@ export function __stepModel<Model, Fields, Token extends object, K extends (keyo
     if (role !== undefined) roles[name] = { role: role.role };
   }
   const members = { ...tokenMembers(token, MODEL_CODECS), ...snapshotCodecs<Model>(entry.token.typeKey, false) };
-  return defineStepModel<Model, Fields, K, Concrete>(__stepPackage, {
+  return defineStepModel<Model, Fields, K, Self, Concrete>(__stepPackage, {
     type: entry.token.typeKey,
     key,
     concrete,
     fields,
     roles,
-  }, members) as StepModel<Model, Fields, K, Concrete> & StepModelCodecs<Token, Model>;
+  }, members) as StepModel<Model, Fields, K, Self, Concrete> & StepModelCodecs<Token, Model>;
 }
 
 /** Compose exact-package canonical records into one deterministic archive. */

@@ -216,45 +216,45 @@ type BulkWrites<M, F> = Extract<F[keyof F], Many<unknown, unknown> | Role<unknow
     insert(rows: readonly LiteralInput<F>[]): Plan<M[], "write">;
     put(rows: readonly LiteralInput<F>[]): Plan<M[], "write">;
 } : {};
-/** A matched binding of model `M` with fields `F`. */
-export type Binding<M, F> = {
-    where(...conditions: Pred<M>[]): Binding<M, F>;
-    sort(...keys: SortTerm<M>[]): Binding<M, F>;
-    offset(rows: number): Binding<M, F>;
-    limit(rows: number): Binding<M, F>;
+/** A binding returning rows of `M`; `S` is the exact model declaring its fields. */
+export type Binding<M, F, S> = {
+    where(...conditions: Pred<S>[]): Binding<M, F, S>;
+    sort(...keys: SortTerm<S>[]): Binding<M, F, S>;
+    offset(rows: number): Binding<M, F, S>;
+    limit(rows: number): Binding<M, F, S>;
     /** Write the fields once per row and return the updated models. Use null to clear an optional field. */
-    set(values: SetInput<M, F>): Rows<M, "write">;
+    set(values: SetInput<S, F>): Rows<M, "write">;
     /** Delete the matched things; the plan answers their models as deleted snapshots. */
     delete(): Rows<M, "write">;
     /** Add players to the matched relations. */
     link(players: PlayerInput<F>): Rows<M, "write">;
     /** Remove players from the matched relations. */
     unlink(players: PlayerInput<F>): Rows<M, "write">;
-    reduce<const A extends readonly Agg<unknown, M>[]>(...aggregates: A): Plan<AggOuts<A>, "read">;
-    groupBy<G extends Field<M, unknown, unknown>>(key: G): Grouped<GroupKey<G>, M>;
+    reduce<const A extends readonly Agg<unknown, S>[]>(...aggregates: A): Plan<AggOuts<A>, "read">;
+    groupBy<G extends Field<S, unknown, unknown>>(key: G): Grouped<GroupKey<G>, S>;
 } & ReadRows<M> & Thing<M> & {
     readonly [N in keyof F]: FieldOn<never, F[N]>;
 };
 /** A generated model's value: field references and the ways to bind it. */
-export type Model<M, F, K extends keyof F | null, Concrete extends boolean = false> = {
-    readonly [N in keyof F]: FieldOn<M, F[N]>;
+export type Model<M, F, K extends keyof F | null, S, Concrete extends boolean = false> = {
+    readonly [N in keyof F]: FieldOn<S, F[N]>;
 } & {
     /** Match a stored thing by its provider IID. */
     readonly iid: {
-        eq(iid: Iid): Pred<M>;
+        eq(iid: Iid): Pred<S>;
     };
     /** Things of this model (or a subtype) satisfying every condition. */
-    where(...conditions: Pred<M>[]): Binding<M, F>;
+    where(...conditions: Pred<S>[]): Binding<M, F, S>;
     /** Every thing of this model (or a subtype). */
-    all(): Binding<M, F>;
+    all(): Binding<M, F, S>;
 } & (Concrete extends true ? BulkWrites<M, F> & {
-    exact(): Binding<M, F>;
+    exact(): Binding<M, F, S>;
     insert(values: LiteralInput<F>): Inserted<M>;
     insert(values: AnyInput<F>): InsertedRows<M>;
     /** Insert unless an equal thing exists (TypeQL `put`). */
     put(values: AnyInput<F>): InsertedRows<M>;
 } : {}) & ([K] extends [null] ? {} : {
-    get(key: InputOf<F[K & keyof F]>): Binding<M, F>;
+    get(key: InputOf<F[K & keyof F]>): Binding<M, F, S>;
 });
 type AnyStage = Stage<Kind, boolean>;
 type KindsOf<S extends readonly unknown[]> = {
@@ -367,7 +367,7 @@ export declare function std<S>(value: Expr<S, bigint | number>): Agg<number | nu
  * @internal Define a generated model's value from its package and spec. The
  * generated package calls this once per model.
  */
-export declare function defineModel<M, F, K extends keyof F | null, Concrete extends boolean = false>(pkg: StepPackage, spec: StepModelSpec, members?: Readonly<Record<string, unknown>>): Model<M, F, K, Concrete>;
+export declare function defineModel<M, F, K extends keyof F | null, S, Concrete extends boolean = false>(pkg: StepPackage, spec: StepModelSpec, members?: Readonly<Record<string, unknown>>): Model<M, F, K, S, Concrete>;
 /** Join `steps` into one statement: they run in order, and the last one is the result. */
 export declare function plan<const S extends readonly AnyStage[], L extends Inserted<unknown> | Rows<unknown, Kind>>(...steps: [...S, L]): PlanOf<S, L>;
 /** TypeQL `try`: the row is kept, with a `null` cell, where `binding` does not match. */
