@@ -30,7 +30,7 @@ canonical compiled authority. Each generated package embeds:
 - schema, projection, target, and package fingerprints;
 - exact entity, relation, attribute, reference, field-token, and role-token
   identities;
-- the generated manager and query facade for that projection.
+- generated Python model steps or the corresponding CRUD and query facade for the binding.
 
 Python and Node register those immutable bytes and exact emitted identities at
 package import. Registration rejects forged classes, structural lookalikes,
@@ -73,42 +73,12 @@ Bindings validate target-language types and snapshot hostile byte inputs before
 crossing FFI. They do not reimplement schema meaning, query semantics, limits,
 or provider selection.
 
-## Generated managers
+## Generated reads and writes
 
-A generated model owns its manager entry point:
-
-```python
-ada = Person(person_id=PersonId("ada"), age=Age(36))
-Person.manager(db).put(ada)
-people = Person.manager(db).filter(age__gte=Age(18)).all()
-```
-
-The model/token identity selects an installed projection descriptor. The shared
-dynamic manager is private execution machinery; it cannot register application
-descriptors or accept arbitrary user classes.
-
-Filter keys are resolved against exact projected fields. A complete field name
-containing `__` is equality by default. When a field label collides with a
-lookup suffix, append the explicit lookup, for example
-`score__gte__eq=ScoreGte(8)`, to select equality on the `score__gte` field;
-`score__gte=Score(8)` remains comparison on `score`.
-
-All data operations revalidate exact wrapper, ownership, role-player, IID/key,
-cardinality, and scalar constraints before lowering. Hydration restores the
-exact generated concrete type and reference form.
-
-## Immutable generated queries
-
-For one model, the manager is the concise facade. Multi-model predicates and
-result shapes use a package-owned query session:
-
-```python
-session = Person.query(db)
-person = session.exact(Person)
-employment = session.exact(Employment)
-employee = employment.role(Employment.employee).links(person)
-rows = await session.select(person, employment).where(employee).rows(limit=100)
-```
+Generated Python models construct steps. Model fields and role bindings refer
+to the installed package. The connection submits the composed program for
+native validation, execution and hydration. The other SDKs also expose managers
+over the shared ORM. See [Python bindings](../guide/models.md#python-bindings).
 
 Field and role tokens retain their owner and session. Query preparation lowers
 the complete immutable graph once in Rust, authenticates the prepared request,
@@ -122,9 +92,9 @@ executes through `Database.execute_query`.
 
 ## Transactions and lifecycle
 
-Managers and query sessions accept either a database handle, which owns a
-bounded operation transaction, or a caller-owned transaction for atomic
-multi-operation work. Native database, transaction, prepared-request, and
+On the manager and query-session surfaces, a database handle owns a
+bounded operation transaction; a caller-owned transaction groups several
+operations atomically. Native database, transaction, prepared-request, and
 reply handles are one-shot/lease-aware and reject use after close or consume.
 
 Provider selection first obtains or accepts an exact server version, admits

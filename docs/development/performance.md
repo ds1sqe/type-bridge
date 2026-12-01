@@ -232,8 +232,8 @@ harness still runs them on such a server when named explicitly.
 PyPI into its own venv under the run's temp directory; `head` installs this
 tree with a plain (no `perf-stages`) `type-bridge-core` wheel.
 
-The workload, `perf/released/python/workload.py`, is the model manager API
-an application uses: `Item.manager(db)` on a `type_bridge.Database`, with
+The workload in `perf/released/python/workload.py` measures the same manager
+API across versions. On head it uses the private compatibility package: `Item.manager(db)` on a `type_bridge.Database`, with
 `insert`, `filter(...).first()`, `filter(stock__gte=...).all()`, `update`,
 `delete` and `insert_many`, in 2.0.2's spelling. Only the model's origin
 differs, in the workload's `SHIMS` table, keyed by line; a line it does not

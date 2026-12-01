@@ -40,10 +40,9 @@ assert canonical_enum_spelling("manager_lookup", "exact") == "eq"
 
 ## Staged remote execution
 
-Generated query sessions and typed plans use the shared staged runtime for
-both direct and proxy execution. Connect through the generated package's
-`connect_proxy` or `ExchangeConnection`, then use the same queries and
-transaction `stage`/`commit`/pending `result` operations as on a direct database.
+Use `connect_proxy(endpoint)` from the generated package, then run model
+steps with `db.read(...)` or `db.write(...)`. For an atomic block, stage
+steps inside `with db.write() as tx` and read their results after exit.
 
 The proxy uses `/v3/staged` and `/v3/capabilities`. Authenticate the executor's
 advertisement over trusted TLS or pin its exact bytes out of band. Replies are

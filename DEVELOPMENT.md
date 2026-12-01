@@ -78,10 +78,10 @@ duplicated directory snapshot here.
   extending that matrix requires complete artifact and public-consumer checks.
 - Generated files are projections of canonical schema authority and must not be
   edited by hand.
-- Generated packages are Python's only typed query API. Use staged plans
-  for explicit transactions and `raw_transaction` / `execute_query` for raw TypeQL text.
-  All managers, filter terminals and staged typed queries execute native plans;
-  legacy query AST/compiler and HTTP query routes are removed.
+- Python applications use generated model steps with `db.read` and `db.write`.
+  Stage steps in a read or write block for an explicit transaction. Use
+  `raw_transaction` / `execute_query` for raw TypeQL. Compatibility suites
+  exercise the private manager and query facades against the same Rust engine.
 - Canonical `schema-migration` and `schema-migration-typedb` own migrations;
   the former independent `type-bridge-migration` executor is removed. SDKs
   execute migrations through generated catalogs.

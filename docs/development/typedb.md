@@ -75,17 +75,19 @@ guarantee.
 
 By default, `Database.connect()` probes `GET /v1/version` on the TypeDB HTTP
 port (default `8000`) and then opens the matching native provider. Configure the
-HTTP port when it is remapped:
+HTTP port when it is remapped. Here the environment supplies the address,
+database name and HTTP port for the running server:
 
 ```python
+from os import environ
 from type_bridge import Database
 
-db = Database(
-    address="localhost:1729",
-    database="application",
-    http_port=9000,
-)
-db.connect()
+address = environ["TYPEDB_ADDRESS"]
+database = environ["TYPEDB_DATABASE"]
+http_port = int(environ.get("TYPEDB_HTTP_PORT", "8000"))
+admin = Database(address=address, database=database, http_port=http_port)
+admin.connect()
+admin.close()
 ```
 
 If HTTP discovery is unavailable, the connection is refused before constructing
@@ -96,12 +98,9 @@ For gRPC-only deployments, supply an exact supported server version to skip
 discovery:
 
 ```python
-db = Database(
-    address="localhost:1729",
-    database="application",
-    server_version="3.14.0",
-)
-db.connect()
+admin = Database(address=address, database=database, server_version=environ["TYPEDB_VERSION"])
+admin.connect()
+admin.close()
 ```
 
 An explicit version skips HTTP discovery, validates the semantic version, and
@@ -128,13 +127,14 @@ authority; use the low-level database facade only for administrative setup such
 as creating the database or installing schema.
 
 ```python
-import generated_application as app
+import app_models as app
 
-db = app.connect(app.DirectConnectionPolicy("localhost:1729", "application"))
+policy = app.DirectConnectionPolicy(address, database, http_port=http_port)
+direct = app.connect(policy)
 try:
-    people = app.Person.manager(db).all()
+    people = direct.read(app.Person.all())
 finally:
-    db.close()
+    direct.close()
 ```
 
 ```ts
@@ -221,14 +221,8 @@ entities:
       age: {card: {min: 0, max: 1}}
 ```
 
-The generated Python projection is then data-only:
-
-```python
-from app_models import Age, Person, PersonId
-
-ada = Person(person_id=PersonId("ada"), age=Age(36))
-Person.manager(db).put(ada)
-```
+Applications can now [use generated model steps](../getting-started/quickstart.md#3-put-and-filter-one-type)
+against the migrated database.
 
 ## TypeQL lowering rules
 
@@ -255,16 +249,11 @@ generated projection.
 
 ## Transactions
 
-Generated managers accept either a database or an existing transaction:
+Python callers stage generated steps in `with db.write() as tx`. See
+[staging model writes](../guide/models.md#firing-python-steps).
 
-```python
-with db.transaction("write") as tx:
-    Person.manager(tx).put(ada)
-    Employment.manager(tx).insert(employment)
-```
-
-A database argument creates an operation-owned transaction. A transaction
-argument keeps the full sequence atomic. Python direct-driver transactions are
+A single step uses an operation-owned transaction. Staging groups several
+steps into an atomic sequence. Python direct-driver transactions are
 separate from TypeBridge's Rust-owned handles.
 
 ## TLS and credentials

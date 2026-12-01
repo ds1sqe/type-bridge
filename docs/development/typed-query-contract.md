@@ -1,5 +1,8 @@
 # Generated Typed Query Contract
 
+The Python session examples on this page are compatibility contract fixtures.
+Application code uses [generated Python model steps](../guide/models.md#python-bindings).
+
 The read/write [query-plan wire specification](../reference/query-plan.md)
 defines canonical bytes, expressions, write stages, operations and shared examples.
 Typed queries and manager terminals lower to this one native plan path.
@@ -901,7 +904,7 @@ The retained boundary is narrow:
 
 - Python package-root raw-TypeQL `Query`/`QueryBuilder` imports are removed
   in 3.0; generated typed queries and `Database.execute_query` replace them;
-- generated Python managers retain concise single-type filters, terminals,
+- private compatibility Python managers retain concise single-type filters, terminals,
   updates, deletes, and hydration;
 - TypeScript generated queries replace the removed package-root
   `TypedQuery<T, Row>` facade;
