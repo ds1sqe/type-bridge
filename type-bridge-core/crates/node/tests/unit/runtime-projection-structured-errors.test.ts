@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createRustDatabaseFromNative, TypeBridgeError, type NativeDatabase, type NativeTransactionContext, type Database } from "../../typescript/index.js";
-import { defineModel, type StepPackage, type Tx } from "../../typescript/steps.js";
+import { count, defineModel, sum, type One, type StepPackage, type Tx } from "../../typescript/steps.js";
 import { type TransactionContext } from "../../typescript/internal/index.js";
 import { InstalledRuntimeProjection, projectedManagerNativeCall, type RuntimeProjectionConnection } from "../../typescript/internal/index.js";
 import {
@@ -45,6 +45,27 @@ test("step writes require a plain object for each field row", () => {
   }
   assert.throws(() => Item.insert([[]]), error);
   Item.insert(Object.create(null));
+});
+
+test("a class field is checked against the receiving model while building the statement", () => {
+  const pkg = {} as StepPackage;
+  const qty = {
+    attribute: "qty", kind: "integer", attributeType: '{"kind":"attribute","label":"qty"}',
+    owns: '{"owner":{"kind":"entity","label":"device"},"attribute":"qty"}',
+  };
+  type Fields = { qty: One<{ value: bigint }, bigint> };
+  const model = (label: string) => defineModel<unknown, Fields, null, unknown, true>(pkg, {
+    type: JSON.stringify({ kind: "entity", label }), concrete: true, key: null, fields: { qty }, roles: {},
+  });
+  const device = model("device").all();
+  const phoneQty = model("phone").qty;
+  const error = { constructor: TypeError, message: /phone\.qty.*device binding.*Bind phone/ };
+  assert.throws(() => device.where(device.qty.gt(phoneQty)), error);
+  assert.throws(() => device.where(phoneQty.isPresent()), error);
+  assert.throws(() => device.sort(phoneQty.desc()).explain(), error);
+  assert.throws(() => device.set({ qty: phoneQty }).explain(), error);
+  assert.throws(() => device.reduce(sum(phoneQty)).explain(), error);
+  assert.throws(() => device.groupBy(phoneQty).reduce(count()).explain(), error);
 });
 
 test("a retained stage method closes as soon as its block returns or throws", async () => {

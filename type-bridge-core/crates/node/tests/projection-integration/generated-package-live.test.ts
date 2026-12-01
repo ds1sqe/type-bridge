@@ -2764,6 +2764,15 @@ test("generated step models hydrate concrete subtypes and role players directly 
       const at = new Date("2026-01-02T00:00:00Z");
       const chief = await target.write(Chief.insert({ code, title: "old", nick: "C", tag: ["x", "y"], weight: 42n, at, badge: "boss" }));
       const vendor = await target.write(Vendor.insert({ code: `${route}-vendor`, title: "supplier" }));
+      await t.test(`${route} a parent binding checks the owner of an inherited class field`, async () => {
+        const error = { constructor: TypeError, message: /chief\.code.*party binding.*Bind chief/ };
+        assert.throws(() => Party.where(Chief.code.eq(vendor.code.value)), error);
+        await assert.rejects(target.read(Party.all().sort(Chief.code)), error);
+        assert.throws(() => Party.where(Chief.iid.eq(chief.iid)), /chief\.iid.*party binding/);
+        assert.throws(() => Party.where(Roster.member.eq(Chief.get(code))), /roster\.member.*party binding/);
+        const staff = Staff.all();
+        assert.deepEqual(await target.read(staff.where(Staff.code.eq(code)).sort(staff.code)), [chief]);
+      });
       assert.throws(() => Party.iid.eq(chief.iid.toString()), /IID arguments require Iid values/);
       for (const lookup of [Party.where(Party.iid.eq(chief.iid)), Chief.exact().where(Chief.iid.eq(chief.iid))]) {
         assert.ok(String(lookup.explain()).includes(` iid ${chief.iid}`));

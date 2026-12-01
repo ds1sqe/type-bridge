@@ -344,7 +344,8 @@ export interface StepModelSpec {
   readonly roles: Readonly<Record<string, StepRoleSpec>>;
 }
 
-type Self = NativeStepThing | null;
+type Self = Pick<StepBinding, "model" | "thing"> | null;
+type FieldReceiver = (self: Self) => NativeStepThing;
 type Decode = (outcome: Outcome, pkg: StepPackage) => unknown;
 interface Outcome { readonly kind: string; readonly value?: unknown; readonly rows?: unknown[][] }
 type CellDecoder = (cell: unknown, pkg: StepPackage) => unknown;
@@ -364,7 +365,7 @@ const COMPARATORS = {
 
 class StepPred {
   declare readonly [selfOf]: unknown;
-  constructor(readonly pkg: StepPackage, readonly lower: (self: NativeStepThing) => NativeStepCondition) {}
+  constructor(readonly pkg: StepPackage, readonly lower: (self: Self) => NativeStepCondition) {}
   and(other: StepPred): StepPred {
     return new StepPred(this.pkg, (self) => call(() => native().NodeStepCondition.all([this.lower(self), inPackage(other, this.pkg).lower(self)])));
   }
@@ -418,21 +419,16 @@ class StepField extends StepExpr {
   constructor(
     pkg: StepPackage,
     readonly spec: StepFieldSpec,
-    /** The binding it reads; `null` for a class field, which reads the receiver. */
-    readonly thing: NativeStepThing | null,
+    readonly receiver: FieldReceiver,
   ) {
-    super(pkg, spec.kind, (self) => {
-      const owner = thing ?? self;
-      if (owner === null) throw tableError("query_plan_step_value_unbound", "a class field needs a receiving binding");
-      return call(() => owner.field(spec.attribute));
-    });
+    super(pkg, spec.kind, (self) => call(() => receiver(self).field(spec.attribute)));
   }
   toString(): string {
     const { owner, attribute } = JSON.parse(this.spec.owns) as { owner: { label: string }; attribute: string };
     return `<plan field ${owner.label}.${attribute}>`;
   }
   isPresent(): StepPred {
-    return new StepPred(this.pkg, (self) => call(() => (this.thing ?? self).has(this.spec.attribute)));
+    return new StepPred(this.pkg, (self) => call(() => this.receiver(self).has(this.spec.attribute)));
   }
   desc(): StepSortKey {
     return new StepSortKey(this, "descending");
@@ -446,9 +442,9 @@ class StepSortKey {
 }
 
 class StepRole {
-  constructor(readonly pkg: StepPackage, readonly role: string, readonly thing: NativeStepThing | null) {}
+  constructor(readonly pkg: StepPackage, readonly role: string, readonly receiver: FieldReceiver) {}
   eq(player: { readonly thing: NativeStepThing }): StepPred {
-    return new StepPred(this.pkg, (self) => call(() => (this.thing ?? self).links(this.role, thingOf(player, this.pkg))));
+    return new StepPred(this.pkg, (self) => call(() => this.receiver(self).links(this.role, thingOf(player, this.pkg))));
   }
 }
 
@@ -665,23 +661,22 @@ class StepBinding extends StepRows {
   }
 
   toString(): string {
-    const { label } = JSON.parse(this.model.spec.type) as { label: string };
-    return `<binding ${label}>`;
+    return `<binding ${this.model.label}>`;
   }
 
   where(...conditions: readonly StepPred[]): StepBinding {
-    let thing = this.thing;
+    const self = { model: this.model, thing: this.thing };
     for (const condition of conditions) {
-      const lowered = inPackage(condition, this.pkg).lower(thing);
-      thing = call(() => thing.and(lowered));
+      const lowered = inPackage(condition, this.pkg).lower(self);
+      self.thing = call(() => self.thing.and(lowered));
     }
-    return this.model.binding(thing, this.windows);
+    return this.model.binding(self.thing, this.windows);
   }
 
   protected override window(apply: (step: NativeStep) => NativeStep): StepBinding {
     return this.model.binding(this.thing, [...this.windows, apply]);
   }
-  protected override receiver(): Self { return this.thing; }
+  protected override receiver(): Self { return this; }
   override offset(rows: number): StepBinding { return this.window((step) => call(() => step.offset(rows))); }
   override limit(rows: number): StepBinding { return this.window((step) => call(() => step.limit(rows))); }
 
@@ -705,7 +700,7 @@ class StepBinding extends StepRows {
       lowered.push((self) => operand(this.pkg, spec.kind, value, self));
     }
     return this.written((step) => {
-      const fields = lowered.map((lower) => lower(this.thing));
+      const fields = lowered.map((lower) => lower(this));
       // An empty set is still a write stage.
       const updated = fields.length || !clears.length ? call(() => step.set(this.thing, owns, fields)) : step;
       return clears.length ? call(() => updated.unset(this.thing, clears)) : updated;
@@ -777,15 +772,28 @@ class StepModel {
     const Bound = class extends StepBinding {};
     for (const [name, field] of Object.entries(spec.fields)) {
       Object.defineProperty(Bound.prototype, name, {
-        get(this: StepBinding) { return new StepField(pkg, field, this.thing); },
+        get(this: StepBinding) { return new StepField(pkg, field, () => this.thing); },
       });
     }
     for (const [name, role] of Object.entries(spec.roles)) {
       Object.defineProperty(Bound.prototype, name, {
-        get(this: StepBinding) { return new StepRole(pkg, role.role, this.thing); },
+        get(this: StepBinding) { return new StepRole(pkg, role.role, () => this.thing); },
       });
     }
     this.bindingClass = Bound;
+  }
+
+  get label(): string { return (JSON.parse(this.spec.type) as { label: string }).label; }
+
+  receiver(name: string): FieldReceiver {
+    return (self) => {
+      if (self === null) throw tableError("query_plan_step_value_unbound", "a class field needs a receiving binding");
+      if (self.model !== this) {
+        const owner = this.label;
+        throw new TypeError(`Field ${owner}.${name} cannot be used on a ${self.model.label} binding. Bind ${owner} instead.`);
+      }
+      return self.thing;
+    };
   }
 
   field(name: string): StepFieldSpec {
@@ -871,6 +879,7 @@ export function defineModel<M, F, K extends keyof F | null, S, Concrete extends 
   pkg: StepPackage, spec: StepModelSpec, members: Readonly<Record<string, unknown>> = {},
 ): Model<M, F, K, S, Concrete> {
   const model = new StepModel(pkg, spec);
+  const iidReceiver = model.receiver("iid");
   const value: Record<string, unknown> = {
     ...members,
     iid: Object.freeze({
@@ -878,7 +887,7 @@ export function defineModel<M, F, K extends keyof F | null, S, Concrete extends 
         if (!(value instanceof Iid)) throw new TypeError("IID arguments require Iid values");
         return new StepPred(pkg, (self) => call(() => {
           const literal = native().NodeStepValue.literal("string", value.toString());
-          return self.iid().compare("equal", literal);
+          return iidReceiver(self).iid().compare("equal", literal);
         }));
       },
     }),
@@ -891,8 +900,8 @@ export function defineModel<M, F, K extends keyof F | null, S, Concrete extends 
     value["put"] = (values: InputRow | InputRow[]) => model.create(values, true);
   }
   if (spec.key !== null) value["get"] = (key: unknown) => model.get(key);
-  for (const [name, field] of Object.entries(spec.fields)) value[name] = new StepField(pkg, field, null);
-  for (const [name, role] of Object.entries(spec.roles)) value[name] = new StepRole(pkg, role.role, null);
+  for (const [name, field] of Object.entries(spec.fields)) value[name] = new StepField(pkg, field, model.receiver(name));
+  for (const [name, role] of Object.entries(spec.roles)) value[name] = new StepRole(pkg, role.role, model.receiver(name));
   return Object.freeze(value) as unknown as Model<M, F, K, S, Concrete>;
 }
 

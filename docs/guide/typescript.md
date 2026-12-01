@@ -113,7 +113,8 @@ page[0]?.price?.value; // bigint | undefined
 
 `Item.all()`, `Item.where(...conditions)` and `Item.get(key)` include subtypes.
 Spell fields on the binding's model, including inherited fields, and use
-`Phone.where(..)` to filter by a subtype such as `Phone`.
+`Phone.where(..)` to filter by a subtype such as `Phone`. In JavaScript, a
+class field from another model raises a `TypeError` when the statement is built.
 Compare a row's `__typebridgeModel` with a concrete tag to narrow the row
 to that model and access its fields. The parent's snapshot codecs accept rows
 from its whole subtree and preserve their concrete types. Use `Item.exact()`
