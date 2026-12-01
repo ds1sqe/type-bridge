@@ -17,6 +17,31 @@ use type_bridge_contract::query_plan::{Operation, QueryPlan, query_plan_capabili
 use type_bridge_contract::query_remote::*;
 use type_bridge_contract::sdk_diagnostic::{SdkCommitFailureOutcome, SdkExecutionDiagnostic};
 
+#[test]
+fn staged_reply_budget_matches_signed_bytes() {
+    for length in [16, STAGED_NONCE_BYTES * 2, 128] {
+        let mut spec = spec();
+        spec.nonce = "n".repeat(length);
+        let request = StagedRequest::new(spec, &support::schema(), &advertisement()).unwrap();
+        let bytes = StagedReply::new(&request, StagedOutcome::Committed, answers())
+            .unwrap()
+            .encode_signed(&request, &advertisement(), &Keys::new())
+            .unwrap()
+            .len() as u64;
+        for cap in [bytes - 1, bytes] {
+            let mut budget = StagedReplyBudget::new(length, cap);
+            let result = answers()
+                .iter()
+                .try_for_each(|answer| budget.charge(answer, u64::MAX));
+            if cap == bytes {
+                result.unwrap();
+            } else {
+                assert_eq!(result.unwrap_err().code(), ErrorCode::RESPONSE_BYTE_LIMIT);
+            }
+        }
+    }
+}
+
 struct Keys(SigningKey);
 impl Keys {
     fn new() -> Self {

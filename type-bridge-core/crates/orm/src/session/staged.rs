@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::query_remote::StagedReplyBudget;
 
 use super::backend::{
     AnswerLimits, BoundedAnswerLimits, BoxFuture, DriverBackend, GivenRowsSpec, QueryResult, TxType,
@@ -22,7 +23,7 @@ use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::failure::Failure;
 use type_bridge_contract::query_plan::QueryPlan;
 use type_bridge_contract::query_remote::{
-    SdkDiagnosticProjection, StagedAnswerRows, StagedPlan, StagedRequest,
+    SdkDiagnosticProjection, StagedAnswer, StagedAnswerRows, StagedPlan, StagedRequest,
 };
 use type_bridge_contract::sdk_diagnostic::{
     FailureContext, SdkExecutionDiagnostic, SdkProviderOperation,
@@ -824,7 +825,7 @@ trait StagedProgram: Send + Sync {
         &'t mut self,
         transaction: &'t mut OwnedTransaction,
         limits: BoundedAnswerLimits,
-        _staged_items: &'t mut u64,
+        _reply_budget: &'t mut StagedReplyBudget,
     ) -> BoxFuture<'t, Result<(), OrmError>>;
     fn remote_limits(&self) -> Option<&MatchExecutionLimits> {
         None
@@ -865,7 +866,7 @@ impl<T: Send + Sync + 'static> StagedProgram for ProgramSlot<T> {
         &'t mut self,
         transaction: &'t mut OwnedTransaction,
         limits: BoundedAnswerLimits,
-        _staged_items: &'t mut u64,
+        _reply_budget: &'t mut StagedReplyBudget,
     ) -> BoxFuture<'t, Result<(), OrmError>> {
         let program = self.program.get_mut().unwrap().take();
         Box::pin(async move {
@@ -913,7 +914,7 @@ impl StagedProgram for MatchProgram {
         &'t mut self,
         transaction: &'t mut OwnedTransaction,
         bounds: BoundedAnswerLimits,
-        staged_items: &'t mut u64,
+        reply_budget: &'t mut StagedReplyBudget,
     ) -> BoxFuture<'t, Result<(), OrmError>> {
         let input = self.input.take();
         Box::pin(async move {
@@ -927,7 +928,7 @@ impl StagedProgram for MatchProgram {
                         transaction,
                         &request,
                         self.supports_given,
-                        staged_items,
+                        reply_budget,
                     )
                     .await?,
             );
@@ -1134,6 +1135,8 @@ struct Item {
     deferred: Option<Box<DeferredPlan>>,
     /// The rows a staged entry's answer must have, proved before commit.
     answer_rows: Option<type_bridge_contract::query_remote::StagedAnswerRows>,
+    /// Explicit item and byte ceilings for an authored value step.
+    answer_budget: Option<(u64, u64)>,
     slot: Slot,
 }
 struct DeferredPlan {
@@ -1224,7 +1227,7 @@ impl FetchGroup {
 }
 /// Queued entries, their fetch groups, and the tightest value step's (item cap, entry index).
 #[derive(Default)]
-struct Execution(Vec<Item>, Vec<FetchGroup>, Option<(u64, usize)>);
+struct Execution(Vec<Item>, Vec<FetchGroup>);
 impl Execution {
     fn fail(&self, error: PendingError) {
         for item in &self.0 {
@@ -1234,7 +1237,11 @@ impl Execution {
             *group.state.lock().unwrap() = Err(error.clone());
         }
     }
-    fn resolve_groups(&mut self, answers: &[Resolved]) -> Result<(), (usize, OrmError)> {
+    fn prepare_answers(
+        &mut self,
+        answers: &[Resolved],
+        reply: Option<PrepareReply<'_>>,
+    ) -> Result<(), (usize, OrmError)> {
         for group in &mut self.1 {
             let evidence = answers[group.range.clone()]
                 .iter()
@@ -1272,6 +1279,20 @@ impl Execution {
                 )
                 .map_err(|error| (group.range.start, OrmError::from(error)))?;
             group.answer = Some(Arc::new(proof));
+        }
+        if let Some((_, prepare)) = reply {
+            let wire = answers
+                .iter()
+                .enumerate()
+                .map(|(index, answer)| match answer {
+                    Resolved::Plan { wire, .. } => Ok(wire.as_ref().clone()),
+                    _ => Err((
+                        index,
+                        OrmError::Transaction("Signed replies require a staged plan stack".into()),
+                    )),
+                })
+                .collect::<Result<_, _>>()?;
+            prepare(wire).map_err(|error| (0, result_ref_error(error)))?;
         }
         Ok(())
     }
@@ -1490,6 +1511,11 @@ fn provider_consumed() -> OrmError {
     OrmError::Transaction("Staged program consumed the provider transaction".into())
 }
 
+type PrepareReply<'a> = (
+    &'a str,
+    &'a mut (dyn FnMut(Vec<StagedAnswer>) -> Result<(), Diagnostic> + Send),
+);
+
 /// A reusable logical transaction. Each commit is one atomic provider transaction.
 /// Nothing opens until commit; drop discards staged work without committing.
 pub struct Transaction {
@@ -1595,6 +1621,7 @@ impl Transaction {
         self.local()?;
         let state = Arc::new(PendingState::new());
         self.stack.0.push(Item {
+            answer_budget: None,
             query: Some(query),
             remote: None,
             deferred: None,
@@ -1621,14 +1648,12 @@ impl Transaction {
         &mut self,
         plan: &QueryPlan,
         rows: Option<StagedAnswerRows>,
-        max_items: u64,
+        limits: crate::QueryExecutionResourceLimits,
     ) -> Result<Pending<PlanAnswer>, PendingError> {
         let start = self.stack.0.len();
         let pending = self.stage_plan(plan)?;
         self.require_rows(start, start, rows)?;
-        if self.stack.2.is_none_or(|(cap, _)| max_items < cap) {
-            self.stack.2 = Some((max_items, start));
-        }
+        self.stack.0[start].answer_budget = Some((limits.items, limits.bytes));
         Ok(pending)
     }
 
@@ -1839,6 +1864,7 @@ impl Transaction {
         };
         let state = Arc::new(PendingState::new());
         self.stack.0.push(Item {
+            answer_budget: None,
             query,
             remote,
             deferred: None,
@@ -1910,6 +1936,7 @@ impl Transaction {
         let state = Arc::new(PendingState::new());
         let plan = PlanSource::Owned(Arc::new(entry.plan().clone()));
         self.stack.0.push(Item {
+            answer_budget: None,
             query: None,
             answer_rows: entry.answer_rows(),
             remote: Some(entry),
@@ -2013,6 +2040,7 @@ impl Transaction {
         };
         let state = Arc::new(PendingState::new());
         self.stack.0.push(Item {
+            answer_budget: None,
             query: None,
             remote: None,
             deferred: None,
@@ -2040,6 +2068,7 @@ impl Transaction {
         self.admit_typed()?;
         let state = Arc::new(PendingState::new());
         self.stack.0.push(Item {
+            answer_budget: None,
             query: None,
             remote: None,
             deferred: None,
@@ -2090,7 +2119,26 @@ impl Transaction {
         &mut self,
         deadline: crate::QueryExecutionDeadline,
     ) -> Result<(), CommitError> {
-        self.commit_controlled(deadline, None).await
+        self.commit_controlled(deadline, None, None).await
+    }
+
+    /// Prepare a staged server's signed success from the resolved local plans
+    /// while its write can still roll back. Deliver the bytes only after commit.
+    pub async fn commit_preparing_reply(
+        &mut self,
+        deadline: crate::QueryExecutionDeadline,
+        request: &StagedRequest,
+        mut build: impl FnMut(Vec<StagedAnswer>) -> Result<Vec<u8>, Diagnostic> + Send,
+    ) -> Result<Vec<u8>, CommitError> {
+        self.local().map_err(CommitError::lifecycle)?;
+        let mut bytes = Vec::new();
+        let mut prepare = |answers| {
+            bytes = build(answers)?;
+            Ok(())
+        };
+        self.commit_controlled(deadline, None, Some((request.nonce(), &mut prepare)))
+            .await?;
+        Ok(bytes)
     }
 
     /// Commit a staged stack with its caller's answer policy and cancellation.
@@ -2101,13 +2149,14 @@ impl Transaction {
         deadline: crate::QueryExecutionDeadline,
         limits: &MatchExecutionLimits,
     ) -> Result<(), CommitError> {
-        self.commit_controlled(deadline, Some(limits)).await
+        self.commit_controlled(deadline, Some(limits), None).await
     }
 
     async fn commit_controlled(
         &mut self,
         deadline: crate::QueryExecutionDeadline,
         limits: Option<&MatchExecutionLimits>,
+        reply: Option<PrepareReply<'_>>,
     ) -> Result<(), CommitError> {
         use tracing::Instrument;
         let deadline = self.commit_deadline(deadline)?;
@@ -2123,7 +2172,7 @@ impl Transaction {
         let (mut result, phases) = crate::execution_phases::observe_result(
             deadline.started(),
             collect,
-            self.commit_inner(deadline, limits),
+            self.commit_inner(deadline, limits, reply),
         )
         .instrument(span.clone())
         .await;
@@ -2142,9 +2191,10 @@ impl Transaction {
         &mut self,
         deadline: crate::QueryExecutionDeadline,
         limits: Option<&MatchExecutionLimits>,
+        reply: Option<PrepareReply<'_>>,
     ) -> Result<(), CommitError> {
         let empty = std::mem::take(&mut self.empty);
-        let result = self.commit_work(deadline, limits).await;
+        let result = self.commit_work(deadline, limits, reply).await;
         for (state, answer) in empty {
             *state.lock().unwrap() = match &result {
                 Ok(()) => Ok(answer),
@@ -2158,13 +2208,14 @@ impl Transaction {
         &mut self,
         deadline: crate::QueryExecutionDeadline,
         limits: Option<&MatchExecutionLimits>,
+        reply: Option<PrepareReply<'_>>,
     ) -> Result<(), CommitError> {
         if self.closed {
             return Err(CommitError::lifecycle(PendingError::Closed));
         }
         let mut execution = std::mem::take(&mut self.stack);
         if execution.0.is_empty() {
-            match execution.resolve_groups(&[]) {
+            match execution.prepare_answers(&[], reply) {
                 Ok(()) => {
                     execution.publish_groups();
                     return Ok(());
@@ -2224,7 +2275,7 @@ impl Transaction {
         {
             constrain_match_policy(&mut policy, &mut origins, candidate, "program", Some(index));
         }
-        // Plain plan stacks carry the same item budget without opting into model-specific budgets.
+        // Plain plan stacks carry the same item and byte budgets.
         let model_policy = policy.is_some();
         if let Backend::Proxy(proxy) = &self.backend {
             let connection = match proxy.match_limits() {
@@ -2255,13 +2306,23 @@ impl Transaction {
         };
         constrain_match_policy(&mut policy, &mut origins, transaction, "transaction", None);
 
-        let mut effective = policy.expect("the transaction supplies its answer limits");
-        if let Some((cap, index)) = execution.2
-            && cap < effective.items
-        {
-            effective.items = cap;
-            origins.insert("items", ("program", Some(index)));
+        for (index, item) in execution.0.iter().enumerate() {
+            if let Some((items, bytes)) = item.answer_budget {
+                let candidate = crate::QueryExecutionResourceLimits {
+                    items,
+                    bytes,
+                    ..transaction
+                };
+                constrain_match_policy(
+                    &mut policy,
+                    &mut origins,
+                    candidate,
+                    "program",
+                    Some(index),
+                );
+            }
         }
+        let effective = policy.expect("the transaction supplies its answer limits");
         let backend = match &self.backend {
             Backend::Local(backend) => Arc::clone(backend),
             Backend::Proxy(proxy) => {
@@ -2272,7 +2333,7 @@ impl Transaction {
                         deadline,
                         limits,
                         model_policy.then_some(effective),
-                        effective.items,
+                        effective,
                         origins,
                     )
                     .await;
@@ -2287,6 +2348,12 @@ impl Transaction {
         });
         let mut answer_limits = self.options.answer_limits.answer.clone();
         answer_limits.max_items = effective.items;
+        answer_limits.max_bytes = effective.bytes;
+        let nonce_len = reply.as_ref().map_or(
+            type_bridge_contract::query_remote::STAGED_NONCE_BYTES * 2,
+            |(nonce, _)| nonce.len(),
+        );
+        let mut reply_budget = StagedReplyBudget::new(nonce_len, effective.bytes);
         let result = async {
             answer_limits.deadline = deadline.instant();
             let opened = bounded(&answer_limits, async {
@@ -2302,7 +2369,7 @@ impl Transaction {
             let server_version = backend.server_version();
             let supports_given = super::database::backend_supports_given_stage(backend.as_ref());
             let mut answers = Vec::with_capacity(execution.0.len());
-            let mut staged_items = 0;
+
             let mut plan_meter = crate::answer_meter::PlanMeter::new(&self.options.answer_limits);
             let fixed_reads = execution.0.iter()
                 .filter_map(|item| item.remote.as_ref())
@@ -2369,7 +2436,7 @@ impl Transaction {
                         // binding between its statements too.
                         let ran = bounded(
                             &answer_limits,
-                            program.run(&mut owned, answer_limits.clone(), &mut staged_items),
+                            program.run(&mut owned, answer_limits.clone(), &mut reply_budget),
                         )
                         .await;
                         provider = owned.into_provider();
@@ -2383,7 +2450,7 @@ impl Transaction {
                     let Resolved::Plan { wire, .. } = &resolved else {
                         return Ok(resolved);
                     };
-                    wire.charge_items(&mut staged_items, effective.items).map_err(result_ref_error)?;
+                    reply_budget.charge(wire, effective.items).map_err(result_ref_error)?;
                     plan_meter.accept(wire)?;
                     let Some(range) = item.answer_rows else {
                         return Ok(resolved);
@@ -2423,7 +2490,7 @@ impl Transaction {
                     }
                 }
             }
-            if let Err((index, error)) = execution.resolve_groups(&answers) {
+            if let Err((index, error)) = execution.prepare_answers(&answers, reply) {
                 if let Some(ops) = provider.as_mut() {
                     if kind != TransactionKind::Read { let _ = bounded(&answer_limits, ops.rollback()).await; }
                     let _ = bounded(&answer_limits, ops.close()).await;
@@ -2477,7 +2544,7 @@ impl Transaction {
         deadline: crate::QueryExecutionDeadline,
         limits: Option<&MatchExecutionLimits>,
         mut policy: Option<crate::QueryExecutionResourceLimits>,
-        max_items: u64,
+        effective: crate::QueryExecutionResourceLimits,
         origins: std::collections::BTreeMap<&'static str, (&'static str, Option<usize>)>,
     ) -> Result<(), CommitError> {
         let kind = self.options.kind.unwrap_or_else(|| {
@@ -2640,7 +2707,7 @@ impl Transaction {
                 .max(1)
         });
         let built = proxy
-            .request_with_policy(plans, kind, deadline_ms, max_items, policy)
+            .request_with_policy(plans, kind, deadline_ms, effective, policy)
             .and_then(|request| request.encode().map(|bytes| (request, bytes)));
         let (request, bytes) = match built {
             Ok(built) => built,
@@ -2850,7 +2917,7 @@ impl Transaction {
                         match error {
                             Some(error) => Err(error),
                             None => execution
-                                .resolve_groups(&resolved)
+                                .prepare_answers(&resolved, None)
                                 .map(|()| resolved)
                                 .map_err(projection_error),
                         }

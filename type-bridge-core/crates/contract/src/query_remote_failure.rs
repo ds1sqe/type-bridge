@@ -107,6 +107,7 @@ impl StagedFailure {
             &self.encode_payload()?,
             advertisement,
             signer,
+            crate::limits::MAX_REMOTE_ENVELOPE_BYTES as u64,
         )
     }
 

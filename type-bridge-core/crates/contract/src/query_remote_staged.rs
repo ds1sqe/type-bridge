@@ -1499,6 +1499,77 @@ struct ReplyWire<A = StagedAnswer> {
     outcome: OutcomeWire,
     request: String,
 }
+/// Random nonce bytes used by the SDK, encoded as two hex digits each.
+pub const STAGED_NONCE_BYTES: usize = 16;
+
+struct EncodedBytes(u64);
+
+impl std::io::Write for EncodedBytes {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(bytes.len() as u64);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Aggregate cost of a successful staged reply before the provider commits.
+pub struct StagedReplyBudget {
+    items: u64,
+    bytes: EncodedBytes,
+    has_answers: bool,
+    max_bytes: u64,
+}
+
+impl StagedReplyBudget {
+    /// The validated nonce is ASCII. All other signed framing fields have fixed widths.
+    pub fn new(nonce_len: usize, max_bytes: u64) -> Self {
+        static FRAMING: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
+            let digest = "0".repeat(64);
+            let payload = ReplyWire::<StagedAnswer> {
+                answers: Vec::new(),
+                format: QUERY_REMOTE_REPLY_FORMAT.into(),
+                nonce: String::new(),
+                outcome: OutcomeWire::Committed,
+                request: digest.clone(),
+            };
+            super::canonical_signed_reply(
+                &digest,
+                super::QUERY_REMOTE_SIGNED_REPLY_FORMAT_V1,
+                &digest,
+                &digest,
+                &serde_json::to_vec(&payload).expect("static committed reply"),
+                &"0".repeat(128),
+            )
+            .len()
+        });
+        Self {
+            items: 0,
+            bytes: EncodedBytes(FRAMING.saturating_add(nonce_len) as u64),
+            has_answers: false,
+            max_bytes: max_bytes.min(MAX_REMOTE_ENVELOPE_BYTES as u64),
+        }
+    }
+
+    /// Charge one canonical answer and its array separator to the transaction.
+    pub fn charge(&mut self, answer: &StagedAnswer, max_items: u64) -> Result<(), Diagnostic> {
+        answer.charge_items(&mut self.items, max_items)?;
+        // Typed scalars already serialize in their wire form. Sorting object
+        // keys for canonical delivery changes their order but preserves length.
+        self.bytes.0 = self.bytes.0.saturating_add(u64::from(self.has_answers));
+        serde_json::to_writer(&mut self.bytes, answer).map_err(|_| {
+            invalid(
+                ErrorCode::CANONICAL_JSON_ENCODE_FAILED,
+                "Cannot encode staged answer",
+            )
+        })?;
+        self.has_answers = true;
+        super::check_signed_reply_bytes(self.bytes.0, self.max_bytes)
+    }
+}
+
 /// Server-side reply authoring uses only the typed SDK failure authority.
 #[derive(Clone, Debug)]
 pub struct StagedReply {
@@ -1544,22 +1615,16 @@ impl StagedReply {
         {
             return Err(mismatch());
         }
-        let bytes = crate::query_remote::encode_signed_reply_payload(
+        let maximum = match self.wire.outcome {
+            OutcomeWire::Committed => request.limits().max_bytes,
+            OutcomeWire::Failed { .. } => MAX_REMOTE_ENVELOPE_BYTES as u64,
+        };
+        super::encode_signed_reply_payload(
             &self.encode_payload()?,
             &advertisement.fingerprint()?,
             signer,
-        )?;
-        if matches!(self.wire.outcome, OutcomeWire::Committed)
-            && bytes.len() as u64 > request.limits().max_bytes
-        {
-            return Err(execution_limit(
-                ErrorCode::RESPONSE_BYTE_LIMIT,
-                crate::execution_limits::scope::SIGNED_REPLY,
-                bytes.len() as u64,
-                request.limits().max_bytes,
-            ));
-        }
-        Ok(bytes)
+            maximum,
+        )
     }
 }
 /// Authenticated decoded evidence. The SDK diagnostic remains its established
@@ -1618,16 +1683,6 @@ impl VerifiedStagedReply {
             return Err(invalid(
                 ErrorCode::QUERY_REMOTE_NONCANONICAL,
                 "staged reply reconstruction changes canonical bytes",
-            ));
-        }
-        if matches!(wire.outcome, OutcomeWire::Committed)
-            && bytes.len() as u64 > request.limits().max_bytes
-        {
-            return Err(execution_limit(
-                ErrorCode::RESPONSE_BYTE_LIMIT,
-                crate::execution_limits::scope::SIGNED_REPLY,
-                bytes.len() as u64,
-                request.limits().max_bytes,
             ));
         }
         Ok(Self { wire, correlations })
@@ -2126,13 +2181,9 @@ fn preflight_reply_payload(
         )
     })?;
     match outcome.kind {
-        "committed" if envelope_bytes as u64 > request.limits().max_bytes => Err(execution_limit(
-            ErrorCode::RESPONSE_BYTE_LIMIT,
-            crate::execution_limits::scope::SIGNED_REPLY,
-            envelope_bytes as u64,
-            request.limits().max_bytes,
-        )),
-        "committed" => Ok(()),
+        "committed" => {
+            super::check_signed_reply_bytes(envelope_bytes as u64, request.limits().max_bytes)
+        }
         "failed" => {
             if peek.answers.get() != "[]" {
                 return Err(invalid(

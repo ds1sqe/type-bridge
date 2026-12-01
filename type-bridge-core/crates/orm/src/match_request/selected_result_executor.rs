@@ -5,6 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::query_remote::StagedReplyBudget;
 
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticDetailValue};
 
@@ -401,7 +402,7 @@ impl<'a> SelectedResultExecutor<'a> {
         transaction: &mut Transaction,
         validated: &ValidatedMatchRequest,
         supports_given_stage: bool,
-        staged_items: &mut u64,
+        reply_budget: &mut StagedReplyBudget,
     ) -> Result<ValidatedMatchResult, OrmError> {
         let result = async {
             let adapted = self.adapt_owned(validated, supports_given_stage)?;
@@ -410,7 +411,7 @@ impl<'a> SelectedResultExecutor<'a> {
                 validated,
                 &adapted,
                 self.limits.deadline(),
-                Some(staged_items),
+                Some(reply_budget),
             )
             .await
         }
@@ -619,7 +620,7 @@ impl<'a> SelectedResultExecutor<'a> {
         released: &ValidatedMatchRequest,
         adapted: &AdaptedMatchRequest,
         deadline: Option<Instant>,
-        staged_items: Option<&mut u64>,
+        reply_budget: Option<&mut StagedReplyBudget>,
     ) -> Result<ValidatedMatchResult, OrmError> {
         let policy = self
             .limits
@@ -644,7 +645,7 @@ impl<'a> SelectedResultExecutor<'a> {
             policy,
             &self.limits.cancellation,
             deadline,
-            staged_items,
+            reply_budget,
             None,
         )
         .await

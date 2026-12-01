@@ -725,40 +725,32 @@ pub(crate) fn verify_signed_reply_payload<'wire>(
     verify_signed_reply(bytes, expected_advertisement, trusted_key, verifier)
 }
 
-fn encode_signed_reply(
-    payload: &[u8],
-    advertisement: &RemoteCapabilitiesFingerprint,
-    signer: &impl RemoteReplySigner,
-) -> Result<Vec<u8>, Diagnostic> {
-    encode_signed_reply_bounded(payload, advertisement, signer, MAX_REMOTE_ENVELOPE_BYTES)
-}
-
-fn encode_signed_reply_bounded(
-    payload: &[u8],
-    advertisement: &RemoteCapabilitiesFingerprint,
-    signer: &impl RemoteReplySigner,
-    max_bytes: usize,
-) -> Result<Vec<u8>, Diagnostic> {
-    let encoded = encode_signed_reply_unchecked(payload, advertisement, signer);
-    if encoded.len() > max_bytes {
-        return Err(crate::execution_limits::diagnostic(
+fn check_signed_reply_bytes(bytes: u64, maximum: u64) -> Result<(), Diagnostic> {
+    if bytes > maximum {
+        Err(crate::execution_limits::diagnostic(
             crate::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
             crate::execution_limits::scope::SIGNED_REPLY,
-            encoded.len() as u64,
-            max_bytes as u64,
-        ));
+            bytes,
+            maximum,
+        ))
+    } else {
+        Ok(())
     }
-    Ok(encoded)
 }
 
-/// Encode additive versioned payload bytes in the unchanged signed outer
-/// envelope.
+/// Sign a canonical payload in the V1 envelope and enforce its delivery budget.
 pub(crate) fn encode_signed_reply_payload(
     payload: &[u8],
     advertisement: &RemoteCapabilitiesFingerprint,
     signer: &impl RemoteReplySigner,
+    maximum: u64,
 ) -> Result<Vec<u8>, Diagnostic> {
-    encode_signed_reply(payload, advertisement, signer)
+    let encoded = encode_signed_reply_unchecked(payload, advertisement, signer);
+    check_signed_reply_bytes(
+        encoded.len() as u64,
+        maximum.min(MAX_REMOTE_ENVELOPE_BYTES as u64),
+    )?;
+    Ok(encoded)
 }
 
 /// Encode already bounded, canonical additive payload bytes.

@@ -557,9 +557,9 @@ async fn staged_standalone_inserts_refuse_missing_or_extra_provider_rows() {
 }
 
 #[tokio::test]
-async fn unsignable_reply_after_a_committed_write_reports_an_unknown_outcome() {
+async fn signed_reply_byte_limit_rolls_back_a_write() {
     let fixture = staged_fixture(default_pipeline(), true);
-    // The provider row fits, but the signed reply does not: commit stays unknown.
+    // The provider row fits before signing overhead is counted.
     let spec = StagedRequestSpec {
         nonce: TEST_NONCE.into(),
         kind: None,
@@ -577,7 +577,8 @@ async fn unsignable_reply_after_a_committed_write_reports_an_unknown_outcome() {
         StagedRequest::new(spec, &fixture.declared, &fixture.advertisement).expect("request");
     let reply = verify(&fixture, &request, &post(&fixture, &request).await);
     assert!(!reply.committed());
-    assert_eq!(failure_code(&reply), "commit_outcome_unknown");
+    assert_eq!(failure_code(&reply), "response_byte_limit");
+    assert_eq!(fixture.metrics.commits.load(Ordering::SeqCst), 0);
     assert_eq!(fixture.metrics.transaction_opens.load(Ordering::SeqCst), 1);
     assert_eq!(fixture.metrics.query_executions.load(Ordering::SeqCst), 1);
 }

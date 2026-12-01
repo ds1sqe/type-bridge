@@ -253,11 +253,11 @@ impl ProxyStaging {
         plans: Vec<StagedPlan>,
         kind: super::staged::TransactionKind,
         deadline_ms: Option<u64>,
-        max_items: u64,
+        effective: QueryExecutionResourceLimits,
         policy: Option<QueryExecutionResourceLimits>,
     ) -> Result<StagedRequest, Diagnostic> {
         use type_bridge_contract::query_remote::StagedKind;
-        let mut nonce = [0u8; 16];
+        let mut nonce = [0u8; type_bridge_contract::query_remote::STAGED_NONCE_BYTES];
         getrandom::fill(&mut nonce).expect("OS randomness for a staged request nonce");
         let nonce = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
         let now = SystemTime::now()
@@ -279,7 +279,8 @@ impl ProxyStaging {
                 kind: Some(kind),
                 limits: policy.map_or_else(
                     || StagedLimits {
-                        max_items,
+                        max_items: effective.items,
+                        max_bytes: effective.bytes,
                         collect_phase_timestamps: self.limits.collect_phase_timestamps,
                         deadline_ms,
                         admission_window_milliseconds: self.admission_window_milliseconds,
@@ -295,7 +296,7 @@ impl ProxyStaging {
                         .milliseconds(),
                         admission_window_milliseconds: self.admission_window_milliseconds,
                         max_bytes: policy.bytes,
-                        max_items,
+                        max_items: effective.items,
                         max_graph_nodes: Some(policy.graph_nodes),
                         max_attribute_values: Some(policy.attribute_values),
                         max_collection_members: Some(policy.collection_members),
@@ -494,6 +495,10 @@ mod query_policy_tests {
             )
             .unwrap()
         };
+        let limits = QueryExecutionResourceLimits {
+            items: 100,
+            ..Default::default()
+        };
         let proxy = make_proxy(&advertisement);
         assert!(
             proxy
@@ -501,7 +506,7 @@ mod query_policy_tests {
                     vec![entry.clone()],
                     super::super::staged::TransactionKind::Read,
                     None,
-                    100,
+                    limits,
                     None
                 )
                 .is_err()
@@ -512,7 +517,7 @@ mod query_policy_tests {
                 vec![entry.clone()],
                 super::super::staged::TransactionKind::Read,
                 None,
-                100,
+                limits,
                 None,
             )
             .unwrap();
@@ -525,7 +530,7 @@ mod query_policy_tests {
                     vec![entry],
                     super::super::staged::TransactionKind::Read,
                     None,
-                    100,
+                    limits,
                     None
                 )
                 .is_err()

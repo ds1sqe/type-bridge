@@ -766,23 +766,7 @@ async fn run_staged(
     )
     .await;
     let (reply, outcome, code) = match executed {
-        Ok(answers) => match state.signed(&staged, WireStagedOutcome::Committed, answers) {
-            Ok(reply) => (reply, StagedOutcomeKind::Committed, "ok".to_owned()),
-            // The write already committed, so an unsignable success (e.g.
-            // over its byte budget) must not read as a safe-to-retry refusal.
-            Err(_) if kind == TransactionKind::Write => {
-                let reply = state.unknown(&staged);
-                (reply, StagedOutcomeKind::Unknown, unknown_code())
-            }
-            Err(diagnostic) => {
-                let code = diagnostic.code().as_str().to_owned();
-                (
-                    state.refusal(Some(&staged), &diagnostic),
-                    StagedOutcomeKind::Failed,
-                    code,
-                )
-            }
-        },
+        Ok(reply) => (reply, StagedOutcomeKind::Committed, "ok".to_owned()),
         Err(diagnostic) => {
             let code = diagnostic.code().as_str().to_owned();
             let outcome = if diagnostic.commit_outcome() == Some(SdkCommitFailureOutcome::Unknown) {
@@ -859,7 +843,7 @@ async fn execute_staged(
     plans: &[QueryPlan],
     kind: TransactionKind,
     deadline: Option<Instant>,
-) -> Result<Vec<StagedAnswer>, SdkExecutionDiagnostic> {
+) -> Result<Vec<u8>, SdkExecutionDiagnostic> {
     let lower = lower_remote_query_diagnostic;
     // The in-memory profile check also covers embedders that never call
     // `verify_startup_authority`. The executor otherwise trusts its
@@ -911,50 +895,36 @@ async fn execute_staged(
     );
     // Entries that read earlier answers, or whose answer must have a
     // number of rows before commit, stage as one stack.
-    let pending = if staged.plans().iter().any(|entry| {
+    if staged.plans().iter().any(|entry| {
         !entry.result_refs().is_empty()
             || entry.hydration().is_some()
             || entry.answer_rows().is_some()
     }) {
         transaction
             .stage_plan_stack(staged.plans().to_vec(), Arc::clone(&state.query.declared))
-            .map_err(pending_diagnostic)?
+            .map_err(pending_diagnostic)?;
     } else {
-        let mut pending = Vec::with_capacity(plans.len());
         for plan in plans {
-            pending.push(transaction.stage_plan(plan).map_err(pending_diagnostic)?);
+            transaction.stage_plan(plan).map_err(pending_diagnostic)?;
         }
-        pending
-    };
+    }
     // The transaction checks the deadline before commit; a dispatched commit
     // must run to its actual outcome instead of being dropped by an outer timer.
     transaction
-        .commit_with_deadline(deadline.map_or_else(
-            || {
-                type_bridge_orm::QueryExecutionDeadline::from_timeout(
-                    type_bridge_orm::QueryTimeout::NONE,
-                )
-            },
-            type_bridge_orm::QueryExecutionDeadline::from_instant,
-        ))
+        .commit_preparing_reply(
+            deadline.map_or_else(
+                || {
+                    type_bridge_orm::QueryExecutionDeadline::from_timeout(
+                        type_bridge_orm::QueryTimeout::NONE,
+                    )
+                },
+                type_bridge_orm::QueryExecutionDeadline::from_instant,
+            ),
+            staged,
+            |answers| state.signed(staged, WireStagedOutcome::Committed, answers),
+        )
         .await
-        .map_err(|error| error.diagnostic())?;
-    // Plan answers resolved before the provider commit; only their reply
-    // mapping runs now, after a write already committed.
-    pending
-        .iter()
-        .zip(plans)
-        .map(|(answer, plan)| {
-            let answer = answer.get().map_err(pending_diagnostic)?;
-            answer.to_staged(plan).map_err(lower)
-        })
-        .collect::<Result<_, _>>()
-        .map_err(|diagnostic| match kind {
-            TransactionKind::Write => {
-                SdkExecutionDiagnostic::commit_failure(SdkCommitFailureOutcome::Unknown)
-            }
-            _ => diagnostic,
-        })
+        .map_err(|error| error.diagnostic())
 }
 
 fn pending_diagnostic(error: PendingError) -> SdkExecutionDiagnostic {

@@ -3121,6 +3121,87 @@ async fn step_purchase_explains_traces_and_runs_alike_on_every_target() {
 }
 
 /// Each canonical answer spends the same transaction budget, including across bulk shapes.
+#[tokio::test]
+#[ignore = "requires a live TypeDB server"]
+async fn step_signed_reply_bytes_are_checked_before_commit() {
+    use futures::FutureExt;
+    use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
+    use type_bridge_contract::query_steps::{Thing, Value};
+    use type_bridge_contract::schema::OwnsFactId;
+    use type_bridge_orm::session::backend::BoundedAnswerLimits;
+    use type_bridge_orm::step_program::StepProgram;
+
+    let (registry, declared) = step_registry();
+    let item = TypeId::new(TypeKind::Entity, "item").unwrap();
+    let field = OwnsFactId::new(item.clone(), AttributeId::new("stock").unwrap()).unwrap();
+    let step = Thing::exact(item)
+        .set(vec![(field, Value::literal(CanonicalValue::Long(7)))])
+        .count();
+    let program = StepProgram::new(registry, step.record().unwrap()).unwrap();
+    // A single matched count of one and the SDK's 32-character nonce sign to 678 bytes.
+    let bytes = 678;
+    for remote in [false, true] {
+        let (name, db) = seeded("signed_bytes").await;
+        let result = std::panic::AssertUnwindSafe(async {
+            let proxy = staged_live::proxy_with(
+                &name,
+                LivePolicy {
+                    vouch: true,
+                    ..Default::default()
+                },
+                false,
+                declared.clone(),
+                STEP_SCOPE,
+            )
+            .await;
+            for cap in [bytes - 1, bytes] {
+                let options =
+                    TransactionOptions::default().with_answer_limits(BoundedAnswerLimits {
+                        max_bytes: cap,
+                        ..Default::default()
+                    });
+                let mut tx = if remote {
+                    proxy.transaction(options)
+                } else {
+                    db.transaction(options)
+                };
+                let pending = tx.stage_plan(&program.plans()[0]).unwrap();
+                let result = tx.commit().await;
+                if cap < bytes {
+                    assert_eq!(
+                        result.unwrap_err().diagnostic().code().as_str(),
+                        "response_byte_limit"
+                    );
+                    assert_eq!(
+                        row_count(&db, "match $i isa item, has stock 7; select $i;").await,
+                        0
+                    );
+                } else {
+                    result.unwrap();
+                    assert_eq!(
+                        pending
+                            .get()
+                            .unwrap()
+                            .to_staged(&program.plans()[0])
+                            .unwrap(),
+                        StagedAnswer::Matched { value: 1 }
+                    );
+                    assert_eq!(
+                        row_count(&db, "match $i isa item, has stock 7; select $i;").await,
+                        1
+                    );
+                }
+            }
+        })
+        .catch_unwind()
+        .await;
+        drop_database(db).await;
+        if let Err(error) = result {
+            std::panic::resume_unwind(error);
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 async fn step_transaction_item_budget_rolls_back_the_whole_stack() {

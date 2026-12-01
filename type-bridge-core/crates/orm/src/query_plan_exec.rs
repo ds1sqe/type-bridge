@@ -10,6 +10,7 @@
 //! same prefix and inputs, then delete within that same transaction.
 
 use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::query_remote::StagedReplyBudget;
 use type_bridge_core_lib::__internal as tql;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -536,7 +537,7 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
     policy: crate::QueryExecutionResourceLimits,
     cancellation: &crate::session::backend::AnswerCancellation,
     deadline: crate::QueryExecutionDeadline,
-    mut staged_items: Option<&mut u64>,
+    mut reply_budget: Option<&mut StagedReplyBudget>,
     prepared: Option<PreparedPlanStack<'_>>,
 ) -> impl std::future::Future<
     Output = crate::error::Result<(Vec<PlanAnswer>, crate::session::backend::BoundedAnswerStats)>,
@@ -627,8 +628,9 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
             }
             let ResolvedPlanAnswer { wire, .. } =
                 resolve_plan_with_wire(plan.as_ref(), result).map_err(plan_diagnostic_error)?;
-            if let Some(total) = staged_items.as_deref_mut() {
-                wire.charge_items(total, policy.items)
+            if let Some(budget) = reply_budget.as_deref_mut() {
+                budget
+                    .charge(&wire, policy.items)
                     .map_err(crate::match_request::selected_result_executor::adapter_match_error)?;
             }
             semantic.accept(&wire)?;
