@@ -477,6 +477,8 @@ A Rust literal insert answers the model itself
 
 The following rules apply to manager writes. A standalone Rust step
 `Model::put(..)` returns all matching models in a vector.
+In TypeScript, `db.write(Model.put(row))` also returns all matching models.
+An array of rows uses the bulk write path, which can refuse an ambiguous match.
 
 Manager `put` on a model without a key is TypeQL `put` of the whole given
 pattern: every supplied field value and, for relations, every supplied role
@@ -694,8 +696,9 @@ Behavior that changes with the move:
   than the handle's own (the connection's policy or the defaults) is clamped
   to it. A running `read` or `write` cannot be cancelled; bound it with
   `timeoutMilliseconds`.
-- Plans do not run on a migration callback's transaction yet; a callback uses
-  `tx.executeQuery`.
+- In a migration callback, `tx.read` and `tx.write` take a step plan or
+  a synchronous block of staged plans. Use `tx.executeQuery` for raw TypeQL.
+  The migration owns the transaction and commits or rolls it back.
 
 ## Python canonical filter mutations
 
@@ -1019,13 +1022,16 @@ no longer causes a coverage refusal.
 
 ## One error type
 
-Python and TypeScript raise every refusal as one `TypeBridgeError`, and Rust
+Python and TypeScript use `TypeBridgeError` for SDK diagnostics, and Rust
 returns one `type_bridge::Error` (see [Rust](#rust) below), with
 one category set and one code table shared by every SDK. Each error has
 `category`, `code`, `message`, `path`, `details`, `failure` and
 `retry_safe` (`retrySafe` in TypeScript); `str(error)` is
 `"code: message"`. Each code has one category and a default text, from the
 core table in `tests/contracts/error-codes.json`.
+
+TypeScript throws `TypeError` for an ill-typed step, such as a class field
+used on another model's binding.
 
 The 13 categories are `invalid_input`, `invalid_plan`, `invalid_contract`,
 `cardinality`, `unsupported_capability`, `stale_schema`, `resource_limit`,
@@ -1411,7 +1417,8 @@ from `i64`. Plan explanations report the canonical encoding `long` for the
 TypeScript converts member labels to camel case and appends one underscore
 when the result is reserved. For example, `kind` becomes `kind_` and
 `to-string` becomes `toString_`. Generation reports each escape and fails
-if two members resolve to the same name. The reserved names are
+if two members resolve to the same name. Reserved step names include
+`all`, `exact`, `get`, `sort` and `groupBy`. Other reserved names include
 
 `__proto__`, `byIid`, `completeRead`, `constructor`, `create`, `declaration`,
 `decodeAttribute`, `decodeCreate`, `decodeReference`, `decodeSnapshot`,
@@ -1525,7 +1532,8 @@ TypeScript reduces a binding with `count()`, `sum`, `min`, `max`, `mean`,
 `aggregate::count(binding)` (field methods such as `.sum()` are unchanged).
 Rust `group_by_field` and `group_by_fields` become `group_by(field)` and
 `group_by((field, ..))`. In Python, call `count()` or `exists()` on a read
-binding. TypeScript, Rust and C also expose rootless count and existence terminals.
+binding. TypeScript calls `count()` or `exists()` on a read binding or
+selection. Rust and C also expose rootless count and existence terminals.
 Python pages and totals use separate staged steps. A schema function whose
 generated name would collide with a public reducer name (`count`, `mean`,
 `median`, `std`; also `sum`, `min`, `max` in TypeScript) now generates with

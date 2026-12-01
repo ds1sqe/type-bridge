@@ -30,7 +30,7 @@ exact matching.
 | SDK | Reading an abstract type |
 | --- | --- |
 | Python | `db.read(Party.all())` returns concrete descendants. |
-| Node | `Party.all()` and `Party.where(...)` read concrete descendants. |
+| Node | `Party.all()` and `Party.where(...)` read concrete descendants. Use `Person.exact()` on a concrete model to exclude its subtypes. |
 | C | `<pkg>_party_all` selects concrete descendants. Read the variant through `<pkg>_party_at`. |
 | Rust | `Party::all()` reads the closed `PartyFamily`. Use `exact()` on a concrete parent to read its own model. |
 
@@ -45,8 +45,9 @@ used for hydration.
 ## Match fields and roles
 
 A binding exposes its model's fields and roles as members. Predicates take
-raw values of the field's value type; generated attribute wrappers are still
-accepted.
+raw values of the field's value type. Python predicates and Rust session
+predicates also accept generated attribute wrappers. In TypeScript, pass
+`attribute.value` when comparing with an attribute from a loaded row.
 
 
 ```ts
@@ -99,7 +100,17 @@ declared scalar domain.
 
 === "TypeScript"
 
-    Call schema functions in raw TypeQL.
+    Import the function and its model from the package generated for the
+    scoring schema. The inner call supplies the outer call's integer
+    argument. Passing a bare field there currently raises TypeDB error `REP35`.
+
+    ```ts
+    import { Person as ScoredPerson, qualifyingScore } from "./generated_package/dist/index.js";
+
+    const candidate = ScoredPerson.all();
+    const score = qualifyingScore(candidate, 1n);
+    const scores: [bigint][] = await db.read(select(qualifyingScore(candidate, score)));
+    ```
 
 === "Rust"
 
@@ -112,11 +123,11 @@ declared scalar domain.
 
 ### Comparison domains
 
-TypeScript field comparisons require the same scalar domain on both sides.
+TypeScript step comparisons take a literal or expression of the field's value type.
 The same rule applies to Rust query sessions and canonical manager filters.
 Integer, double and decimal
 are distinct domains there, as are date, naive datetime and zoned datetime.
-Use the generic Plan builder or raw TypeQL for cross-numeric-type comparisons;
+Use raw TypeQL, or outside TypeScript the generic Plan builder, for cross-numeric-type comparisons;
 these pass the comparison to TypeDB unchanged and use TypeDB semantics, without
 a client-side predicate evidence comparison.
 
@@ -263,8 +274,8 @@ Deleting a relation captures its players without deleting those players.
 
 #### 1. Code
 
-These exact-type manager calls return a fresh model hydrated from the database,
-rather than the object passed by the application:
+Exact-type manager calls return a fresh model hydrated from the database,
+rather than the object passed by the application.
 
 For Python use `db.write(Person.where(Person.iid == iid).delete())`. Each returned
 snapshot carries the stored fields and IID.
@@ -272,6 +283,9 @@ snapshot carries the stored fields and IID.
 ```typescript
 const deleted = await db.write(Person.get("ada").delete()); // Person[], each marked deleted
 ```
+
+In TypeScript, `Person.get("ada")` also matches a subtype with that key.
+A missing key gives an empty array.
 
 ```rust
 // A delete answers the models it deleted, in one statement.
@@ -561,6 +575,8 @@ The recording APIs below use the generated schema's `Values` type. Required fiel
 arguments; optional fields may be omitted.
 
 === "TypeScript"
+
+    Pass an array of plain objects containing the entity's field values.
 
     ```typescript
     const batch = [{ itemId: "I2", price: 3n }, { itemId: "I3", price: 5n }];
