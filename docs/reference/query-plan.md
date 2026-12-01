@@ -798,9 +798,11 @@ it writes: `set(..).first()` updates every match and answers one, so
 proved before the provider commits, so `set(..).one()` over another
 number of rows is rolled back (`query_model_exactly_one`): with the
 models on a direct or borrowed target, and by the server over a proxy,
-whose staged entry carries the row range (`answer_rows`). A window on a
-deletion snapshot shapes the capture while the delete still processes every matched thing. A window
-without an explicit sort uses the IID tie-break.
+whose staged entry carries the row range (`answer_rows`). A model-answering
+delete returns the captured IIDs, fields and role players on direct and proxy
+connections. Only the deleted root is marked as deleted. A window shapes
+the snapshots returned while the delete processes every matched thing.
+A window without an explicit sort uses the IID tie-break.
 
 A write's `select` answers only things its steps write, read or create
 (`plan_returning_models_after_write`): another thing would make the write

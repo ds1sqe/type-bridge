@@ -948,7 +948,7 @@ impl<'a> Materializer<'a> {
             ),
         }?;
         if thing.is_deleted() {
-            projected.mark_deleted()?;
+            projected.mark_deleted();
         }
         let projected_things = projected
             .roles()

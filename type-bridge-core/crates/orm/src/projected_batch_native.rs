@@ -1065,7 +1065,7 @@ impl ProjectedBatchExecutor<'_> {
                     self.project_relation(row, plan.model.id(), &iid, identity)?
                 }
             };
-            thing.mark_deleted()?;
+            thing.mark_deleted();
             things
                 .try_push(index, thing)
                 .map_err(|_| allocation_failure())?;

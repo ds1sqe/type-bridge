@@ -33,11 +33,15 @@ entities:
   person: {sub: party, owns: {code: {key: true}, score: {}, tag: {card: {min: 0, max: 3}}}}
   employee: {sub: person, owns: {nick: {}}}
   company: {sub: party}
+relations:
+  membership: {relates: {member: {}}}
+plays:
+  person: {membership: [member]}
 ";
 const DEFINE: &str = "define attribute code, value string; attribute name, value string;
 attribute score, value integer; attribute tag, value integer; attribute nick, value string; entity party @abstract, owns name;
 entity person sub party, owns code @key, owns score, owns tag @card(0..3); entity employee sub person, owns nick;
-entity company sub party;";
+entity company sub party; relation membership, relates member; person plays membership:member;";
 const SEED: &str = r#"insert $a isa person, has code "A"; $b isa person, has code "B", has score 1;
 $c isa employee, has code "C", has score 2; $d isa company;"#;
 
@@ -84,7 +88,10 @@ impl Route<'_> {
             Some(RowModels {
                 installed: self.installed,
                 registry: &registry,
-                origin: ProjectedQueryOrigin::for_database(self.db),
+                origin: match self.proxy {
+                    Some(_) => ProjectedQueryOrigin::remote_unbound(),
+                    None => ProjectedQueryOrigin::for_database(self.db),
+                },
             }),
         )
         .map_err(|e| e.code().as_str().to_owned())
@@ -562,6 +569,72 @@ async fn a_failed_one_reports_its_check_in_read_and_write_transactions() {
                 )
                 .await,
                 0
+            );
+        }
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn step_delete_returns_the_models_captured_before_commit() {
+    each_route(async |r| {
+        r.db.execute_raw(
+            r#"match $p isa person, has code "A";
+               insert $p has tag 7, has tag 9; (member: $p) isa membership;"#,
+            TxType::Write,
+        )
+        .await
+        .unwrap();
+        let family = Thing::subtypes(ty("person"));
+        assert_eq!(
+            r.run(family.delete().one(), TransactionKind::Write)
+                .await
+                .unwrap_err(),
+            "query_model_exactly_one"
+        );
+        let relation = TypeId::new(TypeKind::Relation, "membership").unwrap();
+        let keyed = Thing::get(
+            ty("person"),
+            attr("code"),
+            type_bridge_contract::query_steps::Value::literal(super::text("B").unwrap()),
+        );
+        let direct = Route { proxy: None, ..*r };
+        for (target, models, remaining) in [
+            (Thing::exact(relation), 1, 4),
+            (Thing::exact(ty("company")), 1, 3),
+            (keyed, 1, 2),
+            (family, 2, 0),
+        ] {
+            let before = direct
+                .run(target.step(), TransactionKind::Read)
+                .await
+                .unwrap();
+            let mut expected = before["rows"].as_array().unwrap().clone();
+            assert_eq!(expected.len(), models);
+            for row in &mut expected {
+                assert_eq!(row[0][2], false);
+                row[0][2] = json!(true);
+            }
+            let deleted = r
+                .run(target.delete(), TransactionKind::Write)
+                .await
+                .unwrap();
+            let mut actual = deleted["rows"].as_array().unwrap().clone();
+            let by_iid = |a: &Json, b: &Json| a[0][1].as_str().cmp(&b[0][1].as_str());
+            actual.sort_by(by_iid);
+            expected.sort_by(by_iid);
+            assert_eq!(actual, expected);
+            assert_eq!(
+                direct
+                    .run(target.step().count(), TransactionKind::Read)
+                    .await
+                    .unwrap()["value"],
+                0
+            );
+            assert_eq!(
+                staged_live::row_count(r.db, "match $p isa party; select $p;").await,
+                remaining
             );
         }
     })

@@ -36,16 +36,7 @@ pub(crate) struct ProjectionBrand {
     projection: BindingProjectionFingerprint,
 }
 
-#[derive(Eq, PartialEq)]
-struct ProjectedDatabaseOrigin(DatabaseExecutionIdentity, bool);
-
-impl std::fmt::Debug for ProjectedDatabaseOrigin {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("ProjectedDatabaseOrigin([REDACTED])")
-    }
-}
-
-/// Opaque database-origin proof retained behind one exact generated facade.
+/// Opaque model origin retained behind one exact generated facade.
 ///
 /// Bindings cannot construct or inspect this value. Its debug form is
 /// permanently redacted and its private, non-serializable payload is shared so
@@ -54,13 +45,23 @@ impl std::fmt::Debug for ProjectedDatabaseOrigin {
 /// across facade reconstruction and later writes.
 #[doc(hidden)]
 #[derive(Clone)]
-pub struct ProjectedReferenceOrigin(Arc<ProjectedDatabaseOrigin>);
+pub struct ProjectedReferenceOrigin {
+    database: Option<Arc<DatabaseExecutionIdentity>>,
+    deleted: bool,
+}
 
 impl ProjectedReferenceOrigin {
+    fn for_database(database: DatabaseExecutionIdentity) -> Self {
+        Self {
+            database: Some(Arc::new(database)),
+            deleted: false,
+        }
+    }
+
     /// Whether the retained value is a deleted root snapshot.
     #[must_use]
     pub fn is_deleted(&self) -> bool {
-        self.0.1
+        self.deleted
     }
 }
 
@@ -435,10 +436,7 @@ impl ProjectedReference {
             type_id,
             iid,
             keys,
-            Some(ProjectedReferenceOrigin(Arc::new(ProjectedDatabaseOrigin(
-                database_identity,
-                false,
-            )))),
+            Some(ProjectedReferenceOrigin::for_database(database_identity)),
         )
     }
 
@@ -591,7 +589,7 @@ impl ProjectedReference {
     pub(crate) fn database_identity(&self) -> Option<&DatabaseExecutionIdentity> {
         self.database_origin
             .as_ref()
-            .map(|origin| &origin.0.as_ref().0)
+            .and_then(|origin| origin.database.as_deref())
     }
 
     /// Clone the opaque hydrated database origin, when present.
@@ -1433,10 +1431,7 @@ impl ProjectedThing {
             iid,
             fields,
             roles,
-            Some(ProjectedReferenceOrigin(Arc::new(ProjectedDatabaseOrigin(
-                database_identity,
-                false,
-            )))),
+            Some(ProjectedReferenceOrigin::for_database(database_identity)),
         )
     }
 
@@ -1533,20 +1528,18 @@ impl ProjectedThing {
     pub fn is_deleted(&self) -> bool {
         self.database_origin
             .as_ref()
-            .is_some_and(|origin| origin.0.1)
+            .is_some_and(ProjectedReferenceOrigin::is_deleted)
     }
 
-    pub(crate) fn mark_deleted(&mut self) -> Result<(), SdkExecutionDiagnostic> {
+    pub(crate) fn mark_deleted(&mut self) {
+        // A proxy snapshot can be unbound. Only its root was deleted.
         let origin = self
             .database_origin
-            .as_ref()
-            .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
-        // Replace only the root's carrier; surviving role players stay live.
-        self.database_origin = Some(ProjectedReferenceOrigin(Arc::new(ProjectedDatabaseOrigin(
-            origin.0.0.clone(),
-            true,
-        ))));
-        Ok(())
+            .get_or_insert(ProjectedReferenceOrigin {
+                database: None,
+                deleted: false,
+            });
+        origin.deleted = true;
     }
 
     /// Derive an exact nonrecursive reference while preserving database origin.
@@ -2123,8 +2116,11 @@ fn validate_role_player_database_origin(
     player_origin: Option<&ProjectedReferenceOrigin>,
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> Result<(), SdkExecutionDiagnostic> {
-    match (thing_origin, player_origin) {
-        (Some(expected), Some(actual)) if expected.0.0 == actual.0.0 => Ok(()),
+    match (
+        thing_origin.and_then(|o| o.database.as_deref()),
+        player_origin.and_then(|o| o.database.as_deref()),
+    ) {
+        (Some(expected), Some(actual)) if expected == actual => Ok(()),
         (Some(_), None) => Err(stored_value_at(
             ErrorCode::HYDRATED_ROLE_PLAYER_DATABASE_ORIGIN_MISSING,
             "A database-bound hydrated role player is missing its opaque database origin",
@@ -2437,8 +2433,8 @@ fn merge_projected_player(
             path,
         ));
     };
-    if let (Some(left), Some(right)) = (&left.database_origin, &right.database_origin)
-        && left.0 != right.0
+    if let (Some(left), Some(right)) = (left.database_identity(), right.database_identity())
+        && left != right
     {
         return Err(diagnostic_at(
             ErrorCode::REFERENCE_DATABASE_MISMATCH,
@@ -3188,7 +3184,7 @@ plays:
         assert_eq!(players.len(), 1);
         assert_eq!(players[0].iid(), Some("0x1"));
         assert_eq!(players[0].keys()[&key].value(), value("ada").value());
-        assert_eq!(players[0].database_origin.as_ref().unwrap().0.0, identity);
+        assert_eq!(players[0].database_identity(), Some(&identity));
         assert_eq!(
             create(vec![bound.clone(), reference(Some("0x1"), "bob")])
                 .unwrap_err()
@@ -3445,80 +3441,87 @@ plays:
     #[test]
     fn deleted_relation_carrier_preserves_surviving_players_and_refuses_root_references() {
         let installed = origin_projection();
-        let identity = DatabaseExecutionIdentity::isolated("deleted-relation");
-        let player = origin_complete_player(
-            &installed,
-            ProjectedReference::try_new_for_database(
+        let bound = ProjectedReferenceOrigin::for_database(DatabaseExecutionIdentity::isolated(
+            "deleted-relation",
+        ));
+        for origin in [None, Some(bound)] {
+            let player = origin_complete_player(
                 &installed,
-                TypeId::new(TypeKind::Entity, "person").unwrap(),
-                Some("0x1".into()),
+                ProjectedReference::try_new_with_origin_carrier(
+                    &installed,
+                    TypeId::new(TypeKind::Entity, "person").unwrap(),
+                    Some("0x1".into()),
+                    vec![],
+                    origin.clone(),
+                )
+                .unwrap(),
+            );
+            let relation = TypeId::new(TypeKind::Relation, "friendship").unwrap();
+            let roles = vec![(
+                RoleId::new("friendship", "friend").unwrap(),
+                vec![player.clone()],
+            )];
+            let mut snapshot = ProjectedThing::try_new_with_origin_carrier(
+                &installed,
+                relation.clone(),
+                "0x10".into(),
                 vec![],
-                identity.clone(),
+                roles.clone(),
+                origin,
             )
-            .unwrap(),
-        );
-        let relation = TypeId::new(TypeKind::Relation, "friendship").unwrap();
-        let roles = vec![(
-            RoleId::new("friendship", "friend").unwrap(),
-            vec![player.clone()],
-        )];
-        let mut snapshot = ProjectedThing::try_new_for_database(
-            &installed,
-            relation.clone(),
-            "0x10".into(),
-            vec![],
-            roles.clone(),
-            identity,
-        )
-        .unwrap();
-        let live_copy = snapshot.clone();
-        snapshot.mark_deleted().unwrap();
-        assert!(snapshot.is_deleted());
-        assert!(!live_copy.is_deleted());
-        let restored = ProjectedThing::try_new_with_origin_carrier(
-            &installed,
-            relation.clone(),
-            "0x10".into(),
-            vec![],
-            roles,
-            snapshot.origin_carrier(),
-        )
-        .unwrap();
-        assert!(restored.is_deleted());
-        let deleted = restored.try_to_reference(&installed).unwrap_err();
-        assert_eq!(deleted.code().as_str(), "thing_deleted");
-        // Every SDK's error form reads the diagnostic's own text: the same
-        // refusal has the same message in Python, TypeScript, Rust and C.
-        assert_eq!(
-            serde_json::to_value(deleted.error_json()).unwrap()["message"],
-            "A deleted snapshot cannot be mutated"
-        );
-        assert_eq!(
-            ProjectedReference::try_new_with_origin_carrier(
+            .unwrap();
+            let live_copy = snapshot.clone();
+            snapshot.mark_deleted();
+            assert!(snapshot.is_deleted());
+            assert!(!live_copy.is_deleted());
+            let restored = ProjectedThing::try_new_with_origin_carrier(
                 &installed,
-                relation,
-                Some("0x10".into()),
+                relation.clone(),
+                "0x10".into(),
                 vec![],
+                roles,
                 snapshot.origin_carrier(),
             )
-            .unwrap_err()
-            .code()
-            .as_str(),
-            "thing_deleted"
-        );
-        assert!(!player.reference().origin_carrier().unwrap().0.1);
+            .unwrap();
+            assert!(restored.is_deleted());
+            let deleted = restored.try_to_reference(&installed).unwrap_err();
+            assert_eq!(deleted.code().as_str(), "thing_deleted");
+            // Every SDK's error form reads the diagnostic's own text: the same
+            // refusal has the same message in Python, TypeScript, Rust and C.
+            assert_eq!(
+                serde_json::to_value(deleted.error_json()).unwrap()["message"],
+                "A deleted snapshot cannot be mutated"
+            );
+            assert_eq!(
+                ProjectedReference::try_new_with_origin_carrier(
+                    &installed,
+                    relation,
+                    Some("0x10".into()),
+                    vec![],
+                    snapshot.origin_carrier(),
+                )
+                .unwrap_err()
+                .code()
+                .as_str(),
+                "thing_deleted"
+            );
+            assert!(
+                !player
+                    .reference()
+                    .origin_carrier()
+                    .is_some_and(|o| o.is_deleted())
+            );
+        }
     }
 
     #[test]
     fn hydrated_database_origins_are_coherent_and_redacted() {
         let identity = DatabaseExecutionIdentity::isolated("projected-model-a");
-        let matching =
-            ProjectedReferenceOrigin(Arc::new(ProjectedDatabaseOrigin(identity.clone(), false)));
-        let same = ProjectedReferenceOrigin(Arc::new(ProjectedDatabaseOrigin(identity, false)));
-        let different = ProjectedReferenceOrigin(Arc::new(ProjectedDatabaseOrigin(
+        let matching = ProjectedReferenceOrigin::for_database(identity.clone());
+        let same = ProjectedReferenceOrigin::for_database(identity);
+        let different = ProjectedReferenceOrigin::for_database(
             DatabaseExecutionIdentity::isolated("projected-model-a"),
-            false,
-        )));
+        );
 
         validate_role_player_database_origin(Some(&matching), Some(&same), Vec::new()).unwrap();
         validate_role_player_database_origin(None, None, Vec::new()).unwrap();
@@ -3650,7 +3653,10 @@ plays:
         .unwrap();
         let retained_origin = bound_reference.origin_carrier().unwrap();
         let cloned_origin = retained_origin.clone();
-        assert!(Arc::ptr_eq(&retained_origin.0, &cloned_origin.0));
+        assert!(Arc::ptr_eq(
+            retained_origin.database.as_ref().unwrap(),
+            cloned_origin.database.as_ref().unwrap()
+        ));
         assert_eq!(
             format!("{retained_origin:?}"),
             "ProjectedReferenceOrigin([REDACTED])"
@@ -3722,7 +3728,7 @@ plays:
             rebuilt
                 .database_origin
                 .as_ref()
-                .map(|origin| &origin.0.as_ref().0),
+                .and_then(|origin| origin.database.as_deref()),
             Some(&identity)
         );
         assert_eq!(

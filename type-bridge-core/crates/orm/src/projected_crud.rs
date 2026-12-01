@@ -4286,7 +4286,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                             transaction.execution_identity(),
                             mode,
                         )?;
-                        thing.mark_deleted()?;
+                        thing.mark_deleted();
                         Ok(thing)
                     })
                     .collect::<Result<Vec<_>, SdkExecutionDiagnostic>>()
@@ -4322,7 +4322,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 )?
                 .into_items();
             for thing in &mut items {
-                thing.mark_deleted()?;
+                thing.mark_deleted();
             }
             Ok(WriteResult::new(items))
         };
@@ -4737,7 +4737,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                             transaction.execution_identity(),
                             mode,
                         )?;
-                        thing.mark_deleted()?;
+                        thing.mark_deleted();
                         Ok(thing)
                     })
                     .collect::<Result<Vec<_>, SdkExecutionDiagnostic>>()
@@ -4777,7 +4777,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 )?
                 .into_items();
             for thing in &mut items {
-                thing.mark_deleted()?;
+                thing.mark_deleted();
             }
             Ok(WriteResult::new(items))
         };

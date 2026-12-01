@@ -314,7 +314,11 @@ impl Runner<'_> {
                 Some(RowModels {
                     installed: &self.installed,
                     registry: &self.registry,
-                    origin: ProjectedQueryOrigin::for_database(self.db),
+                    origin: if proxy {
+                        ProjectedQueryOrigin::remote_unbound()
+                    } else {
+                        ProjectedQueryOrigin::for_database(self.db)
+                    },
                 }),
             )
             .map_err(|e| e.code().as_str().to_owned())?;
