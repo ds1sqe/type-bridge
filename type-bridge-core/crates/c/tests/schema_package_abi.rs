@@ -6963,7 +6963,7 @@ int main(void) {
               &write_transaction, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(write_transaction == original && diagnostics == NULL);
     CHECK(type_bridge_write_transaction_entity_count(
-              write_transaction, &fixture_actor_model, NULL,  NULL,
+              write_transaction, &fixture_person_model, NULL,  NULL,
               &count, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(count == 0u && diagnostics == NULL);
     CHECK(type_bridge_write_transaction_commit(
@@ -7824,7 +7824,7 @@ int main(void) {{
         type_bridge_execution_failure_v1_t failure;
         size_t count = 0u, index;
         int typed = 0;
-        CHECK(racers[side].status == TYPE_BRIDGE_STATUS_EXECUTION_FAILED);
+        CHECK(racers[side].status == TYPE_BRIDGE_STATUS_COMMIT_CONFLICT);
         CHECK(racers[side].transaction != NULL); /* the loser keeps its handle */
         CHECK(type_bridge_execution_diagnostics_count(racers[side].diagnostics, &count) ==
               TYPE_BRIDGE_STATUS_OK);

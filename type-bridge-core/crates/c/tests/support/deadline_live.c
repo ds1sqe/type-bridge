@@ -57,11 +57,15 @@ int main(int argc, char **argv) {
             CHECK(type_bridge_proxy_connection_open_v1(package, &connection, NULL, &proxy, &errors) == TYPE_BRIDGE_STATUS_OK);
             CHECK(type_bridge_proxy_connection_transaction_with_options(proxy, TYPE_BRIDGE_TRANSACTION_WRITE, &options, &tx, &errors) == TYPE_BRIDGE_STATUS_OK);
         } else {
+            const char *http_port = getenv("TYPEDB_HTTP_PORT");
+            char *end;
+            unsigned long port = strtoul(http_port ? http_port : "8000", &end, 10);
+            CHECK(*end == '\0' && port > 0 && port <= UINT16_MAX);
             type_bridge_database_config_t connection = {0};
             connection.struct_size = sizeof(connection); connection.version = TYPE_BRIDGE_DATABASE_CONFIG_VERSION;
             connection.address = view(argv[2]); connection.database = view(argv[3]);
             connection.username = view("admin"); connection.password = view("password");
-            connection.http_port = 43131; connection.tls_mode = TYPE_BRIDGE_TLS_DISABLED;
+            connection.http_port = (uint32_t)port; connection.tls_mode = TYPE_BRIDGE_TLS_DISABLED;
             connection.answer_limits = limits;
             connection.answer_limits.timeout_milliseconds = 0;
             connection.answer_limits.collect_phase_timestamps = 0;
