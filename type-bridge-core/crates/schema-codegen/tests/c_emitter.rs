@@ -6607,7 +6607,11 @@ fn generated_step_subtype_constructors_and_readers_match_the_schema() {
     ] {
         assert!(header.contains(&format!("acme_{present}(")), "{present}");
     }
+    assert!(!header.contains("acme_team_plan_member_player_kind_t"));
+    assert!(!header.contains("acme_team_plan_member_player_asset"));
     for absent in [
+        "ticket_insert_with",
+        "ticket_insert_rows",
         "party_exact",
         "lead_exact",
         "person_subtypes",

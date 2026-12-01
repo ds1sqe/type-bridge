@@ -778,7 +778,7 @@ on a database, a proxy connection or a staged transaction; see the
 managers and manager filters, exact CRUD, projected batches, eager read and
 write transactions, the query session (including the caller-owned remote
 exchange), the plan recording, built plans and their answer cursors, and
-per-transaction options. `type_bridge.h` declares 380 functions and the
+per-transaction options. `type_bridge.h` declares 378 functions and the
 runtime exports exactly those.
 
 | Before | After |

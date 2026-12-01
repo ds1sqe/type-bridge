@@ -141,7 +141,10 @@ A write returning rows of an abstract parent currently reports
 `plan_returning_models_shape`.
 
 `<m>_values_t` takes host values: a required field is a plain member, an
-optional one has a `has_` flag, a role takes the player's handle.
+optional one has a `has_` flag, a role takes the player's handle. For a
+role with several player types, set `kind` to the player's model token
+ordinal and store its handle in the matching union member, for example
+`.kind = tree_asset_model.ordinal` and `.value.asset = asset`.
 `<m>_set_t` takes carriers, so an update can compute from the matched row; a
 zero member leaves its field unchanged. Set an optional member to
 `tb_<domain>_none()` to clear it, for example

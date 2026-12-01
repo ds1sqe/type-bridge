@@ -2729,15 +2729,16 @@ attribute title, value string; attribute weight, value double; attribute active,
 attribute day, value date; attribute clock, value datetime; attribute zone, value datetime-tz;
 attribute fixed, value datetime-tz; attribute span, value duration; attribute amount, value decimal;
 entity party @abstract, owns code @key, owns score @card(0..1);
-entity person sub party, owns tag @card(0..3), plays team:member;
+entity person sub party, owns tag @card(0..3), plays team:member, plays visit:host, plays visit:guest;
 entity staff sub person;
 entity lead sub staff, owns title @card(1), owns weight @card(1), owns active @card(1),
   owns day @card(1), owns clock @card(1), owns zone @card(1), owns fixed @card(1),
   owns span @card(1), owns amount @card(1);
-entity asset, plays team:member;
+entity asset, plays team:member, plays visit:guest;
 entity timed sub asset, owns zone @key;
 entity ticket sub asset, owns zone @key, owns code @key, owns title @card(0..1);
-relation team, relates member @card(0..6), owns code @key;";
+relation team, relates member @card(0..6), owns code @key;
+relation visit, relates host @card(1), relates guest @card(0..1);";
 const FAMILY_DATA: &str = r#"insert
 $p isa person, has code "P", has tag "first";
 $s isa staff, has code "S", has score 2, has tag "second";

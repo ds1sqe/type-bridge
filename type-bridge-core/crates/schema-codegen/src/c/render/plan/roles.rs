@@ -26,7 +26,7 @@ pub(super) fn escaped_member(
         raw.to_owned()
     })
 }
-pub(super) fn base(
+fn base(
     model: &ModelProjection,
     role: &RoleTokenProjection,
     prefix: &str,
@@ -62,16 +62,7 @@ pub(super) fn carrier_symbols(
     let mut symbols = Vec::new();
     for model in models(projection).filter(|model| roles(model).next().is_some()) {
         for (_, role) in roles(model).filter(|(_, role)| role.accepted_players().len() > 1) {
-            let base = base(model, role, prefix)?;
-            for suffix in ["t", "kind_t", "none"] {
-                symbols.push(generated_symbol(&base, suffix)?);
-            }
-            for player in role.accepted_players() {
-                symbols.push(generated_symbol(
-                    &base,
-                    &escaped_member(prefix, projection.models()[player].target_name())?,
-                )?);
-            }
+            symbols.push(carrier(projection, model, role, prefix)?);
         }
     }
     Ok(symbols)
@@ -93,21 +84,10 @@ pub(super) fn render_carrier_types(
 ) -> Result<(), Diagnostic> {
     for model in models(projection).filter(|model| roles(model).next().is_some()) {
         for (_, role) in roles(model).filter(|(_, role)| role.accepted_players().len() > 1) {
-            let base = base(model, role, prefix)?;
-            let kind = generated_symbol(&base, "kind_t")?;
-            let none = generated_symbol(&base, "none")?;
             let ty = carrier(projection, model, role, prefix)?;
-            let _ = writeln!(output, "typedef enum {kind} {{ {none} = 0,");
-            for (index, player) in role.accepted_players().iter().enumerate() {
-                let tag = generated_symbol(
-                    &base,
-                    &escaped_member(prefix, projection.models()[player].target_name())?,
-                )?;
-                let _ = writeln!(output, "{tag} = {},", index + 1);
-            }
             let _ = writeln!(
                 output,
-                "}} {kind};\n/* Integer storage permits checked refusal of unknown tags in C++. */\ntypedef struct {ty} {{ uint32_t kind; union {{"
+                "/* kind is the model token ordinal of the active player. */\ntypedef struct {ty} {{ uint32_t kind; union {{"
             );
             for player in role.accepted_players() {
                 let player = &projection.models()[player];
@@ -231,6 +211,25 @@ pub(super) fn render_functions(
     Ok(())
 }
 
+/// Ordinal zero can name a player. Only a zero tag with an empty handle
+/// omits the role. All union members share the same initial handle fields.
+pub(super) fn present_player_switch(
+    output: &mut String,
+    projection: &RuntimeProjection,
+    role: &RoleTokenProjection,
+    prefix: &str,
+    value: &str,
+) -> Result<(), Diagnostic> {
+    let first = role.accepted_players().first().expect("multi-player role");
+    let member = escaped_member(prefix, projection.models()[first].target_name())?;
+    let h = format!("{value}.value.{member}");
+    let _ = writeln!(
+        output,
+        "if ({value}.kind != 0u || {h}.recording != NULL || {h}.binding != 0u || {h}.model_ordinal != 0u) switch ({value}.kind) {{"
+    );
+    Ok(())
+}
+
 pub(super) fn render_assignments(
     output: &mut String,
     projection: &RuntimeProjection,
@@ -266,13 +265,11 @@ pub(super) fn render_assignments(
         if role.accepted_players().len() == 1 {
             player_call(output, &value, native, index, true, prefix)?;
         } else {
-            let base = base(model, role, prefix)?;
-            let none = generated_symbol(&base, "none")?;
-            let _ = writeln!(output, "switch ({value}.kind) {{ case {none}: break;");
+            present_player_switch(output, projection, role, prefix, &value)?;
             for player in role.accepted_players() {
                 let member = escaped_member(prefix, projection.models()[player].target_name())?;
-                let tag = generated_symbol(&base, &member)?;
-                let _ = writeln!(output, "case {tag}: {{");
+                let tag = model_token_ordinal(projection, player)?;
+                let _ = writeln!(output, "case {tag}u: {{");
                 player_call(
                     output,
                     &format!("{value}.value.{member}"),

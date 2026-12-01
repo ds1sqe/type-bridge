@@ -155,7 +155,6 @@
       "type_bridge_plan_bool_ne",
       "type_bridge_plan_bool_step_field",
       "type_bridge_plan_bool_step_value",
-      "type_bridge_plan_builder_check_handle",
       "type_bridge_plan_builder_free",
       "type_bridge_plan_builder_model_field",
       "type_bridge_plan_builder_model_role",
@@ -238,7 +237,6 @@
       "type_bridge_plan_step_delete",
       "type_bridge_plan_step_explain",
       "type_bridge_plan_step_has",
-      "type_bridge_plan_step_iid",
       "type_bridge_plan_step_insert",
       "type_bridge_plan_step_insert_rows",
       "type_bridge_plan_step_is",
@@ -384,7 +382,7 @@
       "type_bridge_staged_transaction_stage_step"
     ],
     "header": "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-    "header_sha256": "cee3ac4a130006e6e67ce3b84a5b12a2b88b3be36285eb07a171dbecd422f389"
+    "header_sha256": "e394da1fb78ca1ca9c64088a3b70ca5ce9313a2355627c2cffe0a1523132c0a0"
   },
   "artifact_disposition": "unchanged; promotion is a separate signed record",
   "certificate_identity": "https://github.com/ds1sqe/type-bridge/.github/workflows/c-release.yml@refs/tags/v3.0.0",

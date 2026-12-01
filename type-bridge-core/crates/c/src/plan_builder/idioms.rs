@@ -493,7 +493,7 @@ fn arithmetic(left: OperandValue, right: OperandValue, op: ArithOp, constructor:
 /// # Safety
 /// `builder` is null or live and exclusively borrowed. `recording` is an
 /// identity pointer only; this function never dereferences it.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
 pub unsafe extern "C" fn type_bridge_plan_builder_check_handle(
     builder: *mut TypeBridgePlanBuilder,
     recording: *const TypeBridgePlanBuilder,

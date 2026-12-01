@@ -449,22 +449,6 @@ pub unsafe extern "C" fn type_bridge_plan_step_thing_and(
     }
 }
 
-/// A step thing's IID.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_plan_step_iid(
-    builder: *mut TypeBridgePlanBuilder,
-    thing: u32,
-    out_value: *mut u32,
-) -> TypeBridgeStatus {
-    // SAFETY: forwarded pointer contract.
-    unsafe {
-        run(builder, Some(out_value), &[], |b| {
-            let value = b.step_thing(thing).map(|thing| thing.iid());
-            b.push_value(value)
-        })
-    }
-}
-
 /// The relation thing links the player thing in the registered role.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_plan_step_links(

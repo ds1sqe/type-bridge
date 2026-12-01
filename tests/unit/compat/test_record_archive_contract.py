@@ -88,7 +88,7 @@ def test_current_abi_has_one_complete_header_and_export_inventory() -> None:
         re.findall(r"TYPE_BRIDGE_CALL\s+(type_bridge_[a-z0-9_]+)\s*\(", header.read_text())
     )
     assert contract["exports"] == sorted(exports)
-    assert len(exports) == 380
+    assert len(exports) == 378
     # ABI 3.0 removes the 2.x surfaces (managers, CRUD, the query session,
     # the recording, ...): their declarations move to the in-tree legacy
     # header, which the shipped runtime does not export.
@@ -96,7 +96,9 @@ def test_current_abi_has_one_complete_header_and_export_inventory() -> None:
     removed = set(
         re.findall(r"TYPE_BRIDGE_CALL\s+(type_bridge_[a-z0-9_]+)\s*\(", legacy_header.read_text())
     )
-    assert len(removed) == 351
+    assert len(removed) == 352
+    assert "type_bridge_plan_builder_check_handle" in removed
+    assert "type_bridge_plan_step_iid" not in exports | removed
     assert not removed & exports
     previous = ROOT / "type-bridge-core/crates/c/tests/fixtures/abi-1.6/typebridge/type_bridge.h"
     assert hashlib.sha256(previous.read_bytes()).hexdigest() == (

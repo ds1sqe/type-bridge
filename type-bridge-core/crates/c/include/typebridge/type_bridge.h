@@ -1029,14 +1029,6 @@ type_bridge_plan_builder_free(type_bridge_plan_builder_t **builder);
  * name because shop_item_stock already reads a hydrated model attribute.
  * Match/set/insert keep their model names where free. Name collisions refuse
  * generation through the existing C symbol inventory. */
-/* Generated nominal handles borrow their recording through builder_free.
- * Check origin before using a dense binding id; recording is never dereferenced.
- * A failed check keeps the builder's first typed diagnostic. */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_check_handle(type_bridge_plan_builder_t *builder,
-                                       const type_bridge_plan_builder_t *recording,
-                                       uint32_t binding);
-
 /* A marker borrows its recording until that recording is freed. The first
  * typed stage freezes the recording. Pending handles retain the compiled source
  * and may outlive it. Stage only markers created by this recording.
@@ -2528,13 +2520,9 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_thing_and(type_bridge_plan_builder_t *builder, uint32_t thing,
                                 tb_cond_t condition, uint32_t *out_thing);
 
-/* Values. iid is a step thing's IID as a step value id. A *_step_field
- * call gives a field of a step thing as a typed carrier; an unknown thing
- * or field poisons. The *_step_value calls name a carrier of this plan, or
- * a literal, as a step value id. */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_step_iid(type_bridge_plan_builder_t *builder, uint32_t thing,
-                          uint32_t *out_value);
+/* A *_step_field call gives a field of a step thing as a typed carrier;
+ * an unknown thing or field poisons. The *_step_value calls name a carrier
+ * of this plan, or a literal, as a value id. */
 TYPE_BRIDGE_API tb_integer_64_t TYPE_BRIDGE_CALL
 type_bridge_plan_integer_64_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
                                        uint32_t field);

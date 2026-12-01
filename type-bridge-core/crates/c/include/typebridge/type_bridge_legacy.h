@@ -517,6 +517,14 @@ type_bridge_plan_builder_new_with_package(const type_bridge_schema_package_t *pa
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_builder_new(type_bridge_plan_builder_t **out_builder);
 
+/* Generated nominal handles borrow their recording through builder_free.
+ * Check origin before using a dense binding id; recording is never dereferenced.
+ * A failed check keeps the builder's first typed diagnostic. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_builder_check_handle(type_bridge_plan_builder_t *builder,
+                                       const type_bridge_plan_builder_t *recording,
+                                       uint32_t binding);
+
 /* Identities: kind is TYPE_BRIDGE_PLAN_THING_*; owns and role take a
  * registered type id (role takes the declaring relation). */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
