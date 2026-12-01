@@ -147,6 +147,14 @@ optional one has a `has_` flag, a role takes the player's handle. For a
 role with several player types, initialize the union member for that model,
 for example `.guest = {.asset = asset}`. The handle carries its model
 ordinal. A NULL recording omits the role.
+
+A supplied host string must have a non-NULL pointer. A NULL string returns
+`TYPE_BRIDGE_STATUS_INVALID_ARGUMENT`. Decimal and duration host strings
+must use canonical text, for example `"1.5"` and `"P1DT7200S"`.
+Firing or explaining a statement with `"1.50"` or `"PT2H"` reports
+`c_plan_builder_value_invalid`. Canonical spelling gives each scalar
+value one representation in a recorded plan.
+
 `<m>_set_t` takes carriers, so an update can compute from the matched row; a
 zero member leaves its field unchanged. Set an optional member to
 `tb_<domain>_none()` to clear it, for example
