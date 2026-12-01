@@ -40,6 +40,7 @@ def plan(applied, targets, rollback=False):
 print(plan([], [ids[0]]).execute(db, "python-initial").status)
 db.execute_query('insert $p isa person, has ssn "1231"; $q isa person, has ssn "1232";', "write")
 escaped = []
+proof_errors = []
 failure = "raise"
 cancellation = None
 
@@ -66,7 +67,7 @@ def derive(tx: MigrationTransaction) -> None:
         try:
             tx.execute(Person.all().set(gender="value").one())
         except TypeBridgeError as err:
-            assert err.code == "query_model_exactly_one", err
+            proof_errors.append(err.code)
             return  # Even a caught write-proof failure must prevent commit.
         raise AssertionError("two changed people answered one()")
     if failure == "raise":
@@ -98,8 +99,8 @@ assert stored_genders() == {"1231": None, "1232": None}
 failure = "proof"
 try:
     plan([ids[0]], [ids[1]]).execute(db, "python-proof")
-except TypeBridgeError as error:
-    assert error.code == "migration_typedb_provider_error", error
+except TypeBridgeError:
+    assert proof_errors == ["query_model_exactly_one"], proof_errors
 else:
     raise AssertionError("a caught write-proof failure committed")
 assert stored_genders() == {"1231": None, "1232": None}

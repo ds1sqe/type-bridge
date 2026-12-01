@@ -40,6 +40,8 @@ from type_bridge_core import (
 )
 
 from type_bridge import Database, Iid, model_values
+from type_bridge._native import core_database_for
+from type_bridge.migration import MigrationTransaction
 from type_bridge.steps import AsyncStepConnection, StepConnection
 
 pytestmark = pytest.mark.integration
@@ -3919,8 +3921,280 @@ def test_generated_step_inherited_writes_live(
     assert (loaded.code.value, loaded.name.value, loaded.nick.value) == ("E", "after", "own")
 
 
+@pytest.mark.parametrize(
+    "inheritance_connection",
+    [
+        "direct",
+        pytest.param(
+            "proxy",
+            marks=pytest.mark.xfail(
+                reason="core, 12.2d item 17",
+                strict=True,
+                raises=pytest.RaisesExc(AssertionError, match=r"\('commit_outcome_unknown', 6\)"),
+            ),
+        ),
+    ],
+    indirect=True,
+)
+def test_step_bulk_limit_rolls_back_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    rows = [m.Product(code=str(i), n=i if i % 2 else None) for i in range(6)]
+    insert = m.Product.insert(rows)
+    assert [step["plan"]["given"]["row_count"] for step in insert.explain().steps] == [3, 3]
+    with pytest.raises(TypeBridgeError) as caught:
+        db.with_limits(QueryExecutionResourceLimits(items=3)).write(insert)
+    outcome = caught.value.code, db.read(m.Product.all().count())
+    assert outcome == ("processed_item_limit", 0), outcome
+
+
+@pytest.mark.parametrize(
+    "model,subtype,fields",
+    [
+        ("Person", "Employee", {"code": "E"}),
+        ("Meeting", "Webinar", {"zoned": "2026-01-01T00:00:00Z"}),
+    ],
+    ids=["key", "zoned-key"],
+)
 @pytest.mark.xfail(
-    reason="core, 12.2d",
+    reason="core, 12.2d item 14",
+    strict=True,
+    raises=pytest.RaisesExc(pytest.fail.Exception, match="parent put refused the stored subtype"),
+)
+def test_step_keyed_put_returns_subtype_live(
+    inheritance_models: ModuleType,
+    inheritance_connection: StepConnection,
+    model: str,
+    subtype: str,
+    fields: dict[str, str],
+) -> None:
+    db = inheritance_connection
+    parent, child = getattr(inheritance_models, model), getattr(inheritance_models, subtype)
+    stored = db.write(child.insert(**fields))
+    try:
+        result = db.write(parent.put(**fields))
+    except TypeBridgeError as error:
+        if error.code != "provider_operation_failed":
+            raise
+        assert db.read(parent.all()) == [stored]
+        pytest.fail(f"parent put refused the stored subtype with {error.code}")
+    (row,) = result
+    assert type(row) is child and row.iid == stored.iid
+    assert db.read(parent.all()) == [stored]
+
+
+@pytest.mark.xfail(
+    reason="core, 12.2d item 14",
+    strict=True,
+    raises=pytest.RaisesExc(pytest.fail.Exception, match="parent put inserted a second Deal"),
+)
+def test_step_keyless_put_returns_subtype_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    db.write(m.Person.insert(code="S"))
+    seller = m.Person.get("S")
+    (stored,) = db.write(m.SpecialDeal.insert(seller=seller, n=4))
+    (result,) = db.write(m.Deal.put(seller=seller, n=4))
+    rows = db.read(m.Deal.all())
+    if type(result) is m.Deal and result.iid != stored.iid:
+        assert len(rows) == 2 and {row.iid for row in rows} == {stored.iid, result.iid}
+        pytest.fail("parent put inserted a second Deal")
+    assert type(result) is m.SpecialDeal and result.iid == stored.iid
+    assert rows == [stored]
+
+
+@pytest.mark.xfail(
+    reason="core, 12.2d item 18",
+    strict=True,
+    raises=pytest.RaisesExc(
+        AssertionError, match="optional select diagnostic: query_plan_unordered_truncation"
+    ),
+)
+def test_step_optional_select_requires_an_owner_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    stored = db.write(m.Employee.insert(code="E"))
+    owner = m.Employee.get("E")
+    related = m.SpecialDeal.where(m.SpecialDeal.seller == owner)
+    assert db.read(m.select(owner, m.optional(related))) == [(stored, None)]
+    with pytest.raises(TypeBridgeError) as caught:
+        m.select(m.optional(m.Deal.all())).explain()
+    message = str(caught.value).lower()
+    assert "optional" in message and ("required" in message or "non-optional" in message), (
+        f"optional select diagnostic: {caught.value}"
+    )
+
+
+@pytest.fixture(scope="module")
+def callback_models(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ModuleType]:
+    ws = tmp_path_factory.mktemp("step-callback")
+    source = CORE / "crates/cli/tests/migration_user_steps_live"
+    (ws / "schema").mkdir()
+    (ws / "migrations").mkdir()
+    (ws / "schema/schema.yaml").write_text(
+        "format: typebridge.schema-set/v1\nsources: [person.yaml]\n"
+    )
+    (ws / "schema/person.yaml").write_bytes((source / "person.yaml").read_bytes())
+    (ws / "migrations/gender.data.yaml").write_bytes((source / "gender.data.yaml").read_bytes())
+    (ws / "typebridge.yaml").write_text(
+        "format: typebridge.workspace/v1\nschema:\n  root: schema/schema.yaml\n"
+        "  ownership: exclusive\n  managed-scope: user-steps\ncompatibility:\n"
+        "  semantic-profile: typedb-3.13.6/v1\nmigrations:\n  app-label: users\n"
+        "bindings:\n  python: {output: step_callback_models}\n"
+    )
+    manifest = str(CORE / "crates/cli/Cargo.toml")
+    cli = ["cargo", "run", "--quiet", "--locked", "--manifest-path", manifest, "--"]
+    for args in (
+        ["migration", "make", "--name", "initial"],
+        ["migration", "make", "--name", "gender", "--data-step", "gender.data.yaml"],
+        ["schema", "generate"],
+    ):
+        subprocess.run([*cli, *args], cwd=ws, check=True)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.syspath_prepend(str(ws))
+        yield importlib.import_module("step_callback_models")
+    for name in tuple(sys.modules):
+        if name == "step_callback_models" or name.startswith("step_callback_models."):
+            del sys.modules[name]
+
+
+@pytest.fixture(params=["direct", "proxy"])
+def callback_connection(
+    callback_models: ModuleType,
+    clean_db: Database,
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+) -> Iterator[tuple[Database, StepConnection]]:
+    # Migrations borrow a local transaction. Observe its effects through each transport.
+    m = callback_models
+    name = clean_db.database_name + "_migration"
+    direct = m.connect(
+        m.DirectConnectionPolicy(
+            endpoint=clean_db.address,
+            database=name,
+            username=clean_db.username,
+            password=clean_db.password,
+            http_port=clean_db.http_port,
+        )
+    )
+    databases = clean_db.driver.databases
+    assert core_database_for(direct).inspect_database_pair() == "absent"
+    try:
+        direct.create_database()
+        if request.param == "direct":
+            yield direct, direct
+        else:
+            with _generated_proxy_server(
+                direct, m, tmp_path, tmp_path / "requests.jsonl"
+            ) as endpoint:
+                yield direct, m.connect_proxy(endpoint)
+    finally:
+        direct.close()
+        for owned in (name + "__tb_journal", name):
+            if databases.contains(owned):
+                databases.get(owned).delete()
+
+
+@pytest.fixture
+def apply_callback(
+    callback_models: ModuleType,
+    callback_connection: tuple[Database, StepConnection],
+) -> Callable[[Callable[[MigrationTransaction], None]], None]:
+    m = callback_models
+    direct, client = callback_connection
+    catalog = m.open_migration_catalog()
+    native = core_database_for(direct)
+    initial, data = (catalog.entry(i).id for i in range(2))
+    preview = catalog.preview_apply([], [initial])
+    assert (
+        preview.authorize(preview.approval_builder().finish()).execute(native, "initial").status
+        == "applied"
+    )
+    for ssn in ("A", "B"):
+        client.write(m.Person.insert(ssn=ssn))
+
+    def apply(callback: Callable[[MigrationTransaction], None]) -> None:
+        catalog.register("derive-gender", callback, lambda tx: None)
+        preview = catalog.preview_apply([initial], [data])
+        approvals = preview.approval_builder()
+        approvals.approve(0)
+        preview.authorize(approvals.finish()).execute(native, "callback")
+
+    return apply
+
+
+@pytest.mark.xfail(
+    reason="core, 12.2d item 10",
+    strict=True,
+    raises=pytest.RaisesExc(
+        AssertionError, match="callback diagnostic: migration_typedb_provider_error"
+    ),
+)
+def test_step_callback_reports_rollback_only_live(
+    callback_models: ModuleType,
+    callback_connection: tuple[Database, StepConnection],
+    apply_callback: Callable[[Callable[[MigrationTransaction], None]], None],
+) -> None:
+    person = callback_models.Person
+    observed = []
+
+    def swallow(tx: MigrationTransaction) -> None:
+        with pytest.raises(TypeBridgeError) as proof:
+            tx.execute(person.all().set(gender="updated").one())
+        observed.append(proof.value.code)
+
+    with pytest.raises(TypeBridgeError) as caught:
+        apply_callback(swallow)
+    assert observed == ["query_model_exactly_one"]
+    _, client = callback_connection
+    assert [(p.ssn.value, p.gender) for p in client.read(person.all().sort(person.ssn))] == [
+        ("A", None),
+        ("B", None),
+    ]
+    detail = str(caught.value).lower().replace("_", "-").replace(" ", "-")
+    assert "rollback-only" in detail, f"callback diagnostic: {caught.value}"
+
+
+@pytest.mark.parametrize("operation", ["read", "write"])
+@pytest.mark.xfail(
+    reason="core, 12.2d item 10",
+    strict=True,
+    raises=pytest.RaisesExc(AssertionError, match="foreign callback plan reported stale_schema"),
+)
+def test_step_callback_reports_foreign_package_live(
+    inheritance_models: ModuleType,
+    callback_connection: tuple[Database, StepConnection],
+    apply_callback: Callable[[Callable[[MigrationTransaction], None]], None],
+    operation: str,
+) -> None:
+    foreign = inheritance_models.Product
+    query = foreign.all() if operation == "read" else foreign.insert(code="foreign")
+    _, client = callback_connection
+    with pytest.raises(TypeBridgeError) as connection_error:
+        getattr(client, operation)(query)
+    assert connection_error.value.code == "generated_token_package_mismatch"
+    observed = []
+
+    def execute_foreign(tx: MigrationTransaction) -> None:
+        try:
+            tx.execute(query)
+        except TypeBridgeError as error:
+            observed.append(error.code)
+            raise
+
+    with pytest.raises(TypeBridgeError):
+        apply_callback(execute_foreign)
+    assert len(observed) == 1
+    assert observed[0] == connection_error.value.code, (
+        f"foreign callback plan reported {observed[0]}"
+    )
+
+
+@pytest.mark.xfail(
+    reason="core, 12.2d item 5",
     strict=True,
     raises=pytest.RaisesExc(
         TypeBridgeError, check=lambda e: e.code == "plan_returning_models_shape"
@@ -3937,7 +4211,7 @@ def test_generated_step_abstract_parent_set_live(
 
 
 @pytest.mark.xfail(
-    reason="core, 12.2d",
+    reason="core, 12.2d item 1",
     strict=True,
     raises=pytest.RaisesExc(pytest.fail.Exception, match="multi-valued sort repeated its owner"),
 )
@@ -3956,7 +4230,7 @@ def test_generated_step_multi_valued_sort_refused_live(
     pytest.fail("multi-valued sort repeated its owner")
 
 
-@pytest.mark.xfail(reason="core, 12.2d", strict=True, raises=AssertionError)
+@pytest.mark.xfail(reason="core, 12.2d item 2", strict=True, raises=AssertionError)
 def test_generated_step_optional_sort_preserves_rows_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
@@ -3969,7 +4243,7 @@ def test_generated_step_optional_sort_preserves_rows_live(
 
 @pytest.mark.parametrize("grouped", [False, True], ids=["reduce", "group_by"])
 @pytest.mark.xfail(
-    reason="core, 12.2d",
+    reason="core, 12.2d item 3",
     strict=True,
     raises=pytest.RaisesExc(TypeBridgeError, check=lambda e: e.code == "query_plan_stage_order"),
 )
@@ -3992,7 +4266,7 @@ def test_generated_step_window_before_aggregate_live(
         pytest.param(
             False,
             marks=pytest.mark.xfail(
-                reason="core, 12.2d",
+                reason="core, 12.2d item 6",
                 strict=True,
                 raises=pytest.RaisesExc(
                     TypeBridgeError, check=lambda e: e.code == "query_plan_fetch_untyped_thing"
@@ -4023,7 +4297,7 @@ def test_generated_step_type_filtered_models_live(
         pytest.param(
             "proxy",
             marks=pytest.mark.xfail(
-                reason="core, 12.2d",
+                reason="core, 12.2d item 4",
                 strict=True,
                 raises=pytest.RaisesExc(
                     TypeBridgeError, check=lambda e: e.code == "commit_outcome_unknown"
