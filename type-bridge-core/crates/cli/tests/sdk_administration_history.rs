@@ -284,21 +284,6 @@ fn native_profile_copies_keep_four_reversible_migrations() {
     );
 }
 
-/// Regenerate the native administration fixture in a new directory for review.
-#[test]
-#[ignore = "workspace writer; requires TYPE_BRIDGE_FORMAT2_ADMINISTRATION_WORKSPACE"]
-fn write_format2_administration_workspace() {
-    let destination = PathBuf::from(
-        std::env::var_os("TYPE_BRIDGE_FORMAT2_ADMINISTRATION_WORKSPACE")
-            .expect("TYPE_BRIDGE_FORMAT2_ADMINISTRATION_WORKSPACE names the output directory"),
-    );
-    assert!(
-        !destination.exists(),
-        "the format-2 workspace destination must not exist yet"
-    );
-    support::prepare_administration_native_workspace_for(&destination, "typedb-3.13.6/v1");
-}
-
 /// The committed native workspace the standalone CLI artifact smokes copy is
 /// exactly what the native move to typedb-3.13.6/v1 writes.
 #[test]
