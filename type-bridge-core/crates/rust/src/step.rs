@@ -57,10 +57,17 @@ use crate::__codegen::{
 use crate::ErrorCode;
 use crate::plan::recording::{Scalar, ScalarInput};
 use crate::schema::PlanSchema;
+use sealed::PlanKind;
 
 mod sealed {
     pub trait Sealed {}
     impl Sealed for () {}
+
+    /// The kind of a plan that reads `Self` and `O`: `Read` only if both read.
+    pub trait PlanKind: Sealed {
+        /// The joined kind.
+        type Max<O>;
+    }
 
     // A clear is a set input, but cannot be an Arg in a downstream package.
     pub trait SetInput {}
@@ -208,11 +215,6 @@ impl AllowedIn<Read> for Read {}
 impl AllowedIn<Write> for Read {}
 impl AllowedIn<Write> for Write {}
 
-/// The kind of a plan that reads `Self` and `O`: `Read` only if both read.
-pub trait PlanKind: sealed::Sealed {
-    /// The joined kind.
-    type Max<O>;
-}
 impl PlanKind for Read {
     type Max<O> = O;
 }
@@ -414,11 +416,29 @@ impl<S> Arg<String, S> for &str {
     }
 }
 
-/// A numeric domain: `-` and `+` produce an optional scalar cell.
-pub trait Numeric: sealed::Sealed {}
-impl Numeric for i64 {}
-impl Numeric for CanonicalDouble {}
-impl Numeric for Decimal {}
+/// A numeric field domain. Adding or subtracting its expressions produces an optional cell.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a numeric field type",
+    label = "expected an integer, double or decimal"
+)]
+pub trait Numeric: sealed::Sealed {
+    /// The value returned by [`sum`].
+    type Summed;
+    /// The value inside the `Option` returned by [`mean`] and [`median`].
+    type Averaged;
+}
+impl Numeric for i64 {
+    type Summed = i64;
+    type Averaged = f64;
+}
+impl Numeric for CanonicalDouble {
+    type Summed = f64;
+    type Averaged = f64;
+}
+impl Numeric for Decimal {
+    type Summed = Decimal;
+    type Averaged = Decimal;
+}
 
 macro_rules! arithmetic {
     ($op:ident, $method:ident) => {
@@ -1790,32 +1810,13 @@ pub fn count() -> Counted {
     Counted
 }
 
-/// A numeric domain's sum: the domain's own type, `0` over no rows.
-#[diagnostic::on_unimplemented(
-    message = "`{Self}` values cannot be summed",
-    label = "`sum` takes an integer, double or decimal field"
-)]
-pub trait Summed: Numeric {
-    /// The sum's Rust type.
-    type Out;
-}
-impl Summed for i64 {
-    type Out = i64;
-}
-impl Summed for CanonicalDouble {
-    type Out = f64;
-}
-impl Summed for Decimal {
-    type Out = Decimal;
-}
-
 /// The sum of `field`; `0` over no rows.
 #[must_use]
 pub fn sum<O: Model, A: QueryValued>(
     field: FieldToken<O, A>,
-) -> Reduction<O, <A::Domain as Summed>::Out>
+) -> Reduction<O, <A::Domain as Numeric>::Summed>
 where
-    A::Domain: Summed,
+    A::Domain: Numeric,
 {
     reduction(Reducer::Sum, field)
 }
@@ -1836,33 +1837,13 @@ pub fn min<O: Model, A: QueryValued + OrderedValued>(
     reduction(Reducer::Min, field)
 }
 
-/// A numeric domain's mean and median, as TypeDB answers them: a
-/// decimal's are decimals, an integer's and a double's doubles.
-#[diagnostic::on_unimplemented(
-    message = "`{Self}` values cannot be averaged",
-    label = "`mean` and `median` take an integer, double or decimal field"
-)]
-pub trait Averaged: Numeric {
-    /// The mean's Rust type.
-    type Out;
-}
-impl Averaged for i64 {
-    type Out = f64;
-}
-impl Averaged for CanonicalDouble {
-    type Out = f64;
-}
-impl Averaged for Decimal {
-    type Out = Decimal;
-}
-
 /// The mean of `field`; `None` over no rows.
 #[must_use]
 pub fn mean<O: Model, A: QueryValued>(
     field: FieldToken<O, A>,
-) -> Reduction<O, Option<<A::Domain as Averaged>::Out>>
+) -> Reduction<O, Option<<A::Domain as Numeric>::Averaged>>
 where
-    A::Domain: Averaged,
+    A::Domain: Numeric,
 {
     reduction(Reducer::Mean, field)
 }
@@ -1871,9 +1852,9 @@ where
 #[must_use]
 pub fn median<O: Model, A: QueryValued>(
     field: FieldToken<O, A>,
-) -> Reduction<O, Option<<A::Domain as Averaged>::Out>>
+) -> Reduction<O, Option<<A::Domain as Numeric>::Averaged>>
 where
-    A::Domain: Averaged,
+    A::Domain: Numeric,
 {
     reduction(Reducer::Median, field)
 }

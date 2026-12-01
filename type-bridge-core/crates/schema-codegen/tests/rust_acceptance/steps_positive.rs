@@ -207,6 +207,10 @@ fn main() {
     ));
     let _: PhantomData<(u64, i64, Option<i64>, Option<f64>)> = out(&reduced);
     explained(&reduced);
+    let _: PhantomData<(f64, Option<f64>, Decimal, Option<Decimal>)> = out(&Person::all().reduce((
+        sum(Person::VAL_DOUBLE), mean(Person::VAL_DOUBLE),
+        sum(Person::VAL_DECIMAL), median(Person::VAL_DECIMAL),
+    )));
     let grouped = Person::all().group_by(Person::SCORE).reduce((count(),));
     let _: PhantomData<Vec<(i64, (u64,))>> = out(&grouped);
     explained(&grouped);

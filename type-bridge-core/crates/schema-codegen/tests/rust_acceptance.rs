@@ -4826,7 +4826,12 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
         (
             "sum-of-a-string",
             "let _ = Person::all().reduce((sum(Person::IDENTIFIER),));",
-            "values cannot be summed",
+            "is not a numeric field type",
+        ),
+        (
+            "mean-of-a-string",
+            "let _ = Person::all().reduce((mean(Person::IDENTIFIER),));",
+            "is not a numeric field type",
         ),
         (
             "get-without-a-key",

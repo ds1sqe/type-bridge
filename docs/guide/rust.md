@@ -192,7 +192,11 @@ let per_price: Vec<(i64, (u64,))> = db
 ```
 
 `max`, `min`, `mean`, `median` and `std` answer `Option`, which is `None`
-over no rows. A binding in a selection must share a condition with another
+over no rows. `sum` returns `i64`, `f64` or `Decimal` for integer, double or
+decimal fields, respectively. `mean` and `median` return `Option<Decimal>`
+for decimal fields and `Option<f64>` for integer and double fields.
+
+A binding in a selection must share a condition with another
 selected binding, or the core refuses the plan; `cross` says that the rows
 multiply on purpose.
 
