@@ -778,7 +778,7 @@ on a database, a proxy connection or a staged transaction; see the
 managers and manager filters, exact CRUD, projected batches, eager read and
 write transactions, the query session (including the caller-owned remote
 exchange), the plan recording, built plans and their answer cursors, and
-per-transaction options. `type_bridge.h` declares 378 functions and the
+per-transaction options. `type_bridge.h` declares 380 functions and the
 runtime exports exactly those.
 
 | Before | After |
@@ -786,13 +786,14 @@ runtime exports exactly those.
 | `<m>_database_insert(db, ..)`, `type_bridge_database_entity_insert`, `*_manager_insert` / `_put` | `<m>_insert(p, &(<m>_values_t){..}, &step, NULL)` (or `<m>_put`), then `type_bridge_database_write(db, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &rows, &diagnostics)` |
 | `manager_filter_*` with `*_manager_all` / `_first` / `_count` / `_exists` | `<m>_all` or `<m>_get`, `<m>_where`, `<m>_rows`, then `type_bridge_database_read(.., ROWS / FIRST / COUNT / EXISTS, ..)` |
 | `*_manager_update`, `_delete`, `_delete_returning`, `_delete_many_returning` | `<m>_set`, `<m>_delete`; they answer the models they wrote, `COUNT` the number only |
-| `<m>_match(p, key, &h)`, `_match_by`, `_subtypes(_by)` | `<m>_get(p, key, &h)`, `<m>_where(p, &h, ..)`, `<m>_all` |
+| `<m>_match(p, key, &h)`, `_match_by` | `<m>_get` for an eligible key, or `<m>_all` followed by `<m>_where` |
+| `<m>_subtypes`, `<m>_subtypes_by` | `<m>_all` includes descendants by default. Use `<m>_exact` for a concrete model with subtypes. |
 | `<m>_link`, `<m>_unlink` with `<m>_link_t` | `<rel>_link_<role>`, `<rel>_unlink_<role>`: one player in one role per step |
 | `type_bridge_query_session_open`, `query_*`, generated `<pkg>_query_*` | steps on a plan: `type_bridge_plan_step_select`, `_sort` / `_offset` / `_limit`, `_reduce`, `<rel>_links_<role>` |
 | `type_bridge_query_allow_cross_join` | `type_bridge_plan_step_cross` |
 | page and total | the same steps with `_sort`, `_offset`, `_limit`, and with `COUNT`, staged in one read transaction |
 | `staged_transaction_stage_selection` with `pending_plan_result` and `<m>_result_at` | `type_bridge_staged_transaction_stage_step(tx, p, steps, n, result, &staged, &d)`, commit, `type_bridge_staged_step_rows` and `<m>_at` |
-| `type_bridge_plan_explain(_program)`, `*_manager_explain_*`, `*_query_explain` | `type_bridge_plan_step_explain(p, steps, n, result, &bytes, &d)` |
+| `type_bridge_plan_explain(_program)`, `*_manager_explain_*`, `*_query_explain` | `type_bridge_plan_step_explain(p, steps, n, result, &bytes, &d)` returns UTF-8 statement text. Remove any JSON decoding of these bytes. |
 | `read_transaction_open`, `write_transaction_open` / `_commit` | `type_bridge_database_transaction`, `stage_step`, commit |
 | `*_transaction_with_options` | the connection's `answer_limits` (`timeout_milliseconds`, `collect_phase_timestamps`), or a handle from `type_bridge_database_with_limits` / `type_bridge_proxy_connection_with_limits` |
 | `type_bridge_plan_builder_*`, `type_bridge_plan_<domain>_field`, `type_bridge_plan_t` | the generated wrappers |
@@ -808,8 +809,15 @@ Also changed:
 - Schema tokens are header-local `static const` values: each translation
   unit holds its own copy, and the runtime compares them by content. Take a
   token's address only to pass it to the runtime.
-- Collected columns read with `type_bridge_rows_result_collect_count` and
-  `<m>_collect_at`; an optional model absent from a row reads as a NULL view.
+- `<m>_at` and `<m>_collect_at` borrow the selected model's nominal view.
+  Read a subtype from `view->value.<child>` when `view->kind` equals the
+  child's model token ordinal. An absent optional model reads as NULL.
+  Use `type_bridge_rows_result_absent` for nullable scalar cells.
+- Pass an array of `<m>_values_t` to `<m>_insert_many` or `<m>_put_many`
+  for a bulk statement on an entity with only scalar ownerships.
+- Replace `type_bridge_plan_step_unset` with `tb_<domain>_none()` in
+  `<m>_set_t`. A write can end with `type_bridge_plan_step_select` to
+  return several model columns.
 - The ABI 1.6 retention rule, under which every ABI 1.6 export stayed in 3.0
   under its 3.0 name, no longer holds: each 1.6 export is now either kept or
   among the removed surfaces.
@@ -1300,9 +1308,8 @@ spelling; they are not active diagnostic producers.
 
 Use Python operators `!=`, `<=`, `>=` and the string method `like`.
 TypeScript uses `ne`, `le`, `ge` and `like`, including the `Field`,
-`Value` and `Call` variants. Regenerate C packages for the
-corresponding manager and schema-function comparison names; use
-`TYPE_BRIDGE_QUERY_COMPARE_LIKE` for the unchanged numeric comparison tag 10.
+`Value` and `Call` variants. C step conditions use typed comparisons such
+as `tb_integer_64_ge` and `tb_string_like`.
 
 Generated query and recording fields support the following predicates. Rust,
 Python and TypeScript check the domain of field-to-field comparisons.
@@ -1419,8 +1426,8 @@ let rows = session
 ```
 
 Replace Python's `QuerySession.query(...)` with the generated `select(...)`.
-TypeScript and Rust query sessions use their `select` method. C keeps its
-descriptor and token API unchanged.
+TypeScript and Rust query sessions use their `select` method. C selects
+columns with `type_bridge_plan_step_select`.
 
 ## Generated query binding members
 
@@ -1440,11 +1447,10 @@ ordering with its configured symbol prefix.
 
 ## Exact reads of abstract types
 
-Python reads descendants with `Party.all()`. Replace TypeScript `session.exact(Party)` with
-`session.subtypes(Party)` when `Party` is abstract. C callers open the
-generated `party_query_subtypes_binding` and use its subtype result witness;
-the exact result witness of an abstract model reports
-`c_query_result_contract_mismatch`.
+Python reads descendants with `Party.all()`. Replace TypeScript
+`session.exact(Party)` with `session.subtypes(Party)` when `Party` is abstract.
+C callers use `<pkg>_party_all` and read each concrete variant with
+`<pkg>_party_at`. There is no `<pkg>_party_exact`.
 Rust callers use `session.subtypes::<Party>()`. Abstract managers continue
 to return concrete descendants, including through the proxy.
 
@@ -1485,9 +1491,9 @@ accept `number` or `bigint`. `FirstOptions` is removed, and Rust
 `RowsOptions`/`PageOptions` lose their schema parameter. Rust `Order` gains
 the binding model, `Order<S, M>`: replace `Vec<Order<AppSchema>>` with one
 `Vec<Order<AppSchema, Model>>` per model, or build each order at its `sort`
-call. In Python sort the source binding before selecting its fields or collecting children. In C descriptors, rename `orders` and
-`order_count` to `sorts` and `sort_count`; C terminals keep their `sorts`
-arguments until the typed C wrappers land.
+call. In Python sort the source binding before selecting its fields or
+collecting children. C applies `type_bridge_plan_step_sort` to the
+selection step.
 
 ## Matching and role edges
 
@@ -1495,9 +1501,8 @@ In Python, replace `role.connects(player)` with `role == player`. In the
 TypeScript session API, replace `.connects(player)` or `.is(player)` with
 `.links(player)`.
 Rust queries add additional bindings through `.matching(binding)`, replacing
-`.match_(binding)`. C uses `*_query_match` instead of `*_query_add_hidden`;
-this adds a binding to match without projecting it in the selected output.
-Generated C role predicates end in `_query_role_links`.
+`.match_(binding)`. In C, refine a relation handle with `<rel>_where` and
+the generated `<rel>_links_<role>` condition.
 
 ## Query terminals
 
@@ -1538,10 +1543,8 @@ people.reduce((aggregate::count(person), score.sum())).await?;
 people.group_by((val_bool, score)).reduce((aggregate::count(person),)).await?;
 ```
 
-In generated C, explicit-root page, count and exists factories are
-`*_query_page_by`, `*_query_count_by` and `*_query_exists_by`; their result
-types and manager terminals keep their names. C reductions keep their
-explicit root until the typed C wrappers land.
+In C, pass `TYPE_BRIDGE_PLAN_STEP_COUNT` or `TYPE_BRIDGE_PLAN_STEP_EXISTS`
+when firing a read. Use `type_bridge_plan_step_reduce` for aggregates.
 
 ### Plan authoring and pending answers
 

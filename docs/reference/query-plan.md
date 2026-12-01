@@ -1411,17 +1411,21 @@ Python model steps return an `ExecutionProgramExplanation` from
 `plan.explain()`. Its text includes provider statements and hydration
 templates in dispatch order. The lower-level recorder, TypeScript and
 Rust describe an individual plan with a typed `PlanExplanation`. The C ABI
-explains a statement of steps with `type_bridge_plan_step_explain`, as
-owned canonical JSON. All four use the execution lowerer and renderer, without
-provider IO. A plan with declared inputs needs bound rows. Explanation can
-fail with the same lowering or resource-limit diagnostic as staging.
+explains a statement of steps with `type_bridge_plan_step_explain`. It
+returns the core's text as owned UTF-8 bytes, with provider statements in
+dispatch order separated by blank lines. A hydration template stands in for
+the IIDs obtained at execution. All four use the execution lowerer and
+renderer, without provider IO. A plan with declared inputs needs bound rows.
+Explanation can fail with the same lowering or resource-limit diagnostic as
+staging.
 
 Given payload cells are omitted. Regex literals and correlation guards inlined
 from those cells use `<input:column>` placeholders. Embedded plan
-constants are shown exactly as execution sends them. The `fingerprint` is a
-shape fingerprint: it uses the same canonical encoding with `given_rows`
-omitted, domain `typebridge.query.plan-shape`, canonicalization
-`typebridge.query-plan-c14n/v3`, SHA-256 and no outer semantic profile.
+constants are shown exactly as execution sends them. In `PlanExplanation`, the
+`fingerprint` is a shape fingerprint: it uses the same canonical encoding
+with `given_rows` omitted, domain `typebridge.query.plan-shape`,
+canonicalization `typebridge.query-plan-c14n/v3`, SHA-256 and no outer
+semantic profile.
 It omits Given payload values, while retaining embedded literal operands, and differs from the real plan fingerprint
 used to identify and verify invocations. `given` exposes counts only.
 

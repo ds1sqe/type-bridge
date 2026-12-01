@@ -46,25 +46,31 @@ Inspect a generated step before firing it. For example, a person lookup needs no
 === "C"
 
     ```c
-    type_bridge_canonical_bytes_t *json = NULL;
+    type_bridge_canonical_bytes_t *text = NULL;
     type_bridge_execution_diagnostics_t *diagnostics = NULL;
     type_bridge_byte_view_t view = {NULL, 0};
     /* The statement `steps` on plan `p`, explained as fired for its rows. */
-    if (type_bridge_plan_step_explain(p, steps, count, TYPE_BRIDGE_PLAN_STEP_ROWS, &json,
+    if (type_bridge_plan_step_explain(p, steps, count, TYPE_BRIDGE_PLAN_STEP_ROWS, &text,
                                       &diagnostics) == TYPE_BRIDGE_STATUS_OK) {
-      if (type_bridge_canonical_bytes_view(json, &view) == TYPE_BRIDGE_STATUS_OK)
+      if (type_bridge_canonical_bytes_view(text, &view) == TYPE_BRIDGE_STATUS_OK)
         fwrite(view.data, 1, view.length, stdout);
-      type_bridge_canonical_bytes_close(&json);
+      type_bridge_canonical_bytes_close(&text);
     }
     if (diagnostics != NULL)
       type_bridge_execution_diagnostics_close(&diagnostics);
     ```
 
-C explain requires ABI 3.0. The four purchase conformance programs record the same native single-plan
+C explain requires ABI 3.0 and returns the core's explanation text. The byte
+view contains TypeQL in dispatch order, with a blank line between statements.
+
+The four purchase conformance programs record the same native single-plan
 explanation. Python model steps expose the complete program, including the
 plan explanation for each bound step. Their conformance report is compared
 exactly against a fixture for the suite's semantic profile. The core fixture
 uses a separate purchase plan with its own binding and input names.
+
+The structured `PlanExplanation` returned by the TypeScript and Rust examples
+has the fields below.
 
 `statements` contains complete pipelines, rather than individual match patterns
 or write stages. A normal read or write executes one statement. An opt-in
@@ -106,16 +112,15 @@ contains the provider plans in execution order.
 === "C"
 
     ```c
-    /* A statement of steps explains the same way, with no connection. */
+    /* Get the statement text without a connection. */
     status = type_bridge_plan_step_explain(p, steps, count, TYPE_BRIDGE_PLAN_STEP_ROWS,
-                                           &json, &diagnostics);
+                                           &text, &diagnostics);
     ```
 
 `Plan.explain()` keeps its single-plan shape and still refuses split bulks and
 model-row plans with `plan_batch_split`. `Plan.explain_program()`
-(`explainProgram()` in TypeScript, `type_bridge_plan_step_explain` for a C
-statement of steps) returns the program explanation for every plan,
-including those.
+(`explainProgram()` in TypeScript) returns the structured program
+explanation for every plan, including those.
 
 The program explanation (`typebridge.execution-program-explanation/v1`) lists
 steps in execution order. A `bound` step carries a plan explanation as above,

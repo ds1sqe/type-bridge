@@ -30,7 +30,7 @@ exact matching.
 | --- | --- |
 | Python | `db.read(Party.all())` returns concrete descendants. |
 | Node | `Party.manager(db)` or `session.subtypes(Party)` returns concrete descendants. |
-| C | Abstract managers read concrete descendants. Use the generated subtype binding to select the family result. |
+| C | `<pkg>_party_all` selects concrete descendants. Read the variant through `<pkg>_party_at`. |
 | Rust | `session.subtypes::<Party>()` returns the closed `PartyFamily`; `exact::<Party>()` is refused at compile time. |
 
 The session APIs and generic recordings require an explicit subtype binding for abstract
@@ -342,9 +342,10 @@ Snapshot overhead is measured and documented; it is not subject to a +10% gate.
 
 ### Generated plan authoring
 
-TypeScript and Rust author plans with `Plan.build`. C uses a generated package recording. Handles belong
-to that recording. Comparisons and assignments forward to the shared Rust
-builder. Caller literals become typed `given` columns; see the
+TypeScript and Rust author plans with `Plan.build`. C uses a plan opened by
+the generated package. Handles belong to their plan. Comparisons and
+assignments forward to the shared Rust builder. Caller literals become
+typed `given` columns; see the
 [implicit input naming rule](../reference/query-plan.md#implicit-input-names).
 Building and inspecting a plan performs no database I/O. Staging defers its
 execution until commit. A result can be read only after commit succeeds.
@@ -391,35 +392,9 @@ For the equivalent Python steps see [an atomic purchase](models.md#an-atomic-pur
 
 === "C"
 
-    ```c
-    tb_writes_item_handle_t item;
-    tb_writes_account_handle_t buyer;
-    tb_writes_item_match_t item_match = {0};
-    tb_writes_account_match_t account_match = {0};
-    tb_writes_item_set_t stock = {0};
-    tb_writes_account_set_t balance = {0};
-    tb_writes_purchase_insert_t values = {0};
-    tb_writes_purchase_plan_t order;
-    item_match.item_id = tb_string(view("I1"));
-    CHECK(tb_writes_item_match_by(p, &item_match, &item));
-    CHECK(tb_writes_item_where(p, item, tb_integer_64_gt(tb_writes_item_plan_stock(p, item), tb_integer_64(0))));
-    account_match.account_id = tb_string(view("A1"));
-    CHECK(tb_writes_account_match_by(p, &account_match, &buyer));
-    CHECK(tb_writes_account_where(p, buyer, tb_integer_64_le(tb_writes_item_plan_price(p, item), tb_writes_account_plan_balance(p, buyer))));
-    stock.stock = tb_integer_64_sub(tb_writes_item_plan_stock(p, item), tb_integer_64(1));
-    CHECK(tb_writes_item_set(p, item, &stock));
-    balance.balance = tb_integer_64_sub(tb_writes_account_plan_balance(p, buyer), tb_writes_item_plan_price(p, item));
-    CHECK(tb_writes_account_set(p, buyer, &balance));
-    values.order_id = "O1"; values.has_order_id = true;
-    values.buyer = buyer; values.item = item;
-    CHECK(tb_writes_purchase_insert(p, &values, &order));
-    ```
-
-    `p` is opened by `tb_writes_plan_open`; `view` and `CHECK` are the
-    byte-view/status helpers in the executable C example. Stage `order` with
-    `tb_writes_purchase_stage`, commit, then read a
-    `tb_writes_purchase_plan_view_t` through its result owner. Its `order_id`
-    member is the borrowed string for `order-id`.
+    The [C purchase example](c.md#write-statements-as-steps) refines two
+    handles, updates both and inserts an order line. The three write steps
+    run in one transaction.
 
 #### Purchase: plan
 
@@ -509,9 +484,11 @@ not perform a second query while it is read.
 === "C"
 
     ```c
-    shop_item_plan_t removed; /* typed model selection */
-    CHECK(shop_item_delete_returning(p, item, &removed));
-    /* Stage removed, commit, then read shop_item_plan_view_t with deleted=true. */
+    uint32_t removed;
+    CHECK(shop_item_delete(p, item, &removed));
+    CHECK(type_bridge_database_write(db, p, &removed, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                     &rows, &diagnostics));
+    /* shop_item_at reads the deleted snapshot. */
     ```
 
 #### Delete snapshot: plan
@@ -578,11 +555,12 @@ arguments; optional fields may be omitted.
 === "C"
 
     ```c
-    tb_writes_item_values_t rows[] = {{.item_id = "I2", .has_item_id = true,
-                                    .price = 3, .has_price = true}};
-    tb_writes_item_plan_t inserted;
-    CHECK(tb_writes_item_insert_many(p, rows, 1u, &inserted));
-    /* After commit, tb_writes_item_result_at copies a view borrowing its result owner. */
+    tb_writes_item_values_t items[] = {{.item_id = "I2", .has_item_id = true,
+                                       .price = 3, .has_price = true}};
+    uint32_t inserted;
+    CHECK(tb_writes_item_insert_many(p, items, 1, &inserted));
+    CHECK(type_bridge_database_write(db, p, &inserted, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                     &rows, &diagnostics));
     ```
 
 #### Bulk insert: plan
@@ -611,12 +589,15 @@ fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $it
 The result is an ordered sequence of generated `Item` models, or borrowed C
 views. An empty input is an empty model result and performs no provider I/O.
 
+C can fire the same step ids again or add steps to the plan after firing.
+Returned rows outlive the plan. See [C plan lifetimes](c.md#read-rows).
+
 ### Reading a thing back
 
 `fetch(thing, roles)` is the document terminal in every plan builder. It
 returns the thing's IID, exact type and all stored attributes, plus the
-players of its listed roles. Bare TypeScript roles are required; `[role, false]` permits an absent player. Rust uses
-`FetchRole::new(role, required)` and C uses `type_bridge_fetch_role_t`.
+players of its listed roles. Bare TypeScript roles are required; `[role, false]`
+permits an absent player. Rust uses `FetchRole::new(role, required)`.
 A read answers `Documents`; a write with an explicit fetch answers the same
 documents after its writes. Writes without a terminal still answer `Matched`.
 
@@ -624,6 +605,8 @@ documents after its writes. Writes without a terminal still answer `Matched`.
 
 These are the executable purchase conformance programs' read-back builders.
 They select purchase R1 after the write that inserted it and both its players.
+The in-tree C conformance program uses the legacy header. For the public C
+API, see [Read rows](c.md#read-rows).
 
 For Python, read the bound model with `db.read(Item.get(sku))`.
 
@@ -754,8 +737,9 @@ let session = db
 ```
 
 Proxy sessions take the same option, since a proxy connection is passed to
-the same session. C callers use
-`<prefix>_query_session_open_with_limits` with an array of named overrides.
+the same session. C callers pass named query-limit overrides when opening
+a database or proxy connection. See
+[Connections and limits](c.md#connections-and-limits).
 
 Limits are named identically in every language. The engine validates them, so
 an unknown name or an unsupported value fails when the limits are built.

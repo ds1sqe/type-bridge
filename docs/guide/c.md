@@ -110,26 +110,42 @@ type_bridge_plan_builder_free(&p);
 ```
 
 `OK` stands for a check that jumps to cleanup on a status other than
-`TYPE_BRIDGE_STATUS_OK`. Each model gets these `static inline` calls:
+`TYPE_BRIDGE_STATUS_OK`. The schema determines which `static inline` calls are
+available.
 
 | Call | Meaning |
 | --- | --- |
 | `<m>_all(p, &h)` | every thing of the model, subtypes included |
-| `<m>_get(p, key, &h)` | the thing whose one `@key` field is `key` (models with exactly one key) |
+| `<m>_exact(p, &h)` | only instances of this concrete model (generated when it has subtypes) |
+| `<m>_get(p, key, &h)` | look up one thing by key (see below) |
 | `<m>_where(p, &h, condition)` | refine `h` in place: the same thing, also satisfying `condition` |
 | `<m>_plan_<field>(p, h)` | the field's value, as the typed carrier of its domain |
 | `<m>_set(p, h, &set, &step)` | write the non-zero members of `<m>_set_t`, once per matched row |
 | `<m>_delete(p, h, &step)` | delete the matched things |
 | `<m>_insert` / `<m>_put(p, &values, &step, &created)` | insert one thing from `<m>_values_t` (put: unless an equal one exists); `created`, when given, names it for later steps |
+| `<m>_insert_many` / `<m>_put_many(p, rows, n, &step)` | insert or put an array of `<m>_values_t` in one statement, for constructible entities whose declared and inherited ownerships are all scalar |
 | `<rel>_link_<role>` / `<rel>_unlink_<role>(p, h, player, &step)` | add or remove one player in one role, once per matched row |
 | `<rel>_links_<role>(p, h, player)` | the condition that `h` holds `player` in the role |
 | `<m>_rows(p, h, &step)` | `h` as a statement: rows of its model |
 | `<m>_at`, `<m>_collect_at` | read a model cell of a result, see [Read rows](#read-rows) |
 
+Start with `<m>_all` and refine with `<m>_where` to read, update or delete
+matching subtypes as well. An abstract model has no `<m>_exact`.
+The generator emits `<m>_get` when the model declares or inherits exactly
+one eligible `@key`. A `datetime-tz` key is ineligible, and keys declared
+only on descendants belong to those descendants. Key lookup is intended to
+include subtypes. Currently a parent's `get` finds only exact instances.
+Use `<m>_all` followed by `<m>_where` on the key to find a subtype today.
+A write returning rows of an abstract parent currently reports
+`plan_returning_models_shape`.
+
 `<m>_values_t` takes host values: a required field is a plain member, an
 optional one has a `has_` flag, a role takes the player's handle.
 `<m>_set_t` takes carriers, so an update can compute from the matched row; a
-zero member leaves its field unchanged. Handles, carriers and step ids
+zero member leaves its field unchanged. Set an optional member to
+`tb_<domain>_none()` to clear it, for example
+`(shop_item_set_t){.stock = tb_integer_64_none()}`. A single set step can
+assign one field and clear another. Handles, carriers and step ids
 borrow their plan. Their types keep a model's handle out of another model's
 calls, a player out of the wrong role and a value out of another domain's
 field: such code does not compile.
@@ -162,6 +178,12 @@ ids[1] = lines.binding;
 OK(type_bridge_plan_step_select(p, kinds, ids, 2, &step));
 ```
 
+A write can end in a select of several models it wrote, read or created.
+Append a `type_bridge_plan_step_select` to the write steps. Pass
+`TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL` for each selected handle, for example
+`item.binding` and `buyer.binding`. Fire with `TYPE_BRIDGE_PLAN_STEP_ROWS`
+and read column 0 with `shop_item_at` and column 1 with `shop_account_at`.
+
 ## Fire a statement
 
 | Target | Read | Write |
@@ -175,11 +197,13 @@ result, &rows, &diagnostics)`. `result` is `TYPE_BRIDGE_PLAN_STEP_ROWS`,
 `_COUNT` or `_EXISTS`; a read refuses a statement that writes. The same
 program runs unchanged against TypeDB directly or through a TypeBridge
 server; only the target differs. Firing neither consumes nor freezes the
-plan, and one plan can hold a page and its count.
+plan, and one plan can hold a page and its count. A non-unique `_ONE` read
+currently reports `commit_outcome_unknown` over the proxy.
 
 `type_bridge_plan_step_explain(p, steps, count, result, &bytes,
-&diagnostics)` returns the statement's canonical JSON explanation, with the
-exact statements it sends, without a connection. Read it with
+&diagnostics)` returns the core's UTF-8 text without opening a connection.
+It lists provider statements in dispatch order, separated by blank lines.
+Hydration uses a template for IIDs that execution will supply. Read it with
 `type_bridge_canonical_bytes_view` and close it with
 `type_bridge_canonical_bytes_close`. See [Debugging plans](debugging.md).
 
@@ -246,6 +270,30 @@ row of one integer or boolean cell.
 | a model | `<m>_at(rows, row, column, &view, &diagnostics)`: a `<m>_plan_view_t`, NULL where an optional column is absent |
 | a collected column | `type_bridge_rows_result_collect_count(rows, row, column, &count, &diagnostics)`, then `<m>_collect_at(rows, row, column, index, &view, &diagnostics)`, in IID order; zero when no model matches the row |
 | a value | `type_bridge_rows_result_integer_64`, `_double_64`, `_bool`, `_string`, `_date`, `_datetime`, `_datetime_tz`, `_decimal`, `_duration` |
+
+Use the reader for the model selected in that column, including an abstract
+model. When concrete subtypes can occur, its `<m>_plan_view_t` has a
+`kind` tag and a union of concrete views. Compare `kind` with the
+concrete model token's ordinal before reading the corresponding member.
+This reads the title of a `lead` selected through its abstract ancestor
+`party`.
+
+```c
+const tree_party_plan_view_t *party;
+OK(tree_party_at(rows, row, 0, &party, &diagnostics));
+if (party && party->kind == tree_lead_model.ordinal)
+    puts(party->value.lead.title);
+```
+
+`<m>_collect_at` returns the same view for each collected member.
+`<m>_exact` uses the same reader and every row has the requested model's
+kind. A concrete model with no concrete descendants uses its plain view.
+
+`type_bridge_rows_result_absent(rows, row, column, &absent, &diagnostics)`
+sets `absent` to true when the cell has no value. A value selected from an
+absent optional model is absent too. A global reduce over no matches
+returns one row with absent `max`, `min`, `mean`, `median` and `std` cells.
+Its `count` is zero. Check `absent` before calling the typed scalar reader.
 
 A reader of another cell kind or domain refuses with
 `plan_cell_kind_mismatch`; a view of another model refuses with
@@ -395,10 +443,8 @@ and export only the statements of steps above; see
 
 ### Explain and database debug callbacks
 
-`type_bridge_plan_step_explain` returns owned canonical JSON describing the
-exact statements a fired statement sends; see [Fire a
-statement](#fire-a-statement). Caller values travel as parameters and are
-omitted; embedded plan constants remain visible.
+Caller values travel as parameters. Embedded plan constants remain visible
+in the explanation text. See [Fire a statement](#fire-a-statement).
 
 `type_bridge_debug_listener_set(database, callback, context)` receives that
 handle's stage, commit, provider and answer records as borrowed JSON bytes.
