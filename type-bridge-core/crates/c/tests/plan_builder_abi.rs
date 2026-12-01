@@ -2740,15 +2740,16 @@ entity ticket sub asset, owns zone @key, owns code @key, owns title @card(0..1);
 relation team, relates member @card(0..6), owns code @key;
 relation visit, relates host @card(1), relates guest @card(0..1);";
 const FAMILY_DATA: &str = r#"insert
-$p isa person, has code "P", has tag "first";
-$s isa staff, has code "S", has score 2, has tag "second";
+$p isa person, has code "P";
+$s isa staff, has code "S", has tag "second";
 $l isa lead, has code "L", has score 3, has tag "a", has tag "b", has title "chief",
   has weight 1.2345678901234567, has active true, has day 2024-01-02,
   has clock 2024-01-02T03:04:05.123456789, has zone 2024-01-02T03:04:05.123456789 Europe/Berlin,
   has fixed 2024-01-02T03:04:05.123456789+05:30, has span P2M3DT4.123456789S,
   has amount 123456789.9876543210123456789dec;
 $k isa ticket, has code "taken", has zone 2024-03-02T03:04:05Z;
-$a isa asset; $t isa team, links (member: $s), has code "T";"#;
+$a isa asset; $t isa team, links (member: $s), has code "T";
+$v isa visit, links (host: $p, guest: $s); $w isa visit, links (host: $s, guest: $l);"#;
 
 async fn live_database(
     address: &str,
@@ -2870,6 +2871,34 @@ fn compiled_c_step_family_type_test() {
 }
 
 #[cfg(unix)]
+#[test]
+#[ignore = "waiting for 12.2d item 13: a model-answering delete over the proxy reports internal_failure"]
+fn compiled_c_step_family_delete_rows() {
+    compiled_c_steps_live(Some("delete_rows"));
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "waiting for 12.2d item 16: ONE over zero rows on the proxy reports commit_outcome_unknown"]
+fn compiled_c_step_family_zero_one() {
+    compiled_c_steps_live(Some("zero_one"));
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "waiting for 12.2d item R2: a selected optional field drops rows without that field"]
+fn compiled_c_step_family_optional_column() {
+    compiled_c_steps_live(Some("optional_column"));
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "waiting for 12.2d item R2: a bare multi-valued select column is accepted"]
+fn compiled_c_step_family_many_column() {
+    compiled_c_steps_live(Some("many_column"));
+}
+
+#[cfg(unix)]
 fn compiled_c_steps_live(case: Option<&str>) {
     let library = native_library().expect("set TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1");
     let address = std::env::var("TYPEDB_ADDRESS").expect("TYPEDB_ADDRESS");
@@ -2956,6 +2985,12 @@ fn compiled_c_steps_live(case: Option<&str>) {
     }
     let setup = tokio::runtime::Runtime::new().unwrap();
     let server = std::env::var_os("TYPE_BRIDGE_SMOKE_SERVER");
+    if matches!(case, Some("delete_rows" | "zero_one")) {
+        assert!(
+            server.is_some(),
+            "TYPE_BRIDGE_SMOKE_SERVER is required for the proxy regression"
+        );
+    }
     let targets: &[&str] = if server.is_some() {
         &["direct", "proxy"]
     } else {

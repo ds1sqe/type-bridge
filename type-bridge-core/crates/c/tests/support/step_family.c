@@ -20,6 +20,7 @@ static int core_regression(const char *scenario, type_bridge_database_t *databas
   tree_person_handle_t person;
   type_bridge_rows_result_t *rows = NULL;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
+  type_bridge_canonical_bytes_t *explanation = NULL;
   if (strcmp(scenario, "get") == 0) {
     CHECK(tree_person_get(p, "L", &person));
     CHECK(tree_person_rows(p, person, &step));
@@ -69,6 +70,66 @@ static int core_regression(const char *scenario, type_bridge_database_t *databas
     EXPECT(READ(TYPE_BRIDGE_PLAN_STEP_ONE) != TYPE_BRIDGE_STATUS_OK);
     if (!has_code(diagnostics, "query_model_exactly_one")) report(diagnostics);
     EXPECT(has_code(diagnostics, "query_model_exactly_one"));
+  } else if (strcmp(scenario, "zero_one") == 0) {
+    CHECK(tree_person_get(p, "missing", &person));
+    CHECK(tree_person_rows(p, person, &step));
+    type_bridge_status_t status = READ(TYPE_BRIDGE_PLAN_STEP_ONE);
+    if (!has_code(diagnostics, "query_model_exactly_one")) report(diagnostics);
+    EXPECT(status == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT && rows == NULL &&
+           has_code(diagnostics, "query_model_exactly_one"));
+  } else if (strcmp(scenario, "delete_rows") == 0) {
+    tree_ticket_handle_t ticket;
+    const tree_ticket_plan_view_t *deleted;
+    CHECK(tree_ticket_get(p, "taken", &ticket));
+    CHECK(tree_ticket_delete(p, ticket, &step));
+    CHECK(WRITE(&step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS));
+    CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+    EXPECT(count == 1);
+    CHECK(tree_ticket_at(rows, 0, 0, &deleted, &diagnostics));
+    EXPECT(deleted->deleted && strcmp(deleted->code, "taken") == 0);
+    type_bridge_rows_result_free(&rows);
+    CHECK(tree_ticket_rows(p, ticket, &step));
+    CHECK(READ(TYPE_BRIDGE_PLAN_STEP_COUNT));
+    CHECK(type_bridge_rows_result_integer_64(rows, 0, 0, &number, &diagnostics));
+    EXPECT(number == 0);
+  } else if (strcmp(scenario, "optional_column") == 0 || strcmp(scenario, "many_column") == 0) {
+    const bool many = strcmp(scenario, "many_column") == 0;
+    uint32_t ids[2] = {person.binding, 0};
+    const uint32_t kinds[] = {TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL, TYPE_BRIDGE_PLAN_STEP_COLUMN_VALUE};
+    if (many)
+      CHECK(type_bridge_plan_string_step_value(p, tree_person_plan_tag(p, person), &ids[1]));
+    else
+      CHECK(type_bridge_plan_integer_64_step_value(p, tree_person_plan_score(p, person), &ids[1]));
+    CHECK(type_bridge_plan_step_select(p, kinds, ids, 2, &step));
+    if (many) {
+      type_bridge_status_t status = type_bridge_plan_step_explain(
+          p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &explanation, &diagnostics);
+      if (status == TYPE_BRIDGE_STATUS_OK) fprintf(stderr, "bare multi-valued tag column accepted at build\n");
+      EXPECT(status == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT && explanation == NULL && diagnostics != NULL);
+    } else {
+      CHECK(READ(TYPE_BRIDGE_PLAN_STEP_ROWS));
+      CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+      if (count != 3) fprintf(stderr, "optional score column returned %zu rows for three persons\n", count);
+      EXPECT(count == 3);
+      unsigned seen = 0;
+      for (size_t i = 0; i < count; ++i) {
+        bool absent;
+        const tree_person_plan_view_t *model;
+        CHECK(tree_person_at(rows, i, 0, &model, &diagnostics));
+        CHECK(type_bridge_rows_result_absent(rows, i, 1, &absent, &diagnostics));
+        if (model->kind == tree_lead_model.ordinal) {
+          EXPECT(!absent);
+          CHECK(type_bridge_rows_result_integer_64(rows, i, 1, &number, &diagnostics));
+          EXPECT(number == 3);
+          seen |= 1;
+        } else {
+          EXPECT(absent);
+          seen |= model->kind == tree_staff_model.ordinal ? 2u :
+                  model->kind == tree_person_model.ordinal ? 4u : 0u;
+        }
+      }
+      EXPECT(seen == 7);
+    }
   } else if (strcmp(scenario, "abstract_write") == 0) {
     tree_party_handle_t party;
     const tree_party_plan_view_t *family;
@@ -93,6 +154,7 @@ static int core_regression(const char *scenario, type_bridge_database_t *databas
   }
   failed = 0;
 cleanup:
+  type_bridge_canonical_bytes_close(&explanation);
   type_bridge_rows_result_free(&rows);
   type_bridge_execution_diagnostics_close(&diagnostics);
   return failed;
@@ -157,7 +219,7 @@ static int read_families(type_bridge_database_t *database, type_bridge_proxy_con
       EXPECT(matches_lead(&family->value.lead));
       seen |= 1;
     } else if (family->kind == tree_staff_model.ordinal) {
-      EXPECT(strcmp(family->value.staff.code, "S") == 0 && family->value.staff.score == 2);
+      EXPECT(strcmp(family->value.staff.code, "S") == 0 && !family->value.staff.has_score);
       seen |= 2;
     } else {
       EXPECT(family->kind == tree_person_model.ordinal && !family->value.person.has_score);
@@ -175,6 +237,46 @@ static int read_families(type_bridge_database_t *database, type_bridge_proxy_con
   CHECK(tree_person_at(rows, 0, 0, &plain, &diagnostics));
   EXPECT(plain->kind == tree_person_model.ordinal && strcmp(plain->value.person.code, "P") == 0);
   type_bridge_rows_result_free(&rows);
+
+  /* Each of three people paired with each of two assets. */
+  tree_asset_handle_t asset;
+  CHECK(tree_asset_all(p, &asset));
+  CHECK(tree_person_all(p, &person));
+  CHECK(type_bridge_plan_step_cross(p, person.binding, asset.binding, &step));
+  CHECK(READ(TYPE_BRIDGE_PLAN_STEP_ROWS));
+  CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+  EXPECT(count == 6);
+  seen = 0;
+  for (size_t i = 0; i < count; ++i) {
+    const tree_asset_plan_view_t *item;
+    CHECK(tree_person_at(rows, i, 0, &plain, &diagnostics));
+    CHECK(tree_asset_at(rows, i, 1, &item, &diagnostics));
+    unsigned bit = plain->kind == tree_lead_model.ordinal ? 1u :
+                   plain->kind == tree_staff_model.ordinal ? 2u : 4u;
+    EXPECT(item->kind == tree_asset_model.ordinal || item->kind == tree_ticket_model.ordinal);
+    seen |= item->kind == tree_asset_model.ordinal ? bit : bit << 3;
+  }
+  EXPECT(seen == 63);
+  type_bridge_rows_result_free(&rows);
+
+  /* Follow visit:host to visit:guest from P. S is one hop away and L is two. */
+  uint32_t visit;
+  tree_person_handle_t source;
+  CHECK(type_bridge_plan_builder_type_token(p, &tree_visit_model, view("tree_plan_open"), &visit));
+  uint32_t guest = type_bridge_plan_builder_model_role(p, tree_visit_model.ordinal, 0u);
+  uint32_t host = type_bridge_plan_builder_model_role(p, tree_visit_model.ordinal, 1u);
+  CHECK(tree_person_get(p, "P", &source));
+  for (uint8_t depth = 1; depth <= 2; ++depth) {
+    CHECK(tree_person_all(p, &person));
+    CHECK(tree_person_where(p, &person, type_bridge_plan_step_reachable(
+        p, source.binding, person.binding, visit, host, guest, depth, depth)));
+    CHECK(tree_person_rows(p, person, &step));
+    CHECK(READ(TYPE_BRIDGE_PLAN_STEP_ONE));
+    CHECK(tree_person_at(rows, 0, 0, &plain, &diagnostics));
+    if (depth == 1) EXPECT(plain->kind == tree_staff_model.ordinal && strcmp(plain->value.staff.code, "S") == 0);
+    else EXPECT(plain->kind == tree_lead_model.ordinal && strcmp(plain->value.lead.code, "L") == 0);
+    type_bridge_rows_result_free(&rows);
+  }
 
   tree_team_handle_t team;
   CHECK(tree_team_get(p, "T", &team));
