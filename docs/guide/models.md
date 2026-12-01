@@ -172,9 +172,9 @@ target’s pre-delete snapshot when fired.
 
 ## Composing and explaining Python steps
 
-Import `plan`, `select`, `optional`, `collect`, `cross` and the reducer
-functions from the generated package root. They are also
-available from `type_bridge.steps`.
+Import `plan`, `select`, `optional`, `collect`, `cross` and the reducers
+`count`, `sum_`, `min_`, `max_`, `mean`, `median` and `std` from the generated
+package root. They are also available from `type_bridge.steps`.
 
 ```python
 from shop import Item, OrderLine, collect, count, mean, plan, select

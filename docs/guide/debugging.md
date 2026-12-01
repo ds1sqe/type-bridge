@@ -14,7 +14,7 @@ with `<input:column>` placeholders; explicit plan constants remain visible.
 The explanation includes only the row count and canonical byte count of the
 transported rows, including internal snapshot inputs.
 
-## Inspect the purchase program
+## Inspect a plan before execution
 
 Inspect a generated step before firing it. For example, a person lookup needs no connection:
 

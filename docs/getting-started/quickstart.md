@@ -80,6 +80,8 @@ plays:
 ## 2. Check, migrate, and generate
 
 ```bash
+export TYPEDB_USERNAME=admin
+export TYPEDB_PASSWORD=password
 type-bridge --manifest typebridge.yaml schema check
 type-bridge --manifest typebridge.yaml schema generate
 type-bridge --manifest typebridge.yaml migration make --name initial
@@ -91,15 +93,14 @@ change; generation never mutates TypeDB. The generated Python package privately
 embeds the verified authority used by its generated steps, so this
 ordinary application path does not configure, generate, or read an external
 JSON authority. Commit the workspace and migration history, and regenerate all
-outputs after an accepted schema change. Set `TYPEDB_USERNAME` and
-`TYPEDB_PASSWORD` for the named TypeDB environment before running the connected
-apply command.
+outputs after an accepted schema change.
 
 ## 3. Put and filter one type
 
-Import the package as `import app_models as app`. For the local workspace,
-open `db = app.connect(app.DirectConnectionPolicy("localhost:1729", "quickstart"))`.
-With that connection, put a person by key and read back the adults:
+Import the package as `import app_models as app`. For the local workspace, set
+`policy = app.DirectConnectionPolicy("localhost:1729", "quickstart",
+username="admin", password="password")` and open `db = app.connect(policy)`.
+Use the connection to put a person by key and read back the adults.
 
 ```python
 from app_models import Person

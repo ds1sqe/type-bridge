@@ -131,9 +131,11 @@ impl ModelRegistry {
             let path = [SdkDiagnosticPathSegment::Index(projected_index(index))];
             let actual = instance.get_type();
             if !actual.is(model.bind(py)) {
-                package
-                    .model_id_for_class(py, actual.as_unbound())
-                    .map_err(|_| py_sdk_diagnostic(generated_token_package_mismatch_at(path)))?;
+                if actual.hasattr("__type_id__")?
+                    && package.model_id_for_class(py, actual.as_unbound()).is_err()
+                {
+                    return Err(py_sdk_diagnostic(generated_token_package_mismatch_at(path)));
+                }
                 return Err(py_type_error(format!(
                     "list write row {index} must be exactly {}, got {}",
                     model.bind(py).name()?,

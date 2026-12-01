@@ -308,8 +308,11 @@ def test_bulk_write_inputs(generated: ModuleType) -> None:
             m.plan(m.KeyedMeter.get(1), write([meter])).explain()
         with pytest.raises(TypeBridgeError, match="step_binding_requires_loaded_model"):
             write([m.KeyedMeter.get(1)])
-        with pytest.raises(TypeError, match="row 1 must be exactly KeyedMeter, got NamedMeter"):
-            write([meter, named])
+        for row in (named, {"stock": 2}, "wrong"):
+            with pytest.raises(
+                TypeError, match=f"row 1 must be exactly KeyedMeter, got {type(row).__name__}$"
+            ):
+                write([meter, row])
         with pytest.raises(TypeError, match="row 0 must be exactly NamedMeter, got KeyedMeter"):
             write_named([meter])
         with pytest.raises(TypeBridgeError, match="generated_token_package_mismatch") as wrong:

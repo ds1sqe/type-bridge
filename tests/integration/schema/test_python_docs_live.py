@@ -5,12 +5,12 @@ from __future__ import annotations
 import asyncio
 import importlib
 import logging
-import os
+import multiprocessing
 import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from functools import cache
 from pathlib import Path
 from types import ModuleType
@@ -147,6 +147,20 @@ def documented_models(
                 del sys.modules[key]
 
 
+def _run_examples(page: Path, db: Any, direct: Database) -> dict[str, Any]:
+    scope: dict[str, Any] = {"__name__": "__main__", "db": db, "direct": direct}
+    for i, block in enumerate(EXAMPLES[page], 1):
+        exec(compile(block, f"{page} (Python block {i})", "exec", dont_inherit=True), scope)
+    return scope
+
+
+def _check_debugging_examples(page: Path, policy: object, endpoint: str | None) -> None:
+    m = importlib.import_module("app_models")
+    with closing(m.connect(policy)) as direct:
+        scope = _run_examples(page, m.connect_proxy(endpoint) if endpoint else direct, direct)
+        assert scope["statements"]
+
+
 @pytest.mark.parametrize("page", EXAMPLES, ids=str)
 @pytest.mark.parametrize("route", ["direct", "proxy"])
 def test_python_task_examples_live(
@@ -187,21 +201,28 @@ def test_python_task_examples_live(
                 logger = logging.getLogger(namespace)
                 stack.callback(logger.setLevel, logger.level)
             endpoint = None
-            client = direct
             if route == "proxy":
                 endpoint = stack.enter_context(
                     _generated_proxy_server(direct, m, tmp_path, tmp_path / "requests.jsonl")
                 )
-                client = m.connect_proxy(endpoint)
+            if page.name == "debugging.md":
+                # The native tracing subscriber reads RUST_LOG when Python imports it.
+                monkeypatch.setenv("RUST_LOG", "type_bridge=trace")
+                process = multiprocessing.get_context("spawn").Process(
+                    target=_check_debugging_examples, args=(page, policy, endpoint)
+                )
+                process.start()
+                process.join()
+                assert process.exitcode == 0
+                return
+            client = m.connect_proxy(endpoint) if endpoint else direct
             _seed(page.name, m, client)
             if page.name == "typedb.md":
                 monkeypatch.setenv("TYPEDB_ADDRESS", db.address)
                 monkeypatch.setenv("TYPEDB_DATABASE", name)
                 monkeypatch.setenv("TYPEDB_HTTP_PORT", str(db.http_port))
                 monkeypatch.setenv("TYPEDB_VERSION", direct.detected_server_version())
-            scope: dict[str, Any] = {"__name__": "__main__", "db": client, "direct": direct}
-            for i, block in enumerate(EXAMPLES[page], 1):
-                exec(compile(block, f"{page} (Python block {i})", "exec", dont_inherit=True), scope)
+            scope = _run_examples(page, client, direct)
             if page == Path("docs/guide/upgrade-3.0.md"):
                 assert capsys.readouterr().out.splitlines()[-3:] == ["A 0", "B 1", "2"]
             elif page.name in ("queries.md", "typed-queries.md", "quickstart.md", "relations.md"):
@@ -209,8 +230,6 @@ def test_python_task_examples_live(
             elif page.name == "abstract-types.md":
                 assert [type(p) for p in scope["people"]] == [m.Person]
                 assert {type(p) for p in scope["parties"]} == {m.Person, m.Company}
-            elif page.name == "debugging.md" and os.getenv("RUST_LOG") == "type_bridge=trace":
-                assert scope["statements"]
             elif page.name == "checkout.md":
                 assert scope["completed"]
                 assert client.read(m.Account.get("A1")).balance.value == 54
