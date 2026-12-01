@@ -111,7 +111,7 @@ declared scalar domain.
     ```rust
     let person = Person::all();
     let score = qualifying_score(&person, 1);
-    let rows: Vec<(i64,)> =
+    let rows: Vec<(Option<i64>,)> =
         db.read(select((qualifying_score(&person, score),))).await?;
     ```
 

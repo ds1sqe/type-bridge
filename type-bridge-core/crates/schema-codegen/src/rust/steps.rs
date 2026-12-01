@@ -105,7 +105,7 @@ fn render_function(
     let label = function.id().label().as_str();
     let _ = writeln!(
         output,
-        "/// Call the scalar schema function `{label}` in a step expression.\npub fn {}({}) -> type_bridge::step::Expr<{}, crate::AppSchema> {{ type_bridge::step::Expr::__function({}, [{}]) }}",
+        "/// Call the scalar schema function `{label}` in a step expression.\npub fn {}({}) -> type_bridge::step::Expr<Option<{}>, crate::AppSchema> {{ type_bridge::step::Expr::__function({}, [{}]) }}",
         function.target_name().as_str(),
         parameters.join(", "),
         scalar_type(result),

@@ -210,13 +210,16 @@ hydrated model. Selecting a scalar after a write reports
 
 Generated schema functions take a binding by reference for a thing parameter
 and a literal or expression for a scalar parameter. A binding of a subtype
-also works. The call returns an `Expr` in the function's scalar domain.
+also works. Every scalar function with result type `T` produces an
+`Expr<Option<T>, AppSchema>`. A `return first` function can yield no value
+for a row. A `return count` function represents a zero count as `Some(0)`.
+Comparisons and nested calls use the underlying scalar type `T`.
 
 ```rust
 let person = Person::all();
 let score = qualifying_score(&person, 1);
 let matches = person.clone().where_(score.clone().gt(10));
-let rows: Vec<(Person, i64)> = db.read(select((&matches, score))).await?;
+let rows: Vec<(Person, Option<i64>)> = db.read(select((&matches, score))).await?;
 ```
 
 Only a single required built-in scalar result has a step callable.

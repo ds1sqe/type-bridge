@@ -78,6 +78,14 @@ functions:
           let $score = $attribute;
           $score >= $minimum;
         return first $score;
+  score-count:
+    parameters:
+      - { name: document, type: document }
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match $document has score $score;
+        return count;
 ";
 const DEFINE: &str = "define attribute person-id, value string; attribute nickname, value string; \
     attribute tag, value string; attribute balance, value decimal; attribute title, value string; \
@@ -90,7 +98,8 @@ const DEFINE: &str = "define attribute person-id, value string; attribute nickna
     entity memo sub document; entity letter sub memo; \
     relation ownership, relates owner @card(1..1), relates owned @card(1..1); \
     fun qualifying-score($document: document, $minimum: integer) -> integer: \
-    match $document has score $attribute; let $score = $attribute; $score >= $minimum; return first $score;";
+    match $document has score $attribute; let $score = $attribute; $score >= $minimum; return first $score; \
+    fun score-count($document: document) -> integer: match $document has score $score; return count;";
 const PROFILE: &str = "typedb-3.13.6/v1";
 
 const CONSUMER: &str = r##"use models::*;
@@ -282,12 +291,14 @@ async fn schema_functions(db: type_bridge::Connection<AppSchema>) -> type_bridge
     let call = qualifying_score(&doc, 1);
     let filtered = doc.clone().where_(call.clone().gt(10));
     let rows = db.read(select((&filtered, call))).await?;
-    assert!(matches!(&rows[..], [(DocumentFamily::Letter(letter), 30)] if letter.title().value() == "b"));
+    assert!(matches!(&rows[..], [(DocumentFamily::Letter(letter), Some(30))] if letter.title().value() == "b"));
 
     let letter = Letter::all();
     let nested = qualifying_score(&letter, qualifying_score(&letter, 30));
     let filtered = letter.clone().where_(nested.clone().ge(letter.score()));
-    assert_eq!(db.read(select((filtered.title(), nested))).await?, [("b".to_owned(), 30)]);
+    assert_eq!(db.read(select((filtered.title(), nested))).await?, [("b".to_owned(), Some(30))]);
+    let unscored = Document::get("c");
+    assert_eq!(db.read(select((score_count(&unscored),))).await?, [(Some(0),)]);
     Ok(())
 }
 
@@ -365,11 +376,17 @@ async fn main() -> type_bridge::Result<()> {
                 assert_eq!(row, Some((DocumentFamily::Letter(letter), None)));
                 assert_eq!(db.read(select((doc.title(), doc.nickname())).first()).await?, Some(("b".into(), None)));
             }
+            Some("missing-function-value") => {
+                let letter = db.write(Letter::insert("unscored")).await?;
+                let doc = Document::all();
+                let rows = db.read(select((&doc, qualifying_score(&doc, 1)))).await?;
+                assert_eq!(rows, [(DocumentFamily::Letter(letter), None)]);
+            }
             Some("function-field") => {
                 db.write(Letter::insert("a").score(10)).await?;
                 let letter = Letter::all();
                 let call = qualifying_score(&letter, letter.score());
-                assert_eq!(db.read(select((call,))).await?, [(10,)]);
+                assert_eq!(db.read(select((call,))).await?, [(Some(10),)]);
             }
             Some("optional-sort") => {
                 db.write(Person::insert("p1", ["t1"]).balance(Decimal::try_new("1").unwrap())).await?;
@@ -482,6 +499,12 @@ fn missing_selected_field_keeps_its_row_waiting_on_12_2d() {
 fn scalar_schema_functions_answer_on_both_routes() {
     run_consumer(&["functions-direct"]);
     run_consumer(&["functions-proxy"]);
+}
+
+#[test]
+#[ignore = "waiting on 12.2d: the row rule keeps a row whose function value is absent"]
+fn missing_function_value_keeps_its_row_waiting_on_12_2d() {
+    run_consumer(&["missing-function-value"]);
 }
 
 #[test]
