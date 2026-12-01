@@ -33,7 +33,7 @@ use std::sync::Arc;
 
 use type_bridge_contract::codec::from_canonical_json;
 use type_bridge_contract::diagnostic::Diagnostic;
-use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
+use type_bridge_contract::id::{AttributeId, FunctionId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::ValueComparator;
 use type_bridge_contract::query_plan::{ArithOp, OrderDirection, Reducer};
 use type_bridge_contract::query_steps::{
@@ -311,9 +311,9 @@ impl Settable for Optional {}
 
 // ---- values ---------------------------------------------------------------
 
-/// A value inside a plan: a binding's field, a literal or arithmetic over
-/// them. `D` is the value's canonical domain (`i64`, `String`, ...) and `S`
-/// the generated package of the binding it is read from.
+/// A value inside a plan: a field, literal, arithmetic or scalar schema
+/// function call. `D` is the canonical domain (`i64`, `String`, ...)
+/// and `S` is the generated package.
 pub struct Expr<D, S> {
     value: Value,
     fault: Fault,
@@ -326,6 +326,21 @@ impl<D, S> Expr<D, S> {
             value,
             fault,
             marker: PhantomData,
+        }
+    }
+
+    /// Build a generated scalar schema function call.
+    #[doc(hidden)]
+    pub fn __function(name: &str, args: impl IntoIterator<Item = (Value, Fault)>) -> Self {
+        let mut fault = Fault::default();
+        let mut values = Vec::new();
+        for (value, input_fault) in args {
+            values.push(value);
+            fault = fault.and(&input_fault);
+        }
+        match FunctionId::new(name) {
+            Ok(function) => Self::new(Value::function(function, values), fault),
+            Err(error) => Self::new(placeholder(), fault.and(&Fault::of(error))),
         }
     }
 }
@@ -455,12 +470,27 @@ impl<D, S> SetValue<D, Optional, S> for Option<std::convert::Infallible> {
 
 type MakeCondition = dyn Fn(&Thing) -> Condition + Send + Sync;
 
-/// A condition on the binding of model `M` it is applied to ("this
-/// binding"); it may read other bindings' values.
+/// A condition on a model. Field tokens use their declaring model as
+/// the scope. Bound expressions use [`Binding<M>`](Binding) for the
+/// binding receiving the condition and read their original operands.
 pub struct Cond<M> {
     make: Arc<MakeCondition>,
     fault: Fault,
     marker: PhantomData<fn() -> M>,
+}
+
+// A condition on a field applies to a binding of its owner or a subtype.
+impl<O: Model, M: NominalUpcast<O>> From<Cond<O>> for Cond<Binding<M>> {
+    fn from(condition: Cond<O>) -> Self {
+        condition.with_scope()
+    }
+}
+
+// A bound comparison also composes with field conditions on that model.
+impl<M: Model> From<Cond<Binding<M>>> for Cond<M> {
+    fn from(condition: Cond<Binding<M>>) -> Self {
+        condition.with_scope()
+    }
 }
 
 impl<M> Clone for Cond<M> {
@@ -482,9 +512,18 @@ impl<M> Cond<M> {
         }
     }
 
+    fn with_scope<O>(self) -> Cond<O> {
+        Cond {
+            make: self.make,
+            fault: self.fault,
+            marker: PhantomData,
+        }
+    }
+
     /// Both conditions hold.
     #[must_use]
-    pub fn and(self, other: Cond<M>) -> Cond<M> {
+    pub fn and(self, other: impl Into<Self>) -> Self {
+        let other = other.into();
         let fault = self.fault.clone().and(&other.fault);
         Cond::new(
             move |thing| Condition::all(vec![(self.make)(thing), (other.make)(thing)]),
@@ -494,7 +533,8 @@ impl<M> Cond<M> {
 
     /// At least one condition holds.
     #[must_use]
-    pub fn or(self, other: Cond<M>) -> Cond<M> {
+    pub fn or(self, other: impl Into<Self>) -> Self {
+        let other = other.into();
         let fault = self.fault.clone().and(&other.fault);
         Cond::new(
             move |thing| Condition::any(vec![(self.make)(thing), (other.make)(thing)]),
@@ -531,23 +571,55 @@ fn compare<O: Model, A>(
 }
 
 macro_rules! comparisons {
-    ($($(#[$doc:meta])* $name:ident => $op:ident),* $(,)?) => {$(
-        $(#[$doc])*
-        #[must_use]
-        pub fn $name(self, value: impl Arg<A::Domain, Owner::Schema>) -> Cond<Owner> {
-            compare(self, ValueComparator::$op, value.__value())
-        }
-    )*};
+    ([$($bound:ident)?], $($(#[$doc:meta])* $name:ident => $op:ident),* $(,)?) => {
+        impl<Owner: Model, A: QueryValued $(+ $bound)?> FieldToken<Owner, A> {$(
+            $(#[$doc])*
+            #[must_use]
+            pub fn $name(self, value: impl Arg<A::Domain, Owner::Schema>) -> Cond<Owner> {
+                compare(self, ValueComparator::$op, value.__value())
+            }
+        )*}
+
+        impl<D $(: $bound)?, S> Expr<D, S> {$(
+            $(#[$doc])*
+            #[must_use]
+            pub fn $name<M: Model<Schema = S>>(self, value: impl Arg<D, S>) -> Cond<Binding<M>> {
+                let (right, fault) = value.__value();
+                let condition = self.value.compare(ValueComparator::$op, &right);
+                Cond::new(move |_| condition.clone(), self.fault.and(&fault))
+            }
+        )*}
+    };
 }
 
-impl<Owner: Model, A: QueryValued> FieldToken<Owner, A> {
-    comparisons!(
-        /// The field equals `value`.
-        eq => Equal,
-        /// The field differs from `value`.
-        ne => NotEqual,
-    );
+comparisons!([],
+    /// Equals `value`.
+    eq => Equal,
+    /// Differs from `value`.
+    ne => NotEqual,
+);
+comparisons!([OrderedValued],
+    /// Is less than `value`.
+    lt => Less,
+    /// Is at most `value`.
+    le => LessOrEqual,
+    /// Is greater than `value`.
+    gt => Greater,
+    /// Is at least `value`.
+    ge => GreaterOrEqual,
+);
+comparisons!([TextValued],
+    /// Contains `value`.
+    contains => Contains,
+    /// Starts with `value`.
+    starts_with => StartsWith,
+    /// Ends with `value`.
+    ends_with => EndsWith,
+    /// Matches the regular expression `value`.
+    like => Like,
+);
 
+impl<Owner: Model, A: QueryValued> FieldToken<Owner, A> {
     /// Sort by this field, largest first.
     #[must_use]
     pub fn desc(self) -> SortKey<Owner> {
@@ -557,32 +629,6 @@ impl<Owner: Model, A: QueryValued> FieldToken<Owner, A> {
             marker: PhantomData,
         }
     }
-}
-
-impl<Owner: Model, A: QueryValued + OrderedValued> FieldToken<Owner, A> {
-    comparisons!(
-        /// The field is less than `value`.
-        lt => Less,
-        /// The field is at most `value`.
-        le => LessOrEqual,
-        /// The field is greater than `value`.
-        gt => Greater,
-        /// The field is at least `value`.
-        ge => GreaterOrEqual,
-    );
-}
-
-impl<Owner: Model, A: QueryValued + TextValued> FieldToken<Owner, A> {
-    comparisons!(
-        /// The field contains `value`.
-        contains => Contains,
-        /// The field starts with `value`.
-        starts_with => StartsWith,
-        /// The field ends with `value`.
-        ends_with => EndsWith,
-        /// The field matches the regular expression `value`.
-        like => Like,
-    );
 }
 
 impl<Owner: Model, Players> RoleToken<Owner, Players> {
@@ -715,12 +761,19 @@ impl<M: ThingModel> Binding<M, Many> {
 impl<M: Model, C> Binding<M, C> {
     /// The same binding, also satisfying `condition`.
     #[must_use]
-    pub fn where_<O: Model>(self, condition: Cond<O>) -> Self
+    pub fn where_<O>(self, condition: Cond<O>) -> Self
     where
-        M: NominalUpcast<O>,
+        Cond<O>: Into<Cond<Binding<M>>>,
     {
+        let condition = condition.into();
         let thing = self.thing.and((condition.make)(&self.thing));
         Self::from_thing(thing, self.fault.and(&condition.fault))
+    }
+
+    /// This binding as a generated schema function's thing argument.
+    #[doc(hidden)]
+    pub fn __function_argument(&self) -> (Value, Fault) {
+        (Value::thing(&self.thing), self.fault.clone())
     }
 
     /// This binding's value of `field`; generated field accessors.

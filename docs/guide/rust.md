@@ -201,6 +201,23 @@ A field of that optional model can be `None` when the model or its field is
 absent. Multi-valued fields are available on the hydrated model. Selecting a
 scalar after a write reports `query_plan_step_write_value`.
 
+Generated schema functions take a binding by reference for a thing parameter
+and a literal or expression for a scalar parameter. A binding of a subtype
+also works. The call returns an `Expr` in the function's scalar domain.
+
+```rust
+let person = Person::all();
+let score = qualifying_score(&person, 1);
+let matches = person.clone().where_(score.clone().gt(10));
+let rows: Vec<(Person, i64)> = db.read(select((&matches, score))).await?;
+```
+
+Only a single required built-in scalar result has a step callable.
+Thing, tuple and stream results have no step callable.
+Compare a call in the root conjunction. Passing a field directly to a scalar
+parameter currently raises TypeDB error `REP35`. A function result used as
+the value of `set` reports `query_plan_step_write_multiplies`.
+
 An insert column is selected inside a `plan((..))` that inserts it first,
 and using the selection as a standalone plan is a compile error. A joined
 plan that omits the insert named by the column reports `query_plan_step_not_created`.

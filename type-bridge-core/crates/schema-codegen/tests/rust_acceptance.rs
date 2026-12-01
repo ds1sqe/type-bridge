@@ -4707,7 +4707,7 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
         (
             "other-model-condition",
             "let _ = Counter::where_(Person::SCORE.gt(1));",
-            "mismatched types",
+            "NominalUpcast",
         ),
         (
             "unordered-comparison",
@@ -4832,7 +4832,7 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
         (
             "family-with-a-subtype-condition",
             "let _ = Party::all().where_(Employee::RANK.gt(1));",
-            "mismatched types",
+            "NominalUpcast",
         ),
         (
             "exact-without-a-family",
@@ -4903,6 +4903,26 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "groups-before-another-step",
             "let _ = plan((Person::all().group_by(Person::SCORE).reduce((count(),)), counter.delete()));",
             "is not a step",
+        ),
+        (
+            "function-unrelated-thing",
+            "let _ = qualifying_score(&counter, 1);",
+            "or one of its subtypes",
+        ),
+        (
+            "function-foreign-thing",
+            "let _ = qualifying_score(&foreign::Person::all(), 1);",
+            "NominalUpcast",
+        ),
+        (
+            "function-wrong-literal",
+            "let _ = qualifying_score(&person, true);",
+            "of the same package",
+        ),
+        (
+            "function-result-wrong-comparison",
+            "let score = qualifying_score(&person, 1); let _ = person.where_(score.eq(true));",
+            "of the same package",
         ),
         (
             "select-multi-valued-field",

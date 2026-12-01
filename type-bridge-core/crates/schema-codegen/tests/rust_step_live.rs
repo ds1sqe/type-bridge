@@ -18,6 +18,7 @@ attributes:
   balance: { value: decimal }
   title: { value: string }
   subtitle: { value: string }
+  score: { value: integer }
   starts: { value: datetime-tz }
 entities:
   person:
@@ -39,6 +40,7 @@ entities:
     owns:
       title: { key: true }
       nickname: {}
+      score: {}
   report:
     sub: document
     owns:
@@ -63,17 +65,32 @@ plays:
   document:
     ownership:
       owned: {}
+functions:
+  qualifying-score:
+    parameters:
+      - { name: document, type: document }
+      - { name: minimum, type: integer }
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          $document has score $attribute;
+          let $score = $attribute;
+          $score >= $minimum;
+        return first $score;
 ";
 const DEFINE: &str = "define attribute person-id, value string; attribute nickname, value string; \
     attribute tag, value string; attribute balance, value decimal; attribute title, value string; \
-    attribute subtitle, value string; attribute starts, value datetime-tz; \
+    attribute subtitle, value string; attribute starts, value datetime-tz; attribute score, value integer; \
     entity person, owns person-id @key, owns nickname @card(0..5), owns tag @card(1..3), \
     owns balance @card(0..1), plays ownership:owner; \
     entity employee sub person; entity company, owns person-id @key, plays ownership:owner; \
-    entity appointment, owns starts @key; entity document @abstract, owns title @key, owns nickname, plays ownership:owned; \
+    entity appointment, owns starts @key; entity document @abstract, owns title @key, owns nickname, owns score, plays ownership:owned; \
     entity report sub document, owns subtitle @card(1..1), owns tag @card(1..3); \
     entity memo sub document; entity letter sub memo; \
-    relation ownership, relates owner @card(1..1), relates owned @card(1..1);";
+    relation ownership, relates owner @card(1..1), relates owned @card(1..1); \
+    fun qualifying-score($document: document, $minimum: integer) -> integer: \
+    match $document has score $attribute; let $score = $attribute; $score >= $minimum; return first $score;";
 const PROFILE: &str = "typedb-3.13.6/v1";
 
 const CONSUMER: &str = r##"use models::*;
@@ -224,6 +241,24 @@ async fn proxy(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<typ
     Ok(type_bridge::Connection::Proxy(remote))
 }
 
+async fn schema_functions(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()> {
+    db.write(Letter::insert_many([
+        Letter::insert("a").score(10), Letter::insert("b").score(30), Letter::insert("c"),
+    ])).await?;
+
+    let doc = Document::all();
+    let call = qualifying_score(&doc, 1);
+    let filtered = doc.clone().where_(call.clone().gt(10));
+    let rows = db.read(select((&filtered, call))).await?;
+    assert!(matches!(&rows[..], [(DocumentFamily::Letter(letter), 30)] if letter.title().value() == "b"));
+
+    let letter = Letter::all();
+    let nested = qualifying_score(&letter, qualifying_score(&letter, 30));
+    let filtered = letter.clone().where_(nested.clone().ge(letter.score()));
+    assert_eq!(db.read(select((filtered.title(), nested))).await?, [("b".to_owned(), 30)]);
+    Ok(())
+}
+
 async fn value_columns(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()> {
     db.write(Letter::insert_many([Letter::insert("a").nickname("draft"), Letter::insert("b")])).await?;
     let documents = Document::all();
@@ -273,6 +308,8 @@ async fn main() -> type_bridge::Result<()> {
     let case = std::env::args().nth(1);
     let outcome = tokio::spawn(async move {
         match case.as_deref() {
+            Some("functions-direct") => schema_functions(type_bridge::Connection::Direct(db)).await?,
+            Some("functions-proxy") => schema_functions(proxy(&db).await?).await?,
             Some("bulk-direct") => bulk(type_bridge::Connection::Direct(db)).await?,
             Some("bulk-proxy") => bulk(proxy(&db).await?).await?,
             Some("values-direct") => value_columns(type_bridge::Connection::Direct(db)).await?,
@@ -281,6 +318,12 @@ async fn main() -> type_bridge::Result<()> {
                 db.write(Memo::insert("m1")).await?;
                 let rows: Vec<DocumentFamily> = db.write(Document::all().set(Document::NICKNAME, "revised")).await?;
                 assert!(matches!(&rows[..], [DocumentFamily::Memo(_)]));
+            }
+            Some("function-field") => {
+                db.write(Letter::insert("a").score(10)).await?;
+                let letter = Letter::all();
+                let call = qualifying_score(&letter, letter.score());
+                assert_eq!(db.read(select((call,))).await?, [(10,)]);
             }
             Some("optional-sort") => {
                 db.write(Person::insert("p1", ["t1"]).balance(Decimal::try_new("1").unwrap())).await?;
@@ -373,6 +416,19 @@ fn bulk_rows_answer_in_input_order_on_both_routes() {
 fn selected_values_answer_on_both_routes() {
     run_consumer(&["values-direct"]);
     run_consumer(&["values-proxy"]);
+}
+
+#[test]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+fn scalar_schema_functions_answer_on_both_routes() {
+    run_consumer(&["functions-direct"]);
+    run_consumer(&["functions-proxy"]);
+}
+
+#[test]
+#[ignore = "waiting on 12.2d: bind an attribute's value before passing it to a scalar function parameter"]
+fn function_scalar_field_waiting_on_12_2d() {
+    run_consumer(&["function-field"]);
 }
 
 #[test]

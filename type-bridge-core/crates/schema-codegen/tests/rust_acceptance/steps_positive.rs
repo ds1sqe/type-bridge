@@ -37,6 +37,12 @@ fn main() {
     explained(&person);
     let after_write = plan((person.set(Person::SCORE, 3), select((&person, person.identifier()))));
     assert_eq!(after_write.explain().unwrap_err().code().as_str(), "query_plan_step_write_value");
+    let score = qualifying_score(&person, 1);
+    explained(&person.clone().where_(score.clone().gt(1).and(Person::SCORE.gt(0))));
+    let disjunction = person.clone().where_(Person::SCORE.gt(0).or(score.clone().eq(1)));
+    assert_eq!(disjunction.explain().unwrap_err().code().as_str(), "query_plan_function_in_negation");
+    let write = person.set(Person::SCORE, score);
+    assert_eq!(write.explain().unwrap_err().code().as_str(), "query_plan_step_write_multiplies");
     let clear = person.set(Person::NICKNAME, None);
     let _: PhantomData<Vec<Person>> = out(&clear);
     explained(&clear);

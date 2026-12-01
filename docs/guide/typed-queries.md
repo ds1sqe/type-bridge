@@ -68,7 +68,7 @@ let rows: Vec<(Person, Employment)> = db
 ```
 
 Rust plans are typed step values ([Rust Client](rust.md#plans)): a
-binding's conditions are field-token comparisons, and its fields
+binding accepts field-token and expression comparisons. Its fields
 (`person.age()`) come from the generated `PersonFields` trait. Building a
 plan is infallible; an invalid literal is reported by `explain` or when the
 plan is fired, before any provider call.
@@ -83,6 +83,37 @@ relation that owns `x` and relates `x` exposes the field as `x` and the role as
 Bindings, field tokens, role tokens, predicates, selections, and queries are
 immutable and carry one projection identity. Cross-package composition fails
 before execution.
+
+### Scalar schema functions
+
+Pass a binding as a thing argument. A scalar argument can be a literal or
+another call, so calls can nest. Select the result in the function's
+declared scalar domain.
+
+=== "Python"
+
+    ```python
+    person = Person.all()
+    score = functions.qualifying_score(person, 1)
+    rows = db.read(select(functions.qualifying_score(person, score)))
+    ```
+
+=== "TypeScript"
+
+    ```ts
+    const person = Person.all();
+    const score = qualifyingScore(person, 1n);
+    const rows = await db.read(select(qualifyingScore(person, score)));
+    ```
+
+=== "Rust"
+
+    ```rust
+    let person = Person::all();
+    let score = qualifying_score(&person, 1);
+    let rows: Vec<(i64,)> =
+        db.read(select((qualifying_score(&person, score),))).await?;
+    ```
 
 ### Comparison domains
 

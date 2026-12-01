@@ -64,6 +64,12 @@ fn emits_exact_deterministic_single_dependency_crate() {
             "typebridge/migration-history.json",
         ]),
     );
+    let steps = std::str::from_utf8(first.get("src/steps.rs").unwrap()).unwrap();
+    assert!(steps.contains("pub fn qualifying_score("));
+    assert!(
+        !steps.contains("find_events"),
+        "stream returns have no step callable"
+    );
     let schema = String::from_utf8(first.get("src/schema.rs").unwrap().to_vec()).unwrap();
     assert!(schema.contains("pub fn open_migration_catalog()"));
     assert!(schema.contains("include_bytes!(\"../typebridge/migration-history.json\")"));

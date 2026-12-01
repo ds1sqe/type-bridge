@@ -6,13 +6,16 @@
 //! methods on them are traits (`{Model}Fields`, `{Model}Insert`) that
 //! `use <package>::*` brings into scope.
 use super::render::{
-    concrete_descendants, facet_error, header, model, role_owner_and_union, scalar_type,
+    concrete_descendants, facet_error, header, model, render_rustdoc, required_scalar_result,
+    role_owner_and_union, rust_literal, scalar_type,
 };
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::id::{TypeId, TypeKind};
-use type_bridge_contract::projection::{ModelProjection, ProjectedContainer, RuntimeProjection};
+use type_bridge_contract::projection::{
+    FunctionProjection, ModelProjection, ProjectedContainer, ProjectedTypeRef, RuntimeProjection,
+};
 use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::value::ValueTypeTag;
 
@@ -60,7 +63,56 @@ pub(super) fn render(projection: &RuntimeProjection) -> Result<String, Diagnosti
         let model = model(projection, id)?;
         render_model(&mut output, projection, model)?;
     }
+    for function in projection.functions().values() {
+        if let Some(result) = required_scalar_result(function.returns()) {
+            render_function(&mut output, projection, function, result)?;
+        }
+    }
     Ok(output)
+}
+
+fn render_function(
+    output: &mut String,
+    projection: &RuntimeProjection,
+    function: &FunctionProjection,
+    result: ValueTypeTag,
+) -> Result<(), Diagnostic> {
+    let mut parameters = Vec::new();
+    let mut args = Vec::new();
+    for parameter in function.parameters() {
+        let name = parameter.target_name().as_str();
+        match parameter.type_ref() {
+            ProjectedTypeRef::Model(m)
+                if matches!(m.id().kind(), TypeKind::Entity | TypeKind::Relation) =>
+            {
+                let model = model(projection, m.id())?.target_name().as_str();
+                parameters.push(format!("{name}: &type_bridge::step::Binding<impl type_bridge::__codegen::NominalUpcast<crate::{model}, Schema = crate::AppSchema>, impl ::core::marker::Sized>"));
+                args.push(format!("{name}.__function_argument()"));
+            }
+            ProjectedTypeRef::Scalar(domain) => {
+                parameters.push(format!(
+                    "{name}: impl type_bridge::step::Arg<{}, crate::AppSchema>",
+                    scalar_type(*domain)
+                ));
+                args.push(format!("{name}.__value()"));
+            }
+            _ => return Ok(()),
+        }
+    }
+    if let Some(doc) = crate::documentation_annotation(function.annotations()) {
+        render_rustdoc(output, doc);
+    }
+    let label = function.id().label().as_str();
+    let _ = writeln!(
+        output,
+        "/// Call the scalar schema function `{label}` in a step expression.\npub fn {}({}) -> type_bridge::step::Expr<{}, crate::AppSchema> {{ type_bridge::step::Expr::__function({}, [{}]) }}",
+        function.target_name().as_str(),
+        parameters.join(", "),
+        scalar_type(result),
+        rust_literal(label),
+        args.join(", ")
+    );
+    Ok(())
 }
 
 fn render_model(
@@ -131,7 +183,7 @@ fn render_model(
         }
         let _ = writeln!(
             output,
-            "/// Every `{name}` and its subtypes, read as [`{row}`].\npub fn all() -> type_bridge::step::Binding<{row}> {{ type_bridge::step::Binding::__all() }}\n/// Every matching `{name}` or subtype.\npub fn where_(condition: type_bridge::step::Cond<{name}>) -> type_bridge::step::Binding<{row}> {{ Self::all().where_(condition) }}"
+            "/// Every `{name}` and its subtypes, read as [`{row}`].\npub fn all() -> type_bridge::step::Binding<{row}> {{ type_bridge::step::Binding::__all() }}\n/// Every matching `{name}` or subtype.\npub fn where_(condition: impl Into<type_bridge::step::Cond<type_bridge::step::Binding<{row}>>>) -> type_bridge::step::Binding<{row}> {{ Self::all().where_(condition.into()) }}"
         );
     }
     if concrete && family.is_some() {

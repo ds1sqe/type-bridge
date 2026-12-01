@@ -127,7 +127,7 @@ fn function_call_domain_is_static(
     person: type_bridge::__legacy::Binding<AppSchema, Person>,
     wrong_domain: &type_bridge::__legacy::FunctionCall<AppSchema, bool>,
 ) {
-    let _ = qualifying_score(session, person, wrong_domain);
+    let _ = __legacy::qualifying_score(session, person, wrong_domain);
 }
 
 fn main() {

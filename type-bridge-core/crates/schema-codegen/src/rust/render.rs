@@ -1751,6 +1751,16 @@ fn render_structs(projection: &RuntimeProjection) -> Result<String, Diagnostic> 
     Ok(output)
 }
 
+pub(super) fn required_scalar_result(returns: &FunctionReturnProjection) -> Option<ValueTypeTag> {
+    let FunctionReturnProjection::Scalar(element) = returns else {
+        return None;
+    };
+    match element.type_ref() {
+        ProjectedTypeRef::Scalar(domain) if !element.optional() => Some(*domain),
+        _ => None,
+    }
+}
+
 fn render_functions(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
     let mut output = String::from(header());
     if projection.emission().functions().is_empty() {
@@ -1772,16 +1782,7 @@ fn render_functions(projection: &RuntimeProjection) -> Result<String, Diagnostic
                 .collect::<Result<Vec<_>, _>>()?,
         );
         let returns = function_return_type(projection, function.returns())?;
-        let supported_return = match function.returns() {
-            FunctionReturnProjection::Scalar(element) if !element.optional() => {
-                if let ProjectedTypeRef::Scalar(domain) = element.type_ref() {
-                    Some(*domain)
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        };
+        let supported_return = required_scalar_result(function.returns());
         let supported = supported_return.is_some()
             && function.parameters().iter().all(|parameter| {
                 matches!(
@@ -2686,11 +2687,11 @@ fn option_u64(value: Option<u64>) -> String {
     value.map_or_else(|| "None".to_owned(), |value| format!("Some({value})"))
 }
 
-fn rust_literal(value: &str) -> String {
+pub(super) fn rust_literal(value: &str) -> String {
     format!("{value:?}")
 }
 
-fn render_rustdoc(output: &mut String, documentation: &str) {
+pub(super) fn render_rustdoc(output: &mut String, documentation: &str) {
     render_indented_rustdoc(output, "", documentation);
 }
 

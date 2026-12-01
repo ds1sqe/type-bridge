@@ -138,10 +138,10 @@ fn projected_function_call_compiles<Target: type_bridge::__legacy::query::QueryT
     minimum_value: &Score,
 ) -> type_bridge::Result<()> {
     let minimum: IntegerInput = integer_input(session, minimum_value)?;
-    let score: IntegerCall = qualifying_score(session, person, &minimum)?;
+    let score: IntegerCall = __legacy::qualifying_score(session, person, &minimum)?;
     let predicate = score.ge_field(person.field(Person::SCORE));
     let _ = session.select(person).where_(predicate);
-    let nested = qualifying_score(session, person, &score)?;
+    let nested = __legacy::qualifying_score(session, person, &score)?;
     let _ = score.ge_call(&nested)?;
     Ok(())
 }
