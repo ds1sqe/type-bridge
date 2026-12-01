@@ -1766,7 +1766,7 @@ fn render_functions(projection: &RuntimeProjection) -> Result<String, Diagnostic
     if projection.emission().functions().is_empty() {
         return Ok(output);
     }
-    output.push_str("use crate::read::*;\n#[allow(unused_imports)]\nuse crate::reference::*;\nuse crate::runtime::*;\nuse crate::schema::AppSchema;\n#[allow(unused_imports)]\nuse crate::structs::*;\n\n");
+    output.push_str("use crate::*;\n\n");
     let mut emitted_inputs = BTreeSet::new();
     let mut emitted_calls = BTreeSet::new();
     for id in projection.emission().functions() {

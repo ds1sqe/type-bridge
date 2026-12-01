@@ -72,6 +72,7 @@ remains `type` in Python. If escaping collides with another declared member,
 generation reports the collision during `schema check`; rename the field.
 Model names that collide with runtime exports also append `_` (`Query_` in
 Python/TypeScript, `None_` in Rust, and `queryzk` after a C package prefix). Existing valid names keep their bytes.
+Rust schema functions that share a step function's name also append `_`, so `count` and `select` become `count_` and `select_`.
 
 Python, TypeScript, and Rust can reject names that become identical after
 target conversion or keyword escaping. Use `type-names` for model-name

@@ -349,6 +349,7 @@ impl<'a> ProjectionNamer<'a> {
                 .chain(TYPESCRIPT_PUBLIC_SCHEMA_NAMES)
                 .copied()
                 .collect(),
+            BindingTarget::Rust => RUST_TYPE_RESERVED_NAMES.to_vec(),
             _ => return self.member_identifier(label),
         };
         let mut name = self.member_identifier(label)?.as_str().to_owned();
@@ -367,6 +368,8 @@ impl<'a> ProjectionNamer<'a> {
         });
         if self.target == BindingTarget::Python {
             python_identifier(name)
+        } else if self.target == BindingTarget::Rust {
+            rust_identifier(name)
         } else {
             typescript_identifier(name)
         }

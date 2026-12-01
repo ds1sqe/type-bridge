@@ -46,6 +46,7 @@ fn main() {
     let person = Person::get("P1");
     let _: PhantomData<Option<Person>> = out(&person);
     explained(&person);
+    explained(&select((&person, count_(&person), select_())));
     let after_write = plan((person.set(Person::SCORE, 3), select((&person, person.identifier()))));
     assert_eq!(after_write.explain().unwrap_err().code().as_str(), "query_plan_step_write_value");
     let score = qualifying_score(&person, 1);

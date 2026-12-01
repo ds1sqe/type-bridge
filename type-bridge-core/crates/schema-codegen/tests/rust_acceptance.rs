@@ -176,7 +176,7 @@ fn pristine_generated_rust_passes_strict_clippy_as_consumer_test_modules() {
 }
 
 #[test]
-fn runtime_type_names_escape_before_strict_consumer_clippy() {
+fn runtime_names_escape_before_strict_consumer_clippy() {
     assert_pristine_consumer_clippy(&emit_from_source(
         r"format: typebridge.schema/v2
 attributes:
@@ -185,6 +185,10 @@ entities:
   hydrated-player: {owns: [none]}
   into-encoded-scalar: {}
   option: {}
+functions:
+  materialize-model-for-test:
+    returns: { stream: [integer] }
+    body: { typeql: 'match let $x = 42; return { $x };' }
 ",
     ));
 }
@@ -3448,19 +3452,6 @@ entities:
             ["complete materializer", "complete field"],
         ),
         (
-            "feature-gated helper versus function",
-            r#"format: typebridge.schema/v2
-functions:
-  materialize-model-for-test:
-    returns: { stream: [integer] }
-    body: { typeql: "match let $x = 42; return first $x;" }
-"#,
-            [
-                "generated Rust runtime export `materialize_model_for_test`",
-                "function",
-            ],
-        ),
-        (
             "implementation-local prefix versus key",
             r#"format: typebridge.schema/v2
 attributes:
@@ -4664,6 +4655,19 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
     let source = include_str!("acceptance/schema.yaml").replace(
         "entities:\n",
         "entities:\n  alarm: { sub: clock }\n  clock:\n    owns:\n      val_datetime_tz: { key: true }\n      score: { card: { min: 0, max: 3 } }\n",
+    );
+    let source = source.replace(
+        "functions:\n",
+        r"functions:
+  count:
+    parameters: [{ name: person, type: person }]
+    returns: { scalar: integer }
+    body: { typeql: 'match $person has score $s; let $v = $s; return first $v;' }
+  select:
+    parameters: []
+    returns: { scalar: integer }
+    body: { typeql: 'match $p isa person; return count;' }
+",
     );
     let package = emit_from_source(&source);
     write_package(&package, &stage.path().join("generated"));
