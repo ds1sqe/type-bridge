@@ -25,6 +25,14 @@ Generated `all()`, `where_(..)` and keyed `get(..)` include subtypes.
 A parent returns its family enum, with a variant for the concrete model.
 Use `exact()` on a concrete parent to read only its own model.
 
+A standalone `Item::put(..)` returns `Vec<Item>`. Use `set(F, None)` to clear
+an optional field. Concrete entities with only scalar fields also provide
+`Item::insert_many([Item::insert(..), ..])` and
+`Item::put_many([Item::put(..), ..])`. Inspect the provider statements with
+`plan.explain()?.text()`. In migration callbacks, `tx.read(plan).await?` and
+`tx.write(plan).await?` use the migration's transaction. Bulk plans require a
+staged write transaction.
+
 The generated crate embeds its verified authority and never reads the separate
 generic-server authority artifact.
 

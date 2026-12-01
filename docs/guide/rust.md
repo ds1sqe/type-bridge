@@ -2,7 +2,7 @@
 
 TypeBridge 3.0 ships a public, generated-schema Rust application surface:
 plans as typed step values, typed transactions and one-exchange remote
-execution, with the same answers as the Python and TypeScript bindings.
+execution. A plan returns the same Rust type directly and over the proxy.
 Rust 1.88 or newer is required.
 
 ## Distribution
@@ -39,8 +39,9 @@ type-bridge --manifest typebridge.yaml schema generate
 
 The Rust output is an ordinary application-owned crate. It contains the model
 types and their step functions (`get`, `all`, `where_`, `insert`, `put`,
-`exact`), type/field/role tokens, schema fingerprints, canonical compiled
-authority, and the owner-branded `SCHEMA` package used at connection time.
+`exact`, and bulk writes on all-scalar entities), type/field/role tokens,
+schema fingerprints, canonical compiled authority, and the owner-branded
+`SCHEMA` package used at connection time.
 Its plans need no external JSON authority.
 Regenerate the crate whenever the canonical Split-YAML schema changes; do not
 hand-edit generated code.
@@ -233,9 +234,15 @@ async fn buy(db: &Database<AppSchema>) -> type_bridge::Result<bool> {
 
 `plan.explain()` returns the program the plan lowers to, without a
 connection: the statements, their kinds and their parameters, the same
-program a fired plan sends. A plan's invalid literal (a string over the
-limit, a token of another package) is reported by `explain` or when the
-plan is fired, before any I/O.
+program a fired plan sends. Use `.text()` to print the provider statements in
+dispatch order.
+
+```rust
+println!("{}", purchase("O1").explain()?.text());
+```
+
+A plan's invalid literal (a string over the limit, a token of another package)
+is reported by `explain` or when the plan is fired, before any I/O.
 
 ## Plan types
 
@@ -275,7 +282,9 @@ let items = db.write(Item::put_many([Item::put("I1"), Item::put("I1")])).await?;
 ```
 
 Fire a bulk plan with `db.write` or stage it in a write transaction.
-A migration callback rejects it with `plan_batch_requires_staging`.
+In a migration callback, `tx.read(plan).await?` and `tx.write(plan).await?`
+run step plans in the migration's transaction. Bulk writes there return
+`plan_batch_requires_staging`.
 
 ## Transactions
 

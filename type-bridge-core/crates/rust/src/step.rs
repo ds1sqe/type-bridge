@@ -10,7 +10,14 @@
 //! [`collect`] column with each row's matches. Nothing is sent until the
 //! plan is fired with `read` or `write` on a connection, or staged in a
 //! [`Transaction`]; the plan's type says what comes back.
-//! [`IntoPlan::explain`] shows the program without a connection.
+//! Generated `all`, `where_` and keyed `get` include subtypes. A concrete
+//! parent also has `exact()`. Use `set(F, None)` to clear an optional field.
+//! A standalone `put` answers every matching model as a vector. On concrete
+//! entities with only scalar fields, `insert_many` and `put_many` take literal
+//! rows of the same verb and answer their models in input order.
+//! [`IntoPlan::explain`] shows the program without a connection. Call
+//! [`ExecutionProgramExplanation::text`] for its provider statements in
+//! dispatch order.
 //!
 //! The values are recorded through the core's step list
 //! (`type_bridge_contract::query_steps`); every literal travels as a plan

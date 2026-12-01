@@ -149,7 +149,9 @@ fn the_purchase_records_the_core_calls_it_spells() {
     let typed = purchase("O1").explain().expect("typed explains");
     assert_eq!(
         typed.canonical_bytes().unwrap(),
-        native_purchase::native_purchase::<Shop>("O1"),
+        native_purchase::native_purchase::<Shop>("O1")
+            .canonical_bytes()
+            .unwrap(),
         "the typed purchase is the native step purchase"
     );
 }

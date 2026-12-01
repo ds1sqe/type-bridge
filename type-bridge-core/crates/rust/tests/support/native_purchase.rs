@@ -9,9 +9,11 @@ use type_bridge_contract::query_plan::ArithOp;
 use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
 
-/// The canonical explanation bytes of buying item `I1` for account `A1`
+/// The native program explanation for buying item `I1` for account `A1`
 /// as `order`: take one from stock, charge the price, record the purchase.
-pub fn native_purchase<S: type_bridge::schema::PlanSchema>(order: &str) -> Vec<u8> {
+pub fn native_purchase<S: type_bridge::schema::PlanSchema>(
+    order: &str,
+) -> type_bridge::step::ExecutionProgramExplanation {
     let attribute = |name| AttributeId::new(name).unwrap();
     let entity = |name| TypeId::new(TypeKind::Entity, name).unwrap();
     let relation = TypeId::new(TypeKind::Relation, "purchase").unwrap();
@@ -53,6 +55,4 @@ pub fn native_purchase<S: type_bridge::schema::PlanSchema>(order: &str) -> Vec<u
         .expect("the native purchase builds")
         .explain()
         .expect("the native purchase explains")
-        .canonical_bytes()
-        .expect("the explanation encodes")
 }

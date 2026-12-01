@@ -111,6 +111,8 @@ Cartesian product and `select(...)` for a typed tuple. The [model guide](models.
 shows collection, windows and reductions. The [Python upgrade guide](upgrade-3.0.md#python-generated-model-steps)
 pages a root binding before collecting its children.
 
+Generated Rust step plans use the same core validation and execution.
+
 ## Bounded reachability
 
 Python's `reachable(left, right, Relation, Relation.from_role, Relation.to_role,
@@ -342,9 +344,10 @@ Snapshot overhead is measured and documented; it is not subject to a +10% gate.
 
 ### Generated plan authoring
 
-TypeScript and Rust author plans with `Plan.build`. C uses a plan opened by
-the generated package. Handles belong to their plan. Comparisons and
-assignments forward to the shared Rust builder. Caller literals become
+TypeScript uses `Plan.build` to author plans. C uses a plan opened by
+the generated package. Handles belong to their plan. Rust composes generated
+steps with `plan((..))`. Comparisons and assignments forward to the shared
+Rust builder. Caller literals become
 typed `given` columns; see the
 [implicit input naming rule](../reference/query-plan.md#implicit-input-names).
 Building and inspecting a plan performs no database I/O. Staging defers its
@@ -540,10 +543,9 @@ arguments; optional fields may be omitted.
 === "Rust"
 
     ```rust
-    // No bulk insert yet: stage one literal insert per row.
-    let staged = tx.stage(Item::insert("I2").price(3))?; // Staged<Item>
+    let staged = tx.stage(Item::insert_many([Item::insert("I2").price(3)]))?;
     tx.commit().await?;
-    let item = staged.result()?; // Item
+    let items: Vec<Item> = staged.result()?;
     ```
 
 === "C"
@@ -594,7 +596,8 @@ Returned rows outlive the plan. See [C plan lifetimes](c.md#read-rows).
 `fetch(thing, roles)` is the document terminal in every plan builder. It
 returns the thing's IID, exact type and all stored attributes, plus the
 players of its listed roles. Bare TypeScript roles are required; `[role, false]`
-permits an absent player. Rust uses `FetchRole::new(role, required)`.
+permits an absent player. Rust step plans fetch the roles needed to
+hydrate the generated model.
 A read answers `Documents`; a write with an explicit fetch answers the same
 documents after its writes. Writes without a terminal still answer `Matched`.
 
@@ -620,8 +623,9 @@ For Python, read the bound model with `db.read(Item.get(sku))`.
 ```
 
 Stage the built plan on a read transaction and commit it. TypeScript's `result()`
-returns `{ kind: "documents", documents }`; Rust's `get()` returns
-`PlanAnswer::Documents`. C reads a statement's models through its
+returns `{ kind: "documents", documents }`. The Rust conformance producer checks
+the core document answer. In application code, a staged Rust step plan returns typed
+models through `result()`. C reads a statement's models through its
 [rows](c.md#read-rows).
 
 #### 2. Plan
@@ -681,8 +685,9 @@ documents; generated model hydration belongs to the typed facade.
 ### Staged transactions over the proxy
 
 In Python stage writes inside `with db.write() as tx`; exiting the block
-commits them together. TypeScript uses `ProxyConnection.transaction(kind)`
-and Rust uses `ProxyDatabase::transaction(options)`. The commit sends the whole stack as one
+commits them together. TypeScript uses `ProxyConnection.transaction(kind)`.
+Rust opens a proxy transaction with `read_transaction().await?` or `write_transaction().await?`, stages plans with
+`stage`, then commits. The commit sends the whole stack as one
 `typebridge.query-remote-request/v3` envelope to `POST /v3/staged`; the server
 runs it on one TypeDB transaction and returns a signed reply that the SDK
 verifies before resolving any answer. Answers and typed failures are the same
@@ -828,15 +833,13 @@ authenticated TLS.
 | SDK | Proxy fingerprint | Download | Plan authority from bytes | Package fingerprint |
 | --- | --- | --- | --- | --- |
 | TypeScript | `await proxy.authorityFingerprint()` | `await proxy.schemaAuthority()` | `PlanAuthority.fromSchemaAuthority(bytes, fingerprint)` | `authority.authorityFingerprint` |
-| Rust | `proxy.authority_fingerprint().await?` | `proxy.schema_authority().await?` | `SchemaAuthority::from_bytes(&bytes, &fingerprint)?`, then `Plan::decode(&plan, &authority)?` | `package.authority_fingerprint()?` |
+| Rust | `proxy.authority_fingerprint().await?` | `proxy.schema_authority().await?` | `SchemaAuthority::from_bytes(&bytes, &fingerprint)?` | `package.authority_fingerprint()?` |
 | C | `type_bridge_proxy_connection_authority_fingerprint` | `type_bridge_proxy_connection_schema_authority` | `type_bridge_schema_authority_open` (C decodes no plan bytes) | `type_bridge_schema_package_authority_fingerprint` |
 
 TypeScript stages plans built under such an authority on a
-staged transaction. Rust decodes canonical plan bytes into an unbound plan;
-opening a Rust proxy transaction still binds a generated package. Rust's
-`Plan::decode` refuses a plan built under another authority with
-`query_plan_managed_semantic_mismatch`. These are opt-in client checks: a
-proxy does not compare fingerprints.
+staged transaction. Rust step plans use the authority of their generated
+package. Fingerprint checks are opt-in for clients. The proxy does not
+compare fingerprints.
 
 A plan built under the downloaded authority has the same canonical bytes,
 managed semantics and answers as the same plan built under the generated

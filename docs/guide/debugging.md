@@ -41,7 +41,7 @@ Inspect a generated step before firing it. For example, a person lookup needs no
     // A step plan explains as its program, without a connection.
     let explanation = plan.explain()?;
     println!("{}", String::from_utf8(explanation.canonical_bytes()?)?);
-    println!("{} steps", explanation.steps.len());
+    println!("{}", explanation.text()); // Provider statements in dispatch order.
     ```
 
 === "C"
@@ -118,8 +118,9 @@ contains the provider plans in execution order.
                                            &text, &diagnostics);
     ```
 
-`Plan.explain()` keeps its single-plan shape and still refuses split bulks and
-model-row plans with `plan_batch_split`. `Plan.explain_program()`
+For recording-based plans, `Plan.explain()` keeps its single-plan shape and
+still refuses split bulks and model-row plans with `plan_batch_split`.
+`Plan.explain_program()`
 (`explainProgram()` in TypeScript) returns the structured program
 explanation for every plan, including those.
 

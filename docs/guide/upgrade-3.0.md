@@ -407,7 +407,7 @@ are no longer part of the public API. See [Rust Client](rust.md#plans).
 | `Item::insert(p, Item::new("M1").price(3))` | `Item::insert("M1").price(3)` |
 | `Item::insert_many(p, rows_of_ItemNew)` | `Item::insert_many(rows_of_Item::insert(..))` |
 | `db.entities::<Item>().insert(x).await?` | `db.write(Item::insert(..)).await?` |
-| `db.entities::<Item>().filter()?.iid(i)?.all()` | `db.read(Item::where_(..))` |
+| `db.entities::<Item>().filter()?.iid(i)?.all()` | Use an owned key with `Item::get(key)`, or raw TypeQL for an IID lookup. |
 | `.update(model)` / `.delete_returning(iid)` | `db.write(item.set(..))` / `db.write(item.delete())`; `.count()` for the number |
 | `db.query().select(..).rows(n)`, `#[derive(SelectedRow)]` | `db.read(select((&a, &b)).limit(n))`, tuples |
 | `allow_cross_join(a, b)` | `cross((&a, &b))` |
@@ -415,6 +415,12 @@ are no longer part of the public API. See [Rust Client](rust.md#plans).
 | `plan.explain()`, `plan.explain_program()`, `mgr.explain().insert(..)` | `plan.explain()` |
 | `db.read()` / `db.write()` eager transactions | `db.read(plan)` / `db.write(plan)` |
 | `EntityManager::add_hook` | wrap the call site |
+
+A standalone `Item::put(..)` answers `Vec<Item>`, including when its arguments
+are literals. Use `.one()` when exactly one match is required. In migration
+callbacks, run generated plans with `tx.read(plan).await?` and
+`tx.write(plan).await?`. Use `plan.explain()?.text()` to inspect provider
+statements in dispatch order.
 
 Limits for one call come from a derived handle,
 `db.with_limits(limits)`, whose limits only tighten.
@@ -506,8 +512,12 @@ A Rust literal insert answers the model itself
 
 ## Keyless put
 
-`put` on a model without a key is TypeQL `put` of the whole given pattern:
-every supplied field value and, for relations, every supplied role player.
+The following rules apply to manager writes. A standalone Rust step
+`Model::put(..)` returns all matching models in a vector.
+
+Manager `put` on a model without a key is TypeQL `put` of the whole given
+pattern: every supplied field value and, for relations, every supplied role
+player.
 
 - It matches on the given values only. An existing instance with more values
   or players than the input still matches and is returned as stored.

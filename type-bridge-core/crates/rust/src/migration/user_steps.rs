@@ -37,6 +37,7 @@ impl<S: PlanSchema> MigrationTransaction<S> {
 
     /// Run a plan in this callback's transaction and return its typed answer.
     /// The migration engine commits the transaction when the callback succeeds.
+    /// Bulk rows require staging and return `plan_batch_requires_staging` here.
     pub async fn write<P: IntoPlan>(&self, plan: P) -> Result<P::Out>
     where
         P::Schema: OfSchema<S>,

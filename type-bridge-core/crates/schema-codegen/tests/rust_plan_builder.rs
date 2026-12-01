@@ -73,12 +73,33 @@ fn guide_purchase_compiles_and_lowers_to_the_native_step_purchase() {
         .replace("account-id: {}", "account-id: { key: true }");
     write_package(&package_from(&keyed), &stage.path().join("generated"));
     let consumer = stage.path().join("consumer");
+    let checks = r#"
+mod native_purchase;
+
+fn main() {
+    use type_bridge::__steps::{Value, insert_many, program};
+    use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
+    use type_bridge_contract::schema::OwnsFactId;
+    use type_bridge_contract::value::CanonicalValue;
+
+    let typed = purchase("O1").explain().unwrap();
+    let native = native_purchase::native_purchase::<AppSchema>("O1");
+    assert_eq!(typed.canonical_bytes().unwrap(), native.canonical_bytes().unwrap());
+    assert_eq!(typed.text(), native.text());
+
+    // Different field shapes give two provider statements in dispatch order.
+    let bulk = Doctor::insert_many([Doctor::insert().on_call(true), Doctor::insert()]);
+    let doctor = TypeId::new(TypeKind::Entity, "doctor").unwrap();
+    let flag = OwnsFactId::new(doctor.clone(), AttributeId::new("on-call").unwrap()).unwrap();
+    let rows = vec![vec![(flag, Value::literal(CanonicalValue::Boolean(true)))], vec![]];
+    let native = program::<AppSchema>(&insert_many(doctor, rows)).unwrap().explain().unwrap();
+    assert_eq!(native.steps.len(), 2);
+    assert_eq!(bulk.explain().unwrap().text(), native.text());
+}
+"#;
     write_consumer(
         &consumer,
-        &format!(
-            "#![allow(dead_code)]\n{}\nmod native_purchase;\n\nfn main() {{\n    let typed = purchase(\"O1\").explain().expect(\"the guide's purchase explains\");\n    assert_eq!(\n        typed.canonical_bytes().expect(\"the explanation encodes\"),\n        native_purchase::native_purchase::<AppSchema>(\"O1\"),\n        \"the guide's purchase is the native step purchase\"\n    );\n}}\n",
-            guide_example()
-        ),
+        &format!("#![allow(dead_code)]\n{}\n{checks}", guide_example()),
     );
     fs::write(
         consumer.join("src/native_purchase.rs"),

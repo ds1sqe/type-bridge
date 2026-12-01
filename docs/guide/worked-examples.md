@@ -37,6 +37,8 @@ storage and concurrency.
 The programs live in `examples/walkthrough/{python,typescript,rust,c}/`.
 Their source files contain the connection setup, output helpers and C's
 checked `OK(...)` wrapper.
+The Rust walkthrough uses the legacy recording API to compare canonical plans.
+For application code, see [Rust plans as step values](rust.md#plans).
 
 ## Reading the output
 

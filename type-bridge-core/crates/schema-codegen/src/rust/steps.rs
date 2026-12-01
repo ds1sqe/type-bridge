@@ -360,19 +360,19 @@ fn render_creates(
             format!(" where {}", bounds.join(", "))
         };
         let action = if verb == "New" { "Insert" } else { "Put" };
-        let doc = if named {
-            format!(
-                "{action} one `{name}`: every member is a setter of [`{name}Insert`]; an insert is a plan once every required member is set."
-            )
+        let members_doc = if named {
+            "Set every required member with its named setter."
         } else {
-            format!(
-                "{action} one `{name}`: required members are arguments, the others setters of [`{name}Insert`]."
-            )
+            "Pass required members as arguments and set optional members with their setters."
+        };
+        let result_doc = if method == "put" {
+            " A standalone put returns every matching model in a vector."
+        } else {
+            ""
         };
         let _ = writeln!(
             output,
-            "/// {}\n#[allow(clippy::type_complexity, clippy::too_many_arguments)]\npub fn {method}{generics}({}) -> type_bridge::step::Insert<{name}, {card}, type_bridge::step::{verb}{unset}>{bounds} {{ {body} }}",
-            doc,
+            "/// Build a `{method}` for `{name}`. {members_doc}{result_doc}\n#[allow(clippy::type_complexity, clippy::too_many_arguments)]\npub fn {method}{generics}({}) -> type_bridge::step::Insert<{name}, {card}, type_bridge::step::{verb}{unset}>{bounds} {{ {body} }}",
             params.join(", ")
         );
         if model.id().kind() == TypeKind::Entity && crate::supports_scalar_plan_writes(model) {
