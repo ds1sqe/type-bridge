@@ -84,6 +84,44 @@ static int bulk_and_clear(type_bridge_database_t *db, type_bridge_proxy_connecti
     for (size_t i = 1; i < text.length; ++i)
       if (text.data[i - 1] == '\n' && text.data[i] == '\n') ++separators;
     EXPECT(separators == 1);
+    type_bridge_canonical_bytes_close(&explanation);
+
+    tb_step_t recorded;
+    shop_item_handle_t created;
+    CHECK(shop_item_insert(p, &pair[0], &recorded, &created));
+    CHECK(type_bridge_plan_step_explain(p, &recorded, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                        &explanation, &diagnostics));
+    type_bridge_canonical_bytes_close(&explanation);
+    /* Reuse the successful write's output slot for each refused call. */
+#define REFUSES_STEP(call) do {                                          \
+      steps[0] = recorded;                                               \
+      EXPECT((call) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);             \
+      EXPECT(steps[0]._recording == NULL && steps[0]._id == 0u);         \
+    } while (0)
+    pair[1].sku = NULL;
+    REFUSES_STEP(shop_item_insert(p, &pair[1], steps, &created));
+    EXPECT(created.recording == NULL && created.model_ordinal == 0u && created.binding == 0u);
+    EXPECT(type_bridge_plan_step_explain(p, steps, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                         &explanation, &diagnostics) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+    EXPECT(explanation == NULL);
+    type_bridge_execution_diagnostics_close(&diagnostics);
+    CHECK(shop_item_all(p, &created));
+    REFUSES_STEP(shop_item_put(p, NULL, steps, &created));
+    EXPECT(created.recording == NULL && created.model_ordinal == 0u && created.binding == 0u);
+    REFUSES_STEP(shop_item_insert_many(p, pair, 2, steps));
+    REFUSES_STEP(shop_item_put_many(p, NULL, 1, steps));
+    REFUSES_STEP(shop_item_set(p, created, NULL, steps));
+    REFUSES_STEP(shop_item_delete(p, created, steps));
+    REFUSES_STEP(shop_item_rows(p, created, steps));
+    CHECK(shop_order_line_all(p, &lines));
+    REFUSES_STEP(shop_order_line_link_item(p, lines, created, steps));
+    REFUSES_STEP(shop_order_line_unlink_item(p, lines, created, steps));
+#undef REFUSES_STEP
+    /* A borrowed string in a later row is fenced before any output write. */
+    union { tb_step_t step; char key[sizeof(tb_step_t)]; } overlap = {.key = "retained"};
+    pair[1].sku = overlap.key;
+    EXPECT(shop_item_put_many(p, pair, 2, &overlap.step) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+    EXPECT(strcmp(overlap.key, "retained") == 0);
     failed = 0;
     goto cleanup;
   }

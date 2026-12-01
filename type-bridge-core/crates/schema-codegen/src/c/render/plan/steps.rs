@@ -122,6 +122,15 @@ pub(super) fn render(
     prefix: &str,
 ) -> Result<(), Diagnostic> {
     let [add, preflight] = generated_alias_helper_symbols(prefix)?;
+    let clear_step = format!(
+        "status = {preflight}(inputs, count, out_step, sizeof(*out_step), NULL, 0u); if (status != TYPE_BRIDGE_STATUS_OK) return status;
+memset(out_step, 0, sizeof(*out_step));"
+    );
+    let handle_step = format!(
+        "type_bridge_generated_opaque_input_v1_t inputs[1]; size_t count = 0u; type_bridge_status_t status;
+{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, p, 1u);
+{clear_step}"
+    );
     let opener = generated_symbol(prefix, "plan_open")?;
     output.push_str(
         "\n/* Statements of steps on a plan object. A handle names a binding of its
@@ -235,8 +244,24 @@ return type_bridge_plan_{domain}_step_field(p, h.recording == p ? h.binding : UI
         let capacity = writable_fields.len().max(1);
         let _ = writeln!(output, "/* Write the non-zero members of `values` on `h`, once per matched row. */
 static inline type_bridge_status_t {set}(type_bridge_plan_builder_t *p, {handle} h, const {set_t} *values, tb_step_t *out_step) {{
-uint32_t fields[{capacity}], ids[{capacity}]; size_t n = 0u; type_bridge_status_t status = TYPE_BRIDGE_STATUS_OK;
-if (p == NULL || h.recording != p || values == NULL) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;");
+uint32_t fields[{capacity}], ids[{capacity}]; size_t n = 0u; type_bridge_status_t status;
+type_bridge_generated_opaque_input_v1_t inputs[{input_capacity}]; size_t count = 0u;
+{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, p, 1u);
+{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, values, sizeof(*values));", input_capacity = 2 + writable_fields.len());
+        for (_, field) in &writable_fields {
+            if textual(projection, field)? {
+                let member = member(prefix, field)?;
+                let _ = writeln!(
+                    output,
+                    "if (values != NULL && values->{member}._value._kind == 1u) {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, values->{member}._literal.data, values->{member}._literal.length);"
+                );
+            }
+        }
+        let _ = writeln!(
+            output,
+            "{clear_step}
+if (p == NULL || h.recording != p || values == NULL) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;"
+        );
         for (index, field) in &writable_fields {
             let member = member(prefix, field)?;
             let domain = domain(projection, field)?;
@@ -248,8 +273,7 @@ else {{ status = type_bridge_plan_{domain}_step_value(p, values->{member}, &ids[
         }
         let _ = writeln!(
             output,
-            "(void)status;
-return type_bridge_plan_step_set(p, h.binding, fields, ids, n, out_step);
+            "return type_bridge_plan_step_set(p, h.binding, fields, ids, n, out_step);
 }}"
         );
         let delete = name(model, "delete")?;
@@ -257,11 +281,13 @@ return type_bridge_plan_step_set(p, h.binding, fields, ids, n, out_step);
         let at = name(model, "at")?;
         let view = name(model, "plan_view_t")?;
         let _ = writeln!(output, "static inline type_bridge_status_t {delete}(type_bridge_plan_builder_t *p, {handle} h, tb_step_t *out_step) {{
+{handle_step}
 if (p == NULL || h.recording != p) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
 return type_bridge_plan_step_delete(p, h.binding, out_step);
 }}
 /* `h` as a statement: rows of its model. */
 static inline type_bridge_status_t {rows}(type_bridge_plan_builder_t *p, {handle} h, tb_step_t *out_step) {{
+{handle_step}
 if (p == NULL || h.recording != p) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
 return type_bridge_plan_step_of(p, h.binding, out_step);
 }}
@@ -279,7 +305,7 @@ static inline type_bridge_status_t {collect_at}(const type_bridge_rows_result_t 
                 }
             }
         }
-        render_links(output, projection, model, prefix)?;
+        render_links(output, projection, model, prefix, &handle_step)?;
     }
     Ok(())
 }
@@ -291,6 +317,7 @@ fn render_links(
     projection: &RuntimeProjection,
     model: &ModelProjection,
     prefix: &str,
+    handle_step: &str,
 ) -> Result<(), Diagnostic> {
     let handle = name(model, "handle_t")?;
     for (index, role) in roles::roles(model) {
@@ -325,6 +352,7 @@ return type_bridge_plan_step_links(p, h.recording == p ? h.binding : UINT32_MAX,
             let function = name(model, &format!("{verb}_{member}"))?;
             let _ = writeln!(output, "static inline type_bridge_status_t {function}(type_bridge_plan_builder_t *p, {handle} h, {carrier} player, tb_step_t *out_step) {{
 uint32_t binding = UINT32_MAX;
+{handle_step}
 if (p == NULL || h.recording != p) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
 {linked}
 if (binding == UINT32_MAX) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
@@ -333,6 +361,34 @@ return type_bridge_plan_step_link(p, h.binding, type_bridge_plan_builder_model_r
         }
     }
     Ok(())
+}
+
+/// Fence the strings the generated write will borrow before it clears its outputs.
+fn create_text_inputs(
+    projection: &RuntimeProjection,
+    model: &ModelProjection,
+    prefix: &str,
+    add: &str,
+    row: &str,
+) -> Result<String, Diagnostic> {
+    let mut inputs = String::new();
+    for create_field in model.create().fields() {
+        let field = &model.query_tokens().fields()[create_field.token()];
+        if !textual(projection, field)? {
+            continue;
+        }
+        let member = member(prefix, field)?;
+        let present = if create_field.multiplicity().required() {
+            "true".to_owned()
+        } else {
+            format!("{row}has_{member}")
+        };
+        let _ = writeln!(
+            inputs,
+            "if ({present} && {row}{member} != NULL) {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, {row}{member}, strlen({row}{member}) + 1u);"
+        );
+    }
+    Ok(inputs)
 }
 
 fn render_create(
@@ -368,26 +424,14 @@ uint32_t fields[{field_capacity}], ids[{field_capacity}], roles[{role_capacity}]
 {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, p, 1u);
 {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, values, sizeof(*values));
 if (values != NULL) {{");
-    for create_field in create_fields {
-        let field = &fields[create_field.token()];
-        if !textual(projection, field)? {
-            continue;
-        }
-        let member = member(prefix, field)?;
-        let present = if create_field.multiplicity().required() {
-            "true".to_owned()
-        } else {
-            format!("values->has_{member}")
-        };
-        let _ = writeln!(
-            output,
-            "if ({present} && values->{member} != NULL) {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, values->{member}, strlen(values->{member}) + 1u);"
-        );
-    }
+    output.push_str(&create_text_inputs(
+        projection, model, prefix, &add, "values->",
+    )?);
     let _ = writeln!(output, "}}
 status = {preflight}(inputs, count, out_step, out_step == NULL ? 0u : sizeof(*out_step), out_created, out_created == NULL ? 0u : sizeof(*out_created)); if (status != TYPE_BRIDGE_STATUS_OK) return status;
+if (out_step != NULL) memset(out_step, 0, sizeof(*out_step));
 if (out_created != NULL) memset(out_created, 0, sizeof(*out_created));
-if (p == NULL || values == NULL) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+if (p == NULL || values == NULL || out_step == NULL) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
 memset(&h, 0, sizeof(h)); h.recording = p; h.model_ordinal = {token}.ordinal;
 {opened}
 if (status != TYPE_BRIDGE_STATUS_OK) return status;");
@@ -468,12 +512,24 @@ fn render_bulk(
     let token = model_token_symbol(projection, model.id())?;
     let fields = model.query_tokens().fields();
     let width = model.create().fields().len();
+    let text_inputs = create_text_inputs(projection, model, prefix, &add, "rows[i].")?;
+    let capacity = width.max(2);
     let _ = writeln!(output, "static inline type_bridge_status_t {function}(type_bridge_plan_builder_t *p, const {values} *rows, size_t n, tb_step_t *out_step) {{
-type_bridge_generated_opaque_input_v1_t inputs[2]; size_t count = 0u; type_bridge_status_t status; uint32_t type = 0u;
-if (p == NULL || (rows == NULL && n != 0u) || n > SIZE_MAX / sizeof(*rows)) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+type_bridge_generated_opaque_input_v1_t inputs[{capacity}]; size_t count = 0u; type_bridge_status_t status; uint32_t type = 0u;
+const bool valid_count = n <= SIZE_MAX / sizeof(*rows);
 {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, p, 1u);
-{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, rows, n * sizeof(*rows));
+{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, rows, valid_count ? n * sizeof(*rows) : sizeof(*rows));
+status = {preflight}(inputs, count, out_step, sizeof(*out_step), NULL, 0u); if (status != TYPE_BRIDGE_STATUS_OK) return status;");
+    if !text_inputs.is_empty() {
+        let _ = writeln!(output, "if (rows != NULL && valid_count) for (size_t i = 0u; i < n; ++i) {{
+count = 0u;
+{text_inputs}if (count != 0u) {{
 status = {preflight}(inputs, count, out_step, sizeof(*out_step), NULL, 0u); if (status != TYPE_BRIDGE_STATUS_OK) return status;
+}}
+}}");
+    }
+    let _ = writeln!(output, "memset(out_step, 0, sizeof(*out_step));
+if (p == NULL || (rows == NULL && n != 0u) || !valid_count) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
 {opened}
 if (status != TYPE_BRIDGE_STATUS_OK) return status;");
     if width == 0 {
@@ -508,12 +564,6 @@ if (n != 0u && ids == NULL) return TYPE_BRIDGE_STATUS_RESOURCE_LIMIT;"
                     cells,
                     "if (!rows[i].has_{member}) {{ {id} = TYPE_BRIDGE_PLAN_STEP_NO_VALUE; }} else {{"
                 );
-            }
-            if textual(projection, field)? {
-                let _ = writeln!(cells, "if ({host} != NULL) {{
-count = 0u; {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, {host}, strlen({host}) + 1u);
-status = {preflight}(inputs, count, out_step, sizeof(*out_step), NULL, 0u); if (status != TYPE_BRIDGE_STATUS_OK) break;
-}}");
             }
             let _ = writeln!(
                 cells,
