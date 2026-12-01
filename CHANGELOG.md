@@ -1915,6 +1915,20 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   (`structural`). Give a change up on purpose with `--accept-drop <key>`,
   spelled as the report prints it (for example `value name`). Reports are
   text or JSON (`typebridge.migration-merge-report/v1`).
+- `migration merge` also joins two heads that are each a merge of the
+  same branches, as when staging and prod merged on their own. Each side
+  receives only the data steps and backfills it has not run, and every
+  copied step is checked against the migration it came from. The merge
+  refuses when it cannot prove that
+  (`migration_merge_join_provenance_unverified`,
+  `migration_merge_common_cut_unproven`) or when a copied step's ID would
+  pass 255 bytes (`migration_merge_step_id_too_long`). See [Merge staging
+  and prod after independent
+  merges](docs/guide/migrations.md#merge-staging-and-prod-after-independent-merges).
+- Applying migrations refuses a plan that would run one data step or
+  backfill twice (`migration_apply_duplicate_effect`). The error names the
+  step and the two migrations that supply it. The check covers the CLI,
+  the runner and the SDK apply previews, including explicit targets.
 - `type-bridge migration rebase --onto <head> --environment <env>...` moves
   an unpublished branch onto another head with new identities, after
   reading each named environment's ledger and refusing if the branch is
@@ -1937,6 +1951,10 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Changed
 
+- Migration names ending in `-arm-` and digits are reserved for the arms
+  `migration merge` generates; generating a migration with such a name is
+  refused (`migration_generation_reserved_name`). An existing migration
+  with such a name stays an ordinary migration.
 - TypeScript generated packages no longer pass a model-token list to the
   runtime install; models register themselves when `models.js` loads.
   `tsc --strict` on a package of 50 ten-field models drops from 43 s to
@@ -2333,11 +2351,6 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Fixed
 
-- `migration merge` refuses (`migration_merge_common_cut_unproven`) to copy
-  a data step or backfill across an earlier merge when the receiving
-  database may already have run it. Before, merging two independent
-  merges of the same branches wrote that step into both new arms, and a
-  database at either head would have run it a second time.
 - A generated Rust package no longer fails when a create role played by
   several models would name its reference union like an existing model or
   reference: the member moves (`manager_2`) and the union follows
