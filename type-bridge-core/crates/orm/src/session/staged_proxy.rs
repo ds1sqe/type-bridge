@@ -253,6 +253,7 @@ impl ProxyStaging {
         plans: Vec<StagedPlan>,
         kind: super::staged::TransactionKind,
         deadline_ms: Option<u64>,
+        max_items: u64,
         policy: Option<QueryExecutionResourceLimits>,
     ) -> Result<StagedRequest, Diagnostic> {
         use type_bridge_contract::query_remote::StagedKind;
@@ -278,6 +279,7 @@ impl ProxyStaging {
                 kind: Some(kind),
                 limits: policy.map_or_else(
                     || StagedLimits {
+                        max_items,
                         collect_phase_timestamps: self.limits.collect_phase_timestamps,
                         deadline_ms,
                         admission_window_milliseconds: self.admission_window_milliseconds,
@@ -293,7 +295,7 @@ impl ProxyStaging {
                         .milliseconds(),
                         admission_window_milliseconds: self.admission_window_milliseconds,
                         max_bytes: policy.bytes,
-                        max_items: policy.items,
+                        max_items,
                         max_graph_nodes: Some(policy.graph_nodes),
                         max_attribute_values: Some(policy.attribute_values),
                         max_collection_members: Some(policy.collection_members),
@@ -499,6 +501,7 @@ mod query_policy_tests {
                     vec![entry.clone()],
                     super::super::staged::TransactionKind::Read,
                     None,
+                    100,
                     None
                 )
                 .is_err()
@@ -509,6 +512,7 @@ mod query_policy_tests {
                 vec![entry.clone()],
                 super::super::staged::TransactionKind::Read,
                 None,
+                100,
                 None,
             )
             .unwrap();
@@ -521,6 +525,7 @@ mod query_policy_tests {
                     vec![entry],
                     super::super::staged::TransactionKind::Read,
                     None,
+                    100,
                     None
                 )
                 .is_err()

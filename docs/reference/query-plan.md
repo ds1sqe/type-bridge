@@ -1277,6 +1277,10 @@ Archival decoding is separate from the wall-clock freshness check.
 
 ### Aggregate budgets
 
+Direct and proxy execution charge each canonical answer to one transaction-wide
+`max_items` budget before provider commit. A scalar costs one item, rows count
+individually, and documents include each root and its collected player documents.
+
 The complete `limits` object always includes these fields, including defaults:
 
 | Member | Default | Supported range |

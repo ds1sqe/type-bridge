@@ -824,6 +824,7 @@ trait StagedProgram: Send + Sync {
         &'t mut self,
         transaction: &'t mut OwnedTransaction,
         limits: BoundedAnswerLimits,
+        _staged_items: &'t mut u64,
     ) -> BoxFuture<'t, Result<(), OrmError>>;
     fn remote_limits(&self) -> Option<&MatchExecutionLimits> {
         None
@@ -833,7 +834,7 @@ trait StagedProgram: Send + Sync {
         _proxy: &ProxyStaging,
         _offset: u32,
         _bounds: &BoundedAnswerLimits,
-    ) -> Result<(Vec<StagedPlan>, crate::QueryExecutionResourceLimits), OrmError> {
+    ) -> Result<Vec<StagedPlan>, OrmError> {
         Err(OrmError::Transaction(
             "this staged program cannot run through a proxy".into(),
         ))
@@ -864,6 +865,7 @@ impl<T: Send + Sync + 'static> StagedProgram for ProgramSlot<T> {
         &'t mut self,
         transaction: &'t mut OwnedTransaction,
         limits: BoundedAnswerLimits,
+        _staged_items: &'t mut u64,
     ) -> BoxFuture<'t, Result<(), OrmError>> {
         let program = self.program.get_mut().unwrap().take();
         Box::pin(async move {
@@ -911,6 +913,7 @@ impl StagedProgram for MatchProgram {
         &'t mut self,
         transaction: &'t mut OwnedTransaction,
         bounds: BoundedAnswerLimits,
+        staged_items: &'t mut u64,
     ) -> BoxFuture<'t, Result<(), OrmError>> {
         let input = self.input.take();
         Box::pin(async move {
@@ -920,7 +923,12 @@ impl StagedProgram for MatchProgram {
             let limits = self.limits.clone().bounded_by(&bounds);
             self.answer = Some(
                 SelectedResultExecutor::new(&registry, self.capabilities.clone(), limits)
-                    .execute_compatible_staged(transaction, &request, self.supports_given)
+                    .execute_compatible_staged(
+                        transaction,
+                        &request,
+                        self.supports_given,
+                        staged_items,
+                    )
                     .await?,
             );
             Ok(())
@@ -931,7 +939,7 @@ impl StagedProgram for MatchProgram {
         proxy: &ProxyStaging,
         offset: u32,
         _bounds: &BoundedAnswerLimits,
-    ) -> Result<(Vec<StagedPlan>, crate::QueryExecutionResourceLimits), OrmError> {
+    ) -> Result<Vec<StagedPlan>, OrmError> {
         if let Some(deadline) = self.limits.deadline() {
             self.limits.capture_deadline(deadline);
         }
@@ -955,7 +963,7 @@ impl StagedProgram for MatchProgram {
             .map_err(plan_answer_error)?;
         stack.plans.clear();
         self.remote = Some((registry, request, stack, policy));
-        Ok((plans, policy))
+        Ok(plans)
     }
     fn resolve_remote(
         &mut self,
@@ -1214,7 +1222,9 @@ impl FetchGroup {
         Ok(stack)
     }
 }
-struct Execution(Vec<Item>, Vec<FetchGroup>);
+/// Queued entries, their fetch groups, and the tightest value step's (item cap, entry index).
+#[derive(Default)]
+struct Execution(Vec<Item>, Vec<FetchGroup>, Option<(u64, usize)>);
 impl Execution {
     fn fail(&self, error: PendingError) {
         for item in &self.0 {
@@ -1554,7 +1564,7 @@ impl Transaction {
             backend,
             database,
             options,
-            stack: Execution(Vec::new(), Vec::new()),
+            stack: Execution::default(),
             empty: Vec::new(),
             hydration_provider_bytes: crate::QueryExecutionResourceLimits::default().bytes,
             hydration_read_statements: type_bridge_contract::limits::DEFAULT_STAGED_READ_STATEMENTS,
@@ -1611,10 +1621,14 @@ impl Transaction {
         &mut self,
         plan: &QueryPlan,
         rows: Option<StagedAnswerRows>,
+        max_items: u64,
     ) -> Result<Pending<PlanAnswer>, PendingError> {
         let start = self.stack.0.len();
         let pending = self.stage_plan(plan)?;
         self.require_rows(start, start, rows)?;
+        if self.stack.2.is_none_or(|(cap, _)| max_items < cap) {
+            self.stack.2 = Some((max_items, start));
+        }
         Ok(pending)
     }
 
@@ -2148,7 +2162,7 @@ impl Transaction {
         if self.closed {
             return Err(CommitError::lifecycle(PendingError::Closed));
         }
-        let mut execution = std::mem::replace(&mut self.stack, Execution(Vec::new(), Vec::new()));
+        let mut execution = std::mem::take(&mut self.stack);
         if execution.0.is_empty() {
             match execution.resolve_groups(&[]) {
                 Ok(()) => {
@@ -2186,11 +2200,81 @@ impl Transaction {
                 return Err(error);
             }
         }
+        let timeout = deadline.instant().map(|instant| {
+            instant.saturating_duration_since(tokio::time::Instant::now().into_std())
+        });
+        let mut policy = None;
+        let mut origins = std::collections::BTreeMap::new();
+        let programs = execution.0.iter().enumerate().filter_map(|(index, item)| {
+            let Slot::Program(program) = &item.slot else {
+                return None;
+            };
+            Some((index, program.remote_limits()?.policy()))
+        });
+        for (index, candidate) in limits
+            .into_iter()
+            .map(|limits| (0, limits.policy()))
+            .chain(
+                execution
+                    .1
+                    .iter()
+                    .map(|group| (group.range.start, group.limits)),
+            )
+            .chain(programs)
+        {
+            constrain_match_policy(&mut policy, &mut origins, candidate, "program", Some(index));
+        }
+        // Plain plan stacks carry the same item budget without opting into model-specific budgets.
+        let model_policy = policy.is_some();
+        if let Backend::Proxy(proxy) = &self.backend {
+            let connection = match proxy.match_limits() {
+                Ok(connection) => connection,
+                Err(diagnostic) => {
+                    let pending = PendingError::InvalidPlan(Box::new(diagnostic));
+                    execution.fail(pending.clone());
+                    return Err(CommitError::lifecycle(pending));
+                }
+            };
+            constrain_match_policy(&mut policy, &mut origins, connection, "connection", None);
+        }
+        let bounds = &self.options.answer_limits;
+        let transaction = crate::QueryExecutionResourceLimits {
+            collect_phase_timestamps: false,
+            timeout_milliseconds: timeout.map_or(crate::QueryTimeout::NONE, |value| {
+                crate::QueryTimeout::from_milliseconds(
+                    u64::try_from(value.as_millis()).unwrap_or(u64::MAX),
+                )
+            }),
+            items: bounds.answer.max_items,
+            bytes: bounds.answer.max_bytes,
+            graph_nodes: bounds.max_graph_nodes,
+            attribute_values: bounds.max_attribute_values,
+            collection_members: bounds.max_collection_members,
+            role_players: bounds.max_role_players,
+            statements: None,
+        };
+        constrain_match_policy(&mut policy, &mut origins, transaction, "transaction", None);
+
+        let mut effective = policy.expect("the transaction supplies its answer limits");
+        if let Some((cap, index)) = execution.2
+            && cap < effective.items
+        {
+            effective.items = cap;
+            origins.insert("items", ("program", Some(index)));
+        }
         let backend = match &self.backend {
             Backend::Local(backend) => Arc::clone(backend),
             Backend::Proxy(proxy) => {
                 return self
-                    .commit_proxy(Arc::clone(proxy), execution, deadline, limits)
+                    .commit_proxy(
+                        Arc::clone(proxy),
+                        execution,
+                        deadline,
+                        limits,
+                        model_policy.then_some(effective),
+                        effective.items,
+                        origins,
+                    )
                     .await;
             }
         };
@@ -2202,6 +2286,7 @@ impl Transaction {
             }
         });
         let mut answer_limits = self.options.answer_limits.answer.clone();
+        answer_limits.max_items = effective.items;
         let result = async {
             answer_limits.deadline = deadline.instant();
             let opened = bounded(&answer_limits, async {
@@ -2217,6 +2302,7 @@ impl Transaction {
             let server_version = backend.server_version();
             let supports_given = super::database::backend_supports_given_stage(backend.as_ref());
             let mut answers = Vec::with_capacity(execution.0.len());
+            let mut staged_items = 0;
             let mut plan_meter = crate::answer_meter::PlanMeter::new(&self.options.answer_limits);
             let fixed_reads = execution.0.iter()
                 .filter_map(|item| item.remote.as_ref())
@@ -2242,11 +2328,7 @@ impl Transaction {
                     };
                     hydrated.and_then(|answer| {
                         crate::answer_meter::meter_result(&answer, &answer_limits)?;
-                        let resolved = item.slot.resolve(answer).map_err(plan_answer_error)?;
-                        if let Resolved::Plan { wire, .. } = &resolved {
-                            plan_meter.accept(wire)?;
-                        }
-                        Ok(resolved)
+                        item.slot.resolve(answer).map_err(plan_answer_error)
                     })
                 } else {
                 let prepared = item.bind_source(&answers, supports_given);
@@ -2269,11 +2351,7 @@ impl Transaction {
                             if matches!(item.slot, Slot::Plan { .. }) {
                                 crate::answer_meter::meter_result(&answer, &answer_limits)?;
                             }
-                            let resolved = item.slot.resolve(answer).map_err(plan_answer_error)?;
-                            if let Resolved::Plan { wire, .. } = &resolved {
-                                plan_meter.accept(wire)?;
-                            }
-                            Ok(resolved)
+                            item.slot.resolve(answer).map_err(plan_answer_error)
                         })
                     }
                     (None, Some(_)) => {
@@ -2291,7 +2369,7 @@ impl Transaction {
                         // binding between its statements too.
                         let ran = bounded(
                             &answer_limits,
-                            program.run(&mut owned, answer_limits.clone()),
+                            program.run(&mut owned, answer_limits.clone(), &mut staged_items),
                         )
                         .await;
                         provider = owned.into_provider();
@@ -2302,8 +2380,12 @@ impl Transaction {
                 // A staged entry's answer has the rows its result accepts,
                 // or the write rolls back here, before the provider commits.
                 let resolved = resolved.and_then(|resolved| {
-                    let (Some(range), Resolved::Plan { wire, .. }) = (item.answer_rows, &resolved)
-                    else {
+                    let Resolved::Plan { wire, .. } = &resolved else {
+                        return Ok(resolved);
+                    };
+                    wire.charge_items(&mut staged_items, effective.items).map_err(result_ref_error)?;
+                    plan_meter.accept(wire)?;
+                    let Some(range) = item.answer_rows else {
                         return Ok(resolved);
                     };
                     let actual = match wire.as_ref() {
@@ -2387,12 +2469,16 @@ impl Transaction {
             }
         }
     }
+    #[allow(clippy::too_many_arguments)]
     async fn commit_proxy(
         &mut self,
         proxy: Arc<ProxyStaging>,
         mut execution: Execution,
         deadline: crate::QueryExecutionDeadline,
         limits: Option<&MatchExecutionLimits>,
+        mut policy: Option<crate::QueryExecutionResourceLimits>,
+        max_items: u64,
+        origins: std::collections::BTreeMap<&'static str, (&'static str, Option<usize>)>,
     ) -> Result<(), CommitError> {
         let kind = self.options.kind.unwrap_or_else(|| {
             if execution.0.iter().any(|item| {
@@ -2405,31 +2491,8 @@ impl Transaction {
                 TransactionKind::Read
             }
         });
-        let timeout = deadline.instant().map(|instant| {
-            instant.saturating_duration_since(tokio::time::Instant::now().into_std())
-        });
         let mut plans = Vec::new();
         let mut counts = Vec::with_capacity(execution.0.len());
-        let mut policy = None;
-        let mut origins = std::collections::BTreeMap::new();
-        if let Some(limits) = limits {
-            constrain_match_policy(
-                &mut policy,
-                &mut origins,
-                limits.policy(),
-                "program",
-                Some(0),
-            );
-        }
-        for group in &execution.1 {
-            constrain_match_policy(
-                &mut policy,
-                &mut origins,
-                group.limits,
-                "program",
-                Some(group.range.start),
-            );
-        }
         for (index, item) in execution.0.iter_mut().enumerate() {
             match &mut item.slot {
                 Slot::Program(program) => {
@@ -2438,16 +2501,9 @@ impl Transaction {
                         u32::try_from(plans.len()).unwrap_or(u32::MAX),
                         &self.options.answer_limits.answer,
                     ) {
-                        Ok((remote, limits)) => {
+                        Ok(remote) => {
                             counts.push(remote.len());
                             plans.extend(remote);
-                            constrain_match_policy(
-                                &mut policy,
-                                &mut origins,
-                                limits,
-                                "program",
-                                Some(index),
-                            );
                         }
                         Err(error) => {
                             let code = match &error {
@@ -2499,32 +2555,6 @@ impl Transaction {
             }
         }
         if policy.is_some() {
-            let connection = match proxy.match_limits() {
-                Ok(connection) => connection,
-                Err(diagnostic) => {
-                    let pending = PendingError::InvalidPlan(Box::new(diagnostic));
-                    execution.fail(pending.clone());
-                    return Err(CommitError::lifecycle(pending));
-                }
-            };
-            constrain_match_policy(&mut policy, &mut origins, connection, "connection", None);
-            let bounds = &self.options.answer_limits;
-            let transaction = crate::QueryExecutionResourceLimits {
-                collect_phase_timestamps: false,
-                timeout_milliseconds: timeout.map_or(crate::QueryTimeout::NONE, |value| {
-                    crate::QueryTimeout::from_milliseconds(
-                        u64::try_from(value.as_millis()).unwrap_or(u64::MAX),
-                    )
-                }),
-                items: bounds.answer.max_items,
-                bytes: bounds.answer.max_bytes,
-                graph_nodes: bounds.max_graph_nodes,
-                attribute_values: bounds.max_attribute_values,
-                collection_members: bounds.max_collection_members,
-                role_players: bounds.max_role_players,
-                statements: None,
-            };
-            constrain_match_policy(&mut policy, &mut origins, transaction, "transaction", None);
             if let Some(held) = policy {
                 for entry in &mut plans {
                     entry.constrain_hydration_bytes(held.bytes);
@@ -2610,7 +2640,7 @@ impl Transaction {
                 .max(1)
         });
         let built = proxy
-            .request_with_policy(plans, kind, deadline_ms, policy)
+            .request_with_policy(plans, kind, deadline_ms, max_items, policy)
             .and_then(|request| request.encode().map(|bytes| (request, bytes)));
         let (request, bytes) = match built {
             Ok(built) => built,
@@ -2862,8 +2892,7 @@ impl Transaction {
             return Err(PendingError::Closed);
         }
         self.stack.fail(PendingError::RolledBack);
-        self.stack.0.clear();
-        self.stack.1.clear();
+        self.stack = Execution::default();
         for (state, _) in self.empty.drain(..) {
             *state.lock().unwrap() = Err(PendingError::RolledBack);
         }
@@ -2875,8 +2904,7 @@ impl Transaction {
             return Err(PendingError::Closed);
         }
         self.stack.fail(PendingError::Closed);
-        self.stack.0.clear();
-        self.stack.1.clear();
+        self.stack = Execution::default();
         for (state, _) in self.empty.drain(..) {
             *state.lock().unwrap() = Err(PendingError::Closed);
         }
@@ -3346,6 +3374,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn staged_match_and_plan_share_connection_and_invocation_item_limits() {
+        use crate::match_request::{BindingId, MatchOperation, validate_match_request};
+        let (_, registry, _) = proxy_match_fixture(Default::default(), false, None);
+        let mut request = proxy_count_request(&registry).request().clone();
+        request.operation = MatchOperation::ExistsBy {
+            root: BindingId::new(0),
+        };
+        let policy = |items| crate::QueryExecutionResourceLimits {
+            items,
+            ..Default::default()
+        };
+        for (connection, invocation) in [(1, 2), (2, 1), (2, 2)] {
+            let state = Arc::new(Mutex::new(State::default()));
+            let db = crate::Database::with_backend_answer_limits(
+                Box::new(Fake(Arc::clone(&state))),
+                "test",
+                policy(connection),
+            );
+            let mut tx = db.transaction(Default::default());
+            tx.stage_plan(&crate::query_plan_exec::race::touch())
+                .unwrap();
+            // A false exists answer costs one canonical item even for an empty provider stream.
+            tx.stage_match(
+                &registry,
+                validate_match_request(&registry, request.clone()).unwrap(),
+            )
+            .unwrap();
+            let result = tx
+                .commit_with_policy(
+                    crate::QueryExecutionDeadline::for_limits(policy(invocation)),
+                    &MatchExecutionLimits::from_policy(policy(invocation), Default::default()),
+                )
+                .await;
+            if connection.min(invocation) == 1 {
+                assert_eq!(
+                    result.unwrap_err().diagnostic().code(),
+                    ErrorCode::PROCESSED_ITEM_LIMIT
+                );
+                assert!(
+                    state
+                        .lock()
+                        .unwrap()
+                        .events
+                        .ends_with(&["rollback".into(), "close".into()])
+                );
+            } else {
+                result.unwrap();
+                assert!(
+                    state
+                        .lock()
+                        .unwrap()
+                        .events
+                        .ends_with(&["commit".into(), "close".into()])
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn proxy_match_aggregate_limit_names_the_tighter_program_or_transaction() {
         for transaction_bound in [false, true] {
             let options = if transaction_bound {
@@ -3588,6 +3675,16 @@ mod tests {
     }
     struct Fake(Arc<Mutex<State>>);
     impl DriverBackend for Fake {
+        fn match_capabilities(&self) -> crate::match_request::CapabilitySet {
+            use crate::match_request::Capability;
+            [
+                Capability::ExactEntityTarget,
+                Capability::DistinctRootExists,
+                Capability::ResourceBoundedStreaming,
+            ]
+            .into_iter()
+            .collect()
+        }
         fn open_transaction(
             &self,
             _: &str,
@@ -4312,7 +4409,7 @@ mod tests {
                     Arc::clone(&source),
                     Arc::clone(&registry),
                     crate::QueryExecutionResourceLimits {
-                        items: if fail { 0 } else { 10 },
+                        items: if fail { 1 } else { 10 },
                         ..Default::default()
                     },
                 )

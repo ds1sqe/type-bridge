@@ -973,6 +973,20 @@ impl StagedAnswer {
         }
     }
 
+    /// Charge this canonical answer to the staged transaction's aggregate item budget.
+    pub fn charge_items(&self, total: &mut u64, maximum: u64) -> Result<(), Diagnostic> {
+        *total = total.saturating_add(self.item_count());
+        if *total > maximum {
+            return Err(execution_limit(
+                ErrorCode::PROCESSED_ITEM_LIMIT,
+                crate::execution_limits::scope::ANSWER_STREAM,
+                *total,
+                maximum,
+            ));
+        }
+        Ok(())
+    }
+
     /// Semantic resource counts: graph nodes, attribute values, collection
     /// members and role players, shared by local execution and reply verification.
     pub fn resource_counts(&self) -> [u64; 4] {
@@ -1697,7 +1711,7 @@ fn validate_reply(
         limits.max_role_players,
     ];
     for (answer, entry) in wire.answers.iter().zip(request.plans()) {
-        let (count, correlation) = validate_answer(answer, entry.plan())?;
+        let correlation = validate_answer(answer, entry.plan())?;
         if let Some(dependency) = entry.hydration() {
             let iids = entry.hydration_iids(&wire.answers[dependency.source_plan as usize])?;
             let StagedAnswer::Documents { documents } = answer else {
@@ -1728,7 +1742,6 @@ fn validate_reply(
                 ));
             }
         }
-        items = items.saturating_add(count);
         correlations.push(correlation.map(std::sync::Arc::new));
         for (index, count) in answer.resource_counts().into_iter().enumerate() {
             dimensions[index] = dimensions[index].saturating_add(count);
@@ -1739,14 +1752,7 @@ fn validate_reply(
                 ));
             }
         }
-        if items > request.limits().max_items {
-            return Err(execution_limit(
-                ErrorCode::PROCESSED_ITEM_LIMIT,
-                crate::execution_limits::scope::ANSWER_STREAM,
-                items,
-                request.limits().max_items,
-            ));
-        }
+        answer.charge_items(&mut items, limits.max_items)?;
     }
     Ok(correlations)
 }
@@ -1962,7 +1968,7 @@ fn validate_answer_strings(
 fn validate_answer(
     answer: &StagedAnswer,
     plan: &QueryPlan,
-) -> Result<(u64, Option<crate::query_plan::BulkCorrelation>), Diagnostic> {
+) -> Result<Option<crate::query_plan::BulkCorrelation>, Diagnostic> {
     validate_answer_strings(answer, plan.limits().codec)
         .map_err(|error| plan.limits().annotate(error))?;
 
@@ -1983,7 +1989,7 @@ fn validate_answer(
             .standalone_entity_rows()
             .map(|expected| expected.correlate_proof(documents))
             .transpose()?;
-        return Ok((answer.item_count(), correlation));
+        return Ok(correlation);
     }
     match (answer, plan.operation(), plan.output()) {
         (StagedAnswer::Count { .. }, Operation::Count, _)
@@ -1994,7 +2000,7 @@ fn validate_answer(
                 returns: WriteReturns::Matched,
             },
             _,
-        ) => Ok((1, None)),
+        ) => Ok(None),
         (
             StagedAnswer::Rows { rows },
             Operation::Rows
@@ -2035,7 +2041,7 @@ fn validate_answer(
                     }
                 }
             }
-            Ok((rows.len() as u64, None))
+            Ok(None)
         }
         (
             StagedAnswer::Documents { documents },
@@ -2073,7 +2079,7 @@ fn validate_answer(
                     }
                 }
             }
-            Ok((documents.len() as u64, None))
+            Ok(None)
         }
         _ => Err(bad()),
     }

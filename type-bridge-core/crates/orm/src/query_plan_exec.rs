@@ -488,6 +488,7 @@ pub(crate) fn execute_plans_counted<'a, const ALLOW_WRITES: bool>(
         policy,
         cancellation,
         deadline,
+        None,
         prepared.map(|queries| PreparedPlanStack::Bound {
             plans: plans.iter(),
             queries: queries.into_iter(),
@@ -535,6 +536,7 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
     policy: crate::QueryExecutionResourceLimits,
     cancellation: &crate::session::backend::AnswerCancellation,
     deadline: crate::QueryExecutionDeadline,
+    mut staged_items: Option<&mut u64>,
     prepared: Option<PreparedPlanStack<'_>>,
 ) -> impl std::future::Future<
     Output = crate::error::Result<(Vec<PlanAnswer>, crate::session::backend::BoundedAnswerStats)>,
@@ -625,6 +627,10 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
             }
             let ResolvedPlanAnswer { wire, .. } =
                 resolve_plan_with_wire(plan.as_ref(), result).map_err(plan_diagnostic_error)?;
+            if let Some(total) = staged_items.as_deref_mut() {
+                wire.charge_items(total, policy.items)
+                    .map_err(crate::match_request::selected_result_executor::adapter_match_error)?;
+            }
             semantic.accept(&wire)?;
             answers.push(
                 PlanAnswer::from_verified_staged(&wire, plan.as_ref())

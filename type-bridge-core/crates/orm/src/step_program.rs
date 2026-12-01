@@ -407,9 +407,11 @@ impl StepProgram {
                 .map_err(|error| error.code().as_str().to_owned())
         });
         let pending = match &self.body {
-            Body::Plan(plan) => {
-                StagedPending::Plan(transaction.stage_plan_rows(plan, answer_rows(&self.result))?)
-            }
+            Body::Plan(plan) => StagedPending::Plan(transaction.stage_plan_rows(
+                plan,
+                answer_rows(&self.result),
+                limits.items,
+            )?),
             Body::Models(models, registry) => StagedPending::Models(transaction.stage_plan_fetch(
                 Arc::clone(models),
                 Arc::clone(registry),

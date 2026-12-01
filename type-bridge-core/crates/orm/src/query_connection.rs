@@ -841,6 +841,7 @@ impl ProxyQueryConnection {
                 entries,
                 crate::session::staged::TransactionKind::Read,
                 timeout,
+                resources.items,
                 Some(resources),
             )
             .map_err(lower_remote_query_diagnostic)?;

@@ -308,7 +308,8 @@ pub struct QueryExecutionResourceLimits {
     pub collect_phase_timestamps: bool,
     /// Execution timeout in milliseconds.
     pub timeout_milliseconds: QueryTimeout,
-    /// Provider/result item ceiling.
+    /// Provider/result item ceiling. A staged transaction counts canonical answers across all
+    /// entries and checks the total before provider commit on both direct and proxy routes.
     pub items: u64,
     /// Provider/reply/projected byte ceiling.
     pub bytes: u64,

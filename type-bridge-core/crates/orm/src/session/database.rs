@@ -501,6 +501,8 @@ impl Database {
         mut options: super::staged::TransactionOptions,
     ) -> super::staged::Transaction {
         if let Some(ceiling) = self.answer_limits {
+            options.answer_limits.answer.max_items =
+                options.answer_limits.answer.max_items.min(ceiling.items);
             options.collect_phase_timestamps |= ceiling.collect_phase_timestamps;
             options.timeout = Some(
                 options
@@ -738,6 +740,7 @@ impl Database {
                     policy,
                     cancellation,
                     deadline,
+                    None,
                     None,
                 ),
             )

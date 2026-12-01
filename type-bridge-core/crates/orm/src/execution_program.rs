@@ -1271,6 +1271,7 @@ mod tests {
                 &crate::session::backend::AnswerCancellation::default(),
                 crate::QueryExecutionDeadline::for_limits(policy),
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -1625,6 +1626,7 @@ mod tests {
             &crate::session::backend::AnswerCancellation::default(),
             crate::QueryExecutionDeadline::for_limits(policy),
             None,
+            None,
         )
         .await
         .unwrap();
@@ -1662,6 +1664,7 @@ mod tests {
             policy,
             &crate::session::backend::AnswerCancellation::default(),
             crate::QueryExecutionDeadline::for_limits(policy),
+            None,
             None,
         )
         .await

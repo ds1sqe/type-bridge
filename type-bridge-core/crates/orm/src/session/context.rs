@@ -206,6 +206,7 @@ impl TransactionContextMutationLease {
             policy,
             cancellation,
             deadline,
+            None,
             prepared,
         )
         .await
@@ -929,6 +930,7 @@ impl TransactionContext {
                         policy,
                         cancellation,
                         deadline,
+                        None,
                         Some(prepared),
                     )
                     .await;
@@ -969,6 +971,7 @@ impl TransactionContext {
                 policy,
                 cancellation,
                 deadline,
+                None,
                 None,
             )
             .await

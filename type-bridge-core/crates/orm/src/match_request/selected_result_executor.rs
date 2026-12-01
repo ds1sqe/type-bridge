@@ -401,6 +401,7 @@ impl<'a> SelectedResultExecutor<'a> {
         transaction: &mut Transaction,
         validated: &ValidatedMatchRequest,
         supports_given_stage: bool,
+        staged_items: &mut u64,
     ) -> Result<ValidatedMatchResult, OrmError> {
         let result = async {
             let adapted = self.adapt_owned(validated, supports_given_stage)?;
@@ -409,6 +410,7 @@ impl<'a> SelectedResultExecutor<'a> {
                 validated,
                 &adapted,
                 self.limits.deadline(),
+                Some(staged_items),
             )
             .await
         }
@@ -574,6 +576,7 @@ impl<'a> SelectedResultExecutor<'a> {
             released,
             adapted,
             deadline,
+            None,
         ))
         .await;
         let result = match execution {
@@ -616,6 +619,7 @@ impl<'a> SelectedResultExecutor<'a> {
         released: &ValidatedMatchRequest,
         adapted: &AdaptedMatchRequest,
         deadline: Option<Instant>,
+        staged_items: Option<&mut u64>,
     ) -> Result<ValidatedMatchResult, OrmError> {
         let policy = self
             .limits
@@ -640,6 +644,7 @@ impl<'a> SelectedResultExecutor<'a> {
             policy,
             &self.limits.cancellation,
             deadline,
+            staged_items,
             None,
         )
         .await

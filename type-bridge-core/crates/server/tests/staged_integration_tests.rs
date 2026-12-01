@@ -3120,6 +3120,173 @@ async fn step_purchase_explains_traces_and_runs_alike_on_every_target() {
     drop_database(proxied).await;
 }
 
+/// Each canonical answer spends the same transaction budget, including across bulk shapes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn step_transaction_item_budget_rolls_back_the_whole_stack() {
+    use futures::FutureExt;
+    use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
+    use type_bridge_contract::query_steps::{Thing, Value, insert, insert_many, put_many};
+    use type_bridge_contract::schema::OwnsFactId;
+    use type_bridge_orm::QueryExecutionResourceLimits;
+    use type_bridge_orm::session::backend::BoundedAnswerLimits;
+    use type_bridge_orm::step_program::{StepOutcome, StepProgram};
+
+    let (registry, declared) = step_registry();
+    let entity = |name| TypeId::new(TypeKind::Entity, name).unwrap();
+    let field =
+        |owner, name| OwnsFactId::new(entity(owner), AttributeId::new(name).unwrap()).unwrap();
+    let number = |n| Value::literal(CanonicalValue::Long(n));
+    let item = entity("item");
+    let row = |i, price| {
+        let mut fields = vec![
+            (
+                field("item", "item-id"),
+                Value::literal(text(&format!("N{i}")).unwrap()),
+            ),
+            (field("item", "stock"), number(7)),
+        ];
+        if price {
+            fields.push((field("item", "price"), number(10)));
+        }
+        fields
+    };
+    let bulk = |start, count, split| {
+        (start..start + count)
+            .map(|i| row(i, split && i % 2 == 0))
+            .collect()
+    };
+    let two_inserts = || {
+        [0, 3]
+            .map(|start| insert_many(item.clone(), bulk(start, 3, false)))
+            .to_vec()
+    };
+    let sets = || {
+        [("item", "stock"), ("account", "balance")].map(|(owner, name)| {
+            Thing::exact(entity(owner)).set(vec![(field(owner, name), number(7))])
+        })
+    };
+    let one_shape = vec![insert_many(item.clone(), bulk(0, 6, false))];
+    let two_shapes = vec![insert_many(item.clone(), bulk(0, 6, true))];
+    let put = vec![put_many(item.clone(), bulk(0, 6, true))];
+    let identical = vec![put_many(item.clone(), vec![row(0, false); 6])];
+    let singles = (0..6)
+        .map(|i| insert(item.clone(), row(i, false), vec![]).0)
+        .collect();
+    let counts = || sets().map(|step| step.count()).to_vec();
+    // None for last_cap exercises stage_plan with only transaction options.
+    // Successful entries list their positional model counts and stored (items, accounts).
+    for (label, steps, tx_cap, last_cap, success) in [
+        ("one shape", one_shape, 3, Some(3), None),
+        ("two shape insert", two_shapes.clone(), 3, Some(3), None),
+        ("tight transaction", two_shapes.clone(), 3, Some(6), None),
+        ("tight bulk group", two_shapes.clone(), 6, Some(3), None),
+        (
+            "exactly six bulk rows",
+            two_shapes,
+            6,
+            Some(6),
+            Some((vec![6], (6, 0))),
+        ),
+        ("two shape put", put, 3, Some(3), None),
+        ("two inserts", two_inserts(), 3, Some(6), None),
+        ("tight later group", two_inserts(), 6, Some(3), None),
+        (
+            "exactly six",
+            two_inserts(),
+            6,
+            Some(6),
+            Some((vec![3, 3], (6, 0))),
+        ),
+        ("six singles", singles, 3, Some(3), None),
+        ("two sets", sets().to_vec(), 3, Some(3), None),
+        (
+            "six identical puts",
+            identical,
+            1,
+            Some(1),
+            Some((vec![6], (1, 0))),
+        ),
+        ("value step cap", counts(), 2, Some(1), None),
+        ("plain plan cap", counts(), 1, None, None),
+    ] {
+        for remote in [false, true] {
+            let (name, db) = seeded("step-item-budget").await;
+            let result = std::panic::AssertUnwindSafe(async {
+                seed(&db, "I2", "A2").await;
+                seed(&db, "I3", "A3").await;
+                let options =
+                    TransactionOptions::default().with_answer_limits(BoundedAnswerLimits {
+                        max_items: tx_cap,
+                        ..Default::default()
+                    });
+                let mut tx = if remote {
+                    staged_live::proxy_with(
+                        &name,
+                        LivePolicy {
+                            vouch: true,
+                            ..Default::default()
+                        },
+                        false,
+                        declared.clone(),
+                        STEP_SCOPE,
+                    )
+                    .await
+                    .transaction(options)
+                } else {
+                    db.transaction(options)
+                };
+                let mut pending = Vec::new();
+                for (index, step) in steps.iter().enumerate() {
+                    let program =
+                        StepProgram::new(registry.clone(), step.record().unwrap()).unwrap();
+                    if let Some(cap) = last_cap {
+                        let items = if index + 1 == steps.len() { cap } else { 6 };
+                        let limits = QueryExecutionResourceLimits {
+                            items,
+                            ..Default::default()
+                        };
+                        pending.push(program.stage(&mut tx, limits).unwrap());
+                    } else {
+                        tx.stage_plan(&program.plans()[0]).unwrap();
+                    }
+                }
+                let result = tx.commit().await;
+                let state = (
+                    row_count(&db, "match $i isa item, has stock 7; select $i;").await,
+                    row_count(&db, "match $a isa account, has balance 7; select $a;").await,
+                );
+                let stored = success.as_ref().map_or((0, 0), |(_, stored)| *stored);
+                assert_eq!(state, stored, "{label}, remote={remote}, {result:?}");
+                if let Some((expected, _)) = &success {
+                    result.unwrap();
+                    let answers: Vec<_> = pending
+                        .iter()
+                        .map(|handle| match handle.outcome().unwrap() {
+                            StepOutcome::Models(models) => models.row_count(),
+                            other => panic!("unexpected answer {other:?}"),
+                        })
+                        .collect();
+                    assert_eq!(&answers, expected, "{label}, remote={remote}");
+                } else {
+                    assert_eq!(
+                        result.unwrap_err().diagnostic().code().as_str(),
+                        "processed_item_limit",
+                        "{label}, remote={remote}"
+                    );
+                    assert!(pending.iter().all(|handle| handle.outcome().is_err()));
+                }
+            })
+            .catch_unwind()
+            .await;
+            drop_database(db).await;
+            if let Err(error) = result {
+                std::panic::resume_unwind(error);
+            }
+        }
+    }
+}
+
 /// Models over the answer limit refuse the statement before it commits:
 /// directly and in a borrowed transaction the proof runs before the
 /// provider commit, and over the proxy inside the atomic reply. Nothing is
