@@ -329,7 +329,7 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
         assert actual.plan_bytes() == _StepProgram(expected, registry).plan_bytes()
 
     def owns(name: str) -> str:
-        return json.dumps({"owner": {"kind": "entity", "label": "item"}, "attribute": name})
+        return json.dumps({"owner": json.loads(m.AbstractItem.__type_id__), "attribute": name})
 
     def text(value: str) -> _StepValue:
         return _StepValue.literal("string", value)
