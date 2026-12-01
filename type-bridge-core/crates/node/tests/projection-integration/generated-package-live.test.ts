@@ -2684,7 +2684,7 @@ test("generated step values read, write and stage directly and over the proxy", 
       await assert.rejects(target.read(right.reduce(max(Person.valDatetime))), { code: "temporal_native_view_unrepresentable" });
     }
 
-    await t.test("a closed Database rejects step reads and writes through either handle", async () => {
+    await t.test("a closed Database rejects step plans and raw queries through either handle", async () => {
       const read = Person.all().count();
       const write = Person.get("closed").set({ score: 1n }).count();
       const direct = connectIntegration();
@@ -2693,6 +2693,7 @@ test("generated step values read, write and stage directly and over the proxy", 
       for (const handle of [direct, limited]) {
         await assert.rejects(handle.read(read), { code: "query_resource_closed" });
         await assert.rejects(handle.write(write), { code: "query_resource_closed" });
+        await assert.rejects(handle.executeQuery('match $p isa person; fetch { "id": $p.identifier };'), { code: "query_resource_closed" });
       }
     });
   } catch (error) {

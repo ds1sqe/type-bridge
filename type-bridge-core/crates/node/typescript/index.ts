@@ -656,6 +656,7 @@ export class Database {
    * Integer tokens outside the JavaScript safe range become bigint; safe integers and doubles stay number.
    */
   executeQuery(query: string, kind: TransactionType = "read"): Promise<RawValue> {
+    if (!this.isConnected()) return Promise.reject(tableError("query_resource_closed"));
     return planNativePromise(planNativeCall(() => this.#native.executeQuery(query, kind)));
   }
 
