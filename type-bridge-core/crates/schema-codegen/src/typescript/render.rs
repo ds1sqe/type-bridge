@@ -617,14 +617,26 @@ fn render_steps(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
     output.push_str(
         "import * as _Models from \"./models.js\";\nimport { __stepAttribute, __stepModel, type StepAttributeCodecs as _AttributeCodecs, type StepModelCodecs as _ModelCodecs } from \"./runtime.js\";\nimport type * as _Steps from \"@type-bridge/node\";\n\nexport { collect, count, cross, max, mean, median, min, optional, plan, select, std, sum } from \"@type-bridge/node\";\n\n",
     );
-    let mut children = BTreeMap::<_, String>::new();
-    for model in projection.models().values() {
-        if let Some(parent) = model.declaration().parent() {
-            let _ = write!(
-                children.entry(parent).or_default(),
-                " | {}",
-                model.target_name().as_str()
-            );
+    let mut row_types = BTreeMap::<_, Vec<String>>::new();
+    for model in projection
+        .models()
+        .values()
+        .filter(|m| !m.declaration().is_abstract())
+    {
+        let name = model.target_name().as_str();
+        row_types
+            .entry(model.id())
+            .or_default()
+            .insert(0, format!("_Models.{name}"));
+        let mut parent = model.declaration().parent();
+        while let Some(id) = parent {
+            row_types.entry(id).or_default().push(name.to_owned());
+            // Each concrete child's alias already includes its own subtree.
+            let ancestor = &projection.models()[id];
+            if !ancestor.declaration().is_abstract() {
+                break;
+            }
+            parent = ancestor.declaration().parent();
         }
     }
     for id in projection.emission().model_shells() {
@@ -675,11 +687,7 @@ fn render_steps(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
             );
         }
         for token in model.query_tokens().roles().values() {
-            let players = logical_player_union(
-                projection,
-                &compatible_exact_players(projection, token.accepted_players())?,
-                "_Models.",
-            )?;
+            let players = logical_player_union(projection, token.accepted_players(), "_Models.")?;
             let required = model
                 .create()
                 .roles()
@@ -691,11 +699,13 @@ fn render_steps(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
                 token.target_name().as_str()
             );
         }
-        let subtypes = children.get(id).map_or("", String::as_str);
         let concrete = !model.declaration().is_abstract();
+        let rows = row_types
+            .get(id)
+            .map_or_else(|| "never".to_owned(), |types| types.join(" | "));
         let _ = writeln!(
             output,
-            "}}\nexport type {name} = _Models.{name}{subtypes};\nexport const {name}: _Steps.Model<{name}, {name}Fields, {key}, _Models.{name}, {concrete}> & _ModelCodecs<typeof _Models.{name}, {name}> = __stepModel(_Models.{name}, {key}, {concrete});\n"
+            "}}\nexport type {name} = {rows};\nexport const {name}: _Steps.Model<{name}, {name}Fields, {key}, _Models.{name}, {concrete}> & _ModelCodecs<typeof _Models.{name}, {name}> = __stepModel(_Models.{name}, {key}, {concrete});\n"
         );
     }
     Ok(output)

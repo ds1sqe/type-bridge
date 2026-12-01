@@ -236,7 +236,7 @@ export type Binding<M, F, S> = {
     readonly [N in keyof F]: FieldOn<never, F[N]>;
 };
 /** A generated model's value: field references and the ways to bind it. */
-export type Model<M, F, K extends keyof F | null, S, Concrete extends boolean = false> = {
+export type Model<M, F, K extends keyof F | null, S, Concrete extends boolean> = {
     readonly [N in keyof F]: FieldOn<S, F[N]>;
 } & {
     /** Match a stored thing by its provider IID. */
@@ -367,7 +367,7 @@ export declare function std<S>(value: Expr<S, bigint | number>): Agg<number | nu
  * @internal Define a generated model's value from its package and spec. The
  * generated package calls this once per model.
  */
-export declare function defineModel<M, F, K extends keyof F | null, S, Concrete extends boolean = false>(pkg: StepPackage, spec: StepModelSpec, members?: Readonly<Record<string, unknown>>): Model<M, F, K, S, Concrete>;
+export declare function defineModel<M, F, K extends keyof F | null, S, Concrete extends boolean>(pkg: StepPackage, spec: StepModelSpec, members?: Readonly<Record<string, unknown>>): Model<M, F, K, S, Concrete>;
 /** Join `steps` into one statement: they run in order, and the last one is the result. */
 export declare function plan<const S extends readonly AnyStage[], L extends Inserted<unknown> | Rows<unknown, Kind>>(...steps: [...S, L]): PlanOf<S, L>;
 /** TypeQL `try`: the row is kept, with a `null` cell, where `binding` does not match. */

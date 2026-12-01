@@ -52,6 +52,20 @@ export async function steps(): Promise<void> {
   Actor.get;
   const family = await db.read(Party.get("M1"));
   is<typeof family, Models.Party[]>(true);
+  for (const row of family) {
+    switch (row.__typebridgeModel) {
+      case '{"kind":"entity","label":"employee"}':
+      case '{"kind":"entity","label":"manager"}':
+      case '{"kind":"entity","label":"contractor"}': break;
+      default: row satisfies never;
+    }
+  }
+  const relation = await db.read(Association.all().one());
+  switch (relation.__typebridgeModel) {
+    case '{"kind":"relation","label":"friendship"}': break;
+    // TypeScript does not narrow a non-union object to never.
+    default: relation.__typebridgeModel satisfies never;
+  }
   const [employee] = await db.read(Employee.all());
   const copy = Employee.decodeSnapshot(Employee.encodeSnapshot(employee!));
   is<typeof copy, Models.Employee>(true);

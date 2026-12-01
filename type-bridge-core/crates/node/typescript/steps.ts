@@ -228,7 +228,7 @@ export type Binding<M, F, S> = {
 } & ReadRows<M> & Thing<M> & { readonly [N in keyof F]: FieldOn<never, F[N]> };
 
 /** A generated model's value: field references and the ways to bind it. */
-export type Model<M, F, K extends keyof F | null, S, Concrete extends boolean = false> = { readonly [N in keyof F]: FieldOn<S, F[N]> } & {
+export type Model<M, F, K extends keyof F | null, S, Concrete extends boolean> = { readonly [N in keyof F]: FieldOn<S, F[N]> } & {
   /** Match a stored thing by its provider IID. */
   readonly iid: { eq(iid: Iid): Pred<S> };
   /** Things of this model (or a subtype) satisfying every condition. */
@@ -856,7 +856,7 @@ class StepModel {
  * @internal Define a generated model's value from its package and spec. The
  * generated package calls this once per model.
  */
-export function defineModel<M, F, K extends keyof F | null, S, Concrete extends boolean = false>(
+export function defineModel<M, F, K extends keyof F | null, S, Concrete extends boolean>(
   pkg: StepPackage, spec: StepModelSpec, members: Readonly<Record<string, unknown>> = {},
 ): Model<M, F, K, S, Concrete> {
   const model = new StepModel(pkg, spec);
