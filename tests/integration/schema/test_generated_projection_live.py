@@ -3897,15 +3897,21 @@ def test_generated_step_clear_optional_fields_live(
     assert db.read(m.Employee.get("F")) == other
 
 
-def test_generated_step_set_skips_missing_source_live(
+@pytest.mark.xfail(
+    reason="core, 12.2d fix round 2, section 14 point 4",
+    strict=True,
+    raises=pytest.RaisesExc(pytest.fail.Exception, match=r"^DID NOT RAISE .*TypeBridgeError"),
+)
+def test_step_mixed_set_and_clear_requires_present_operand_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
     m, db = inheritance_models, inheritance_connection
     without_n = db.write(m.Employee.insert(code="E", name="keep"))
-    db.write(m.Person.insert(code="P", name="clear", n=3))
-    (updated,) = db.write(m.Person.all().set(name=None, n=m.Person.n + 1))
-    assert updated.name is None and updated.n == m.N(4)
-    assert db.read(m.Person.get("P")) == updated
+    with_n = db.write(m.Person.insert(code="P", name="clear", n=3))
+    with pytest.raises(TypeBridgeError) as refused:
+        db.write(m.Person.all().set(name=None, n=m.Person.n + 1))
+    assert refused.value.code == "query_plan_step_write_multiplies"
+    assert db.read(m.Person.get("P")) == with_n
     assert db.read(m.Employee.get("E")) == without_n
 
 
