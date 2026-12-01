@@ -2740,7 +2740,7 @@ test("generated step models hydrate concrete subtypes and role players directly 
     await symlink(NODE_RUNTIME_PACKAGE, resolve(scope, "node"), process.platform === "win32" ? "junction" : "dir");
     await copyFile(resolve(fixture, "check.ts"), resolve(stage, "src/check.ts"));
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["-p", "tsconfig.json"], stage);
-    const { Party, Staff, Chief, Vendor, Robot, Observation, Roster, connectProxy, count, plan, select, staffWeight } = await import(pathToFileURL(resolve(stage, "dist/index.js")).href);
+    const { Party, Staff, Chief, Vendor, Robot, Memo, Observation, Roster, connectProxy, count, plan, select, staffWeight } = await import(pathToFileURL(resolve(stage, "dist/index.js")).href);
     await cp(resolve(stage, "dist"), resolve(stage, "foreign"), { recursive: true });
     const foreign = await import(pathToFileURL(resolve(stage, "foreign/index.js")).href);
 
@@ -2950,6 +2950,16 @@ test("generated step models hydrate concrete subtypes and role players directly 
       assert.ok(put[0].iid.equals(put[2].iid));
       const [again] = await target.write(Robot.put([fresh]));
       assert.ok(again.iid.equals(put[0].iid));
+      await t.test(`${route} XFAIL 12.2d item 25: ambiguous put differs by form`, async () => {
+        // All three forms should agree on returning the matches or refusing ambiguity.
+        const row = { nick: route };
+        await target.write(Memo.insert([row, row]));
+        const matches = await target.write(Memo.put(row));
+        assert.equal(matches.length, 2);
+        assert.ok(!matches[0].iid.equals(matches[1].iid));
+        await assert.rejects(target.write(Memo.put([row])), { code: "put_ambiguous_match" });
+        await assert.rejects(target.write(Memo.put([{ nick: `new-${route}` }, row])), { code: "query_remote_document_value" });
+      });
       for (const [player, expected] of [[Chief.get(code), chief], [Robot.get(route), robot]]) {
         await target.write(Roster.insert({ member: player }));
         const { member } = await target.read(Roster.exact().where(Roster.member.eq(player)).one());

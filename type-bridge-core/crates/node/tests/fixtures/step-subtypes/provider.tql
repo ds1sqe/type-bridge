@@ -17,6 +17,7 @@ entity staff sub party, owns weight @card(1..1), owns at @card(1..1);
 entity chief sub staff, owns badge @card(1..1);
 entity vendor sub party;
 entity robot, owns badge @key, plays roster:member;
+entity memo, owns nick @card(1..1);
 entity observation, owns recorded-at @key, owns exact @card(0..1);
 
 fun staff-weight($staff: staff) -> integer:

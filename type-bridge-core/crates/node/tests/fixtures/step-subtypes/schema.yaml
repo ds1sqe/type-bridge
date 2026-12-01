@@ -26,6 +26,8 @@ entities:
   vendor: { sub: party }
   robot:
     owns: { badge: { key: true } }
+  memo:
+    owns: { nick: { card: 1 } }
   observation:
     owns: { recorded-at: { key: true }, exact: { card: { min: 0, max: 1 } } }
 relations:
