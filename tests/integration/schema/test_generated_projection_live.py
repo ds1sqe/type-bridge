@@ -3763,6 +3763,26 @@ def inheritance_connection(
         yield db
 
 
+def test_generated_step_optional_owner_field_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    for code in ("A", "B"):
+        db.write(m.Employee.insert(code=code))
+    db.write(m.SpecialDeal.insert(seller=m.Employee.get("B"), n=7))
+
+    sellers = m.Employee.all().sort(m.Employee.code)
+    sales = m.SpecialDeal.where(m.SpecialDeal.seller == sellers)
+    unmatched, matched = db.read(m.select(sellers, m.optional(sales), sales.n, sellers.iid))
+    seller, sale, n, iid = unmatched
+    assert seller.code == m.Code("A") and sale is None and n is None
+    assert type(iid) is Iid and iid == seller.iid
+    seller, sale, n, iid = matched
+    assert seller.code == m.Code("B") and type(sale) is m.SpecialDeal
+    assert type(iid) is Iid and iid == seller.iid
+    assert type(n) is m.N and n.value == 7
+
+
 def test_generated_step_bulk_writes_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:

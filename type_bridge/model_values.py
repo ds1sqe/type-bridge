@@ -147,6 +147,8 @@ class Attribute(_Scalar):
     def _attribute_type(self) -> type[Self]:
         return type(self)
 
+    _nullable_attribute_type = _attribute_type
+
     def runtime_attribute_value(self) -> object:
         if self._reference is not None:
             raise _error("step_field_has_no_value")
@@ -255,6 +257,10 @@ class Many[A: Attribute](_Fraction, _Text):
     """A plan operand with potentially several values, even for a single owner."""
 
     _attribute_type: type[A]
+
+    @property
+    def _nullable_attribute_type(self) -> type[A | None]:
+        return self._attribute_type
 
 
 @dataclass(frozen=True)

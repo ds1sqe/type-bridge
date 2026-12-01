@@ -194,6 +194,8 @@ one-tuple or `None`. Selecting a scan or a scalar field returns a list
 of one-tuples. Pyright preserves each column’s type through width eight.
 Wider selections use `tuple[object, ...]` for each row. Use
 `optional(lines)` for a model or `None`.
+In `select(buyer, optional(lines), lines.quantity)`, the quantity can be
+absent, and Pyright types every scalar cell in that selection as nullable.
 `collect(lines)` keeps an outer row with no members and returns an empty
 list for it. Collected members are distinct and ordered by IID. Apply
 windows, counts and reductions to the source binding. Use the original

@@ -30,12 +30,14 @@ from input_models.models import (
     sum_,
 )
 from pydantic import TypeAdapter
-from rv import Employee, Meeting, Webinar
+from rv import Code, Employee, Meeting, N, SpecialDeal, Webinar
 from type_bridge_core import QueryCancellation, QueryExecutionResourceLimits
 
 from type_bridge import ExecutionProgramExplanation, Iid
 from type_bridge.model_values import Decimal, Double, Integer, Many
 from type_bridge.steps import AsyncStepConnection, SortKey, Staged, StepConnection
+
+type _OptionalRow = tuple[Item, Purchase, Sku | None, Stock | None, Purchase | None]
 
 
 def result_types(db: StepConnection) -> None:
@@ -122,21 +124,18 @@ def result_types(db: StepConnection) -> None:
     assert_type(db.read(select(i, p)), list[tuple[Item, Purchase]])
     assert_type(db.read(select(i, p, i.sku)), list[tuple[Item, Purchase, Sku]])
     assert_type(db.read(select(i, p, i.sku, i.stock)), list[tuple[Item, Purchase, Sku, Stock]])
-    assert_type(
-        db.read(select(i, p, i.sku, i.stock, optional(p))),
-        list[tuple[Item, Purchase, Sku, Stock, Purchase | None]],
-    )
+    assert_type(db.read(select(i, p, i.sku, i.stock, optional(p))), list[_OptionalRow])
     assert_type(
         db.read(select(i, p, i.sku, i.stock, optional(p), collect(p))),
-        list[tuple[Item, Purchase, Sku, Stock, Purchase | None, list[Purchase]]],
+        list[tuple[*_OptionalRow, list[Purchase]]],
     )
     assert_type(
         db.read(select(i, p, i.sku, i.stock, optional(p), collect(p), a.stock - 1)),
-        list[tuple[Item, Purchase, Sku, Stock, Purchase | None, list[Purchase], Integer]],
+        list[tuple[*_OptionalRow, list[Purchase], Integer | None]],
     )
     assert_type(
         db.read(select(i, p, i.sku, i.stock, optional(p), collect(p), a.stock - 1, a)),
-        list[tuple[Item, Purchase, Sku, Stock, Purchase | None, list[Purchase], Integer, Item]],
+        list[tuple[*_OptionalRow, list[Purchase], Integer | None, Item]],
     )
     assert_type(
         db.read(select(i, p, i.sku, i.stock, optional(p), collect(p), a.stock - 1, a, p)),
@@ -145,12 +144,38 @@ def result_types(db: StepConnection) -> None:
     assert_type(db.write(select(i, i, i, i, i, i, i, i, write)), list[tuple[object, ...]])
 
 
+def optional_owner(db: StepConnection) -> None:
+    seller = Employee.all()
+    sales = SpecialDeal.where(SpecialDeal.seller == seller)
+    sale = optional(sales)
+    assert_type(db.read(select(sale, sales.n)), list[tuple[SpecialDeal | None, N | None]])
+    assert_type(
+        db.read(select(seller, sale, sales.n)), list[tuple[Employee, SpecialDeal | None, N | None]]
+    )
+    assert_type(
+        db.read(select(seller.iid, seller.code, sale)),
+        list[tuple[Iid | None, Code | None, SpecialDeal | None]],
+    )
+    assert_type(db.read(select(sales.n, seller.code, seller)), list[tuple[N, Code, Employee]])
+    write = seller.set(n=1)
+    assert_type(
+        db.write(select(write, sale, sales.n)), list[tuple[Employee, SpecialDeal | None, N | None]]
+    )
+    assert_type(db.write(select(write, seller.code)), list[tuple[Employee, Code]])
+
+
 def rejected(db: StepConnection) -> None:
     stamp = "2026-01-01T00:00:00Z"
     Meeting.get(stamp)  # E: zoned_key:reportAttributeAccessIssue,reportUnknownMemberType
     Webinar.get(stamp)  # E: inherited_zoned_key:reportAttributeAccessIssue,reportUnknownMemberType
     i = Item.all()
+    opt = optional(i)
+    opt.stock  # E: optional_column_field:reportAttributeAccessIssue,reportUnknownMemberType
+    optional(i.stock)  # E: optional_scalar:reportArgumentType
+    for _, stock in db.read(select(opt, i.stock)):
+        stock.value  # E: nullable_scalar:reportOptionalMemberAccess
     w = i.set(stock=0)
+    db.read(select(w, opt, i.stock))  # E: optional_write_column:reportArgumentType
     with db.read() as tx:
         tx.stage(w)  # E: read_block_write:reportArgumentType
     db.read(plan(w, i))  # E: write_prefix:reportArgumentType
