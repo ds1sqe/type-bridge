@@ -3991,7 +3991,7 @@ def test_step_keyed_put_returns_subtype_live(
             raise
         assert db.read(parent.all()) == [stored]
         pytest.fail(f"parent put refused the stored subtype with {error.code}")
-    (row,) = result
+    row = result
     assert type(row) is child and row.iid == stored.iid
     assert db.read(parent.all()) == [stored]
 
