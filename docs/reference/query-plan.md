@@ -822,7 +822,11 @@ a sort reading an optional column's thing reads it in a `try` of its own
 inside that thing's, so the value is absent with the thing or without it,
 and the thing's presence depends on neither (`Value { optional: true }`,
 `null` in positional rows). A sort preserves the rows its selection and filters admit, ordering absent
-values first ascending and last descending. A value reading the things of two optional
+values first ascending and last descending. A sort expression, or a group key or
+reducer after an offset or limit, may read a nullable field only if the match
+already requires it (`query_plan_step_field_presence`). Filter on the field’s
+presence before the sort or window, or split the statement. An unsorted window
+uses IID order before a count, group or reduction. A value reading the things of two optional
 columns has no one `try` (`query_plan_step_optional_value`). Rows of
 optional models alone answer too: each optional column's models are
 proved on their own.

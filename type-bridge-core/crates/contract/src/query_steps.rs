@@ -1020,18 +1020,21 @@ fn condition_identity(condition: &Condition) -> usize {
 
 /// The things a value reads.
 fn owners(value: &Value, out: &mut Vec<Thing>) {
+    visit_owners(value, &mut |thing, _| out.push(thing.clone()));
+}
+
+fn visit_owners(value: &Value, visit: &mut impl FnMut(&Thing, Option<&AttributeId>)) {
     match value.0.as_ref() {
-        ValueNode::Field { thing, .. } | ValueNode::Iid(thing) | ValueNode::Thing(thing) => {
-            out.push(thing.clone())
-        }
+        ValueNode::Field { thing, attribute } => visit(thing, Some(attribute)),
+        ValueNode::Iid(thing) | ValueNode::Thing(thing) => visit(thing, None),
         ValueNode::Literal(_) => {}
         ValueNode::Arith { lhs, rhs, .. } => {
-            owners(lhs, out);
-            owners(rhs, out);
+            visit_owners(lhs, visit);
+            visit_owners(rhs, visit);
         }
         ValueNode::Call { args, .. } | ValueNode::Function { args, .. } => {
             for arg in args {
-                owners(arg, out);
+                visit_owners(arg, visit);
             }
         }
     }
@@ -2164,7 +2167,7 @@ impl Flatten {
             return Ok(None);
         }
         let mut columns = BTreeSet::new();
-        for value in &answer.values {
+        for value in answer.values() {
             if let QueryOperand::Binding { binding } = self.operand(value)? {
                 columns.insert(binding);
             }

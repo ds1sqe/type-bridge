@@ -1883,6 +1883,7 @@ codes! {
     QUERY_PLAN_STAGE_UNSUPPORTED = "query_plan_stage_unsupported", UnsupportedCapability, "Query plan stage unsupported";
     QUERY_PLAN_STEP_COLLECT_SCOPE = "query_plan_step_collect_scope", InvalidPlan, "a collected thing is read only by its own column and joins only things its row keeps";
     QUERY_PLAN_STEP_COLLECT_WRITE = "query_plan_step_collect_write", InvalidPlan, "a collected column is read only by a plan that does not write";
+    QUERY_PLAN_STEP_FIELD_PRESENCE = "query_plan_step_field_presence", InvalidPlan, "filter on the field's presence before the sort or window, or split the statement";
     QUERY_PLAN_STEP_GET_NON_KEY = "query_plan_step_get_non_key", InvalidPlan, "get requires a key attribute of the matched type";
     QUERY_PLAN_STEP_NARROWED_EARLY = "query_plan_step_narrowed_early", InvalidPlan, "first and one narrow only the last step of a plan; use limit to narrow before another step";
     QUERY_PLAN_STEP_NOT_CREATED = "query_plan_step_not_created", InvalidPlan, "a step uses a thing before the step that inserts or puts it";
@@ -1902,7 +1903,7 @@ codes! {
     QUERY_PLAN_TRY_NOT_ROOT = "query_plan_try_not_root", InvalidPlan, "optional blocks are admitted only in the root conjunction";
     QUERY_PLAN_TRY_TERM_LIMIT = "query_plan_try_term_limit", ResourceLimit, "optional block is empty or exceeds the boolean-term ceiling";
     QUERY_PLAN_TYPE_MATCH_MODE = "query_plan_type_match_mode", InvalidPlan, "type-match mode must be explicit: isa or isa!";
-    QUERY_PLAN_UNDECLARED_OWNS = "query_plan_undeclared_owns", InvalidPlan, "write ownership is not declared";
+    QUERY_PLAN_UNDECLARED_OWNS = "query_plan_undeclared_owns", InvalidPlan, "ownership is not declared for this type";
     QUERY_PLAN_UNDECLARED_PLAYS = "query_plan_undeclared_plays", InvalidPlan, "player type does not declare the written role";
     // Several sites use this code with different texts.
     QUERY_PLAN_UNDECLARED_RELATES = "query_plan_undeclared_relates", InvalidPlan, "Query plan undeclared relates";

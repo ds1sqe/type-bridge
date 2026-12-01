@@ -99,8 +99,7 @@ pub struct PlanBuilder {
     limits: QueryLimits,
     step_keys: BTreeSet<OwnsFactId>,
     step_disjoint_types: BTreeSet<(TypeId, TypeId)>,
-    /// A scalar field and the leading match patterns that read it only for sorting.
-    step_fields: BTreeMap<(OwnsFactId, bool), Vec<usize>>,
+    step_fields: BTreeSet<(OwnsFactId, StepFieldUse)>,
     bindings: Vec<AssertionBinding>,
     origins: Vec<Origin>,
     types: BTreeMap<BindingId, TypeId>,
@@ -125,6 +124,16 @@ pub struct PlanBuilder {
     returning_called: bool,
     fetch: Option<(usize, ThingDocument)>,
     error: Option<Diagnostic>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum StepFieldUse {
+    Scalar,
+    Present,
+    SortOnly {
+        owner: BindingId,
+        binding: BindingId,
+    },
 }
 
 /// A nested conjunction still open for patterns.
@@ -356,18 +365,7 @@ impl PlanBuilder {
         attribute: AttributeId,
         mode: Option<TypeMatchMode>,
     ) -> BindingId {
-        let owner_name = self
-            .bindings
-            .get(usize::from(owner.get()))
-            .map_or_else(|| "v".to_owned(), |b| b.variable().as_str().to_owned());
-        let attribute_stem = variable_stem(attribute.label().as_str());
-        let value = self.fresh(
-            &format!("{owner_name}_{attribute_stem}"),
-            Origin::Field {
-                owner,
-                attribute: attribute_stem,
-            },
-        );
+        let value = self.field_binding(owner, &attribute);
         let pattern = match mode {
             None => QueryPattern::Has {
                 attribute: value,
@@ -383,6 +381,21 @@ impl PlanBuilder {
         };
         self.push_read(pattern);
         value
+    }
+
+    fn field_binding(&mut self, owner: BindingId, attribute: &AttributeId) -> BindingId {
+        let owner_name = self
+            .bindings
+            .get(usize::from(owner.get()))
+            .map_or_else(|| "v".to_owned(), |b| b.variable().as_str().to_owned());
+        let attribute_stem = variable_stem(attribute.label().as_str());
+        self.fresh(
+            &format!("{owner_name}_{attribute_stem}"),
+            Origin::Field {
+                owner,
+                attribute: attribute_stem,
+            },
+        )
     }
 
     /// Bind a generated handle's field on first use, reusing that binding on
@@ -833,43 +846,52 @@ impl PlanBuilder {
         }
     }
 
-    pub(crate) fn step_field(&mut self, field: OwnsFactId, writing: bool) {
-        self.step_fields.entry((field, writing)).or_default();
+    pub(crate) fn step_field(&mut self, field: OwnsFactId) {
+        self.step_fields.insert((field, StepFieldUse::Scalar));
     }
 
-    /// Ordinary reads have already bound their fields, including filters.
-    pub(crate) fn step_sort_field(
-        &mut self,
-        owner: BindingId,
-        field: OwnsFactId,
-        writing: bool,
-    ) -> BindingId {
-        if let Some(binding) = self.patterns.iter().find_map(|pattern| match pattern {
+    fn matched_field(&self, owner: BindingId, field: &AttributeId) -> Option<BindingId> {
+        self.patterns.iter().find_map(|pattern| match pattern {
             Pattern::Read(QueryPattern::Has {
                 owner: other,
                 attribute_id,
                 attribute,
-            }) if *other == owner && attribute_id == field.attribute() => Some(*attribute),
+            }) if *other == owner && attribute_id == field => Some(*attribute),
             _ => None,
-        }) {
-            return binding;
-        }
-        let attribute = field.attribute().clone();
-        self.step_fields
-            .entry((field, writing))
-            .or_default()
-            .push(self.patterns.len());
-        self.field_value(owner, attribute)
+        })
     }
 
-    fn check_step_columns(
+    pub(crate) fn require_step_field(&mut self, owner: BindingId, field: OwnsFactId) {
+        if self.matched_field(owner, field.attribute()).is_none() {
+            self.step_fields.insert((field, StepFieldUse::Present));
+        }
+    }
+
+    /// Filters and selected values already have bindings. A sort-only binding
+    /// gets its ownership pattern at build, when its cardinality is known.
+    pub(crate) fn step_sort_field(&mut self, owner: BindingId, field: OwnsFactId) -> BindingId {
+        let key = (owner, field.attribute().clone());
+        if let Some(binding) = self
+            .matched_field(owner, &key.1)
+            .or_else(|| self.field_values.get(&key).copied())
+        {
+            return binding;
+        }
+        let binding = self.field_binding(owner, &key.1);
+        self.field_values.insert(key, binding);
+        self.step_fields
+            .insert((field, StepFieldUse::SortOnly { owner, binding }));
+        binding
+    }
+
+    fn step_sort_patterns(
         &self,
         schema: &DeclaredSchema,
         semantics: &ManagedSemanticSchemaFingerprint,
-        patterns: &mut [Pattern],
-    ) -> Result<(), Diagnostic> {
+    ) -> Result<Vec<Pattern>, Diagnostic> {
+        let mut sorts = Vec::new();
         if self.step_keys.is_empty() && self.step_fields.is_empty() {
-            return Ok(());
+            return Ok(sorts);
         }
         let index = SchemaIndex::new(schema);
         for (writer, reader) in &self.step_disjoint_types {
@@ -891,32 +913,54 @@ impl PlanBuilder {
             .semantic_profile()
             .map(crate::semantic_profile::SemanticProfile::resolve)
             .transpose()?;
-        for ((field, writing), sort_only) in &self.step_fields {
+        for (field, usage) in &self.step_fields {
             let bounds = profile
                 .as_ref()
-                .map(|p| index.type_ownership_bounds(field.owner(), field.attribute(), p));
-            if bounds.is_none_or(|(_, max)| max.is_none_or(|n| n > 1)) {
-                return Err(if *writing {
-                    crate::query_steps::split_statement()
-                } else {
-                    builder_error(
+                .and_then(|p| index.type_ownership_bounds(field.owner(), field.attribute(), p));
+            if bounds.is_none() && profile.is_some() {
+                return Err(builder_error(
+                    ErrorCode::QUERY_PLAN_UNDECLARED_OWNS,
+                    ErrorCode::QUERY_PLAN_UNDECLARED_OWNS.message(),
+                ));
+            }
+            let (min, max) = bounds.unwrap_or((0, None));
+            match usage {
+                StepFieldUse::Scalar if max.is_none_or(|n| n > 1) => {
+                    if self.writes() {
+                        return Err(crate::query_steps::split_statement());
+                    }
+                    return Err(builder_error(
                         ErrorCode::NON_SCALAR_ORDER_FIELD,
                         ErrorCode::NON_SCALAR_ORDER_FIELD.message(),
-                    )
-                });
-            }
-            if bounds.is_some_and(|(min, _)| min == 0) {
-                for &i in sort_only {
-                    if let Pattern::Read(has) = &patterns[i] {
-                        patterns[i] = QueryPattern::Try {
-                            patterns: vec![has.clone()],
-                        }
-                        .into();
-                    }
+                    ));
                 }
+                StepFieldUse::Present if min == 0 => {
+                    return Err(builder_error(
+                        ErrorCode::QUERY_PLAN_STEP_FIELD_PRESENCE,
+                        ErrorCode::QUERY_PLAN_STEP_FIELD_PRESENCE.message(),
+                    ));
+                }
+                StepFieldUse::SortOnly { owner, binding } => {
+                    let has = QueryPattern::Has {
+                        owner: *owner,
+                        attribute: *binding,
+                        attribute_id: field.attribute().clone(),
+                    };
+                    sorts.push(
+                        if min == 0 {
+                            QueryPattern::Try {
+                                patterns: vec![has],
+                            }
+                        } else {
+                            has
+                        }
+                        .into(),
+                    );
+                }
+                _ => {}
             }
         }
-        Ok(())
+        Ok(sorts)
     }
 
     /// Keep only the rows' `bindings`, in ascending order.
@@ -1323,8 +1367,12 @@ impl PlanBuilder {
         if let Some(error) = &self.error {
             return Err(error.clone());
         }
-        let mut patterns = self.patterns.clone();
-        self.check_step_columns(schema, &semantics, &mut patterns)?;
+        let patterns = self
+            .patterns
+            .iter()
+            .cloned()
+            .chain(self.step_sort_patterns(schema, &semantics)?)
+            .collect();
         if !self.scopes.is_empty() {
             return Err(builder_error(
                 ErrorCode::QUERY_PLAN_BUILDER_SCOPE,

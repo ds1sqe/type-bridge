@@ -283,6 +283,50 @@ async fn aggregates_consume_the_window() {
             r.run(window.reduce(vec![], count()), read).await.unwrap()["rows"],
             json!([["1"]])
         );
+        let sum = |s: Step| s.reduce(vec![], vec![(Reducer::Sum, Some(p.field(attr("score"))))]);
+        let by_score = p
+            .step()
+            .sort(vec![(p.field(attr("score")), OrderDirection::Ascending)])
+            .limit(2);
+        let name =
+            type_bridge_contract::schema::OwnsFactId::new(ty("party"), attr("name")).unwrap();
+        let write = by_score.set(&p, vec![(name, p.field(attr("code")))]);
+        let named = p.and(p.has(attr("name")));
+        assert_eq!(
+            r.run(sum(write.clone()), TransactionKind::Write)
+                .await
+                .unwrap_err(),
+            "query_plan_step_field_presence"
+        );
+        assert_eq!(r.run(named.step().count(), read).await.unwrap()["value"], 0);
+        assert_eq!(
+            r.run(write.count(), TransactionKind::Write).await.unwrap()["value"],
+            2
+        );
+        let codes = select(vec![Column::Value(named.field(attr("code")))])
+            .sort(vec![(named.field(attr("code")), OrderDirection::Ascending)]);
+        assert_eq!(
+            r.run(codes, read).await.unwrap()["rows"],
+            json!([["A"], ["B"]])
+        );
+        let present = p.and(p.has(attr("score")));
+        let first = present
+            .step()
+            .sort(vec![(
+                present.field(attr("code")),
+                OrderDirection::Ascending,
+            )])
+            .limit(1);
+        assert_eq!(
+            r.run(sum(first), read).await.unwrap()["rows"],
+            json!([["1"]])
+        );
+        assert_eq!(
+            r.run(p.step().offset(1).reduce(vec![], count()), read)
+                .await
+                .unwrap()["rows"],
+            json!([["2"]])
+        );
         let grouped = r
             .run(window.reduce(vec![p.field(attr("code"))], count()), read)
             .await

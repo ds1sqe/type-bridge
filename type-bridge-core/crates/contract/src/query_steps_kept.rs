@@ -4,11 +4,16 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Reads {
     pub(super) things: Vec<Thing>,
-    pub(super) values: Vec<Value>,
+    values: Vec<Value>,
+    aggregates: Vec<Value>,
     literals: Vec<(Option<Thing>, OwnsFactId, Value)>,
 }
 
 impl Reads {
+    pub(super) fn values(&self) -> impl Iterator<Item = &Value> {
+        self.values.iter().chain(&self.aggregates)
+    }
+
     fn columns(&mut self, columns: &[Column]) {
         for column in columns {
             match column {
@@ -30,9 +35,9 @@ impl Reads {
                 reducers,
             } => {
                 reads.columns(columns);
-                reads.values.extend(groups.iter().cloned());
+                reads.aggregates.extend(groups.iter().cloned());
                 reads
-                    .values
+                    .aggregates
                     .extend(reducers.iter().filter_map(|(_, value)| value.clone()));
             }
         }
@@ -148,7 +153,6 @@ fn check_value(
             }
             flatten.builder.step_field(
                 OwnsFactId::new(thing.type_id().clone(), attribute.clone()).expect("thing owner"),
-                writing,
             );
         }
         ValueNode::Arith { lhs, rhs, .. } => {
@@ -208,13 +212,23 @@ impl StatementReads {
                 }
             }
         }
+        let window = node
+            .stages
+            .iter()
+            .any(|s| matches!(s, Stage::Limit(_) | Stage::Offset(_)));
+        let mut guarded = Vec::new();
         let mut sort_fields = Vec::new();
         let mut outside = BTreeSet::new();
         let mut created_per_match = BTreeSet::new();
         for (i, read) in &mut reads {
             let stage = node.stages.get(*i);
             let mut dependencies = Vec::new();
-            for value in &read.values {
+            for (value, after_window) in read
+                .values
+                .iter()
+                .map(|v| (v, false))
+                .chain(read.aggregates.iter().map(|v| (v, window)))
+            {
                 if writing || matches!(stage, Some(Stage::Sort(_))) {
                     check_value(value, &node.stages[..*i], flatten, writing)?;
                 }
@@ -224,6 +238,11 @@ impl StatementReads {
                     && !flatten.optional_values.contains(&value_key(value))
                 {
                     sort_fields.push((value_key(value), thing.clone(), attribute.clone()));
+                } else if after_window
+                    || (matches!(stage, Some(Stage::Sort(_)))
+                        && !matches!(value.0.as_ref(), ValueNode::Field { .. }))
+                {
+                    guarded.push(value.clone());
                 } else if !matches!(value.0.as_ref(), ValueNode::Literal(_))
                     && let QueryOperand::Binding { binding } = flatten.operand(value)?
                 {
@@ -268,11 +287,29 @@ impl StatementReads {
                 read.things.extend(dependencies);
             }
         }
+        // Check every guarded input before binding any: one expression or reducer
+        // must not make another's nullable field look required by the match.
+        for value in &guarded {
+            visit_owners(value, &mut |thing, attribute| {
+                if let Some(attribute) = attribute
+                    && let Some(owner) = flatten.things.get(&identity(thing))
+                {
+                    let field = OwnsFactId::new(thing.type_id().clone(), attribute.clone())
+                        .expect("thing owner");
+                    flatten.builder.require_step_field(*owner, field);
+                }
+            });
+        }
+        for value in guarded {
+            if let QueryOperand::Binding { binding } = flatten.operand(&value)? {
+                uses.columns.insert(binding);
+            }
+        }
         // Bind bare sort keys last so selections, reducers and computations keep their own reads.
         for (key, thing, attribute) in sort_fields {
             let owner = flatten.thing(&thing)?;
             let field = OwnsFactId::new(thing.type_id().clone(), attribute).expect("thing owner");
-            let binding = flatten.builder.step_sort_field(owner, field, writing);
+            let binding = flatten.builder.step_sort_field(owner, field);
             flatten
                 .operands
                 .insert(key, QueryOperand::Binding { binding });
@@ -307,7 +344,7 @@ pub(super) fn check_stage_order(node: &StepNode) -> Result<(), Diagnostic> {
     }
     if let Stage::Create { put: true, .. } = &node.stages[last] {
         let mut answer = Reads::result(&node.shape);
-        for value in &answer.values {
+        for value in answer.values.iter().chain(&answer.aggregates) {
             owners(value, &mut answer.things);
         }
         // A source identity in the answer would also enter the put's

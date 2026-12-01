@@ -1053,7 +1053,7 @@ impl ReadPlan {
         else {
             return;
         };
-        if self.stages[start..stop]
+        if self.stages[start..window]
             .iter()
             .any(|stage| matches!(stage, Stage::Sort { .. } | Stage::Reduce { .. }))
         {

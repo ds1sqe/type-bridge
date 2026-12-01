@@ -3002,8 +3002,9 @@ impl<'a> SchemaIndex<'a> {
         let mut minimum = 0;
         let mut maximum = Some(0);
         for candidate in types.get(&owner).into_iter().flatten() {
-            let (candidate_minimum, candidate_maximum) =
-                self.type_ownership_bounds(candidate, field.attribute(), profile);
+            let (candidate_minimum, candidate_maximum) = self
+                .type_ownership_bounds(candidate, field.attribute(), profile)
+                .unwrap_or((0, None));
             minimum = minimum.max(candidate_minimum);
             maximum = match (maximum, candidate_maximum) {
                 (Some(left), Some(right)) => Some(std::cmp::max(left, right)),
@@ -3018,8 +3019,8 @@ impl<'a> SchemaIndex<'a> {
         candidate: &TypeId,
         attribute: &AttributeId,
         profile: &crate::semantic_profile::SemanticProfile,
-    ) -> (u64, Option<u64>) {
-        let mut minimum = 0;
+    ) -> Option<(u64, Option<u64>)> {
+        let mut minimum = None;
         let mut maximum = None;
         for owner in self.ancestors(candidate) {
             let Ok(id) = OwnsFactId::new(owner, attribute.clone()) else {
@@ -3029,13 +3030,13 @@ impl<'a> SchemaIndex<'a> {
                 continue;
             }
             let cardinality = self.ownership_cardinality(&id, profile);
-            minimum = minimum.max(cardinality.min());
+            minimum = Some(minimum.unwrap_or(0).max(cardinality.min()));
             maximum = match (maximum, cardinality.max()) {
                 (Some(left), Some(right)) => Some(std::cmp::min(left, right)),
                 (left, right) => left.or(right),
             };
         }
-        (minimum, maximum)
+        minimum.map(|min| (min, maximum))
     }
 
     fn ownership_cardinality(

@@ -705,6 +705,127 @@ fn an_insert_that_reads_no_matched_thing_comes_after_what_reads_them() {
 }
 
 #[test]
+fn sort_only_nullable_fields_are_optional_and_filters_still_require_them() {
+    use type_bridge_contract::query_plan::Pattern;
+    let account = Thing::exact(entity("account"));
+    let sorted = |step: Step, field| {
+        step.sort(vec![(
+            account.field(attribute(field)),
+            OrderDirection::Ascending,
+        )])
+    };
+    for (source, field, optional) in [
+        (account.step(), "score", true),
+        (
+            account.and(account.has(attribute("score"))).step(),
+            "score",
+            false,
+        ),
+        (account.step(), "id", false),
+    ] {
+        let plan = build(&sorted(source, field));
+        let Stage::Match { patterns } = &plan.pipeline()[0] else {
+            panic!("leading match")
+        };
+        let is_field = |p: &QueryPattern| matches!(p, QueryPattern::Has { attribute_id, .. } if attribute_id == &attribute(field));
+        assert_eq!(
+            patterns
+                .iter()
+                .any(|p| matches!(p, Pattern::Read(p) if is_field(p))),
+            !optional
+        );
+        assert_eq!(patterns.iter().any(|p| matches!(p, Pattern::Read(QueryPattern::Try { patterns }) if patterns.iter().any(is_field))), optional);
+    }
+    let key = sorted(
+        select(vec![Column::Value(account.field(attribute("id")))]),
+        "id",
+    );
+    assert_eq!(
+        key.record().unwrap().result,
+        StepResult::Rows(vec![ResultColumn::Value { optional: false }])
+    );
+
+    let mut facts = schema_facts();
+    facts.push(SchemaFact::Owns(OwnsFact::new(owns(
+        entity("child_account"),
+        "price",
+    ))));
+    let parent = Thing::subtypes(entity("account"));
+    let err = parent
+        .step()
+        .sort(vec![(
+            parent.field(attribute("price")),
+            OrderDirection::Ascending,
+        )])
+        .record()
+        .unwrap()
+        .builder
+        .build(&declare(facts), semantics())
+        .unwrap_err();
+    assert_eq!(err.code().as_str(), "query_plan_undeclared_owns");
+}
+
+#[test]
+fn windowed_aggregates_and_sort_expressions_require_present_fields() {
+    let account = Thing::exact(entity("account"));
+    let score = account.field(attribute("score"));
+    let sum = |step: Step| step.reduce(vec![], vec![(Reducer::Sum, Some(score.clone()))]);
+    let group = |step: Step| step.reduce(vec![score.clone()], vec![(Reducer::Count, None)]);
+    let sort_expr = |step: Step, value| step.sort(vec![(value, OrderDirection::Ascending)]);
+    let plus = Value::arith(ArithOp::Add, score.clone(), long(1));
+    let abs = Value::call(
+        type_bridge_contract::query_plan::Builtin::Abs,
+        vec![score.clone()],
+    );
+    let present = account.and(account.has(attribute("score"))).step();
+    let absent = account.and(account.lacks(attribute("score"))).step();
+    for step in [
+        sum(account.step().limit(2)),
+        group(absent.offset(1)),
+        sort_expr(account.step(), plus.clone()),
+        sort_expr(account.step(), abs),
+    ] {
+        assert_eq!(refusal(&step), "query_plan_step_field_presence");
+    }
+    build(&sum(present.limit(2)));
+    build(&group(present.offset(1)));
+    build(&sort_expr(select(vec![Column::Value(score)]), plus.clone()));
+    build(&sort_expr(present, plus));
+}
+
+#[test]
+fn an_unsorted_window_orders_by_iid_before_reducing() {
+    use type_bridge_contract::query_plan::Pattern;
+    let account = Thing::exact(entity("account"));
+    for (window, groups) in [
+        (account.step().limit(2), vec![]),
+        (
+            account.step().offset(1),
+            vec![account.field(attribute("id"))],
+        ),
+    ] {
+        let plan = build(&window.reduce(groups, vec![(Reducer::Count, None)]));
+        let stages = plan.pipeline();
+        let pos = stages
+            .iter()
+            .position(|s| matches!(s, Stage::Limit { .. } | Stage::Offset { .. }))
+            .unwrap();
+        let Stage::Sort { terms } = &stages[pos - 1] else {
+            panic!("sort before window")
+        };
+        let Stage::Match { patterns } = &stages[0] else {
+            panic!("leading match")
+        };
+        assert!(patterns.iter().any(|p| matches!(p, Pattern::Let { binding, expr: Expr::Iid {..} } if *binding == terms[0].binding())));
+        assert!(
+            stages[pos + 1..]
+                .iter()
+                .any(|s| matches!(s, Stage::Reduce { .. }))
+        );
+    }
+}
+
+#[test]
 fn an_offset_alone_keeps_the_default_window() {
     let item = Thing::exact(entity("item"));
     let skipped = item.step().offset(5).record().unwrap();

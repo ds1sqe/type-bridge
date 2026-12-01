@@ -8257,6 +8257,11 @@
     },
     {
       "category": "invalid_plan",
+      "code": "query_plan_step_field_presence",
+      "message": "filter on the field's presence before the sort or window, or split the statement"
+    },
+    {
+      "category": "invalid_plan",
       "code": "query_plan_step_get_non_key",
       "message": "get requires a key attribute of the matched type"
     },
@@ -8348,7 +8353,7 @@
     {
       "category": "invalid_plan",
       "code": "query_plan_undeclared_owns",
-      "message": "write ownership is not declared"
+      "message": "ownership is not declared for this type"
     },
     {
       "category": "invalid_plan",

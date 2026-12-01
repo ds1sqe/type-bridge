@@ -1671,6 +1671,7 @@ type ErrorCode = Literal[
     "query_plan_stage_unsupported",
     "query_plan_step_collect_scope",
     "query_plan_step_collect_write",
+    "query_plan_step_field_presence",
     "query_plan_step_get_non_key",
     "query_plan_step_narrowed_early",
     "query_plan_step_not_created",
