@@ -244,6 +244,16 @@ int main(int argc, char **argv) {
   }
 
   CHECK(shop_plan_open(NULL, &p, &diagnostics));
+  /* The provider trace must contain only the purchase that follows. */
+  for (index = 0; index < 2; ++index) {
+    CHECK((index == 0 ? shop_item_insert_many : shop_item_put_many)(p, NULL, 0, &rows_step));
+    CHECK(write_rows(database, proxy, p, &rows_step, 1, &rows, &diagnostics));
+    CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+    EXPECT(count == 0);
+    CHECK(type_bridge_rows_result_column_count(rows, &count, &diagnostics));
+    EXPECT(count == 1);
+    type_bridge_rows_result_free(&rows);
+  }
   CHECK(purchase(p, "O1", first));
 
   /* Explain needs no connection; then write the purchase once. */

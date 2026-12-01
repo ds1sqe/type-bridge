@@ -7,6 +7,7 @@ use type_bridge_contract::query_plan::Reducer;
 use type_bridge_contract::query_remote::{RemoteValue, StagedAnswer};
 use type_bridge_contract::value::ValueTypeTag;
 use type_bridge_orm::match_request::PlanFetchCell;
+use type_bridge_orm::step_program::{StepOutcome, StepProgram};
 
 /// Owned rows result. Model and scalar views borrow this owner.
 pub struct TypeBridgeRowsResult {
@@ -213,16 +214,14 @@ impl RowsResultState {
         })
     }
     /// The rows of a committed step outcome. A count or existence answer is
-    /// one row of one integer or boolean cell; values come from `plan`, the
-    /// statement's last plan; models carry their values in their row.
+    /// one row of one integer or boolean cell. Only scalar rows need the
+    /// statement's last plan to decode their values.
     pub(crate) fn from_step(
         source: ModelSource<'_>,
-        result: &type_bridge_contract::query_steps::StepResult,
-        plan: &type_bridge_contract::query_plan::QueryPlan,
-        outcome: type_bridge_orm::step_program::StepOutcome,
+        program: &StepProgram,
+        outcome: StepOutcome,
     ) -> Result<Self, SdkExecutionDiagnostic> {
         use type_bridge_contract::query_steps::{ResultColumn, StepResult};
-        use type_bridge_orm::step_program::StepOutcome;
         let package = Arc::clone(source.package);
         let (mut members, mut layout) = (Vec::new(), Vec::new());
         let one = |value: CanonicalValue| -> Result<_, SdkExecutionDiagnostic> {
@@ -234,6 +233,10 @@ impl RowsResultState {
             ))?,
             StepOutcome::Exists(exists) => one(CanonicalValue::Boolean(exists))?,
             StepOutcome::Values(answer) => {
+                let plan = program
+                    .plans()
+                    .last()
+                    .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
                 let type_bridge_contract::query_plan::QueryOutput::Rows { columns } = plan.output()
                 else {
                     return Err(SdkExecutionDiagnostic::internal_failure());
@@ -245,7 +248,7 @@ impl RowsResultState {
                     return Err(SdkExecutionDiagnostic::internal_failure());
                 };
                 let reducer_at = |column: usize| {
-                    let StepResult::Values { groups, reducers } = result else {
+                    let StepResult::Values { groups, reducers } = program.result() else {
                         return None;
                     };
                     reducers.get(column.checked_sub(*groups)?).copied()
@@ -269,7 +272,7 @@ impl RowsResultState {
                 (None, cells, columns.len())
             }
             StepOutcome::Models(proof) => {
-                let shapes = match result {
+                let shapes = match program.result() {
                     StepResult::Rows(shapes)
                     | StepResult::Optional(shapes)
                     | StepResult::One(shapes) => shapes,

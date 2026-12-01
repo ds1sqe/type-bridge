@@ -95,11 +95,6 @@ impl BuiltStep {
         limits: type_bridge_orm::QueryExecutionResourceLimits,
         outcome: StepOutcome,
     ) -> Result<Arc<RowsResultState>, SdkExecutionDiagnostic> {
-        let plan = self
-            .program
-            .plans()
-            .last()
-            .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
         let source = ModelSource {
             package: &self.package,
             registry: &self.registry,
@@ -107,7 +102,7 @@ impl BuiltStep {
             origin,
             budget: limits.projected(),
         };
-        RowsResultState::from_step(source, self.program.result(), plan, outcome).map(Arc::new)
+        RowsResultState::from_step(source, &self.program, outcome).map(Arc::new)
     }
 }
 
