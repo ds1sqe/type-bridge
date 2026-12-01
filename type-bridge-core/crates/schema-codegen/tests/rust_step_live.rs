@@ -78,6 +78,13 @@ functions:
           let $score = $attribute;
           $score >= $minimum;
         return first $score;
+  top-score:
+    parameters: []
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match $d isa document, has score $s;
+        return max($s);
   score-count:
     parameters:
       - { name: document, type: document }
@@ -99,6 +106,7 @@ const DEFINE: &str = "define attribute person-id, value string; attribute nickna
     relation ownership, relates owner @card(1..1), relates owned @card(1..1); \
     fun qualifying-score($document: document, $minimum: integer) -> integer: \
     match $document has score $attribute; let $score = $attribute; $score >= $minimum; return first $score; \
+    fun top-score() -> integer: match $d isa document, has score $s; return max($s); \
     fun score-count($document: document) -> integer: match $document has score $score; return count;";
 const PROFILE: &str = "typedb-3.13.6/v1";
 
@@ -382,6 +390,18 @@ async fn main() -> type_bridge::Result<()> {
                 let rows = db.read(select((&doc, qualifying_score(&doc, 1)))).await?;
                 assert_eq!(rows, [(DocumentFamily::Letter(letter), None)]);
             }
+            Some("function-only") => {
+                let error = select((top_score(),)).explain().expect_err("a required thing supplies the rows");
+                assert_ne!(error.code().as_str(), "query_plan_unordered_truncation");
+                assert!(error.message().contains("required"), "{error}");
+            }
+            Some("function-after-write") => {
+                let source = Letter::get("source");
+                let target = Memo::get("target").where_(qualifying_score(&source, 0).gt(60));
+                let update = plan((source.set(Letter::SCORE, 100), target.set(Memo::NICKNAME, "fresh")));
+                let error = update.explain().expect_err("qualifying_score reads the earlier write to score");
+                assert_eq!(error.code().as_str(), "query_plan_step_write_multiplies");
+            }
             Some("function-field") => {
                 db.write(Letter::insert("a").score(10)).await?;
                 let letter = Letter::all();
@@ -394,11 +414,8 @@ async fn main() -> type_bridge::Result<()> {
                 assert_eq!(db.read(Person::all().sort(Person::BALANCE)).await?.len(), 2);
             }
             Some("multiple-sort") => {
-                db.write(Person::insert("p1", ["t1", "t2"])).await?;
-                db.write(Person::insert("p2", ["t3"])).await?;
-                let rows = db.read(Person::all().sort(Person::TAG)).await?;
-                let ids: Vec<_> = rows.iter().map(|row| row.person_id().value().as_str()).collect();
-                assert_eq!(ids, ["p1", "p2"]);
+                let error = Person::all().sort(Person::TAG).explain().expect_err("tag is multi-valued");
+                assert_eq!(error.code().as_str(), "non_scalar_order_field");
             }
             None => run(&db).await?,
             other => panic!("unknown case {other:?}"),
@@ -489,7 +506,7 @@ fn selected_values_answer_on_both_routes() {
 }
 
 #[test]
-#[ignore = "waiting on 12.2d: a selected optional field does not drop the row (row rule)"]
+#[ignore = "waiting on 12.2d item R2: a selected optional field does not drop the row (row rule)"]
 fn missing_selected_field_keeps_its_row_waiting_on_12_2d() {
     run_consumer(&["missing-field"]);
 }
@@ -502,9 +519,21 @@ fn scalar_schema_functions_answer_on_both_routes() {
 }
 
 #[test]
-#[ignore = "waiting on 12.2d: the row rule keeps a row whose function value is absent"]
+#[ignore = "waiting on 12.2d item R2: the row rule keeps a row whose function value is absent"]
 fn missing_function_value_keeps_its_row_waiting_on_12_2d() {
     run_consumer(&["missing-function-value"]);
+}
+
+#[test]
+#[ignore = "waiting on 12.2d item 18: a function-only select needs a required thing"]
+fn select_only_a_function_waiting_on_12_2d() {
+    run_consumer(&["function-only"]);
+}
+
+#[test]
+#[ignore = "waiting on 12.2d item 23: a later condition cannot read a written field through a function"]
+fn function_condition_after_write_waiting_on_12_2d() {
+    run_consumer(&["function-after-write"]);
 }
 
 #[test]
@@ -514,19 +543,19 @@ fn function_scalar_field_waiting_on_12_2d() {
 }
 
 #[test]
-#[ignore = "waiting on 12.2d: returning models written through an abstract parent"]
+#[ignore = "waiting on 12.2d item 5: returning models written through an abstract parent"]
 fn abstract_write_models_waiting_on_12_2d() {
     run_consumer(&["abstract-write"]);
 }
 
 #[test]
-#[ignore = "waiting on 12.2d: sorting by an optional field drops missing rows"]
+#[ignore = "waiting on 12.2d item 2: sorting by an optional field drops missing rows"]
 fn optional_sort_waiting_on_12_2d() {
     run_consumer(&["optional-sort"]);
 }
 
 #[test]
-#[ignore = "waiting on 12.2d: sorting by a multi-valued field repeats rows"]
+#[ignore = "waiting on 12.2d item 1: refuse a sort by a multi-valued field"]
 fn multiple_sort_waiting_on_12_2d() {
     run_consumer(&["multiple-sort"]);
 }

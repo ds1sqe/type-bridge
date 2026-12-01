@@ -133,13 +133,15 @@ fn group_by_a_field_set_earlier_waiting_on_12_2d() {
 }
 
 #[test]
-fn optional_and_collected_columns_without_a_required_row_are_refused() {
+#[ignore = "waiting on 12.2d item 18: explain must identify the missing required thing"]
+fn select_without_a_required_thing_waiting_on_12_2d() {
     let buyer = Account::all();
     let lines = Purchase::where_(Purchase::BUYER.eq(&buyer));
     let error = select((optional(&buyer), collect(&lines)))
         .explain()
         .unwrap_err();
-    assert_eq!(error.code().as_str(), "query_plan_unordered_truncation");
+    assert_ne!(error.code().as_str(), "query_plan_unordered_truncation");
+    assert!(error.message().contains("required"), "{error}");
 }
 
 #[test]
@@ -196,7 +198,7 @@ fn clearing_an_optional_field_records_unset_after_assignments() {
 }
 
 #[test]
-#[ignore = "waiting on 12.2d: apply a window before grouping the matched rows"]
+#[ignore = "waiting on 12.2d item 3: apply a window before grouping the matched rows"]
 fn window_before_group_by_waiting_on_12_2d() {
     let accounts = Account::all();
     let groups = plan((

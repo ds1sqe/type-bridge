@@ -422,7 +422,7 @@ async fn sdk_typed_reads_and_writes_answer_their_types() {
 /// rows over its item limit are refused. The orm meters model fetches by
 /// the handle's limits today; value plans follow in 12.2d.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "waiting on 12.2d: the orm meters every plan kind by the handle's limits"]
+#[ignore = "waiting on 12.2d item 1 (derived limits): the orm meters every plan kind by the handle's limits"]
 async fn sdk_derived_proxy_limits_bound_value_plans_waiting_on_12_2d() {
     if !staged_live::given_rows_supported("sdk_derived_proxy_limits_bound_value_plans").await {
         return;
@@ -460,7 +460,7 @@ async fn sdk_derived_proxy_limits_bound_value_plans_waiting_on_12_2d() {
 }
 
 #[tokio::test]
-#[ignore = "waiting on 12.2d: proxy read one() must preserve the cardinality error"]
+#[ignore = "waiting on 12.2d item 4: proxy read one() must preserve the cardinality error"]
 async fn proxy_one_of_two_reports_cardinality_waiting_on_12_2d() {
     let (name, raw) = seeded("sdk-proxy-one").await;
     let db = database(name.clone()).await;
@@ -533,8 +533,8 @@ async fn set_and_clear_same_field_is_refused_waiting_on_12_2d() {
     let stored = db.read(item.one()).await.unwrap();
     drop_database(raw).await;
     assert_eq!(
-        result.expect_err("conflicting writes to price").category(),
-        type_bridge::ErrorCategory::InvalidPlan
+        result.expect_err("conflicting writes to price").code(),
+        "query_plan_step_write_multiplies"
     );
     assert_eq!(stored.price, Some(40));
 }

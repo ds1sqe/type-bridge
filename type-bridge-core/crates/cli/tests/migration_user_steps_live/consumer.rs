@@ -219,7 +219,7 @@ async fn generated_step_plans_share_the_callback_transaction() {
 }
 
 #[tokio::test]
-#[ignore = "waiting on 12.2d: restoring a rollback-only callback consumes the transaction before engine cleanup"]
+#[ignore = "waiting on 12.2d item 10: restoring a rollback-only callback consumes the transaction before engine cleanup"]
 async fn rejected_write_preserves_callback_diagnostic_waiting_on_12_2d() {
     assert_eq!(
         exercise_callbacks().await.code(),
@@ -249,8 +249,5 @@ async fn swallowed_write_reports_rollback_waiting_on_12_2d() {
     assert_state(&db, false).await;
     db.delete_database().await.unwrap();
     let error = outcome.unwrap_err();
-    assert!(
-        error.code() == "transaction_rollback_only" || error.message().contains("rollback-only"),
-        "{error:?}"
-    );
+    assert_eq!(error.code(), "transaction_rollback_only", "{error:?}");
 }
