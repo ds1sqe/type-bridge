@@ -1,8 +1,7 @@
 //! Recover an arm's donor boundaries and ordinary origins from its physical
 //! program. A donor occupies its schedule index even when it emits no steps.
 use super::{
-    Boundary, Manifest, Origin, ProvedArm, Replay, Routes, is_effect, owning_join, state_digests,
-    unverified,
+    Boundary, Manifest, Origin, ProvedArm, Replay, Routes, is_effect, owning_join, unverified,
 };
 use crate::history::display_id;
 use crate::manifest::delta_diagnostic;
@@ -118,7 +117,7 @@ impl Routes<'_> {
             result.boundaries.push(Boundary {
                 donor: replay.donor.clone(),
                 end,
-                state: state_digests(&state),
+                state: state.declared_identity().clone(),
             });
         }
         if let Some((_, step)) = groups.next()

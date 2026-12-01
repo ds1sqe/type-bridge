@@ -3,13 +3,11 @@
 mod arm;
 use std::collections::{BTreeMap, BTreeSet};
 
-use type_bridge_contract::schema::DeclaredSchema;
 use type_bridge_contract::{
     diagnostic::Diagnostic,
     error_code::ErrorCode,
-    fingerprint::FingerprintDigest,
     migration::{MigrationId, MigrationStep, MigrationStepId},
-    schema_delta::ManagedSchemaState,
+    schema::{DeclaredIdentityFingerprint, DeclaredSchema},
 };
 use type_bridge_schema::{ManagedDeltaContext, managed_schema_state};
 
@@ -32,15 +30,7 @@ struct Origin {
 struct Boundary {
     donor: MigrationId,
     end: usize,
-    state: [FingerprintDigest; 3],
-}
-
-fn state_digests(state: &ManagedSchemaState) -> [FingerprintDigest; 3] {
-    [
-        state.managed_declared_identity().as_fingerprint().digest(),
-        state.declared_identity().as_fingerprint().digest(),
-        state.managed_semantic_schema().as_fingerprint().digest(),
-    ]
+    state: DeclaredIdentityFingerprint,
 }
 
 #[derive(Default)]
@@ -469,23 +459,13 @@ impl<'g> Routes<'g> {
             return Ok(Vec::new());
         }
         let wanted = self.graph.ordinary_effects(common);
-        let state =
-            state_digests(&managed_schema_state(base, self.context).map_err(delta_diagnostic)?);
+        let state = managed_schema_state(base, self.context).map_err(delta_diagnostic)?;
         for (input, arm) in entries {
             let mut covered = logical_lineage(input);
-            if !covered.is_subset(common) {
+            if input == arm.id() || !covered.is_subset(common) {
                 continue;
             }
             let mut effects = self.graph.ordinary_effects(&covered);
-            if input == arm.id() {
-                if &covered == common
-                    && effects == wanted
-                    && state_digests(arm.target_state()) == state
-                {
-                    return Ok(Vec::new());
-                }
-                continue;
-            }
             let derived = self.proved_arm(join, arm)?;
             let mut start = 0;
             for segment in &derived.boundaries {
@@ -506,7 +486,10 @@ impl<'g> Routes<'g> {
                         .range(start..segment.end)
                         .map(|(_, o)| o.clone()),
                 );
-                if &covered == common && effects == wanted && segment.state == state {
+                if &covered == common
+                    && effects == wanted
+                    && &segment.state == state.declared_identity()
+                {
                     return Ok(vec![Replay {
                         donor: arm.id().clone(),
                         offset: segment.end,

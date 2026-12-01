@@ -5018,7 +5018,7 @@
     {
       "category": "integrity",
       "code": "migration_merge_join_provenance_unverified",
-      "message": "the recorded history cannot establish the origin of work in a merge arm"
+      "message": "the merge route cannot establish the origin of its work"
     },
     {
       "category": "invalid_contract",

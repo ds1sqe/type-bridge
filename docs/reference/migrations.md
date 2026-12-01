@@ -1071,11 +1071,10 @@ origins.
 2. With at most one common tip, replay the donor's apply path from the
    common history. With two tips, find the earlier donor join and its
    ordinary follow-ups. If its inputs together cover exactly the common
-   work, skip its arms. For a partly shared input, try entries in input
-   identity order. The entry and its replayed prefix must cover exactly
-   the common migrations and effects, and the donor boundary's three state
-   digests must equal `B`'s. Replay only the suffix of that arm. A direct
-   entry at the same state can also cover the common work with no suffix.
+   work, skip its arms. For a partly shared input, try the arms in input
+   identity order. The input and the replayed prefix must cover exactly
+   the common migrations and effects. At that donor boundary, the declared
+   schema identity must match `B`'s. Replay only the suffix of that arm.
 3. After skipping or splitting, project the earlier join's verified target
    onto the receiver, then replay its follow-ups in order. This carries
    the join's resolution even if neither input contained it. A projection
