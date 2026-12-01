@@ -3897,6 +3897,18 @@ def test_generated_step_clear_optional_fields_live(
     assert db.read(m.Employee.get("F")) == other
 
 
+def test_generated_step_set_skips_missing_source_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    without_n = db.write(m.Employee.insert(code="E", name="keep"))
+    db.write(m.Person.insert(code="P", name="clear", n=3))
+    (updated,) = db.write(m.Person.all().set(name=None, n=m.Person.n + 1))
+    assert updated.name is None and updated.n == m.N(4)
+    assert db.read(m.Person.get("P")) == updated
+    assert db.read(m.Employee.get("E")) == without_n
+
+
 def test_generated_step_inherited_writes_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
