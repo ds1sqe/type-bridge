@@ -815,9 +815,11 @@ delete processes every matched thing.
 A write's `select` answers only things its steps write, read or create
 (`plan_returning_models_after_write`): another thing would make the write
 run once per match of it. A write through an abstract relation that returns
-models is refused with the same code. Of one model, it is fetched in place, as the
-write's own answer is. Of several, the write answers their columns as
-rows and each column's models are read back by literal IID after it, in
+models is refused with the same code. A single model is fetched in place.
+Selecting the deleted target as the sole model returns the same snapshot
+as the delete's implicit answer. Both require a read-only prefix
+(`query_plan_fetch_delete_prefix`). For several models, the write answers
+their columns as rows and each column's models are read back by literal IID after it, in
 the same transaction, so they are what was written. None may be a thing
 the write deletes (`query_plan_fetch_not_last`), a value column is
 `query_plan_step_write_value` (values come from a read), and over a proxy

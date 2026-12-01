@@ -835,7 +835,16 @@ pub fn plan(steps: &[Step]) -> Step {
     let (shape, narrow) = steps
         .last()
         .map_or((Shape::Rows(vec![]), Narrow::All), |step| {
-            (step.0.shape.clone(), step.0.narrow)
+            let shape = if let Shape::Rows(cols) = &step.0.shape
+                && let [Column::Model(model)] = cols.as_slice()
+                && let Some(Stage::Delete(target)) = stages.iter().rev().find(|s| s.writes())
+                && target.same(model)
+            {
+                Shape::Written(model.clone())
+            } else {
+                step.0.shape.clone()
+            };
+            (shape, step.0.narrow)
         });
     Step(Arc::new(StepNode {
         stages,

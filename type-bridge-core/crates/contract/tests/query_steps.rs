@@ -885,6 +885,44 @@ fn a_delete_refuses_answer_reads_and_keeps_a_window_before_it() {
 }
 
 #[test]
+fn selecting_the_deleted_model_uses_the_implicit_snapshot() {
+    let item = Thing::get(
+        entity("item"),
+        attribute("item-id"),
+        Value::literal(text("A")),
+    );
+    let selected = select(vec![Column::Model(item.clone())]);
+    let set = item.set(vec![(owns(entity("item"), "stock"), long(7))]);
+    let snapshot = |step: &Step| {
+        let mut recorded = step.record().unwrap();
+        let Models::Written { thing, .. } = recorded.models else {
+            panic!("expected an in-place snapshot")
+        };
+        let plan = recorded
+            .builder
+            .fetch_held(thing, vec![])
+            .build(&schema(), semantics());
+        (recorded.result, plan)
+    };
+    let (implicit_result, implicit_plan) = snapshot(&item.delete());
+    let (explicit_result, explicit_plan) = snapshot(&plan(&[item.delete(), selected.clone()]));
+    assert_eq!(explicit_result, implicit_result);
+    assert_eq!(
+        explicit_plan.unwrap().canonical_bytes().unwrap(),
+        implicit_plan.unwrap().canonical_bytes().unwrap()
+    );
+    for step in [
+        plan(&[set.clone(), item.delete()]),
+        plan(&[set, item.delete(), selected]),
+    ] {
+        assert_eq!(
+            snapshot(&step).1.unwrap_err().code().as_str(),
+            "query_plan_fetch_delete_prefix"
+        );
+    }
+}
+
+#[test]
 fn a_step_sort_ends_in_the_things_iid_even_without_a_window() {
     use type_bridge_contract::query_plan::Pattern;
     let item = Thing::exact(entity("item"));

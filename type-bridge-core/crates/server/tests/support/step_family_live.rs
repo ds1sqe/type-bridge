@@ -769,6 +769,51 @@ async fn step_delete_returns_the_models_captured_before_commit() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
+async fn step_selecting_the_deleted_model_returns_its_snapshot() {
+    use type_bridge_contract::{
+        query_steps::{Value, plan},
+        schema::OwnsFactId,
+    };
+    each_route(async |r| {
+        let p = Thing::get(
+            ty("person"),
+            attr("code"),
+            Value::literal(super::text("B").unwrap()),
+        );
+        let selected = select(vec![Column::Model(p.clone())]);
+        let set = p.set(vec![(
+            OwnsFactId::new(ty("person"), attr("score")).unwrap(),
+            Value::literal(type_bridge_contract::value::CanonicalValue::Long(7)),
+        )]);
+        let mut expected = r.run(p.step(), TransactionKind::Read).await.unwrap()["rows"].clone();
+        assert_eq!(expected.as_array().unwrap().len(), 1);
+        expected[0][0][2] = json!(true);
+        for step in [
+            plan(&[set.clone(), p.delete()]),
+            plan(&[set, p.delete(), selected.clone()]),
+        ] {
+            assert_eq!(
+                r.run(step, TransactionKind::Write).await.unwrap_err(),
+                "query_plan_fetch_delete_prefix"
+            );
+        }
+        let deleted = r
+            .run(plan(&[p.delete(), selected]), TransactionKind::Write)
+            .await
+            .unwrap();
+        assert_eq!(deleted["rows"], expected);
+        assert_eq!(
+            r.run(p.step().count(), TransactionKind::Read)
+                .await
+                .unwrap()["value"],
+            0
+        );
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
 async fn writes_through_an_abstract_parent_answer_concrete_models() {
     use type_bridge_contract::{query_steps::Value, schema::OwnsFactId};
     each_route(async |r| {
