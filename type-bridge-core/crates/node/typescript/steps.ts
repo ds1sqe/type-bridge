@@ -982,8 +982,20 @@ export async function fireSteps(
   const staged: StagedPlan[] = [];
   let returned: readonly StagedPlan[];
   if (block) {
-    const tx = { stage: (value: unknown) => { const plan = new StagedPlan(stageOf(value)); staged.push(plan); return plan; } };
-    const value: unknown = (target as (tx: unknown) => unknown)(tx);
+    let open: StagedPlan[] | undefined = staged;
+    let value: unknown;
+    try {
+      value = target({
+        stage(step: unknown) {
+          if (!open) throw tableError("transaction_closed", "tx.stage is only available inside its transaction block");
+          const plan = new StagedPlan(stageOf(step));
+          open.push(plan);
+          return plan;
+        },
+      });
+    } finally {
+      open = undefined;
+    }
     if (!Array.isArray(value) || !value.every((entry) => staged.includes(entry as StagedPlan))) {
       throw new TypeError("a transaction block returns an array of the plans it staged");
     }

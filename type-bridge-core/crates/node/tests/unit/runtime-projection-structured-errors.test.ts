@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createRustDatabaseFromNative, TypeBridgeError, type NativeDatabase, type NativeTransactionContext, type Database } from "../../typescript/index.js";
+import { defineModel, type StepPackage, type Tx } from "../../typescript/steps.js";
 import { type TransactionContext } from "../../typescript/internal/index.js";
 import { InstalledRuntimeProjection, projectedManagerNativeCall, type RuntimeProjectionConnection } from "../../typescript/internal/index.js";
 import {
@@ -27,6 +28,23 @@ test("package-owned native databases are registered and retain idempotent close"
   database.close();
   database.close();
   assert.equal(database.isConnected(), false);
+});
+
+test("a retained stage method closes as soon as its block returns or throws", async () => {
+  const db = createRustDatabaseFromNative({
+    stagedTransaction: () => ({ async commit() {}, close() {} }),
+  } as NativeDatabase);
+  const items = defineModel({} as StepPackage, {
+    type: JSON.stringify({ kind: "entity", label: "item" }), concrete: true, key: null, fields: {}, roles: {},
+  }).all();
+  let stage!: Tx<"read">["stage"];
+  const done = db.read((tx) => { stage = tx.stage; return []; });
+  assert.throws(() => stage(items), { code: "transaction_closed" });
+  assert.deepEqual(await done, []);
+
+  const failure = new Error("block failed");
+  await assert.rejects(db.read((tx) => { stage = tx.stage; throw failure; }), failure);
+  assert.throws(() => stage(items), { code: "transaction_closed" });
 });
 
 const nativeDiagnostic = Object.freeze({
