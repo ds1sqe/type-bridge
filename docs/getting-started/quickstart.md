@@ -1,8 +1,7 @@
 # Python quick start
 
-TypeBridge applications author schema in Split-YAML and import generated Python
-bindings. The generated package owns attribute values, entity and relation
-models, concise managers, and immutable query tokens.
+TypeBridge applications define their schema in Split-YAML and import generated
+Python models for typed reads and writes.
 
 ## 1. Create the workspace
 
@@ -89,7 +88,7 @@ type-bridge --manifest typebridge.yaml migration apply --environment development
 
 `schema check` is offline. Migration application is the explicit database
 change; generation never mutates TypeDB. The generated Python package privately
-embeds the verified authority used by its managers and query sessions, so this
+embeds the verified authority used by its generated steps, so this
 ordinary application path does not configure, generate, or read an external
 JSON authority. Commit the workspace and migration history, and regenerate all
 outputs after an accepted schema change. Set `TYPEDB_USERNAME` and
@@ -98,68 +97,42 @@ apply command.
 
 ## 3. Put and filter one type
 
+Import the package as `import app_models as app`. For the local workspace,
+open `db = app.connect(app.DirectConnectionPolicy("localhost:1729", "quickstart"))`.
+With that connection, put a person by key and read back the adults:
+
 ```python
-from app_models import Age, Person, PersonId
-from type_bridge import Database
+from app_models import Person
 
-db = Database(address="localhost:1729", database="quickstart")
-db.connect()
-
-ada = Person(person_id=PersonId("ada"), age=Age(36))
-Person.manager(db).put(ada)
-
-adults = Person.manager(db).filter(age__gte=18).all()
-for person in adults:
-    print(person.person_id.value, person.age.value if person.age else None)
+ada = db.write(Person.put(person_id="ada", age=36))
+adults = db.read(Person.where(Person.age >= 18))
+for adult in adults:
+    print(adult.person_id.value)
 ```
-
-`put` is idempotent for the generated model's declared key. Managers also
-provide `insert`, `insert_many`, `put_many`, `update`, `delete`, `get_by_iid`,
-`all`, `first`, `count`, and `exists`. Pass a database for an owned transaction
-or an existing transaction for an atomic multi-operation workflow.
 
 ## 4. Insert a relation
 
+Bind its players by their keys. A relation write returns the matching rows.
+
 ```python
-from app_models import Company, CompanyId, Employment
+from app_models import Company, Employment
 
-acme = Company(company_id=CompanyId("acme"))
-Company.manager(db).put(acme)
-
-employment = Employment(employee=ada, employer=acme)
-Employment.manager(db).insert(employment)
+db.write(Company.put(company_id="acme"))
+(job,) = db.write(Employment.insert(employee=Person.get("ada"), employer=Company.get("acme")))
 ```
-
-Generated relation constructors accept only projected player types allowed by
-the Split-YAML `plays` facts. Hydrated relations preserve their concrete player
-types and IIDs.
 
 ## 5. Query across types
 
-Query terminals such as `rows` are coroutines. Await them inside async code.
-This script has no event loop, so it wraps the session in `blocking`:
+Select the same person binding used by the employee role predicate. Each row
+pairs an adult with their employment.
 
 ```python
-from app_models import Employment
-from type_bridge_core import blocking
+from app_models import select
 
-session = blocking(Person.query(db))
-person = session.exact(Person)
-employment = session.exact(Employment)
-
-employee = employment.employee.links(person)
-rows = (
-    session.select(person, employment)
-    .where(employee, person.age >= 18)
-    .rows(limit=100)
-)
+people = Person.where(Person.age >= 18)
+jobs = Employment.where(Employment.employee == people)
+rows = db.read(select(people, jobs))
 ```
-
-Use `exact` for one generated type and `subtypes` for a polymorphic binding.
-The package-local query API supports owner-aware fields and roles, Boolean and
-string predicates, bounded reachability, explicit cross joins, positional or
-named selections, collection, ordering, pages, counts, existence checks, and
-direct reductions/grouping.
 
 ## Next steps
 

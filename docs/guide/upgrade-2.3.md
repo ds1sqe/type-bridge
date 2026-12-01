@@ -1,7 +1,7 @@
 # Upgrading to 2.3
 
-This page describes the historical 2.3 upgrade. For the current development
-release, see [Upgrading to 3.0](upgrade-3.0.md).
+This is the historical 2.3 upgrade; its Python examples use the 2.x SDK.
+For the current development release, see [Upgrading to 3.0](upgrade-3.0.md).
 
 TypeBridge 2.3 runs every query, direct or through a TypeBridge server, on
 one Rust pipeline, and adds staged transactions over typed `query-plan/v3`

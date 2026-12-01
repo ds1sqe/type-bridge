@@ -78,17 +78,17 @@ entities:
       rank: {card: 1}
 ```
 
-Construct concrete generated types. Query an exact type with `exact(Person)` or
-the full concrete hierarchy with `subtypes(Party)`. Hydration returns the exact
-generated subtype proven by the query result.
+In Python, `Person.exact()` scans only the concrete type. `Party.all()`
+also matches descendants. Each result has its stored concrete type.
 
 ## CRUD
 
+Write a person using its key and required fields, then read it back:
+
 ```python
-Person.manager(db).put(ada)
-stored = Person.manager(db).get_by_iid(ada.iid)
-adults = Person.manager(db).filter(age__gte=18).all()
+stored = db.write(Person.put(person_id="ada", name="Ada", age=36))
+found = db.read(Person.get("ada"))
+assert found is not None and found.iid == stored.iid
 ```
 
-The manager is bound to the generated model's installed projection; arbitrary
-classes cannot register themselves as entities. See [CRUD and transactions](crud.md).
+See [CRUD and transactions](crud.md) for filters, batch writes and deletes.

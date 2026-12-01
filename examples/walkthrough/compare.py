@@ -126,6 +126,9 @@ def page_blocks(
 def check_page(path: Path, transcripts: dict[str, dict[str, dict[str, Any]]]) -> None:
     # Decode bytes directly: universal-newline translation must not hide drift.
     page = path.read_bytes().decode("utf-8")
+    record = "../development/walkthrough-python.md"
+    if f"({record})" in page:
+        page += "\n" + (path.parent / record).read_bytes().decode("utf-8")
     pattern = r"<!-- walkthrough:([^\n]+) -->\n```([^\n]+)\n(.*?)\n```"
     found = {}
     for marker, language, content in re.findall(pattern, page, flags=re.DOTALL):

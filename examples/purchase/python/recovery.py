@@ -1,6 +1,6 @@
 """Commit the purchase plan and recover from its typed failures.
 
-The concurrency guide (docs/guide/concurrency.md) shows these functions;
+These are the recovery paths for the recorded conformance purchase;
 tests/unit/docs/test_docs_concurrency_guide.py runs them. `plan` is the
 purchase built by `program.purchase`; `placed` reads whether its order
 exists, as `program.removed` does for order O1.

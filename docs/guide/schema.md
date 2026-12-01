@@ -22,7 +22,7 @@ type-bridge --manifest typebridge.yaml schema generate
 Generation captures the workspace once, renders every configured Python,
 TypeScript, Rust, and C target, embeds the same compiled authority in each package,
 and optionally writes `artifacts.schema-authority.output` when deploying a
-generic server. Ordinary generated managers and query sessions need no
+generic server. Generated steps, managers and query sessions need no
 standalone authority JSON. Generation does not mutate a database. See
 [generation](generator.md).
 

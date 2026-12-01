@@ -5,10 +5,9 @@ checkout takes a whole cart. Every line must be in stock and the account
 must cover the total. Then every stock, the balance and the order lines
 change together, or nothing changes.
 
-This page builds that checkout with a staged transaction. The same program
-runs in Python, TypeScript, Rust and C, directly and through the proxy. It
-is the `shop` program of the `writes` conformance suite, so its plans, answers
-and stored state are compared across all four languages in CI.
+This page builds that checkout with generated model steps in Python and the
+cart builders in TypeScript, Rust and C. The four-SDK `shop` conformance
+program compares recorded plans, answers and stored state directly and over HTTP.
 
 ## Why one query
 
@@ -20,7 +19,9 @@ buyer A  read   book stock 1          check passes
 buyer B  read   book stock 1          check passes
 buyer A  write  book stock 0, order
 buyer B  write  book stock 0, order   the book is sold twice
-``` A transaction alone does not fix this when the check
+```
+
+A transaction alone does not fix this when the check
 only reads (see [what conflicts](concurrency.md#what-conflicts)).
 
 Put the check and the write in the same query instead. The query matches the
@@ -31,13 +32,24 @@ one of them commit; the other gets a conflict it can retry.
 
 ## The cart as one plan
 
-Each cart line adds an item binding, a stock check and its cost to the
-total. After the loop, one more check compares the balance with the total.
-Then the plan writes every new stock, the new balance and one `order-line`
-per item:
+Bind each item, check its stock and add its cost to the total. Check the
+buyer's balance against that total before updating stock and balance and
+inserting one order line per item. The Python example uses a two-line cart.
 
-```python title="Python"
---8<-- "examples/shop/python/program.py:checkout"
+```python
+from shop import Account, Item, OrderLine, plan
+
+pens = Item.get("pen").where(Item.stock >= 2)
+books = Item.get("book").where(Item.stock >= 1)
+cost = pens.price * 2 + books.price
+buyer = Account.get("A1").where(Account.balance >= cost)
+checkout = plan(
+    pens.set(stock=pens.stock - 2),
+    books.set(stock=books.stock - 1),
+    buyer.set(balance=buyer.balance - cost),
+    OrderLine.insert(order_id="O1", quantity=2, buyer=buyer, item=pens),
+    OrderLine.insert(order_id="O1", quantity=1, buyer=buyer, item=books),
+).first()
 ```
 
 === "TypeScript"
@@ -85,22 +97,24 @@ The variable names are illustrative; the plan derives its own.
 
 ## Stage, then commit once
 
-A staged transaction sends nothing while you stage. `commit` runs every
-staged plan in one TypeDB transaction and commits it, and only then does each
-plan's answer arrive:
+A staged transaction sends the plans together when it commits. In Python,
+the last inserted order line is available after commit. An empty match
+returns `None`.
 
-```python title="Python"
---8<-- "examples/shop/python/program.py:stage"
+```python
+with db.write() as tx:
+    pending = tx.stage(checkout)
+completed = pending.result() is not None
 ```
 
 Through the proxy, the whole transaction is one request.
 
 ## Read the answer
 
-A failed check is not an error. If any line is out of stock, or the balance
-is short, the match is empty: nothing is written, the commit succeeds, and
-the plan answers `Matched(0)`. A completed checkout answers `Matched(1)`.
-Always check it.
+If any item is out of stock or the balance is short, the match is empty and
+the commit writes nothing. The Python step above returns `None`; a successful
+checkout returns its last order line. The conformance programs below count
+the result as `Matched(0)` or `Matched(1)`.
 
 The program runs these steps, each in its own transaction:
 
@@ -135,13 +149,7 @@ again on a fresh snapshot, so the retried checkout sees the stock the winner
 left. Safe to retry does not mean likely to succeed: deterministic type-inference,
 validation, and constraint rejections fail again unchanged.
 
-The program's race step shows it. Eight buyers check out the last lamp at
-the same moment, each in its own transaction. Every buyer stages first, then
-all commit together:
-
-```python title="Python"
---8<-- "examples/shop/python/program.py:race"
-```
+Eight buyers check out the last lamp at the same moment, each in its own transaction.
 
 One commit wins. The other seven lose with a retry-safe conflict, run again,
 find the lamp sold out and answer `Matched(0)`. The sum of the answers is

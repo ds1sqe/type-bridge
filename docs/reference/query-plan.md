@@ -1104,8 +1104,8 @@ mismatches refuse with `query_stage_result_ref_rows`. Binding validates the
 resulting input rows under the plan's captured limits before that plan runs;
 a failure aborts the transaction. No cross product is implied.
 
-The SDK builders expose `build_staged` (Python/Rust) and `buildStaged`
-(TypeScript). They return immutable invocation templates for
+Rust exposes `build_staged` and TypeScript `buildStaged`.
+They return immutable invocation templates for
 `Transaction.stage_stack` / `StagedTransaction.stageStack`. Build each earlier
 entry through that same method, with an empty reference list where appropriate.
 Source indexes are relative to the whole block, even when other work was queued
@@ -1113,26 +1113,8 @@ on the transaction before it. All pending answers resolve after commit. A read
 whose literals became parameters carries them in its own given rows; passing
 no rows runs it on those.
 
-For example, given an `earlier` entry selecting one `Item` IID in column zero,
-Python authors the later entry as follows:
-
-```python
-from type_bridge.plan.core import PlanBuilder, StagedResultRef
-
-builder = PlanBuilder()
-iid = builder.input("target_iid", "string")
-item = builder.exact(Item)
-builder.by_iid_input(item, iid).returning([item])
-later = builder.build_staged(
-    authority,
-    [[iid.absent()]],
-    [StagedResultRef(iid, 0, 0, [Item])],
-)
-answers = tx.stage_stack([earlier, later])
-tx.commit()
-```
-
-TypeScript uses the same invocation template:
+Given an `earlier` entry selecting one `Item` IID in column zero,
+TypeScript authors the later entry as follows:
 
 ```typescript
 const builder = new PlanBuilder();
@@ -1160,9 +1142,10 @@ and `connect_proxy(..., query_limits=limits)`. TypeScript uses `queryLimits` in
 `Database.connect`, generated `DirectConnectionPolicy`, and
 `ProxyConnection.connect` options. Rust policies expose `.query_limits(limits)?`.
 Proxy connections intersect every dimension with the staged advertisement;
-Python `connection.query_limits` and TypeScript `connection.queryLimits` report
-that effective policy after the staged advertisement is pinned or fetched.
-Before a staged advertisement is available, they report the requested policy.
+TypeScript `connection.queryLimits` reports that effective policy after the
+advertisement is pinned or fetched. Before then it reports the requested policy.
+In Python use `db.with_limits(QueryExecutionResourceLimits(...))` to tighten
+step execution limits on an existing handle.
 
 Staged byte and item budgets default to 32 MiB and 65,536; explicit values may
 raise them to the shared answer-policy maxima, subject to the caller, session

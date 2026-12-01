@@ -92,6 +92,20 @@ def test_page_checks_exact_statement_bytes_and_rejects_missing_or_duplicate_bloc
     path.write_text(page)
     compare.check_page(path, transcripts)
     compare.check_page(path, {"python": case})
+    guide, records = tmp_path / "guide", tmp_path / "development"
+    guide.mkdir()
+    records.mkdir()
+    python_block = (
+        f"<!-- walkthrough:purchase:call:python -->\n```python\n{case['purchase']['call']}\n```"
+    )
+    link = "[Python producer calls](../development/walkthrough-python.md)"
+    (guide / "worked.md").write_text(page.replace(python_block, link))
+    record = records / "walkthrough-python.md"
+    record.write_text(python_block)
+    compare.check_page(guide / "worked.md", transcripts)
+    record.write_text(python_block.replace("I1", "I2"))
+    with pytest.raises(ValueError, match="differs byte for byte"):
+        compare.check_page(guide / "worked.md", transcripts)
     for changed, message in [
         (page.replace("insert $x isa item;", "insert  $x isa item;"), "differs byte for byte"),
         (page.replace('"bindings": []', '"bindings": [ ]'), "differs byte for byte"),

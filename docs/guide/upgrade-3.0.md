@@ -600,7 +600,7 @@ list contracts.
 | Python `query_v2_execute_local`, `query_v2_remote_capabilities`, `query_v2_prepare_remote` | Native direct/proxy staged transactions |
 | Node `queryV2ExecuteLocal`, `queryV2RemoteCapabilities`, `queryV2PrepareRemote` | Native direct/proxy staged transactions |
 | Rust `QueryAuthority::from_declared_bytes_query_only` | `QueryAuthority::from_declared_bytes` plus native staged execution |
-| Python `PlanAuthority.query_only`, `plan_query_only_authority` | `PlanAuthority(...)` plus native staged execution |
+| Native Python `PlanAuthority.query_only`, `plan_query_only_authority` | `type_bridge_core.PlanAuthority(...)` for native consumers. Generated applications use model steps. |
 | Node `PlanAuthority.queryOnly`, `planQueryOnlyAuthority` | `new PlanAuthority(...)` plus native staged execution |
 
 ### Python imports and raw query answers
@@ -617,12 +617,9 @@ of the built program; there is no separate legacy invocation object.
 
 ## Python proxy connections
 
-Replace `type_bridge.proxy.ProxyDatabase` with your generated package's
-`connect_proxy(url)` and use that connection's transaction API. Catch
-`type_bridge.Failure` instead of `ProxyError`. `ProxyTransaction` and
-`ProxyTransactionContext` are removed with the legacy module. The public
-`Connection` alias describes direct facade connections; generated proxy
-connections retain their own native type.
+Use `connect_proxy(endpoint)` from the generated package. Fire steps with
+`db.read(...)` and `db.write(...)`. Catch `type_bridge.TypeBridgeError` and
+inspect its `code`; commit errors also carry structured failure details.
 
 ## Rust proxy names
 
@@ -866,7 +863,8 @@ The existing database fenced-read entry point exports the schema while holding
 that transaction, closes it on export failure, and never commits it.
 
 
-The generated Python and TypeScript compatibility query aliases are removed:
+Python replacements are listed under [generated model steps](#python-generated-model-steps).
+Use these replacements for the TypeScript query aliases:
 
 | Removed generated API | Replacement |
 | --- | --- |
@@ -876,10 +874,9 @@ The generated Python and TypeScript compatibility query aliases are removed:
 | `RemoteQuerySession` | `QuerySession` with an `ExchangeConnection` |
 | TypeScript `RemoteQueryExchange` | The exchange callback accepted by `ExchangeConnection` |
 
-Pass limits through `resources` when constructing `QuerySession`. Rename the
-legacy limit fields to the current resource names, including `deadline_ms` to
-`timeout_milliseconds` in Python and `deadlineMs` to `timeoutMilliseconds` in
-TypeScript.
+TypeScript passes limits through `resources` when constructing `QuerySession`;
+rename `deadlineMs` to `timeoutMilliseconds`. In Python pass
+`QueryExecutionResourceLimits(timeout_milliseconds=...)` to `db.with_limits(...)`.
 
 
 For model reads with deferred hydration, an explicit statement budget counts
@@ -911,7 +908,7 @@ and `prepare_typed_*` for canonical typed operations.
 | Rust `ast::{Value, LiteralValue, FunctionCallValue, ArithmeticValue, RolePlayer, Constraint, Pattern, Statement, Clause, LetAssignment, FetchItem, QueryNode, SortField, ReduceAssignment}` | Canonical typed query operations and plan builders |
 | Rust `QueryCompiler::{compile, compile_node, compile_clause, compile_pattern, compile_statement, compile_constraint, compile_value, try_compile, try_compile_node}` | `compile_typed_*` / `prepare_typed_*` |
 | Rust `query_parser::{parse_typeql_query, parse_typeql_query_checked, QueryParseError}` | Official TypeQL parsing for parser integrations; explicit raw transactions for execution |
-| Python `QueryCompiler` (including `compile`, `compile_dicts`, `compile_node`, `compile_clause_body`, `parse` and private `_compile_query`, `_compile_batch`, `_compile_fetch_items`, `_compile_node`, `_compile_clause_body`) and `parse_typeql_query` | Generated queries and typed plan builders |
+| Python `QueryCompiler` (including `compile`, `compile_dicts`, `compile_node`, `compile_clause_body`, `parse` and private `_compile_query`, `_compile_batch`, `_compile_fetch_items`, `_compile_node`, `_compile_clause_body`) and `parse_typeql_query` | Generated model steps |
 | Rust `ValidationEngine::{validate_pattern, validate_statement, validate_query}`; Python `ValidationEngine` and `_ArchivedTypeSchema.validate_query` | Typed query/plan validation; Rust identifier and custom entity-rule validation remain available |
 | Rust `_parser::parse_typeql`, `_schema::TypeSchema::from_typeql`; Python `_ArchivedTypeSchema.from_typeql` | Split-YAML schema authority and checked schema adapters |
 | Rust `AttributeValue::to_ast_value`, `Expr::to_patterns`, `Agg::to_reduce_assignment` | Pass values and expressions directly to native plan builders |
@@ -1022,28 +1019,10 @@ carries details of kind `code` (the `rule` above) and no `sdk_category` or
 refusal under a code this release does not know is `remote_code_unknown`,
 with the received code in the `remote_code` detail, in every SDK.
 
-```python
-# before
-from type_bridge.failure import CommitConflict
-from type_bridge.plan import PlanError
-try:
-    tx.commit()
-except CommitConflict:
-    retry()
-except PlanError as error:
-    log(error.sdk_category, error.query_category, error.code)
-
-# after
-from type_bridge import CommitConflict, CommitOutcomeUnknown, TypeBridgeError
-try:
-    tx.commit()
-except CommitConflict:
-    retry()
-except CommitOutcomeUnknown:
-    reconcile()
-except TypeBridgeError as error:
-    log(error.category, error.code, error.message)
-```
+In Python, import `CommitConflict`, `CommitOutcomeUnknown` and `TypeBridgeError`
+from `type_bridge`. Retry a retry-safe commit conflict. For an unknown outcome,
+read back durable state before deciding whether to retry. Other errors carry
+`category`, `code` and `message`.
 
 ```ts
 // before
@@ -1347,9 +1326,9 @@ Python and TypeScript check the domain of field-to-field comparisons.
 Use equality for durations or compare a derived numeric value. SDK types now reject duration ranges.
 The core already rejected them at plan build with `query_plan_duration_range`,
 so runtime behavior is unchanged. TypeDB 3.14.0 accepts
-`true > false`; the SDKs keep boolean ordering unavailable. Python treats
-`bool` as a subtype of `int`, so integer fields accept `True` as a literal.
-Double fields also accept an integer literal. Recording values retain their
+`true > false`; the SDKs keep boolean ordering unavailable. Python
+integer predicates reject boolean literals. Double fields also accept an
+exactly representable integer literal. Recording values retain their
 scalar domain when compared with another field.
 
 Pass literals, attribute expressions or bindings to generated Python schema
@@ -1405,7 +1384,7 @@ TypeScript and Rust. Bindings expose their model's fields and roles as
 members, and predicates accept raw values; `binding.field(Model.token)`,
 `binding.role(Model.token)` and attribute wrappers keep working.
 
-For Python, use `people = Person.where(Person.age >= 18).limit(10)` and
+For Python, use `people = Person.where(Person.age >= 18).sort(Person.person_id).limit(10)` and
 `rows = db.read(people)` on a sync handle.
 
 TypeScript:
@@ -1449,8 +1428,8 @@ let rows = session
     .await?;
 ```
 
-Removed names: Python and TypeScript `QuerySession.query(...)`, Rust
-`QuerySession::query(selection)`; all replaced by `select`. C keeps its
+Replace Python's `QuerySession.query(...)` with the generated `select(...)`.
+TypeScript and Rust query sessions use their `select` method. C keeps its
 descriptor and token API unchanged.
 
 ## Generated query binding members
@@ -1490,14 +1469,7 @@ Ordering is a query modifier. Move Python `order_by=`/`sort=`, TypeScript
 onto `.sort(...)` before the terminal; `first()` takes no argument. Plans
 are unchanged.
 
-```python
-# before
-await people.rows(limit=10, sort=(person.field(Person.name).asc(),))
-await people.first(sort=(person.field(Person.name).asc(),))
-# after
-await db.read(people.sort(Person.name).limit(10))
-await db.read(people.sort(Person.name).first())
-```
+In Python use `db.read(people.sort(Person.name).limit(10))` or `db.read(people.sort(Person.name).first())`.
 
 ```ts
 // before
@@ -1523,9 +1495,7 @@ accept `number` or `bigint`. `FirstOptions` is removed, and Rust
 `RowsOptions`/`PageOptions` lose their schema parameter. Rust `Order` gains
 the binding model, `Order<S, M>`: replace `Vec<Order<AppSchema>>` with one
 `Vec<Order<AppSchema, Model>>` per model, or build each order at its `sort`
-call. Python `query_as` returns `NamedQuery[Row]`; annotate named queries
-with it instead of `Query[Row]` so `.sort(...)` type-checks. Collected
-selections keep `.sort(order)`. In C descriptors, rename `orders` and
+call. In Python sort the source binding before selecting its fields or collecting children. In C descriptors, rename `orders` and
 `order_count` to `sorts` and `sort_count`; C terminals keep their `sorts`
 arguments until the typed C wrappers land.
 
@@ -1549,22 +1519,16 @@ with `match` or let `group_by` match it. Python’s reducer functions are
 `count(binding)`, `sum`, `min`, `max`, `mean`, `median`, `std`; Rust
 `aggregate::count(binding)` (field methods such as `.sum()` are unchanged).
 Rust `group_by_field` and `group_by_fields` become `group_by(field)` and
-`group_by((field, ..))`. Rootless `count()` and `exists()` are available in
-Python, TypeScript and Rust; C gains them with its typed wrappers.
+`group_by((field, ..))`. In Python, call `count()` or `exists()` on a read
+binding. TypeScript, Rust and C also expose rootless count and existence terminals.
 Python pages and totals use separate staged steps. A schema function whose
 generated name would collide with a public reducer name (`count`, `mean`,
 `median`, `std`; also `sum`, `min`, `max` in TypeScript) now generates with
 a trailing `_` (`count_`); generation reports the escape. Grouped and ungrouped
 reductions previously spelled `.aggregate(terms)` are `.reduce(terms)`.
 
-```python
-# before
-await people.reduce(person, aggregate.count(), aggregate.sum(score))
-await pairs.group_by(person, employment).reduce(aggregate.count())
-# after
-await db.read(people.reduce(count(), sum_(people.score)))
-await db.read(people.group_by(people.score).reduce(count()))
-```
+In Python reduce the bound rows with `db.read(people.reduce(count(), sum_(people.score)))`.
+For counts per score, use `db.read(people.group_by(people.score).reduce(count()))`.
 
 ```ts
 // before

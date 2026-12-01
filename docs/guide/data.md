@@ -1,34 +1,13 @@
 # Read and write data
 
-Generated TypeBridge packages offer two complementary application query styles
-over the same Rust ORM runtime.
+Python applications use [model steps](models.md) for reads, writes, joins
+and reductions. Pass a model binding to `db.read` or a write step to
+`db.write`. To group operations, stage them in one read or write block.
+Both direct and HTTP connections accept the generated package’s steps.
 
-## Model managers
-
-Use each generated model's [manager](crud.md) for concise single-type insert,
-put, update, delete, IID lookup, filtering, and terminal workflows. Managers
-can own a transaction or reuse a caller-provided transaction.
-
-Schema-defined [functions](functions.md) can be invoked through typed
-function-query helpers.
-
-## Immutable typed queries
-
-Use package-local [immutable typed queries](typed-queries.md) for connected multi-model
-matches, owner-aware fields and roles, exact or subtype selection, bounded
-reachability, named pages, counts, existence checks, and one-exchange remote
-execution.
-
-Use a manager for one type and a query session when the result or predicate
-spans types.
-
-## Transactions and execution location
-
-Python, Node, and Rust can reuse caller-owned transactions for related
-operations. Queries execute either directly against TypeDB through the embedded
-runtime or remotely through the [TypeBridge server](server-container.md).
-Remote composition performs no I/O; one terminal operation performs one
-caller-owned exchange.
+TypeScript, Rust and C also expose [managers](crud.md) for single-model
+operations and [query sessions](typed-queries.md) for joins and aggregation.
+The Rust engine validates field ownership, role players and result shapes.
 
 For a write that must happen only if a condition holds, stage a typed plan in
 a staged transaction: the check and the writes commit together or not at all.

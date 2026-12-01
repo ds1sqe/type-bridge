@@ -1,8 +1,4 @@
-"""The checkout guide includes the tested shop programs.
-
-The four `examples/shop` programs are the `writes` conformance suite's `shop`
-programs, which the conformance runner builds and runs live.
-"""
+"""Verify the checkout guide’s source includes for the TypeScript, Rust and C programs."""
 
 from __future__ import annotations
 
@@ -18,7 +14,6 @@ def test_every_guide_include_names_a_section_of_an_existing_file() -> None:
     # pymdownx.snippets skips a missing file or section silently.
     includes = INCLUDE.findall(GUIDE.read_text(encoding="utf-8"))
     assert {path for path, _ in includes} == {
-        "examples/shop/python/program.py",
         "examples/shop/ts/program.ts",
         "examples/shop/rust/main.rs",
         "examples/shop/c/program.c",

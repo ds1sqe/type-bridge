@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Require the complete 3.0 Breaking section in the upgrade guide."""
+"""Check upgrade-guide coverage and collect executable Python task examples."""
 
 import argparse
 import re
+import textwrap
 from datetime import date
 from pathlib import Path
 
@@ -10,6 +11,35 @@ ROOT = Path(__file__).resolve().parents[2]
 START = "<!-- --8<-- [start:breaking-3-0] -->"
 END = "<!-- --8<-- [end:breaking-3-0] -->"
 INCLUDE = '--8<-- "CHANGELOG.md:breaking-3-0"'
+
+
+def fenced_blocks(path: Path, language: str) -> list[str]:
+    """Return the Markdown examples, including fences inside SDK tabs."""
+    pattern = rf"^( *)```{language}(?:[ \t]+[^\n]*)?\n(.*?)^\1```[ \t]*$"
+    return [textwrap.dedent(body) for _, body in re.findall(pattern, path.read_text(), re.M | re.S)]
+
+
+def python_task_examples() -> dict[Path, list[str]]:
+    """Discover current examples so a newly added task page enters the live test."""
+    pages = [
+        ROOT / "README.md",
+        ROOT / "type-bridge-core/crates/python/README.md",
+        *sorted((ROOT / "docs").rglob("*.md")),
+    ]
+    examples = {}
+    for path in pages:
+        relative = path.relative_to(ROOT)
+        if relative.as_posix() in (
+            "docs/guide/upgrade-2.3.md",
+            "docs/guide/upgrade-v2.md",
+            "docs/development/typed-query-contract.md",
+            "docs/development/walkthrough-python.md",
+        ):
+            continue  # 2.x upgrade instructions and frozen conformance records.
+        blocks = fenced_blocks(path, "python")
+        if blocks:
+            examples[relative] = blocks
+    return examples
 
 
 def check_release_date(changelog: str, version: str) -> None:

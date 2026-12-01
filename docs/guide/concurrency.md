@@ -335,11 +335,8 @@ winner requires changes to the server, protocol and driver.
 
 ## Using TypeBridge transactions
 
-Generated Python manager insert, put, update and batch-write adapters currently
-retain the GIL through their provider wait and facade materialization. Other
-Python threads cannot run during that wait. Read and raw-query waits release
-the GIL.
-
+Python model steps run in the native transaction opened by `db.read` or
+`db.write`. To commit several statements together, stage them in one block.
 
 A TypeBridge staged transaction runs these recipes from typed plans. Staging
 sends nothing; `commit` opens one TypeDB transaction, runs every staged plan
@@ -350,21 +347,10 @@ lost race is still `STC2`, reported as a typed failure.
 
 ### The purchase as one plan
 
-This is the [one-query purchase](#purchase-in-one-query), built from a
-generated package's tokens (`Item`, `Item.stock`, `Purchase.buyer`). It is
-the program of the [`writes` conformance suite][writes], whose workspace
-names the order key `order-id`:
-
-```python title="Python"
---8<-- "examples/purchase/python/program.py:purchase"
-```
-
-The `where` conditions and the two `let` values are the `match` stage, the
-two updates one `update` stage, and the insert the purchase. Each `input`
-column takes one value per given `row`.
-
-The other SDKs build the same plan bytes; the conformance suite compares
-them byte for byte, directly and over the proxy:
+The [Python purchase](models.md#an-atomic-purchase) uses `plan(...)` to
+check the balance and stock together with the writes. The corresponding
+builders in the [writes conformance suite][writes] are compared byte for
+byte, directly and over the proxy:
 
 === "TypeScript"
 
@@ -386,13 +372,24 @@ them byte for byte, directly and over the proxy:
 
 ### Commit, and retry a conflict
 
-```python title="Python"
---8<-- "examples/purchase/python/recovery.py:direct"
-```
+In Python, retry a retry-safe conflict by firing the entire conditional write
+in a fresh transaction. Here a reservation decrements stock only while a unit
+is available. An empty result means the unit was unavailable.
 
-As a `with` block, `db.staged_transaction("write")` commits on a clean exit,
-discards on an exception, and closes. `Matched(0)` is the failed condition
-described above: the commit succeeded and wrote nothing.
+```python
+from shop import Item
+from type_bridge import CommitConflict
+
+item = Item.get("I1").where(Item.stock > 0)
+reserve = item.set(stock=item.stock - 1)
+for attempt in range(3):
+    try:
+        reserved = db.write(reserve)
+        break
+    except CommitConflict as error:
+        if not error.retry_safe or attempt == 2:
+            raise
+```
 
 ### Typed failures
 
@@ -424,9 +421,7 @@ that cannot be verified is `commit_outcome_unknown`, as a lost direct commit
 is. The purchase may have applied: read the database by the order key before
 buying again.
 
-```python title="Python"
---8<-- "examples/purchase/python/recovery.py:proxy"
-```
+Read the order key on a fresh connection to reconcile an unknown outcome.
 
 The server never runs the same request twice. It holds each request's nonce
 for the request's lifetime and refuses the same bytes again; a write refused
@@ -438,10 +433,10 @@ many transactions run at once, is the application's policy.
 
 | | Python | TypeScript | Rust | C (ABI 3.0) |
 | --- | --- | --- | --- | --- |
-| Plan builder | `type_bridge.plan.Plan.builder()` | `Plan.builder()` | `type_bridge::plan::Plan::builder()` | `type_bridge_plan_builder_new`, `type_bridge_plan_builder_*` |
-| Direct transaction | `db.staged_transaction("write")` | `db.stagedTransaction("write")` | `db.transaction(TransactionOptions::default().with_kind(TransactionKind::Write))` | `type_bridge_database_transaction(db, TYPE_BRIDGE_TRANSACTION_WRITE, ...)` |
-| Proxy transaction | `proxy.transaction("write")`, `proxy` from the generated package's `connect_proxy(url)` | `await proxy.transaction("write")`, `proxy` from the generated package's `await connectProxy(url)` | `proxy.transaction(options).await`, `proxy` from `ProxyDatabase::connect` | `type_bridge_proxy_connection_transaction` |
-| Stage, commit | `tx.stage(plan)`, `tx.commit()` | `tx.stage(plan)`, `await tx.commit()` | `tx.stage(&plan)`, `tx.commit().await` | `type_bridge_staged_transaction_stage`, `type_bridge_staged_transaction_commit` |
+| Plan builder | `plan(step, ...)` from the generated package | `Plan.builder()` | `type_bridge::plan::Plan::builder()` | `type_bridge_plan_builder_new`, `type_bridge_plan_builder_*` |
+| Direct transaction | `with db.write() as tx` | `db.stagedTransaction("write")` | `db.transaction(TransactionOptions::default().with_kind(TransactionKind::Write))` | `type_bridge_database_transaction(db, TYPE_BRIDGE_TRANSACTION_WRITE, ...)` |
+| Proxy transaction | `with proxy.write() as tx` after `connect_proxy(url)` | `await proxy.transaction("write")`, `proxy` from the generated package's `await connectProxy(url)` | `proxy.transaction(options).await`, `proxy` from `ProxyDatabase::connect` | `type_bridge_proxy_connection_transaction` |
+| Stage, commit | `tx.stage(plan)`, then exit the block | `tx.stage(plan)`, `await tx.commit()` | `tx.stage(&plan)`, `tx.commit().await` | `type_bridge_staged_transaction_stage`, `type_bridge_staged_transaction_commit` |
 | Answer | `pending.result()` | `pending.result()` | `pending.get()` | `type_bridge_pending_answer` |
 | Typed failure | `error.failure` | `error.failure` (`Failure`) | `error.failure()` (`type_bridge::failure::Failure`) | `type_bridge_execution_diagnostics_failure_get_v1` |
 | Conflict | `CommitConflict` | `CommitConflict` | `error.commit_failure() == Some(CommitFailure::Conflict)` | `TYPE_BRIDGE_STATUS_COMMIT_CONFLICT` |

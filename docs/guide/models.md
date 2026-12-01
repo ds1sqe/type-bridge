@@ -37,10 +37,10 @@ For existing manager or query-session code, see the [Python upgrade table](upgra
 For a schema with a string key `sku` and an integer `stock`:
 
 ```python
-from inventory import Item, Stock
+from shop import Item, Stock
 
 item = Item(sku="ABC", stock=Stock(4))
-assert item.stock.value == 4
+assert item.stock == Stock(4)
 assert Item.model_validate_json(item.model_dump_json()) == item
 
 stored = db.read(Item.get("ABC"))
@@ -94,11 +94,11 @@ its subtree. For a `datetime-tz` key, use `Meeting.where(Meeting.zoned == value)
 Different stored zones can represent the same instant, so this lookup returns a list.
 
 ```python
-from inventory import Item, OrderLine
+from shop import Item, OrderLine
 
 item = Item.get("ABC").where(Item.stock > 0)
 other = Item.where(Item.stock > item.stock)
-lines = OrderLine.where(OrderLine.product == item)
+lines = OrderLine.where(OrderLine.item == item)
 ```
 
 The generated stub types `ItemQuery` as an `Item`. At runtime,
@@ -152,9 +152,9 @@ list is a standalone statement that can be staged in a write block.
 ```python
 item = Item.get("ABC")
 decrement = item.set(stock=item.stock - 1)
-line = OrderLine.insert(product=item)
-attach = OrderLine.all().link(product=item)
-detach = OrderLine.all().unlink(product=item)
+line = OrderLine.insert(item=item)
+attach = OrderLine.all().link(item=item)
+detach = OrderLine.all().unlink(item=item)
 remove = item.delete()
 ```
 
@@ -177,13 +177,13 @@ functions from the generated package root. They are also
 available from `type_bridge.steps`.
 
 ```python
-from inventory import Item, OrderLine, collect, count, mean, plan, select
+from shop import Item, OrderLine, collect, count, mean, plan, select
 
 item = Item.get("ABC")
-lines = OrderLine.where(OrderLine.product == item)
+lines = OrderLine.where(OrderLine.item == item)
 items = Item.all()
 page = items.sort(Item.sku).limit(10)
-orders = OrderLine.where(OrderLine.product == page)
+orders = OrderLine.where(OrderLine.item == page)
 selected = select(page, collect(orders))
 total = items.count()
 explanation = selected.explain()
@@ -265,18 +265,11 @@ package for a direct connection. Use `connect_proxy(endpoint, headers=...)`
 from the same package for an HTTP proxy. Both handles accept the same steps.
 
 ```python
-from inventory import DirectConnectionPolicy, Item, connect
-
-db = connect(DirectConnectionPolicy("localhost:1729", "inventory"))
-try:
-    item = db.read(Item.get("ABC"))
-    with db.write() as tx:
-        changed = tx.stage(Item.get("ABC").set(stock=5))
-        total = tx.stage(Item.all().count())
-    updated_items = changed.result()
-    inventory_size = total.result()
-finally:
-    db.close()
+with db.write() as tx:
+    changed = tx.stage(Item.get("ABC").set(stock=5))
+    total = tx.stage(Item.all().count())
+updated_items = changed.result()
+inventory_size = total.result()
 ```
 
 `db.read(statement)` and `db.write(statement)` each commit one transaction
@@ -296,18 +289,17 @@ handle shares the connection, so other callers keep their own budgets.
 `db.with_cancellation(token)` accepts a `QueryCancellation` and retains
 any parent tokens. Both policy classes are available from `type_bridge_core`.
 
-For asyncio, await the generated `connect_async(policy)` or
+To obtain an async handle `adb`, await the generated `connect_async(policy)` or
 `connect_proxy_async(endpoint, ...)`. Await individual reads and
 writes. In an async block, stage locally and read the committed results
 after exit.
 
 ```python
-adb = await connect_async(policy)
-try:
+from type_bridge.steps import AsyncStepConnection
+
+async def read_inventory(adb: AsyncStepConnection):
     async with adb.read() as tx:
         found = tx.stage(Item.get("ABC"))
         total = tx.stage(Item.all().count())
-    item, size = found.result(), total.result()
-finally:
-    await adb.close()
+    return found.result(), total.result()
 ```

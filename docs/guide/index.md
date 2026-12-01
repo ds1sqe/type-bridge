@@ -21,7 +21,7 @@ while detailed reference pages keep their stable URLs.
 
 -   **Read and write data**
 
-    CRUD managers, transactions, expressions, functions, and immutable typed
+    Python model steps, CRUD managers, transactions, functions, and typed
     queries.
 
     [:octicons-arrow-right-24: Data guide](data.md)

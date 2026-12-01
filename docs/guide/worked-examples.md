@@ -35,8 +35,8 @@ recovered. `TMPDIR`, `CARGO_TARGET_DIR` and `CARGO_BUILD_JOBS` control local bui
 storage and concurrency.
 
 The programs live in `examples/walkthrough/{python,typescript,rust,c}/`.
-The snippets below are their printed calls; connection setup, output helpers
-and C's checked `OK(...)` wrapper are in those source files.
+Their source files contain the connection setup, output helpers and C's
+checked `OK(...)` wrapper.
 
 ## Reading the output
 
@@ -59,8 +59,11 @@ documents.
 
 The comparator checks plans and TypeQL across all four SDKs, and compares
 raw documents and typed fields after replacing IIDs with ordinals. Role
-players are displayed as type and IID references. The page's marked blocks
-are checked byte for byte against each run, including statement whitespace.
+players are displayed as type and IID references. The marked plans,
+statements and answers come from that comparison. The corresponding
+[Python producer calls](../development/walkthrough-python.md) are also checked
+byte for byte. The Python step examples here run against the shop schema in
+the live docs test.
 Large result blocks are explicitly summarized; transcripts retain every row.
 See [Debugging plans](debugging.md) for TRACE and explanation details.
 
@@ -70,16 +73,15 @@ Start with account `A1` holding a balance of 10 and item `I1` costing 3, with st
 
 ### Python
 
-<!-- walkthrough:purchase:call:python -->
 ```python
-with Plan():
-    item = Item.match("I1").where(Item.stock > 0)
-    buyer = Account.match("A1")
-    balance = buyer.balance
-    buyer = buyer.where(balance >= item.price)
-    item.set(stock=item.stock - 1)
-    buyer.set(balance=buyer.balance - item.price)
-    order = OrderLine.insert(order_id="O1", quantity=1, buyer=buyer, item=item)
+from shop import Account, Item, OrderLine, plan
+
+item = Item.get("I1").where(Item.stock > 0)
+buyer = Account.get("A1").where(Account.balance >= item.price)
+purchase = plan(item.set(stock=item.stock - 1), buyer.set(balance=buyer.balance - item.price),
+                OrderLine.insert(order_id="O1", quantity=1, buyer=buyer, item=item)).first()
+bought = db.write(purchase)
+assert bought is not None
 ```
 
 ### Typescript
@@ -645,10 +647,13 @@ given $stock: integer, $sku: string, $account_id: string, $stock_2: integer, $or
 
 ### Python
 
-<!-- walkthrough:delete_subtypes:call:python -->
 ```python
-with Plan():
-    gone = Document.subtypes().where(Document.status == "archived").delete_returning()
+from shop import Memo, Report
+
+with db.write() as tx:
+    reports = tx.stage(Report.where(Report.status == "archived").delete())
+    memos = tx.stage(Memo.where(Memo.status == "archived").delete())
+deleted = [*reports.result(), *memos.result()]
 ```
 
 ### Typescript
@@ -872,10 +877,10 @@ Insert 10,000 items, keyed `B0` through `B9999`, with price 3 and stock 10. The 
 
 ### Python
 
-<!-- walkthrough:bulk_insert:call:python -->
 ```python
-with Plan():
-    batch = Item.insert_many(Item.Values(sku=f"B{n}", price=3, stock=10) for n in range(10_000))
+batch = [Item(sku=f"B{n}", price=3, stock=10) for n in range(10_000)]
+inserted = db.write(Item.insert(batch))
+assert len(inserted) == len(batch)
 ```
 
 ### Typescript
@@ -1016,15 +1021,15 @@ given $item_price: integer, $item_sku: string, $item_stock: integer; insert $ite
 }
 ```
 
-## Manager insert
+## Insert an item
 
-Insert item `M1` with price 3 and stock 5 through the generated manager. Retain its typed IID for the later lookup and deletion.
+Insert item `M1` with price 3 and stock 5 and retain its typed IID for the later lookup and deletion.
 
 ### Python
 
-<!-- walkthrough:insert:call:python -->
 ```python
-Item.manager(db).insert(Item(sku=Sku("M1"), price=Price(3), stock=Stock(5)))
+stored = db.write(Item.insert(sku="M1", price=3, stock=5))
+iid = stored.iid
 ```
 
 ### Typescript
@@ -1124,15 +1129,16 @@ given $in0: integer, $in1: string, $in2: integer; insert $thing0 isa item, has p
 ]
 ```
 
-## Manager put
+## Put by key
 
-Put the same key `M1` with stock 6. The existing item keeps its identity.
+Put the same key `M1` and set its stock to 6. In Python, put matches the supplied values; use `set` to change an existing value. The item keeps its identity.
 
 ### Python
 
-<!-- walkthrough:put:call:python -->
 ```python
-Item.manager(db).put(Item(sku=Sku("M1"), price=Price(3), stock=Stock(6)))
+stored = db.write(Item.put(sku="M1"))
+(updated,) = db.write(Item.get("M1").set(stock=6))
+assert updated.iid == stored.iid
 ```
 
 ### Typescript
@@ -1238,9 +1244,9 @@ Read the inserted item with its typed IID. The returned model has stock 6.
 
 ### Python
 
-<!-- walkthrough:typed_iid:call:python -->
 ```python
-Item.manager(db).filter(iid=iid).all()
+by_iid = Item.where(Item.iid == iid)
+found = db.read(by_iid.first())
 ```
 
 ### Typescript
@@ -1337,9 +1343,8 @@ Filter items by the generated `Sku` attribute, equal to `M1`. Fetch hydrates the
 
 ### Python
 
-<!-- walkthrough:filtered_fetch:call:python -->
 ```python
-Item.manager(db).filter(sku=Sku("M1")).all()
+found = db.read(Item.get("M1"))
 ```
 
 ### Typescript
@@ -1430,15 +1435,14 @@ given $sku: string; match $item isa! item; $item has sku $item_sku; $item_sku ==
 ]
 ```
 
-## Manager update
+## Update by IID
 
 Update the selected item to price 3 and stock 8, retaining its key and identity. The return value is hydrated after the write.
 
 ### Python
 
-<!-- walkthrough:update:call:python -->
 ```python
-Item.manager(db).filter(iid=iid).update(Item(sku=Sku("M1"), price=Price(3), stock=Stock(8)))
+updated = db.write(by_iid.set(stock=8))
 ```
 
 ### Typescript
@@ -1514,9 +1518,11 @@ Insert order lines `L1` and `L2` in one homogeneous batch. Both refer to the exi
 
 ### Python
 
-<!-- walkthrough:insert_many:call:python -->
 ```python
-OrderLine.manager(db).insert_many([OrderLine(order_id=OrderId(key), quantity=Quantity(1), buyer=bought[0].buyer, item=bought[0].item) for key in ("L1", "L2")])
+with db.write() as tx:
+    for key in ("L1", "L2"):
+        tx.stage(OrderLine.insert(order_id=key, quantity=1,
+                                  buyer=Account.get("A1"), item=Item.get("I1")))
 ```
 
 ### Typescript
@@ -1696,15 +1702,15 @@ given $ordinal_input: integer, $field_0_0: string?, $field_1_0: integer?, $playe
 ]
 ```
 
-## Manager delete returning
+## Delete and read the snapshot
 
 Delete item `M1` by its typed IID and return its last values, including stock 8. The returned record is marked deleted.
 
 ### Python
 
-<!-- walkthrough:delete_returning:call:python -->
 ```python
-Item.manager(db).delete_returning(updated[0])
+(snapshot,) = db.write(by_iid.delete())
+assert snapshot.deleted
 ```
 
 ### Typescript
@@ -1815,18 +1821,14 @@ Stage a new account `A2`, a new item `I2`, and order line `O2` in one transactio
 
 ### Python
 
-<!-- walkthrough:staged_transaction:call:python -->
 ```python
-with Plan():
-    new_account = Account.insert(account_id="A2", balance=20)
-with Plan():
-    new_item = Item.insert(sku="I2", price=4, stock=3)
-with Plan():
-    buyer = Account.match("A2")
-    item = Item.match("I2")
-    new_order = OrderLine.insert(order_id="O2", quantity=1, buyer=buyer, item=item)
-with db.staged_transaction() as tx:
-    pending = [tx.stage(plan) for plan in (new_account, new_item, new_order)]
+with db.write() as tx:
+    tx.stage(Account.insert(account_id="A2", balance=20))
+    tx.stage(Item.insert(sku="I2", price=4, stock=3))
+    line = tx.stage(OrderLine.insert(order_id="O2", quantity=1,
+                                     buyer=Account.get("A2"), item=Item.get("I2")))
+(order,) = line.result()
+assert order.order_id is not None and order.order_id.value == "O2"
 ```
 
 ### Typescript
@@ -2523,9 +2525,10 @@ Count the four order lines with raw `execute_query`. This call has no typed plan
 
 ### Python
 
-<!-- walkthrough:raw_unchecked:call:python -->
+With a direct database handle `direct`, request the provider’s own answer:
+
 ```python
-db.execute_query("match $x isa order-line; reduce $n = count;")
+answer = direct.execute_query("match $x isa order-line; reduce $n = count;")
 ```
 
 ### Typescript

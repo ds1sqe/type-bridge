@@ -46,39 +46,26 @@ Supported TypeDB providers currently refuse writes with populated ordered roles.
 ## Construct and write a generated relation
 
 ```python
-from app_models import Company, CompanyId, Employment, Person, PersonId, Since
 from datetime import date
+from app_models import Company, Employment, Person, select
 
-ada = Person.manager(db).put(Person(person_id=PersonId("ada"))).item
-acme = Company.manager(db).put(Company(company_id=CompanyId("acme"))).item
-assert ada is not None and acme is not None
-
-employment = Employment(
-    employee=ada,
-    employer=acme,
-    since=Since(date(2026, 1, 1)),
-)
-Employment.manager(db).insert(employment)
+db.write(Person.put(person_id="ada"))
+db.write(Company.put(company_id="acme"))
+ada = Person.get("ada")
+(job,) = db.write(Employment.insert(employee=ada, employer=Company.get("acme"),
+                                    since=date(2026, 1, 1)))
 ```
 
-Generated constructors reject a player from the wrong package, type, role, or
-projection. A generated reference can be used when an IID/key is already known
-and a complete hydrated model is unnecessary.
+The employee and employer bindings identify the stored players. A role
+accepts the player types declared by its `plays` facts.
 
 ## Query through roles
 
 ```python
-session = Employment.query(db)
-person = session.exact(Person)
-employment = session.exact(Employment)
-
-employee = employment.role(Employment.employee).links(person)
-rows = await session.select(person, employment).where(employee).rows(limit=100)
+people = Person.all()
+jobs = Employment.where(Employment.employee == people)
+rows = db.read(select(people, jobs))
 ```
-
-Role tokens are owner-aware: `Employment.employee` cannot be applied to a
-binding of another relation, and the connected player binding must be allowed
-by the canonical `plays` facts.
 
 ## Relation inheritance and specialization
 

@@ -1,0 +1,260 @@
+"""Run the published Python examples in order against their generated packages."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib
+import logging
+import os
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack
+from functools import cache
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+from scripts.ci.check_upgrade_guide import ROOT, fenced_blocks, python_task_examples
+from tests.integration.schema.test_generated_projection_live import (
+    ACCEPTANCE_DIRECTORY,
+    CORE,
+    _generated_proxy_server,
+)
+from type_bridge import Database
+from type_bridge._native import core_database_for
+
+pytestmark = pytest.mark.integration
+EXAMPLES = python_task_examples()
+QUICKSTART = ROOT / "docs/getting-started/quickstart.md"
+
+
+def _schema(page: Path) -> tuple[str, Path]:
+    if page.name == "worked-examples.md":
+        return (
+            "shop",
+            ROOT / "tests/contracts/sdk_conformance/writes/shop/schema/fragments/shop.yaml",
+        )
+    if page.name in ("models.md", "checkout.md", "concurrency.md"):
+        return "shop", ACCEPTANCE_DIRECTORY / "schema-python-step-shop.yaml"
+    if page.name == "upgrade-3.0.md":
+        return "sales", ACCEPTANCE_DIRECTORY / "schema-python-step-inheritance.yaml"
+    if page.name == "migrations.md":
+        return "app_models", CORE / "crates/cli/tests/migration_user_steps_live/person.yaml"
+    if page.name in (
+        "SKILL.md",
+        "attributes.md",
+        "entities.md",
+        "relations.md",
+        "abstract-types.md",
+    ):
+        return "app_models", ROOT / page
+    return "app_models", QUICKSTART
+
+
+@pytest.fixture(scope="module")
+def generate(tmp_path_factory: pytest.TempPathFactory) -> Callable[[str, Path], Path]:
+    @cache
+    def build(package: str, source: Path) -> Path:
+        ws = tmp_path_factory.mktemp("docs-package")
+        fragments = ws / "schema"
+        fragments.mkdir()
+        schema = source.read_text()
+        if source.suffix == ".md":
+            schema = next(s for s in fenced_blocks(source, "yaml") if "attributes:" in s)
+            if not schema.startswith("format:"):
+                schema = "format: typebridge.schema/v2\n" + schema
+        (fragments / "application.yaml").write_text(schema)
+        if source.name == "shop.yaml":
+            shutil.copy(ROOT / "examples/walkthrough/documents.yaml", fragments)
+        (ws / "schema.yaml").write_text(
+            "format: typebridge.schema-set/v1\nsources: [schema/*.yaml]\n"
+        )
+        (ws / "typebridge.yaml").write_text(
+            "format: typebridge.workspace/v1\nschema:\n  root: schema.yaml\n  ownership: exclusive\n"
+            "  managed-scope: docs\ncompatibility:\n  semantic-profile: typedb-3.13.6/v1\n"
+            f"migrations:\n  app-label: docs\nbindings:\n  python: {{output: {package}}}\n"
+        )
+        cli = [
+            "cargo",
+            "run",
+            "--quiet",
+            "--locked",
+            "--manifest-path",
+            str(CORE / "crates/cli/Cargo.toml"),
+            "--",
+        ]
+        if not source.with_suffix(".tql").is_file():
+            subprocess.run([*cli, "migration", "make", "--name", "initial"], cwd=ws, check=True)
+        if source.name == "person.yaml":
+            shutil.copy(source.with_name("gender.data.yaml"), ws / "migrations")
+            subprocess.run(
+                [*cli, "migration", "make", "--name", "gender", "--data-step", "gender.data.yaml"],
+                cwd=ws,
+                check=True,
+            )
+        subprocess.run([*cli, "schema", "generate"], cwd=ws, check=True)
+        return ws
+
+    return build
+
+
+def _seed(page: str, m: ModuleType, db: Any) -> None:
+    if page in ("models.md", "worked-examples.md"):
+        db.write(m.Item.insert(sku="I1", price=3, stock=5))
+        db.write(m.Account.insert(account_id="A1", balance=10))
+        if page == "models.md":
+            db.write(m.Item.insert(sku="ABC", stock=4))
+        else:
+            for model in (m.Report, m.Memo):
+                db.write(model.insert(doc_id=model.__name__, status="archived"))
+    elif page == "concurrency.md":
+        db.write(m.Item.insert(sku="I1", stock=1, price=3))
+    elif page == "checkout.md":
+        db.write(m.Item.insert(sku="pen", stock=4, price=3))
+        db.write(m.Item.insert(sku="book", stock=1, price=40))
+        db.write(m.Account.insert(account_id="A1", balance=100))
+    elif page == "abstract-types.md":
+        db.write(m.Person.insert(employee_id="A"))
+        db.write(m.Company.insert(employee_id="B"))
+    elif page == "upgrade-3.0.md":
+        for code in ("A", "B"):
+            db.write(m.Employee.insert(code=code))
+        db.write(m.SpecialDeal.insert(seller=m.Employee.get("B"), n=4))
+    elif page in ("queries.md", "typed-queries.md"):
+        db.write(m.Person.insert(person_id="ada", age=36))
+        db.write(m.Company.insert(company_id="acme"))
+        db.write(m.Employment.insert(employee=m.Person.get("ada"), employer=m.Company.get("acme")))
+    elif page == "migrations.md":
+        for ssn in ("1231", "1232"):
+            db.write(m.Person.insert(ssn=ssn))
+
+
+@pytest.fixture
+def documented_models(
+    page: Path, generate: Callable[[str, Path], Path], monkeypatch: pytest.MonkeyPatch
+) -> Iterator[ModuleType]:
+    package, source = _schema(page)
+    monkeypatch.syspath_prepend(str(generate(package, source)))
+    try:
+        yield importlib.import_module(package)
+    finally:
+        for key in tuple(sys.modules):
+            if key == package or key.startswith(package + "."):
+                del sys.modules[key]
+
+
+@pytest.mark.parametrize("page", EXAMPLES, ids=str)
+@pytest.mark.parametrize("route", ["direct", "proxy"])
+def test_python_task_examples_live(
+    page: Path,
+    route: str,
+    documented_models: ModuleType,
+    db: Database,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    m = documented_models
+    _, source = _schema(page)
+    name = db.database_name + "_docs"
+    policy = m.DirectConnectionPolicy(
+        endpoint=db.address,
+        database=name,
+        username=db.username,
+        password=db.password,
+        http_port=db.http_port,
+    )
+    direct = m.connect(policy)
+    native = core_database_for(direct)
+    databases = db.driver.databases
+    assert native.inspect_database_pair() == "absent"
+    try:
+        direct.create_database()
+        ddl = source.with_suffix(".tql")
+        if ddl.is_file():
+            direct.execute_query(ddl.read_text(), transaction_type="schema")
+        else:
+            catalog = m.open_migration_catalog()
+            first = catalog.entry(0).id
+            preview = catalog.preview_apply([], [first])
+            preview.authorize(preview.approval_builder().finish()).execute(native, "schema")
+        with ExitStack() as stack:
+            for namespace in ("type_bridge", "type_bridge.io"):
+                logger = logging.getLogger(namespace)
+                stack.callback(logger.setLevel, logger.level)
+            endpoint = None
+            client = direct
+            if route == "proxy":
+                endpoint = stack.enter_context(
+                    _generated_proxy_server(direct, m, tmp_path, tmp_path / "requests.jsonl")
+                )
+                client = m.connect_proxy(endpoint)
+            _seed(page.name, m, client)
+            if page.name == "typedb.md":
+                monkeypatch.setenv("TYPEDB_ADDRESS", db.address)
+                monkeypatch.setenv("TYPEDB_DATABASE", name)
+                monkeypatch.setenv("TYPEDB_HTTP_PORT", str(db.http_port))
+                monkeypatch.setenv("TYPEDB_VERSION", direct.detected_server_version())
+            scope: dict[str, Any] = {"__name__": "__main__", "db": client, "direct": direct}
+            for i, block in enumerate(EXAMPLES[page], 1):
+                exec(compile(block, f"{page} (Python block {i})", "exec", dont_inherit=True), scope)
+            if page == Path("docs/guide/upgrade-3.0.md"):
+                assert capsys.readouterr().out.splitlines()[-3:] == ["A 0", "B 1", "2"]
+            elif page.name in ("queries.md", "typed-queries.md", "quickstart.md", "relations.md"):
+                assert len(scope["rows"]) == 1
+            elif page.name == "abstract-types.md":
+                assert [type(p) for p in scope["people"]] == [m.Person]
+                assert {type(p) for p in scope["parties"]} == {m.Person, m.Company}
+            elif page.name == "debugging.md" and os.getenv("RUST_LOG") == "type_bridge=trace":
+                assert scope["statements"]
+            elif page.name == "checkout.md":
+                assert scope["completed"]
+                assert client.read(m.Account.get("A1")).balance.value == 54
+                assert client.read(m.Item.get("pen")).stock.value == 2
+                assert client.read(m.Item.get("book")).stock.value == 0
+                assert client.write(scope["checkout"]) is None
+                assert client.read(m.Item.get("pen")).stock.value == 2
+                assert client.read(m.Account.get("A1")).balance.value == 54
+                assert client.read(m.OrderLine.all().count()) == 2
+            elif page.name == "concurrency.md":
+                assert scope["reserved"][0].stock.value == 0
+            elif page.name == "models.md":
+
+                async def check_inventory() -> None:
+                    adb = (
+                        await m.connect_proxy_async(endpoint)
+                        if endpoint
+                        else await m.connect_async(policy)
+                    )
+                    try:
+                        item, size = await scope["read_inventory"](adb)
+                        assert item.stock.value == 5 and size == 2
+                    finally:
+                        await adb.close()
+
+                asyncio.run(check_inventory())
+            elif page.name == "migrations.md":
+                catalog = scope["catalog"]
+                first, second = (catalog.entry(i).id for i in range(2))
+                apply = catalog.preview_apply([first], [second])
+                approvals = apply.approval_builder()
+                approvals.approve(0)
+                apply.authorize(approvals.finish()).execute(native, "forward")
+                assert [p.gender.value for p in client.read(m.Person.all().sort(m.Person.ssn))] == [
+                    "male",
+                    "female",
+                ]
+                rollback = catalog.preview_rollback([first, second], [second])
+                approvals = rollback.approval_builder()
+                approvals.approve(0)
+                rollback.authorize(approvals.finish()).execute(native, "reverse")
+                assert all(p.gender is None for p in client.read(m.Person.all()))
+    finally:
+        direct.close()
+        for owned in (name + "__tb_journal", name):
+            if databases.contains(owned):
+                databases.get(owned).delete()

@@ -226,6 +226,13 @@ declaration baselines, user guide, capability manifest, and applicable
 sdk contracts together. Keep the old operation inventory as retained
 cutover evidence.
 
+The live Python docs test executes the Markdown blocks in page order against
+generated packages on direct and HTTP connections. It includes the README,
+quick start, task guides and current maintainer examples. With a configured
+live server, run `uv run pytest -m integration tests/integration/schema/test_python_docs_live.py`.
+The 2.x upgrade instructions and recorded compatibility transcripts have their
+own SDK versions and evidence.
+
 ### Native manager statement fixtures
 
 Regenerate the ORM's native manager TypeQL captures from its deterministic

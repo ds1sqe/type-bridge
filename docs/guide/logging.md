@@ -26,9 +26,8 @@ type_bridge
 └── type_bridge.migration     canonical workspace migration CLI
 ```
 
-Generated package managers execute in the native Rust engine. Their failures
-carry canonical operation/model/field or role diagnostics; they do not depend
-on a public Python manager logger.
+Execution failures carry stable codes. Configure Rust tracing and the host
+logger to inspect provider activity.
 
 During tests:
 

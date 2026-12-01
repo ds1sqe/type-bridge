@@ -3,8 +3,8 @@
 [TypeBridge 2.1.0](https://github.com/ds1sqe/type-bridge/releases/tag/v2.1.0)
 was released on September 8, 2026.
 
-This page describes the historical 2.1 upgrade. Archive adoption must be
-completed with TypeBridge 2.3.x before upgrading to 3.0; 3.0 removes that
+This is the historical 2.1 upgrade; its Python example uses the 2.x SDK.
+Archive adoption must be completed with TypeBridge 2.3.x before upgrading to 3.0; 3.0 removes that
 command. See the current [migration guide](migrations.md). The development
 guide formerly at `development/rust-backend.md` now lives at
 [Core engine](../development/core-engine.md).

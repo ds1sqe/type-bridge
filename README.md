@@ -20,7 +20,7 @@ share one Rust-owned schema, query, migration, validation, and ORM engine.
 
 | Surface | Generated application API | Distribution |
 | --- | --- | --- |
-| Python | Value classes, model managers, transactions, direct/remote queries | [`type-bridge`](https://pypi.org/project/type-bridge/) |
+| Python | Pydantic models, typed steps, direct/HTTP transactions | [`type-bridge`](https://pypi.org/project/type-bridge/) |
 | TypeScript / Node | Branded values, model managers, native and remote queries | [`@type-bridge/node`](https://www.npmjs.com/package/@type-bridge/node) |
 | Rust | Schema-bound create/model types, async CRUD and immutable queries | [`type-bridge`](https://crates.io/crates/type-bridge) |
 | C | Generated nominal models, transactions, direct/remote queries | [Ubuntu 24.04 x86_64 shared runtime](https://ds1sqe.github.io/type-bridge/guide/c/) |
@@ -51,40 +51,20 @@ type-bridge --manifest typebridge.yaml migration apply --environment development
 
 One generation snapshot writes every configured Python, TypeScript, Rust, and C
 package. Generated packages privately embed the verified authority used by
-their managers and direct or remote queries, so ordinary applications never
+their typed reads and writes, so ordinary applications never
 configure or read an external authority JSON. A workspace deploying the optional
 generic server can additionally configure `artifacts.schema-authority.output`;
 the server mounts that generated, source-free artifact instead of compiling
 YAML or accepting a user-maintained JSON schema.
 
-The generated Python package owns the concise single-type manager:
+Use generated steps to write a person and read adults through a connected
+handle `db`:
 
 ```python
-from app_models import Age, Person, PersonId
-from type_bridge import Database
+from app_models import Person
 
-db = Database(address="localhost:1729", database="example")
-db.connect()
-
-ada = Person(person_id=PersonId("ada"), age=Age(36))
-Person.manager(db).put(ada)
-people = Person.manager(db).filter(age__gte=18).all()
-```
-
-Use its package-local query session when a query spans types. Query
-terminals are coroutines; a script without an event loop wraps the session in
-`blocking`:
-
-```python
-from type_bridge_core import blocking
-
-session = blocking(Person.query(db))
-person = session.exact(Person)
-adults = (
-    session.select(person)
-    .where(person.age >= 18)
-    .rows(limit=100)
-)
+ada = db.write(Person.put(person_id="ada", age=36))
+adults = db.read(Person.where(Person.age >= 18).sort(Person.person_id).limit(100))
 ```
 
 Continue with the [Python quick start](https://ds1sqe.github.io/type-bridge/getting-started/quickstart/),

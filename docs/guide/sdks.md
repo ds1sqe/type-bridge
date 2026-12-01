@@ -6,7 +6,7 @@ application boundary, not on different database semantics.
 
 | Surface | Model style | Execution | Best fit |
 | --- | --- | --- | --- |
-| [Python](../getting-started/quickstart.md) | Generated model/value classes | Embedded native runtime | Python services, scripts, data applications |
+| [Python](../getting-started/quickstart.md) | Generated Pydantic models and typed steps | Embedded native runtime | Python services, scripts, data applications |
 | [TypeScript / Node](typescript.md) | Generated branded model/value classes | Embedded N-API runtime | Node services with compile-time model safety |
 | [Rust](rust.md) | Generated schema crate | Native async client | Rust services that bind models to a canonical schema |
 | [C](c.md) | Generated nominal models and typed handles | ABI 3.0 shared runtime | C17/C++17 applications on Ubuntu 24.04 x86_64 |
@@ -26,7 +26,8 @@ application boundary, not on different database semantics.
 ## Deliberate language differences
 
 The generated projections preserve native language conventions. Python uses
-keyword-only constructors; TypeScript uses branded value classes and `bigint`;
+Pydantic models and keyword-only constructors; TypeScript uses branded value
+classes and `bigint`;
 Rust uses generated create/model types and async operations; C uses nominal
 model types, typed handles, and explicit lifecycle operations. These are typed
 boundary differences, not alternate query or migration implementations.
@@ -35,8 +36,7 @@ The exact shared behavior of immutable queries is documented in
 [Immutable typed queries](typed-queries.md). Maintainers should also consult
 the normative [unified typed-query contract](../development/typed-query-contract.md).
 
-Python and Node transaction contexts stay usable after a successful rollback:
-new writes can be committed on that same context. Python's `with` block
-commits work performed after an explicit rollback when the block exits normally.
-The legacy `type_bridge.session.Transaction` wrapper is removed in 3.0;
-use `Database.transaction()` for application-owned transactions.
+In Python, stage steps inside `with db.write() as tx` or `with db.read() as tx`.
+Clean exit commits the block; an exception discards it. Read the staged
+results after exit. In Node, a transaction context remains usable after a
+successful explicit rollback.

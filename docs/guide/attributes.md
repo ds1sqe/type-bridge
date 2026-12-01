@@ -108,7 +108,7 @@ Accessing that attribute's `.value` raises `ValueError` pointing to `.canonical`
 other fields remain accessible. For example, `SeenAt("2024-01-01T00:00:00.123456789+09:00[Asia/Seoul]")`
 retains the zone and all nine fractional digits through `.canonical`.
 
-Scalar-only query results have no wrapper. Errors name the scalar domain and
+Python step selections preserve the attribute class; computed numeric values use their domain class. In raw scalar results there is no attribute wrapper. Errors name the scalar domain and
 zero-based column ordinal when a value exceeds the native range or precision; select the attribute or model to access `.canonical`.
 Timezone-aware scalar results carry the resolved instant.
 

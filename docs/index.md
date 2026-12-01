@@ -15,8 +15,8 @@ through the TypeBridge server.
 
     ---
 
-    Generated value/model classes, concise managers, transactions, and
-    immutable direct or remote queries.
+    Generated Pydantic models and typed reads, writes and staged transactions
+    over direct or HTTP connections.
 
     [:octicons-arrow-right-24: Python quick start](getting-started/quickstart.md)
 

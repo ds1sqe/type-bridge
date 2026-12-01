@@ -122,98 +122,30 @@ Install Python 3.12–3.14 support:
 pip install type-bridge
 ```
 
-Generate the Python package from the workspace, apply the canonical migration,
-then use only generated models and tokens:
+Apply the reviewed migration and generate the package. With a connected
+handle `db`, put a person by their declared name key and read the adults:
 
 ```python
-from app_models import Age, Name, Person
-from type_bridge import Database
+from app_models import Person
 
-db = Database(address="localhost:1729", database="example")
-db.connect()
-db.create_database()
-
-ada = Person(name=Name("ada"), age=Age(36))
-Person.manager(db).put(ada)
-adults = Person.manager(db).filter(age__gte=Age(18)).all()
+db.write(Person.put(name="ada", age=36))
+adults = db.read(Person.where(Person.age >= 18))
 ```
 
-Use keyword arguments for generated entity and relation constructors. Change
-labels, abstractness, ownership, roles, or cardinalities in Split-YAML and
-regenerate; do not hand-edit emitted packages.
+For changes to one target, bind it with `Person.get("ada")` and fire
+`set(...)` or `delete()` with `db.write(...)`. For an atomic sequence, stage
+steps in `with db.write() as tx` and read each result after exit. Use role
+bindings and `select(...)` for joins. See the [Python quick start](getting-started/quickstart.md)
+and [model guide](guide/models.md).
 
-Use generated model managers for ordinary CRUD, single-model filters, counts,
-existence checks, and transactions. Import the generated package's
-`QuerySession` for connected multi-model selection, owner-aware fields and
-roles, ordering, named pages, aggregation, bounded reachability, or
-one-exchange remote execution.
+Change schema through Split-YAML and a reviewed migration. Never recreate a
+database to resolve a conflict without explicit authorization for data loss.
+Use raw TypeQL when generated steps cannot express the operation.
 
-## Choose the data operation
-
-| Intent | Operation |
-| --- | --- |
-| Create and reject duplicates | `insert()` / `insert_many()` |
-| Idempotently create by key | `put()` / `put_many()` |
-| Persist a known keyed model | `update()` / `update_many()` |
-| Read one model type | manager `get_by_iid`, `filter`, `where`, `all`, `first`, `count`, `exists` |
-| Match connected model types | immutable `QuerySession` |
-| Author native plans | `type_bridge.plan` or the Node package root |
-| Execute handcrafted TypeQL | raw query API, only when typed surfaces do not fit |
-
-A keyed `put()` matches by the declared key; a keyless `put()` is TypeQL `put`
-of the given values. `update()` requires an attached IID. For relation writes,
-prefer hydrated role players carrying IIDs; otherwise provide key-complete
-stubs. Reject role players that have neither identity form.
-
-Reuse a caller-owned transaction for atomic multi-model work:
-
-```python
-from type_bridge.typedb_driver import TransactionType
-
-with db.transaction(TransactionType.WRITE) as tx:
-    Person.manager(tx).put(person)
-    Company.manager(tx).put(company)
-    Employment.manager(tx).put(employment)
-```
-
-Change schema only through Split-YAML and a reviewed migration; never
-recreate a database to resolve a conflict without explicit authorization for
-data loss.
-
-## Choose the query surface
-
-- Use manager filters for a single root model, Django-style lookups, counts,
-  existence checks, and ordinary CRUD.
-- Use the generated Python or TypeScript package's `QuerySession` for
-  owner-aware, connected, multi-model matches. Create variables from one
-  session and never mix handles or tokens between generated packages.
-- Use `type_bridge.plan` or `@type-bridge/node` for complete
-  binding-neutral plan authoring. Let Rust create canonical bytes and
-  fingerprints; never assemble mutable plan JSON in a facade.
-- Use raw TypeQL only when the higher-level surfaces cannot express the
-  operation. Raw execution provides no TypeBridge checks, hooks, or limits.
-
-Treat query construction as local and synchronous. Direct terminals perform
-provider work. A proxy terminal performs exactly one `/v3/staged` exchange,
-over the built-in HTTP route or a caller-owned exchange; with the latter the
-client owns transport, authentication, retry policy, and capability trust.
-Generated Python and TypeScript sessions take the connection: a direct
-database or transaction, `connect_proxy(url)` (`await connectProxy(url)` in
-TypeScript), or `ExchangeConnection(advertisement, exchange)`; every terminal
-is awaited, and the program is the same on each. Both proxy connections derive
-authority from private package evidence; never read an authority file or
-construct a low-level `PlanAuthority` for this normal path.
-
-Write over the proxy with a staged transaction: `transaction(kind)` on a
-proxy connection returns the core staged transaction, and `commit()` sends the
-stack as one `/v3/staged` envelope and verifies the signed reply. Answers and
-typed failures match direct execution. The proxy keeps no replies: after an
-unknown outcome (`commit_outcome_unknown`, a dropped reply or a cancelled
-commit) the writes may have applied, so read the database by the operation's
-key before running the work again. Every other signed refusal applied nothing.
-Raw TypeQL and typed match reads are not staged over the proxy. Writes need a
-caller the server's interceptor vouches for (`on_write_authority`), or a
-server with `[staged] allow_unauthenticated_staged_writes`.
+With a generated Python proxy handle, the staged transaction sends its stack
+to `/v3/staged` at commit. In TypeScript, `connectProxy` or a caller-owned
+`ExchangeConnection` supplies the transport for a generated query session.
+Both packages use their embedded authority.
 
 ## TypeScript and Node workflow
 

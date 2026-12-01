@@ -16,17 +16,15 @@ transported rows, including internal snapshot inputs.
 
 ## Inspect the purchase program
 
-After building the purchase plan from generated model tokens:
+Inspect a generated step before firing it. For example, a person lookup needs no connection:
 
 === "Python"
 
     ```python
-    import json
-    from dataclasses import asdict
+    from app_models import Person
 
-    explanation = plan.explain()
-    print(json.dumps(asdict(explanation), sort_keys=True, separators=(",", ":")))
-    print(explanation.statements[0])
+    explanation = Person.get("ada").explain()
+    print(str(explanation))
     ```
 
 === "TypeScript"
@@ -60,8 +58,9 @@ After building the purchase plan from generated model tokens:
       type_bridge_execution_diagnostics_close(&diagnostics);
     ```
 
-C explain requires ABI 3.0. The four purchase conformance programs emit the
-same explanation through these APIs. Their conformance report is compared
+C explain requires ABI 3.0. The four purchase conformance programs record the same native single-plan
+explanation. Python model steps expose the complete program, including the
+plan explanation for each bound step. Their conformance report is compared
 exactly against a fixture for the suite's semantic profile. The core fixture
 uses a separate purchase plan with its own binding and input names.
 
@@ -82,20 +81,9 @@ See the [complete explanation shape](../reference/query-plan.md#explaining-a-pla
 
 ## Typed queries and managers
 
-Typed queries, grouped queries, managers and filters have an `explain` view
-whose methods mirror their terminals: same names, same arguments, same
-applicability. A view method returns the `ExecutionProgramExplanation` of the
-ordered statements that terminal would send on the object's own target, and
-does no provider I/O. It runs no lifecycle hook, and a staged query returns its
-explanation immediately. Refusals carry the terminal's codes.
-
-=== "Python"
-
-    ```python
-    program = session.select(person).sort(person.name.asc()).explain.rows(limit=100)
-    people.explain.insert(ada)
-    people.where().explain.delete()
-    ```
+TypeScript and Rust expose a terminal-specific explain view. In Python,
+call `explain()` on the complete step as above. The structured result
+contains the provider plans in execution order.
 
 === "TypeScript"
 
@@ -140,34 +128,16 @@ captured provider capabilities; provider capability checks themselves need an
 open transaction and run only on execution.
 
 ## Inspect committed documents
-
-For a staged plan that returns documents, `pending.documents()` exposes the
-raw documents from that execution in Python, TypeScript, and Rust. Call it
-after a successful commit, alongside `pending.result()` for the hydrated
-result. It performs no additional query or model hydration. A pending plan
-reports a lifecycle error before commit and the recorded execution failure
-if commit fails. After commit, a non-document answer (such as a count)
-reports `plan_result_shape`. Python and TypeScript also reject typed-query
-pendings with `plan_result_shape`, without resolving them; Rust exposes
-this method only on plan pendings.
-
-Python returns a list of dictionaries, TypeScript a readonly array of JSON
-objects, and Rust a borrowed `&[serde_json::Value]`. Python and TypeScript
-convert the retained native answer to host JSON; changing that JSON does not
-change the pending result. Rust borrows the retained answer. C exposes the
-same documents through `type_bridge_pending_document_count` and
-`type_bridge_pending_document`.
+For TypeScript and Rust plan pendings, `pending.documents()` exposes the
+retained raw documents after a successful commit. C exposes the same documents
+through `type_bridge_pending_document_count` and `type_bridge_pending_document`.
+Python step pendings return their typed answer from `result()`.
 
 ## Send traces to the host logger
 
-Python forwards native debug records to `logging` under `type_bridge.plan`
-and `type_bridge.io`:
-
-```python
-import logging
-
-logging.basicConfig(level=logging.DEBUG)
-```
+Python forwards native debug records to `type_bridge.plan` and `type_bridge.io`.
+See [Logging](logging.md) for host configuration and the [statement handler](#wait-for-queued-records)
+below for a complete example.
 
 Node forwards records to a listener:
 
@@ -233,33 +203,35 @@ call has reached the logger or listener, in emission order. That includes every
 record of an operation whose result you already hold. With nothing queued, or no
 Node listener, the flush returns at once.
 
-With `RUST_LOG=type_bridge=trace` set, this collects the statements of one read:
+With `RUST_LOG=type_bridge=trace` set before starting Python, this handler
+collects the provider statements of one direct read. For HTTP execution,
+collect provider statement events on the server.
 
 === "Python"
 
     ```python
     import json
     import logging
-
     from type_bridge import debug
 
     statements: list[str] = []
 
-
     class Statements(logging.Handler):
         def emit(self, record: logging.LogRecord) -> None:
-            event = json.loads(record.getMessage())  # name, target, level, fields
+            event = json.loads(record.getMessage())
             if event["name"] == "type_bridge.io.provider.statement":
                 statements.append(event["fields"]["statement"])
 
-
-    io = logging.getLogger("type_bridge.io")
-    io.setLevel(5)  # Rust TRACE
-    io.addHandler(Statements(level=5))
-
-    rows = await query.rows(limit=100)
-    debug.flush()
-    assert statements  # every statement of the read
+    logger = logging.getLogger("type_bridge.io")
+    handler = Statements(level=5)
+    logger.setLevel(5)
+    logger.addHandler(handler)
+    try:
+        direct.read(Person.all())
+        debug.flush()
+        print(statements)
+    finally:
+        logger.removeHandler(handler)
     ```
 
 === "TypeScript"

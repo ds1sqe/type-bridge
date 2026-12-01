@@ -20,6 +20,8 @@ Generated packages encode constructor fields, optionality, collection shapes,
 attribute scalars, reference keys, field ownership, and role-player types.
 
 ```python
+from app_models import Age, Person, PersonId
+
 person = Person(person_id=PersonId("ada"), age=Age(36))
 ```
 
@@ -37,7 +39,7 @@ or generated package cannot be composed into the query.
 ## Runtime validation
 
 Runtime projection installation verifies the embedded compiled schema authority
-and projection fingerprints. Managers and query sessions then accept only the
+and projection fingerprints. Generated steps, managers and query sessions accept only the
 exact classes installed for that package. A class with matching-looking
 attributes is not a generated model and is rejected. Python and TypeScript
 remote sessions derive authority from this installation and never accept a

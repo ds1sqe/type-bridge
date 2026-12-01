@@ -1,119 +1,37 @@
 # Queries and predicates
 
-Use a generated manager for a concise one-type filter. Use the generated
-package's immutable query session when predicates or results span fields,
-roles, or model types.
-
-## Single-type filters
+Use model fields in `where` and run the resulting binding with `db.read`.
+With the [quick-start schema](../getting-started/quickstart.md), this query
+returns a page ordered by the required person key:
 
 ```python
-people = Person.manager(db).filter(age__gte=18).all()
+from app_models import Person
+
+adults = Person.where(Person.age >= 18)
+page = db.read(adults.sort(Person.person_id).offset(0).limit(25))
 ```
-
-Manager suffixes are `eq`, `ne`, `gt`, `gte`, `lt`, and `lte`. Multiple keyword
-filters are combined with AND. See [CRUD](crud.md#filters) for double-underscore
-field names and the explicit `__eq` escape.
-
-For the binding-neutral exact subset, build a canonical manager filter with an
-issued field token and exact projected value. It is immutable and exposes
-`all`, identity-strict `first`, `count`, `exists`, `update`, and `delete`; joins, roles, ordering,
-pagination, and rich string predicates remain on the typed-query surface below.
-
-## Owner-aware fields
-
-```python
-session = Person.query(db)
-person = session.exact(Person)
-
-age = person.age
-name = person.name
-```
-
-A binding exposes its model's fields and roles as members.
-`person.field(Person.age)` is the equivalent token form; `Person.age` is a
-generated field token that can be bound only to a variable for its projected
-owner. Tokens from another model or generated package are
-rejected before query execution.
 
 ## Comparison and string predicates
 
-```python
-adult = age >= 18
-not_retired = age < 65
-named_ada = name == "Ada"
-prefix = name.starts_with("A")
-substring = name.contains("da")
-pattern = name.like("^A.*")
-```
-
-Predicates take raw values of the field's value type; the generated wrappers
-(`Age(18)`) are also accepted. A predicate is not a boolean, and `field == None`
-is a type error: use `is_missing()`.
-
-Generated fields provide scalar-appropriate predicates. Equality can also
-compare compatible bound fields:
-
-```python
-same_age = person.age.eq_field(other.age)
-```
-
-## Boolean composition
-
-Predicates are immutable and compose with methods or Python operators:
-
-```python
-working_age = adult & not_retired
-ada_or_grace = named_ada | name.eq(Name("Grace"))
-not_ada = ~named_ada
-
-rows = await session.select(person).where(working_age, not_ada).rows(limit=100)
-```
-
-Each `where(...)` argument is ANDed. `and_`, `or_`, and `not_` are available
-when operator syntax is inconvenient.
+Use `==`, `!=` and the ordering operators with compatible values. String fields
+also support `contains`, `starts_with`, `ends_with` and `like`. Use `present()`
+or `absent()` to test ownership. Combine conditions with `&`, `|` and `~`,
+parenthesizing comparisons. Multiple conditions passed to `where` must all match.
 
 ## Roles
 
-```python
-employment = session.exact(Employment)
-employee = employment.role(Employment.employee).links(person)
-
-rows = await session.select(person, employment).where(employee).rows(limit=100)
-```
-
-The generated role token proves its relation owner, declaring role, and allowed
-player types.
-
-## Ordering and windows
+Constrain a relation's role to the player binding you want to select:
 
 ```python
-rows = await (
-    session.select(person)
-    .where(adult)
-    .sort(person.person_id.asc())
-    .rows(limit=25, offset=50)
-)
+from app_models import Employment, select
+
+jobs = Employment.where(Employment.employee == adults)
+rows = db.read(select(adults, jobs))
 ```
 
-Rows are bounded. `sort(...)` is a query modifier that orders `rows`, `first`
-and `page_by`; each call appends terms built with `asc()` or `desc()` on a
-bound field of a selected binding.
-Optional order fields must be filtered to present values, for example
-`.where(person.field(Person.age).is_present())`, before sorting by that field.
-Unfiltered optional sorts are refused; null-first and null-last ordering are
-not supported. `one`, `first`, `rows`, `page_by`, `count`, `exists`,
-`count_by`, and `exists_by` share the same immutable query. Each terminal is awaited, on a
-direct or a proxy connection alike (see
-[Typed queries](typed-queries.md#start-a-session)).
-
-For a multi-valued field, each comparison needs a matching value independently.
-A row with tags `"a"` and `"z"` satisfies both `tag == "a"` and `tag == "z"`.
-It also satisfies `tag > "m"` and `tag < "c"` through two different values.
-Managers and typed queries use this same rule for rows, first, count, and
-existence. Requiring one attribute member to satisfy both conditions needs raw
-TypeQL with a shared attribute variable.
-
-String `contains` ignores case. `starts_with` and `ends_with` are case-sensitive.
+For one result per parent, including parents without matches, use
+`select(adults, collect(jobs))`. See [composing steps](models.md#composing-and-explaining-python-steps)
+for grouped reductions and explicit cross joins.
 
 ## Raw TypeQL execution
 
@@ -144,24 +62,23 @@ Every SDK has the same pair, spelled:
 
 | SDK | Open a raw context | Execute TypeQL |
 | --- | --- | --- |
-| Python | `raw_transaction` | `execute_query` |
+| Python generated direct connection | `raw_transaction` | `execute_query` |
 | TypeScript | `rawTransaction` | `executeQuery` |
 | Rust | `raw_transaction` | `execute_query` |
 | C | `type_bridge_database_raw_transaction` or `type_bridge_proxy_connection_raw_transaction` | `type_bridge_raw_transaction_execute_query` |
 
-Direct contexts support several statements in one provider
-transaction. Proxy contexts use the opt-in `/v3/raw` endpoint, which is off
-by default. Use generated typed queries and plan builders when you need
-schema validation and generated results.
+Direct contexts support several statements in one provider transaction.
+In Python, use generated model steps for typed reads and writes over HTTP.
 
 The result is the complete HTTP query-answer dictionary; `answers` contains
 its rows or documents. Python integers preserve the provider's full precision.
-Use an explicit raw context to group direct statements:
+Use an explicit raw context on a direct database handle to group writes.
+This example discards both inserts:
 
 ```python
-with db.raw_transaction("write") as tx:
-    tx.execute_query('insert $p isa person, has name "Ada";')
-    tx.execute_query('insert $p isa person, has name "Grace";')
+with direct.raw_transaction("write") as tx:
+    tx.execute_query('insert $p isa person, has person-id "raw-ada";')
+    tx.execute_query('insert $p isa person, has person-id "raw-grace";')
     tx.rollback()
 ```
 

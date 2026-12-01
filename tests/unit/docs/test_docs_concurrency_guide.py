@@ -1,10 +1,4 @@
-"""The concurrency guide's TypeBridge examples are tested files.
-
-The guide includes them with `--8<-- "path:section"`. The four purchase
-builders are the `writes` conformance programs, which the conformance runner
-builds and runs; here the Python one must equal the golden purchase, and the
-recovery recipes run against scripted transactions.
-"""
+"""Verify the guide’s SDK source includes and the Python conformance producer’s recovery behavior."""
 
 from __future__ import annotations
 
@@ -40,8 +34,6 @@ def test_every_guide_include_names_a_section_of_an_existing_file() -> None:
     # pymdownx.snippets skips a missing file or section silently.
     includes = INCLUDE.findall(GUIDE.read_text(encoding="utf-8"))
     assert {path for path, _ in includes} == {
-        "examples/purchase/python/program.py",
-        "examples/purchase/python/recovery.py",
         "examples/purchase/ts/program.ts",
         "examples/purchase/rust/main.rs",
         "examples/purchase/c/program.c",
@@ -122,7 +114,7 @@ def recovery(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     return _load(PURCHASE / "python/recovery.py", "docs_purchase_recovery")
 
 
-def test_the_guide_purchase_is_the_recorded_writes_purchase(program: ModuleType) -> None:
+def test_recorded_python_purchase_matches_the_golden_plan(program: ModuleType) -> None:
     import json
 
     args = golden.FIXTURE["purchase"]
