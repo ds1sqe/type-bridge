@@ -128,7 +128,8 @@ async fn seeded_database(c: &MigrationCatalog<AppSchema>, suffix: &str) -> Datab
     db
 }
 
-async fn exercise_callbacks() -> type_bridge::Error {
+#[tokio::test]
+async fn generated_step_plans_share_the_callback_transaction() {
     let mut c = open_migration_catalog().unwrap();
     let db = seeded_database(&c, "").await;
     let first = c.entry(0).unwrap().id().clone();
@@ -147,7 +148,7 @@ async fn exercise_callbacks() -> type_bridge::Error {
     FAIL.store(false, Ordering::SeqCst);
     REFUSE_WRITE.store(true, Ordering::SeqCst);
     let refused = p.execute(&db, "rust-refused").await.unwrap_err();
-    // The migration engine can wrap the callback diagnostic during cleanup.
+    assert_eq!(refused.code(), "migration_user_step_failed", "{refused:?}");
     assert!(
         format!("{refused:?}").contains("query_model_exactly_one"),
         "{refused:?}"
@@ -210,25 +211,10 @@ async fn exercise_callbacks() -> type_bridge::Error {
         .await
         .unwrap();
     assert_state(&db, true).await;
-    refused
 }
 
 #[tokio::test]
-async fn generated_step_plans_share_the_callback_transaction() {
-    exercise_callbacks().await;
-}
-
-#[tokio::test]
-#[ignore = "waiting on 12.2d item 10: restoring a rollback-only callback consumes the transaction before engine cleanup"]
-async fn rejected_write_preserves_callback_diagnostic_waiting_on_12_2d() {
-    assert_eq!(
-        exercise_callbacks().await.code(),
-        "migration_user_step_failed"
-    );
-}
-
-#[tokio::test]
-#[ignore = "waiting on 12.2d item 10: report the rollback-only callback transaction"]
+#[ignore = "waiting on 12.2d item 10: migration_typedb_provider_error hides that the callback left the transaction rollback-only"]
 async fn swallowed_write_reports_rollback_waiting_on_12_2d() {
     let mut c = open_migration_catalog().unwrap();
     let db = seeded_database(&c, "_swallowed").await;
