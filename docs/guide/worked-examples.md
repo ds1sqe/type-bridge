@@ -48,8 +48,9 @@ events captured at dispatch, including counted input redaction. In split
 model reads, `{hydration_iids}` marks the match stage built from the preceding
 selection. Several dispatches can use the same template.
 
-Manager calls show their explain view: the program fingerprint and each
-step's plan explanation, checked against the TRACE statements of the call.
+For manager calls, the transcript shows the program fingerprint and each
+step's plan explanation. The producer checks the explanations against the TRACE
+statements for that call.
 Automatically split batches and the filtered update (whose program adds a key
 check that runs only when nothing was written) show executed plan fingerprints
 and statements through TRACE instead. Each block names its source. Manager
@@ -59,30 +60,17 @@ documents.
 
 The comparator checks plans and TypeQL across all four SDKs, and compares
 raw documents and typed fields after replacing IIDs with ordinals. Role
-players are displayed as type and IID references. The marked plans,
-statements and answers come from that comparison. The corresponding
-[Python producer calls](../development/walkthrough-python.md) are also checked
-byte for byte. The Python step examples here run against the shop schema in
-the live docs test.
-Large result blocks are explicitly summarized; transcripts retain every row.
+players are displayed as type and IID references. Each section shows the
+recorded TypeScript, Rust and C calls with their shared output. The comparator
+also checks the recorded [Python producer calls](../development/walkthrough-python.md)
+byte for byte. For a purchase using Python model steps, see
+[An atomic purchase](models.md#an-atomic-purchase).
+Large result blocks show a summary. The transcripts retain every row.
 See [Debugging plans](debugging.md) for TRACE and explanation details.
 
 ## Purchase
 
 Start with account `A1` holding a balance of 10 and item `I1` costing 3, with stock 5. Match both, require stock and sufficient balance, subtract one item and its price, then insert order line `O1`. The operations belong to one plan and commit in one transaction. The programs assert the hydrated buyer balance is 7 and item stock is 4.
-
-### Python
-
-```python
-from shop import Account, Item, OrderLine, plan
-
-item = Item.get("I1").where(Item.stock > 0)
-buyer = Account.get("A1").where(Account.balance >= item.price)
-purchase = plan(item.set(stock=item.stock - 1), buyer.set(balance=buyer.balance - item.price),
-                OrderLine.insert(order_id="O1", quantity=1, buyer=buyer, item=item)).first()
-bought = db.write(purchase)
-assert bought is not None
-```
 
 ### Typescript
 
@@ -645,17 +633,6 @@ given $stock: integer, $sku: string, $account_id: string, $stock_2: integer, $or
 
 `Document` is abstract. Select its concrete `Report` and `Memo` subtypes with status `archived`, then delete them and return their generated models. The returned objects retain their concrete types and have `deleted: true`.
 
-### Python
-
-```python
-from shop import Memo, Report
-
-with db.write() as tx:
-    reports = tx.stage(Report.where(Report.status == "archived").delete())
-    memos = tx.stage(Memo.where(Memo.status == "archived").delete())
-deleted = [*reports.result(), *memos.result()]
-```
-
 ### Typescript
 
 <!-- walkthrough:delete_subtypes:call:typescript -->
@@ -875,14 +852,6 @@ given $status: string; match $document isa document; $document has status $docum
 
 Insert 10,000 items, keyed `B0` through `B9999`, with price 3 and stock 10. The SDK splits the input automatically into three statements. The transcript contains every raw document and typed model in input order; the page shows the count, first two records and last record.
 
-### Python
-
-```python
-batch = [Item(sku=f"B{n}", price=3, stock=10) for n in range(10_000)]
-inserted = db.write(Item.insert(batch))
-assert len(inserted) == len(batch)
-```
-
 ### Typescript
 
 <!-- walkthrough:bulk_insert:call:typescript -->
@@ -1025,13 +994,6 @@ given $item_price: integer, $item_sku: string, $item_stock: integer; insert $ite
 
 Insert item `M1` with price 3 and stock 5 and retain its typed IID for the later lookup and deletion.
 
-### Python
-
-```python
-stored = db.write(Item.insert(sku="M1", price=3, stock=5))
-iid = stored.iid
-```
-
 ### Typescript
 
 <!-- walkthrough:insert:call:typescript -->
@@ -1131,15 +1093,7 @@ given $in0: integer, $in1: string, $in2: integer; insert $thing0 isa item, has p
 
 ## Put by key
 
-Put the same key `M1` and set its stock to 6. In Python, put matches the supplied values; use `set` to change an existing value. The item keeps its identity.
-
-### Python
-
-```python
-stored = db.write(Item.put(sku="M1"))
-(updated,) = db.write(Item.get("M1").set(stock=6))
-assert updated.iid == stored.iid
-```
+The manager's `put` changes the stock of item `M1` from 5 to 6 and preserves its IID.
 
 ### Typescript
 
@@ -1242,13 +1196,6 @@ given $in0: string, $in1: integer, $in2: integer; put $thing0 isa! item, has sku
 
 Read the inserted item with its typed IID. The returned model has stock 6.
 
-### Python
-
-```python
-by_iid = Item.where(Item.iid == iid)
-found = db.read(by_iid.first())
-```
-
 ### Typescript
 
 <!-- walkthrough:typed_iid:call:typescript -->
@@ -1340,12 +1287,6 @@ given $iid: string; match $item isa! item; $item_iid == $iid; let $item_iid = ii
 ## Filtered typed read with fetch
 
 Filter items by the generated `Sku` attribute, equal to `M1`. Fetch hydrates the complete generated item model.
-
-### Python
-
-```python
-found = db.read(Item.get("M1"))
-```
 
 ### Typescript
 
@@ -1439,12 +1380,6 @@ given $sku: string; match $item isa! item; $item has sku $item_sku; $item_sku ==
 
 Update the selected item to price 3 and stock 8, retaining its key and identity. The return value is hydrated after the write.
 
-### Python
-
-```python
-updated = db.write(by_iid.set(stock=8))
-```
-
 ### Typescript
 
 <!-- walkthrough:update:call:typescript -->
@@ -1515,15 +1450,6 @@ given $in0: string, $in1: integer, $in2: integer; match $thing0 isa! item; $thin
 ## Insert related rows
 
 Insert order lines `L1` and `L2` in one homogeneous batch. Both refer to the existing account and item selected by the purchase, using their typed role references.
-
-### Python
-
-```python
-with db.write() as tx:
-    for key in ("L1", "L2"):
-        tx.stage(OrderLine.insert(order_id=key, quantity=1,
-                                  buyer=Account.get("A1"), item=Item.get("I1")))
-```
 
 ### Typescript
 
@@ -1706,13 +1632,6 @@ given $ordinal_input: integer, $field_0_0: string?, $field_1_0: integer?, $playe
 
 Delete item `M1` by its typed IID and return its last values, including stock 8. The returned record is marked deleted.
 
-### Python
-
-```python
-(snapshot,) = db.write(by_iid.delete())
-assert snapshot.deleted
-```
-
 ### Typescript
 
 <!-- walkthrough:delete_returning:call:typescript -->
@@ -1818,18 +1737,6 @@ match $root0 isa! item; $root0 iid {root_iids}; delete $root0;
 ## One transaction with dependent plans
 
 Stage a new account `A2`, a new item `I2`, and order line `O2` in one transaction. The third plan matches the keys inserted by the first two, so those players are visible before commit. The programs assert the order line points to the new account and item. Inserted selections cannot be bound as role-player match handles, so this uses three staged plans with subsequent key matches.
-
-### Python
-
-```python
-with db.write() as tx:
-    tx.stage(Account.insert(account_id="A2", balance=20))
-    tx.stage(Item.insert(sku="I2", price=4, stock=3))
-    line = tx.stage(OrderLine.insert(order_id="O2", quantity=1,
-                                     buyer=Account.get("A2"), item=Item.get("I2")))
-(order,) = line.result()
-assert order.order_id is not None and order.order_id.value == "O2"
-```
 
 ### Typescript
 
@@ -2522,14 +2429,6 @@ given $account_id: string, $sku: string, $order_id: string, $quantity: integer; 
 ## Unchecked raw query
 
 Count the four order lines with raw `execute_query`. This call has no typed plan and no generated-model hydration. Its result is explicitly labelled unchecked in the transcript.
-
-### Python
-
-With a direct database handle `direct`, request the provider’s own answer:
-
-```python
-answer = direct.execute_query("match $x isa order-line; reduce $n = count;")
-```
 
 ### Typescript
 
