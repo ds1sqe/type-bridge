@@ -2662,7 +2662,7 @@ test("generated step models hydrate concrete subtypes and role players directly 
     await symlink(NODE_RUNTIME_PACKAGE, resolve(scope, "node"), process.platform === "win32" ? "junction" : "dir");
     await copyFile(resolve(fixture, "check.ts"), resolve(stage, "src/check.ts"));
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["-p", "tsconfig.json"], stage);
-    const { Party, Staff, Chief, Vendor, Robot, Observation, Roster, connectProxy, count, plan } = await import(pathToFileURL(resolve(stage, "dist/index.js")).href);
+    const { Party, Staff, Chief, Vendor, Robot, Observation, Roster, connectProxy, count, plan, select, staffWeight } = await import(pathToFileURL(resolve(stage, "dist/index.js")).href);
 
     assert.equal(Object.hasOwn(Party, "exact"), false);
     assert.equal(Object.hasOwn(Observation, "get"), false);
@@ -2697,6 +2697,9 @@ test("generated step models hydrate concrete subtypes and role players directly 
       }
       assert.equal(await target.read(Staff.exact().where(Staff.iid.eq(chief.iid)).first()), null);
       const binding = Chief.get(code);
+      await t.test(`${route} schema function accepts a subtype binding`, async () => {
+        assert.deepEqual(await target.read(select(staffWeight(binding))), [[42n]]);
+      });
       for (const [value, description] of [
         [binding, "<binding chief>"], [binding.title, "<plan field party.title>"], [Chief.title, "<plan field party.title>"],
       ] as const) {

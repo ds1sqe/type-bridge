@@ -18,3 +18,9 @@ entity chief sub staff, owns badge @card(1..1);
 entity vendor sub party;
 entity robot, owns badge @key, plays roster:member;
 entity observation, owns recorded-at @key, owns exact @card(0..1);
+
+fun staff-weight($staff: staff) -> integer:
+    match
+        $staff has weight $weight;
+        let $value = $weight;
+    return first $value;

@@ -3,6 +3,7 @@
 // only; the live suite runs the same shapes.
 import type { Database, MigrationTransaction } from "@type-bridge/node";
 import { Many } from "./generated_plan_idioms/src/index.js";
+import { Chief, Observation, staffWeight } from "./generated_subtypes/src/index.js";
 import { Actor, Employee, Interaction, Manager, Membership, Party, Person, Robot, Score, collect, count, cross, max, min, optional, plan, qualifyingScore, select, sum } from "./generated_package/src/index.js";
 // The package root names every row type, attribute wrappers included.
 import type * as Models from "./generated_package/src/index.js";
@@ -123,6 +124,9 @@ export async function steps(): Promise<void> {
   const i = await db.read(select(target, optional(lines), target.score, lines.nickname, target.valDatetime).limit(10));
   is<typeof i, [Models.Person, Models.Interaction | null, bigint | null, string | null, Date | null][]>(true);
   const call = qualifyingScore(target, 1n);
+  staffWeight(Chief.get("C1"));
+  // @ts-expect-error Observation is outside the Staff subtree
+  staffWeight(Observation.all());
   const qualified = await db.read(select(call, qualifyingScore(target, call)));
   is<typeof qualified, [bigint, bigint][]>(true);
   // @ts-expect-error the function's first argument is a Person binding

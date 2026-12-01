@@ -34,3 +34,13 @@ relations:
 plays:
   party: { roster: { member: {} } }
   robot: { roster: { member: {} } }
+functions:
+  staff-weight:
+    parameters: [{ name: staff, type: staff }]
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          $staff has weight $weight;
+          let $value = $weight;
+        return first $value;
