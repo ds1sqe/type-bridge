@@ -10,6 +10,24 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 <!-- --8<-- [start:breaking-3-0] -->
 
+- Generated Python packages are Pydantic models with typed steps. A
+  statement is built from a model and fired on a connection:
+  `db.read(Person.where(Person.code == "p1").first())`,
+  `db.write(Person.insert(code="p1"))`, `target.set(n=3)`,
+  `target.delete()`, `select(...)` for tuples, `plan(...)` for several
+  stages, and `with db.write() as tx` to stage several statements in
+  one transaction. Reads and key lookups include subtypes and return
+  the concrete class; `Model.exact()` reads one concrete type. The 2.x
+  per-model managers (`Model.manager(db)` and their keyword filters,
+  `get_by_iid`, `insert_many`, `put_many`, `update_with`), query
+  sessions (`Model.query(db)`, `QuerySession`, `match`, `require`,
+  `page_by`), manager hooks (`CrudEvent`, `CrudHook`) and the plain
+  model constructors are removed from the public Python surface. The
+  package requires `pydantic>=2.14.4,<3`. The Python table in the
+  "Upgrading to 3.0" guide lists what replaces each of them. Other
+  Python entries in this section that describe managers or sessions
+  predate this change.
+
 - `QueryPattern::Links` gains `include_subtypes: bool`. Rust code that
   builds the variant with a struct literal sets it (`false` keeps the
   exact meaning), and a match on the variant without `..` names it. In
@@ -2204,8 +2222,8 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   must be a non-negative safe integer and a bigint a non-negative `u64`;
   `0` disables the timeout. Returned timeout values remain `bigint`.
 
-- The Python package no longer depends on `pydantic`, `isodate`, `jinja2` or
-  `typer`, none of which it imported.
+- The Python package no longer depends on `isodate`, `jinja2` or `typer`.
+  It requires `pydantic>=2.14.4,<3` for the generated models.
 
 - Python binding benchmarks measure the IID and canonical enum operations
   that remain; the metric ids of the removed `ValidationEngine` benchmarks
