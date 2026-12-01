@@ -15,7 +15,6 @@ const MODEL_MEMBER_RESERVED_NAMES: &[&str] = &[
     "copy",
     "count",
     "cross",
-    "decode_create",
     "decode_reference",
     "decode_snapshot",
     "delete",
@@ -1274,5 +1273,6 @@ mod tests {
         assert_eq!(member_name("iid", &occupied), "iid_");
         assert_eq!(member_name("where", &occupied), "where__");
         assert_eq!(member_name("where_", &occupied), "where_");
+        assert_eq!(member_name("decode_create", &occupied), "decode_create");
     }
 }

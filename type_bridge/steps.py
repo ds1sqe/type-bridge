@@ -477,7 +477,7 @@ def _receiver(owner: type[object], context: _Context, bound: _Bound | None) -> _
 
 class _IidField(_Sortable):
     _domain = "string"
-    _attribute_type = _nullable_attribute_type = Iid
+    _attribute_type = Iid
 
 
 class _IidDescriptor:  # pyright: ignore[reportUnusedClass]

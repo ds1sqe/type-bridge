@@ -35,11 +35,6 @@ impl PyIid {
     }
 
     #[getter]
-    fn _nullable_attribute_type<'py>(slf: &Bound<'py, Self>) -> Bound<'py, pyo3::types::PyType> {
-        slf.get_type()
-    }
-
-    #[getter]
     fn value(slf: Py<Self>) -> Py<Self> {
         slf
     }
