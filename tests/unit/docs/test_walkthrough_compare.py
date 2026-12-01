@@ -116,3 +116,19 @@ def test_page_checks_exact_statement_bytes_and_rejects_missing_or_duplicate_bloc
         path.write_bytes(changed.encode())
         with pytest.raises(ValueError, match=message):
             compare.check_page(path, transcripts)
+
+
+def test_page_checks_a_missing_rust_call_as_prose(tmp_path: Path) -> None:
+    note = "Rust steps have no lookup by IID yet."
+    transcript = {"rust": {"typed_iid": {"call": note, "plan": {}, "explain": {"statements": []}}}}
+    page = "\n\n".join(
+        f"<!-- walkthrough:{marker} -->\n"
+        + (value if language == "rust" else f"```{language}\n{value}\n```")
+        for marker, (language, value) in compare.page_blocks(transcript).items()
+    )
+    path = tmp_path / "page.md"
+    path.write_text(page)
+    compare.check_page(path, transcript)
+    path.write_text(page.replace("lookup by IID", "update by IID"))
+    with pytest.raises(ValueError, match="typed_iid:call:rust differs byte for byte"):
+        compare.check_page(path, transcript)

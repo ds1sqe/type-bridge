@@ -1,6 +1,8 @@
 format: typebridge.schema/v2
 attributes:
   item-id: { value: string }
+  sku: { value: string }
+  quantity: { value: integer }
   stock: { value: integer }
   price: { value: integer }
   account-id: { value: string }
@@ -18,7 +20,7 @@ entities:
   doctor:
     owns: { name: {}, on-call: {} }
   item:
-    owns: { item-id: { key: true }, stock: {}, price: {} }
+    owns: { item-id: { key: true }, sku: {}, stock: {}, price: {} }
   account:
     owns: { account-id: { key: true }, balance: {} }
   person:
@@ -31,6 +33,9 @@ entities:
       ssn: {}
       gender: {}
 relations:
+  order-line:
+    relates: { buyer: {}, item: {} }
+    owns: { order-id: {}, quantity: {} }
   purchase:
     relates: { buyer: {}, item: {} }
     owns: { order-id: {} }
@@ -38,9 +43,11 @@ relations:
     relates: { employee: {} }
 plays:
   item:
+    order-line: { item: {} }
     purchase:
       item: {}
   account:
+    order-line: { buyer: {} }
     purchase:
       buyer: {}
   person:

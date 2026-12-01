@@ -129,12 +129,13 @@ def check_page(path: Path, transcripts: dict[str, dict[str, dict[str, Any]]]) ->
     record = "../development/walkthrough-python.md"
     if f"({record})" in page:
         page += "\n" + (path.parent / record).read_bytes().decode("utf-8")
-    pattern = r"<!-- walkthrough:([^\n]+) -->\n```([^\n]+)\n(.*?)\n```"
+    # A missing Rust step spelling is printed as one line of prose.
+    pattern = r"<!-- walkthrough:([^\n]+) -->\n(?:```([^\n]+)\n(.*?)\n```|(Rust [^\n]+))"
     found = {}
-    for marker, language, content in re.findall(pattern, page, flags=re.DOTALL):
+    for marker, language, content, note in re.findall(pattern, page, flags=re.DOTALL):
         if marker in found:
             raise ValueError(f"{path}: duplicate page block {marker}")
-        found[marker] = (language, content)
+        found[marker] = ("rust", note) if note else (language, content)
     expected = page_blocks(transcripts)
     # A focused --sdk run still checks every shared block and its own call.
     for marker, block in expected.items():

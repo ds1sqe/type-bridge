@@ -37,8 +37,10 @@ storage and concurrency.
 The programs live in `examples/walkthrough/{python,typescript,rust,c}/`.
 Their source files contain the connection setup, output helpers and C's
 checked `OK(...)` wrapper.
-The Rust walkthrough uses the legacy recording API to compare canonical plans.
-For application code, see [Rust plans as step values](rust.md#plans).
+Each Rust call below shows the public step spelling, or names the missing
+operation. The Rust program executes the legacy comparison calls to produce
+the canonical plans, TypeQL and answers shown here.
+For Rust imports and result types, see [Rust plans as step values](rust.md#plans).
 
 ## Reading the output
 
@@ -93,15 +95,14 @@ Plan.build(() => {
 
 <!-- walkthrough:purchase:call:rust -->
 ```rust
-Plan::build(|p| {
-    let item = Item::matching(p, "I1");
-    let item = item.clone().where_(item.stock().gt(0_i64));
-    let buyer = Account::matching(p, "A1");
-    let buyer = buyer.clone().where_(buyer.balance().ge(item.price()));
-    item.set().stock(item.stock() - 1_i64);
-    buyer.set().balance(buyer.balance() - item.price());
-    OrderLine::__insert(p, OrderLine::new().order_id("O1").quantity(1).buyer(&buyer).item(&item))
-})
+let item = Item::get("I1").where_(Item::STOCK.gt(0));
+let buyer = Account::get("A1").where_(Account::BALANCE.ge(item.price()));
+let order = OrderLine::insert().order_id("O1").quantity(1).buyer(&buyer).item(&item);
+let bought: Vec<OrderLine> = db.write(plan((
+    item.set(Item::STOCK, item.stock() - 1),
+    buyer.set(Account::BALANCE, buyer.balance() - item.price()),
+    order,
+))).await?;
 ```
 
 ### C
@@ -646,12 +647,7 @@ Plan.build(() => Document.subtypes().where(Document.status.eq("archived")).delet
 ### Rust
 
 <!-- walkthrough:delete_subtypes:call:rust -->
-```rust
-Plan::build(|p| {
-    let documents = Document::__subtypes(p);
-    documents.clone().where_(documents.status().eq("archived")).delete_returning()
-})
-```
+Rust steps cannot return snapshots deleted through abstract `Document` yet (`plan_returning_models_shape`).
 
 ### C
 
@@ -867,7 +863,8 @@ Plan.build(() => Item.insertMany(Array.from({ length: 10_000 }, (_, n) => ({ sku
 
 <!-- walkthrough:bulk_insert:call:rust -->
 ```rust
-Plan::build(|p| Item::__insert_many(p, (0..10_000).map(|n| Item::new(format!("B{n}")).price(3).stock(10))))
+let rows = (0..10_000).map(|n| Item::insert(format!("B{n}")).price(3).stock(10));
+let items: Vec<Item> = db.write(Item::insert_many(rows)).await?;
 ```
 
 ### C
@@ -1009,7 +1006,7 @@ Item.manager(db).insert(Item.create({ sku: Sku.create("M1"), price: Price.create
 
 <!-- walkthrough:insert:call:rust -->
 ```rust
-db.entities::<Item>().insert(item_create(5)).await?
+let item: Item = db.write(Item::insert("M1").price(3).stock(5)).await?;
 ```
 
 ### C
@@ -1098,6 +1095,8 @@ given $in0: integer, $in1: string, $in2: integer; insert $thing0 isa item, has p
 ## Put by key
 
 The manager's `put` changes the stock of item `M1` from 5 to 6 and preserves its IID.
+The Rust step transaction puts the key alone, then sets price and stock on
+that item. Fields supplied to a step `put` participate in its match.
 
 ### Typescript
 
@@ -1110,7 +1109,11 @@ Item.manager(db).put(Item.create({ sku: Sku.create("M1"), price: Price.create(3n
 
 <!-- walkthrough:put:call:rust -->
 ```rust
-db.entities::<Item>().put(item_create(6)).await?
+let mut tx = db.write_transaction().await?;
+tx.stage(Item::put("M1"))?;
+let updated = tx.stage(Item::get("M1").set(Item::PRICE, 3).set(Item::STOCK, 6))?;
+tx.commit().await?;
+let items: Vec<Item> = updated.result()?;
 ```
 
 ### C
@@ -1210,9 +1213,7 @@ Item.manager(db).filter({ iid }).all()
 ### Rust
 
 <!-- walkthrough:typed_iid:call:rust -->
-```rust
-db.entities::<Item>().filter()?.iid(iid)?.all().await?
-```
+Rust steps have no lookup by IID yet.
 
 ### C
 
@@ -1303,7 +1304,7 @@ Item.manager(db).filter({ sku: Sku.create("M1") }).all()
 
 <!-- walkthrough:filtered_fetch:call:rust -->
 ```rust
-db.entities::<Item>().where_(Item::SKU, ProjectedManagerComparison::Eq, &Sku::try_new("M1")?)?.all().await?
+let items: Vec<Item> = db.read(Item::where_(Item::SKU.eq("M1"))).await?;
 ```
 
 ### C
@@ -1394,9 +1395,7 @@ Item.manager(db).filter({ iid }).update(Item.create({ sku: Sku.create("M1"), pri
 ### Rust
 
 <!-- walkthrough:update:call:rust -->
-```rust
-db.entities::<Item>().filter()?.iid(iid)?.update(item_create(8)).await?
-```
+Rust steps have no IID selector for this update yet.
 
 ### C
 
@@ -1465,9 +1464,7 @@ OrderLine.manager(db).insertMany(["L1", "L2"].map(key => OrderLine.create({ orde
 ### Rust
 
 <!-- walkthrough:insert_many:call:rust -->
-```rust
-db.relations::<OrderLine>().insert_many(lines).await?
-```
+Rust steps have no bulk insert for relation rows with role players yet.
 
 ### C
 
@@ -1646,9 +1643,7 @@ Item.manager(db).deleteReturning(iid)
 ### Rust
 
 <!-- walkthrough:delete_returning:call:rust -->
-```rust
-db.entities::<Item>().delete_returning(iid).await?
-```
+Rust steps have no IID selector for this snapshot delete yet.
 
 ### C
 
@@ -1762,18 +1757,13 @@ await tx.commit();
 
 <!-- walkthrough:staged_transaction:call:rust -->
 ```rust
-let new_account = account("A2", 20)?;
-let new_item = item("I2", 4, 3)?;
-let new_order = Plan::build(|p| {
-    let buyer = Account::matching(p, "A2");
-    let item = Item::matching(p, "I2");
-    OrderLine::__insert(p, OrderLine::new().order_id("O2").quantity(1).buyer(&buyer).item(&item))
-})?;
-let mut tx = db.transaction(Default::default());
-let account_pending = tx.stage(&new_account)?;
-let item_pending = tx.stage(&new_item)?;
-let order_pending = tx.stage(&new_order)?;
+let mut tx = db.write_transaction().await?;
+let account = tx.stage(Account::insert("A2").balance(20))?;
+let item = tx.stage(Item::insert("I2").price(4).stock(3))?;
+let order = tx.stage(OrderLine::insert().order_id("O2").quantity(1)
+    .buyer(&Account::get("A2")).item(&Item::get("I2")))?;
 tx.commit().await?;
+let (account, item, orders) = (account.result()?, item.result()?, order.result()?);
 ```
 
 ### C

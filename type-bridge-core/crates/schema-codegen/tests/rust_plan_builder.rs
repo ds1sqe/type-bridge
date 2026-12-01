@@ -55,12 +55,30 @@ fn wrap_guide_example(path: &str, code: String) -> String {
         .strip_prefix("--8<-- \"")
         .and_then(|s| s.strip_suffix('"'))
     {
-        // The named snippets share these imports with the purchase program.
-        context.push_str("use models::__legacy::Plan; use type_bridge::__legacy::plan::{FetchRole, Recording}; use type_bridge::{Result, __legacy::staged::PlanAnswer}; type Built = Plan<PlanAnswer>;\n");
+        if path.ends_with("concurrency.md")
+            && reference == "examples/purchase/rust/main.rs:purchase"
+        {
+            context.push_str("use models::__legacy::Plan; use type_bridge::__legacy::plan::Recording; use type_bridge::{Result, __legacy::staged::PlanAnswer}; type Built = Plan<PlanAnswer>;\n");
+        }
         guide_include(reference)
     } else {
         code
     };
+    if path.ends_with("worked-examples.md") || path.ends_with("typed-queries.md") {
+        for hidden in [
+            "__legacy",
+            "Plan::build",
+            ".entities::<",
+            ".relations::<",
+            "FetchRole",
+            "PlanAnswer",
+        ] {
+            assert!(
+                !body.contains(hidden),
+                "{path} uses hidden Rust API: {hidden}"
+            );
+        }
+    }
     format!(
         r#"#![allow(unused)]
 use super::purchase;
@@ -122,15 +140,6 @@ fn guide_examples(src: &Path) -> String {
                 continue;
             }
             assert_eq!(language, "rust", "unhandled fence at {path}:{}", line + 1);
-            // Walkthrough calls are transcribed byte for byte. These particular
-            // fragments need the legacy producer's schema and local helpers.
-            if path.ends_with("worked-examples.md")
-                && ["Plan::build(", "db.entities::<", "db.relations::<"]
-                    .iter()
-                    .any(|legacy| code.contains(legacy))
-            {
-                continue;
-            }
             let module = format!("{}_{}", name.to_ascii_lowercase(), line + 1);
             let file = format!("{module}.rs");
             if purchase {

@@ -624,18 +624,18 @@ Returned rows outlive the plan. See [C plan lifetimes](c.md#read-rows).
 
 ### Reading a thing back
 
-`fetch(thing, roles)` is the document terminal in every plan builder. It
-returns the thing's IID, exact type and all stored attributes, plus the
-players of its listed roles. Bare TypeScript roles are required; `[role, false]`
-permits an absent player. Rust step plans fetch the roles needed to
-hydrate the generated model.
-A read answers `Documents`; a write with an explicit fetch answers the same
-documents after its writes. Writes without a terminal still answer `Matched`.
+The conformance builders use `fetch(thing, roles)` to return documents with
+the thing's IID, exact type, all stored attributes and the players of its listed
+roles. Bare TypeScript roles are required; `[role, false]` permits an absent
+player. Reads with a fetch return `Documents`. A write with a fetch returns
+the documents after its writes, and a write without a terminal returns
+`Matched`. Rust steps hydrate the generated models.
 
 #### 1. Code
 
-These are the executable purchase conformance programs' read-back builders.
-They select purchase R1 after the write that inserted it and both its players.
+The conformance programs select purchase R1 after inserting it and both its
+players. The Rust step example matches both roles and reads the three models
+as a tuple.
 The in-tree C conformance program uses the legacy header. For the public C
 API, see [Read rows](c.md#read-rows).
 
@@ -646,22 +646,28 @@ For Python, read the bound model with `db.read(Item.get(sku))`.
 ```
 
 ```rust
---8<-- "examples/purchase/rust/main.rs:read_back"
+let buyer = Account::all();
+let item = Item::all();
+let order = Purchase::where_(Purchase::ORDER_ID.eq("R1"))
+    .where_(Purchase::BUYER.eq(&buyer))
+    .where_(Purchase::ITEM.eq(&item));
+let rows: Vec<(Purchase, Account, Item)> =
+    db.read(select((&order, &buyer, &item))).await?;
 ```
 
 ```c
 --8<-- "examples/purchase/c/program.c:read_back"
 ```
 
-Stage the built plan on a read transaction and commit it. TypeScript's `result()`
+The conformance programs stage the read and commit it. TypeScript's `result()`
 returns `{ kind: "documents", documents }`. The Rust conformance producer checks
-the core document answer. In application code, a staged Rust step plan returns typed
-models through `result()`. C reads a statement's models through its
-[rows](c.md#read-rows).
+the core document answer. C reads a statement's models through its
+[rows](c.md#read-rows). In the Rust step example, `db.read` returns the typed
+rows directly.
 
 #### 2. Plan
 
-Every builder produces the same pipeline fragment, with `operation: rows`
+The conformance builders produce this fetch fragment, with `operation: rows`
 and empty output columns. A write uses `write` returning `rows` instead.
 
 ```json

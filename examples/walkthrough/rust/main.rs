@@ -57,11 +57,11 @@ impl<S: tracing::Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Statements {
         };
         if let Some(scope) = context.event_scope(event) {
             for span in scope {
-                if let Some(parent) = span.extensions().get::<Fields>() {
-                    if !parent.fingerprint.is_empty() {
-                        fields.fingerprint.clone_from(&parent.fingerprint);
-                        break;
-                    }
+                if let Some(parent) = span.extensions().get::<Fields>()
+                    && !parent.fingerprint.is_empty()
+                {
+                    fields.fingerprint.clone_from(&parent.fingerprint);
+                    break;
                 }
             }
         }
@@ -235,15 +235,14 @@ fn purchase() -> Result<Plan<Vec<OrderLine>>> {
         )
     })?)
 }
-const PURCHASE_CALL: &str = r#"Plan::build(|p| {
-    let item = Item::matching(p, "I1");
-    let item = item.clone().where_(item.stock().gt(0_i64));
-    let buyer = Account::matching(p, "A1");
-    let buyer = buyer.clone().where_(buyer.balance().ge(item.price()));
-    item.set().stock(item.stock() - 1_i64);
-    buyer.set().balance(buyer.balance() - item.price());
-    OrderLine::__insert(p, OrderLine::new().order_id("O1").quantity(1).buyer(&buyer).item(&item))
-})"#;
+const PURCHASE_CALL: &str = r#"let item = Item::get("I1").where_(Item::STOCK.gt(0));
+let buyer = Account::get("A1").where_(Account::BALANCE.ge(item.price()));
+let order = OrderLine::insert().order_id("O1").quantity(1).buyer(&buyer).item(&item);
+let bought: Vec<OrderLine> = db.write(plan((
+    item.set(Item::STOCK, item.stock() - 1),
+    buyer.set(Account::BALANCE, buyer.balance() - item.price()),
+    order,
+))).await?;"#;
 fn item_create(stock: i64) -> ItemNew {
     Item::new("M1").price(3).stock(stock)
 }
@@ -289,10 +288,7 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
         db,
         capture,
         "delete_subtypes",
-        r#"Plan::build(|p| {
-    let documents = Document::__subtypes(p);
-    documents.clone().where_(documents.status().eq("archived")).delete_returning()
-})"#,
+        "Rust steps cannot return snapshots deleted through abstract `Document` yet (`plan_returning_models_shape`).",
         deletion,
         2,
         false,
@@ -307,7 +303,8 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
             (0..10_000).map(|n| Item::new(format!("B{n}")).price(3).stock(10)),
         )
     })?;
-    let items = show(db, capture, "bulk_insert", r#"Plan::build(|p| Item::__insert_many(p, (0..10_000).map(|n| Item::new(format!("B{n}")).price(3).stock(10))))"#, batch, 3, true).await?;
+    let items = show(db, capture, "bulk_insert", r#"let rows = (0..10_000).map(|n| Item::insert(format!("B{n}")).price(3).stock(10));
+let items: Vec<Item> = db.write(Item::insert_many(rows)).await?;"#, batch, 3, true).await?;
     assert_eq!(items.len(), 10_000);
     assert!(
         items
@@ -320,7 +317,7 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
     let made = manager(
         capture,
         "insert",
-        "db.entities::<Item>().insert(item_create(5)).await?",
+        r#"let item: Item = db.write(Item::insert("M1").price(3).stock(5)).await?;"#,
         Some(item_manager.explain().insert(item_create(5))?),
         async { Ok(item_manager.insert(item_create(5)).await?.into_items()) },
         1,
@@ -330,7 +327,11 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
     manager(
         capture,
         "put",
-        "db.entities::<Item>().put(item_create(6)).await?",
+        r#"let mut tx = db.write_transaction().await?;
+tx.stage(Item::put("M1"))?;
+let updated = tx.stage(Item::get("M1").set(Item::PRICE, 3).set(Item::STOCK, 6))?;
+tx.commit().await?;
+let items: Vec<Item> = updated.result()?;"#,
         Some(item_manager.explain().put(item_create(6))?),
         async { Ok(item_manager.put(item_create(6)).await?.into_items()) },
         1,
@@ -339,18 +340,18 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
     let found = manager(
         capture,
         "typed_iid",
-        "db.entities::<Item>().filter()?.iid(iid)?.all().await?",
+        "Rust steps have no lookup by IID yet.",
         Some(item_manager.filter()?.iid(iid)?.explain().all()?),
         async { Ok(item_manager.filter()?.iid(iid)?.all().await?) },
         1,
     )
     .await?;
     assert_eq!(found[0].iid(), iid);
-    manager(capture, "filtered_fetch", "db.entities::<Item>().where_(Item::SKU, ProjectedManagerComparison::Eq, &Sku::try_new(\"M1\")?)?.all().await?", Some(item_manager.where_(Item::SKU, ProjectedManagerComparison::Eq, &Sku::try_new("M1")?)?.explain().all()?), async { Ok(item_manager.where_(Item::SKU, ProjectedManagerComparison::Eq, &Sku::try_new("M1")?)?.all().await?) }, 1).await?;
+    manager(capture, "filtered_fetch", r#"let items: Vec<Item> = db.read(Item::where_(Item::SKU.eq("M1"))).await?;"#, Some(item_manager.where_(Item::SKU, ProjectedManagerComparison::Eq, &Sku::try_new("M1")?)?.explain().all()?), async { Ok(item_manager.where_(Item::SKU, ProjectedManagerComparison::Eq, &Sku::try_new("M1")?)?.all().await?) }, 1).await?;
     manager(
         capture,
         "update",
-        "db.entities::<Item>().filter()?.iid(iid)?.update(item_create(8)).await?",
+        "Rust steps have no IID selector for this update yet.",
         // Its program adds a key check that runs only when nothing was written.
         None,
         async {
@@ -373,7 +374,7 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
     manager(
         capture,
         "insert_many",
-        "db.relations::<OrderLine>().insert_many(lines).await?",
+        "Rust steps have no bulk insert for relation rows with role players yet.",
         Some(db.relations::<OrderLine>().explain().insert_many(lines.clone())?),
         async {
             Ok(db
@@ -388,7 +389,7 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
     let deleted = manager(
         capture,
         "delete_returning",
-        "db.entities::<Item>().delete_returning(iid).await?",
+        "Rust steps have no IID selector for this snapshot delete yet.",
         Some(item_manager.explain().delete_returning(iid)?),
         async { Ok(item_manager.delete_returning(iid).await?.into_items()) },
         2,
@@ -409,18 +410,13 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
     emit(
         "staged_transaction",
         "call",
-        r#"let new_account = account("A2", 20)?;
-let new_item = item("I2", 4, 3)?;
-let new_order = Plan::build(|p| {
-    let buyer = Account::matching(p, "A2");
-    let item = Item::matching(p, "I2");
-    OrderLine::__insert(p, OrderLine::new().order_id("O2").quantity(1).buyer(&buyer).item(&item))
-})?;
-let mut tx = db.transaction(Default::default());
-let account_pending = tx.stage(&new_account)?;
-let item_pending = tx.stage(&new_item)?;
-let order_pending = tx.stage(&new_order)?;
-tx.commit().await?;"#,
+        r#"let mut tx = db.write_transaction().await?;
+let account = tx.stage(Account::insert("A2").balance(20))?;
+let item = tx.stage(Item::insert("I2").price(4).stock(3))?;
+let order = tx.stage(OrderLine::insert().order_id("O2").quantity(1)
+    .buyer(&Account::get("A2")).item(&Item::get("I2")))?;
+tx.commit().await?;
+let (account, item, orders) = (account.result()?, item.result()?, order.result()?);"#,
     );
     emit(
         "staged_transaction",
