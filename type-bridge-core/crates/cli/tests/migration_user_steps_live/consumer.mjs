@@ -36,6 +36,7 @@ await db.executeQuery(
 const escaped = [];
 let fail = true;
 let cancellation;
+let caughtWrite;
 catalog.register("derive-gender", async tx => {
   escaped.push(tx);
   const all = Person.all().sort(Person.ssn);
@@ -59,6 +60,7 @@ catalog.register("derive-gender", async tx => {
   assert.equal(before, 0n);
   assert.deepEqual(after.map(person => person.gender.value), ["male", "female"]);
   if (fail) throw new Error("private failure detail");
+  if (caughtWrite) return caughtWrite(tx);
   if (cancellation) {
     cancellation.cancel();
     await new Promise(resolve => setTimeout(resolve, 50));
@@ -78,6 +80,34 @@ await assert.rejects(
 );
 assert.equal((await db.executeQuery(genderValues, "read")).answers.length, 0);
 fail = false;
+const setBoth = Person.all().set({ gender: "changed" }).one();
+for (const [mode, write] of [
+  ["catch-one", tx => tx.write(setBoth)],
+  ["catch-block", tx => tx.write(block => [
+    block.stage(Person.get("1231").set({ gender: "first" })), block.stage(setBoth),
+  ])],
+  ["catch-provider", tx => tx.write(Person.insert({ ssn: "1231" }))],
+]) {
+  const label = `XFAIL 12.2d item 10 (${mode})`;
+  let caught = false;
+  caughtWrite = async tx => {
+    const provider = mode === "catch-provider";
+    await assert.rejects(write(tx), { code: provider ? "provider_operation_failed" : "query_model_exactly_one" });
+    if (provider) {
+      await assert.rejects(tx.write(Person.get("1232").set({ gender: "after" })), { code: "transaction_state_invalid" });
+    }
+    caught = true;
+  };
+  await assert.rejects(plan([ids[0]], [ids[1]]).execute(db, mode), error => {
+    assert.doesNotMatch(error.message, /rollback[-_ ]only/i, `XPASS 12.2d item 10 (${mode}): migration reported rollback-only`);
+    assert.equal(error.code, "migration_typedb_schema_guard_cleanup_uncertain");
+    return true;
+  }, label);
+  assert.ok(caught, label);
+  assert.equal((await db.executeQuery(genderValues, "read")).answers.length, 0, label);
+  console.log(label);
+}
+caughtWrite = undefined;
 cancellation = new MigrationCancellation();
 await assert.rejects(
   plan([ids[0]], [ids[1]]).executeControlled(db, "node-cancel", { cancellation }),
