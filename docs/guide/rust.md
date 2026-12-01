@@ -177,7 +177,7 @@ let rows: Vec<(Account, Option<Purchase>, Option<String>)> =
 let pairs: Vec<(Account, Item)> = db.read(cross((&Account::all(), &Item::all())).limit(10)).await?;
 
 // Reductions: one tuple, or one per group.
-let (count, revenue): (u64, i64) = db.read(Item::all().reduce((count(), sum(Item::PRICE)))).await?;
+let (item_count, revenue): (u64, i64) = db.read(Item::all().reduce((count(), sum(Item::PRICE)))).await?;
 let per_price: Vec<(i64, (u64,))> = db
     .read(Item::all().group_by(Item::PRICE).reduce((count(),)))
     .await?;
@@ -351,7 +351,7 @@ either policy, and `ProxyDatabase` fires the same plans directly. Only the
 policy passed to `SCHEMA.connect` differs:
 
 ```rust
-use models::{AppSchema, Item, SCHEMA};
+use models::{AppSchema, Item, RowStage, SCHEMA};
 use type_bridge::{
     Connection, ConnectionPolicy, DirectConnectionPolicy, ProxyConnectionPolicy,
     ProxyEndpoint, QueryExecutionResourceLimits, TlsPolicy,
@@ -512,7 +512,7 @@ effects. On a proxy connection it posts to the server's opt-in
 The answer is the complete TypeDB HTTP query-answer object as `serde_json::Value`.
 Use `raw_transaction(kind)` for explicit completion:
 
-```rust,ignore
+```rust
 use type_bridge::raw::TransactionKind;
 
 let mut tx = db.raw_transaction(TransactionKind::Write).await?;

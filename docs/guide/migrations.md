@@ -593,13 +593,17 @@ Use `tx.execute_query(text).await` for raw TypeQL, including in a reverse callba
 
 ```rust
 use type_bridge::MigrationTransaction;
-use type_bridge_generated_schema::{AppSchema, Person};
+use type_bridge_generated_schema::{AppSchema, Person, PersonFields, select};
 
 async fn derive_gender(tx: MigrationTransaction<AppSchema>) -> type_bridge::Result<()> {
-    for person in tx.read(Person::all()).await? {
-        let ssn = person.ssn().value();
-        let gender = if ssn.as_bytes().last().unwrap() % 2 == 0 { "female" } else { "male" };
-        tx.write(Person::get(ssn.as_str()).set(Person::GENDER, gender)).await?;
+    let people = Person::all();
+    for (ssn,) in tx.read(select((people.ssn(),))).await? {
+        let Some(digit) = ssn.bytes().last().filter(u8::is_ascii_digit) else {
+            continue;
+        };
+        let gender = if digit % 2 == 0 { "female" } else { "male" };
+        let matching = Person::where_(Person::SSN.eq(ssn));
+        tx.write(matching.set(Person::GENDER, gender)).await?;
     }
     Ok(())
 }

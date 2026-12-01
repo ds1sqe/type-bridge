@@ -1063,7 +1063,7 @@ else if (error instanceof TypeBridgeError) console.log(error.category, error.cod
 `details()`, `failure()`, `commit_failure()` and `retry_safe()` complete it,
 and `Display` prints `code: message`.
 
-```rust
+```rust,ignore
 // before
 match tx.commit().await {
     Err(e) if e.failure.as_deref().is_some_and(|f| matches!(f,

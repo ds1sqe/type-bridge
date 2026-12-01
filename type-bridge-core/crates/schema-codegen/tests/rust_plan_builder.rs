@@ -1,7 +1,8 @@
-//! The Rust guide's purchase compiles against a generated crate and
+//! The Rust guide examples compile together. The guide's purchase
 //! lowers to the native step purchase; the recorded plans of the generated
 //! legacy layer build the hand-built purchase's bytes.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -23,22 +24,126 @@ fn package_from(source: &str) -> type_bridge_schema_codegen::GeneratedPackage {
         .expect("purchase package emits")
 }
 
-fn guide_example() -> String {
-    let guide =
-        fs::read_to_string(repository_root().join("docs/guide/rust.md")).expect("Rust guide reads");
-    let begin = guide
-        .find("<!-- rust-plan-example:begin -->")
-        .expect("guide example begins");
-    let end = guide
-        .find("<!-- rust-plan-example:end -->")
-        .expect("guide example ends");
-    let block = &guide[begin..end];
-    let code = block
-        .split_once("```rust\n")
-        .and_then(|(_, rest)| rest.rsplit_once("```"))
-        .map(|(code, _)| code)
-        .expect("guide example is one rust block");
-    code.to_owned()
+/// Expand the named Rust sections that MkDocs includes from example programs.
+fn guide_include(reference: &str) -> String {
+    let (path, section) = reference.rsplit_once(':').expect("named snippet");
+    let source = fs::read_to_string(repository_root().join(path)).expect("snippet source");
+    let (_, rest) = source
+        .split_once(&format!("// --8<-- [start:{section}]\n"))
+        .expect(reference);
+    rest.split_once(&format!("// --8<-- [end:{section}]"))
+        .expect(reference)
+        .0
+        .to_owned()
+}
+
+/// Supply the surrounding variables of an application fragment. Examples
+/// that declare their imports must bring their own models and traits into scope.
+fn wrap_guide_example(path: &str, code: String) -> String {
+    let mut context = String::new();
+    if !code
+        .lines()
+        .any(|line| line.trim_start().starts_with("use "))
+    {
+        context.push_str("use models::*; use type_bridge::raw::TransactionKind;\n");
+    }
+    if path.ends_with("debugging.md") {
+        context.push_str("let plan = purchase(\"O1\");\n");
+    }
+    let body = if let Some(reference) = code
+        .trim()
+        .strip_prefix("--8<-- \"")
+        .and_then(|s| s.strip_suffix('"'))
+    {
+        // The named snippets share these imports with the purchase program.
+        context.push_str("use models::__legacy::Plan; use type_bridge::__legacy::plan::{FetchRole, Recording}; use type_bridge::{Result, __legacy::staged::PlanAnswer}; type Built = Plan<PlanAnswer>;\n");
+        guide_include(reference)
+    } else {
+        code
+    };
+    format!(
+        r#"#![allow(unused)]
+use super::purchase;
+
+async fn example(
+    db: &type_bridge::Database<models::AppSchema>,
+    database: &type_bridge::Database<models::AppSchema>,
+    mut tx: type_bridge::step::Transaction<models::AppSchema, type_bridge::step::Write>,
+    use_proxy: bool,
+) -> Result<(), Box<dyn std::error::Error>> {{
+    {context}
+    {body}
+    ;
+    Ok(())
+}}
+"#
+    )
+}
+
+fn guide_examples(src: &Path) -> String {
+    fs::create_dir_all(src).unwrap();
+    let mut examples = String::from(
+        "extern crate models as app_models;\nextern crate models as type_bridge_generated_schema;\n",
+    );
+    for path in [
+        "docs/guide/rust.md",
+        "docs/guide/concurrency.md",
+        "docs/guide/debugging.md",
+        "docs/guide/generator.md",
+        "docs/guide/migrations.md",
+        "docs/guide/typed-queries.md",
+        "docs/guide/upgrade-3.0.md",
+        "docs/guide/worked-examples.md",
+        "type-bridge-core/crates/rust/README.md",
+    ] {
+        let guide = fs::read_to_string(repository_root().join(path)).expect(path);
+        let name = Path::new(path)
+            .file_stem()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .replace('-', "_");
+        let mut lines = guide.lines().enumerate();
+        let mut purchase = false;
+        while let Some((line, text)) = lines.next() {
+            if text.trim() == "<!-- rust-plan-example:begin -->" {
+                purchase = true;
+            }
+            let Some(language) = text.trim().strip_prefix("```") else {
+                continue;
+            };
+            let code = lines
+                .by_ref()
+                .map(|(_, text)| text)
+                .take_while(|text| text.trim() != "```")
+                .collect::<Vec<_>>()
+                .join("\n");
+            if language == "rust,ignore" || language.split(',').next() != Some("rust") {
+                continue;
+            }
+            assert_eq!(language, "rust", "unhandled fence at {path}:{}", line + 1);
+            // Walkthrough calls are transcribed byte for byte. These particular
+            // fragments need the legacy producer's schema and local helpers.
+            if path.ends_with("worked-examples.md")
+                && ["Plan::build(", "db.entities::<", "db.relations::<"]
+                    .iter()
+                    .any(|legacy| code.contains(legacy))
+            {
+                continue;
+            }
+            let module = format!("{}_{}", name.to_ascii_lowercase(), line + 1);
+            let file = format!("{module}.rs");
+            if purchase {
+                fs::write(src.join(&file), code).unwrap();
+                writeln!(examples, "include!({file:?});").unwrap();
+                purchase = false;
+                continue;
+            }
+            fs::write(src.join(file), wrap_guide_example(path, code)).unwrap();
+            writeln!(examples, "mod {module};").unwrap();
+        }
+    }
+    examples
 }
 
 fn write_consumer(root: &Path, source: &str) {
@@ -55,23 +160,20 @@ fn write_consumer(root: &Path, source: &str) {
     fs::write(
         root.join("Cargo.toml"),
         format!(
-            "[package]\nname = \"rust-plan-guide\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\nmodels = {{ package = \"type-bridge-generated-schema\", path = \"../generated\" }}\ntype-bridge = {{ path = \"{rust}\" }}\ntype-bridge-contract = {{ path = \"{contract}\" }}\n\n[patch.crates-io]\ntype-bridge = {{ path = \"{rust}\" }}\n\n[workspace]\n"
+            "[package]\nname = \"rust-plan-guide\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[features]\nconstraints = []\n\n[dependencies]\nmodels = {{ package = \"type-bridge-generated-schema\", path = \"../generated\" }}\ntype-bridge = {{ path = \"{rust}\" }}\ntype-bridge-contract = {{ path = \"{contract}\" }}\n\n[patch.crates-io]\ntype-bridge = {{ path = \"{rust}\" }}\n\n[workspace]\n"
         ),
     )
     .unwrap();
     fs::write(root.join("src/main.rs"), source).unwrap();
 }
 
-/// The guide's purchase compiles against the generated crate of the
-/// purchase schema with its ids as keys, and its program is the native
-/// step purchase's, byte for byte.
+/// Compile the guides in one consumer and compare the documented purchase
+/// and bulk plans with their native equivalents.
 #[test]
-fn guide_purchase_compiles_and_lowers_to_the_native_step_purchase() {
+fn rust_guide_blocks_compile_and_purchase_matches_native() {
     let stage = Stage::new();
-    let keyed = purchase_plan::SOURCE
-        .replace("item-id: {}", "item-id: { key: true }")
-        .replace("account-id: {}", "account-id: { key: true }");
-    write_package(&package_from(&keyed), &stage.path().join("generated"));
+    let schema = include_str!("acceptance/schema-rust-guide.yaml");
+    write_package(&package_from(schema), &stage.path().join("generated"));
     let consumer = stage.path().join("consumer");
     let checks = r#"
 mod native_purchase;
@@ -99,7 +201,10 @@ fn main() {
 "#;
     write_consumer(
         &consumer,
-        &format!("#![allow(dead_code)]\n{}\n{checks}", guide_example()),
+        &format!(
+            "#![allow(dead_code)]\n{}\n{checks}",
+            guide_examples(&consumer.join("src"))
+        ),
     );
     fs::write(
         consumer.join("src/native_purchase.rs"),

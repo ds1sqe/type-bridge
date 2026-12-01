@@ -1,0 +1,61 @@
+format: typebridge.schema/v2
+attributes:
+  item-id: { value: string }
+  stock: { value: integer }
+  price: { value: integer }
+  account-id: { value: string }
+  balance: { value: integer }
+  order-id: { value: string }
+  name: { value: string }
+  on-call: { value: boolean }
+  aliases: { value: string }
+  person-id: { value: string }
+  age: { value: integer }
+  score: { value: integer }
+  ssn: { value: string }
+  gender: { value: string }
+entities:
+  doctor:
+    owns: { name: {}, on-call: {} }
+  item:
+    owns: { item-id: { key: true }, stock: {}, price: {} }
+  account:
+    owns: { account-id: { key: true }, balance: {} }
+  person:
+    owns:
+      name: { key: true }
+      aliases: { card: { min: 0, max: 5 } }
+      person-id: {}
+      age: {}
+      score: {}
+      ssn: {}
+      gender: {}
+relations:
+  purchase:
+    relates: { buyer: {}, item: {} }
+    owns: { order-id: {} }
+  employment:
+    relates: { employee: {} }
+plays:
+  item:
+    purchase:
+      item: {}
+  account:
+    purchase:
+      buyer: {}
+  person:
+    employment:
+      employee: {}
+functions:
+  qualifying-score:
+    parameters:
+      - { name: person, type: person }
+      - { name: minimum, type: integer }
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          $person has score $attribute;
+          let $score = $attribute;
+          $score >= $minimum;
+        return first $score;
