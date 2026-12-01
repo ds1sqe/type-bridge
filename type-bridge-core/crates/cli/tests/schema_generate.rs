@@ -1128,7 +1128,7 @@ fn generation_reports_the_shared_role_escape_in_either_declaration_order() {
     )
     .unwrap();
     for members in ["owns: [x], relates: [x]", "relates: [x], owns: [x]"] {
-        fs::write(root.join("shared.yaml"), format!("format: typebridge.schema/v2\nattributes: {{ x: {{ value: string }} }}\nrelations: {{ shared: {{ {members} }} }}\n")).unwrap();
+        fs::write(root.join("shared.yaml"), format!("format: typebridge.schema/v2\nattributes: {{ x: {{ value: string }} }}\nrelations: {{ shared: {{ {members} }} }}\nplays: {{ shared: {{ shared: [x] }} }}\n")).unwrap();
         let output = run_cli(root, &["schema", "generate"]);
         assert_success(&output, "generate Python, TypeScript and Rust");
         let messages = String::from_utf8_lossy(&output.stderr);

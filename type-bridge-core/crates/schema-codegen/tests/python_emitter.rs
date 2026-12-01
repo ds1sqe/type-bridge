@@ -791,6 +791,21 @@ fn scalar_authoring_factories_omit_many_valued_ownerships() {
 }
 
 #[test]
+fn refuses_a_role_without_admitted_players() {
+    let source =
+        "format: typebridge.schema/v2\nrelations:\n  gathering:\n    relates: [participant]\n";
+    let emitter = PythonEmitter::new();
+    let (projection, authority) = projected(source, &emitter.code_resources().unwrap());
+    let error = emitter.emit(&projection, &authority).unwrap_err();
+    assert_eq!(error.code().as_str(), "python_emitter_facet_mismatch");
+    assert!(
+        error
+            .message()
+            .contains("gathering:participant has no admitted player types")
+    );
+}
+
+#[test]
 fn refuses_abstract_attribute_ownership_with_a_source_diagnostic() {
     support::assert_abstract_attribute_ownership_refused(
         type_bridge_contract::projection::BindingTarget::Python,

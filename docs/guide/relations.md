@@ -36,6 +36,8 @@ plays:
 
 Relates-side cardinality constrains players on one relation instance. Plays-side
 cardinality constrains how often a player participates in that role.
+Python generation requires each role to admit at least one player type. If
+generation names an unplayed role, declare a `plays` fact for a player type.
 
 An unordered role is a set: a repeated player counts once toward its
 relates-side cardinality. Insert, put, batch put, and update normalize equivalent

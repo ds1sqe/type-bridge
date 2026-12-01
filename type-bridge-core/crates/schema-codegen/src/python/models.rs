@@ -424,11 +424,17 @@ impl Module<'_> {
                         .iter()
                         .map(|id| proj.models()[id].target_name().as_str())
                         .collect::<Vec<_>>();
-                    let player = if logical.is_empty() {
-                        "_Never".into()
-                    } else {
-                        logical.join(" | ")
-                    };
+                    if logical.is_empty() {
+                        return Err(Diagnostic::new(
+                            ErrorCode::PYTHON_EMITTER_FACET_MISMATCH,
+                            format!(
+                                "Python role {}:{} has no admitted player types. Declare a plays fact for this role",
+                                id.declaring_relation(),
+                                id.label()
+                            ),
+                        ));
+                    }
+                    let player = logical.join(" | ");
                     let read = m
                         .complete_read()
                         .roles()
