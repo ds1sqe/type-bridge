@@ -4935,6 +4935,16 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "joins steps of one generated package",
         ),
         (
+            "optional-field-needs-nullable-scalar",
+            "let _: Vec<(Person, i64)> = db.read(select((&person, person.foo__bar()))).await?;",
+            "error[E0308]\nOption<i64>",
+        ),
+        (
+            "required-field-answers-plain-scalar",
+            "let _: Vec<(Option<i64>,)> = db.read(select((person.score(),))).await?;",
+            "error[E0308]\nOption<i64>",
+        ),
+        (
             "optional-model-needs-nullable-scalar",
             "let _: Vec<(i64, Option<Person>)> = db.read(select((counter.counter_value(), optional(&person)))).await?;",
             "error[E0308]\nOption<i64>",

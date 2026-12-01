@@ -267,18 +267,16 @@ async fn value_columns(db: type_bridge::Connection<AppSchema>) -> type_bridge::R
     assert!(matches!(&page[..], [(DocumentFamily::Letter(letter), key)] if letter.title().value() == key && matches!(key.as_str(), "a" | "b")));
     assert!(db.read(mixed.offset(2).first()).await?.is_none());
 
-    // Reading an optional ownership on a required binding matches its value.
-    let fields = select((documents.title(), documents.nickname()));
-    let only: (String, String) = db.read(fields.clone().one()).await?;
-    assert_eq!(only, ("a".into(), "draft".into()));
+    let named = Document::get("a");
+    let fields = select((named.title(), named.nickname()));
+    let only: (String, Option<String>) = db.read(fields.clone().one()).await?;
+    assert_eq!(only, ("a".into(), Some("draft".into())));
     assert_eq!(db.read(fields.clone().first()).await?.as_ref(), Some(&only));
-    let absent = Document::get("b");
-    assert_eq!(db.read(select((absent.title(), absent.nickname())).first()).await?, None);
     assert_eq!(db.write(fields).await?, [only]);
     let mut tx = db.read_transaction().await?;
-    let names = tx.stage(select((documents.nickname(),)))?;
+    let names = tx.stage(select((named.nickname(),)))?;
     tx.commit().await?;
-    assert_eq!(names.result()?, [("draft".to_owned(),)]);
+    assert_eq!(names.result()?, [(Some("draft".to_owned()),)]);
 
     db.write(Company::insert_many(["a", "b", "c"].map(Company::insert))).await?;
     let company = Company::all();
@@ -318,6 +316,13 @@ async fn main() -> type_bridge::Result<()> {
                 db.write(Memo::insert("m1")).await?;
                 let rows: Vec<DocumentFamily> = db.write(Document::all().set(Document::NICKNAME, "revised")).await?;
                 assert!(matches!(&rows[..], [DocumentFamily::Memo(_)]));
+            }
+            Some("missing-field") => {
+                let letter = db.write(Letter::insert("b")).await?;
+                let doc = Document::get("b");
+                let row = db.read(select((&doc, doc.nickname())).first()).await?;
+                assert_eq!(row, Some((DocumentFamily::Letter(letter), None)));
+                assert_eq!(db.read(select((doc.title(), doc.nickname())).first()).await?, Some(("b".into(), None)));
             }
             Some("function-field") => {
                 db.write(Letter::insert("a").score(10)).await?;
@@ -416,6 +421,12 @@ fn bulk_rows_answer_in_input_order_on_both_routes() {
 fn selected_values_answer_on_both_routes() {
     run_consumer(&["values-direct"]);
     run_consumer(&["values-proxy"]);
+}
+
+#[test]
+#[ignore = "waiting on 12.2d: a selected optional field does not drop the row (row rule)"]
+fn missing_selected_field_keeps_its_row_waiting_on_12_2d() {
+    run_consumer(&["missing-field"]);
 }
 
 #[test]

@@ -139,18 +139,18 @@ impl Item {
 }
 pub trait ItemFields {
     fn item_id(&self) -> Expr<String, Shop>;
-    fn stock(&self) -> Expr<i64, Shop>;
-    fn price(&self) -> Expr<i64, Shop>;
+    fn stock(&self) -> Expr<Option<i64>, Shop>;
+    fn price(&self) -> Expr<Option<i64>, Shop>;
 }
 impl<C> ItemFields for Binding<Item, C> {
     fn item_id(&self) -> Expr<String, Shop> {
         self.__field(Item::ITEM_ID)
     }
-    fn stock(&self) -> Expr<i64, Shop> {
-        self.__field(Item::STOCK)
+    fn stock(&self) -> Expr<Option<i64>, Shop> {
+        self.__field(Item::STOCK).into()
     }
-    fn price(&self) -> Expr<i64, Shop> {
-        self.__field(Item::PRICE)
+    fn price(&self) -> Expr<Option<i64>, Shop> {
+        self.__field(Item::PRICE).into()
     }
 }
 pub trait ItemInsert<C: Card, V> {
@@ -197,14 +197,14 @@ impl Account {
 }
 pub trait AccountFields {
     fn account_id(&self) -> Expr<String, Shop>;
-    fn balance(&self) -> Expr<i64, Shop>;
+    fn balance(&self) -> Expr<Option<i64>, Shop>;
 }
 impl<C> AccountFields for Binding<Account, C> {
     fn account_id(&self) -> Expr<String, Shop> {
         self.__field(Account::ACCOUNT_ID)
     }
-    fn balance(&self) -> Expr<i64, Shop> {
-        self.__field(Account::BALANCE)
+    fn balance(&self) -> Expr<Option<i64>, Shop> {
+        self.__field(Account::BALANCE).into()
     }
 }
 pub trait AccountInsert<C: Card, V> {

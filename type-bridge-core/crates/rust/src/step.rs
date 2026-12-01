@@ -312,8 +312,8 @@ impl Settable for Optional {}
 // ---- values ---------------------------------------------------------------
 
 /// A value inside a plan: a field, literal, arithmetic or scalar schema
-/// function call. `D` is the canonical domain (`i64`, `String`, ...)
-/// and `S` is the generated package.
+/// function call. `D` is the selected cell type (`i64`, `Option<String>`,
+/// ...) and `S` is the generated package.
 pub struct Expr<D, S> {
     value: Value,
     fault: Fault,
@@ -345,6 +345,13 @@ impl<D, S> Expr<D, S> {
     }
 }
 
+/// Widen a scalar expression to an optional result cell.
+impl<D, S> From<Expr<D, S>> for Expr<Option<D>, S> {
+    fn from(expr: Expr<D, S>) -> Self {
+        Self::new(expr.value, expr.fault)
+    }
+}
+
 impl<D, S> Clone for Expr<D, S> {
     fn clone(&self) -> Self {
         Self::new(self.value.clone(), self.fault.clone())
@@ -366,6 +373,14 @@ pub trait Arg<D, S>: sealed::Sealed {
 
 impl<D, S> sealed::Sealed for Expr<D, S> {}
 impl<D, S> Arg<D, S> for Expr<D, S> {
+    type Card = Many;
+    fn __value(self) -> (Value, Fault) {
+        (self.value, self.fault)
+    }
+}
+
+// Reading an optional field changes its cell, not its operand domain.
+impl<D: Scalar, S> Arg<D, S> for Expr<Option<D>, S> {
     type Card = Many;
     fn __value(self) -> (Value, Fault) {
         (self.value, self.fault)
@@ -416,33 +431,29 @@ impl<S> Arg<String, S> for &str {
     }
 }
 
-/// A numeric domain: `-` and `+` apply.
+/// A numeric domain: `-` and `+` produce an optional scalar cell.
 pub trait Numeric: sealed::Sealed {}
 impl Numeric for i64 {}
 impl Numeric for CanonicalDouble {}
 impl Numeric for Decimal {}
 
-impl<D: Numeric, S, R: Arg<D, S>> Sub<R> for Expr<D, S> {
-    type Output = Expr<D, S>;
-    fn sub(self, rhs: R) -> Expr<D, S> {
-        let (rhs, fault) = rhs.__value();
-        Expr::new(
-            Value::arith(ArithOp::Sub, self.value, rhs),
-            self.fault.and(&fault),
-        )
-    }
+macro_rules! arithmetic {
+    ($op:ident, $method:ident) => {
+        impl<C, D: Numeric, S, R: Arg<D, S>> $op<R> for Expr<C, S>
+        where
+            Self: Col<NullableOut = Option<D>>,
+        {
+            type Output = Expr<Option<D>, S>;
+            fn $method(self, rhs: R) -> Self::Output {
+                let (rhs, fault) = rhs.__value();
+                let value = Value::arith(ArithOp::$op, self.value, rhs);
+                Expr::new(value, self.fault.and(&fault))
+            }
+        }
+    };
 }
-
-impl<D: Numeric, S, R: Arg<D, S>> Add<R> for Expr<D, S> {
-    type Output = Expr<D, S>;
-    fn add(self, rhs: R) -> Expr<D, S> {
-        let (rhs, fault) = rhs.__value();
-        Expr::new(
-            Value::arith(ArithOp::Add, self.value, rhs),
-            self.fault.and(&fault),
-        )
-    }
-}
+arithmetic!(Add, add);
+arithmetic!(Sub, sub);
 
 /// What `set` writes into a field of domain `D` and kind `W` of package
 /// `S`. An optional field also accepts `None` to clear it.
@@ -580,7 +591,7 @@ macro_rules! comparisons {
             }
         )*}
 
-        impl<D $(: $bound)?, S> Expr<D, S> {$(
+        impl<C, D $(: $bound)?, S> Expr<C, S> where Self: Col<NullableOut = Option<D>> {$(
             $(#[$doc])*
             #[must_use]
             pub fn $name<M: Model<Schema = S>>(self, value: impl Arg<D, S>) -> Cond<Binding<M>> {
@@ -1602,17 +1613,23 @@ impl<M: ThingModel, C, V, R: Complete> Col for &Insert<M, C, V, R> {
     }
 }
 
-impl<D, S: crate::schema::Schema> Col for Expr<D, S> {
-    type Out = D;
-    type NullableOut = Option<D>;
-    type IfOptional<Nullable, Otherwise> = Otherwise;
-    type Anchor = Anchored;
-    type Kind = Read;
-    type Schema = S;
-    fn __column(&self) -> (Column, Fault) {
-        (Column::Value(self.value.clone()), self.fault.clone())
-    }
+macro_rules! scalar_column {
+    ($cell:ty) => {
+        impl<D: Scalar, S: crate::schema::Schema> Col for Expr<$cell, S> {
+            type Out = $cell;
+            type NullableOut = Option<D>;
+            type IfOptional<Nullable, Otherwise> = Otherwise;
+            type Anchor = Anchored;
+            type Kind = Read;
+            type Schema = S;
+            fn __column(&self) -> (Column, Fault) {
+                (Column::Value(self.value.clone()), self.fault.clone())
+            }
+        }
+    };
 }
+scalar_column!(D);
+scalar_column!(Option<D>);
 
 /// A column that may be absent in a row (TypeQL `try`); see [`optional`].
 pub struct OptionalColumn<M> {
@@ -1725,7 +1742,10 @@ pub trait Selection: sealed::Sealed {
     fn __columns(&self) -> (Vec<Column>, Fault);
 }
 
-impl<D, S: crate::schema::Schema> Selection for (Expr<D, S>,) {
+impl<D, S: crate::schema::Schema> Selection for (Expr<D, S>,)
+where
+    Expr<D, S>: Col,
+{
     type Row = (D,);
     type Kind = Read;
     type Anchor = Anchored;
@@ -1798,7 +1818,8 @@ selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, N 12, O
 selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, N 12, O 13, P 14, Q 15);
 
 /// The last step: one tuple per row. A read plan when every column reads.
-/// An optional model makes all scalar cells in the tuple `Option<T>`.
+/// An optional field answers `Option<T>`. Selecting an optional model makes
+/// every scalar cell in the tuple `Option<T>`.
 /// A selection of an insert ends a [`plan`] that inserts it first.
 #[must_use]
 pub fn select<S: Selection>(columns: S) -> Selected<S::Row, S::Kind, S::Schema>

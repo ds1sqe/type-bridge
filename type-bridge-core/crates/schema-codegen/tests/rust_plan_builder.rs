@@ -379,8 +379,8 @@ fn main() {
     let mixed = select((&item, item.stock()));
     let scalars = select((item.stock(), item.item_id()));
     fn answers<T>(_: &impl IntoPlan<Out = T>) {}
-    answers::<Vec<(Item, i64)>>(&mixed);
-    answers::<Vec<(i64, String)>>(&scalars);
+    answers::<Vec<(Item, Option<i64>)>>(&mixed);
+    answers::<Vec<(Option<i64>, String)>>(&scalars);
     mixed.explain().unwrap();
     scalars.explain().unwrap();
     let bulk: Plan<Vec<Item>> = Plan::build(|p| Item::__insert_many(p, [

@@ -234,13 +234,18 @@ fn render_model(
             let field_name = field.target_name().as_str();
             let token = field_name.to_ascii_uppercase();
             let ty = scalar_type(domain(projection, id)?);
+            let (cell, nullable) = if field.is_key() || field.multiplicity().required() {
+                (ty.to_owned(), "")
+            } else {
+                (format!("Option<{ty}>"), ".into()")
+            };
             let _ = writeln!(
                 declarations,
-                "  /// The binding's `{field_name}`.\n  fn {field_name}(&self) -> type_bridge::step::Expr<{ty}, crate::AppSchema>;"
+                "  /// The binding's `{field_name}`.\n  fn {field_name}(&self) -> type_bridge::step::Expr<{cell}, crate::AppSchema>;"
             );
             let _ = writeln!(
                 bodies,
-                "  fn {field_name}(&self) -> type_bridge::step::Expr<{ty}, crate::AppSchema> {{ self.__field({name}::{token}) }}"
+                "  fn {field_name}(&self) -> type_bridge::step::Expr<{cell}, crate::AppSchema> {{ self.__field({name}::{token}){nullable} }}"
             );
         }
         let _ = writeln!(

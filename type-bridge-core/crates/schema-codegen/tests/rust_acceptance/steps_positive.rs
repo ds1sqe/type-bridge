@@ -25,6 +25,17 @@ async fn fire(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> 
     let lines = Interaction::where_(Interaction::TARGET.eq(&person));
     let _: Vec<(Person, Interaction)> = db.read(select((&person, &lines))).await?;
     let _: Vec<(String, Vec<Interaction>)> = db.read(select((person.identifier(), collect(&lines)))).await?;
+    let _: Vec<(Person, i64, Option<i64>)> =
+        db.read(select((&person, person.score(), person.foo__bar()))).await?;
+    let _: Vec<(Option<i64>, Option<i64>, Option<Interaction>)> =
+        db.read(select((person.score(), person.foo__bar(), optional(&lines)))).await?;
+    let _: Vec<(i64,)> = db.read(select((qualifying_score(&person, person.foo__bar()),))).await?;
+    let _: Vec<(Option<i64>, Option<i64>, Option<i64>, Option<i64>)> = db.read(select((
+        person.score() + 1, person.foo__bar() - 1, person.score() + person.foo__bar(),
+        person.foo__bar() - person.score(),
+    ))).await?;
+    let _ = person.clone().where_(person.foo__bar().gt(person.score() + 1));
+    let _ = person.set(Person::SCORE, person.score() + person.foo__bar());
     let other = Interaction::where_(Interaction::TARGET.eq(&person));
     let _: Vec<(Option<String>, Option<Interaction>, Option<Interaction>)> =
         db.read(select((person.identifier(), optional(&lines), optional(&other)))).await?;

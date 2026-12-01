@@ -169,7 +169,7 @@ let rows: Vec<(Account, Option<Purchase>)> = db.read(select((&buyer, optional(&l
 let orders: Vec<(Account, Vec<Purchase>)> = db.read(select((&buyer, collect(&lines)))).await?;
 
 let item = Item::all();
-let prices: Vec<(String, i64)> = db.read(select((item.item_id(), item.price()))).await?;
+let prices: Vec<(String, Option<i64>)> = db.read(select((item.item_id(), item.price()))).await?;
 let rows: Vec<(Account, Option<Purchase>, Option<String>)> =
     db.read(select((&buyer, optional(&lines), lines.order_id()))).await?;
 
@@ -194,12 +194,11 @@ insert or scalar expression supplies the rows for `optional(..)` and
 `collect(..)` columns.
 
 A single scalar column, such as `select((item.price(),))`, returns one-element
-tuples. On a required binding,
-reading an optional field matches only things that have the field. With any
-`optional(..)` model in the selection, every scalar cell has type `Option<T>`.
-A field of that optional model can be `None` when the model or its field is
-absent. Multi-valued fields are available on the hydrated model. Selecting a
-scalar after a write reports `query_plan_step_write_value`.
+tuples. A required field has cell type `T`. An optional field or the result
+of `+` or `-` has cell type `Option<T>`. Selecting any `optional(..)` model makes
+every scalar cell `Option<T>`. Multi-valued fields are available on the
+hydrated model. Selecting a scalar after a write reports
+`query_plan_step_write_value`.
 
 Generated schema functions take a binding by reference for a thing parameter
 and a literal or expression for a scalar parameter. A binding of a subtype

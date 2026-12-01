@@ -598,6 +598,7 @@ use type_bridge_generated_schema::{AppSchema, Person, PersonFields, select};
 async fn derive_gender(tx: MigrationTransaction<AppSchema>) -> type_bridge::Result<()> {
     let people = Person::all();
     for (ssn,) in tx.read(select((people.ssn(),))).await? {
+        let Some(ssn) = ssn else { continue };
         let Some(digit) = ssn.bytes().last().filter(u8::is_ascii_digit) else {
             continue;
         };
