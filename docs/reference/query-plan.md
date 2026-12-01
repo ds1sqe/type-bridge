@@ -807,7 +807,8 @@ the write deletes (`query_plan_fetch_not_last`), a value column is
 `query_plan_step_write_value` (values come from a read), and over a proxy
 the executor must advertise `query.stage.hydration-v1`
 (`staged_proxy_unsupported`).
-A later stage or answer that reads an attribute set or unset earlier is refused
+Reading an attribute set or unset earlier, including in a condition first
+mentioned by a later stage or by the answer, is refused
 with `query_plan_step_write_value` unless the owners have unrelated types,
 different IID literals, or unequal literals of the same value type for the
 same key. Two input keys can name the same owner, so split a debit and credit

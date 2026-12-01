@@ -322,6 +322,41 @@ enum ConditionNode {
 pub struct Condition(Arc<ConditionNode>);
 
 impl Condition {
+    /// Visit each thing and attribute read, keeping track of nested pattern scopes.
+    fn visit_reads<'a>(
+        &'a self,
+        nested: bool,
+        visit: &mut impl FnMut(&'a Thing, Option<&'a AttributeId>, bool),
+    ) {
+        match self.0.as_ref() {
+            ConditionNode::Compare { left, right, .. } => {
+                let mut operand = |thing, field| visit(thing, field, nested);
+                visit_owners(left, &mut operand);
+                visit_owners(right, &mut operand);
+            }
+            ConditionNode::Links {
+                relation: source,
+                player: target,
+                ..
+            }
+            | ConditionNode::Reachable { source, target, .. } => {
+                visit(source, None, nested);
+                visit(target, None, nested);
+            }
+            ConditionNode::Has {
+                thing, attribute, ..
+            } => visit(thing, Some(attribute), nested),
+            ConditionNode::Is { thing, .. } => visit(thing, None, nested),
+            ConditionNode::All(conditions) | ConditionNode::Any(conditions) => {
+                let nested = nested || matches!(self.0.as_ref(), ConditionNode::Any(_));
+                for condition in conditions {
+                    condition.visit_reads(nested, visit);
+                }
+            }
+            ConditionNode::Not(condition) => condition.visit_reads(true, visit),
+        }
+    }
+
     /// Every condition holds.
     #[must_use]
     pub fn all(conditions: Vec<Condition>) -> Self {
@@ -438,8 +473,9 @@ struct StepNode {
     narrow: Narrow,
     crosses: Vec<(Thing, Thing)>,
     /// The things earlier and parent steps' results read: a later step
-    /// replaces the result, but they still filter the rows.
-    mentions: Vec<Thing>,
+    /// replaces the result, but they still filter the rows. Keep the stage
+    /// boundary where each was mentioned for the read-after-write check.
+    mentions: Vec<(usize, Thing)>,
     /// A `first` or `one` that another step follows: refused, since the
     /// narrowing would be lost.
     narrowed_early: bool,
@@ -532,7 +568,11 @@ impl Step {
         let mut stages = self.0.stages.clone();
         stages.extend(stage);
         let mut mentions = self.0.mentions.clone();
-        mentions.extend(shape_things(&self.0.shape));
+        mentions.extend(
+            shape_things(&self.0.shape)
+                .into_iter()
+                .map(|t| (self.0.stages.len(), t)),
+        );
         Self(Arc::new(StepNode {
             stages,
             shape,
@@ -779,13 +819,18 @@ pub fn plan(steps: &[Step]) -> Step {
     let mut narrowed_early = false;
     let mut result_early = false;
     for (index, step) in steps.iter().enumerate() {
+        let start = stages.len();
         stages.extend(step.0.stages.iter().cloned());
         crosses.extend(step.0.crosses.iter().cloned());
-        mentions.extend(step.0.mentions.iter().cloned());
+        mentions.extend(step.0.mentions.iter().map(|(i, t)| (start + i, t.clone())));
         narrowed_early |= step.0.narrowed_early;
         result_early |= step.0.result_early;
         if index + 1 < steps.len() {
-            mentions.extend(shape_things(&step.0.shape));
+            mentions.extend(
+                shape_things(&step.0.shape)
+                    .into_iter()
+                    .map(|t| (stages.len(), t)),
+            );
             narrowed_early |= step.0.narrow != Narrow::All;
             result_early |= step.0.is_result;
         }
@@ -1023,7 +1068,7 @@ fn owners(value: &Value, out: &mut Vec<Thing>) {
     visit_owners(value, &mut |thing, _| out.push(thing.clone()));
 }
 
-fn visit_owners(value: &Value, visit: &mut impl FnMut(&Thing, Option<&AttributeId>)) {
+fn visit_owners<'a>(value: &'a Value, visit: &mut impl FnMut(&'a Thing, Option<&'a AttributeId>)) {
     match value.0.as_ref() {
         ValueNode::Field { thing, attribute } => visit(thing, Some(attribute)),
         ValueNode::Iid(thing) | ValueNode::Thing(thing) => visit(thing, None),
@@ -1248,76 +1293,38 @@ impl Flatten {
         }
     }
 
-    /// Mention what a condition reads in its own scope: a thing first read
-    /// inside a `not` or `any` is matched there, not in the leading match.
+    /// A thing first read inside a `not` or `any` is matched there.
     fn mention_condition(&mut self, condition: &Condition, pending: &mut Vec<Thing>) {
-        match condition.0.as_ref() {
-            ConditionNode::Compare { left, right, .. } => {
-                self.mention_value(left, pending);
-                self.mention_value(right, pending);
-            }
-            ConditionNode::Links {
-                relation, player, ..
-            } => {
-                self.mention(relation, pending);
-                self.mention(player, pending);
-            }
-            ConditionNode::Has { thing, .. } | ConditionNode::Is { thing, .. } => {
+        condition.visit_reads(false, &mut |thing, _, nested| {
+            if nested {
+                self.mention_nested(thing);
+            } else {
                 self.mention(thing, pending);
             }
-            ConditionNode::Reachable { source, target, .. } => {
-                self.mention(source, pending);
-                self.mention(target, pending);
-            }
-            ConditionNode::All(conditions) => {
-                for condition in conditions {
-                    self.mention_condition(condition, pending);
-                }
-            }
-            ConditionNode::Any(conditions) => {
-                for condition in conditions {
-                    self.mention_nested(condition);
-                }
-            }
-            ConditionNode::Not(condition) => self.mention_nested(condition),
-        }
+        });
     }
 
-    /// Note every thing a nested condition reads, at any depth.
-    fn mention_nested(&mut self, condition: &Condition) {
-        let mut things = Vec::new();
-        let mut inner = Vec::new();
-        match condition.0.as_ref() {
-            ConditionNode::Any(conditions) | ConditionNode::All(conditions) => {
-                for condition in conditions {
-                    self.mention_nested(condition);
-                }
-            }
-            ConditionNode::Not(condition) => self.mention_nested(condition),
-            _ => self.mention_condition(condition, &mut inner),
+    fn mention_nested(&mut self, thing: &Thing) {
+        if self
+            .nested
+            .iter()
+            .any(|seen| refinement(seen) == refinement(thing))
+        {
+            return;
         }
-        things.extend(inner);
-        for thing in things {
-            if !self
-                .nested
-                .iter()
-                .any(|seen| refinement(seen) == refinement(&thing))
-            {
-                for condition in thing.conditions.iter() {
-                    self.mention_nested(condition);
-                }
-                if let Root::Matched {
-                    key: Some((_, value)),
-                    ..
-                } = thing.root.as_ref()
-                {
-                    let mut keyed = Vec::new();
-                    self.mention_value(value, &mut keyed);
-                    self.nested.extend(keyed);
-                }
-                self.nested.push(thing);
-            }
+        for condition in thing.conditions.iter() {
+            condition.visit_reads(true, &mut |t, _, _| self.mention_nested(t));
         }
+        if let Root::Matched {
+            key: Some((_, value)),
+            ..
+        } = thing.root.as_ref()
+        {
+            let mut keyed = Vec::new();
+            self.mention_value(value, &mut keyed);
+            self.nested.extend(keyed);
+        }
+        self.nested.push(thing.clone());
     }
 
     /// Close `pending` and add every refinement read inside a `not` or
@@ -1809,7 +1816,7 @@ impl Step {
         // Things, in first-mention order: earlier and parent steps' results,
         // stages in order, then the result.
         let mut pending = Vec::new();
-        for thing in &node.mentions {
+        for (_, thing) in &node.mentions {
             flatten.mention(thing, &mut pending);
         }
         let mut writes = false;

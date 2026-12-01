@@ -1708,6 +1708,56 @@ fn a_later_stage_cannot_read_stock_written_by_an_earlier_stage() {
 }
 
 #[test]
+fn a_condition_first_mentioned_after_a_write_cannot_read_the_written_field() {
+    let get = |ty, key| Thing::get(entity(ty), attribute("id"), Value::literal(text(key)));
+    let a = get("account", "A");
+    let set_score = |t: &Thing| t.set(vec![(field("score"), long(10))]);
+    let set_balance = |t: &Thing| t.set(vec![(field("balance"), long(8))]);
+    let test_score = |t: &Thing| {
+        t.field(attribute("score"))
+            .compare(ValueComparator::Greater, &long(5))
+    };
+    let score_condition = test_score(&a);
+    let high = a.and(score_condition.clone());
+    let child = get("child_account", "A");
+
+    for statement in [
+        plan(&[set_score(&a), set_balance(&high)]),
+        plan(&[set_score(&a), high.step()]),
+        plan(&[set_score(&a), high.step(), set_balance(&a)]),
+        plan(&[
+            a.unset(vec![field("score")]),
+            a.and(a.lacks(attribute("score"))).step(),
+        ]),
+        plan(&[
+            set_score(&a),
+            a.and(Condition::any(vec![
+                a.has(attribute("balance")),
+                test_score(&a).not(),
+            ]))
+            .step(),
+        ]),
+        plan(&[set_score(&child), set_balance(&high)]),
+    ] {
+        assert_eq!(refusal(&statement.count()), "query_plan_step_write_value");
+    }
+
+    let b = get("account", "B");
+    let solvent = a.and(a.has(attribute("balance")));
+    build(&plan(&[set_score(&a), set_balance(&solvent)]).count());
+    build(&plan(&[set_score(&a), set_balance(&b.and(test_score(&b)))]).count());
+    // The original score condition still belongs to the first step.
+    build(
+        &plan(&[
+            a.and(Condition::all(vec![score_condition])).step(),
+            set_score(&a),
+            set_balance(&high.and(a.has(attribute("balance")))),
+        ])
+        .count(),
+    );
+}
+
+#[test]
 fn a_transfer_requires_provably_different_accounts() {
     let account = |value| Thing::get(entity("account"), attribute("id"), value);
     let transfer = |a: Thing, b: Thing| {
@@ -1850,16 +1900,22 @@ fn the_same_key_literal_on_unrelated_owner_types_allows_a_later_read() {
     let get = |ty| Thing::get(entity(ty), attribute("id"), Value::literal(text("A")));
     let account = get("account");
     let other = get("other");
-    plan(&[
-        account.set(vec![(field("balance"), long(10))]),
-        other.set(vec![(balance, other.field(attribute("balance")))]),
-    ])
-    .count()
-    .record()
-    .unwrap()
-    .builder
-    .build(&declare(facts), semantics())
-    .unwrap();
+    let schema = declare(facts);
+    let write = account.set(vec![(field("balance"), long(10))]);
+    for next in [
+        other.set(vec![(balance.clone(), other.field(attribute("balance")))]),
+        other
+            .and(other.has(attribute("balance")))
+            .set(vec![(balance, long(2))]),
+    ] {
+        plan(&[write.clone(), next])
+            .count()
+            .record()
+            .unwrap()
+            .builder
+            .build(&schema, semantics())
+            .unwrap();
+    }
 }
 
 #[test]

@@ -124,6 +124,26 @@ fn different_literal_pins(a: &Thing, b: &Thing) -> bool {
     left_key == right_key && left.value_type() == right.value_type() && left != right
 }
 
+fn check_attribute(
+    thing: &Thing,
+    attribute: &AttributeId,
+    earlier: &[Stage],
+    builder: &mut PlanBuilder,
+) -> Result<(), Diagnostic> {
+    let reads_attribute = |field: &OwnsFactId| field.attribute() == attribute;
+    for stage in earlier {
+        let owner = match stage {
+            Stage::Set(t, fields) if fields.iter().any(|(f, _)| reads_attribute(f)) => t,
+            Stage::Unset(t, fields) if fields.iter().any(reads_attribute) => t,
+            _ => continue,
+        };
+        if !different_literal_pins(owner, thing) {
+            builder.require_disjoint_step_types(owner.type_id(), thing.type_id())?;
+        }
+    }
+    Ok(())
+}
+
 fn check_value(
     value: &Value,
     earlier: &[Stage],
@@ -138,19 +158,7 @@ fn check_value(
                     "pass the value that was written instead of reading a newly created field",
                 ));
             }
-            let reads_attribute = |field: &OwnsFactId| field.attribute() == attribute;
-            for stage in earlier {
-                let owner = match stage {
-                    Stage::Set(t, fields) if fields.iter().any(|(f, _)| reads_attribute(f)) => t,
-                    Stage::Unset(t, fields) if fields.iter().any(reads_attribute) => t,
-                    _ => continue,
-                };
-                if !different_literal_pins(owner, thing) {
-                    flatten
-                        .builder
-                        .require_disjoint_step_types(owner.type_id(), thing.type_id())?;
-                }
-            }
+            check_attribute(thing, attribute, earlier, &mut flatten.builder)?;
             flatten.builder.step_field(
                 OwnsFactId::new(thing.type_id().clone(), attribute.clone()).expect("thing owner"),
             );
@@ -170,6 +178,61 @@ fn check_value(
     Ok(())
 }
 
+/// A carried condition or lookup filters once, where it was first mentioned.
+fn check_conditions(
+    node: &StepNode,
+    reads: &[(usize, Reads)],
+    builder: &mut PlanBuilder,
+) -> Result<(), Diagnostic> {
+    let mut conditions = BTreeSet::new();
+    let mut keys = BTreeSet::new();
+    let mut mentions = node.mentions.iter().peekable();
+    for (i, read) in reads {
+        let earlier = &node.stages[..*i];
+        let mut pending: Vec<_> = read.things.iter().collect();
+        while let Some((_, thing)) = mentions.next_if(|(stage, _)| stage == i) {
+            pending.push(thing);
+        }
+        for value in read.values() {
+            visit_owners(value, &mut |thing, _| pending.push(thing));
+        }
+        let mut fields = Vec::new();
+        while let Some(thing) = pending.pop() {
+            let mut visit = |owner, field| {
+                pending.push(owner);
+                if let Some(field) = field {
+                    fields.push((owner, field));
+                }
+            };
+            if let Root::Matched {
+                key: Some((attribute, value)),
+                ..
+            } = thing.root.as_ref()
+                && keys.insert(identity(thing))
+            {
+                check_attribute(thing, attribute, earlier, builder)?;
+                visit_owners(value, &mut visit);
+            }
+            let mut clauses: Vec<_> = thing.conditions.iter().collect();
+            while let Some(condition) = clauses.pop() {
+                if !conditions.insert(condition_identity(condition)) {
+                    continue;
+                }
+                // Conjunction adds its conditions to the same match scope.
+                if let ConditionNode::All(parts) = condition.0.as_ref() {
+                    clauses.extend(parts);
+                } else {
+                    condition.visit_reads(false, &mut |owner, field, _| visit(owner, field));
+                }
+            }
+        }
+        for (thing, field) in fields {
+            check_attribute(thing, field, earlier, builder)?;
+        }
+    }
+    Ok(())
+}
+
 impl StatementReads {
     pub(super) fn new(
         flatten: &mut Flatten,
@@ -177,14 +240,18 @@ impl StatementReads {
         writing: bool,
     ) -> Result<Self, Diagnostic> {
         let mut uses = Self::default();
-        let mut reads: Vec<_> = std::iter::once((node.stages.len(), Reads::result(&node.shape)))
-            .chain(
-                node.stages
-                    .iter()
-                    .enumerate()
-                    .map(|(i, s)| (i, Reads::stage(s))),
-            )
+        let mut reads: Vec<_> = node
+            .stages
+            .iter()
+            .map(Reads::stage)
+            .chain(std::iter::once(Reads::result(&node.shape)))
+            .enumerate()
             .collect();
+        if writing {
+            check_conditions(node, &reads, &mut flatten.builder)?;
+        }
+        // Record the answer's columns first, then the stages in order.
+        reads.rotate_right(1);
         let matched = |thing: &Thing| matches!(thing.root.as_ref(), Root::Matched { .. });
         let anchor = reads
             .iter()
