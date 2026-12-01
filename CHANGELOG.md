@@ -48,6 +48,26 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   lists the replacements. Other C entries in this section that
   describe the 2.x calls predate this change.
 
+- Rust plans are typed step values. Generated models give the steps
+  (`Item::get("I1")`, `Item::all()`, `Item::exact()`, `where_`,
+  `Item::insert("M1").price(3)`, `Item::put`, `Item::insert_many`,
+  `item.set(Item::STOCK, item.stock() - 1)`, `item.delete()`),
+  `select((&a, &b))` answers tuples of models or scalar field values,
+  and `db.read(plan)`, `db.write(plan)` or a typed transaction block
+  (`db.write_transaction()`, `tx.stage(plan)?`) fire them. Reads
+  include subtypes; `Item::exact()` reads one concrete type and
+  `Item::subtypes()` is gone. A standalone `Item::put(..)` answers
+  `Vec<Item>`; `.one()` requires exactly one. The entity and relation
+  managers (`db.entities::<Item>()`), the query session (`db.query()`),
+  recorded plans (`Plan::build`), the staged `Transaction` and
+  `Pending` answers, lifecycle hooks (`EntityManager::add_hook`) and
+  `#[derive(SelectedRow)]` are no longer part of the public Rust API;
+  they remain only as hidden items (`__legacy`) for the compatibility
+  suites. The "Rust plans as step values" section of the "Upgrading to
+  3.0" guide lists the replacements. Other Rust entries in this
+  section that describe managers, sessions or recorded plans predate
+  this change.
+
 - `QueryPattern::Links` gains `include_subtypes: bool`. Rust code that
   builds the variant with a struct literal sets it (`false` keeps the
   exact meaning), and a match on the variant without `..` names it. In
