@@ -111,7 +111,7 @@ fn a_rebased_insert_and_its_original_both_reach_the_new_join() {
 }
 
 #[test]
-fn a_shared_checkpoint_with_an_old_duplicate_adds_only_the_private_steps() {
+fn a_shared_checkpoint_with_an_old_duplicate_refuses_the_apply_route() {
     let mut h = History::default();
     let root = h.make(None, "root", COMPANY);
     let a = data_node(&mut h, &[&root], "0002_a", &[("first", insert("company"))]);
@@ -131,25 +131,15 @@ fn a_shared_checkpoint_with_an_old_duplicate_adds_only_the_private_steps() {
         "0005_q",
         &[("q", insert("company"))],
     );
-    let merged = pair(&h, &p, &q, "final", COMPANY, &[]).unwrap();
-    let [left, right] = merged.arms() else {
-        panic!("each head needs the other's private insert")
-    };
-    assert_eq!(step_ids(left.manifest()), ["t0-q"]);
-    assert_eq!(step_ids(right.manifest()), ["t0-p"]);
+    let error = pair(&h, &p, &q, "final", COMPANY, &[])
+        .unwrap_err()
+        .diagnostic();
+    assert_eq!(code(&error), "migration_apply_duplicate_effect");
     let graph = h.graph();
-    let path = graph
-        .plan_apply(&BTreeSet::new(), &BTreeSet::from([id(&checkpoint)]))
-        .unwrap();
-    let copies = path
-        .iter()
-        .flat_map(|id| graph.manifest(id).unwrap().steps())
-        .filter(|s| s.id().as_str().ends_with("-second"))
-        .count();
-    assert_eq!(
-        copies, 2,
-        "the duplicate was already in the common checkpoint"
-    );
+    let error = graph
+        .plan_apply(&BTreeSet::new(), &[id(&checkpoint)].into())
+        .unwrap_err();
+    assert_eq!(code(&error), "migration_apply_duplicate_effect");
 }
 
 #[test]

@@ -1,11 +1,7 @@
 //! Count independently observable effects along both entries of each old join.
 use super::*;
+use duplicate_effect_history::{copy_name, seed};
 use type_bridge_contract::id::AttributeId;
-use type_bridge_contract::migration_backfill::{
-    AttributeBackfillPlan, BackfillPartition, BackfillReverseProgram,
-};
-use type_bridge_contract::migration_data::{DataProgram, DataStep};
-use type_bridge_contract::query_plan::TypeMatchMode;
 use type_bridge_contract::reserved::{DATA_STEP_ENTITY, DATA_STEP_KEY};
 use type_bridge_orm::session::backend::QueryResult;
 use type_bridge_schema_migration::{
@@ -36,28 +32,6 @@ fn model(entities: &str) -> DeclaredSchema {
     model_with_destination(entities, "new-name")
 }
 
-fn seed(tag: &str) -> MigrationStep {
-    let (insert, delete) = if tag == "base" {
-        (
-            "insert $p isa person, has uid \"1\", has old-name \"Ada\";".into(),
-            "match $p isa person; delete $p;".into(),
-        )
-    } else {
-        (
-            format!("insert $t isa trace, has tag \"{tag}\";"),
-            format!("match $t isa trace, has tag \"{tag}\"; delete $t;"),
-        )
-    };
-    MigrationStep::Data(
-        DataStep::new(
-            MigrationStepId::new("seed").unwrap(),
-            DataProgram::Typeql { text: insert },
-            Some(DataProgram::Typeql { text: delete }),
-        )
-        .unwrap(),
-    )
-}
-
 fn authored(name: &str, parent: Option<&Manifest>, to: &DeclaredSchema, tag: &str) -> Manifest {
     let empty = declared_facts(vec![]);
     let from = parent.map_or(&empty, Manifest::target_schema);
@@ -69,32 +43,15 @@ fn authored(name: &str, parent: Option<&Manifest>, to: &DeclaredSchema, tag: &st
             .steps()
             .to_vec()
     };
-    steps.push(seed(tag));
+    steps.push(seed(tag, "seed"));
     if tag == "team" {
-        steps.push(copy_name(to, "new-name"));
+        steps.push(copy_name(to, "new-name", &context()));
     }
     build_verified_manifest(
         SchemaMigrationDraft::new(migration_id(name), parents, steps).unwrap(),
         (from, &context()),
     )
     .unwrap()
-}
-
-fn copy_name(to: &DeclaredSchema, destination: &str) -> MigrationStep {
-    let plan = AttributeBackfillPlan::new(
-        entity_id("person"),
-        AttributeId::new("old-name").unwrap(),
-        AttributeId::new(destination).unwrap(),
-        TypeMatchMode::Isa,
-        BackfillPartition::new(1, AttributeId::new("uid").unwrap()).unwrap(),
-        managed_schema_state(to, &context())
-            .unwrap()
-            .managed_semantic_schema()
-            .clone(),
-        Some(BackfillReverseProgram::RemoveEqualCopiedDestination),
-    )
-    .unwrap();
-    MigrationStep::backfill(MigrationStepId::new("fill").unwrap(), plan).unwrap()
 }
 
 fn merge(
@@ -184,9 +141,12 @@ async fn check_state(
             if let Some(data) = step.as_data() {
                 let tag = ["base", "company", "team", "x", "y"]
                     .into_iter()
-                    .find(|tag| seed(tag).as_data().unwrap().forward() == data.forward())
+                    .find(|tag| seed(tag, "seed").as_data().unwrap().forward() == data.forward())
                     .unwrap();
-                assert_eq!(seed(tag).as_data().unwrap().reverse(), data.reverse());
+                assert_eq!(
+                    seed(tag, "seed").as_data().unwrap().reverse(),
+                    data.reverse()
+                );
                 ledger_tags.push(tag);
                 expected_keys.push(vec![
                     "runner-live-scope".to_owned(),
@@ -423,7 +383,10 @@ fn bonus_history() -> [Manifest; 8] {
         SchemaMigrationDraft::new(
             migration_id("0004_bonus"),
             vec![east.id().clone()],
-            vec![seed("bonus"), copy_name(&schema, "copy-0")],
+            vec![
+                seed("bonus", "seed"),
+                copy_name(&schema, "copy-0", &context()),
+            ],
         )
         .unwrap(),
         (&schema, &context()),
@@ -572,15 +535,16 @@ fn a_split_frontier_cannot_enter_an_unapplied_arm_or_request_it_directly() {
             .code(),
         ErrorCode::MIGRATION_APPLY_JOIN_UNREACHABLE
     );
-    // If one arm is already in the ledger along with the other original
-    // head, the join adds no steps and rollback needs only the join.
+    // An old ledger holding both the arm and the head it copied already
+    // contains the duplicate, even though the join adds no steps.
     let mut held = on_arm;
     held.extend(plan_to(&[&follow]));
     assert_eq!(
         graph
             .plan_apply(&held, &BTreeSet::from([join.id().clone()]))
-            .unwrap(),
-        [join.id().clone()]
+            .unwrap_err()
+            .code(),
+        ErrorCode::MIGRATION_APPLY_DUPLICATE_EFFECT
     );
 }
 
@@ -704,4 +668,113 @@ pub(super) async fn bonus_routes() {
         journal.delete_database().await.unwrap();
         managed.delete_database().await.unwrap();
     }
+}
+
+// Both databases store their rows and markers as entities. Include every
+// entity's IID and attributes so a lease or journal update is visible too.
+async fn snapshot(db: &Database) -> (String, Vec<serde_json::Value>) {
+    let schema = db.schema_text().await.unwrap();
+    let mut rows = if schema.contains("entity ") {
+        documents(db, r#"match entity $t; $e isa! $t; fetch { "id": iid($e), "type": label($t), "attributes": { $e.* } };"#).await
+    } else {
+        vec![]
+    };
+    rows.sort_by(|a, b| a["id"].as_str().unwrap().cmp(b["id"].as_str().unwrap()));
+    (schema, rows)
+}
+
+pub(super) enum Applied {
+    Empty,
+    Team,
+    TeamBeforeImport,
+    CompanyAfterJoinRollback,
+}
+
+pub(super) async fn refuse_duplicate(start: Applied, targets: &[&str]) {
+    use duplicate_effect_history::{history, id};
+    let joins = if targets.contains(&"0003_y") {
+        &["x", "y"][..]
+    } else {
+        &["x"][..]
+    };
+    let graph = history(&context(), joins, ["seed"; 3]);
+    let dir = TempDirectory::new();
+    let mut approvals = vec![];
+    for (_, m) in graph.manifests() {
+        write_manifest(dir.path(), m);
+        approvals.push(MigrationApplyApproval::for_manifest(m).unwrap());
+    }
+    let (managed, journal) = databases().await;
+    let runner = TypeDbMigrationRunner::new(
+        managed.clone(),
+        journal.clone(),
+        declared_facts(vec![]),
+        context(),
+        SchemaLoweringBinding::for_context(&context()).unwrap(),
+        MigrationSafetyPolicy::default_policy(),
+    );
+    let pre = match start {
+        Applied::Empty => &[][..],
+        Applied::Team | Applied::TeamBeforeImport => &["0002_team"],
+        Applied::CompanyAfterJoinRollback => &["0002_company", "0003_x"][..],
+    };
+    for name in pre {
+        apply(
+            &runner,
+            dir.path(),
+            graph.manifest(&id(name)).unwrap(),
+            &approvals,
+        )
+        .await;
+    }
+    let holder = LeaseHolderId::new("refusal").unwrap();
+    if matches!(start, Applied::CompanyAfterJoinRollback) {
+        runner
+            .rollback(dir.path(), &[id("0003_x")].into(), &holder, &[])
+            .await
+            .unwrap();
+    }
+    let old = managed.derived_legacy_journal_database();
+    let frozen = if matches!(start, Applied::TeamBeforeImport) {
+        let held = ["0001_base", "0002_team"].map(|name| graph.manifest(&id(name)).unwrap());
+        adopted_history::seed_frozen_journal(&managed, &context(), &held).await;
+        journal.delete_database().await.unwrap();
+        journal.create_database().await.unwrap();
+        Some(snapshot(&old).await)
+    } else {
+        None
+    };
+    let before = (snapshot(&managed).await, snapshot(&journal).await);
+    let target = MigrationApplyTarget::Explicit(targets.iter().map(|n| id(n)).collect());
+    let result = runner.apply(dir.path(), &target, &holder, &approvals).await;
+    let after = (snapshot(&managed).await, snapshot(&journal).await);
+    let frozen_after = if frozen.is_some() {
+        let rows = snapshot(&old).await;
+        old.delete_database().await.unwrap();
+        Some(rows)
+    } else {
+        None
+    };
+    journal.delete_database().await.unwrap();
+    managed.delete_database().await.unwrap();
+    let Err(MigrationDirectoryApplyError::Diagnostic(error)) = result else {
+        panic!("{result:?}")
+    };
+    assert_eq!(error.code(), ErrorCode::MIGRATION_APPLY_DUPLICATE_EFFECT);
+    assert_eq!(frozen_after, frozen);
+    assert_eq!(after, before);
+    let ((_, data), (_, journal)) = before;
+    let count = |label: &str| data.iter().filter(|r| r["type"] == label).count();
+    let markers = count(DATA_STEP_ENTITY);
+    let traces = count("trace");
+    assert_eq!(traces, pre.len());
+    assert_eq!(markers, traces + usize::from(!pre.is_empty()));
+    assert_eq!(
+        journal.is_empty(),
+        matches!(start, Applied::Empty | Applied::TeamBeforeImport)
+    );
+    eprintln!(
+        "{targets:?} refused: {markers} markers, {traces} trace rows, {} journal entities unchanged",
+        journal.len()
+    );
 }

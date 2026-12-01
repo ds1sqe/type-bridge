@@ -755,6 +755,13 @@ that is a [merge arm](#merge-arms), then walk down from each target:
   An empty frontier admits every parent;
 - at any other manifest, continue through every parent.
 
+Across the already applied and planned manifests together, each ordinary
+data step or backfill may occur at most once. An ordinary migration supplies
+its own steps. An arm supplies the origins in the other inputs' lineages
+that its own input lacks. If two migrations supply the same origin, the
+planner refuses with `migration_apply_duplicate_effect` and names the
+original migration and step and both supplying migrations.
+
 The visited manifests not in `A` run in the deterministic topological order
 of discovery. A target outside history is
 `migration_history_unknown_apply_target`. Before any I/O the planner chains
@@ -1050,8 +1057,8 @@ For a merge, determine what the receiving head still needs before copying
 steps. An effect is a data step or backfill, identified by the ordinary
 migration ID and local step ID that first defined it. Equal programs in
 distinct ordinary migrations, including rebased migrations, have distinct
-origins. Merge checks the history it copies for duplicate effects. It
-does not audit the history both heads already share.
+origins. Merge proves the history it copies. Its [apply previews](#apply) also check
+the complete routes from genesis and both heads for duplicate origins.
 
 1. Prove earlier joins required by the unshared histories, ancestors first.
    On **each** entry the input and its arm together must supply the union of

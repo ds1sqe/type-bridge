@@ -691,6 +691,7 @@ export type ErrorCode =
   | "migration_apply_assertion_before_data"
   | "migration_apply_capability_context_mismatch"
   | "migration_apply_divergent_frontier"
+  | "migration_apply_duplicate_effect"
   | "migration_apply_group_assertion_mismatch"
   | "migration_apply_group_orphan_assertion"
   | "migration_apply_group_source_state_mismatch"

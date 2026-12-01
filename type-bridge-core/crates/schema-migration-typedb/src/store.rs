@@ -2091,9 +2091,21 @@ impl<'a> TypeDbMigrationStore<'a> {
         scope: &ExecutionScope,
         holder: &LeaseHolderId,
     ) -> Result<Ledger, Diagnostic> {
+        let applied = load_rows(transaction, scope, Some(APPLIED_RECORD_KIND)).await?;
+        let rolled_back = load_rows(transaction, scope, Some(ROLLED_BACK_RECORD_KIND)).await?;
+        self.decode_ledger_rows(scope, holder, applied, rolled_back)
+    }
+
+    fn decode_ledger_rows(
+        &self,
+        scope: &ExecutionScope,
+        holder: &LeaseHolderId,
+        applied_rows: Vec<StoredRow>,
+        retired_rows: Vec<StoredRow>,
+    ) -> Result<Ledger, Diagnostic> {
         let mut unmatched = Vec::new();
         let mut applied = Vec::new();
-        for row in load_rows(transaction, scope, Some(APPLIED_RECORD_KIND)).await? {
+        for row in applied_rows {
             let fence = persisted_fence(&row.payload, APPLIED_RECORD_KIND)?;
             let historical = MigrationLease::new(scope.clone(), holder.clone(), fence);
             let mut decoded = None;
@@ -2116,7 +2128,7 @@ impl<'a> TypeDbMigrationStore<'a> {
             }
         }
         let mut rolled_back = Vec::new();
-        for row in load_rows(transaction, scope, Some(ROLLED_BACK_RECORD_KIND)).await? {
+        for row in retired_rows {
             let fence = persisted_fence(&row.payload, ROLLED_BACK_RECORD_KIND)?;
             let historical = MigrationLease::new(scope.clone(), holder.clone(), fence);
             let mut decoded = None;
@@ -2682,6 +2694,8 @@ struct ManagedControlSnapshot {
 }
 
 struct StoredRow {
+    kind: String,
+    digest: String,
     key: String,
     payload: Vec<u8>,
     sequence: JournalSequence,
@@ -3012,6 +3026,8 @@ fn parse_stored_row(document: Value) -> Result<StoredRow, Diagnostic> {
         ));
     }
     Ok(StoredRow {
+        kind,
+        digest,
         key,
         payload,
         sequence: JournalSequence::new(canonical_u64(&required_scalar(&document, "sequence")?)?)?,

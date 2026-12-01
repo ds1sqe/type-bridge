@@ -763,6 +763,7 @@ codes! {
     MIGRATION_APPLY_ASSERTION_BEFORE_DATA = "migration_apply_assertion_before_data", InvalidContract, "assertion evidence cannot precede a data step";
     MIGRATION_APPLY_CAPABILITY_CONTEXT_MISMATCH = "migration_apply_capability_context_mismatch", InvalidContract, "schema and lowering contexts must expose the same capability set";
     MIGRATION_APPLY_DIVERGENT_FRONTIER = "migration_apply_divergent_frontier", Integrity, "applied frontier does not identify one exact managed schema state";
+    MIGRATION_APPLY_DUPLICATE_EFFECT = "migration_apply_duplicate_effect", Integrity, "two migrations in the apply outcome supply the same ordinary effect";
     MIGRATION_APPLY_GROUP_ASSERTION_MISMATCH = "migration_apply_group_assertion_mismatch", Integrity, "validated assertion evidence differs from its persisted step";
     MIGRATION_APPLY_GROUP_ORPHAN_ASSERTION = "migration_apply_group_orphan_assertion", InvalidContract, "transaction grouping ended with assertions that have no schema delta";
     MIGRATION_APPLY_GROUP_SOURCE_STATE_MISMATCH = "migration_apply_group_source_state_mismatch", Integrity, "validated assertion source differs from the following delta source";

@@ -1,3 +1,5 @@
+#[path = "../../../../tests/support/duplicate_effect_history.rs"]
+mod duplicate_effect_history;
 #[path = "../../../../tests/support/historical_manifest.rs"]
 mod historical_manifest;
 use historical_manifest::historical_manifest;
@@ -3084,4 +3086,32 @@ async fn killed_schema_group_resumes_before_or_after_commit() {
         );
         assert!(verified.unwrap().is_clean(), "resumed history is coherent");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an isolated TypeDB database pair"]
+async fn data_only_arm_frontier_then_ordinary_target() {
+    merge_smoke::refuse_duplicate(
+        merge_smoke::Applied::CompanyAfterJoinRollback,
+        &["0002_team"],
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an isolated TypeDB database pair"]
+async fn explicit_pair_from_one_input() {
+    merge_smoke::refuse_duplicate(merge_smoke::Applied::Empty, &["0002_team", "0003_x"]).await;
+    for basis in [
+        merge_smoke::Applied::Team,
+        merge_smoke::Applied::TeamBeforeImport,
+    ] {
+        merge_smoke::refuse_duplicate(basis, &["0002_company", "0003_x"]).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an isolated TypeDB database pair"]
+async fn explicit_two_joins() {
+    merge_smoke::refuse_duplicate(merge_smoke::Applied::Empty, &["0003_x", "0003_y"]).await;
 }

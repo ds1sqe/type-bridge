@@ -1214,6 +1214,10 @@ impl SchemaAuthority {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/support/duplicate_effect_history.rs"]
+mod duplicate_effect_history;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::Value;
@@ -1351,6 +1355,28 @@ mod tests {
 
     fn canonical(value: &Value) -> &'static str {
         leak(to_canonical_json(value).unwrap())
+    }
+
+    #[test]
+    fn preview_apply_refuses_an_input_and_the_join_that_copies_it() {
+        use duplicate_effect_history::{MODEL, history, id};
+        let scope = "rust-migration-catalog";
+        let package = generated_package(MODEL, scope);
+        let context = ManagedDeltaContext::new(
+            ManagedScopeId::new(scope).unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+            type_bridge_schema_migration::migration_runtime_capability_vocabulary().unwrap(),
+        );
+        let bundle =
+            VerifiedMigrationHistoryBundle::from_graph(&history(&context, &["x"], ["seed"; 3]))
+                .unwrap();
+        let catalog = package
+            .open_migration_catalog(&encode_verified_migration_history_bundle(&bundle).unwrap())
+            .unwrap();
+        let error = catalog
+            .preview_apply([], Some(vec![id("0002_team"), id("0003_x")]))
+            .unwrap_err();
+        assert_eq!(error.code(), ErrorCode::MIGRATION_APPLY_DUPLICATE_EFFECT);
     }
 
     #[test]

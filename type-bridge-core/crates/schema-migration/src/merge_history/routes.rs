@@ -87,6 +87,54 @@ impl MigrationHistoryGraph {
     pub(crate) fn is_merge_arm(&self, m: &Manifest) -> bool {
         owning_join(self, m).is_some()
     }
+
+    fn ordinary_effects<'a>(&self, lineage: impl IntoIterator<Item = &'a MigrationId>) -> Effects {
+        lineage
+            .into_iter()
+            .map(|id| self.manifest(id).expect("verified history edge"))
+            .filter(|m| !self.is_merge_arm(m))
+            .flat_map(|m| {
+                m.steps().iter().filter(|s| is_effect(s)).map(|s| Origin {
+                    migration_id: m.id().clone(),
+                    step_id: s.id().clone(),
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn check_apply_effects(&self, outcome: &Ids) -> Result<(), Diagnostic> {
+        let mut copies = BTreeMap::new();
+        for id in outcome {
+            let node = self.manifest(id).expect("validated apply outcome");
+            let Some(join) = owning_join(self, node) else {
+                continue;
+            };
+            // The join includes all input lineages. Arms and the step-free
+            // join contribute no ordinary origins of their own.
+            let joined = self.lineage(join.id());
+            let receiver = self.lineage(&node.parents()[0]);
+            for origin in self.ordinary_effects(joined.difference(&receiver)) {
+                let other = if outcome.contains(&origin.migration_id) {
+                    Some(&origin.migration_id)
+                } else {
+                    copies.insert(origin.clone(), id)
+                };
+                if let Some(other) = other {
+                    let (source, step) =
+                        (display_id(&origin.migration_id), origin.step_id.as_str());
+                    let nodes = [display_id(other), display_id(id)];
+                    return Err(Diagnostic::new(
+                        ErrorCode::MIGRATION_APPLY_DUPLICATE_EFFECT,
+                        format!("{} and {} both supply {source}/{step}", nodes[0], nodes[1]),
+                    )
+                    .with_detail("origin", source)
+                    .with_detail("step", step.to_owned())
+                    .with_detail("migrations", nodes.to_vec()));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl<'g> Routes<'g> {
@@ -169,20 +217,6 @@ impl<'g> Routes<'g> {
         entries
     }
 
-    fn ordinary_effects(&self, lineage: &Ids) -> Effects {
-        lineage
-            .iter()
-            .map(|id| self.get(id))
-            .filter(|m| !self.is_arm(m))
-            .flat_map(|m| {
-                m.steps().iter().filter(|s| is_effect(s)).map(|s| Origin {
-                    migration_id: m.id().clone(),
-                    step_id: s.id().clone(),
-                })
-            })
-            .collect()
-    }
-
     /// A common checkpoint needs no copies. Verify each join that can
     /// contribute exclusive work, including either entry of its donor joins.
     pub fn prove_inputs(
@@ -237,7 +271,7 @@ impl<'g> Routes<'g> {
             .iter()
             .map(|id| {
                 let ancestors = self.graph.lineage(id);
-                let effects = self.ordinary_effects(&ancestors);
+                let effects = self.graph.ordinary_effects(&ancestors);
                 (id, ancestors, effects)
             })
             .collect();
@@ -260,7 +294,7 @@ impl<'g> Routes<'g> {
                         continue;
                     }
                     if self.both_require(checkpoint, a, b, left, right) {
-                        let proven = self.ordinary_effects(&self.graph.lineage(checkpoint));
+                        let proven = self.graph.ordinary_effects(&self.graph.lineage(checkpoint));
                         shared.retain(|e| !proven.contains(e));
                         if shared.is_empty() {
                             break;
@@ -353,8 +387,8 @@ impl<'g> Routes<'g> {
             arm,
             steps,
             &actual,
-            &self.ordinary_effects(&self.graph.lineage(receiver)),
-            &self.ordinary_effects(&self.graph.lineage(donor)),
+            &self.graph.ordinary_effects(&self.graph.lineage(receiver)),
+            &self.graph.ordinary_effects(&self.graph.lineage(donor)),
         )?;
         let mut expected = Vec::new();
         for replay in path {
@@ -381,7 +415,7 @@ impl<'g> Routes<'g> {
         }
         let path = if frontier.len() <= 1 {
             self.graph
-                .plan_apply(common, &Ids::from([donor.clone()]))?
+                .apply_route(common, &Ids::from([donor.clone()]))?
                 .iter()
                 .map(Replay::whole)
                 .collect()
@@ -458,7 +492,7 @@ impl<'g> Routes<'g> {
         if &inputs == common {
             return Ok(Vec::new());
         }
-        let wanted = self.ordinary_effects(common);
+        let wanted = self.graph.ordinary_effects(common);
         let state =
             state_digests(&managed_schema_state(base, self.context).map_err(delta_diagnostic)?);
         for (input, arm) in entries {
@@ -466,7 +500,7 @@ impl<'g> Routes<'g> {
             if !covered.is_subset(common) {
                 continue;
             }
-            let mut effects = self.ordinary_effects(&covered);
+            let mut effects = self.graph.ordinary_effects(&covered);
             if input == arm.id() {
                 if &covered == common
                     && effects == wanted

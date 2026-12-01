@@ -2002,12 +2002,10 @@ fn an_ordinary_migration_requiring_both_joins_cannot_assume_the_seed_ran_once() 
         .unwrap()
         .into_iter()
         .collect();
-    let plan = graph
+    let error = graph
         .plan_apply(&at_b, &BTreeSet::from([id(&both)]))
-        .unwrap();
-    for arm in ["0004_p-arm-1", "0004_q-arm-1"] {
-        assert!(plan.contains(&id(arm)));
-    }
+        .unwrap_err();
+    assert_eq!(code(&error), "migration_apply_duplicate_effect");
     let sibling = h.make(Some("0004_q"), "site", COMPANY_TEAM_SITE);
     let err = pair(&h, &both, &sibling, "z", COMPANY_TEAM_SITE, &[])
         .unwrap_err()

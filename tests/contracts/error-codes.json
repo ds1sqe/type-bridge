@@ -3387,6 +3387,11 @@
     },
     {
       "category": "integrity",
+      "code": "migration_apply_duplicate_effect",
+      "message": "two migrations in the apply outcome supply the same ordinary effect"
+    },
+    {
+      "category": "integrity",
       "code": "migration_apply_group_assertion_mismatch",
       "message": "validated assertion evidence differs from its persisted step"
     },

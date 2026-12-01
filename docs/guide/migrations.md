@@ -308,7 +308,7 @@ If a merge refuses:
 - **An arm's copies differ from its donors, or its route misses or
   repeats an effect** (`migration_merge_join_provenance_unverified`).
   Regenerate the affected merge if it is unpublished. Merge checks the
-  work it copies. It does not audit history both heads already share.
+  work it copies and previews the complete apply routes.
 
 Before replacing **applied** history, roll back the discarded join, its
 applied arm and all applied descendants in every affected environment.

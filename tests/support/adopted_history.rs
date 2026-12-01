@@ -64,8 +64,6 @@ pub async fn seed(
     source: &str,
 ) {
     let journal = managed.derived_legacy_journal_database();
-    journal.create_database().await.unwrap();
-    let journal = &journal;
     let scope = context.scope_id().as_str();
     let authority =
         parse_adopted_genesis_authority(DocumentId::new("adopted.typeql").unwrap(), source)
@@ -92,20 +90,6 @@ pub async fn seed(
     ] {
         execute(managed, schema, TxType::Schema).await;
     }
-    execute(journal, JOURNAL_CONTROL_SCHEMA_TYPEQL, TxType::Schema).await;
-    let lease = MigrationLease::new(
-        ExecutionScope::new(context.scope_id().clone()),
-        LeaseHolderId::new("completed-adoption").unwrap(),
-        ExecutionFence::new(1).unwrap(),
-    );
-    let record = AppliedRecord::from_verified_manifest_contract(&lease, bridge).unwrap();
-    let payload = to_canonical_json(&json!({
-        "fence": 1, "format": "typebridge.migration-execution-record/v1", "kind": "applied",
-        "manifest_digest": record.manifest_digest().to_hex(), "migration_id": record.migration_id(), "scope": scope,
-        "source_declared": record.source_declared().as_fingerprint(), "source_semantics": record.source_semantics().as_fingerprint(),
-        "target_declared": record.target_declared().as_fingerprint(), "target_semantics": record.target_semantics().as_fingerprint(),
-    })).unwrap();
-    let digest = format!("{:x}", Sha256::digest(&payload));
     let literal = |value: &str| serde_json::to_string(value).unwrap();
     let control = format!(
         "insert $control isa typebridge-internal-v2-migration-control, has typebridge-internal-v2-control-scope {}, has typebridge-internal-v2-lease-fence \"1\", has typebridge-internal-v2-lease-state \"free\"",
@@ -115,14 +99,51 @@ pub async fn seed(
     execute(managed, &format!("insert $legacy isa type_bridge_migration, has migration_id \"example:0001_initial\", has migration_app_label \"example\", has migration_name \"0001_initial\", has migration_applied_at 1970-01-01T00:00:00.000000000, has migration_checksum \"{}\";", "11".repeat(8)), TxType::Write).await;
     execute(managed, &format!("insert $anchor isa typebridge-internal-v2-legacy-cutover, has typebridge-internal-v2-legacy-cutover-key \"typebridge-legacy-cutover-anchor/v1\", has typebridge-internal-v2-legacy-cutover-scope {}, has typebridge-internal-v2-legacy-cutover-fingerprint \"{anchor}\";", literal(scope)), TxType::Write).await;
     execute(managed, &format!("insert $sentinel isa type_bridge_migration, has migration_id \"type_bridge_v2_internal:__legacy_writer_cutover__\", has migration_app_label \"type_bridge_v2_internal\", has migration_name \"__legacy_writer_cutover__\", has migration_applied_at 1970-01-01T00:00:00.000000000, has migration_checksum \"{anchor}\";"), TxType::Write).await;
+    seed_frozen_journal(managed, context, &[bridge]).await;
+}
+
+pub async fn seed_frozen_journal(
+    managed: &Database,
+    context: &ManagedDeltaContext,
+    applied: &[&VerifiedSchemaMigrationManifest],
+) {
+    let journal = managed.derived_legacy_journal_database();
+    journal.create_database().await.unwrap();
+    execute(&journal, JOURNAL_CONTROL_SCHEMA_TYPEQL, TxType::Schema).await;
+    let scope = context.scope_id().as_str();
+    let literal = |value: &str| serde_json::to_string(value).unwrap();
+    let control = format!(
+        "insert $control isa typebridge-internal-v2-migration-control, has typebridge-internal-v2-control-scope {}, has typebridge-internal-v2-lease-fence \"1\", has typebridge-internal-v2-lease-state \"free\"",
+        literal(scope)
+    );
     execute(
-        journal,
-        &format!("{control}, has typebridge-internal-v2-next-sequence \"1\";"),
+        &journal,
+        &format!(
+            "{control}, has typebridge-internal-v2-next-sequence \"{}\";",
+            applied.len()
+        ),
         TxType::Write,
     )
     .await;
-    execute(journal, &format!("insert $owner isa typebridge-internal-v2-journal-owner, has typebridge-internal-v2-journal-owner-key \"typebridge-journal-owner/v1\", has typebridge-internal-v2-journal-owner-managed-database {}, has typebridge-internal-v2-journal-owner-managed-scope {};", literal(managed.database_name()), literal(scope)), TxType::Write).await;
-    execute(journal, &format!("insert $record isa typebridge-internal-v2-migration-journal, has typebridge-internal-v2-record-key {}, has typebridge-internal-v2-control-scope {}, has typebridge-internal-v2-record-sequence \"1\", has typebridge-internal-v2-record-kind \"applied\", has typebridge-internal-v2-record-payload {}, has typebridge-internal-v2-record-payload-digest \"{digest}\";", literal(&format!("{scope}#1")), literal(scope), literal(std::str::from_utf8(&payload).unwrap())), TxType::Write).await;
+    execute(&journal, &format!("insert $owner isa typebridge-internal-v2-journal-owner, has typebridge-internal-v2-journal-owner-key \"typebridge-journal-owner/v1\", has typebridge-internal-v2-journal-owner-managed-database {}, has typebridge-internal-v2-journal-owner-managed-scope {};", literal(managed.database_name()), literal(scope)), TxType::Write).await;
+
+    let lease = MigrationLease::new(
+        ExecutionScope::new(context.scope_id().clone()),
+        LeaseHolderId::new("completed-adoption").unwrap(),
+        ExecutionFence::new(1).unwrap(),
+    );
+    for (index, manifest) in applied.iter().enumerate() {
+        let sequence = index + 1;
+        let record = AppliedRecord::from_verified_manifest_contract(&lease, manifest).unwrap();
+        let payload = to_canonical_json(&json!({
+        "fence": 1, "format": "typebridge.migration-execution-record/v1", "kind": "applied",
+        "manifest_digest": record.manifest_digest().to_hex(), "migration_id": record.migration_id(), "scope": scope,
+        "source_declared": record.source_declared().as_fingerprint(), "source_semantics": record.source_semantics().as_fingerprint(),
+        "target_declared": record.target_declared().as_fingerprint(), "target_semantics": record.target_semantics().as_fingerprint(),
+    })).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&payload));
+        execute(&journal, &format!("insert $record isa typebridge-internal-v2-migration-journal, has typebridge-internal-v2-record-key {}, has typebridge-internal-v2-control-scope {}, has typebridge-internal-v2-record-sequence \"{sequence}\", has typebridge-internal-v2-record-kind \"applied\", has typebridge-internal-v2-record-payload {}, has typebridge-internal-v2-record-payload-digest \"{digest}\";", literal(&format!("{scope}#{sequence}")), literal(scope), literal(std::str::from_utf8(&payload).unwrap())), TxType::Write).await;
+    }
 }
 
 /// Released 2.x writers stay fenced: import and later migrations keep the

@@ -427,6 +427,20 @@ impl MigrationHistoryGraph {
         applied: &BTreeSet<MigrationId>,
         targets: &BTreeSet<MigrationId>,
     ) -> Result<Vec<MigrationId>, Diagnostic> {
+        let route = self.apply_route(applied, targets)?;
+        let mut outcome = applied.clone();
+        outcome.extend(route.iter().cloned());
+        self.check_apply_effects(&outcome)?;
+        Ok(route)
+    }
+
+    /// Merge also uses the walk to schedule donors from a logical common
+    /// lineage, which can contain alternate entries never applied together.
+    pub(crate) fn apply_route(
+        &self,
+        applied: &BTreeSet<MigrationId>,
+        targets: &BTreeSet<MigrationId>,
+    ) -> Result<Vec<MigrationId>, Diagnostic> {
         for target in targets {
             if self.manifest(target).is_some_and(|m| self.is_merge_arm(m)) {
                 return Err(Diagnostic::new(

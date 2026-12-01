@@ -808,7 +808,7 @@ impl TypeDbMigrationRunner {
         let import_binding = self.legacy_import_binding(graph, adopted_authority.as_deref())?;
         let store = TypeDbMigrationStore::new(&self.execution_binding, catalog)?
             .with_import_binding(import_binding);
-        self.validate_pending_data_read_only(&store, graph, target)
+        self.validate_pending_apply_read_only(&store, graph, target)
             .await?;
         store.ensure_control_schema().await?;
 
@@ -925,7 +925,7 @@ impl TypeDbMigrationRunner {
         let import_binding = self.legacy_import_binding(&graph, adopted_authority.as_deref())?;
         let store = TypeDbMigrationStore::new(&self.execution_binding, catalog)?
             .with_import_binding(import_binding);
-        self.validate_pending_data_read_only(
+        self.validate_pending_apply_read_only(
             &store,
             &graph,
             &MigrationApplyTarget::Explicit(BTreeSet::from([bridge.id().clone()])),
@@ -1257,51 +1257,33 @@ impl TypeDbMigrationRunner {
 
     // Reporting-grade history is only a preflight filter. Execution reloads
     // the authoritative basis and validates the selected plan under its lease.
-    async fn validate_pending_data_read_only(
+    async fn validate_pending_apply_read_only(
         &self,
         store: &TypeDbMigrationStore<'_>,
         graph: &MigrationHistoryGraph,
         target: &MigrationApplyTarget,
     ) -> Result<(), Diagnostic> {
-        if !graph.manifests().any(|(_, manifest)| {
-            manifest.steps().iter().any(|step| {
-                step.as_data().is_some_and(|data| {
+        if !graph.manifests().any(|(_, m)| {
+            m.is_join()
+                || m.steps().iter().filter_map(|s| s.as_data()).any(|d| {
                     matches!(
-                        data.forward(),
+                        d.forward(),
                         type_bridge_contract::migration_data::DataProgram::User { .. }
                     )
                 })
-            })
         }) {
             return Ok(());
         }
         let scope = ExecutionScope::new(self.context.scope_id().clone());
-        let basis = if self
-            .journal_database
-            .database_exists()
-            .await
-            .map_err(crate::provider::map_orm_error)?
-        {
-            match store.load_applied_read_only(&scope).await {
-                Ok(entries) => entries
-                    .iter()
-                    .map(|entry| entry.record().migration_id().clone())
-                    .collect(),
-                // Frozen histories cannot contain User programs. Until import
-                // completes, checking their whole selected closure is sufficient.
-                Err(error)
-                    if matches!(
-                        error.code().as_str(),
-                        "migration_journal_import_pending"
-                            | "migration_typedb_journal_control_schema_absent"
-                    ) =>
-                {
-                    BTreeSet::new()
-                }
-                Err(error) => return Err(error),
+        let basis = match store.load_applied_read_only(&scope).await {
+            Ok(entries) => entries
+                .iter()
+                .map(|entry| entry.record().migration_id().clone())
+                .collect(),
+            Err(error) if error.code() == ErrorCode::MIGRATION_JOURNAL_IMPORT_PENDING => {
+                store.pending_import_basis(&scope).await?
             }
-        } else {
-            BTreeSet::new()
+            Err(error) => return Err(error),
         };
         let pending = match target {
             MigrationApplyTarget::DefaultHead => graph.plan_apply_to_default_head(&basis)?,

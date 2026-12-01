@@ -49,15 +49,7 @@ struct ImportComplete {
 struct ImportSource {
     database: Option<String>,
     control: ControlSnapshot,
-    rows: Vec<ImportRow>,
-}
-
-struct ImportRow {
-    key: String,
-    sequence: u64,
-    kind: String,
-    payload: String,
-    digest: String,
+    rows: Vec<StoredRow>,
 }
 
 fn pending() -> Diagnostic {
@@ -189,33 +181,27 @@ async fn read_import_source(
             )
             .await?
             {
-                let checked = parse_stored_row(row.clone())?;
+                let row_scope = required_scalar(&row, "scope")?;
+                let checked = parse_stored_row(row)?;
                 let sequence = checked.sequence.get();
-                let kind = required_scalar(&row, "kind")?;
                 if matches!(
-                    kind.as_str(),
+                    checked.kind.as_str(),
                     IMPORT_COMPLETE_RECORD_KIND
                         | LEGACY_IMPORT_RECORD_KIND
                         | DATA_STEP_EVENT_RECORD_KIND
                 ) {
                     return Err(invalid("an old journal cannot contain new import records"));
                 }
-                if required_scalar(&row, "scope")? != scope.managed_scope_id().as_str()
+                if row_scope != scope.managed_scope_id().as_str()
                     || checked.key != format!("{}#{sequence}", scope.managed_scope_id().as_str())
                     || sequence > control.next_sequence
-                    || persisted_fence(&checked.payload, &kind)?.get() > control.fence
+                    || persisted_fence(&checked.payload, &checked.kind)?.get() > control.fence
                 {
                     return Err(invalid(
                         "old journal record lies outside its scope, sequence or fence",
                     ));
                 }
-                rows.push(ImportRow {
-                    key: checked.key,
-                    sequence,
-                    kind,
-                    payload: required_scalar(&row, "payload")?,
-                    digest: required_scalar(&row, "digest")?,
-                });
+                rows.push(checked);
             }
             rows.sort_by_key(|row| row.sequence);
             if rows
@@ -268,14 +254,14 @@ impl TypeDbMigrationStore<'_> {
                 .iter()
                 .filter(|row| row.kind == APPLIED_RECORD_KIND)
             {
-                let fence = persisted_fence(row.payload.as_bytes(), APPLIED_RECORD_KIND)?;
+                let fence = persisted_fence(&row.payload, APPLIED_RECORD_KIND)?;
                 let lease = MigrationLease::new(
                     scope.clone(),
                     LeaseHolderId::new("catalog-import-proof")?,
                     fence,
                 );
                 let expected = AppliedRecord::from_verified_manifest_contract(&lease, bridge)?;
-                if decode_applied(row.payload.as_bytes(), expected).is_ok() {
+                if decode_applied(&row.payload, expected).is_ok() {
                     found = true;
                 }
             }
@@ -317,6 +303,40 @@ impl TypeDbMigrationStore<'_> {
             self.legacy_evidence().await?;
         }
         Ok(self)
+    }
+
+    // Before import the frozen journal can already hold one branch of a join.
+    // Preview from the same records the importer would copy.
+    pub(crate) async fn pending_import_basis(
+        &self,
+        scope: &ExecutionScope,
+    ) -> Result<BTreeSet<MigrationId>, Diagnostic> {
+        let source = self.import_source(scope, true).await?;
+        if source.database.is_none() {
+            let mut basis = BTreeSet::new();
+            if self.import_binding.is_some()
+                && let Some(bridge) = self.legacy_evidence().await?
+            {
+                basis.insert(MigrationId::new(bridge.bridge_app, bridge.bridge_name)?);
+            }
+            return Ok(basis);
+        }
+        let (applied, retired) = source
+            .rows
+            .into_iter()
+            .filter(|r| {
+                matches!(
+                    r.kind.as_str(),
+                    APPLIED_RECORD_KIND | ROLLED_BACK_RECORD_KIND
+                )
+            })
+            .partition(|r| r.kind == APPLIED_RECORD_KIND);
+        let ledger =
+            self.decode_ledger_rows(scope, &LeaseHolderId::new("preflight")?, applied, retired)?;
+        Ok(active_applied_entries(ledger.applied, &ledger.rolled_back)?
+            .iter()
+            .map(|entry| entry.record().migration_id().clone())
+            .collect())
     }
 
     async fn import_source(
@@ -669,7 +689,7 @@ impl TypeDbMigrationStore<'_> {
     async fn copy_import_row(
         &self,
         lease: &MigrationLease,
-        row: &ImportRow,
+        row: &StoredRow,
     ) -> Result<(), Diagnostic> {
         let mut tx = Transaction::open(
             &self.journal_database,
@@ -680,7 +700,7 @@ impl TypeDbMigrationStore<'_> {
         .map_err(map_orm_error)?;
         let current = load_active_control(&mut tx, lease).await?;
         let expected = control_fields(lease, current.next_sequence);
-        let replacement = control_fields(lease, row.sequence);
+        let replacement = control_fields(lease, row.sequence.get());
         let expected: Vec<_> = expected
             .iter()
             .map(|(key, value)| (*key, value.as_str()))
@@ -697,9 +717,12 @@ impl TypeDbMigrationStore<'_> {
             &[
                 (RECORD_KEY, &row.key),
                 (CONTROL_SCOPE, lease.scope().managed_scope_id().as_str()),
-                (RECORD_SEQUENCE, &row.sequence.to_string()),
+                (RECORD_SEQUENCE, &row.sequence.get().to_string()),
                 (RECORD_KIND, &row.kind),
-                (RECORD_PAYLOAD, &row.payload),
+                (
+                    RECORD_PAYLOAD,
+                    std::str::from_utf8(&row.payload).expect("stored payload is text"),
+                ),
                 (RECORD_PAYLOAD_DIGEST, &row.digest),
             ],
         )?;
@@ -764,14 +787,19 @@ async fn replace_sequence(
     let plan = data_plan::replace(CONTROL_ENTITY, &expected, &replacement)?;
     require_one(tx, &plan).await
 }
-fn import_rows_digest(rows: &[ImportRow]) -> String {
+fn import_rows_digest(rows: &[StoredRow]) -> String {
     let mut hash = Sha256::new();
     hash.update(FORMAT.as_bytes());
     for row in rows {
-        hash.update(row.sequence.to_be_bytes());
-        for value in [&row.key, &row.kind, &row.payload, &row.digest] {
+        hash.update(row.sequence.get().to_be_bytes());
+        for value in [
+            row.key.as_bytes(),
+            row.kind.as_bytes(),
+            &row.payload,
+            row.digest.as_bytes(),
+        ] {
             hash.update((value.len() as u64).to_be_bytes());
-            hash.update(value.as_bytes());
+            hash.update(value);
         }
     }
     format!("{:x}", hash.finalize())
