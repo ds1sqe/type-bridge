@@ -120,10 +120,22 @@ static int read_families(type_bridge_database_t *database, type_bridge_proxy_con
   size_t count;
   CHECK(tree_party_all(p, &party));
   CHECK(tree_party_rows(p, party, &step));
-  CHECK(READ(TYPE_BRIDGE_PLAN_STEP_COUNT));
-  CHECK(type_bridge_rows_result_integer_64(rows, 0, 0, &number, &diagnostics));
-  EXPECT(number == 3);
-  type_bridge_rows_result_free(&rows);
+  const struct {
+    const uint32_t *steps;
+    size_t count;
+    uint32_t result;
+  } invalid[] = {{&step, 1, 77}, {&step, 0, TYPE_BRIDGE_PLAN_STEP_ROWS},
+                 {NULL, 0, TYPE_BRIDGE_PLAN_STEP_ROWS}, {NULL, 1, TYPE_BRIDGE_PLAN_STEP_ROWS}};
+  for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+    EXPECT(WRITE(invalid[i].steps, invalid[i].count, invalid[i].result) ==
+           TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+    EXPECT(rows == NULL);
+    type_bridge_execution_diagnostics_close(&diagnostics);
+    CHECK(READ(TYPE_BRIDGE_PLAN_STEP_COUNT));
+    CHECK(type_bridge_rows_result_integer_64(rows, 0, 0, &number, &diagnostics));
+    EXPECT(number == 3);
+    type_bridge_rows_result_free(&rows);
+  }
   CHECK(READ(TYPE_BRIDGE_PLAN_STEP_ROWS));
   CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
   EXPECT(count == 3);

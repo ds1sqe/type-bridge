@@ -212,47 +212,38 @@ impl TypeBridgePlanBuilder {
     }
 
     /// The statement `steps` (joined in order) answering as `result`.
-    fn statement(&mut self, steps: &[u32], result: u32) -> Option<Step> {
-        let narrow = self.constant(match result {
-            TYPE_BRIDGE_PLAN_STEP_ROWS => Some(None),
-            TYPE_BRIDGE_PLAN_STEP_FIRST => Some(Some(Step::first as fn(&Step) -> Step)),
-            TYPE_BRIDGE_PLAN_STEP_ONE => Some(Some(Step::one as fn(&Step) -> Step)),
-            TYPE_BRIDGE_PLAN_STEP_COUNT => Some(Some(Step::count as fn(&Step) -> Step)),
-            TYPE_BRIDGE_PLAN_STEP_EXISTS => Some(Some(Step::exists as fn(&Step) -> Step)),
-            _ => None,
-        });
-        let mut joined = Vec::with_capacity(steps.len());
-        for id in steps {
-            joined.extend(self.step_of(*id));
-        }
+    fn statement(&self, steps: &[u32], result: u32) -> Result<Step, SdkExecutionDiagnostic> {
         if steps.is_empty() {
-            self.fail(id_unknown());
+            return Err(id_unknown());
         }
-        let narrow = narrow?;
-        if joined.len() != steps.len() {
-            return None;
+        let mut joined = Vec::with_capacity(steps.len());
+        for &id in steps {
+            let step = self.steps.steps.get(id as usize).cloned().flatten();
+            joined.push(step.ok_or_else(id_unknown)?);
         }
         let statement = plan(&joined);
-        Some(match narrow {
-            Some(narrow) => narrow(&statement),
-            None => statement,
-        })
+        match result {
+            TYPE_BRIDGE_PLAN_STEP_ROWS => Ok(statement),
+            TYPE_BRIDGE_PLAN_STEP_FIRST => Ok(statement.first()),
+            TYPE_BRIDGE_PLAN_STEP_ONE => Ok(statement.one()),
+            TYPE_BRIDGE_PLAN_STEP_COUNT => Ok(statement.count()),
+            TYPE_BRIDGE_PLAN_STEP_EXISTS => Ok(statement.exists()),
+            _ => Err(constant_invalid()),
+        }
     }
 
     /// Build the statement under `package`: its plan and, when it answers
-    /// models, the statements that fetch them. The first invalid C argument,
-    /// else the recording's or the plan's validation failure, is returned.
+    /// models, the statements that fetch them.
     pub(crate) fn build_statement(
-        &mut self,
+        &self,
         steps: &[u32],
         result: u32,
         package: &Arc<crate::abi::SchemaPackageState>,
     ) -> Result<BuiltStep, SdkExecutionDiagnostic> {
-        let statement = self.statement(steps, result);
         if let Some(error) = &self.error {
             return Err(error.clone());
         }
-        let statement = statement.ok_or_else(id_unknown)?;
+        let statement = self.statement(steps, result)?;
         // The plan's tokens name the package it captured.
         if self
             .package
@@ -1168,7 +1159,7 @@ unsafe fn fire(
             Err(error) => return return_execution_error(error, out_diagnostics),
         };
         // SAFETY: as above.
-        let recorder = unsafe { &mut *builder };
+        let recorder = unsafe { &*builder };
         let rows = recorder
             .build_statement(&steps, result, transaction.package_state())
             .map_err(|error| (crate::execution_diagnostic::status_for(&error), error))
@@ -1323,10 +1314,10 @@ pub unsafe extern "C" fn type_bridge_plan_step_explain(
             Err(status) => return status,
         };
     guarded(|| {
-        // SAFETY: a live, fenced plan, exclusively borrowed.
-        let recorder = unsafe { &mut *builder };
-        let text = match recorder.package.clone() {
-            Some(package) => recorder.build_statement(&steps, result, &package),
+        // SAFETY: the caller lends a live, fenced plan.
+        let recorder = unsafe { &*builder };
+        let text = match &recorder.package {
+            Some(package) => recorder.build_statement(&steps, result, package),
             None => Err(invalid(
                 ErrorCode::PLAN_CONTEXT_MISSING,
                 "Explaining a statement requires a plan opened under a package",
@@ -1386,10 +1377,9 @@ pub unsafe extern "C" fn type_bridge_staged_transaction_stage_step(
     let steps = unsafe { ids(steps, count) };
     guarded(|| {
         // SAFETY: live handles, not shared across threads, by contract.
-        let (transaction, recorder) = unsafe { (&mut *transaction, &mut *builder) };
-        let package = Arc::clone(transaction.package_state());
+        let (transaction, recorder) = unsafe { (&mut *transaction, &*builder) };
         let staged = recorder
-            .build_statement(&steps, result, &package)
+            .build_statement(&steps, result, transaction.package_state())
             .and_then(|built| {
                 let staged = transaction.stage_step(&built.program)?;
                 Ok(TypeBridgeStagedStep {
@@ -1543,39 +1533,51 @@ mod tests {
     }
 
     #[test]
-    fn unknown_steps_and_results_surface_when_fired_and_stay_on_the_plan() {
+    fn only_recorded_build_errors_persist_across_statements() {
         let fixture = fixture(vec![], COMMIT_SUCCESS);
+        let (mut builder, rows) = people(&fixture.package);
+        let explain_error = |builder: &mut TypeBridgePlanBuilder, steps: &[u32], result| {
+            let (mut out, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+            // SAFETY: live plan, readable ids and distinct output slots.
+            let status = unsafe {
+                type_bridge_plan_step_explain(
+                    builder,
+                    steps.as_ptr(),
+                    steps.len(),
+                    result,
+                    &mut out,
+                    &mut diagnostics,
+                )
+            };
+            assert_eq!(status, TypeBridgeStatus::InvalidArgument);
+            assert!(out.is_null());
+            code(diagnostics)
+        };
         for (steps, result, expected) in [
             (
-                vec![7],
+                &[7][..],
                 TYPE_BRIDGE_PLAN_STEP_ROWS,
                 "c_plan_builder_id_unknown",
             ),
-            (
-                vec![],
-                TYPE_BRIDGE_PLAN_STEP_ROWS,
-                "c_plan_builder_id_unknown",
-            ),
-            (vec![0], 9, "c_plan_builder_constant_invalid"),
+            (&[], TYPE_BRIDGE_PLAN_STEP_ROWS, "c_plan_builder_id_unknown"),
+            (&[rows], 9, "c_plan_builder_constant_invalid"),
         ] {
-            let (mut builder, _) = people(&fixture.package);
-            for _ in 0..2 {
-                let (mut out, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
-                // SAFETY: as above.
-                let status = unsafe {
-                    type_bridge_plan_step_explain(
-                        &mut *builder,
-                        steps.as_ptr(),
-                        steps.len(),
-                        result,
-                        &mut out,
-                        &mut diagnostics,
-                    )
-                };
-                assert_ne!(status, TypeBridgeStatus::Ok);
-                assert!(out.is_null());
-                assert_eq!(code(diagnostics), expected);
-            }
+            assert_eq!(explain_error(&mut builder, steps, result), expected);
+            assert!(builder.error.is_none());
+        }
+        let mut unused = 0;
+        // SAFETY: live plan and a distinct writable step slot.
+        unsafe {
+            assert_eq!(
+                type_bridge_plan_step_offset(&mut *builder, 7, 1, &mut unused),
+                TypeBridgeStatus::Ok
+            );
+        }
+        for result in [TYPE_BRIDGE_PLAN_STEP_ROWS, TYPE_BRIDGE_PLAN_STEP_COUNT] {
+            assert_eq!(
+                explain_error(&mut builder, &[rows], result),
+                "c_plan_builder_id_unknown"
+            );
         }
         assert_eq!(fixture.state.query_count(), 0);
     }

@@ -157,7 +157,8 @@ arithmetic (`tb_integer_64_add`, `_sub`, `_mul`), comparisons (`_eq`, `_ne`,
 `type_bridge_plan_step_has`, `_is`, `_not`, `_any`, `_all` and `_reachable`,
 which take and return `tb_cond_t`. Calls never fail on content: the first
 unknown id or invalid value stays on the plan and is refused when the
-statement is fired or explained, with its diagnostic.
+statement is fired or explained, with its diagnostic. Once the plan records
+a build error, every later statement on that plan returns the same diagnostic.
 
 For what the wrappers do not spell, the generic step calls take a handle's
 `binding` id: `type_bridge_plan_step_select` chooses result columns (a
