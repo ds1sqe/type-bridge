@@ -261,14 +261,14 @@ fn main() {
         updated
     }).unwrap();
     assert!(updated.writes());
-    let _rows: Plan<Vec<(Item, i64)>> = Plan::build(|p| {
-        let item = Item::matching(p, "I1");
-        p.returning((&item, item.stock()))
-    }).unwrap();
-    let _scalar_rows: Plan<Vec<(i64, String)>> = Plan::build(|p| {
-        let item = Item::matching(p, "I1");
-        p.returning((item.stock(), item.item_id()))
-    }).unwrap();
+    let item = Item::exact().where_(Item::ITEM_ID.eq("I1"));
+    let mixed = select((&item, item.stock()));
+    let scalars = select((item.stock(), item.item_id()));
+    fn answers<T>(_: &impl IntoPlan<Out = T>) {}
+    answers::<Vec<(Item, i64)>>(&mixed);
+    answers::<Vec<(i64, String)>>(&scalars);
+    mixed.explain().unwrap();
+    scalars.explain().unwrap();
     let bulk: Plan<Vec<Item>> = Plan::build(|p| Item::__insert_many(p, [
         Item::new("I1", 3),
         Item::new("I2", 4).stock(2),

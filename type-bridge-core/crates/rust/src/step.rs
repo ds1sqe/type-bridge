@@ -5,10 +5,10 @@
 //! (`Item::get(..)`, `Item::where_(..)`), a [`Cond`] a condition on it, an
 //! [`Expr`] a value read from it, and [`Binding::set`], [`Binding::delete`]
 //! and the generated inserts are write steps. [`plan`] joins steps into one
-//! statement whose last step is the result; [`select`] and [`cross`] return
-//! several bindings per row, an [`optional`] column where it matches and a
-//! [`collect`] column with each row's matches. Nothing is sent until the
-//! plan is fired with `read` or `write` on a connection, or staged in a
+//! statement whose last step is the result. [`select`] returns model and scalar
+//! columns, including an [`optional`] model where it matches or a [`collect`]
+//! column with each row's matches. [`cross`] pairs independent bindings.
+//! Nothing is sent until the plan is fired with `read` or `write`, or staged in a
 //! [`Transaction`]; the plan's type says what comes back.
 //! Generated `all`, `where_` and keyed `get` include subtypes. A concrete
 //! parent also has `exact()`. Use `set(F, None)` to clear an optional field.
@@ -1503,13 +1503,19 @@ pub fn plan<S: Stages>(steps: S) -> S::Joined {
 /// One column of [`select`].
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a selected column",
-    label = "select `&binding`, `&insert` or `optional(&binding)`"
+    label = "select a binding, an insert, a field expression, or an optional or collected binding"
 )]
 pub trait Col: sealed::Sealed {
-    /// The column's value in a row.
+    /// The column's value in a row with no optional model column.
     type Out;
-    /// [`Anchored`] for a binding or an insert, [`Floating`] for
-    /// `optional(..)` and `collect(..)`.
+    /// The column's value if any selected model is optional.
+    #[doc(hidden)]
+    type NullableOut;
+    /// Choose the nullable row if this column is an optional model.
+    #[doc(hidden)]
+    type IfOptional<Nullable, Otherwise>;
+    /// [`Anchored`] for a binding, insert or scalar expression.
+    /// [`Floating`] for `optional(..)` and `collect(..)`.
     type Anchor: AnchorKind;
     /// [`Read`] for a binding. An insert column requires its insert earlier in the plan.
     type Kind;
@@ -1521,6 +1527,8 @@ pub trait Col: sealed::Sealed {
 
 impl<M: Model, C> Col for &Binding<M, C> {
     type Out = M;
+    type NullableOut = Self::Out;
+    type IfOptional<Nullable, Otherwise> = Otherwise;
     type Anchor = Anchored;
     type Kind = Read;
     type Schema = M::Schema;
@@ -1531,11 +1539,25 @@ impl<M: Model, C> Col for &Binding<M, C> {
 
 impl<M: ThingModel, C, V, R: Complete> Col for &Insert<M, C, V, R> {
     type Out = M;
+    type NullableOut = Self::Out;
+    type IfOptional<Nullable, Otherwise> = Otherwise;
     type Anchor = Anchored;
     type Kind = sealed::NeedsPriorInsert;
     type Schema = M::Schema;
     fn __column(&self) -> (Column, Fault) {
         (Column::Model(self.created.1.clone()), self.fault())
+    }
+}
+
+impl<D, S: crate::schema::Schema> Col for Expr<D, S> {
+    type Out = D;
+    type NullableOut = Option<D>;
+    type IfOptional<Nullable, Otherwise> = Otherwise;
+    type Anchor = Anchored;
+    type Kind = Read;
+    type Schema = S;
+    fn __column(&self) -> (Column, Fault) {
+        (Column::Value(self.value.clone()), self.fault.clone())
     }
 }
 
@@ -1560,6 +1582,8 @@ pub fn optional<M: Model, C>(binding: &Binding<M, C>) -> OptionalColumn<M> {
 impl<M> sealed::Sealed for OptionalColumn<M> {}
 impl<M: Model> Col for OptionalColumn<M> {
     type Out = Option<M>;
+    type NullableOut = Self::Out;
+    type IfOptional<Nullable, Otherwise> = Nullable;
     type Anchor = Floating;
     type Kind = Read;
     type Schema = M::Schema;
@@ -1590,6 +1614,8 @@ pub fn collect<M: Model, C>(binding: &Binding<M, C>) -> CollectColumn<M> {
 impl<M> sealed::Sealed for CollectColumn<M> {}
 impl<M: Model> Col for CollectColumn<M> {
     type Out = Vec<M>;
+    type NullableOut = Self::Out;
+    type IfOptional<Nullable, Otherwise> = Otherwise;
     type Anchor = Floating;
     type Kind = Read;
     type Schema = M::Schema;
@@ -1598,7 +1624,7 @@ impl<M: Model> Col for CollectColumn<M> {
     }
 }
 
-/// A column a row stands on: a binding or an insert.
+/// A binding, inserted model or scalar expression that supplies rows.
 #[derive(Debug)]
 pub struct Anchored;
 /// A column that hangs from the row: `optional(..)` or `collect(..)`.
@@ -1619,18 +1645,18 @@ impl AnchorKind for Floating {
     type Or<O> = O;
 }
 
-/// A selection with a column of a binding or an insert.
+/// A selection with a binding, inserted model or scalar expression.
 #[diagnostic::on_unimplemented(
-    message = "a selection needs a column of a binding or an insert",
+    message = "a selection needs a binding, insert or scalar expression",
     label = "every column is `optional(..)` or `collect(..)`",
     note = "select the binding the optional and collected columns hang from"
 )]
 pub trait IsAnchored {}
 impl IsAnchored for Anchored {}
 
-/// A tuple of 2 to 16 columns of one generated package.
+/// A scalar singleton or a tuple of 2 to 16 columns of one generated package.
 #[diagnostic::on_unimplemented(
-    message = "`select(..)` takes a tuple of 2 to 16 columns of one generated package",
+    message = "`select(..)` takes a scalar singleton or a tuple of 2 to 16 columns of one generated package",
     label = "not a tuple of selected columns"
 )]
 pub trait Selection: sealed::Sealed {
@@ -1646,6 +1672,17 @@ pub trait Selection: sealed::Sealed {
     fn __columns(&self) -> (Vec<Column>, Fault);
 }
 
+impl<D, S: crate::schema::Schema> Selection for (Expr<D, S>,) {
+    type Row = (D,);
+    type Kind = Read;
+    type Anchor = Anchored;
+    type Schema = S;
+    fn __columns(&self) -> (Vec<Column>, Fault) {
+        let (column, fault) = self.0.__column();
+        (vec![column], fault)
+    }
+}
+
 macro_rules! any_anchor {
     ($last:ident) => { $last::Anchor };
     ($first:ident, $($rest:ident),+) => { <$first::Anchor as AnchorKind>::Or<any_anchor!($($rest),+)> };
@@ -1656,6 +1693,14 @@ macro_rules! max_kind {
     ($first:ident, $($rest:ident),+) => { Max<$first::Kind, max_kind!($($rest),+)> };
 }
 
+// Choose the nullable tuple once, even when several models are optional.
+macro_rules! selection_row {
+    ($nullable:ty, $plain:ty;) => { $plain };
+    ($nullable:ty, $plain:ty; $first:ident $(, $rest:ident)*) => {
+        <$first as Col>::IfOptional<$nullable, selection_row!($nullable, $plain; $($rest),*)>
+    };
+}
+
 macro_rules! selection {
     ($first:ident 0 $(, $c:ident $i:tt)+) => {
         impl<$first: Col $(, $c: Col)+> Selection for ($first, $($c,)+)
@@ -1663,7 +1708,10 @@ macro_rules! selection {
             $first::Kind: PlanKind,
             $($c::Kind: PlanKind, $c::Schema: OnePackage<$first::Schema>,)+
         {
-            type Row = ($first::Out, $($c::Out,)+);
+            type Row = selection_row!(
+                ($first::NullableOut, $($c::NullableOut,)+), ($first::Out, $($c::Out,)+);
+                $first $(, $c)+
+            );
             type Kind = max_kind!($first $(, $c)+);
             type Anchor = any_anchor!($first $(, $c)+);
             type Schema = $first::Schema;
@@ -1697,6 +1745,7 @@ selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, N 12, O
 selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, N 12, O 13, P 14, Q 15);
 
 /// The last step: one tuple per row. A read plan when every column reads.
+/// An optional model makes all scalar cells in the tuple `Option<T>`.
 /// A selection of an insert ends a [`plan`] that inserts it first.
 #[must_use]
 pub fn select<S: Selection>(columns: S) -> Selected<S::Row, S::Kind, S::Schema>

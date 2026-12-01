@@ -214,6 +214,56 @@ async fn bulk(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()>
     Ok(())
 }
 
+async fn proxy(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<type_bridge::Connection<AppSchema>> {
+    let declared = type_bridge_contract::schema::decode_declared_schema(include_bytes!("declared.json")).unwrap();
+    let policy = staged_live::LivePolicy { vouch: true, ..Default::default() };
+    let proxy = staged_live::proxy_with(db.database_name(), policy, false, declared, "rust-step-live").await;
+    let remote = type_bridge::ProxyDatabase::connect(type_bridge::ProxyConnectionPolicy::with_exchange(
+        router_exchange::RouterExchange(proxy.router),
+    )).await?.with_schema(SCHEMA)?;
+    Ok(type_bridge::Connection::Proxy(remote))
+}
+
+async fn value_columns(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()> {
+    db.write(Letter::insert_many([Letter::insert("a").nickname("draft"), Letter::insert("b")])).await?;
+    let documents = Document::all();
+    let mixed = select((&documents, documents.title()));
+    let page: Vec<(DocumentFamily, String)> = db.read(mixed.clone().limit(1)).await?;
+    assert!(matches!(&page[..], [(DocumentFamily::Letter(letter), key)] if letter.title().value() == key && matches!(key.as_str(), "a" | "b")));
+    assert!(db.read(mixed.offset(2).first()).await?.is_none());
+
+    // Reading an optional ownership on a required binding matches its value.
+    let fields = select((documents.title(), documents.nickname()));
+    let only: (String, String) = db.read(fields.clone().one()).await?;
+    assert_eq!(only, ("a".into(), "draft".into()));
+    assert_eq!(db.read(fields.clone().first()).await?.as_ref(), Some(&only));
+    let absent = Document::get("b");
+    assert_eq!(db.read(select((absent.title(), absent.nickname())).first()).await?, None);
+    assert_eq!(db.write(fields).await?, [only]);
+    let mut tx = db.read_transaction().await?;
+    let names = tx.stage(select((documents.nickname(),)))?;
+    tx.commit().await?;
+    assert_eq!(names.result()?, [("draft".to_owned(),)]);
+
+    db.write(Company::insert_many(["a", "b", "c"].map(Company::insert))).await?;
+    let company = Company::all();
+    let doc = Document::where_(Document::TITLE.eq(company.person_id()));
+    let cols = select((&company, optional(&doc), doc.nickname(), company.person_id()));
+    let rows: Vec<(Company, Option<DocumentFamily>, Option<String>, Option<String>)> =
+        db.read(cols).await?;
+    let mut cells: Vec<_> = rows.iter().map(|(owner, doc, nickname, key)| (
+        owner.person_id().value().as_str(), doc.as_ref().map(|d| d.title().value().as_str()),
+        nickname.as_deref(), key.as_deref(),
+    )).collect();
+    cells.sort_unstable();
+    assert_eq!(cells, [
+        ("a", Some("a"), Some("draft"), Some("a")),
+        ("b", Some("b"), None, Some("b")),
+        ("c", None, None, Some("c")),
+    ]);
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> type_bridge::Result<()> {
     let unbound = type_bridge::Database::connect(options()).await?;
@@ -224,15 +274,9 @@ async fn main() -> type_bridge::Result<()> {
     let outcome = tokio::spawn(async move {
         match case.as_deref() {
             Some("bulk-direct") => bulk(type_bridge::Connection::Direct(db)).await?,
-            Some("bulk-proxy") => {
-                let declared = type_bridge_contract::schema::decode_declared_schema(include_bytes!("declared.json")).unwrap();
-                let policy = staged_live::LivePolicy { vouch: true, ..Default::default() };
-                let proxy = staged_live::proxy_with(db.database_name(), policy, false, declared, "rust-step-live").await;
-                let remote = type_bridge::ProxyDatabase::connect(type_bridge::ProxyConnectionPolicy::with_exchange(
-                    router_exchange::RouterExchange(proxy.router),
-                )).await?.with_schema(SCHEMA)?;
-                bulk(type_bridge::Connection::Proxy(remote)).await?;
-            }
+            Some("bulk-proxy") => bulk(proxy(&db).await?).await?,
+            Some("values-direct") => value_columns(type_bridge::Connection::Direct(db)).await?,
+            Some("values-proxy") => value_columns(proxy(&db).await?).await?,
             Some("abstract-write") => {
                 db.write(Memo::insert("m1")).await?;
                 let rows: Vec<DocumentFamily> = db.write(Document::all().set(Document::NICKNAME, "revised")).await?;
@@ -322,6 +366,13 @@ fn generated_step_plans_answer_live() {
 fn bulk_rows_answer_in_input_order_on_both_routes() {
     run_consumer(&["bulk-direct"]);
     run_consumer(&["bulk-proxy"]);
+}
+
+#[test]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+fn selected_values_answer_on_both_routes() {
+    run_consumer(&["values-direct"]);
+    run_consumer(&["values-proxy"]);
 }
 
 #[test]

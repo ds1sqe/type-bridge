@@ -4905,9 +4905,29 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "is not a step",
         ),
         (
+            "select-multi-valued-field",
+            "let _ = select((&person, person.aliases()));",
+            "no method named `aliases`",
+        ),
+        (
+            "select-foreign-value",
+            "use foreign::CounterFields as _; let _ = select((&person, foreign::Counter::all().counter_value()));",
+            "joins steps of one generated package",
+        ),
+        (
+            "optional-model-needs-nullable-scalar",
+            "let _: Vec<(i64, Option<Person>)> = db.read(select((counter.counter_value(), optional(&person)))).await?;",
+            "error[E0308]\nOption<i64>",
+        ),
+        (
+            "stage-value-select-after-write-in-read-transaction",
+            "let mut tx = db.read_transaction().await?; tx.stage(plan((person.set(Person::SCORE, 1), select((person.identifier(),)))))?;",
+            "stage writes in `write_transaction()`",
+        ),
+        (
             "only-optional-and-collected-columns",
             "let _ = select((optional(&person), collect(&counter)));",
-            "a selection needs a column of a binding or an insert",
+            "a selection needs a binding, insert or scalar expression",
         ),
         (
             "reduce-a-field-of-another-model",

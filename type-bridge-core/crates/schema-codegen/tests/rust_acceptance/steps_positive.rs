@@ -24,6 +24,10 @@ async fn fire(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> 
     let person = Person::get("P1");
     let lines = Interaction::where_(Interaction::TARGET.eq(&person));
     let _: Vec<(Person, Interaction)> = db.read(select((&person, &lines))).await?;
+    let _: Vec<(String, Vec<Interaction>)> = db.read(select((person.identifier(), collect(&lines)))).await?;
+    let other = Interaction::where_(Interaction::TARGET.eq(&person));
+    let _: Vec<(Option<String>, Option<Interaction>, Option<Interaction>)> =
+        db.read(select((person.identifier(), optional(&lines), optional(&other)))).await?;
     Ok(())
 }
 
@@ -31,6 +35,8 @@ fn main() {
     let person = Person::get("P1");
     let _: PhantomData<Option<Person>> = out(&person);
     explained(&person);
+    let after_write = plan((person.set(Person::SCORE, 3), select((&person, person.identifier()))));
+    assert_eq!(after_write.explain().unwrap_err().code().as_str(), "query_plan_step_write_value");
     let clear = person.set(Person::NICKNAME, None);
     let _: PhantomData<Vec<Person>> = out(&clear);
     explained(&clear);

@@ -168,6 +168,11 @@ let lines = Purchase::where_(Purchase::BUYER.eq(&buyer));
 let rows: Vec<(Account, Option<Purchase>)> = db.read(select((&buyer, optional(&lines)))).await?;
 let orders: Vec<(Account, Vec<Purchase>)> = db.read(select((&buyer, collect(&lines)))).await?;
 
+let item = Item::all();
+let prices: Vec<(String, i64)> = db.read(select((item.item_id(), item.price()))).await?;
+let rows: Vec<(Account, Option<Purchase>, Option<String>)> =
+    db.read(select((&buyer, optional(&lines), lines.order_id()))).await?;
+
 // Bindings that share no condition join only through cross(..).
 let pairs: Vec<(Account, Item)> = db.read(cross((&Account::all(), &Item::all())).limit(10)).await?;
 
@@ -184,10 +189,17 @@ selected binding, or the core refuses the plan; `cross` says that the rows
 multiply on purpose.
 
 `select(..)` and `group_by(..).reduce(..)` end a plan: no step follows
-them. A selection narrows with `first`, `one`, `limit` and `offset`, and
-needs a column of a binding or an insert for its `optional(..)` and
-`collect(..)` columns to hang from; grouped rows are answered as they
-are.
+them. A selection narrows with `first`, `one`, `limit` and `offset`. A binding,
+insert or scalar expression supplies the rows for `optional(..)` and
+`collect(..)` columns.
+
+A single scalar column, such as `select((item.price(),))`, returns one-element
+tuples. On a required binding,
+reading an optional field matches only things that have the field. With any
+`optional(..)` model in the selection, every scalar cell has type `Option<T>`.
+A field of that optional model can be `None` when the model or its field is
+absent. Multi-valued fields are available on the hydrated model. Selecting a
+scalar after a write reports `query_plan_step_write_value`.
 
 An insert column is selected inside a `plan((..))` that inserts it first,
 and using the selection as a standalone plan is a compile error. A joined
