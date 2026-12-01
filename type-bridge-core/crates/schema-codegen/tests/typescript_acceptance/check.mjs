@@ -13,6 +13,7 @@ const BLOCKERS = resolve(STAGE, "generated_blockers");
 const ORDERED = resolve(STAGE, "generated_ordered");
 const PLAN_IDIOMS = resolve(STAGE, "generated_plan_idioms");
 const SUBTYPES = resolve(STAGE, "generated_subtypes");
+const QUERY_COMPLEX = resolve(STAGE, "generated_query_complex");
 const PLAN_NAMES = resolve(STAGE, "generated_plan_names");
 const FOREIGN = resolve(STAGE, "generated_foreign");
 const PROJECTED = resolve(STAGE, "generated_projected");
@@ -122,6 +123,7 @@ command("cargo", [
 ]);
 command("cargo", ["run", "--quiet", "--manifest-path", resolve(CORE, "Cargo.toml"), "--package", "type-bridge-schema-codegen", "--example", "emit_typescript_acceptance", "--", resolve(HERE, "../acceptance/schema-plan-idioms.yaml"), PLAN_IDIOMS]);
 command("cargo", ["run", "--quiet", "--manifest-path", resolve(CORE, "Cargo.toml"), "--package", "type-bridge-schema-codegen", "--example", "emit_typescript_acceptance", "--", resolve(NODE_PACKAGE, "tests/fixtures/step-subtypes/schema.yaml"), SUBTYPES]);
+command("cargo", ["run", "--quiet", "--manifest-path", resolve(CORE, "Cargo.toml"), "--package", "type-bridge-schema-codegen", "--example", "emit_typescript_acceptance", "--", resolve(ROOT, "tests/live/query_complex/schema.yaml"), QUERY_COMPLEX]);
 command("cargo", ["run", "--quiet", "--manifest-path", resolve(CORE, "Cargo.toml"), "--package", "type-bridge-schema-codegen", "--example", "emit_typescript_acceptance", "--", resolve(HERE, "../fixtures/reserved-member-names.yaml"), RESERVED]);
 command("cargo", ["run", "--quiet", "--manifest-path", resolve(CORE, "Cargo.toml"), "--package", "type-bridge-schema-codegen", "--example", "emit_typescript_acceptance", "--", resolve(HERE, "schema-plan-names.yaml"), PLAN_NAMES], ROOT, {
   ...process.env,

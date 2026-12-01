@@ -3,6 +3,7 @@
 // only; the live suite runs the same shapes.
 import type { Database, MigrationTransaction } from "@type-bridge/node";
 import { Many } from "./generated_plan_idioms/src/index.js";
+import { Association, Person as Participant } from "./generated_query_complex/src/index.js";
 import { Chief, Observation, staffWeight } from "./generated_subtypes/src/index.js";
 import { Actor, Employee, Interaction, Manager, Membership, Party, Person, Robot, Score, collect, count, cross, max, min, optional, plan, qualifyingScore, select, sum } from "./generated_package/src/index.js";
 // The package root names every row type, attribute wrappers included.
@@ -72,6 +73,24 @@ export async function steps(): Promise<void> {
   Membership.exact();
   // @ts-expect-error an abstract model has no exact scan
   Party.exact;
+  const party = { identifier: "P1", partyName: "Pat" };
+  // @ts-expect-error an abstract entity has no insert
+  Party.insert(party);
+  // @ts-expect-error an abstract entity has no put
+  Party.put(party);
+  // @ts-expect-error an abstract entity has no list insert
+  Party.insert([party]);
+  // @ts-expect-error an abstract entity has no list put
+  Party.put([party]);
+  const association = { identifier: "A1", participant: Participant.get("P1"), peer: Participant.get("P2") };
+  // @ts-expect-error an abstract relation has no insert
+  Association.insert(association);
+  // @ts-expect-error an abstract relation has no put
+  Association.put(association);
+  // @ts-expect-error an abstract relation has no list insert
+  Association.insert([association]);
+  // @ts-expect-error an abstract relation has no list put
+  Association.put([association]);
   // @ts-expect-error scans already include subtypes
   Employee.subtypes;
   // @ts-expect-error relation scans also include subtypes

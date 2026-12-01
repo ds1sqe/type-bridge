@@ -232,7 +232,7 @@ export type Binding<M, F> = {
 /** A generated model's value: field references and the ways to bind it. */
 export type Model<M, F, K extends keyof F | null, Concrete extends boolean = false> = {
     readonly [N in keyof F]: FieldOn<M, F[N]>;
-} & BulkWrites<M, F> & {
+} & {
     /** Match a stored thing by its provider IID. */
     readonly iid: {
         eq(iid: Iid): Pred<M>;
@@ -241,15 +241,15 @@ export type Model<M, F, K extends keyof F | null, Concrete extends boolean = fal
     where(...conditions: Pred<M>[]): Binding<M, F>;
     /** Every thing of this model (or a subtype). */
     all(): Binding<M, F>;
+} & (Concrete extends true ? BulkWrites<M, F> & {
+    exact(): Binding<M, F>;
     insert(values: LiteralInput<F>): Inserted<M>;
     insert(values: AnyInput<F>): InsertedRows<M>;
     /** Insert unless an equal thing exists (TypeQL `put`). */
     put(values: AnyInput<F>): InsertedRows<M>;
-} & ([K] extends [null] ? {} : {
+} : {}) & ([K] extends [null] ? {} : {
     get(key: InputOf<F[K & keyof F]>): Binding<M, F>;
-}) & (Concrete extends true ? {
-    exact(): Binding<M, F>;
-} : {});
+});
 type AnyStage = Stage<Kind, boolean>;
 type KindsOf<S extends readonly unknown[]> = {
     [I in keyof S]: S[I] extends {

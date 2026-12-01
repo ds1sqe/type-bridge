@@ -223,19 +223,20 @@ export type Binding<M, F> = {
 } & ReadRows<M> & Thing<M> & { readonly [N in keyof F]: FieldOn<never, F[N]> };
 
 /** A generated model's value: field references and the ways to bind it. */
-export type Model<M, F, K extends keyof F | null, Concrete extends boolean = false> = { readonly [N in keyof F]: FieldOn<M, F[N]> } & BulkWrites<M, F> & {
+export type Model<M, F, K extends keyof F | null, Concrete extends boolean = false> = { readonly [N in keyof F]: FieldOn<M, F[N]> } & {
   /** Match a stored thing by its provider IID. */
   readonly iid: { eq(iid: Iid): Pred<M> };
   /** Things of this model (or a subtype) satisfying every condition. */
   where(...conditions: Pred<M>[]): Binding<M, F>;
   /** Every thing of this model (or a subtype). */
   all(): Binding<M, F>;
+} & (Concrete extends true ? BulkWrites<M, F> & {
+  exact(): Binding<M, F>;
   insert(values: LiteralInput<F>): Inserted<M>;
   insert(values: AnyInput<F>): InsertedRows<M>;
   /** Insert unless an equal thing exists (TypeQL `put`). */
   put(values: AnyInput<F>): InsertedRows<M>;
-} & ([K] extends [null] ? {} : { get(key: InputOf<F[K & keyof F]>): Binding<M, F> })
-  & (Concrete extends true ? { exact(): Binding<M, F> } : {});
+} : {}) & ([K] extends [null] ? {} : { get(key: InputOf<F[K & keyof F]>): Binding<M, F> });
 
 type AnyStage = Stage<Kind, boolean>;
 type KindsOf<S extends readonly unknown[]> = { [I in keyof S]: S[I] extends { readonly [kindOf]: infer K } ? K : never }[number];
@@ -858,10 +859,12 @@ export function defineModel<M, F, K extends keyof F | null, Concrete extends boo
     iid,
     where: (...conditions: StepPred[]) => model.matching(conditions),
     all: () => model.matching([]),
-    insert: (values: InputRow | InputRow[]) => model.create(values, false),
-    put: (values: InputRow | InputRow[]) => model.create(values, true),
   };
-  if (spec.concrete) value["exact"] = () => model.binding(call(() => native().NodeStepThing.exact(spec.type)));
+  if (spec.concrete) {
+    value["exact"] = () => model.binding(call(() => native().NodeStepThing.exact(spec.type)));
+    value["insert"] = (values: InputRow | InputRow[]) => model.create(values, false);
+    value["put"] = (values: InputRow | InputRow[]) => model.create(values, true);
+  }
   if (spec.key !== null) value["get"] = (key: unknown) => model.get(key);
   for (const [name, field] of Object.entries(spec.fields)) value[name] = new StepField(pkg, field, null);
   for (const [name, role] of Object.entries(spec.roles)) value[name] = new StepRole(role.role, null);

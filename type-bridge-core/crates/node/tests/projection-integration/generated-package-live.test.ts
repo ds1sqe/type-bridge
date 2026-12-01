@@ -2664,7 +2664,10 @@ test("generated step models hydrate concrete subtypes and role players directly 
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["-p", "tsconfig.json"], stage);
     const { Party, Staff, Chief, Vendor, Robot, Observation, Roster, connectProxy, count, plan, select, staffWeight } = await import(pathToFileURL(resolve(stage, "dist/index.js")).href);
 
-    assert.equal(Object.hasOwn(Party, "exact"), false);
+    for (const method of ["exact", "insert", "put"]) {
+      assert.equal(Object.hasOwn(Party, method), false);
+      assert.equal(Object.hasOwn(Staff, method), true);
+    }
     assert.equal(Object.hasOwn(Observation, "get"), false);
     for (const model of [Party, Staff, Chief, Roster]) {
       assert.equal(Object.hasOwn(model, "subtypes"), false);
