@@ -306,6 +306,10 @@ those results in order. `db.read` takes read plans only; `tsc` refuses a
 write. A failed commit stores nothing and rejects with `CommitRejected`,
 `CommitConflict` or `CommitOutcomeUnknown` (see [Errors](#errors)).
 
+If a JavaScript block returns a promise, staging closes immediately. Once the
+promise settles, the call rejects with a `TypeError`. If the promise rejected,
+its reason is the error's `cause`.
+
 In a migration callback, `tx.read` and `tx.write` run plans and blocks on
 the transaction the engine commits or rolls back with the migration step.
 See [Registered user data steps](migrations.md#registered-user-data-steps).

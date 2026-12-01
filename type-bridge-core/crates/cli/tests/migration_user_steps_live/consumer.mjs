@@ -52,6 +52,12 @@ catalog.register("derive-gender", async tx => {
     await Promise.resolve();
     return [block.stage(Person.all().set({ gender: "wrong" }))];
   }), { name: "TypeError", message: "a transaction block returns an array of the plans it staged" });
+  const cause = new Error("user boom");
+  await assert.rejects(tx.write(async block => {
+    block.stage(Person.all().set({ gender: "wrong" }));
+    await new Promise(resolve => setImmediate(resolve));
+    throw cause;
+  }), error => error instanceof TypeError && error.cause === cause);
 
   const [after, before] = await tx.write(block => {
     const before = block.stage(Person.where(Person.gender.isPresent()).count());

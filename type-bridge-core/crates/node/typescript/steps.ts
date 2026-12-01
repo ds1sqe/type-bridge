@@ -1026,9 +1026,15 @@ export async function fireSteps(
       open = undefined;
     }
     if (!Array.isArray(value) || !value.every((entry) => staged.includes(entry as StagedPlan))) {
-      // A refused async block can still reject when it resumes and tries to stage.
-      if (isPromise(value)) void value.catch(() => {});
-      throw new TypeError("a transaction block returns an array of the plans it staged");
+      const message = "a transaction block returns an array of the plans it staged";
+      if (isPromise(value)) {
+        try {
+          await value;
+        } catch (cause) {
+          throw new TypeError(message, { cause });
+        }
+      }
+      throw new TypeError(message);
     }
     returned = value.slice();
   } else {

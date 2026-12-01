@@ -2525,6 +2525,12 @@ test("generated step values read, write and stage directly and over the proxy", 
           await Promise.resolve();
           return [tx.stage(person(first))];
         }), { name: "TypeError", message: "a transaction block returns an array of the plans it staged" });
+        const cause = new Error("user boom");
+        await assert.rejects(target.write(async (tx: any) => {
+          tx.stage(person(first));
+          await new Promise<void>(resolve => setImmediate(resolve));
+          throw cause;
+        }), error => error instanceof TypeError && error.cause === cause);
         await new Promise<void>(resolve => setImmediate(resolve));
         assert.deepEqual(unhandled, []);
         assert.equal(await target.read(Person.get(first).count()), 0n);
