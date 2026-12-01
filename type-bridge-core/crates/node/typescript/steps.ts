@@ -6,6 +6,7 @@
  * `write` fire it. Nothing is sent until a plan is fired, and a plan never
  * holds a connection.
  */
+import { isPromise } from "node:util/types";
 import { tableError } from "./errors.js";
 import { Iid, type NativeTransactionContext } from "./index.js";
 import { loadNative } from "./internal/native.js";
@@ -1014,6 +1015,8 @@ export async function fireSteps(
       open = undefined;
     }
     if (!Array.isArray(value) || !value.every((entry) => staged.includes(entry as StagedPlan))) {
+      // A refused async block can still reject when it resumes and tries to stage.
+      if (isPromise(value)) void value.catch(() => {});
       throw new TypeError("a transaction block returns an array of the plans it staged");
     }
     returned = value.slice();

@@ -48,6 +48,11 @@ catalog.register("derive-gender", async tx => {
   await assert.rejects(tx.write(Person.insert([{ ssn: "bulk1" }, { ssn: "bulk2" }])),
     { code: "plan_batch_requires_staging" });
 
+  await assert.rejects(tx.write(async block => {
+    await Promise.resolve();
+    return [block.stage(Person.all().set({ gender: "wrong" }))];
+  }), { name: "TypeError", message: "a transaction block returns an array of the plans it staged" });
+
   const [after, before] = await tx.write(block => {
     const before = block.stage(Person.where(Person.gender.isPresent()).count());
     for (const person of people) {

@@ -2505,6 +2505,19 @@ test("generated step values read, write and stage directly and over the proxy", 
     });
     for (const [target, suffix] of [[database, "d"], [proxy, "p"]] as const) {
       const [first, second] = [`P1${suffix}`, `P2${suffix}`];
+      await t.test(`${target === database ? "direct" : "proxy"} rejects an async write block once`, async (t) => {
+        const unhandled: unknown[] = [];
+        const record = (reason: unknown) => unhandled.push(reason);
+        process.on("unhandledRejection", record);
+        t.after(() => { process.off("unhandledRejection", record); });
+        await assert.rejects(target.write(async (tx: any) => {
+          await Promise.resolve();
+          return [tx.stage(person(first))];
+        }), { name: "TypeError", message: "a transaction block returns an array of the plans it staged" });
+        await new Promise<void>(resolve => setImmediate(resolve));
+        assert.deepEqual(unhandled, []);
+        assert.equal(await target.read(Person.get(first).count()), 0n);
+      });
       // One write block: both inserts in one transaction, each answering its model.
       const [p1, p2] = await target.write((tx: any) => [tx.stage(person(first)), tx.stage(person(second))]);
       for (const [model, identifier] of [[p1, first], [p2, second]]) {
