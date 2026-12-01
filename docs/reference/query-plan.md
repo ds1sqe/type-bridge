@@ -798,7 +798,8 @@ without an explicit sort uses the IID tie-break.
 
 A write's `select` answers only things its steps write, read or create
 (`plan_returning_models_after_write`): another thing would make the write
-run once per match of it. Of one model, it is fetched in place, as the
+run once per match of it. A write through an abstract relation that returns
+models is refused with the same code. Of one model, it is fetched in place, as the
 write's own answer is. Of several, the write answers their columns as
 rows and each column's models are read back by literal IID after it, in
 the same transaction, so they are what was written. None may be a thing

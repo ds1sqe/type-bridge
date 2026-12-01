@@ -4529,6 +4529,33 @@ async fn optional_sort_accepts_presence_filters_and_refuses_missing_roots() {
     db.close().unwrap();
 }
 
+fn abstract_membership_projection() -> InstalledRuntimeProjection {
+    let yaml = PARTY_SCHEMA_YAML
+        .replace(
+            "  membership:\n    owns:",
+            "  membership:\n    abstract: true\n    owns:",
+        )
+        .replace(
+            "plays:\n",
+            "  concrete-membership:\n    sub: membership\nplays:\n",
+        );
+    party_projection_for_schema(&yaml)
+}
+
+#[test]
+fn a_write_through_an_abstract_relation_cannot_answer_models() {
+    use type_bridge_contract::query_steps::Thing;
+    use type_bridge_orm::step_program::StepProgram;
+    let registry = abstract_membership_projection()
+        .shared_match_registry()
+        .unwrap();
+    let membership = Thing::subtypes(party_type(TypeKind::Relation, "membership"));
+    let error = StepProgram::new(registry, membership.delete().record().unwrap())
+        .err()
+        .expect("abstract relation write returning models");
+    assert_eq!(error.code().as_str(), "plan_returning_models_after_write");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn abstract_managers_and_exact_bindings_return_concrete_subtypes() {
     use std::sync::Arc;
@@ -4544,17 +4571,7 @@ async fn abstract_managers_and_exact_bindings_return_concrete_subtypes() {
         + " relation concrete-membership sub membership;";
     db.execute_raw(&typeql, TxType::Schema).await.unwrap();
     db.execute_raw("insert $p isa person, has identifier \"P\"; $c isa company, has identifier \"C\"; $a isa concrete-membership, links (member: $p); $b isa concrete-membership, links (member: $c);", TxType::Write).await.unwrap();
-    let yaml = PARTY_SCHEMA_YAML
-        .replace(
-            "  membership:\n    owns:",
-            "  membership:\n    abstract: true\n    owns:",
-        )
-        .replace(
-            "plays:\n",
-            "  concrete-membership:\n    sub: membership\nplays:\n",
-        );
-    let profile = "typedb-3.13.6/v1";
-    let installed = party_projection_for_profile(&yaml, profile);
+    let installed = abstract_membership_projection();
     let registry = Arc::new(installed.match_registry().unwrap());
     let session = SessionHandle::new(Arc::clone(&registry));
     let manager = ProjectedManagerFilterExecutor::new(&installed);

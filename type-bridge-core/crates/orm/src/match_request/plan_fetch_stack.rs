@@ -2233,16 +2233,15 @@ pub(crate) fn model_document_roles(
     authority: &MatchRequestAdapterAuthority,
     declared: &TypeId,
 ) -> Result<Vec<type_bridge_contract::query_plan::DocumentRole>, Diagnostic> {
-    let refusal = || {
-        Diagnostic::new(
-            ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
-            "the written thing has no complete model in the registry",
-        )
-    };
     let thing_kind = match declared.kind() {
         TypeKind::Entity => return Ok(Vec::new()),
         TypeKind::Relation => ThingKind::Relation,
-        _ => return Err(refusal()),
+        _ => {
+            return Err(Diagnostic::new(
+                ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
+                "the written thing has no complete model in the registry",
+            ));
+        }
     };
     let metadata = MatchRequest::v1(
         MatchPlan {
@@ -2250,7 +2249,7 @@ pub(crate) fn model_document_roles(
                 id: super::BindingId::new(0),
                 descriptor: crate::step_program::descriptor(declared),
                 thing_kind,
-                match_mode: MatchMode::Subtypes,
+                match_mode: MatchMode::Exact,
             }],
             predicate: None,
             allowed_cross_joins: BTreeSet::new(),
@@ -2270,14 +2269,12 @@ pub(crate) fn model_document_roles(
         .descriptors()
         .iter()
         .find(|model| model.descriptor() == declared)
-        .or_else(|| {
-            hydration.descriptors().iter().find(|model| {
-                hydration.bindings()[0]
-                    .concrete_descriptors()
-                    .contains(model.descriptor())
-            })
-        })
-        .ok_or_else(refusal)?;
+        .ok_or_else(|| {
+            Diagnostic::new(
+                ErrorCode::PLAN_RETURNING_MODELS_AFTER_WRITE,
+                "a write through an abstract relation cannot return models",
+            )
+        })?;
     let mut roles = super::descriptor_plan::document_roles(model, authority)?;
     // A role with multiple players belongs inside the root document. An
     // outer role match would turn each player into another model occurrence.
