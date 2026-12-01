@@ -2476,6 +2476,13 @@ typedef struct tb_step {
     const type_bridge_plan_builder_t *_recording;
     uint32_t _id;
 } tb_step_t;
+#ifdef __cplusplus
+static_assert(sizeof(tb_step_t) == 16u && alignof(tb_step_t) == 8u, "step layout");
+static_assert(offsetof(tb_step_t, _recording) == 0u && offsetof(tb_step_t, _id) == 8u, "step offsets");
+#else
+_Static_assert(sizeof(tb_step_t) == 16u && _Alignof(tb_step_t) == 8u, "step layout");
+_Static_assert(offsetof(tb_step_t, _recording) == 0u && offsetof(tb_step_t, _id) == 8u, "step offsets");
+#endif
 typedef struct type_bridge_staged_step type_bridge_staged_step_t;
 
 #define TYPE_BRIDGE_PLAN_STEP_EXACT 1u

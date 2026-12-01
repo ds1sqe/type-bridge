@@ -1493,6 +1493,14 @@ mod tests {
     };
     use std::mem::MaybeUninit;
 
+    #[test]
+    fn step_layout_matches_the_c_header() {
+        assert_eq!(size_of::<TypeBridgePlanStep>(), 16);
+        assert_eq!(align_of::<TypeBridgePlanStep>(), 8);
+        assert_eq!(std::mem::offset_of!(TypeBridgePlanStep, recording), 0);
+        assert_eq!(std::mem::offset_of!(TypeBridgePlanStep, id), 8);
+    }
+
     /// The first diagnostic's code; closes the handle.
     fn code(mut diagnostics: *mut TypeBridgeExecutionDiagnostics) -> String {
         let mut view = MaybeUninit::<TypeBridgeExecutionDiagnosticViewV1>::uninit();
