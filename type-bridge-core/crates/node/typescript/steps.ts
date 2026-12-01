@@ -687,11 +687,11 @@ class StepBinding extends StepRows {
     return new StepRows(this.pkg, () => write(this.build()), [modelCell], false);
   }
 
-  set(values: Readonly<Record<string, unknown>>): StepRows {
+  set(values: InputRow): StepRows {
     const owns: string[] = [];
     const clears: string[] = [];
     const lowered: ((self: Self) => NativeStepValue)[] = [];
-    for (const [name, value] of Object.entries(values)) {
+    for (const [name, value] of fieldEntries(values)) {
       if (value === undefined) continue;
       const spec = this.model.field(name);
       if (value === null) {
@@ -755,6 +755,14 @@ class StepInsertedRows extends StepRows {
 
 type InputRow = Readonly<Record<string, unknown>>;
 
+function fieldEntries(row: InputRow): [string, unknown][] {
+  const prototype: unknown = Object.getPrototypeOf(row);
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new TypeError("step fields must be a plain object");
+  }
+  return Object.entries(row);
+}
+
 /** A generated model's runtime. */
 class StepModel {
   readonly fieldNames: ReadonlySet<string>;
@@ -812,7 +820,7 @@ class StepModel {
     const roles: string[] = [];
     const things: NativeStepThing[] = [];
     let matched = false;
-    for (const [name, value] of Object.entries(values)) {
+    for (const [name, value] of fieldEntries(values)) {
       if (value === undefined) continue;
       if (Object.hasOwn(this.spec.roles, name)) {
         roles.push(this.role(name).role);

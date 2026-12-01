@@ -30,6 +30,23 @@ test("package-owned native databases are registered and retain idempotent close"
   assert.equal(database.isConnected(), false);
 });
 
+test("step writes require a plain object for each field row", () => {
+  const Item = defineModel<unknown, object, null, unknown, true>({} as StepPackage, {
+    type: JSON.stringify({ kind: "entity", label: "item" }), concrete: true, key: null, fields: {}, roles: {},
+  });
+  const items = Item.all();
+  const error = { name: "TypeError", message: /plain object/ };
+  for (const row of [new Map([["nick", "value"]]), new Date(), Object.create({ nick: "inherited" }) as object]) {
+    assert.throws(() => Item.insert(row), error);
+    assert.throws(() => Item.put(row), error);
+    assert.throws(() => Item.insert([{}, row]), error);
+    assert.throws(() => Item.put([{}, row]), error);
+    assert.throws(() => items.set(row), error);
+  }
+  assert.throws(() => Item.insert([[]]), error);
+  Item.insert(Object.create(null));
+});
+
 test("a retained stage method closes as soon as its block returns or throws", async () => {
   const db = createRustDatabaseFromNative({
     isConnected: () => true,
