@@ -92,6 +92,7 @@ def node_consumer(surface: Path, root: Path) -> list[str]:
     installed.mkdir(parents=True)
     shutil.copy2(NODE / "package.json", installed / "package.json")
     shutil.copytree(NODE / "dist", installed / "dist")
+    (installed / "node_modules").symlink_to(NODE / "node_modules", target_is_directory=True)
     compiler = NODE / "node_modules/.bin/tsc"
     if not compiler.is_file():
         reject("missing_consumer_tool", "the pinned Node TypeScript compiler is unavailable")

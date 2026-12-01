@@ -87,6 +87,26 @@ def test_python_consumer_binds_generated_surface_and_current_sdk(
     ]
 
 
+def test_node_consumer_resolves_the_sdks_installed_type_packages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sdk = tmp_path / "sdk"
+    dependency = Path("node_modules/@types/node/index.d.ts")
+    (sdk / dependency).parent.mkdir(parents=True)
+    (sdk / dependency).touch()
+    (sdk / "node_modules/.bin").mkdir()
+    (sdk / "node_modules/.bin/tsc").touch()
+    (sdk / "dist").mkdir()
+    (sdk / "package.json").write_text("{}")
+    monkeypatch.setattr(CONSUMER, "NODE", sdk)
+    monkeypatch.setattr(CONSUMER, "extract_surface", lambda *_args: {})
+    monkeypatch.setattr(CONSUMER, "run", lambda *_args, **_kwargs: None)
+
+    CONSUMER.node_consumer(tmp_path / "surface.tar.gz", tmp_path)
+    installed = tmp_path / "node/node_modules/@type-bridge/node"
+    assert (installed / dependency).samefile(sdk / dependency)
+
+
 def test_rust_consumer_stages_frozen_dependency_graph(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
