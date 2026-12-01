@@ -114,8 +114,6 @@ optional stock is `Stock | None`. A multi-valued field such as `Person.tag` has
 type `Many[Tag]` on the class and on every binding. A loaded person holds a
 `list[Tag]`. Sort rows by a single-valued field on the scan or a joined binding,
 for example `people.sort(people.code.desc())` or `lines.sort(items.sku)`.
-Sorting by a collection currently returns one row per field value and can
-repeat the owner.
 Operators on loaded attributes use Python
 semantics on their `.value` operands, so comparisons can be used in an `if`.
 

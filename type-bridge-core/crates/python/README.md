@@ -31,11 +31,10 @@ the abi3-py312 wheel baseline and GIL requirement.
 ## Usage from Python
 
 ```python
-from type_bridge_core import Iid, canonical_enum_spelling
+from type_bridge_core import Iid
 
 iid = Iid("0x1e00000000000000000001")
 assert str(iid) == "0x1e00000000000000000001"
-assert canonical_enum_spelling("manager_lookup", "exact") == "eq"
 ```
 
 ## Staged remote execution

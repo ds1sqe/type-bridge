@@ -565,12 +565,7 @@ impl Module<'_> {
         let mut setters = Vec::new();
         let mut edges = Vec::new();
         let literal_allowed = m.id().kind() == TypeKind::Entity;
-        // The core rows form accepts standalone entities with scalar ownerships.
-        let bulk = literal_allowed
-            && m.query_tokens()
-                .fields()
-                .values()
-                .all(|field| field.multiplicity().container() != ProjectedContainer::Sequence);
+        let bulk = supports_list_write(m);
         for (id, token) in m.query_tokens().fields() {
             let attr = &self.projection.models()
                 [&TypeId::new(TypeKind::Attribute, id.attribute().label().as_str())?];
@@ -663,10 +658,18 @@ impl Module<'_> {
                 })
                 .any(|id| !self.projection.models()[id].declaration().is_abstract())
         });
+        let parent_key = parent
+            .map(|p| lookup_key(self.projection, p))
+            .transpose()?
+            .flatten();
         let mut method = |method: &str, params: &str, result: &str, call: &str| {
             let hint = if restores_exact && method == "exact" {
                 "  # pyright: ignore[reportIncompatibleVariableOverride]"
-            } else if parent.is_some() {
+            } else if parent.is_some_and(|p| match method {
+                "exact" => !p.declaration().is_abstract(),
+                "get" => parent_key.is_some(),
+                _ => true,
+            }) {
                 "  # pyright: ignore[reportIncompatibleMethodOverride]"
             } else {
                 ""
@@ -717,10 +720,10 @@ impl Module<'_> {
             self.use_name(attr);
         }
         if m.create().enabled() {
-            // A schema subtype can add required keywords or replace a role.
+            let parent_write = parent.filter(|p| p.create().enabled());
             let override_hint = if restores_exact {
                 "  # pyright: ignore[reportIncompatibleVariableOverride]"
-            } else if parent.is_some_and(|p| p.create().enabled()) {
+            } else if parent_write.is_some_and(|p| !self.stub || bulk || narrows_write(m, p)) {
                 "  # pyright: ignore[reportIncompatibleMethodOverride]"
             } else {
                 ""
@@ -776,7 +779,8 @@ impl Module<'_> {
                     }
                 )
                 .unwrap();
-            } else {
+            } else if parent_write.is_none_or(|p| supports_list_write(p) != bulk) {
+                // Otherwise the inherited classmethods already dispatch on cls.
                 for (verb, put) in [("insert", "False"), ("put", "True")] {
                     let (params, args) = if bulk {
                         ("*rows: list[_Self], ", ", *rows")
@@ -802,20 +806,13 @@ impl Module<'_> {
         if !m.query_tokens().roles().is_empty() {
             for (verb, unlink) in [("link", "False"), ("unlink", "True")] {
                 if self.stub {
-                    for (index, edge) in edges.iter().enumerate() {
-                        let hint = if index + 1 == edges.len()
-                            && parent.is_some_and(|p| !p.query_tokens().roles().is_empty())
-                        {
-                            "  # pyright: ignore[reportIncompatibleMethodOverride]"
-                        } else {
-                            ""
-                        };
+                    for edge in &edges {
                         if edges.len() > 1 {
                             members.push_str("    @_overload\n");
                         }
                         writeln!(
                             members,
-                            "    def {verb}(self, *, {edge}) -> _s.WriteRows[{name}]: ...{hint}"
+                            "    def {verb}(self, *, {edge}) -> _s.WriteRows[{name}]: ..."
                         )
                         .unwrap();
                     }
@@ -837,7 +834,7 @@ impl Module<'_> {
                 hide("put");
                 hide("exact");
             }
-            if key.is_none() && lookup_key(self.projection, p)?.is_some() {
+            if key.is_none() && parent_key.is_some() {
                 hide("get");
             }
         }
@@ -862,6 +859,36 @@ impl Module<'_> {
             "class {binding}({model_base}_Query[{name}, _R]):\n{members}\n"
         ))
     }
+}
+
+// Only entities with scalar ownerships accept a positional list of models.
+fn supports_list_write(model: &ModelProjection) -> bool {
+    model.id().kind() == TypeKind::Entity
+        && model
+            .query_tokens()
+            .fields()
+            .values()
+            .all(|field| field.multiplicity().container() != ProjectedContainer::Sequence)
+}
+
+fn narrows_write(model: &ModelProjection, parent: &ModelProjection) -> bool {
+    let child = model.create();
+    let parent = parent.create();
+    child.fields().iter().any(|field| {
+        let inherited = parent
+            .fields()
+            .iter()
+            .find(|p| p.token().attribute() == field.token().attribute());
+        field.multiplicity().required() && !inherited.is_some_and(|p| p.multiplicity().required())
+            || inherited
+                .is_some_and(|p| p.multiplicity().container() != field.multiplicity().container())
+    }) || parent
+        .roles()
+        .iter()
+        .any(|(role, inherited)| child.roles().get(role) != Some(inherited))
+        || child.roles().iter().any(|(role, input)| {
+            input.multiplicity().required() && !parent.roles().contains_key(role)
+        })
 }
 
 fn lookup_key<'a>(
