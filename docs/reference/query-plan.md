@@ -963,8 +963,11 @@ write's re-match after a reduce remain refused with
 `query.pipeline.rematch`.
 
 The window and re-match run in one TypeQL pipeline and consume one provider
-statement. Its complete answer is metered normally. Static hydration stacks
-repeat the selection prefix for each slot and join by IID under one transaction.
+statement. Its complete answer is metered normally. In a step selection
+such as `select(p, p.score).sort(p.code).limit(2)`, the selected rows
+supply the value cells and the IIDs used to hydrate the models in the same
+transaction. The response preserves window order and a missing score gives
+a null cell.
 
 ## TypeQL lowering
 

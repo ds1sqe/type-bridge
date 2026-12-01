@@ -285,6 +285,45 @@ async fn sorting_preserves_the_rows_of_its_input() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
+async fn windowed_model_and_value_cells_keep_the_selected_rows() {
+    each_route(async |route| {
+        let p = Thing::subtypes(ty("person"));
+        let selected = select(vec![
+            Column::Model(p.clone()),
+            Column::Value(p.field(attr("code"))),
+            Column::Value(p.field(attr("score"))),
+        ]);
+        let read = TransactionKind::Read;
+        let models = route.run(p.step().limit(2), read).await.unwrap();
+        let page = route.run(selected.limit(2), read).await.unwrap();
+        let rows = page["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for (index, row) in rows.iter().enumerate() {
+            assert_eq!(row[0], models["rows"][index][0]);
+        }
+        let sorted = selected.sort(vec![(p.field(attr("code")), OrderDirection::Ascending)]);
+        for (window, cells) in [
+            (sorted.limit(2), json!([["A", null], ["B", "1"]])),
+            (sorted.offset(1).limit(2), json!([["B", "1"], ["C", "2"]])),
+        ] {
+            let answer = route.run(window, read).await.unwrap();
+            let values: Vec<_> = answer["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    assert_eq!(row[0][0], if row[1] == "C" { "employee" } else { "person" });
+                    json!([row[1], row[2]])
+                })
+                .collect();
+            assert_eq!(json!(values), cells);
+        }
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
 async fn aggregates_consume_the_window() {
     use type_bridge_contract::query_plan::Reducer;
     each_route(async |r| {

@@ -149,13 +149,9 @@ impl StepProgram {
                     .filter(|(_, shape)| matches!(shape, ResultColumn::Collect { .. }))
                     .map(|(binding, _)| *binding)
                     .collect();
-                let mut stack = if collected.is_empty() {
-                    crate::match_request::build_plan_fetch_stack(&registry, &plan, &slots)?
-                } else {
-                    crate::match_request::build_collected_plan_fetch_stack(
-                        &registry, &plan, &slots, &collected,
-                    )?
-                };
+                let mut stack = crate::match_request::build_collected_plan_fetch_stack(
+                    &registry, &plan, &slots, &collected,
+                )?;
                 stack.rows = rows;
                 // Optional model columns are proved on their own, as they
                 // may be absent in a row.

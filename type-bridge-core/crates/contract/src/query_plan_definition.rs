@@ -1144,7 +1144,8 @@ impl QueryPlan {
         spec.given_rows = Some(rows);
         self.rebuild_keeping_parameters(spec, schema)
     }
-    pub(crate) fn selected_thing_types(
+    /// Candidate types of selected things after the last pipeline stage.
+    pub fn selected_thing_types(
         &self,
         schema: &DeclaredSchema,
     ) -> Result<BTreeMap<BindingId, BTreeSet<TypeId>>, Diagnostic> {

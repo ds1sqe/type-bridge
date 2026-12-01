@@ -219,13 +219,25 @@ pub fn build_plan_fetch_stack(
     plan: &QueryPlan,
     model_slots: &[(BindingId, DescriptorId)],
 ) -> Result<PlanFetchStack, Diagnostic> {
-    build_fetch_stack(registry, plan, model_slots, false, &[])
+    build_fetch_stack(registry, plan, model_slots, |authority| {
+        build_under_authority(
+            registry,
+            plan,
+            model_slots,
+            authority,
+            false,
+            &[],
+            FetchProof::CompleteModel,
+        )
+    })
 }
 
 /// As [`build_plan_fetch_stack`], for a read whose `collected` output
 /// columns are collected lists: its window is followed by one match of
 /// `try` blocks, each binding one of them. Each row answers the members
 /// of each collected column beside it, proved as models of their own.
+/// With an empty collection list, hydrate the models from the selected
+/// rows directly, including when a later match supplies scalar columns.
 ///
 /// # Errors
 ///
@@ -236,7 +248,13 @@ pub fn build_collected_plan_fetch_stack(
     model_slots: &[(BindingId, DescriptorId)],
     collected: &[BindingId],
 ) -> Result<PlanFetchStack, Diagnostic> {
-    build_fetch_stack(registry, plan, model_slots, false, collected)
+    build_fetch_stack(registry, plan, model_slots, |authority| {
+        if collected.is_empty() {
+            build_selected_rows(registry, plan, model_slots, authority)
+        } else {
+            build_collected(registry, plan, model_slots, authority, false, collected)
+        }
+    })
 }
 
 /// Manager selections already collapse roots before sorting and windowing.
@@ -245,15 +263,24 @@ pub(crate) fn build_unique_plan_fetch_stack(
     plan: &QueryPlan,
     model_slots: &[(BindingId, DescriptorId)],
 ) -> Result<PlanFetchStack, Diagnostic> {
-    build_fetch_stack(registry, plan, model_slots, true, &[])
+    build_fetch_stack(registry, plan, model_slots, |authority| {
+        build_under_authority(
+            registry,
+            plan,
+            model_slots,
+            authority,
+            true,
+            &[],
+            FetchProof::CompleteModel,
+        )
+    })
 }
 
 fn build_fetch_stack(
     registry: &DescriptorRegistry,
     plan: &QueryPlan,
     model_slots: &[(BindingId, DescriptorId)],
-    unique: bool,
-    collected: &[BindingId],
+    build: impl FnOnce(&MatchRequestAdapterAuthority) -> Result<PlanFetchStack, Diagnostic>,
 ) -> Result<PlanFetchStack, Diagnostic> {
     if model_slots.len() > type_bridge_contract::limits::MAX_SELECTED_SLOTS {
         return Err(Diagnostic::new(
@@ -262,19 +289,7 @@ fn build_fetch_stack(
         ));
     }
     let authority = MatchRequestAdapterAuthority::from_registry(registry)?;
-    let mut stack = if collected.is_empty() {
-        build_under_authority(
-            registry,
-            plan,
-            model_slots,
-            &authority,
-            unique,
-            &[],
-            FetchProof::CompleteModel,
-        )?
-    } else {
-        build_collected(registry, plan, model_slots, &authority, unique, collected)?
-    };
+    let mut stack = build(&authority)?;
     let roots = model_slots
         .iter()
         .map(|(binding, descriptor)| {
@@ -346,7 +361,7 @@ pub(crate) fn build_under_authority(
             returns: type_bridge_contract::query_plan::WriteReturns::Rows,
         })
     {
-        return build_written_rows(registry, plan, model_slots, authority);
+        return build_selected_rows(registry, plan, model_slots, authority);
     }
     if plan.writes() {
         return Err(Diagnostic::new(
@@ -609,12 +624,9 @@ pub(crate) fn build_under_authority(
     })
 }
 
-/// A write answering its model columns as rows. The write is the
-/// selection and the mapping, run once; each model column hydrates by
-/// literal IID from its column after the write, in the same transaction,
-/// so it reads what was written. Nothing else can match a written thing
-/// again, so the stack has no plans of its own to fall back on.
-fn build_written_rows(
+/// Read the selected rows once and hydrate each model by its IID in that
+/// selection. Scalar cells and row order come directly from the selection.
+fn build_selected_rows(
     registry: &DescriptorRegistry,
     plan: &QueryPlan,
     model_slots: &[(BindingId, DescriptorId)],
@@ -622,10 +634,22 @@ fn build_written_rows(
 ) -> Result<PlanFetchStack, Diagnostic> {
     let refusal = || {
         Diagnostic::new(
-            ErrorCode::PLAN_RETURNING_MODELS_AFTER_WRITE,
-            "a write's models are among the columns it answers",
+            if plan.writes() {
+                ErrorCode::PLAN_RETURNING_MODELS_AFTER_WRITE
+            } else {
+                ErrorCode::PLAN_RETURNING_MODELS_SHAPE
+            },
+            "model slots must be unique columns of the selection",
         )
     };
+    if plan.managed_semantics()
+        != authority
+            .context()
+            .managed_state()
+            .managed_semantic_schema()
+    {
+        return Err(refusal());
+    }
     let QueryOutput::Rows { columns } = plan.output() else {
         return Err(refusal());
     };
@@ -640,6 +664,7 @@ fn build_written_rows(
     let hydration = slot_hydration(registry, plan, &slots, authority)?;
     // The partitions' plans are their hydrations' own: a match of the
     // column's concrete types and its fetch, reading no input.
+    let selected_types = plan.selected_thing_types(authority.declared())?;
     let template = QueryPlan::new_with_limits(
         PlanSpec {
             bindings: plan.bindings().to_vec(),
@@ -671,6 +696,17 @@ fn build_written_rows(
     let mut plans = vec![plan.clone()];
     let mut partitions = Vec::new();
     for binding in hydration.bindings() {
+        let selected = selected_types.get(&binding.binding()).ok_or_else(refusal)?;
+        let binding = type_bridge_contract::query_plan::HydrationBinding::new(
+            binding.binding(),
+            binding.declared_descriptor().clone(),
+            binding
+                .concrete_descriptors()
+                .iter()
+                .filter(|ty| selected.contains(*ty))
+                .cloned()
+                .collect(),
+        );
         partitions.extend(append_hydration_partitions(
             FetchPrefix {
                 source: &template,
@@ -679,7 +715,7 @@ fn build_written_rows(
                 origins: &[],
                 baseline: Some(binding.binding()),
             },
-            std::slice::from_ref(binding),
+            std::slice::from_ref(&binding),
             &hydration,
             authority,
             &mut plans,
