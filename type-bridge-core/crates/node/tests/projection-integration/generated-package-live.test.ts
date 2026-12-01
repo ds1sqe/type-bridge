@@ -2771,11 +2771,15 @@ test("generated step models hydrate concrete subtypes and role players directly 
       const chief = await target.write(Chief.insert({ code, title: "old", nick: "C", tag: ["x", "y"], weight: 42n, at, badge: "boss" }));
       const vendor = await target.write(Vendor.insert({ code: `${route}-vendor`, title: "supplier" }));
       await t.test(`${route} a parent binding checks the owner of an inherited class field`, async () => {
-        const error = { constructor: TypeError, message: /chief\.code.*party binding.*Bind chief/ };
+        const error = { constructor: TypeError, message: "chief.code cannot be used on a party binding. Bind chief instead." };
         assert.throws(() => Party.where(Chief.code.eq(vendor.code.value)), error);
         await assert.rejects(target.read(Party.all().sort(Chief.code)), error);
-        assert.throws(() => Party.where(Chief.iid.eq(chief.iid)), /chief\.iid.*party binding/);
-        assert.throws(() => Party.where(Roster.member.eq(Chief.get(code))), /roster\.member.*party binding/);
+        assert.throws(() => Party.where(Chief.iid.eq(chief.iid)), {
+          constructor: TypeError, message: "chief.iid cannot be used on a party binding. Bind chief instead.",
+        });
+        assert.throws(() => Party.where(Roster.member.eq(Chief.get(code))), {
+          constructor: TypeError, message: "roster.member cannot be used on a party binding. Bind roster instead.",
+        });
         const staff = Staff.all();
         assert.deepEqual(await target.read(staff.where(Staff.code.eq(code)).sort(staff.code)), [chief]);
       });

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createRustDatabaseFromNative, TypeBridgeError, type NativeDatabase, type NativeTransactionContext, type Database } from "../../typescript/index.js";
-import { count, defineModel, sum, type One, type StepPackage, type Tx } from "../../typescript/steps.js";
+import { createRustDatabaseFromNative, Iid, TypeBridgeError, type NativeDatabase, type NativeTransactionContext, type Database } from "../../typescript/index.js";
+import { count, defineModel, sum, type One, type Role, type StepPackage, type Tx } from "../../typescript/steps.js";
 import { type TransactionContext } from "../../typescript/internal/index.js";
 import { InstalledRuntimeProjection, projectedManagerNativeCall, type RuntimeProjectionConnection } from "../../typescript/internal/index.js";
 import {
@@ -47,7 +47,7 @@ test("step writes require a plain object for each field row", () => {
   Item.insert(Object.create(null));
 });
 
-test("a class field is checked against the receiving model while building the statement", () => {
+test("class fields, roles and IIDs are checked against the receiving model while building the statement", () => {
   const pkg = {} as StepPackage;
   const qty = {
     attribute: "qty", kind: "integer", attributeType: '{"kind":"attribute","label":"qty"}',
@@ -58,14 +58,25 @@ test("a class field is checked against the receiving model while building the st
     type: JSON.stringify({ kind: "entity", label }), concrete: true, key: null, fields: { qty }, roles: {},
   });
   const device = model("device").all();
-  const phoneQty = model("phone").qty;
-  const error = { constructor: TypeError, message: /phone\.qty.*device binding.*Bind phone/ };
+  const Phone = model("phone");
+  const phoneQty = Phone.qty;
+  const error = { constructor: TypeError, message: "phone.qty cannot be used on a device binding. Bind phone instead." };
   assert.throws(() => device.where(device.qty.gt(phoneQty)), error);
   assert.throws(() => device.where(phoneQty.isPresent()), error);
   assert.throws(() => device.sort(phoneQty.desc()).explain(), error);
   assert.throws(() => device.set({ qty: phoneQty }).explain(), error);
   assert.throws(() => device.reduce(sum(phoneQty)).explain(), error);
   assert.throws(() => device.groupBy(phoneQty).reduce(count()).explain(), error);
+  assert.throws(() => device.where(Phone.iid.eq(new Iid("0x10"))), {
+    constructor: TypeError, message: "phone.iid cannot be used on a device binding. Bind phone instead.",
+  });
+  const Lease = defineModel<unknown, { held: Role<unknown, true> }, null, unknown, true>(pkg, {
+    type: JSON.stringify({ kind: "relation", label: "lease" }), concrete: true, key: null, fields: {},
+    roles: { held: { role: '{"declaring_relation":"lease","label":"held"}' } },
+  });
+  assert.throws(() => device.where(Lease.held.eq(device)), {
+    constructor: TypeError, message: "lease.held cannot be used on a device binding. Bind lease instead.",
+  });
 });
 
 test("a retained stage method closes as soon as its block returns or throws", async () => {

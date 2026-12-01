@@ -790,7 +790,7 @@ class StepModel {
       if (self === null) throw tableError("query_plan_step_value_unbound", "a class field needs a receiving binding");
       if (self.model !== this) {
         const owner = this.label;
-        throw new TypeError(`Field ${owner}.${name} cannot be used on a ${self.model.label} binding. Bind ${owner} instead.`);
+        throw new TypeError(`${owner}.${name} cannot be used on a ${self.model.label} binding. Bind ${owner} instead.`);
       }
       return self.thing;
     };
