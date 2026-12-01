@@ -16,7 +16,10 @@ use type_bridge_contract::query_steps::{
     Column, Condition, Models, ResultColumn, Step, StepResult, Thing, Value, cross, insert, plan,
     select,
 };
-use type_bridge_contract::schema::OwnsFactId;
+use type_bridge_contract::schema::{
+    AnnotationFact, AnnotationFactId, AnnotationKindId, AnnotationSubjectId, OwnsFact, OwnsFactId,
+    SchemaAnnotationValue, SchemaFact,
+};
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
 
 fn attribute(name: &str) -> AttributeId {
@@ -1584,42 +1587,158 @@ fn a_later_stage_cannot_read_stock_written_by_an_earlier_stage() {
 }
 
 #[test]
-fn separate_literal_pins_cannot_read_an_earlier_write_to_the_same_thing() {
-    let account = |ty, key| Thing::get(entity(ty), attribute("id"), Value::literal(text(key)));
-    let update = |a: Thing, b: Thing, c: Thing| {
-        let next = Value::arith(ArithOp::Add, c.field(attribute("balance")), long(1));
+fn a_transfer_requires_provably_different_accounts() {
+    let account = |value| Thing::get(entity("account"), attribute("id"), value);
+    let transfer = |a: Thing, b: Thing| {
+        let change = |t: &Thing, op| {
+            t.set(vec![(
+                field("balance"),
+                Value::arith(op, t.field(attribute("balance")), long(1)),
+            )])
+        };
+        plan(&[change(&a, ArithOp::Sub), change(&b, ArithOp::Add)]).count()
+    };
+    let a = account(Value::literal(text("A")));
+    let b = account(Value::literal(text("B")));
+    build(&transfer(a.clone(), b));
+    assert_eq!(
+        refusal(&transfer(a, account(Value::literal(text("A"))))),
+        "query_plan_step_write_value"
+    );
+
+    // Two keys supplied by the match can identify the same account.
+    let source = Thing::exact(entity("item")).field(attribute("item-id"));
+    let destination = Thing::exact(entity("doctor")).field(attribute("name"));
+    assert_eq!(
+        refusal(&transfer(account(source), account(destination))),
+        "query_plan_step_write_value"
+    );
+    let iid = |value| {
+        let a = Thing::exact(entity("account"));
+        a.and(
+            a.iid()
+                .compare(ValueComparator::Equal, &Value::literal(text(value))),
+        )
+    };
+    let first = "0x1e00000000000000000001";
+    assert_eq!(
+        refusal(&transfer(iid(first), iid(first))),
+        "query_plan_step_write_value"
+    );
+    assert_eq!(
+        refusal(&transfer(iid(first), account(Value::literal(text("B"))))),
+        "query_plan_step_write_value"
+    );
+    let a = iid(first);
+    let b = iid("0x1e00000000000000000002");
+    build(&plan(&[cross(&a, &b), transfer(a, b)]));
+}
+
+#[test]
+fn a_later_write_or_reduction_cannot_read_a_possibly_updated_field() {
+    let get = |ty, key| Thing::get(entity(ty), attribute("id"), Value::literal(text(key)));
+    let all = Thing::subtypes(entity("account"));
+    let a = get("account", "A");
+    let b = get("account", "B");
+    let child = get("child_account", "A");
+    let set = |owner: &Thing| owner.set(vec![(field("balance"), long(10))]);
+    let copy = |target: &Thing, reader: &Thing| {
+        target.set(vec![(field("score"), reader.field(attribute("balance")))])
+    };
+    for statement in [
+        plan(&[set(&all), copy(&a, &a)]),
+        plan(&[set(&all), copy(&a, &a), copy(&b, &b)]),
+        plan(&[set(&all), copy(&child, &child)]),
+        plan(&[set(&all), copy(&child, &get("child_account", "A"))]),
+        plan(&[set(&child), copy(&a, &a)]),
+        set(&all).reduce(
+            vec![],
+            vec![(Reducer::Sum, Some(a.field(attribute("balance"))))],
+        ),
+        all.unset(vec![field("balance")]).reduce(
+            vec![],
+            vec![(Reducer::Sum, Some(a.field(attribute("balance"))))],
+        ),
+    ] {
+        assert_eq!(refusal(&statement), "query_plan_step_write_value");
+    }
+    assert_eq!(
+        refusal(&plan(&[all.unset(vec![field("balance")]), copy(&a, &a)])),
+        "query_plan_step_write_multiplies"
+    );
+    build(&plan(&[
+        set(&a),
+        a.set(vec![(field("score"), a.field(attribute("score")))]),
+    ]));
+}
+
+fn key_annotation(field: OwnsFactId) -> SchemaFact {
+    SchemaFact::Annotation(
+        AnnotationFact::new(
+            AnnotationFactId::new(AnnotationSubjectId::Owns(field), AnnotationKindId::Key),
+            SchemaAnnotationValue::Presence,
+        )
+        .unwrap(),
+    )
+}
+
+#[test]
+fn distinct_key_literals_must_share_the_key_and_value_type() {
+    let mut facts = schema_facts();
+    facts.push(key_annotation(field("score")));
+    let schema = declare(facts);
+    let get = |key, v| Thing::get(entity("account"), attribute(key), v);
+    let score = get("score", long(1));
+    let decimal = |n| {
+        Value::literal(CanonicalValue::Decimal(
+            type_bridge_contract::value::DecimalValue::new(n).unwrap(),
+        ))
+    };
+    let copy = |b: Thing| {
         plan(&[
-            a.set(vec![(owns(entity("account"), "balance"), long(70))]),
-            b.set(vec![(owns(entity("account"), "balance"), next)]),
+            score.set(vec![(field("balance"), long(1))]),
+            b.set(vec![(field("balance"), b.field(attribute("balance")))]),
         ])
         .count()
+        .record()
+        .and_then(|r| r.builder.build(&schema, semantics()))
     };
-    for later in ["account", "child_account", "other"] {
+    for b in [
+        get("score", decimal("1.0")),
+        get("score", decimal("2.0")),
+        get("id", Value::literal(text("B"))),
+    ] {
         assert_eq!(
-            refusal(&update(
-                account("account", "A"),
-                account(later, "A"),
-                account(later, "A")
-            )),
+            copy(b).unwrap_err().code().as_str(),
             "query_plan_step_write_value"
         );
     }
-    build(&update(
-        account("account", "A"),
-        account("account", "B"),
-        account("account", "B"),
-    ));
-    let iid = || {
-        let a = Thing::exact(entity("account"));
-        a.and(a.iid().compare(
-            ValueComparator::Equal,
-            &Value::literal(text("0x1e00000000000000000001")),
-        ))
-    };
-    assert_eq!(
-        refusal(&update(iid(), iid(), iid())),
-        "query_plan_step_write_value"
-    );
+    copy(get("score", long(2))).unwrap();
+}
+
+#[test]
+fn the_same_key_literal_on_unrelated_owner_types_allows_a_later_read() {
+    let id = owns(entity("other"), "id");
+    let balance = owns(entity("other"), "balance");
+    let mut facts = schema_facts();
+    facts.extend([
+        SchemaFact::Owns(OwnsFact::new(id.clone())),
+        key_annotation(id),
+        SchemaFact::Owns(OwnsFact::new(balance.clone())),
+    ]);
+    let get = |ty| Thing::get(entity(ty), attribute("id"), Value::literal(text("A")));
+    let account = get("account");
+    let other = get("other");
+    plan(&[
+        account.set(vec![(field("balance"), long(10))]),
+        other.set(vec![(balance, other.field(attribute("balance")))]),
+    ])
+    .count()
+    .record()
+    .unwrap()
+    .builder
+    .build(&declare(facts), semantics())
+    .unwrap();
 }
 
 #[test]

@@ -98,6 +98,7 @@ pub struct PlanBuilder {
     _clone_probe: CloneProbe,
     limits: QueryLimits,
     step_keys: BTreeSet<OwnsFactId>,
+    step_disjoint_types: BTreeSet<(TypeId, TypeId)>,
     /// A scalar field and the leading match patterns that read it only for sorting.
     step_fields: BTreeMap<(OwnsFactId, bool), Vec<usize>>,
     bindings: Vec<AssertionBinding>,
@@ -146,6 +147,13 @@ struct Scope {
 
 fn builder_error(code: ErrorCode, message: &'static str) -> Diagnostic {
     invalid(code, message)
+}
+
+fn step_write_value() -> Diagnostic {
+    builder_error(
+        ErrorCode::QUERY_PLAN_STEP_WRITE_VALUE,
+        "a later stage or answer may read a field written earlier. Use separate statements in one transaction",
+    )
 }
 
 impl PlanBuilder {
@@ -803,6 +811,19 @@ impl PlanBuilder {
             .insert(OwnsFactId::new(owner.clone(), field.clone()).expect("thing owner"));
     }
 
+    pub(crate) fn require_disjoint_step_types(
+        &mut self,
+        writer: &TypeId,
+        reader: &TypeId,
+    ) -> Result<(), Diagnostic> {
+        if writer == reader {
+            return Err(step_write_value());
+        }
+        self.step_disjoint_types
+            .insert((writer.clone(), reader.clone()));
+        Ok(())
+    }
+
     /// Intersect a result window with an immediately preceding authored limit.
     pub(crate) fn step_limit(&mut self, maximum: u64) {
         if let Some(Stage::Limit { rows }) = self.stages.last_mut() {
@@ -851,6 +872,12 @@ impl PlanBuilder {
             return Ok(());
         }
         let index = SchemaIndex::new(schema);
+        for (writer, reader) in &self.step_disjoint_types {
+            if index.ancestors(writer).contains(reader) || index.ancestors(reader).contains(writer)
+            {
+                return Err(step_write_value());
+            }
+        }
         for key in &self.step_keys {
             if !index.type_owns_key(key.owner(), key.attribute()) {
                 return Err(builder_error(

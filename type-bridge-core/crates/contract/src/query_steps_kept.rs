@@ -107,6 +107,18 @@ pub(super) struct StatementReads {
     pub lone_insert: bool,
 }
 
+fn different_literal_pins(a: &Thing, b: &Thing) -> bool {
+    if let (Some(left), Some(right)) = (pinned_iid(a), pinned_iid(b))
+        && left != right
+    {
+        return true;
+    }
+    let (Some((left_key, left)), Some((right_key, right))) = (pinned_key(a), pinned_key(b)) else {
+        return false;
+    };
+    left_key == right_key && left.value_type() == right.value_type() && left != right
+}
+
 fn check_value(
     value: &Value,
     earlier: &[Stage],
@@ -121,24 +133,18 @@ fn check_value(
                     "pass the value that was written instead of reading a newly created field",
                 ));
             }
-            let same = |owner: &Thing| {
-                owner.same(thing)
-                    || pinned_iid(owner).is_some_and(|iid| pinned_iid(thing) == Some(iid))
-                    || pinned_key(owner).is_some_and(|key| pinned_key(thing) == Some(key))
-            };
-            if earlier.iter().any(|stage| match stage {
-                Stage::Set(owner, fields) if same(owner) => fields
-                    .iter()
-                    .any(|(field, _)| field.attribute() == attribute),
-                Stage::Unset(owner, fields) if same(owner) => {
-                    fields.iter().any(|field| field.attribute() == attribute)
+            let reads_attribute = |field: &OwnsFactId| field.attribute() == attribute;
+            for stage in earlier {
+                let owner = match stage {
+                    Stage::Set(t, fields) if fields.iter().any(|(f, _)| reads_attribute(f)) => t,
+                    Stage::Unset(t, fields) if fields.iter().any(reads_attribute) => t,
+                    _ => continue,
+                };
+                if !different_literal_pins(owner, thing) {
+                    flatten
+                        .builder
+                        .require_disjoint_step_types(owner.type_id(), thing.type_id())?;
                 }
-                _ => false,
-            }) {
-                return Err(Diagnostic::new(
-                    ErrorCode::QUERY_PLAN_STEP_WRITE_VALUE,
-                    ErrorCode::QUERY_PLAN_STEP_WRITE_VALUE.message(),
-                ));
             }
             flatten.builder.step_field(
                 OwnsFactId::new(thing.type_id().clone(), attribute.clone()).expect("thing owner"),
