@@ -133,6 +133,16 @@ fn group_by_a_field_set_earlier_waiting_on_12_2d() {
 }
 
 #[test]
+fn optional_and_collected_columns_without_a_required_row_are_refused() {
+    let buyer = Account::all();
+    let lines = Purchase::where_(Purchase::BUYER.eq(&buyer));
+    let error = select((optional(&buyer), collect(&lines)))
+        .explain()
+        .unwrap_err();
+    assert_eq!(error.code().as_str(), "query_plan_unordered_truncation");
+}
+
+#[test]
 fn a_literal_outside_its_domain_fails_when_the_plan_is_explained() {
     let oversize = "x".repeat(2 * 1024 * 1024);
     let plan = Item::where_(Item::ITEM_ID.eq(oversize.as_str())).limit(1);

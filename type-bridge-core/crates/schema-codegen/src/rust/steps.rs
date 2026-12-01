@@ -382,7 +382,11 @@ fn render_creates(
                         } else {
                             params.push(format!("{parameter}: A{index}"));
                         }
-                        card = format!("<{card} as type_bridge::step::Card>::Join<A{index}::Card>");
+                        card = if index == 0 {
+                            "A0::Card".to_owned()
+                        } else {
+                            format!("<{card} as type_bridge::step::Card>::Join<A{index}::Card>")
+                        };
                         let write = if member.sequence {
                             "__fields"
                         } else {

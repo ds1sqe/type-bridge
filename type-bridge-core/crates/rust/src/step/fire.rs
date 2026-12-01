@@ -10,7 +10,7 @@ use type_bridge_orm::{
 };
 
 use super::decode::{Companions, Decoding, layout, result_shape};
-use super::{AllowedIn, Decode, IntoPlan, OfSchema, Read, ReadOnly, Write};
+use super::{AllowedIn, Decode, IntoPlan, OfSchema, Read, Write};
 use crate::schema::PlanSchema;
 use crate::staged::{TransactionKind, TransactionOptions};
 use crate::{Connection, Database, Error, ProxyDatabase, Result};
@@ -270,7 +270,7 @@ impl<S: PlanSchema> Database<S> {
     /// [`Staged::result`].
     pub async fn read<P: IntoPlan>(&self, plan: P) -> Result<P::Out>
     where
-        P::Kind: ReadOnly,
+        P::Kind: AllowedIn<Read>,
         P::Schema: OfSchema<S>,
     {
         let mut transaction = self.read_transaction().await?;
@@ -328,7 +328,7 @@ impl<S: PlanSchema> ProxyDatabase<S> {
     /// As [`Database::read`], and the proxy's transport failures.
     pub async fn read<P: IntoPlan>(&self, plan: P) -> Result<P::Out>
     where
-        P::Kind: ReadOnly,
+        P::Kind: AllowedIn<Read>,
         P::Schema: OfSchema<S>,
     {
         let mut transaction = self.read_transaction().await?;
@@ -386,7 +386,7 @@ impl<S: PlanSchema> Connection<S> {
     /// As [`Database::read`] or [`ProxyDatabase::read`].
     pub async fn read<P: IntoPlan>(&self, plan: P) -> Result<P::Out>
     where
-        P::Kind: ReadOnly,
+        P::Kind: AllowedIn<Read>,
         P::Schema: OfSchema<S>,
     {
         match self {

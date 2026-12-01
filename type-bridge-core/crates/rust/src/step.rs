@@ -198,19 +198,10 @@ pub struct Write;
 impl sealed::Sealed for Read {}
 impl sealed::Sealed for Write {}
 
-/// A plan kind `read` accepts.
-#[diagnostic::on_unimplemented(
-    message = "a write plan cannot be fired by `read`",
-    label = "this plan writes",
-    note = "fire it with `write`; `plan(..)` and write steps always write"
-)]
-pub trait ReadOnly: AllowedIn<Read> {}
-impl ReadOnly for Read {}
-
-/// A plan kind a transaction of kind `Tx` stages.
+/// A plan kind that a transaction of kind `Tx` can run.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot run in a `{Tx}` transaction",
-    note = "stage writes in `write_transaction()`. A selection of an insert ends a `plan((..))` that inserts it first"
+    note = "use `write` to fire a write plan or stage writes in `write_transaction()`. A selection of an insert ends a `plan((..))` that inserts it first"
 )]
 pub trait AllowedIn<Tx>: sealed::Sealed {}
 impl AllowedIn<Read> for Read {}
@@ -235,19 +226,11 @@ type Max<A, B> = <A as PlanKind>::Max<B>;
 
 /// `Self` is the generated package `S`.
 #[diagnostic::on_unimplemented(
-    message = "a plan of package `{Self}` cannot run on a database of package `{S}`",
-    label = "built from another generated package"
+    message = "expected generated package `{S}`, found `{Self}`",
+    label = "use the same generated package for all steps and the connection"
 )]
 pub trait OfSchema<S>: crate::schema::Schema {}
 impl<S: crate::schema::Schema> OfSchema<S> for S {}
-
-/// `Self` is the generated package `S` of the other steps of a plan.
-#[diagnostic::on_unimplemented(
-    message = "`plan(..)` joins steps of one generated package: `{Self}` is not `{S}`",
-    label = "a step from another generated package"
-)]
-pub trait OnePackage<S>: crate::schema::Schema {}
-impl<S: crate::schema::Schema> OnePackage<S> for S {}
 
 // ---- cardinality ----------------------------------------------------------
 
@@ -888,9 +871,10 @@ impl<M: Model, D> Grouped<M, D> {
     /// One row per group: its key and its reduced values. The plan's
     /// result: it neither narrows nor precedes another step.
     #[must_use]
-    pub fn reduce<R: Reduce<M>>(self, reducers: R) -> Groups<(D, R::Out), Read, M::Schema> {
+    #[allow(clippy::type_complexity)]
+    pub fn reduce<R: Reduce<M>>(self, reducers: R) -> Plan<Vec<(D, R::Out)>, Read, M::Schema> {
         let (reducers, fault) = reducers.__reducers(&self.thing);
-        Groups::new(
+        Plan::new(
             self.thing.step().reduce(vec![self.key], reducers),
             self.fault.and(&fault),
         )
@@ -916,7 +900,7 @@ pub trait Stage: sealed::Sealed {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot end a plan",
     label = "the last step decides the result and must yield rows",
-    note = "end with a binding, a write step, an insert or `select(..)`; narrow with `.first()` after `plan(..)`"
+    note = "end with a binding, a write step, `select(..)` or a grouped reduction; narrow with `.first()` after `plan(..)`"
 )]
 pub trait RowStage: Stage + Sized {
     /// One row of the result.
@@ -1016,8 +1000,7 @@ impl<R, K, S: crate::schema::Schema> RowStage for Rows<R, K, S> {
     type Kind = K;
 }
 
-/// A finished plan: fired, it gives `T`. Not a step, so a narrowed result
-/// cannot be followed by another step.
+/// A finished plan that answers `T`. A grouped reduction can end [`plan`].
 pub struct Plan<T, K, S> {
     step: Step,
     fault: Fault,
@@ -1091,31 +1074,6 @@ impl<R, K, S> Selected<R, K, S> {
 }
 
 impl<R, K, S> Clone for Selected<R, K, S> {
-    fn clone(&self) -> Self {
-        Self::new(self.step.clone(), self.fault.clone())
-    }
-}
-
-/// The rows of a grouped reduction: the plan's result as it is, one row
-/// per group.
-pub struct Groups<R, K, S> {
-    step: Step,
-    fault: Fault,
-    #[allow(clippy::type_complexity)]
-    marker: PhantomData<fn() -> (R, K, S)>,
-}
-
-impl<R, K, S> Groups<R, K, S> {
-    fn new(step: Step, fault: Fault) -> Self {
-        Self {
-            step,
-            fault,
-            marker: PhantomData,
-        }
-    }
-}
-
-impl<R, K, S> Clone for Groups<R, K, S> {
     fn clone(&self) -> Self {
         Self::new(self.step.clone(), self.fault.clone())
     }
@@ -1455,7 +1413,7 @@ impl<T: Stage> Stage for &T {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot end a plan",
     label = "the last step decides the result and must yield rows",
-    note = "end with a binding, a write step, an insert or `select(..)`; narrow with `.first()` after `plan(..)`"
+    note = "end with a binding, a write step, `select(..)` or a grouped reduction; narrow with `.first()` after `plan(..)`"
 )]
 pub trait Last: sealed::Sealed {
     /// One row of the result.
@@ -1491,19 +1449,19 @@ impl<R, K, S: crate::schema::Schema> Last for Selected<R, K, S> {
         Selected::new(step, fault)
     }
 }
-impl<R, K, S: crate::schema::Schema> Last for Groups<R, K, S> {
-    type Row = R;
+// Only a grouped reduction can end a plan with rows of (key, reductions).
+impl<D, R, K, S: crate::schema::Schema> Last for Plan<Vec<(D, R)>, K, S> {
+    type Row = (D, R);
     type Schema = S;
-    type Joined = Groups<R, Write, S>;
+    type Joined = Plan<Vec<(D, R)>, Write, S>;
     fn __last(&self) -> (Step, Fault) {
         (self.step.clone(), self.fault.clone())
     }
     fn __joined(step: Step, fault: Fault) -> Self::Joined {
-        Groups::new(step, fault)
+        Plan::new(step, fault)
     }
 }
 impl<R, K, S> sealed::Sealed for Selected<R, K, S> {}
-impl<R, K, S> sealed::Sealed for Groups<R, K, S> {}
 
 /// A tuple of up to 8 steps of one generated package; the last decides the
 /// result.
@@ -1524,7 +1482,7 @@ macro_rules! stages {
     ($($s:ident $i:tt),*; $last:ident $l:tt) => {
         impl<$($s: Stage,)* $last: Last> Stages for ($($s,)* $last,)
         where
-            $($s::Schema: OnePackage<$last::Schema>,)*
+            $($s::Schema: OfSchema<$last::Schema>,)*
         {
             type Joined = $last::Joined;
             fn __joined(step: Step, fault: Fault) -> Self::Joined {
@@ -1578,9 +1536,6 @@ pub trait Col: sealed::Sealed {
     /// Choose the nullable row if this column is an optional model.
     #[doc(hidden)]
     type IfOptional<Nullable, Otherwise>;
-    /// [`Anchored`] for a binding, insert or scalar expression.
-    /// [`Floating`] for `optional(..)` and `collect(..)`.
-    type Anchor: AnchorKind;
     /// [`Read`] for a binding. An insert column requires its insert earlier in the plan.
     type Kind;
     /// The column's package.
@@ -1593,7 +1548,6 @@ impl<M: Model, C> Col for &Binding<M, C> {
     type Out = M;
     type NullableOut = Self::Out;
     type IfOptional<Nullable, Otherwise> = Otherwise;
-    type Anchor = Anchored;
     type Kind = Read;
     type Schema = M::Schema;
     fn __column(&self) -> (Column, Fault) {
@@ -1605,7 +1559,6 @@ impl<M: ThingModel, C, V, R: Complete> Col for &Insert<M, C, V, R> {
     type Out = M;
     type NullableOut = Self::Out;
     type IfOptional<Nullable, Otherwise> = Otherwise;
-    type Anchor = Anchored;
     type Kind = sealed::NeedsPriorInsert;
     type Schema = M::Schema;
     fn __column(&self) -> (Column, Fault) {
@@ -1619,7 +1572,6 @@ macro_rules! scalar_column {
             type Out = $cell;
             type NullableOut = Option<D>;
             type IfOptional<Nullable, Otherwise> = Otherwise;
-            type Anchor = Anchored;
             type Kind = Read;
             type Schema = S;
             fn __column(&self) -> (Column, Fault) {
@@ -1654,7 +1606,6 @@ impl<M: Model> Col for OptionalColumn<M> {
     type Out = Option<M>;
     type NullableOut = Self::Out;
     type IfOptional<Nullable, Otherwise> = Nullable;
-    type Anchor = Floating;
     type Kind = Read;
     type Schema = M::Schema;
     fn __column(&self) -> (Column, Fault) {
@@ -1686,43 +1637,12 @@ impl<M: Model> Col for CollectColumn<M> {
     type Out = Vec<M>;
     type NullableOut = Self::Out;
     type IfOptional<Nullable, Otherwise> = Otherwise;
-    type Anchor = Floating;
     type Kind = Read;
     type Schema = M::Schema;
     fn __column(&self) -> (Column, Fault) {
         (Column::Collect(self.thing.clone()), self.fault.clone())
     }
 }
-
-/// A binding, inserted model or scalar expression that supplies rows.
-#[derive(Debug)]
-pub struct Anchored;
-/// A column that hangs from the row: `optional(..)` or `collect(..)`.
-#[derive(Debug)]
-pub struct Floating;
-impl sealed::Sealed for Anchored {}
-impl sealed::Sealed for Floating {}
-
-/// Whether a column anchors the row.
-pub trait AnchorKind: sealed::Sealed {
-    /// [`Anchored`] when either is.
-    type Or<O>;
-}
-impl AnchorKind for Anchored {
-    type Or<O> = Anchored;
-}
-impl AnchorKind for Floating {
-    type Or<O> = O;
-}
-
-/// A selection with a binding, inserted model or scalar expression.
-#[diagnostic::on_unimplemented(
-    message = "a selection needs a binding, insert or scalar expression",
-    label = "every column is `optional(..)` or `collect(..)`",
-    note = "select the binding the optional and collected columns hang from"
-)]
-pub trait IsAnchored {}
-impl IsAnchored for Anchored {}
 
 /// A scalar singleton or a tuple of 2 to 16 columns of one generated package.
 #[diagnostic::on_unimplemented(
@@ -1734,8 +1654,6 @@ pub trait Selection: sealed::Sealed {
     type Row;
     /// [`Read`] when every column reads.
     type Kind;
-    /// [`Anchored`] when a column is.
-    type Anchor;
     /// The columns' package.
     type Schema;
     #[doc(hidden)]
@@ -1748,17 +1666,11 @@ where
 {
     type Row = (D,);
     type Kind = Read;
-    type Anchor = Anchored;
     type Schema = S;
     fn __columns(&self) -> (Vec<Column>, Fault) {
         let (column, fault) = self.0.__column();
         (vec![column], fault)
     }
-}
-
-macro_rules! any_anchor {
-    ($last:ident) => { $last::Anchor };
-    ($first:ident, $($rest:ident),+) => { <$first::Anchor as AnchorKind>::Or<any_anchor!($($rest),+)> };
 }
 
 macro_rules! max_kind {
@@ -1779,14 +1691,13 @@ macro_rules! selection {
         impl<$first: Col $(, $c: Col)+> Selection for ($first, $($c,)+)
         where
             $first::Kind: PlanKind,
-            $($c::Kind: PlanKind, $c::Schema: OnePackage<$first::Schema>,)+
+            $($c::Kind: PlanKind, $c::Schema: OfSchema<$first::Schema>,)+
         {
             type Row = selection_row!(
                 ($first::NullableOut, $($c::NullableOut,)+), ($first::Out, $($c::Out,)+);
                 $first $(, $c)+
             );
             type Kind = max_kind!($first $(, $c)+);
-            type Anchor = any_anchor!($first $(, $c)+);
             type Schema = $first::Schema;
             fn __columns(&self) -> (Vec<Column>, Fault) {
                 let (column, mut fault) = self.0.__column();
@@ -1822,10 +1733,7 @@ selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, N 12, O
 /// every scalar cell in the tuple `Option<T>`.
 /// A selection of an insert ends a [`plan`] that inserts it first.
 #[must_use]
-pub fn select<S: Selection>(columns: S) -> Selected<S::Row, S::Kind, S::Schema>
-where
-    S::Anchor: IsAnchored,
-{
+pub fn select<S: Selection>(columns: S) -> Selected<S::Row, S::Kind, S::Schema> {
     let (columns, fault) = columns.__columns();
     Selected::new(core_steps::select(columns), fault)
 }
@@ -1837,7 +1745,7 @@ pub fn cross<A: Model, CA, B: Model, CB>(
     pair: (&Binding<A, CA>, &Binding<B, CB>),
 ) -> Rows<(A, B), Read, A::Schema>
 where
-    B::Schema: OnePackage<A::Schema>,
+    B::Schema: OfSchema<A::Schema>,
 {
     let (left, right) = pair;
     Rows::new(
@@ -2088,18 +1996,6 @@ where
 }
 
 impl<R, K: AllowedIn<Write>, S: PlanSchema> IntoPlan for Selected<R, K, S>
-where
-    Vec<R>: Decode,
-{
-    type Out = Vec<R>;
-    type Kind = K;
-    type Schema = S;
-    fn __statement(&self) -> (Step, Fault) {
-        (self.step.clone(), self.fault.clone())
-    }
-}
-
-impl<R, K: AllowedIn<Write>, S: PlanSchema> IntoPlan for Groups<R, K, S>
 where
     Vec<R>: Decode,
 {

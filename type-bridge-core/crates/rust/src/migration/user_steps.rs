@@ -11,7 +11,7 @@ use type_bridge_contract::migration::MigrationStepId;
 use type_bridge_orm::{QueryExecutionResourceLimits, TransactionContext};
 
 use crate::schema::{PlanSchema, Schema};
-use crate::step::{IntoPlan, OfSchema, ReadOnly};
+use crate::step::{AllowedIn, IntoPlan, OfSchema, Read};
 use crate::{Database, Result};
 
 /// Callback-scoped execution on the engine's managed write transaction.
@@ -29,7 +29,7 @@ impl<S: PlanSchema> MigrationTransaction<S> {
     /// Run a read plan in this callback's transaction, including its earlier writes.
     pub async fn read<P: IntoPlan>(&self, plan: P) -> Result<P::Out>
     where
-        P::Kind: ReadOnly,
+        P::Kind: AllowedIn<Read>,
         P::Schema: OfSchema<S>,
     {
         self.write(plan).await

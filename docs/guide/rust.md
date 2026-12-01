@@ -189,9 +189,9 @@ selected binding, or the core refuses the plan; `cross` says that the rows
 multiply on purpose.
 
 `select(..)` and `group_by(..).reduce(..)` end a plan: no step follows
-them. A selection narrows with `first`, `one`, `limit` and `offset`. A binding,
-insert or scalar expression supplies the rows for `optional(..)` and
-`collect(..)` columns.
+them. A selection narrows with `first`, `one`, `limit` and `offset`.
+`explain()` checks that a binding, insert or scalar expression supplies the
+rows for `optional(..)` and `collect(..)` columns.
 
 A single scalar column, such as `select((item.price(),))`, returns one-element
 tuples. A required field has cell type `T`. An optional field or the result

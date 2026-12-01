@@ -4697,7 +4697,7 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
         (
             "read-fires-write",
             "db.read(counter.set(Counter::COUNTER_VALUE, 1)).await?;",
-            "a write plan cannot be fired by `read`",
+            "cannot run in a\nuse `write` to fire a write plan",
         ),
         (
             "wrong-value-type",
@@ -4732,7 +4732,7 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
         (
             "read-fires-write-selection",
             "let event = Event::insert(&person); let joined = plan((&event, select((&event, &person)))); db.read(joined).await?;",
-            "a write plan cannot be fired by `read`",
+            "cannot run in a\nuse `write` to fire a write plan",
         ),
         (
             "write-standalone-insert-selection",
@@ -4932,7 +4932,7 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
         (
             "select-foreign-value",
             "use foreign::CounterFields as _; let _ = select((&person, foreign::Counter::all().counter_value()));",
-            "joins steps of one generated package",
+            "expected generated package",
         ),
         (
             "optional-field-needs-nullable-scalar",
@@ -4955,11 +4955,6 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "stage writes in `write_transaction()`",
         ),
         (
-            "only-optional-and-collected-columns",
-            "let _ = select((optional(&person), collect(&counter)));",
-            "a selection needs a binding, insert or scalar expression",
-        ),
-        (
             "reduce-a-field-of-another-model",
             "let _ = Person::all().reduce((sum(Counter::COUNTER_VALUE),));",
             "or one of its subtypes",
@@ -4977,27 +4972,27 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
         (
             "join-steps-of-two-packages",
             "let _ = plan((foreign::Counter::all().delete(), counter.delete()));",
-            "joins steps of one generated package",
+            "expected generated package",
         ),
         (
             "fire-on-another-packages-database",
             "db.read(foreign::Counter::all()).await?;",
-            "cannot run on a database of package",
+            "expected generated package",
         ),
         (
             "migration-read-rejects-a-write",
             "db.read(counter.delete()).await?;",
-            "a write plan cannot be fired by `read`",
+            "cannot run in a\nuse `write` to fire a write plan",
         ),
         (
             "migration-read-rejects-another-package",
             "db.read(foreign::Counter::all()).await?;",
-            "cannot run on a database of package",
+            "expected generated package",
         ),
         (
             "migration-write-rejects-another-package",
             "db.write(foreign::Counter::insert(1)).await?;",
-            "cannot run on a database of package",
+            "expected generated package",
         ),
         (
             "compare-with-another-packages-value",
@@ -5043,6 +5038,11 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "bulk-joined",
             "let _ = plan((Counter::insert_many([Counter::insert(1)]), counter.delete()));",
             "is not a step",
+        ),
+        (
+            "bulk-as-last-step",
+            "let _ = plan((counter.delete(), Counter::insert_many([Counter::insert(1)])));",
+            "cannot end a plan",
         ),
         (
             "bulk-count",

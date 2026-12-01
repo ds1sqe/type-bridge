@@ -65,6 +65,8 @@ fn emits_exact_deterministic_single_dependency_crate() {
         ]),
     );
     let steps = std::str::from_utf8(first.get("src/steps.rs").unwrap()).unwrap();
+    assert!(steps.contains("Insert<Counter, A0::Card, type_bridge::step::New>"));
+    assert!(steps.contains("Insert<Counter, A0::Card, type_bridge::step::Put>"));
     assert!(steps.contains("pub fn qualifying_score("));
     assert!(
         !steps.contains("find_events"),
