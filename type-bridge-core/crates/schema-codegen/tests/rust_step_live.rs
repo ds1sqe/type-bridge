@@ -221,6 +221,7 @@ async fn bulk(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()>
     assert_eq!(rows[0].iid(), rows[2].iid());
     assert_eq!(rows[0].nickname().unwrap().value(), "draft");
     assert!(rows[1].nickname().is_none());
+    assert_eq!(db.write(Letter::put("a")).await?, rows[..1]);
 
     let empty = Letter::insert_many([]);
     assert!(empty.explain()?.steps.is_empty());
@@ -312,6 +313,13 @@ async fn main() -> type_bridge::Result<()> {
             Some("bulk-proxy") => bulk(proxy(&db).await?).await?,
             Some("values-direct") => value_columns(type_bridge::Connection::Direct(db)).await?,
             Some("values-proxy") => value_columns(proxy(&db).await?).await?,
+            Some("put-subtype") => {
+                let letter = db.write(Letter::insert("l1")).await?;
+                let parent = db.write(Memo::put("l1")).await;
+                assert_eq!(db.read(Memo::all()).await?, [MemoFamily::Letter(letter.clone())]);
+                let rows = parent?;
+                assert!(matches!(&rows[..], [memo] if memo.iid() == letter.iid()));
+            }
             Some("abstract-write") => {
                 db.write(Memo::insert("m1")).await?;
                 let rows: Vec<DocumentFamily> = db.write(Document::all().set(Document::NICKNAME, "revised")).await?;
@@ -458,6 +466,12 @@ fn optional_sort_waiting_on_12_2d() {
 #[ignore = "waiting on 12.2d: sorting by a multi-valued field repeats rows"]
 fn multiple_sort_waiting_on_12_2d() {
     run_consumer(&["multiple-sort"]);
+}
+
+#[test]
+#[ignore = "waiting on 12.2d item 14: a parent put must reuse the stored subtype's inherited key"]
+fn put_reuses_stored_subtype_waiting_on_12_2d() {
+    run_consumer(&["put-subtype"]);
 }
 
 fn run_consumer(args: &[&str]) {

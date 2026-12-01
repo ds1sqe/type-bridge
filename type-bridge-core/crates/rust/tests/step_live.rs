@@ -377,7 +377,7 @@ async fn sdk_typed_reads_and_writes_answer_their_types() {
         .write(Account::get("A3").delete())
         .await
         .expect("delete answers the models it deleted");
-    assert_eq!(deleted.len(), 1);
+    assert_eq!(deleted, put);
     let none_deleted: u64 = db
         .write(Account::get("A3").delete().count())
         .await
@@ -476,4 +476,96 @@ async fn proxy_one_of_two_reports_cardinality_waiting_on_12_2d() {
     drop_database(raw).await;
     assert_eq!(direct.code(), "query_model_exactly_one");
     assert_eq!(remote.code(), direct.code());
+}
+
+#[tokio::test]
+#[ignore = "waiting on 12.2d item 13: proxy delete must return the deleted models"]
+async fn proxy_delete_answers_deleted_models_waiting_on_12_2d() {
+    let (name, raw) = seeded("sdk-proxy-delete").await;
+    let db = proxy_database(&name).await;
+    let before = db.read(Account::all()).await.unwrap();
+    assert_eq!(before.len(), 1);
+    let deleted = db.write(Account::get("A1").delete()).await;
+    let left = db.read(Account::all().count()).await.unwrap();
+    drop_database(raw).await;
+    assert_eq!(left, 0);
+    assert_eq!(deleted.unwrap(), before);
+}
+
+#[tokio::test]
+#[ignore = "waiting on 12.2d item 12: optional aggregate arguments must preserve reduce rows and groups"]
+async fn optional_sum_keeps_every_item_in_counts_waiting_on_12_2d() {
+    let (name, raw) = seeded("sdk-reduce").await;
+    let db = database(name).await;
+    // I1 has stock 1 and price 40. I2 shares its group; I3 is a group without any price.
+    db.write(Item::insert().item_id("I2").stock(1))
+        .await
+        .unwrap();
+    db.write(Item::insert().item_id("I3").stock(2))
+        .await
+        .unwrap();
+    let total = db
+        .read(Item::all().reduce((count(), sum(Item::PRICE))))
+        .await
+        .unwrap();
+    let mut groups = db
+        .read(
+            Item::all()
+                .group_by(Item::STOCK)
+                .reduce((count(), sum(Item::PRICE))),
+        )
+        .await
+        .unwrap();
+    drop_database(raw).await;
+    groups.sort_unstable();
+    assert_eq!((total, groups), ((3, 40), vec![(1, (2, 40)), (2, (1, 0))]));
+}
+
+#[tokio::test]
+#[ignore = "waiting on 12.2d item 15: refuse setting and clearing the same field in one statement"]
+async fn set_and_clear_same_field_is_refused_waiting_on_12_2d() {
+    let (name, raw) = seeded("sdk-set-clear").await;
+    let db = database(name).await;
+    let item = Item::get("I1");
+    let result = db
+        .write(item.set(Item::PRICE, 5).set(Item::PRICE, None))
+        .await;
+    let stored = db.read(item.one()).await.unwrap();
+    drop_database(raw).await;
+    assert_eq!(
+        result.expect_err("conflicting writes to price").category(),
+        type_bridge::ErrorCategory::InvalidPlan
+    );
+    assert_eq!(stored.price, Some(40));
+}
+
+#[tokio::test]
+#[ignore = "waiting on 12.2d item R1: a later condition must not read an earlier write"]
+async fn condition_on_a_written_field_is_refused_waiting_on_12_2d() {
+    let (name, raw) = seeded("sdk-write-condition").await;
+    let db = database(name).await;
+    let item = Item::get("I1");
+    let restocked = item.clone().where_(Item::STOCK.gt(5));
+    let result = db
+        .write(plan((item.set(Item::STOCK, 10), restocked.set(Item::PRICE, 5))).count())
+        .await;
+    let stored = db.read(item.one()).await.unwrap();
+    drop_database(raw).await;
+    assert_eq!(
+        result
+            .expect_err("condition would use the old stock")
+            .code(),
+        "query_plan_step_write_value"
+    );
+    assert_eq!((stored.stock, stored.price), (Some(1), Some(40)));
+}
+
+#[tokio::test]
+#[ignore = "waiting on 12.2d item 16: proxy one() over zero rows must report the cardinality error"]
+async fn proxy_one_of_zero_reports_cardinality_waiting_on_12_2d() {
+    let (name, raw) = seeded("sdk-proxy-one-zero").await;
+    let db = proxy_database(&name).await;
+    let result = db.read(Account::get("absent").one()).await;
+    drop_database(raw).await;
+    assert_eq!(result.unwrap_err().code(), "query_model_exactly_one");
 }

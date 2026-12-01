@@ -3,7 +3,9 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use type_bridge::step::RowStage;
-use type_bridge::{MigrationPlan, MigrationPreview, MigrationTransaction};
+use type_bridge::{
+    Database, MigrationCatalog, MigrationPlan, MigrationPreview, MigrationTransaction,
+};
 use type_bridge_generated_schema::{AppSchema, Person, SCHEMA, open_migration_catalog};
 static CANCEL: Mutex<Option<type_bridge::MigrationCancellation>> = Mutex::new(None);
 static FAIL: AtomicBool = AtomicBool::new(true);
@@ -94,11 +96,12 @@ fn authorize(p: MigrationPreview<AppSchema>, approve: bool) -> MigrationPlan<App
     }
     p.authorize(&b.finish().unwrap()).unwrap()
 }
-async fn exercise_callbacks() -> type_bridge::Error {
+async fn seeded_database(c: &MigrationCatalog<AppSchema>, suffix: &str) -> Database<AppSchema> {
+    let database = std::env::var("TYPE_BRIDGE_CALLBACK_DATABASE").unwrap();
     let db = type_bridge::Database::connect(
         type_bridge::ConnectionOptions::new(
             std::env::var("TYPEDB_ADDRESS").unwrap(),
-            std::env::var("TYPE_BRIDGE_CALLBACK_DATABASE").unwrap(),
+            format!("{database}{suffix}"),
         )
         .credentials(
             std::env::var("TYPEDB_USERNAME").unwrap_or_else(|_| "admin".into()),
@@ -111,22 +114,25 @@ async fn exercise_callbacks() -> type_bridge::Error {
     .with_schema(SCHEMA)
     .unwrap();
     db.create_database().await.unwrap();
-    let mut c = open_migration_catalog().unwrap();
     let first = c.entry(0).unwrap().id().clone();
-    let second = c.entry(1).unwrap().id().clone();
-    authorize(
-        c.preview_apply([], Some(vec![first.clone()])).unwrap(),
-        false,
-    )
-    .execute(&db, "rust-initial")
-    .await
-    .unwrap();
+    authorize(c.preview_apply([], Some(vec![first])).unwrap(), false)
+        .execute(&db, "rust-initial")
+        .await
+        .unwrap();
     db.execute_query(
         "insert $p isa person, has ssn \"1231\"; $q isa person, has ssn \"1232\";",
         type_bridge::raw::TransactionKind::Write,
     )
     .await
     .unwrap();
+    db
+}
+
+async fn exercise_callbacks() -> type_bridge::Error {
+    let mut c = open_migration_catalog().unwrap();
+    let db = seeded_database(&c, "").await;
+    let first = c.entry(0).unwrap().id().clone();
+    let second = c.entry(1).unwrap().id().clone();
     c.register_with_reverse("derive-gender", derive, reverse)
         .unwrap();
     let p = authorize(
@@ -218,5 +224,33 @@ async fn rejected_write_preserves_callback_diagnostic_waiting_on_12_2d() {
     assert_eq!(
         exercise_callbacks().await.code(),
         "migration_user_step_failed"
+    );
+}
+
+#[tokio::test]
+#[ignore = "waiting on 12.2d item 10: report the rollback-only callback transaction"]
+async fn swallowed_write_reports_rollback_waiting_on_12_2d() {
+    let mut c = open_migration_catalog().unwrap();
+    let db = seeded_database(&c, "_swallowed").await;
+    c.register("derive-gender", |tx| async move {
+        tx.write(Person::get("1231").set(Person::GENDER, "male").one())
+            .await?;
+        let refused = tx
+            .write(Person::all().set(Person::GENDER, "other").one())
+            .await;
+        assert_eq!(refused.unwrap_err().code(), "query_model_exactly_one");
+        Ok(())
+    })
+    .unwrap();
+    let first = c.entry(0).unwrap().id().clone();
+    let second = c.entry(1).unwrap().id().clone();
+    let plan = authorize(c.preview_apply([first], Some(vec![second])).unwrap(), true);
+    let outcome = plan.execute(&db, "rust-swallowed").await;
+    assert_state(&db, false).await;
+    db.delete_database().await.unwrap();
+    let error = outcome.unwrap_err();
+    assert!(
+        error.code() == "transaction_rollback_only" || error.message().contains("rollback-only"),
+        "{error:?}"
     );
 }
