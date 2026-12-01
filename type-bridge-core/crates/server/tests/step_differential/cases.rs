@@ -52,6 +52,7 @@ pub enum Window {
     Between,
     AfterInput,
     BuyerStock,
+    Price,
 }
 #[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum End {
@@ -67,6 +68,7 @@ pub enum End {
     GroupTags,
     MaxTag,
     TiedPrices,
+    ItemId,
     TiedCount,
     UnsortedCount,
     StockColumn,
@@ -146,6 +148,10 @@ pub fn cases(n: usize) -> Vec<Case> {
         Witness("write-reduce-optional", &[SetBuyerBalance], (All, All), Option::None, None, StockTotals),
         Witness("multi-reducer-input", &[], (All, All), Option::None, None, MaxTag),
         Witness("multi-group-window", &[], (All, All), Option::None, None, GroupTags),
+        Witness("tie-model", &[], (All, All), Option::None, Price, Models),
+        Witness("tie-value", &[], (All, All), Option::None, Price, ItemId),
+        Witness("tie-reduce", &[], (All, All), Option::None, Price, Sum),
+        Witness("tie-write", &[Set(Literal)], (All, All), Option::None, Price, Count),
         Witness("sort-ties", &[], (All, All), Option::None, None, TiedCount),
         Witness("descending-tie-multiple-terms", &[], (All, All), Option::None, None, TiedPrices),
         Witness("unsorted-window", &[], (All, All), Option::None, None, UnsortedCount),

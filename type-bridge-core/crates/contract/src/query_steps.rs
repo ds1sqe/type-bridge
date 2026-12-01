@@ -2050,6 +2050,25 @@ impl Step {
             ));
         }
         let reads = StatementReads::new(&mut flatten, node, writes)?;
+        if !flatten.in_try.is_empty()
+            && node
+                .stages
+                .iter()
+                .any(|stage| matches!(stage, Stage::Sort(_)))
+            && (node.narrow != Narrow::All
+                || node
+                    .stages
+                    .iter()
+                    .any(|stage| matches!(stage, Stage::Offset(_) | Stage::Limit(_)))
+                || !flatten.things.iter().any(|(thing, binding)| {
+                    !flatten.in_try.contains(thing) && reads.columns.contains(binding)
+                }))
+        {
+            return Err(Diagnostic::new(
+                ErrorCode::QUERY_PLAN_IID_UNTYPED_THING,
+                "a sorted window needs a present thing for each row's IID; window the required things in a separate statement",
+            ));
+        }
         flatten.kept = reads.columns.iter().copied().collect();
         if !flatten.kept.is_empty() {
             flatten.builder.select(flatten.kept.clone()).distinct();
@@ -2078,7 +2097,7 @@ impl Step {
                             ))
                         })
                         .collect::<Result<Vec<_>, Diagnostic>>()?;
-                    flatten.builder.sort(terms);
+                    flatten.builder.step_sort(terms);
                 }
                 Stage::Offset(rows) => {
                     flatten.builder.offset(*rows);

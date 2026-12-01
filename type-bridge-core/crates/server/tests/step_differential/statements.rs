@@ -108,6 +108,13 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
     if c.window == Window::Before {
         steps.push(window(a.step(), &a, "item-id"));
     }
+    if c.window == Window::Price {
+        steps.push(
+            a.step()
+                .sort(vec![(a.field(attr("price")), OrderDirection::Descending)])
+                .limit(1),
+        );
+    }
     let mut last = a.clone();
     let mut key = "item-id";
     for (i, op) in c.ops.iter().enumerate() {
@@ -273,7 +280,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             s = window(s, &last, key);
         }
     }
-    if c.ops.is_empty() {
+    if c.ops.is_empty() && c.window != Window::Price {
         last = b;
         key = "stock";
         s = last.step();
@@ -297,6 +304,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             .sort(vec![(a.field(attr("item-id")), OrderDirection::Ascending)])
             .limit(1)
             .reduce(vec![a.field(attr("tag"))], vec![(Reducer::Count, None)]),
+        End::ItemId => plan(&[s, select(vec![Column::Value(a.field(attr("item-id")))])]),
         End::TiedCount => a
             .step()
             .sort(vec![(a.field(attr("price")), OrderDirection::Descending)])

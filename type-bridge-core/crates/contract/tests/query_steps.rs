@@ -827,6 +827,34 @@ fn a_reduction_cannot_read_the_field_of_a_deleted_thing() {
 }
 
 #[test]
+fn a_step_sort_ends_in_the_things_iid_even_without_a_window() {
+    use type_bridge_contract::query_plan::Pattern;
+    let item = Thing::exact(entity("item"));
+    let by_price = (item.field(attribute("price")), OrderDirection::Descending);
+    for keys in [
+        vec![by_price.clone()],
+        vec![by_price, (item.iid(), OrderDirection::Ascending)],
+    ] {
+        let plan = build(&item.step().sort(keys).count());
+        let [Stage::Match { patterns }, ..] = plan.pipeline() else {
+            panic!("leading match")
+        };
+        let terms = plan
+            .pipeline()
+            .iter()
+            .find_map(|s| match s {
+                Stage::Sort { terms } => Some(terms),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(terms.len(), 2);
+        assert_eq!(terms[0].direction(), OrderDirection::Descending);
+        assert_eq!(terms[1].direction(), OrderDirection::Ascending);
+        assert!(patterns.iter().any(|p| matches!(p, Pattern::Let { binding, expr: Expr::Iid { .. } } if *binding == terms[1].binding())));
+    }
+}
+
+#[test]
 fn an_unsorted_window_orders_by_iid_before_reducing() {
     use type_bridge_contract::query_plan::Pattern;
     let account = Thing::exact(entity("account"));
@@ -1411,6 +1439,9 @@ fn a_value_reading_an_optional_columns_thing_is_read_inside_its_try() {
     // with it, or without it.
     let (account, purchase) = account_purchases();
     let id = purchase.field(attribute("purchase-id"));
+    let optional_only = select(vec![Column::Optional(purchase.clone())])
+        .sort(vec![(id.clone(), OrderDirection::Ascending)]);
+    assert_eq!(refusal(&optional_only), "query_plan_iid_untyped_thing");
     let read = select(vec![
         Column::Model(account.clone()),
         Column::Optional(purchase.clone()),
@@ -1420,6 +1451,7 @@ fn a_value_reading_an_optional_columns_thing_is_read_inside_its_try() {
         id,
         type_bridge_contract::query_plan::OrderDirection::Ascending,
     )]);
+    assert_eq!(refusal(&read.limit(1)), "query_plan_iid_untyped_thing");
     let recorded = read.record().unwrap();
     assert_eq!(
         recorded.result,

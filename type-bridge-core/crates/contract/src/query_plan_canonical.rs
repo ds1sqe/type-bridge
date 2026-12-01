@@ -1011,12 +1011,12 @@ impl ReadPlan {
         forwards
     }
 
-    /// Order every window without a sort: each run of read stages
+    /// Order windows and break ties in authored step sorts: each run of read stages
     /// between writes is a window of its own. A window is ordered by the
     /// IIDs of its selected things, then by the visible value columns of
     /// ordered types: a thing that owns several values gives rows that
     /// differ only there. A read plan has one run.
-    fn order_window(&mut self, schema: &DeclaredSchema) {
+    fn order_window(&mut self, schema: &DeclaredSchema, step_sort: bool) {
         let mut runs = Vec::new();
         let mut start = 0;
         for (index, stage) in self.stages.iter().enumerate() {
@@ -1041,14 +1041,24 @@ impl ReadPlan {
         let end = self.stages.len();
         // Later runs first, so inserting a sort leaves earlier indices.
         for (start, stop) in runs.into_iter().rev() {
-            self.order_run(start, stop, stop == end, schema);
+            self.order_run(start, stop, stop == end, schema, step_sort);
         }
     }
 
-    fn order_run(&mut self, start: usize, stop: usize, last: bool, schema: &DeclaredSchema) {
+    fn order_run(
+        &mut self,
+        start: usize,
+        stop: usize,
+        last: bool,
+        schema: &DeclaredSchema,
+        step_sort: bool,
+    ) {
         let Some(window) = self.stages[start..stop]
             .iter()
-            .position(|stage| matches!(stage, Stage::Offset { .. } | Stage::Limit { .. }))
+            .position(|stage| {
+                matches!(stage, Stage::Offset { .. } | Stage::Limit { .. })
+                    || step_sort && matches!(stage, Stage::Sort { terms } if !terms.is_empty())
+            })
             .map(|offset| start + offset)
         else {
             return;
@@ -1065,7 +1075,10 @@ impl ReadPlan {
             .rposition(|stage| matches!(stage, Stage::Select { .. }));
         // Only the final run reads the plan's output columns.
         let output = if last { self.output.clone() } else { vec![] };
-        let values = {
+        let explicit = matches!(self.stages[window], Stage::Sort { .. });
+        let values = if explicit {
+            vec![]
+        } else {
             let visible = match select.map(|index| &self.stages[index]) {
                 Some(Stage::Select { bindings }) => bindings.clone(),
                 _ => output.clone(),
@@ -1114,6 +1127,24 @@ impl ReadPlan {
                 .collect(),
             _ => things,
         };
+        let mut declare_iid = |thing| {
+            let iid = id(self.bindings.len());
+            self.bindings.push(AssertionBinding::new(
+                iid,
+                QueryVariable::new("iid").expect("static variable"),
+            ));
+            self.origins.push(Origin::Site {
+                binding: thing,
+                field: "iid".into(),
+            });
+            (
+                iid,
+                Pattern::Let {
+                    binding: iid,
+                    expr: Expr::Iid { binding: thing },
+                },
+            )
+        };
         let mut terms = Vec::new();
         for thing in selected {
             let existing = self.patterns.iter().find_map(|pattern| match pattern {
@@ -1124,19 +1155,8 @@ impl ReadPlan {
                 _ => None,
             });
             let iid = existing.unwrap_or_else(|| {
-                let iid = id(self.bindings.len());
-                self.bindings.push(AssertionBinding::new(
-                    iid,
-                    QueryVariable::new("iid").expect("static variable"),
-                ));
-                self.origins.push(Origin::Site {
-                    binding: thing,
-                    field: "iid".into(),
-                });
-                self.patterns.push(Pattern::Let {
-                    binding: iid,
-                    expr: Expr::Iid { binding: thing },
-                });
+                let (iid, pattern) = declare_iid(thing);
+                self.patterns.push(pattern);
                 iid
             });
             terms.push(OrderTerm::new(iid, OrderDirection::Ascending));
@@ -1155,36 +1175,25 @@ impl ReadPlan {
                 bindings.dedup();
             }
         }
-        // A window over the answer orders newly written models by their
-        // own IIDs. Those bindings exist only after the final write.
+        // A created thing's IID is available after the write. Bind it before
+        // selecting its owner so select, distinct and sort stay in one run.
         let mut late = Vec::new();
-        if self.stages[stop..]
-            .iter()
-            .all(|stage| matches!(stage, Stage::Fetch(_)))
+        if (explicit
+            || self.stages[stop..]
+                .iter()
+                .all(|stage| matches!(stage, Stage::Fetch(_))))
             && let [prefix @ .., Stage::Select { bindings }, Stage::Distinct] =
-                &self.stages[..window]
+                &mut self.stages[..window]
         {
             for stage in prefix {
                 if let Stage::Put { things, .. } | Stage::Insert { things } = stage {
-                    for thing in things
-                        .iter()
-                        .map(|t| t.binding)
-                        .filter(|b| bindings.contains(b))
-                    {
-                        let iid = id(self.bindings.len());
-                        self.bindings.push(AssertionBinding::new(
-                            iid,
-                            QueryVariable::new("iid").expect("static variable"),
-                        ));
-                        self.origins.push(Origin::Site {
-                            binding: thing,
-                            field: "iid".into(),
-                        });
-                        late.push(Pattern::Let {
-                            binding: iid,
-                            expr: Expr::Iid { binding: thing },
-                        });
-                        terms.push(OrderTerm::new(iid, OrderDirection::Ascending));
+                    for thing in things {
+                        if bindings.contains(&thing.binding) {
+                            let (iid, pattern) = declare_iid(thing.binding);
+                            bindings.push(iid);
+                            late.push(pattern);
+                            terms.push(OrderTerm::new(iid, OrderDirection::Ascending));
+                        }
                     }
                 }
             }
@@ -1192,9 +1201,15 @@ impl ReadPlan {
         if terms.is_empty() {
             return;
         }
-        self.stages.insert(window, Stage::Sort { terms });
+        if let Stage::Sort { terms: authored } = &mut self.stages[window] {
+            terms.retain(|term| !authored.iter().any(|key| key.binding() == term.binding()));
+            authored.extend(terms);
+        } else {
+            self.stages.insert(window, Stage::Sort { terms });
+        }
         if !late.is_empty() {
-            self.stages.insert(window, Stage::Match { patterns: late });
+            self.stages
+                .insert(window - 2, Stage::Match { patterns: late });
         }
     }
 
@@ -1621,10 +1636,11 @@ impl ReadPlan {
         mut self,
         crosses: &BTreeSet<(BindingId, BindingId)>,
         schema: &DeclaredSchema,
+        step_sort: bool,
     ) -> Result<Self, Diagnostic> {
         self.connected(crosses, schema)?;
         self.select_terminal();
-        self.order_window(schema);
+        self.order_window(schema, step_sort);
         self.implicit_literals();
         self.sort_patterns();
         self.renumber();

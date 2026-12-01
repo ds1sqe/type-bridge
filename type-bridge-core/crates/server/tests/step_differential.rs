@@ -98,6 +98,7 @@ fn decode(rows: Json, before: &Snapshot, after: &Snapshot, c: &Case) -> Result<A
                 cases::End::StockTotals
                     | cases::End::StockTotalsByBuyer
                     | cases::End::GroupStock
+                    | cases::End::ItemId
                     | cases::End::TiedPrices
                     | cases::End::GroupTags
                     | cases::End::StockColumn
@@ -204,7 +205,7 @@ fn build_decisions_match_the_oracle() {
         )
         .err()
         .map(|d| d.code().as_str());
-        match oracle::evaluate(&case) {
+        match oracle::evaluate(&case, |_| "") {
             Decision::Refuse { codes, .. } => {
                 applicable.extend(&codes);
                 if codes.len() == 1 {
@@ -216,7 +217,7 @@ fn build_decisions_match_the_oracle() {
                     case.name
                 );
             }
-            Decision::Run(_) | Decision::FirstByIid(_) => assert_eq!(actual, None, "{}", case.name),
+            Decision::Run(_) | Decision::ByIid(..) => assert_eq!(actual, None, "{}", case.name),
         }
     }
     assert_eq!(
@@ -239,6 +240,23 @@ fn build_decisions_match_the_oracle() {
 }
 
 #[test]
+fn a_tied_window_follows_iid_order_even_when_item_keys_run_backwards() {
+    let case = cases::cases(0)
+        .into_iter()
+        .find(|c| c.end == cases::End::ItemId)
+        .unwrap();
+    for (iids, first) in [(["b", "a"], 2), (["a", "b"], 1)] {
+        let Decision::Run(want) = oracle::evaluate(&case, |id| iids[(id - 1) as usize]) else {
+            panic!("the tied value selection builds");
+        };
+        assert_eq!(
+            want.answer,
+            Ok(Answer::AggregateRows(vec![vec![Some(first)]]))
+        );
+    }
+}
+
+#[test]
 fn a_multivalued_put_sorted_by_its_created_field_has_two_refusals() {
     let case = cases::cases(3)
         .into_iter()
@@ -248,7 +266,7 @@ fn a_multivalued_put_sorted_by_its_created_field_has_two_refusals() {
                 && c.end == cases::End::Models
         })
         .unwrap();
-    let Decision::Refuse { codes, .. } = oracle::evaluate(&case) else {
+    let Decision::Refuse { codes, .. } = oracle::evaluate(&case, |_| "") else {
         panic!("expected a refusal");
     };
     assert_eq!(
@@ -264,7 +282,7 @@ impl Actual {
     fn agrees_with(&self, expected: &Decision) -> bool {
         match (self, expected) {
             (Self::Build(code), Decision::Refuse { codes, .. }) => codes.contains(code.as_str()),
-            (Self::Live(observed), Decision::Run(want) | Decision::FirstByIid(want)) => {
+            (Self::Live(observed), Decision::Run(want) | Decision::ByIid(want, _)) => {
                 observed == want
             }
             _ => false,
@@ -273,6 +291,13 @@ impl Actual {
 }
 
 impl Runner<'_> {
+    fn expected(&self, c: &Case) -> Decision {
+        oracle::evaluate(c, |key| {
+            self.before
+                .iid(|m| matches!(m, Model::Item { id, .. } if *id == key))
+        })
+    }
+
     async fn run(&mut self, c: &Case, proxy: bool, expected: &mut Decision) -> Actual {
         let a = self.before.iid(|m| matches!(m, Model::Item { id: 1, .. }));
         let b = self.before.iid(|m| matches!(m, Model::Buyer { id: 1, .. }));
@@ -293,14 +318,14 @@ impl Runner<'_> {
                 }),
             )
             .map_err(|e| e.code().as_str().to_owned())?;
-            if let Decision::FirstByIid(want) = expected {
+            if let Decision::ByIid(want, offset) = expected {
                 let Ok(Answer::Models(candidates)) = &mut want.answer else { unreachable!() };
                 let deleting = c.ops.last() == Some(&cases::Op::Delete);
                 let inserting = matches!(c.ops.last(), Some(cases::Op::Insert(_)));
                 let eligible = if deleting { &self.before } else { &after };
                 // Each route gets fresh provider IIDs. Restrict the raw
                 // snapshot to oracle candidates before looking at the reply.
-                let (iid, first) = eligible.0.iter().find_map(|(iid, model)| {
+                let (iid, first) = eligible.0.iter().filter_map(|(iid, model)| {
                     if inserting && self.before.0.contains_key(iid) { return None; }
                     candidates.iter().find(|row| {
                         let (answer, _) = &row[0];
@@ -308,10 +333,10 @@ impl Runner<'_> {
                             matches!((answer, model), (Model::Item {id:a,..}, Model::Item {id:b,..}) if a==b)
                         } else { answer == model }
                     }).map(|row| (iid,row.clone()))
-                }).ok_or_else(|| "no oracle candidate in raw IID snapshot".to_owned())?;
+                }).nth(*offset).ok_or_else(|| "no oracle candidate in raw IID snapshot".to_owned())?;
                 *candidates = vec![first];
                 if rows["rows"][0][0][1].as_str() != Some(iid.as_str()) {
-                    return Err("first did not return the smallest eligible IID".to_owned());
+                    return Err("window returned the wrong eligible IID".to_owned());
                 }
             }
             decode(rows, &self.before, &after, c)
@@ -381,9 +406,9 @@ async fn enumerate(db: &Database, name: &str) -> (usize, usize) {
     let version = db.server_version().unwrap().to_string();
     for c in cases::cases(n) {
         assert!(names.insert(c.name.clone()));
-        let mut expected_direct = oracle::evaluate(&c);
-        let mut expected_proxy = expected_direct.clone();
+        let mut expected_direct = runner.expected(&c);
         let direct = runner.run(&c, false, &mut expected_direct).await;
+        let mut expected_proxy = runner.expected(&c);
         let proxy = runner.run(&c, true, &mut expected_proxy).await;
         let (points, refusal_codes) = match &expected_direct {
             Decision::Refuse { points, codes } => {
@@ -396,7 +421,8 @@ async fn enumerate(db: &Database, name: &str) -> (usize, usize) {
             built += 1;
         }
         let differs = !direct.agrees_with(&expected_direct) || !proxy.agrees_with(&expected_proxy);
-        let by_iid = matches!(expected_direct, Decision::FirstByIid(_));
+        let by_iid =
+            matches!(expected_direct, Decision::ByIid(..)) || c.window == cases::Window::Price;
         disagreements += usize::from(differs);
         route_differences += usize::from(direct != proxy && (!by_iid || differs));
         let row = json!({

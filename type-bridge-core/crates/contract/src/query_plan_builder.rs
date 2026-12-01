@@ -98,6 +98,7 @@ pub struct PlanBuilder {
     _clone_probe: CloneProbe,
     limits: QueryLimits,
     step_keys: BTreeSet<OwnsFactId>,
+    step_sort: bool,
     step_expressions: BTreeMap<BindingId, ErrorCode>,
     step_disjoint_types: BTreeSet<(TypeId, TypeId)>,
     step_fields: BTreeSet<(OwnsFactId, StepFieldUse)>,
@@ -839,6 +840,12 @@ impl PlanBuilder {
         Ok(())
     }
 
+    /// Step sorts order equal keys by the identities of the selected row.
+    pub(crate) fn step_sort(&mut self, terms: Vec<OrderTerm>) {
+        self.step_sort = true;
+        self.sort(terms);
+    }
+
     /// Intersect a result window with an immediately preceding authored limit.
     pub(crate) fn step_limit(&mut self, maximum: u64) {
         if let Some(Stage::Limit { rows }) = self.stages.last_mut() {
@@ -1572,7 +1579,7 @@ impl PlanBuilder {
                 rows: self.rows.clone(),
                 implicit: self.implicit_inputs && !self.bulk_inputs,
             }
-            .canonical(&self.crosses, schema)?;
+            .canonical(&self.crosses, schema, self.step_sort)?;
             let mut pipeline = Vec::with_capacity(read.stages.len() + 2);
             if !read.patterns.is_empty() {
                 pipeline.push(Stage::Match {

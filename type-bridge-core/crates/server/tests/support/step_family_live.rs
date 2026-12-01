@@ -224,6 +224,13 @@ async fn sorting_preserves_the_rows_of_its_input() {
             pair.record().unwrap(),
         )
         .unwrap();
+        assert!(
+            program
+                .explain()
+                .unwrap()
+                .text()
+                .contains("sort $person_code asc, $person_score asc, $person_iid asc;")
+        );
         assert_eq!(
             program.result(),
             &StepResult::Rows(vec![

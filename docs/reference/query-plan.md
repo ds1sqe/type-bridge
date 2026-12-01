@@ -831,7 +831,16 @@ a sort reading an optional column's thing reads it in a `try` of its own
 inside that thing's, so the value is absent with the thing or without it,
 and the thing's presence depends on neither (`Value { optional: true }`,
 `null` in positional rows). A sort preserves the rows its selection and filters admit, ordering absent
-values first ascending and last descending. A nullable field selected as a value
+values first ascending and last descending. After the authored keys, step sorts
+break ties by ascending IID of the required things in the row, including a
+newly created model when ordering a write’s answer. Models, values, counts,
+reductions and writes cut the same tied rows at a window boundary.
+An optional model has no IID when absent. Within one required row, optional
+models with equal sort keys can appear in any order. A sorted selection of
+optional models needs a required thing, and an explicitly bounded sorted
+selection needs every model in its row to be required
+(`query_plan_iid_untyped_thing`).
+A nullable field selected as a value
 or used only by a sort or reducer is read in a `try`. A missing selected
 value is a JSON `null` in its positional cell. The built program reports
 `ResultColumn::Value { optional: true }`.
@@ -866,8 +875,9 @@ its own, then `select` of the row's columns and members, `distinct`:
 
 ```typeql
 match $account isa! account; $account has account-id $account_account_id;
-select $account, $account_account_id; distinct;
-sort $account_account_id asc; limit 2;
+let $account_iid = iid($account);
+select $account, $account_account_id, $account_iid; distinct;
+sort $account_account_id asc, $account_iid asc; limit 2;
 match try { $purchase isa! purchase, links (buyer: $account); };
 select $account, $purchase; distinct;
 ```

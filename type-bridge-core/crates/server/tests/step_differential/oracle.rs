@@ -11,7 +11,7 @@ pub enum Decision {
         codes: BTreeSet<&'static str>,
     },
     Run(Observation),
-    FirstByIid(Observation),
+    ByIid(Observation, usize),
 }
 
 fn refusal(c: &Case, reads: &[(bool, bool)]) -> Option<Decision> {
@@ -197,7 +197,7 @@ fn matches(c: &Case, initial: &[Model], uses_a: bool, uses_b: bool) -> Vec<Row> 
     rows
 }
 
-pub fn evaluate(c: &Case) -> Decision {
+pub fn evaluate<'a>(c: &Case, item_iid: impl Fn(i64) -> &'a str) -> Decision {
     // Coordinates of the matched row that each stage reads. The sale in
     // a link/unlink is always keyed. Conditions only filter the input.
     let reads: Vec<_> = c
@@ -241,12 +241,21 @@ pub fn evaluate(c: &Case) -> Decision {
             .position(|m| matches!(m, Model::Item { id: 2, .. }))
             .unwrap()
     };
-    let rows = matches(
+    let mut rows = matches(
         c,
         &initial,
-        reads.iter().any(|r| r.0),
+        c.window == Window::Price || reads.iter().any(|r| r.0),
         reads.iter().any(|r| r.1),
     );
+    if c.window == Window::Price {
+        rows.sort_by_key(|row| {
+            let Model::Item { price, .. } = initial[row.item] else {
+                unreachable!()
+            };
+            (std::cmp::Reverse(price), item_iid(row.a))
+        });
+        rows.truncate(1);
+    }
     let mut db: Vec<Option<Model>> = initial.iter().cloned().map(Some).collect();
     let mut answer = vec![];
     let mut snapshots = db.clone();
@@ -420,7 +429,9 @@ pub fn evaluate(c: &Case) -> Decision {
             }
         }
     }
-    if c.ops.is_empty() {
+    if c.ops.is_empty() && c.window == Window::Price {
+        answer = rows.iter().map(|row| vec![row.item]).collect();
+    } else if c.ops.is_empty() {
         let mut buyers: Vec<_> = initial
             .iter()
             .enumerate()
@@ -455,13 +466,19 @@ pub fn evaluate(c: &Case) -> Decision {
                 .collect()
         })
         .collect();
+    let mut iid_offset = None;
     if matches!(c.window, Window::After | Window::AfterInput) {
         models.sort(); // sort by the returned model's key (amount for a note)
-        models = models.into_iter().skip(1).take(1).collect();
+        if c.end == End::Models && models.len() > 1 && models[0] == models[1] {
+            // Identical created models still have distinct provider IIDs.
+            models.truncate(1);
+            iid_offset = Some(1);
+        } else {
+            models = models.into_iter().skip(1).take(1).collect();
+        }
     }
-    let by_iid = c.end == End::First && models.len() > 1;
-    if c.end == End::First && !by_iid {
-        models.truncate(1);
+    if c.end == End::First && models.len() > 1 {
+        iid_offset = Some(0);
     }
     if c.end == End::One && models.len() != 1 {
         return Decision::Run(Observation {
@@ -483,7 +500,11 @@ pub fn evaluate(c: &Case) -> Decision {
                     _ => None,
                 })
                 .collect();
-            items.sort_by_key(|(id, price, _)| (*price, std::cmp::Reverse(*id)));
+            if c.end == End::TiedPrices {
+                items.sort_by_key(|(id, price, _)| (*price, std::cmp::Reverse(*id), item_iid(*id)));
+            } else if c.end == End::TiedCount {
+                items.sort_by_key(|(id, price, _)| (std::cmp::Reverse(*price), item_iid(*id)));
+            }
             match c.end {
                 End::TiedCount => Answer::Count(items.iter().take(2).count()),
                 End::TiedPrices => Answer::AggregateRows(vec![vec![Some(items[0].0)]]),
@@ -522,6 +543,7 @@ pub fn evaluate(c: &Case) -> Decision {
         ),
         End::MaxTag => unreachable!("multi-valued argument refused"),
         End::ComputedStock => unreachable!("nullable expression refused"),
+        End::ItemId => Answer::AggregateRows(rows.iter().map(|row| vec![Some(row.a)]).collect()),
         End::StockColumn => {
             let mut rows: Vec<_> = models
                 .iter()
@@ -621,8 +643,8 @@ pub fn evaluate(c: &Case) -> Decision {
         answer: Ok(answer),
         committed: true,
     };
-    if by_iid {
-        Decision::FirstByIid(observed)
+    if let Some(offset) = iid_offset {
+        Decision::ByIid(observed, offset)
     } else {
         Decision::Run(observed)
     }
