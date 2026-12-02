@@ -65,10 +65,7 @@ def race[T](
 
 def main() -> None:
     name, buyer, route, *mode = sys.argv[1:]
-    packing = name == "takes_the_oldest_open_order"
-    action = (
-        statements.takes_the_oldest_open_order() if packing else getattr(statements, name)(buyer)
-    )
+    action = getattr(statements, name)(buyer)
     first, statement = (action[:-1], action[-1]) if isinstance(action, tuple) else ((), action)
     if route == "plans":
         print(
@@ -93,7 +90,9 @@ def main() -> None:
                 int(os.environ["TYPEDB_HTTP_PORT"]),
             )
         )
-    racing = mode == ["race"]
+    racing = bool(mode)
+    repeats = racing and mode[0] == "race-until-empty"
+    refusal = mode[1] if len(mode) == 2 else None
     wait = racing
     try:
         while True:
@@ -103,17 +102,14 @@ def main() -> None:
                 else database.write(statement)
             )
             print(json.dumps(["models", [model_snapshot(model) for model in models]]), flush=True)
-            if not (racing and packing and models):
+            if not (repeats and models):
                 return
             wait = False
     except TypeBridgeError as error:
-        if packing and racing and error.code == "internal_failure":
-            print(json.dumps({"error": error.code}))
-            return
-        if racing and first and error.code == "query_model_exactly_one":
-            print(json.dumps(["failure", {"code": error.code}]))
-            return
-        raise
+        if error.code != refusal:
+            raise
+        answer = {"error": error.code} if repeats else ["failure", {"code": error.code}]
+        print(json.dumps(answer))
     finally:
         if racing and route == "direct":
             debug.flush()

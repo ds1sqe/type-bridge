@@ -48,7 +48,7 @@
       "waiting": {
         "c.plan_bytes": "C lookup rebase: get uses exact isa! for keys"
       },
-      "spelling": "Looking up Alice through the person or paying first is refused by query_plan_step_write_multiplies; rewrite this function when the write rule lands."
+      "spelling": "Looking up Alice through the person or paying first can multiply the writes and is refused; rewrite this function when the write rule lands."
     },
     "danial_and_jack_buy_at_the_same_moment": {
       "statement": "buys_a_coke",
@@ -60,9 +60,9 @@
       "claim": "Two buyers can buy the same product without losing a unit or a payment.",
       "fails_if": "The shelf has 29, either buyer pays twice or a purchase is only partly recorded.",
       "givens": [],
-      "answer": {"winners": 2},
+      "answer": {"buyers who get a Coke": 2},
       "state": {
-        "balances": {"winner": 81},
+        "balances": {"each buyer who got a Coke": 81},
         "shelf": [{"store": "b-bay", "item": "coke", "stock": 28}]
       },
       "waiting": {
@@ -116,9 +116,9 @@
           "(holder: $person, held-account: $account) isa account-holding;"
         ]
       ],
-      "answer": {"winners": 1},
+      "answer": {"buyers who get a Coke": 1},
       "state": {
-        "balances": {"winner": 81, "loser": 100},
+        "balances": {"each buyer who got a Coke": 81, "every other buyer": 100},
         "shelf": [{"store": "b-bay", "item": "coke", "stock": 0}]
       },
       "waiting": {
@@ -134,9 +134,9 @@
       "then": "One buyer pays 19 and gets the only order. The other seven are refused at the shelf and keep their 100. B-bay has no Coke left.",
       "claim": "When taking the unit finds no Coke, query_model_exactly_one rolls back the payment the buyer already made in that transaction.",
       "fails_if": "A losing buyer’s payment or order remains, two buyers get the Coke, stock goes below zero or a loser receives any other answer.",
-      "answer": {"winners": 1, "refusal": "query_model_exactly_one"},
+      "answer": {"buyers who get a Coke": 1, "refusal": "query_model_exactly_one"},
       "state": {
-        "balances": {"winner": 81, "loser": 100},
+        "balances": {"each buyer who got a Coke": 81, "every other buyer": 100},
         "shelf": [{"store": "b-bay", "item": "coke", "stock": 0}]
       },
       "waiting": {
@@ -227,6 +227,8 @@
     },
     "packers_take_the_open_orders": {
       "statement": "takes_the_oldest_open_order",
+      "repeats": "until nothing comes back",
+      "proxy_stop": "a deleted order loses its answer",
       "cast": ["danial", "jack", "mina", "noor", "iris", "owen", "priya", "rosa"],
       "race": true,
       "given": "Twenty open orders have distinct placement times. Eight packers are ready.",

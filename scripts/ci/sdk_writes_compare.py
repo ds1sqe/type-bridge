@@ -159,6 +159,12 @@ def load_scenarios(*, root: Path = ROOT) -> tuple[dict[str, Any], dict[str, Any]
     return stories, plans
 
 
+def race_refusal(story: dict, route: str) -> str | None:
+    if route == "proxy" and story.get("proxy_stop") == "a deleted order loses its answer":
+        return "internal_failure"
+    return story["answer"].get("refusal")
+
+
 def race_cast(cast: list[str], number: int) -> list[tuple[str, str]]:
     return [
         (BINDINGS[(number - 1 + index) % len(BINDINGS)], buyer) for index, buyer in enumerate(cast)
@@ -249,8 +255,9 @@ def buying_round(story: dict, result: dict) -> str | None:
                 winners.add(racer["buyer"])
             case _:
                 return f"{racer['buyer']} expected one order or {losing_answer!r}, got {answer!r}"
-    if len(winners) != story["answer"]["winners"]:
-        return f"{len(winners)} winners {sorted(winners)}, expected {story['answer']['winners']}"
+    expected_buyers = story["answer"]["buyers who get a Coke"]
+    if len(winners) != expected_buyers:
+        return f"{len(winners)} winners {sorted(winners)}, expected {expected_buyers}"
     before, after = result["before"], result["after"]
     if before["orders"]:
         return "expected no orders before the buyers started"
@@ -264,7 +271,9 @@ def buying_round(story: dict, result: dict) -> str | None:
     balances = {r["person"]: r["balance"] for r in after["balances"]}
     for racer in racers:
         buyer = racer["buyer"]
-        expected_balance = story["state"]["balances"]["winner" if buyer in winners else "loser"]
+        expected_balance = story["state"]["balances"][
+            "each buyer who got a Coke" if buyer in winners else "every other buyer"
+        ]
         if balances.get(buyer) != expected_balance:
             return f"{buyer} has {balances.get(buyer)}, expected {expected_balance}"
         if buyer not in winners:
@@ -298,6 +307,7 @@ def packing_round(
 
     owners: dict[str, str] = {}
     proxy_failure = False
+    allowed_stop = race_refusal(story, route)
     for racer in racers:
         packer = racer["packer"]
         match named_answer(racer["answer"], result["keys"]):
@@ -317,7 +327,7 @@ def packing_round(
             ):
                 return f"{packer}'s answer for {key} differs from the open order"
             owners[key] = packer
-        if route == "proxy" and racer["stopped"] == {"error": "internal_failure"}:
+        if route == "proxy" and allowed_stop and racer["stopped"] == {"error": allowed_stop}:
             proxy_failure = True
         elif racer["stopped"] != ["models", []]:
             return f"{packer} stopped with {racer['stopped']!r}"
@@ -386,8 +396,11 @@ def proxy_conflicts(story: dict, result: dict) -> int:
         raise ValueError("invalid proxy write outcome")
     conflicts = exchanges.count("STC2")
     open_orders = story["answer"].get("open_orders", 0)
-    if open_orders and any(
-        r.get("stopped") == {"error": "internal_failure"} for r in result["racers"]
+    allowed_stop = race_refusal(story, "proxy")
+    if (
+        open_orders
+        and allowed_stop
+        and any(r.get("stopped") == {"error": allowed_stop} for r in result["racers"])
     ):
         return conflicts
     actual = len(exchanges) - conflicts
@@ -422,7 +435,7 @@ def race_problems(
     gaps: set[str] = set()
     conflicts = 0
     participants = set()
-    packing = story["statement"] == "takes_the_oldest_open_order"
+    packing = story.get("repeats") == "until nothing comes back"
     actor = "packer" if packing else "buyer"
     for number in range(1, RACE_ROUNDS + 1):
         cast = race_cast(story["cast"], number)
@@ -452,8 +465,10 @@ def race_problems(
                 if packing
                 else buying_round(story, result)
             )
-        except (KeyError, TypeError, ValueError, AttributeError) as error:
-            problem = f"missing or invalid round evidence ({error})"
+        except KeyError as error:
+            problem = f"missing {error.args[0]!r} in the round report"
+        except (TypeError, ValueError, AttributeError) as error:
+            problem = str(error)
         if problem:
             for sdk, _ in cast:
                 problems.setdefault(sdk, f"round {number}: {problem}")

@@ -1089,9 +1089,10 @@ def writes_programs(
         cwd=typescript,
         env=environment,
     )
-    shutil.copy2(programs / "ts/program.ts", typescript / "src")
+    node_source = programs / ("node" if suite == "scenarios" else "ts")
+    shutil.copy2(node_source / "program.ts", typescript / "src")
     for name in ("program_explicit.ts", "statements.ts"):
-        if (source := programs / "ts" / name).is_file():
+        if (source := node_source / name).is_file():
             shutil.copy2(source, typescript / "src")
     run(
         ["node", str(NODE / "node_modules/typescript/bin/tsc"), "-p", "tsconfig.json"],
@@ -1344,12 +1345,15 @@ def race_trace(lines: list[str]) -> tuple[list[dict], int]:
 async def race_buyers(
     programs: WritesPrograms,
     cast: list[tuple[str, str]],
-    statement: str,
+    story: dict[str, Any],
     route: str,
     environment: dict[str, str],
     capture: dict[str, str],
 ) -> list[dict[str, Any]]:
-    packing = statement == "takes_the_oldest_open_order"
+    repeats = story.get("repeats") == "until nothing comes back"
+    mode = ["race-until-empty" if repeats else "race"]
+    if refusal := writes_contract.race_refusal(story, route):
+        mode.append(refusal)
     ready = asyncio.Barrier(len(cast))
 
     async def buy(sdk: str, buyer: str) -> dict[str, Any]:
@@ -1357,17 +1361,17 @@ async def race_buyers(
         settings = environment | extra | (capture if (sdk, buyer) == cast[0] else {})
         if route == "direct":
             settings["RUST_LOG"] = "type_bridge.io=debug,type_bridge.plan=debug"
-        result: dict[str, Any] = {"sdk": sdk, "packer" if packing else "buyer": buyer}
+        result: dict[str, Any] = {"sdk": sdk, "packer" if repeats else "buyer": buyer}
         with tempfile.TemporaryFile() as errors:
             process = None
             try:
                 async with asyncio.timeout(120):
                     process = await asyncio.create_subprocess_exec(
                         *command,
-                        statement,
+                        story["statement"],
                         buyer,
                         route,
-                        "race",
+                        *mode,
                         cwd=cwd,
                         env=settings,
                         stdin=subprocess.PIPE,
@@ -1393,7 +1397,7 @@ async def race_buyers(
                     await process.wait()
                     if process.returncode:
                         raise RunnerError(f"racer exited {process.returncode}")
-                    if packing:
+                    if repeats:
                         claims = replies
                         if not claims:
                             raise RunnerError("missing final claim")
@@ -1475,7 +1479,7 @@ def run_shop_race(
                         race_buyers(
                             programs,
                             cast,
-                            story["statement"],
+                            story,
                             route,
                             environment | shop_target(target),
                             settings,

@@ -1,12 +1,20 @@
+use super::{ModelRows, Statements};
 use models::*;
-use type_bridge::step::{Rows, Write};
+use type_bridge::step::{AtMostOne, Binding};
 
-pub fn buys_a_coke(buyer: &str) -> Rows<OrderLine, Write, AppSchema> {
+fn coke_shelf(
+    store: &Binding<Store, AtMostOne>,
+    coke: &Binding<Drink, AtMostOne>,
+) -> Binding<Listing> {
+    Listing::where_(Listing::SELLER.eq(store))
+        .where_(Listing::PRODUCT.eq(coke))
+        .where_(Listing::STOCK.gt(0_i64))
+}
+
+pub fn buys_a_coke(buyer: &str) -> ModelRows<OrderLine> {
     let coke = Drink::get("coke");
     let store = Store::get("b-bay");
-    let shelf = Listing::where_(Listing::SELLER.eq(&store))
-        .where_(Listing::PRODUCT.eq(&coke))
-        .where_(Listing::STOCK.gt(0_i64));
+    let shelf = coke_shelf(&store, &coke);
     let account = Account::get(buyer).where_(Account::BALANCE.ge(coke.price()));
     plan((
         shelf.set(Listing::STOCK, shelf.stock() - 1_i64),
@@ -22,31 +30,26 @@ pub fn buys_a_coke(buyer: &str) -> Rows<OrderLine, Write, AppSchema> {
     ))
 }
 
-pub fn cancels_an_order(buyer: &str) -> Rows<OrderLine, Write, AppSchema> {
+pub fn cancels_an_order(buyer: &str) -> ModelRows<OrderLine> {
     OrderLine::get(format!("{buyer}s-coke")).delete()
 }
 
-pub type WriteOne<M> = type_bridge::step::Plan<M, Write, AppSchema>;
-type Checkout = (
-    WriteOne<Account>,
-    WriteOne<Listing>,
-    Rows<OrderLine, Write, AppSchema>,
-);
-
-pub fn checks_out_a_coke(buyer: &str) -> Checkout {
+pub fn checks_out_a_coke(buyer: &str) -> Statements<OrderLine> {
     let coke = Drink::get("coke");
     let store = Store::get("b-bay");
     let account = Account::get(buyer);
     let funded = account.clone().where_(Account::BALANCE.ge(coke.price()));
-    let shelf = Listing::where_(Listing::SELLER.eq(&store))
-        .where_(Listing::PRODUCT.eq(&coke))
-        .where_(Listing::STOCK.gt(0_i64));
-    (
-        funded
-            .set(Account::BALANCE, funded.balance() - coke.price())
-            .one(),
-        shelf.set(Listing::STOCK, shelf.stock() - 1_i64).one(),
-        plan((OrderLine::insert(
+    let shelf = coke_shelf(&store, &coke);
+    Statements {
+        before: vec![
+            Box::new(
+                funded
+                    .set(Account::BALANCE, funded.balance() - coke.price())
+                    .one(),
+            ),
+            Box::new(shelf.set(Listing::STOCK, shelf.stock() - 1_i64).one()),
+        ],
+        answer: plan((OrderLine::insert(
             format!("{buyer}s-coke"),
             DateTime::try_new("2026-12-02T09:00:00").unwrap(),
             1_i64,
@@ -54,10 +57,10 @@ pub fn checks_out_a_coke(buyer: &str) -> Checkout {
             &coke,
             &store,
         ),)),
-    )
+    }
 }
 
-pub fn takes_the_oldest_open_order() -> Rows<OrderLine, Write, AppSchema> {
+pub fn takes_the_oldest_open_order(_packer: &str) -> ModelRows<OrderLine> {
     let order = OrderLine::all();
     plan((
         order.clone().sort(OrderLine::PLACED_AT).limit(1),

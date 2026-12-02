@@ -681,6 +681,7 @@ def test_writes_refuses_a_profile_without_staged_plans(tmp_path: Path) -> None:
         ("constraints", "purchase", "purchase_models"),
         ("shop", "shop", "shop_models"),
         ("subtypes", "purchase", "purchase_models"),
+        ("scenarios", "shop/scenarios", "shop_models"),
     ],
 )
 def test_writes_builds_every_binding_program_from_the_generated_packages(
@@ -696,7 +697,11 @@ def test_writes_builds_every_binding_program_from_the_generated_packages(
     assert programs["python"][0][-1].endswith(f"examples/{programs_dir}/python/program.py")
     assert (tmp_path / "run/python" / package).is_dir()
     assert programs["node"][0] == ["node", "dist/program.js"]
-    assert (generated / "typescript/src/program.ts").is_file()
+    node_source = ROOT / "examples" / programs_dir / ("node" if suite == "scenarios" else "ts")
+    files = ("program.ts", "statements.ts") if suite == "scenarios" else ("program.ts",)
+    for filename in files:
+        compiled_source = generated / "typescript/src" / filename
+        assert compiled_source.read_bytes() == (node_source / filename).read_bytes()
     assert (tmp_path / "run/rust/src/main.rs").is_file()
     assert "--offline" in programs["rust"][0]
     compile_c = next(command for command in commands if command[0] == "cc")

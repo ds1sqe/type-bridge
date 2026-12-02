@@ -23,15 +23,13 @@ function modelSnapshot(model: CompleteFacet<string>) {
     deleted: model.deleted, fields, roles };
 }
 
-const [name, buyer, route, mode] = process.argv.slice(2);
+const [name, buyer, route, mode, refusal] = process.argv.slice(2);
 if (!Object.hasOwn(statements, name!)) throw new Error(`Missing statement ${name}`);
-const packing = name === "takes_the_oldest_open_order";
-const action = packing ? statements.takes_the_oldest_open_order() : statements[name as keyof typeof statements](buyer!);
-const [first, statement] = "length" in action
-  ? [[action[0], action[1]], action[2]] as const
-  : [[], action] as const;
+const action = statements[name as keyof typeof statements](buyer!);
+const { before, answer: statement } = "before" in action ? action : { before: [], answer: action };
+const repeats = mode === "race-until-empty";
 if (route === "plans") {
-  const plans = [...first, statement].flatMap(step => {
+  const plans = [...before, statement].flatMap(step => {
     const recorder = step as unknown as { program(): { planBytes(): Uint8Array[] } };
     return recorder.program().planBytes();
   });
@@ -44,13 +42,13 @@ if (route === "plans") {
         env.TYPEDB_ADDRESS!, env.TYPE_BRIDGE_SDK_WRITES_DIRECT_DATABASE!,
         { username: env.TYPEDB_USERNAME!, password: env.TYPEDB_PASSWORD!, httpPort: Number(env.TYPEDB_HTTP_PORT) },
       ));
-  const racing = mode === "race";
+  const racing = mode === "race" || repeats;
   try {
     async function race(wait: boolean) {
       for (let attempt = 1; ; attempt++) {
         try {
           const [models] = await database.write(tx => {
-            for (const step of first) tx.stage<unknown>(step);
+            for (const step of before) tx.stage<unknown>(step);
             const bought = tx.stage(statement);
             if (wait && attempt === 1) {
               writeSync(1, "ready\n");
@@ -68,16 +66,14 @@ if (route === "plans") {
     }
     let wait = racing;
     for (;;) {
-      const models = racing || first.length ? await race(wait) : await database.write(statement);
+      const models = racing || before.length ? await race(wait) : await database.write(statement);
       console.log(JSON.stringify(["models", models.map(modelSnapshot)]));
-      if (!racing || !packing || !models.length) break;
+      if (!repeats || !models.length) break;
       wait = false;
     }
   } catch (error) {
-    if (packing && racing && error instanceof TypeBridgeError && error.code === "internal_failure") {
-      console.log(JSON.stringify({ error: error.code }));
-    } else if (racing && first.length && error instanceof TypeBridgeError && error.code === "query_model_exactly_one") {
-      console.log(JSON.stringify(["failure", { code: error.code }]));
+    if (error instanceof TypeBridgeError && refusal && error.code === refusal) {
+      console.log(JSON.stringify(repeats ? { error: error.code } : ["failure", { code: error.code }]));
     } else {
       if (!(error instanceof Error && "code" in error)) throw error;
       console.error(error.code, error.message);

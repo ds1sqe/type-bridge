@@ -399,7 +399,7 @@ def shop_report(binding: str) -> dict[str, Any]:
                         rounds[str(number)] = purchase_round(
                             cast,
                             stock=1 if name in (LAST_COKE, CHECKOUT) else 30,
-                            winners=story["answer"]["winners"],
+                            winners=story["answer"]["buyers who get a Coke"],
                             refusal=story["answer"].get("refusal"),
                         )
             continue
@@ -515,7 +515,7 @@ def change_c_order_time(report: dict[str, Any]) -> None:
                 buyer=None
             ),
             "proxy",
-            "round 4: missing or invalid round evidence (order monday-breakfast is missing buyer)",
+            "round 4: order monday-breakfast is missing buyer",
         ),
         (
             PACKERS,

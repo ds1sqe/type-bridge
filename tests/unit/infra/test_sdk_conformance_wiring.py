@@ -531,6 +531,12 @@ def test_writes_suite_is_listed_and_its_producers_exist() -> None:
     assert fixture in runner
     server = ROOT / "type-bridge-core/crates/server/tests/staged_integration_tests.rs"
     assert f"async fn {fixture}()" in server.read_text(encoding="utf-8")
-    for program in ("python/program.py", "ts/program.ts", "rust/main.rs", "c/program.c"):
-        assert (ROOT / "examples/purchase" / program).is_file()
-        assert program in runner
+    for binding, filename in (
+        ("python", "program.py"),
+        ("node", "program.ts"),
+        ("rust", "main.rs"),
+        ("c", "program.c"),
+    ):
+        assert (ROOT / "examples/shop/scenarios" / binding / filename).is_file()
+        directory = "ts" if binding == "node" else binding
+        assert (ROOT / "examples/purchase" / directory / filename).is_file()

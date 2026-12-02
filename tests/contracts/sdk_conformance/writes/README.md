@@ -137,11 +137,17 @@ In `scenarios/scenarios.json`, name the `statement` and `cast`. Tell the story i
 `given`, `when` and `then`. Say what it proves in `claim` and what would disprove
 it in `fails_if`. Put extra setup queries in `givens`, or use `setup_from` to
 reuse another story's cast and givens. Put expectations in `answer`
-and `state`. Use `race: true` for concurrent actors, `waiting` for a known blocker
-and `spelling` to explain why the statement needs a particular form.
-Use one function per `statement` in the four `examples/shop/scenarios/*/statements.*`
-files, with the same name and the few lines a user would write. Keep assertions and
-I/O out of it. Register new names in the Rust and C drivers. Record the core plan
+and `state`. Use `race: true` for concurrent actors. A packer’s
+`"repeats": "until nothing comes back"` tells the runner to collect each claim.
+The checkout names its accepted `refusal` in the answer. The packers’ `proxy_stop`
+names the lost answer the proxy route can excuse. The runner passes the loop
+mode and the applicable refusal code to every driver.
+Use `waiting` for a known blocker and `spelling` for a required statement form.
+
+Add one function taking the actor’s name in each SDK’s statements file under
+`examples/shop/scenarios/{python,node,rust,c}`. Return one statement or the
+statements to stage together, with the last supplying the answer. C and Rust
+also need one name-to-function registration line each. Record the core plan
 bytes from the `schema-codegen` crate’s `rust_plan_builder` test under the story’s
 name in `scenarios/expected.json`. Add a faulty report row to
 `tests/unit/compat/test_sdk_writes_compare.py`. Its failure must name the scenario, SDK and route.

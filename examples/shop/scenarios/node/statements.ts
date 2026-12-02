@@ -1,11 +1,16 @@
 import { Account, Drink, Listing, OrderLine, Store, plan } from "./index.js";
 
-export function buys_a_coke(buyer: string) {
+function cokeAtBBay() {
   const coke = Drink.get("coke");
   const store = Store.get("b-bay");
   const shelf = Listing.where(
     Listing.seller.eq(store), Listing.product.eq(coke), Listing.stock.gt(0n),
   );
+  return { coke, store, shelf };
+}
+
+export function buys_a_coke(buyer: string) {
+  const { coke, store, shelf } = cokeAtBBay();
   const account = Account.get(buyer).where(Account.balance.ge(coke.price));
   return plan(
     shelf.set({ stock: shelf.stock.sub(1n) }),
@@ -22,23 +27,21 @@ export function cancels_an_order(buyer: string) {
 }
 
 export function checks_out_a_coke(buyer: string) {
-  const coke = Drink.get("coke");
-  const store = Store.get("b-bay");
+  const { coke, store, shelf } = cokeAtBBay();
   const account = Account.get(buyer);
   const funded = account.where(Account.balance.ge(coke.price));
-  const shelf = Listing.where(
-    Listing.seller.eq(store), Listing.product.eq(coke), Listing.stock.gt(0n),
-  );
-  return [
-    funded.set({ balance: funded.balance.sub(coke.price) }).one(),
-    shelf.set({ stock: shelf.stock.sub(1n) }).one(),
-    OrderLine.insert({
+  return {
+    before: [
+      funded.set({ balance: funded.balance.sub(coke.price) }).one(),
+      shelf.set({ stock: shelf.stock.sub(1n) }).one(),
+    ],
+    answer: OrderLine.insert({
       orderId: buyer + "s-coke", placedAt: "2026-12-02T09:00:00", quantity: 1n,
       buyer: account, product: coke, seller: store,
     }),
-  ] as const;
+  };
 }
 
-export function takes_the_oldest_open_order() {
+export function takes_the_oldest_open_order(_packer: string) {
   return OrderLine.all().sort(OrderLine.placedAt).limit(1).delete();
 }

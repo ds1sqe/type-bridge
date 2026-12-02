@@ -1,10 +1,15 @@
 from shop_models import Account, Drink, Listing, OrderLine, Store, plan
 
 
-def buys_a_coke(buyer: str):
+def coke_at_b_bay():
     coke = Drink.get("coke")
     store = Store.get("b-bay")
     shelf = Listing.where(Listing.seller == store, Listing.product == coke, Listing.stock > 0)
+    return coke, store, shelf
+
+
+def buys_a_coke(buyer: str):
+    coke, store, shelf = coke_at_b_bay()
     account = Account.get(buyer).where(Account.balance >= coke.price)
     return plan(
         shelf.set(stock=shelf.stock - 1),
@@ -25,11 +30,9 @@ def cancels_an_order(buyer: str):
 
 
 def checks_out_a_coke(buyer: str):
-    coke = Drink.get("coke")
-    store = Store.get("b-bay")
+    coke, store, shelf = coke_at_b_bay()
     account = Account.get(buyer)
     funded = account.where(Account.balance >= coke.price)
-    shelf = Listing.where(Listing.seller == store, Listing.product == coke, Listing.stock > 0)
     return (
         funded.set(balance=funded.balance - coke.price).one(),
         shelf.set(stock=shelf.stock - 1).one(),
@@ -44,6 +47,6 @@ def checks_out_a_coke(buyer: str):
     )
 
 
-def takes_the_oldest_open_order():
+def takes_the_oldest_open_order(_packer: str):
     order = OrderLine.all()
     return order.sort(order.placed_at).limit(1).delete()

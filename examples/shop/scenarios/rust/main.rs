@@ -4,7 +4,7 @@ use std::env;
 use std::io::{self, Write as _};
 use type_bridge::__codegen::{EncodedScalar, IntoHydratedSnapshot};
 use type_bridge::failure::{Failure, Reason};
-use type_bridge::step::{Rows, Write};
+use type_bridge::step::{Decode, IntoPlan, Rows, Transaction, Write};
 use type_bridge::{
     Connection, ConnectionOptions, Database, ProxyConnectionPolicy, ProxyDatabase, ProxyEndpoint,
 };
@@ -52,33 +52,68 @@ fn model_snapshot(
     )
 }
 
-fn model_answer(models: Vec<OrderLine>) -> Result<Value, Box<dyn std::error::Error>> {
+fn model_answer<M: IntoHydratedSnapshot>(
+    models: Vec<M>,
+    is_deleted: fn(&M) -> bool,
+) -> Result<Value, Box<dyn std::error::Error>> {
     let snapshots = models
         .into_iter()
         .map(|model| {
-            let deleted = model.deleted();
+            let deleted = is_deleted(&model);
             model_snapshot(model, deleted)
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(json!(["models", snapshots]))
 }
 
-type PaymentAndStock = (statements::WriteOne<Account>, statements::WriteOne<Listing>);
+type ModelRows<M> = Rows<M, Write, AppSchema>;
 
-async fn race(
+struct Statements<M> {
+    before: Vec<Box<dyn BeforeAnswer>>,
+    answer: ModelRows<M>,
+}
+
+// Earlier statements have different Rust result types. Only the last answer is printed.
+trait BeforeAnswer {
+    fn step(&self) -> type_bridge::__steps::Step;
+    fn stage(&self, tx: &mut Transaction<AppSchema, Write>) -> type_bridge::Result<()>;
+}
+
+impl<P: IntoPlan<Schema = AppSchema> + Clone> BeforeAnswer for P {
+    fn step(&self) -> type_bridge::__steps::Step {
+        self.__statement().0
+    }
+
+    fn stage(&self, tx: &mut Transaction<AppSchema, Write>) -> type_bridge::Result<()> {
+        tx.stage(self.clone())?;
+        Ok(())
+    }
+}
+
+impl<M> From<ModelRows<M>> for Statements<M> {
+    fn from(answer: ModelRows<M>) -> Self {
+        Self {
+            before: Vec::new(),
+            answer,
+        }
+    }
+}
+
+async fn race<M>(
     db: &Connection<AppSchema>,
-    first: Option<&PaymentAndStock>,
-    statement: Rows<OrderLine, Write, AppSchema>,
+    statements: &Statements<M>,
     racing: bool,
     wait: bool,
-) -> Result<Value, Box<dyn std::error::Error>> {
+) -> Result<Vec<M>, Box<dyn std::error::Error>>
+where
+    Vec<M>: Decode,
+{
     for attempt in 1..=MAX_ATTEMPTS {
         let mut tx = db.write_transaction().await?;
-        if let Some((pay, take)) = first {
-            tx.stage(pay.clone())?;
-            tx.stage(take.clone())?;
+        for step in &statements.before {
+            step.stage(&mut tx)?;
         }
-        let bought = tx.stage(statement.clone())?;
+        let bought = tx.stage(statements.answer.clone())?;
         if wait && attempt == 1 {
             println!("ready");
             io::stdout().flush()?;
@@ -89,7 +124,7 @@ async fn race(
             }
         }
         match tx.commit().await {
-            Ok(()) => return model_answer(bought.result()?),
+            Ok(()) => return Ok(bought.result()?),
             Err(error)
                 if racing
                     && attempt < MAX_ATTEMPTS
@@ -108,45 +143,27 @@ async fn race(
                 );
                 continue;
             }
-            Err(error)
-                if racing
-                    && first.is_some()
-                    && error.code().as_str() == "query_model_exactly_one" =>
-            {
-                return Ok(json!(["failure", {"code": error.code().as_str()}]));
-            }
             Err(error) => return Err(error.into()),
         }
     }
     unreachable!("the last attempt returns")
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if env::var_os("RUST_LOG").is_some() {
-        drop(type_bridge::__legacy::plan::PlanBuilder::<AppSchema>::new());
-    }
-    let mut arguments = env::args().skip(1);
-    let name = arguments.next();
-    let buyer = arguments.next().ok_or("Missing buyer")?;
-    let packing = name.as_deref() == Some("takes_the_oldest_open_order");
-    let (first, statement) = match name.as_deref() {
-        Some("takes_the_oldest_open_order") => (None, statements::takes_the_oldest_open_order()),
-        Some("buys_a_coke") => (None, statements::buys_a_coke(&buyer)),
-        Some("cancels_an_order") => (None, statements::cancels_an_order(&buyer)),
-        Some("checks_out_a_coke") => {
-            let (pay, take, order) = statements::checks_out_a_coke(&buyer);
-            (Some((pay, take)), order)
-        }
-        name => return Err(format!("Missing statement {name:?}").into()),
-    };
+async fn run<M: IntoHydratedSnapshot>(
+    statements: Statements<M>,
+    mut arguments: impl Iterator<Item = String>,
+    is_deleted: fn(&M) -> bool,
+) -> Result<Value, Box<dyn std::error::Error>>
+where
+    Vec<M>: Decode,
+{
     let output = match arguments.next().as_deref() {
         Some("plans") => {
-            let mut steps = Vec::new();
-            if let Some((pay, take)) = first {
-                steps.extend([pay.__statement().0, take.__statement().0]);
-            }
-            steps.push(statement.__statement().0);
+            let steps = statements
+                .before
+                .iter()
+                .map(|p| p.step())
+                .chain([statements.answer.__statement().0]);
             let mut plans = Vec::new();
             for step in steps {
                 let program = type_bridge::__steps::program::<AppSchema>(&step)?;
@@ -184,34 +201,64 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ),
                 _ => return Err("Expected plans, direct or proxy".into()),
             };
-            let racing = arguments.next().as_deref() == Some("race");
-            if racing || first.is_some() {
+            let mode = arguments.next();
+            let racing = mode.is_some();
+            let repeats = mode.as_deref() == Some("race-until-empty");
+            let refusal = arguments.next();
+            if racing || !statements.before.is_empty() {
                 let mut wait = racing;
                 loop {
-                    let answer =
-                        match race(&db, first.as_ref(), statement.clone(), racing, wait).await {
-                            Ok(answer) => answer,
-                            Err(error)
-                                if packing
-                                    && racing
-                                    && error.downcast_ref::<type_bridge::Error>().is_some_and(
-                                        |error| error.code().as_str() == "internal_failure",
-                                    ) =>
+                    let answer = match race(&db, &statements, racing, wait).await {
+                        Ok(models) => model_answer(models, is_deleted)?,
+                        Err(error) => {
+                            let code = error.downcast_ref::<type_bridge::Error>().map(|e| e.code());
+                            if refusal.is_none()
+                                || code.as_ref().map(|c| c.as_str()) != refusal.as_deref()
                             {
-                                break json!({"error": "internal_failure"});
+                                return Err(error);
                             }
-                            Err(error) => return Err(error),
-                        };
-                    if !packing || !racing || answer[1].as_array().is_none_or(Vec::is_empty) {
+                            break if repeats {
+                                json!({"error": refusal})
+                            } else {
+                                json!(["failure", {"code": refusal}])
+                            };
+                        }
+                    };
+                    if !repeats || answer[1].as_array().is_none_or(Vec::is_empty) {
                         break answer;
                     }
                     println!("{answer}");
                     wait = false;
                 }
             } else {
-                model_answer(db.write(statement).await?)?
+                model_answer(db.write(statements.answer).await?, is_deleted)?
             }
         }
+    };
+    Ok(output)
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if env::var_os("RUST_LOG").is_some() {
+        drop(type_bridge::__legacy::plan::PlanBuilder::<AppSchema>::new());
+    }
+    let mut arguments = env::args().skip(1);
+    let name = arguments.next().ok_or("Missing statement")?;
+    let actor = arguments.next().ok_or("Missing actor")?;
+    use statements::*;
+    // Each generated model exposes deleted() on its concrete type.
+    macro_rules! run_models {
+        ($build:ident) => {
+            run($build(&actor).into(), arguments, |model| model.deleted()).await?
+        };
+    }
+    let output = match name.as_str() {
+        "buys_a_coke" => run_models!(buys_a_coke),
+        "cancels_an_order" => run_models!(cancels_an_order),
+        "takes_the_oldest_open_order" => run_models!(takes_the_oldest_open_order),
+        "checks_out_a_coke" => run_models!(checks_out_a_coke),
+        _ => return Err(format!("Unknown statement {name}").into()),
     };
     println!("{output}");
     Ok(())

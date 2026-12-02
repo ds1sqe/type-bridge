@@ -32,11 +32,11 @@ static void json_string(const char *value) {
   putchar('"');
 }
 
-static type_bridge_status_t print_models(const type_bridge_rows_result_t *rows,
-                                        const type_bridge_projected_token_v1_t *model,
-                                        type_bridge_execution_diagnostics_t **diagnostics) {
-  if (model != &tb_writes_order_line_model)
-    return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+typedef type_bridge_status_t (*answer_printer_t)(const type_bridge_rows_result_t *,
+                                                 type_bridge_execution_diagnostics_t **);
+
+static type_bridge_status_t print_orders(const type_bridge_rows_result_t *rows,
+                                         type_bridge_execution_diagnostics_t **diagnostics) {
   size_t count;
   TRY(type_bridge_rows_result_count(rows, &count, diagnostics));
   fputs("[\"models\",[", stdout);
@@ -61,8 +61,8 @@ static type_bridge_status_t print_models(const type_bridge_rows_result_t *rows,
 }
 
 static type_bridge_status_t race(type_bridge_database_t *db, type_bridge_proxy_connection_t *proxy,
-                                 type_bridge_plan_builder_t *plan, const tb_step_t *steps,
-                                 size_t count, int checkout, int racing, int wait, type_bridge_rows_result_t **rows,
+                                 type_bridge_plan_builder_t *plan, const statements_t *action,
+                                 int racing, int wait, type_bridge_rows_result_t **rows,
                                  type_bridge_execution_diagnostics_t **diagnostics) {
   for (unsigned attempt = 1;; ++attempt) {
     type_bridge_staged_transaction_t *tx = NULL;
@@ -71,12 +71,11 @@ static type_bridge_status_t race(type_bridge_database_t *db, type_bridge_proxy_c
         db ? type_bridge_database_transaction(db, TYPE_BRIDGE_TRANSACTION_WRITE, &tx, diagnostics)
            : type_bridge_proxy_connection_transaction(proxy, TYPE_BRIDGE_TRANSACTION_WRITE, &tx,
                                                       diagnostics);
-    size_t width = checkout ? 1 : count;
-    for (size_t i = 0; status == TYPE_BRIDGE_STATUS_OK && i < count; i += width) {
+    for (size_t i = 0; status == TYPE_BRIDGE_STATUS_OK && i < action->count; ++i) {
+      const statement_t *statement = &action->statements[i];
       type_bridge_staged_step_free(&bought);
-      uint32_t shape = i + width < count ? TYPE_BRIDGE_PLAN_STEP_ONE : TYPE_BRIDGE_PLAN_STEP_ROWS;
-      status = type_bridge_staged_transaction_stage_step(tx, plan, &steps[i], width, shape,
-                                                         &bought, diagnostics);
+      status = type_bridge_staged_transaction_stage_step(
+          tx, plan, statement->steps, statement->count, statement->shape, &bought, diagnostics);
     }
     if (status == TYPE_BRIDGE_STATUS_OK && wait && attempt == 1) {
       puts("ready");
@@ -97,16 +96,6 @@ static type_bridge_status_t race(type_bridge_database_t *db, type_bridge_proxy_c
     }
     if (status == TYPE_BRIDGE_STATUS_OK) {
       status = type_bridge_staged_step_rows(bought, rows, diagnostics);
-    } else if (racing && checkout && *diagnostics) {
-      type_bridge_execution_diagnostic_view_v1_t error;
-      const char refusal[] = "query_model_exactly_one";
-      if (type_bridge_execution_diagnostics_get_v1(*diagnostics, 0, &error) ==
-              TYPE_BRIDGE_STATUS_OK && error.code.length == sizeof(refusal) - 1 &&
-          !memcmp(error.code.data, refusal, error.code.length)) {
-        printf("[\"failure\",{\"code\":\"%s\"}]\n", refusal);
-        type_bridge_execution_diagnostics_close(diagnostics);
-        status = TYPE_BRIDGE_STATUS_OK;
-      }
     }
     type_bridge_staged_step_free(&bought);
     type_bridge_staged_transaction_close(&tx);
@@ -116,58 +105,84 @@ static type_bridge_status_t race(type_bridge_database_t *db, type_bridge_proxy_c
   }
 }
 
-static type_bridge_status_t pack(type_bridge_database_t *db, type_bridge_proxy_connection_t *proxy,
-                                 type_bridge_plan_builder_t *plan, const tb_step_t *steps,
-                                 size_t count, type_bridge_execution_diagnostics_t **diagnostics) {
-  size_t claimed = 0;
+static type_bridge_status_t execute(type_bridge_database_t *db,
+                                    type_bridge_proxy_connection_t *proxy,
+                                    type_bridge_plan_builder_t *plan, const statements_t *action,
+                                    answer_printer_t print_answer, int racing, int repeats,
+                                    const char *refusal,
+                                    type_bridge_execution_diagnostics_t **diagnostics) {
+  int wait = racing;
+  size_t count;
   do {
+    const statement_t *first = &action->statements[0];
     type_bridge_rows_result_t *rows = NULL;
-    type_bridge_status_t status = race(db, proxy, plan, steps, count, 0, 1, !claimed, &rows, diagnostics);
+    type_bridge_status_t status;
+    if (racing || action->count > 1)
+      status = race(db, proxy, plan, action, racing, wait, &rows, diagnostics);
+    else if (db)
+      status = type_bridge_database_write(db, plan, first->steps, first->count, first->shape, &rows,
+                                          diagnostics);
+    else
+      status = type_bridge_proxy_connection_write(proxy, plan, first->steps, first->count,
+                                                  first->shape, &rows, diagnostics);
     if (status != TYPE_BRIDGE_STATUS_OK) {
       type_bridge_execution_diagnostic_view_v1_t error;
-      if (*diagnostics && type_bridge_execution_diagnostics_get_v1(*diagnostics, 0, &error) ==
-              TYPE_BRIDGE_STATUS_OK && error.code.length == strlen("internal_failure") &&
-          !memcmp(error.code.data, "internal_failure", error.code.length)) {
-        puts("{\"error\":\"internal_failure\"}");
-        type_bridge_execution_diagnostics_close(diagnostics);
-        return TYPE_BRIDGE_STATUS_OK;
-      }
-      return status;
+      if (!refusal || !*diagnostics ||
+          type_bridge_execution_diagnostics_get_v1(*diagnostics, 0, &error) !=
+              TYPE_BRIDGE_STATUS_OK ||
+          error.code.length != strlen(refusal) ||
+          memcmp(error.code.data, refusal, error.code.length))
+        return status;
+      if (repeats)
+        printf("{\"error\":\"%s\"}\n", refusal);
+      else
+        printf("[\"failure\",{\"code\":\"%s\"}]\n", refusal);
+      type_bridge_execution_diagnostics_close(diagnostics);
+      return TYPE_BRIDGE_STATUS_OK;
     }
-    TRY(type_bridge_rows_result_count(rows, &claimed, diagnostics));
-    TRY(print_models(rows, &tb_writes_order_line_model, diagnostics));
+    TRY(type_bridge_rows_result_count(rows, &count, diagnostics));
+    TRY(print_answer(rows, diagnostics));
     type_bridge_rows_result_free(&rows);
-  } while (claimed);
+    wait = 0;
+  } while (repeats && count);
   return TYPE_BRIDGE_STATUS_OK;
 }
 
-static type_bridge_status_t run(const char *statement, const char *buyer, const char *route, int racing,
+static const struct {
+  const char *name;
+  type_bridge_status_t (*build)(type_bridge_plan_builder_t *, const char *, statements_t *);
+  answer_printer_t print_answer;
+} statements[] = {
+    {"buys_a_coke", buys_a_coke, print_orders},
+    {"checks_out_a_coke", checks_out_a_coke, print_orders},
+    {"cancels_an_order", cancels_an_order, print_orders},
+    {"takes_the_oldest_open_order", takes_the_oldest_open_order, print_orders},
+};
+
+static type_bridge_status_t run(const char *name, const char *actor, const char *route, int racing,
+                                int repeats, const char *refusal,
                                 type_bridge_execution_diagnostics_t **diagnostics) {
   type_bridge_plan_builder_t *plan = NULL;
   TRY(tb_writes_plan_open(NULL, &plan, diagnostics));
-  tb_step_t steps[3];
-  size_t count;
-  int checkout = !strcmp(statement, "checks_out_a_coke");
-  int packing = !strcmp(statement, "takes_the_oldest_open_order");
-  if (packing) {
-    TRY(takes_the_oldest_open_order(plan, steps, &count));
-  } else if (checkout) {
-    TRY(checks_out_a_coke(plan, buyer, steps, &count));
-  } else if (!strcmp(statement, "buys_a_coke")) {
-    TRY(buys_a_coke(plan, buyer, steps, &count));
-  } else if (!strcmp(statement, "cancels_an_order")) {
-    TRY(cancels_an_order(plan, buyer, steps, &count));
-  } else {
-    fprintf(stderr, "Missing statement %s\n", statement);
+  statements_t action = {0};
+  answer_printer_t print_answer = NULL;
+  for (size_t i = 0; i < sizeof(statements) / sizeof(*statements); ++i) {
+    if (!strcmp(name, statements[i].name)) {
+      print_answer = statements[i].print_answer;
+      TRY(statements[i].build(plan, actor, &action));
+      break;
+    }
+  }
+  if (!action.count) {
+    fprintf(stderr, "Missing statement %s\n", name);
     return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
   }
-  const uint32_t answer = TYPE_BRIDGE_PLAN_STEP_ROWS;
   if (!strcmp(route, "plans")) {
-    type_bridge_canonical_bytes_t *explanation = NULL;
-    for (size_t i = 0; i < count; i += checkout ? 1 : count) {
-      uint32_t shape = checkout && i + 1 < count ? TYPE_BRIDGE_PLAN_STEP_ONE : answer;
-      TRY(type_bridge_plan_step_explain(plan, &steps[i], checkout ? 1 : count, shape, &explanation,
-                                        diagnostics));
+    for (size_t i = 0; i < action.count; ++i) {
+      const statement_t *statement = &action.statements[i];
+      type_bridge_canonical_bytes_t *explanation = NULL;
+      TRY(type_bridge_plan_step_explain(plan, statement->steps, statement->count, statement->shape,
+                                        &explanation, diagnostics));
       type_bridge_canonical_bytes_close(&explanation);
     }
     type_bridge_plan_builder_free(&plan);
@@ -176,7 +191,6 @@ static type_bridge_status_t run(const char *statement, const char *buyer, const 
   }
 
   type_bridge_schema_package_t *package = NULL;
-  type_bridge_rows_result_t *rows = NULL;
   TRY(tb_writes_schema_package_open(&package, diagnostics));
   if (!strcmp(route, "direct")) {
     type_bridge_runtime_config_v1_t runtime_config = {
@@ -194,11 +208,8 @@ static type_bridge_status_t run(const char *statement, const char *buyer, const 
         .tls_mode = TYPE_BRIDGE_TLS_DISABLED};
     TRY(type_bridge_runtime_open_v1(&runtime_config, &runtime, diagnostics));
     TRY(type_bridge_database_open(runtime, package, &config, NULL, &database, diagnostics));
-    if (packing && racing)
-      TRY(pack(database, NULL, plan, steps, count, diagnostics));
-    else
-      TRY(racing || checkout ? race(database, NULL, plan, steps, count, checkout, racing, racing, &rows, diagnostics)
-               : type_bridge_database_write(database, plan, steps, count, answer, &rows, diagnostics));
+    TRY(execute(database, NULL, plan, &action, print_answer, racing, repeats, refusal,
+                diagnostics));
     TRY(type_bridge_database_close(&database, diagnostics));
     TRY(type_bridge_runtime_close(&runtime, diagnostics));
   } else {
@@ -209,26 +220,21 @@ static type_bridge_status_t run(const char *statement, const char *buyer, const 
         .endpoint = text(getenv("TYPE_BRIDGE_SDK_WRITES_PROXY_ENDPOINT")),
         .tls_mode = TYPE_BRIDGE_TLS_DISABLED};
     TRY(type_bridge_proxy_connection_open_v1(package, &options, NULL, &proxy, diagnostics));
-    if (packing && racing)
-      TRY(pack(NULL, proxy, plan, steps, count, diagnostics));
-    else
-      TRY(racing || checkout ? race(NULL, proxy, plan, steps, count, checkout, racing, racing, &rows, diagnostics)
-               : type_bridge_proxy_connection_write(proxy, plan, steps, count, answer, &rows, diagnostics));
+    TRY(execute(NULL, proxy, plan, &action, print_answer, racing, repeats, refusal, diagnostics));
     TRY(type_bridge_proxy_connection_close(&proxy));
   }
-  if (rows)
-    TRY(print_models(rows, &tb_writes_order_line_model, diagnostics));
-  type_bridge_rows_result_free(&rows);
   type_bridge_plan_builder_free(&plan);
   type_bridge_schema_package_close(&package);
   return TYPE_BRIDGE_STATUS_OK;
 }
 
 int main(int argc, char **argv) {
-  if (argc != 4 && !(argc == 5 && !strcmp(argv[4], "race")))
+  int repeats = argc >= 5 && !strcmp(argv[4], "race-until-empty");
+  if (argc < 4 || argc > 6 || (argc >= 5 && !repeats && strcmp(argv[4], "race")))
     return EXIT_FAILURE;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
-  type_bridge_status_t status = run(argv[1], argv[2], argv[3], argc == 5, &diagnostics);
+  type_bridge_status_t status =
+      run(argv[1], argv[2], argv[3], argc >= 5, repeats, argc == 6 ? argv[5] : NULL, &diagnostics);
   if (status != TYPE_BRIDGE_STATUS_OK && diagnostics) {
     type_bridge_execution_diagnostic_view_v1_t first;
     if (type_bridge_execution_diagnostics_get_v1(diagnostics, 0, &first) == TYPE_BRIDGE_STATUS_OK)
