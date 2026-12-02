@@ -68,6 +68,31 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   section that describe managers, sessions or recorded plans predate
   this change.
 
+- Generated TypeScript packages build plans as step values. A model is
+  a value that builds plans and a type, the row a read answers:
+  `db.read(Person.where(Person.age.ge(18n)).limit(100))`,
+  `db.write(Person.get("ada").set({ age: 37n }))`,
+  `Item.insert({ .. })`, `Item.put({ .. })`, `binding.delete()`,
+  `select(..)` for tuples, `cross(a, b)`, `plan(..)` for several
+  stages, and `db.write((tx) => [tx.stage(p), tx.stage(q)])` to stage
+  several plans in one transaction. `where` and `all` include
+  subtypes; `Item.exact()` reads one concrete type. Field values are
+  plain values typed by the field (a `bigint` for an integer). The 2.x
+  managers (`Item.manager(db)`, `filter`, `getByIid`, `insertMany`,
+  `putMany`, `update`, `deleteReturning`), the query session
+  (`query(db)`, `QuerySession`, `pageBy`), plan recording
+  (`Plan.build`, `PlanBuilder`, `Plan.template`), staged transactions
+  (`db.stagedTransaction()`, `Pending`, `StagedTransaction`),
+  `ExchangeConnection`, the typed literal helpers (`integer64`,
+  `double64`, `decimal`, ...) and the
+  `@type-bridge/node/runtime-projection` and `@type-bridge/node/steps`
+  imports are removed from the public TypeScript surface;
+  `connectProxy` and `db.withLimits(..)` replace the connection and
+  option forms. The "TypeScript plans as step values" section of the
+  "Upgrading to 3.0" guide lists the replacements. Other TypeScript
+  and Node entries in this section that describe managers, sessions or
+  recorded plans predate this change.
+
 - `QueryPattern::Links` gains `include_subtypes: bool`. Rust code that
   builds the variant with a struct literal sets it (`false` keeps the
   exact meaning), and a match on the variant without `..` names it. In
