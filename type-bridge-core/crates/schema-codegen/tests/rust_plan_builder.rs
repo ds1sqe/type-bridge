@@ -368,9 +368,24 @@ fn buys_a_coke(buyer: &str) -> type_bridge_contract::query_steps::Step {
     plan(&[take, pay, purchase])
 }
 
-/// The SDKs compare Alice's checkout with these bytes from the core step API.
-#[test]
-fn alice_cannot_afford_a_coke() {
+fn cancels_an_order(buyer: &str) -> type_bridge_contract::query_steps::Step {
+    use type_bridge_contract::{
+        id::{AttributeId, TypeId, TypeKind},
+        query_steps::{Thing, Value},
+        value::{CanonicalString, CanonicalValue},
+    };
+    Thing::get_with_subtypes(
+        TypeId::new(TypeKind::Relation, "order-line").unwrap(),
+        AttributeId::new("order-id").unwrap(),
+        Value::literal(CanonicalValue::String(
+            CanonicalString::new(format!("{buyer}s-coke")).unwrap(),
+        )),
+        true,
+    )
+    .delete()
+}
+
+fn check_shop_plan(scenario: &str, statement: type_bridge_contract::query_steps::Step) {
     use type_bridge_orm::{InstalledRuntimeProjection, step_program::StepProgram};
 
     let suite = repository_root().join("tests/contracts/sdk_conformance/writes/scenarios");
@@ -386,8 +401,8 @@ fn alice_cannot_afford_a_coke() {
     .with_schema_authority(&authority)
     .shared_match_registry()
     .unwrap();
-    let checkout = StepProgram::new(registry, buys_a_coke("alice").record().unwrap()).unwrap();
-    let plans: Vec<String> = checkout
+    let program = StepProgram::new(registry, statement.record().unwrap()).unwrap();
+    let plans: Vec<String> = program
         .plans()
         .iter()
         .map(|plan| {
@@ -400,10 +415,17 @@ fn alice_cannot_afford_a_coke() {
         .collect();
     let expected: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(suite.join("expected.json")).unwrap()).unwrap();
-    assert_eq!(
-        serde_json::json!(plans),
-        expected["alice_cannot_afford_a_coke"]
-    );
+    assert_eq!(serde_json::json!(plans), expected[scenario]);
+}
+
+#[test]
+fn alice_cannot_afford_a_coke() {
+    check_shop_plan("alice_cannot_afford_a_coke", buys_a_coke("alice"));
+}
+
+#[test]
+fn jack_cancels_his_order() {
+    check_shop_plan("jack_cancels_his_order", cancels_an_order("jack"));
 }
 
 #[test]

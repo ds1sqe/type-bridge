@@ -3,27 +3,26 @@ import os
 import sys
 
 import statements
-from shop_models import DirectConnectionPolicy, OrderLine, connect, connect_proxy
+from shop_models import DirectConnectionPolicy, connect, connect_proxy
+
+from type_bridge.model_values import Model
 
 
-def order_snapshot(order: OrderLine) -> dict[str, object]:
+def model_snapshot(model: Model) -> dict[str, object]:
+    fields = {}
+    roles = {}
+    for name, (_, kind, identity) in model.__tb_step_members__.items():
+        member = getattr(model, name)
+        if kind == "role":
+            roles[json.loads(identity)["label"]] = str(member.iid)
+        else:
+            fields[identity] = member.value.isoformat() if kind == "datetime" else member.value
     return {
-        "type": "order-line",
-        "iid": str(order.iid),
-        "deleted": order.deleted,
-        "fields": {
-            "order-id": order.order_id.value,
-            "placed-at": order.placed_at.value.isoformat(),
-            "quantity": order.quantity.value,
-        },
-        "roles": {
-            name: str(player.iid)
-            for name, player in (
-                ("buyer", order.buyer),
-                ("product", order.product),
-                ("seller", order.seller),
-            )
-        },
+        "type": json.loads(model.__type_id__)["label"],
+        "iid": str(model.iid),
+        "deleted": model.deleted,
+        "fields": fields,
+        "roles": roles,
     }
 
 
@@ -45,7 +44,7 @@ def main() -> None:
                 int(os.environ["TYPEDB_HTTP_PORT"]),
             )
         )
-    print(json.dumps(["models", [order_snapshot(order) for order in database.write(statement)]]))
+    print(json.dumps(["models", [model_snapshot(model) for model in database.write(statement)]]))
 
 
 if __name__ == "__main__":

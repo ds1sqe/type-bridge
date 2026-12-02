@@ -1305,6 +1305,8 @@ def run_shop_scenarios(
             for sdk, (command, cwd, extra) in programs.items():
                 entry = outputs[sdk][name]
                 target = fixture["bindings"][sdk] if live else {}
+                if live:
+                    entry["keys"] = target["keys"]
                 for route in ("plans", "direct", "proxy") if live else ("plans",):
                     settings = environment | extra
                     if live:

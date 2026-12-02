@@ -1,8 +1,7 @@
 use models::*;
+use type_bridge::step::{Rows, Write};
 
-pub fn buys_a_coke(
-    buyer: &str,
-) -> impl IntoPlan<Schema = AppSchema, Out = Vec<OrderLine>, Kind = type_bridge::step::Write> {
+pub fn buys_a_coke(buyer: &str) -> Rows<OrderLine, Write, AppSchema> {
     let coke = Drink::get("coke");
     let store = Store::get("b-bay");
     let shelf = Listing::where_(Listing::SELLER.eq(&store))
@@ -21,4 +20,8 @@ pub fn buys_a_coke(
             &store,
         ),
     ))
+}
+
+pub fn cancels_an_order(buyer: &str) -> Rows<OrderLine, Write, AppSchema> {
+    OrderLine::get(format!("{buyer}s-coke")).delete()
 }

@@ -18,3 +18,7 @@ def buys_a_coke(buyer: str):
             seller=store,
         ),
     )
+
+
+def cancels_an_order(buyer: str):
+    return OrderLine.get(f"{buyer}s-coke").delete()

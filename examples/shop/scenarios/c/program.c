@@ -29,8 +29,11 @@ static void json_string(const char *value) {
   putchar('"');
 }
 
-static type_bridge_status_t print_orders(const type_bridge_rows_result_t *rows,
-                                         type_bridge_execution_diagnostics_t **diagnostics) {
+static type_bridge_status_t print_models(const type_bridge_rows_result_t *rows,
+                                        const type_bridge_projected_token_v1_t *model,
+                                        type_bridge_execution_diagnostics_t **diagnostics) {
+  if (model != &tb_writes_order_line_model)
+    return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
   size_t count;
   TRY(type_bridge_rows_result_count(rows, &count, diagnostics));
   fputs("[\"models\",[", stdout);
@@ -43,9 +46,11 @@ static type_bridge_status_t print_orders(const type_bridge_rows_result_t *rows,
            order->iid, order->deleted ? "true" : "false");
     json_string(order->order_id);
     printf(",\"quantity\":%" PRId64 ",\"placed-at\":\"%s\"},", order->quantity, order->placed_at);
-    /* Both generated product variants start with the player's IID. */
+    const char *product_iid = order->product->kind == tb_writes_drink_model.ordinal
+                                  ? order->product->value.drink.iid
+                                  : order->product->value.book.iid;
     printf("\"roles\":{\"buyer\":\"%s\",\"product\":\"%s\",\"seller\":\"%s\"}}", order->buyer->iid,
-           order->product->value.drink.iid, order->seller->iid);
+           product_iid, order->seller->iid);
   }
   puts("]]");
   return TYPE_BRIDGE_STATUS_OK;
@@ -57,11 +62,14 @@ static type_bridge_status_t run(const char *statement, const char *buyer, const 
   TRY(tb_writes_plan_open(NULL, &plan, diagnostics));
   tb_step_t steps[3];
   size_t count;
-  if (strcmp(statement, "buys_a_coke")) {
+  if (!strcmp(statement, "buys_a_coke")) {
+    TRY(buys_a_coke(plan, buyer, steps, &count));
+  } else if (!strcmp(statement, "cancels_an_order")) {
+    TRY(cancels_an_order(plan, buyer, steps, &count));
+  } else {
     fprintf(stderr, "Missing statement %s\n", statement);
     return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
   }
-  TRY(buys_a_coke(plan, buyer, steps, &count));
   const uint32_t answer = TYPE_BRIDGE_PLAN_STEP_ROWS;
   if (!strcmp(route, "plans")) {
     type_bridge_canonical_bytes_t *explanation = NULL;
@@ -105,7 +113,7 @@ static type_bridge_status_t run(const char *statement, const char *buyer, const 
     TRY(type_bridge_proxy_connection_write(proxy, plan, steps, count, answer, &rows, diagnostics));
     TRY(type_bridge_proxy_connection_close(&proxy));
   }
-  TRY(print_orders(rows, diagnostics));
+  TRY(print_models(rows, &tb_writes_order_line_model, diagnostics));
   type_bridge_rows_result_free(&rows);
   type_bridge_plan_builder_free(&plan);
   type_bridge_schema_package_close(&package);

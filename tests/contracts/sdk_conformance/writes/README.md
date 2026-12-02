@@ -82,10 +82,14 @@ databases on exit.
 statement, cast, extra givens, expected answer and state. The four statements
 files in `examples/shop/scenarios/` use generated model steps. The runner builds
 each package once and starts the fixture afresh for each executable story.
-The fixture reads the resulting shelves, orders and balances with raw TypeQL.
+Before each statement the fixture reads the model IIDs and their shop keys in raw
+TypeQL for each database. The comparer uses these keys to check returned models
+and role players. The fixture reads the resulting state in raw TypeQL after the write.
+C’s printer reads each returned model type through its generated view because
+the C ABI has no generic model view.
 
 `scenarios/expected.json` holds the canonical plans from the core spelling
-in the `schema-codegen` test `alice_cannot_afford_a_coke`. Python, TypeScript
+in the `schema-codegen` tests for Alice’s checkout and Jack’s cancellation. Python, TypeScript
 and Rust expose these bytes offline. C’s offline cell says `live only`.
 On a live run the C runtime captures the direct execution’s canonical
 plan with the same test sink as the models and queries suites. Its direct

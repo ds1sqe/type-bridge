@@ -15,7 +15,9 @@
     "$coke isa drink, has sku \"coke\", has price 19, has volume 330;",
     "(seller: $b_bay, product: $coke) isa listing, has stock 30;"
   ],
+  "read_keys": "match { $thing has account-id $key; } or { $thing has sku $key; } or { $thing has store-name $key; } or { $thing has order-id $key; }; fetch {\"iid\": iid($thing), \"key\": $key};",
   "read_state": {
+    "drinks": "match $drink isa drink, has sku $sku; sort $sku; fetch {\"item\": $sku};",
     "balances": "match (holder: $person, held-account: $account) isa account-holding; $person has person-name $name; $account has balance $balance; sort $name; fetch {\"person\": $name, \"balance\": $balance};",
     "shelf": "match (seller: $store, product: $item) isa listing, has stock $stock; $store has store-name $name; $item has sku $sku; sort $name, $sku; fetch {\"store\": $name, \"item\": $sku, \"stock\": $stock};",
     "orders": "match $order isa order-line, has order-id $key; sort $key; fetch {\"order\": $key};"
@@ -32,6 +34,7 @@
       "givens": [],
       "answer": ["models", []],
       "state": {
+        "drinks": [{"item": "coke"}],
         "balances": [
           {"person": "alice", "balance": 10},
           {"person": "danial", "balance": 100},
@@ -199,10 +202,24 @@
           "insert (buyer: $jack, product: $coke, seller: $store) isa order-line, has order-id \"jacks-coke\", has quantity 1, has placed-at 2026-12-02T09:00:00;"
         ]
       ],
-      "answer": "Jack’s deleted order with its buyer and product.",
-      "state": "The order is gone. Jack’s account and the Coke remain.",
+      "answer": ["models", [{
+        "type": "order-line",
+        "key": "jacks-coke",
+        "deleted": true,
+        "fields": {"order-id": "jacks-coke", "placed-at": "2026-12-02T09:00:00", "quantity": 1},
+        "roles": {"buyer": "jack", "product": "coke", "seller": "b-bay"}
+      }]],
+      "state": {
+        "drinks": [{"item": "coke"}],
+        "balances": [
+          {"person": "alice", "balance": 10},
+          {"person": "danial", "balance": 100},
+          {"person": "jack", "balance": 81}
+        ],
+        "shelf": [{"store": "b-bay", "item": "coke", "stock": 29}],
+        "orders": []
+      },
       "waiting": {
-        "scenario": "phase 2: order cancellation",
         "c.plan_bytes": "C lookup rebase: get uses exact isa! for keys",
         "node.proxy": "core lane merge: proxy delete commits but loses its answer",
         "rust.proxy": "core lane merge: proxy delete commits but loses its answer",

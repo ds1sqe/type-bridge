@@ -147,6 +147,29 @@ def load_scenarios(*, root: Path = ROOT) -> tuple[dict[str, Any], dict[str, Any]
     return stories, plans
 
 
+def named_answer(answer: Any, keys: dict[str, str]) -> Any:
+    """Resolve only IIDs returned by the SDK against this database before the write."""
+    if (
+        not isinstance(answer, list)
+        or len(answer) != 2
+        or answer[0] != "models"
+        or not isinstance(answer[1], list)
+    ):
+        return answer
+    try:
+        models = []
+        for model in answer[1]:
+            if not isinstance(model, dict) or "key" in model:
+                raise ValueError("expected a model with an IID")
+            named = model.copy()
+            named["key"] = keys[named.pop("iid")]
+            named["roles"] = {role: keys[iid] for role, iid in named["roles"].items()}
+            models.append(named)
+        return ["models", models]
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        return f"invalid model answer ({error}): {answer!r}"
+
+
 def scenario_cell(name: str, story: Any, plans: Any, report: Any, route: str) -> str:
     sdk = report["binding"]
     if name not in report["scenarios"]:
@@ -163,14 +186,14 @@ def scenario_cell(name: str, story: Any, plans: Any, report: Any, route: str) ->
     if route != "offline":
         if route not in actual:
             return "FAIL (missing answer)"
-        answer = actual[route]
+        answer = named_answer(actual[route], actual.get("keys", {}).get(route, {}))
         problem = answer.get("error") if isinstance(answer, dict) else None
+        matches = canonical_json_bytes(answer) == canonical_json_bytes(story["answer"])
+        route_wait = (
+            waiting.get(f"{sdk}.{route}") if matches or "internal_failure" in str(problem) else None
+        )
         checks.append(
-            (
-                answer == story["answer"],
-                problem or f"answer {answer!r}, expected {story['answer']!r}",
-                waiting.get(f"{sdk}.{route}"),
-            )
+            (matches, problem or f"answer {answer!r}, expected {story['answer']!r}", route_wait)
         )
         states = actual.get("state")
         state = states.get(route) if isinstance(states, dict) else None
@@ -188,16 +211,16 @@ def scenario_cell(name: str, story: Any, plans: Any, report: Any, route: str) ->
     else:
         checks.append((False, f"missing or failed plan build: {built}", None))
     whole_story = waiting.get("scenario")
-    awaiting = None
+    awaiting = []
     for passed, problem, reason in checks:
         if passed and reason:
             return "FAIL (now passes; remove waiting)"
         if not passed:
             if not (reason or whole_story):
                 return f"FAIL ({problem})"
-            awaiting = reason or whole_story
+            awaiting.append(reason or whole_story)
     if awaiting:
-        return f"waiting ({awaiting})"
+        return f"waiting ({'; '.join(dict.fromkeys(awaiting))})"
     return "FAIL (now passes; remove waiting)" if whole_story else "pass"
 
 

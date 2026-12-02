@@ -16,3 +16,7 @@ export function buys_a_coke(buyer: string) {
     }),
   );
 }
+
+export function cancels_an_order(buyer: string) {
+  return OrderLine.get(`${buyer}s-coke`).delete();
+}

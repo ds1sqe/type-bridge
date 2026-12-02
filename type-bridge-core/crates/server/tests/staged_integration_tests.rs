@@ -948,6 +948,20 @@ entity account, owns account-id @key, owns balance @card(0..1), plays order-line
 entity item, owns sku @key, owns price @card(0..1), owns stock @card(0..1), plays order-line:item;
 relation order-line, relates buyer, relates item, owns order-id @card(0..1), owns quantity @card(0..1);";
 
+async fn shop_documents(
+    db: &type_bridge_orm::session::database::Database,
+    query: &str,
+) -> Vec<serde_json::Value> {
+    let type_bridge_orm::session::backend::QueryResult::Documents(documents) = db
+        .execute_raw(query, TxType::Read)
+        .await
+        .expect("read shop documents")
+    else {
+        panic!("shop read must fetch documents")
+    };
+    documents
+}
+
 async fn writes_state(
     suite: &WritesSuite,
     scenario_reads: Option<&serde_json::Value>,
@@ -956,14 +970,10 @@ async fn writes_state(
     let mut state = serde_json::Map::new();
     if let Some(reads) = scenario_reads {
         for (name, query) in reads.as_object().expect("named raw reads") {
-            let type_bridge_orm::session::backend::QueryResult::Documents(documents) = db
-                .execute_raw(query.as_str().unwrap(), TxType::Read)
-                .await
-                .expect("read shop state")
-            else {
-                panic!("shop state read must fetch documents")
-            };
-            state.insert(name.clone(), documents.into());
+            state.insert(
+                name.clone(),
+                shop_documents(db, query.as_str().unwrap()).await.into(),
+            );
         }
     }
     for (name, query) in suite.state {
@@ -1034,6 +1044,7 @@ async fn sdk_writes_fixture_serves_until_stopped() {
     let mut server_version = None;
     for binding in WRITES_BINDINGS {
         let mut databases = Vec::new();
+        let mut keys = serde_json::Map::new();
         for transport in ["direct", "proxy"] {
             let prefix = std::env::var("TB_SDK_WRITES_DATABASE_PREFIX")
                 .unwrap_or_else(|_| "tb_sdk_writes".to_owned());
@@ -1051,6 +1062,13 @@ async fn sdk_writes_fixture_serves_until_stopped() {
                 db.execute_raw(seed, TxType::Write).await.expect("seed");
             }
             server_version.get_or_insert_with(|| db.server_version().expect("server version"));
+            if scenario_reads.is_some() {
+                let mut names = serde_json::Map::new();
+                for row in shop_documents(&db, stories["read_keys"].as_str().unwrap()).await {
+                    names.insert(row["iid"].as_str().unwrap().to_owned(), row["key"].clone());
+                }
+                keys.insert(transport.to_owned(), names.into());
+            }
             databases.push((name, db));
         }
         let policy = LivePolicy {
@@ -1070,6 +1088,7 @@ async fn sdk_writes_fixture_serves_until_stopped() {
             binding.to_owned(),
             serde_json::json!({
                 "direct_database": databases[0].0,
+                "keys": keys,
                 "proxy_database": databases[1].0,
                 "proxy_endpoint": format!("http://127.0.0.1:{port}"),
             }),

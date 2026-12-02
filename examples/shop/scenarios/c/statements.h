@@ -38,3 +38,14 @@ static type_bridge_status_t buys_a_coke(type_bridge_plan_builder_t *plan, const 
   *count = 3;
   return TYPE_BRIDGE_STATUS_OK;
 }
+
+static type_bridge_status_t cancels_an_order(type_bridge_plan_builder_t *plan, const char *buyer,
+                                            tb_step_t *steps, size_t *count) {
+  char order_id[strlen(buyer) + sizeof("s-coke")];
+  snprintf(order_id, sizeof(order_id), "%ss-coke", buyer);
+  tb_writes_order_line_handle_t order;
+  TRY(tb_writes_order_line_get(plan, order_id, &order));
+  TRY(tb_writes_order_line_delete(plan, order, &steps[0]));
+  *count = 1;
+  return TYPE_BRIDGE_STATUS_OK;
+}

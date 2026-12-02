@@ -1,16 +1,21 @@
-import { connect, connectProxy, DirectConnectionPolicy, type OrderLine } from "./index.js";
+import { connect, connectProxy, DirectConnectionPolicy } from "./index.js";
+import type { CompleteFacet } from "./runtime.js";
 import * as statements from "./statements.js";
 
-function snapshot(order: OrderLine) {
-  return {
-    type: "order-line", iid: order.iid, deleted: order.deleted,
-    fields: {
-      "order-id": order.orderId.value,
-      "placed-at": order.placedAt.canonical,
-      quantity: Number(order.quantity.value),
-    },
-    roles: { buyer: order.buyer.iid, product: order.product.iid, seller: order.seller.iid },
-  };
+function modelSnapshot(model: CompleteFacet<string>) {
+  const fields: Record<string, unknown> = {};
+  const roles: Record<string, unknown> = {};
+  for (const [name, member] of Object.entries(model)) {
+    if (!member || typeof member !== "object" || !("__typebridgeModel" in member)) continue;
+    const { kind, label } = JSON.parse(member.__typebridgeModel);
+    if (kind === "attribute") {
+      fields[label] = member.canonical ?? (typeof member.value === "bigint" ? Number(member.value) : member.value);
+    } else {
+      roles[name] = member.iid;
+    }
+  }
+  return { type: JSON.parse(model.__typebridgeModel).label, iid: model.iid,
+    deleted: model.deleted, fields, roles };
 }
 
 const [name, buyer, route] = process.argv.slice(2);
@@ -28,5 +33,11 @@ if (route === "plans") {
         env.TYPEDB_ADDRESS!, env.TYPE_BRIDGE_SDK_WRITES_DIRECT_DATABASE!,
         { username: env.TYPEDB_USERNAME!, password: env.TYPEDB_PASSWORD!, httpPort: Number(env.TYPEDB_HTTP_PORT) },
       ));
-  console.log(JSON.stringify(["models", (await database.write(statement)).map(snapshot)]));
+  try {
+    console.log(JSON.stringify(["models", (await database.write(statement)).map(modelSnapshot)]));
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error)) throw error;
+    console.error(error.code, error.message);
+    process.exitCode = 1;
+  }
 }

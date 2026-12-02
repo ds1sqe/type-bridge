@@ -228,41 +228,59 @@ def test_explanation_drift_is_refused(tmp_path: Path) -> None:
 
 
 ALICE = "alice_cannot_afford_a_coke"
+JACK = "jack_cancels_his_order"
 STORIES, SHOP_PLANS = COMPARE.load_scenarios()
 
 
-def alices_checkout(binding: str) -> dict[str, Any]:
-    story = STORIES[ALICE]
-    plans = SHOP_PLANS[ALICE]
-    if binding == "c":
-        plan = bytes.fromhex(plans[0]).replace(
-            b'"include_subtypes":true', b'"include_subtypes":false', 1
-        )
-        plans = [plan.hex()]
-    checkout = {
-        "plans": plans,
-        **{route: story["answer"] for route in COMPARE.TRANSPORTS},
-        "state": {route: copy.deepcopy(story["state"]) for route in COMPARE.TRANSPORTS},
-    }
+def shop_report(binding: str) -> dict[str, Any]:
+    scenarios: dict[str, Any] = dict.fromkeys(STORIES, {})
+    for name, plans in SHOP_PLANS.items():
+        story = STORIES[name]
+        if binding == "c":
+            plan = bytes.fromhex(plans[0]).replace(
+                b'"include_subtypes":true', b'"include_subtypes":false', 1
+            )
+            plans = [plan.hex()]
+        entry: dict[str, Any] = {"plans": plans, "state": {}, "keys": {}}
+        scenarios[name] = entry
+        for route in COMPARE.TRANSPORTS:
+            answer = copy.deepcopy(story["answer"])
+            keys = {}
+            for model in answer[1]:
+                order = model.pop("key")
+                keys[f"iid-of-{order}"] = order
+                model["iid"] = f"iid-of-{order}"
+                for role, player in model["roles"].items():
+                    keys[f"iid-of-{player}"] = player
+                    model["roles"][role] = f"iid-of-{player}"
+            entry["keys"][route] = keys
+            entry[route] = (
+                {"error": "internal_failure"}
+                if f"{binding}.{route}" in story["waiting"]
+                else answer
+            )
+            entry["state"][route] = copy.deepcopy(story["state"])
     return {
         "format": COMPARE.REPORT_FORMAT,
         "binding": binding,
         "program": "scenarios",
         "semantic_profile": EXPECTED["semantic_profile"],
         "server_version": "3.13.6",
-        "scenarios": dict.fromkeys(STORIES, {}) | {ALICE: checkout},
+        "scenarios": scenarios,
     }
 
 
 @pytest.mark.parametrize(
-    ("mutate", "route", "message"),
+    ("scenario", "mutate", "route", "message"),
     [
         (
+            ALICE,
             _set(("scenarios", ALICE, "proxy"), ["models", [{"type": "order-line"}]]),
             "proxy",
             "answer",
         ),
         (
+            ALICE,
             lambda report: report["scenarios"][ALICE]["state"]["proxy"]["shelf"][0].update(
                 stock=29
             ),
@@ -270,21 +288,43 @@ def alices_checkout(binding: str) -> dict[str, Any]:
             "state",
         ),
         (
+            ALICE,
             _set(("scenarios", ALICE, "direct"), {"error": "connection refused"}),
             "direct",
             "connection refused",
         ),
         (
+            ALICE,
             _set(("scenarios", ALICE, "plans"), SHOP_PLANS[ALICE]),
             "direct",
             "now passes; remove waiting",
         ),
-        (lambda report: report["scenarios"].pop(ALICE), "proxy", "missing scenario"),
+        (ALICE, lambda report: report["scenarios"].pop(ALICE), "proxy", "missing scenario"),
+        (
+            JACK,
+            lambda report: report["scenarios"][JACK]["direct"][1][0]["roles"].update(
+                product="iid-of-jack"
+            ),
+            "direct",
+            "answer",
+        ),
+        (
+            JACK,
+            lambda report: report["scenarios"][JACK]["state"]["proxy"]["balances"].remove(
+                {"person": "jack", "balance": 81}
+            ),
+            "proxy",
+            "state",
+        ),
     ],
 )
-def test_alices_checkout_names_the_failing_cell(
-    tmp_path: Path, mutate: Callable[[dict[str, Any]], None], route: str, message: str
+def test_shop_scenario_names_the_failing_cell(
+    tmp_path: Path,
+    scenario: str,
+    mutate: Callable[[dict[str, Any]], None],
+    route: str,
+    message: str,
 ) -> None:
-    reports = [alices_checkout(sdk) for sdk in COMPARE.BINDINGS]
+    reports = [shop_report(sdk) for sdk in COMPARE.BINDINGS]
     error = reject_one_changed_report(tmp_path, reports, mutate)
-    assert f"{ALICE} c {route} 3.13.6: FAIL ({message}" in str(error)
+    assert f"{scenario} c {route} 3.13.6: FAIL ({message}" in str(error)
