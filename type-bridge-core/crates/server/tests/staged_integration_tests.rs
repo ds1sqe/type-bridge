@@ -3576,7 +3576,8 @@ async fn step_collected_purchases_window_their_accounts_on_every_target() {
     {
         return;
     }
-    let (registry, declared) = step_registry();
+    let (installed, declared) = step_projection();
+    let registry = installed.manager_registry().unwrap();
     let account = Thing::exact(TypeId::new(TypeKind::Entity, "account").unwrap());
     let purchase = Thing::exact(TypeId::new(TypeKind::Relation, "purchase").unwrap());
     let purchase =
@@ -3624,20 +3625,39 @@ async fn step_collected_purchases_window_their_accounts_on_every_target() {
         .unwrap(),
     )
     .unwrap();
-    // Each collected column's members per row.
-    let columns = |outcome: StepOutcome| match outcome {
-        StepOutcome::Models(models) => models
-            .collections()
-            .iter()
-            .map(|collected| {
-                (0..models.row_count())
-                    .map(|row| collected.members(row).len())
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>(),
-        other => panic!("rows of models, not {other:?}"),
+    let check_columns = |outcome, origin| {
+        use type_bridge_orm::step_rows::{RowModels, step_rows};
+        let answer = step_rows(
+            &both,
+            &outcome,
+            Some(RowModels {
+                installed: &installed,
+                registry: &registry,
+                origin,
+            }),
+        )
+        .unwrap();
+        let rows = answer["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        for (row, (account, all, filtered)) in rows.iter().zip([
+            ("A1", &["O1", "O2", "O3"][..], &["O2", "O3"][..]),
+            ("A2", &["O4", "O5"][..], &["O4", "O5"][..]),
+            ("A3", &[][..], &[][..]),
+        ]) {
+            assert_eq!(row[0][3], account);
+            for (column, expected) in [(1, all), (2, filtered)] {
+                let members = row[column].as_array().unwrap();
+                let iids = members.iter().map(|m| m[1].as_str().unwrap());
+                assert!(
+                    iids.is_sorted_by(|a, b| a < b),
+                    "members in distinct IID order"
+                );
+                let mut orders: Vec<_> = members.iter().map(|m| m[3].as_str().unwrap()).collect();
+                orders.sort_unstable();
+                assert_eq!(orders, expected);
+            }
+        }
     };
-    let two = vec![vec![3, 2, 0], vec![2, 2, 0]];
     // Each row's members, in row order.
     let members = |outcome: StepOutcome| match outcome {
         StepOutcome::Models(models) => {
@@ -3689,14 +3709,17 @@ async fn step_collected_purchases_window_their_accounts_on_every_target() {
             "borrowed limit {limit}"
         );
     }
-    assert_eq!(
-        columns(direct.read_step(&both, limits()).await.expect("direct")),
-        two
+    check_columns(
+        direct.read_step(&both, limits()).await.expect("direct"),
+        type_bridge_orm::ProjectedQueryOrigin::for_database(&direct),
     );
     let mut tx = borrowed.transaction(TransactionOptions::default());
     let staged = both.stage(&mut tx, limits()).expect("staged");
     tx.commit().await.expect("borrowed commit");
-    assert_eq!(columns(staged.outcome().expect("answer")), two);
+    check_columns(
+        staged.outcome().expect("answer"),
+        type_bridge_orm::ProjectedQueryOrigin::for_database(&borrowed),
+    );
     // The answer meter bounds the members: every cell counts.
     let budget = QueryExecutionResourceLimits {
         collection_members: 5,
@@ -3741,7 +3764,10 @@ async fn step_collected_purchases_window_their_accounts_on_every_target() {
         .stage(&mut remote, limits())
         .expect("staged over the proxy");
     remote.commit().await.expect("proxy commit");
-    assert_eq!(columns(staged.outcome().expect("answer")), two);
+    check_columns(
+        staged.outcome().expect("answer"),
+        type_bridge_orm::ProjectedQueryOrigin::remote_unbound(),
+    );
     drop(proxy);
     drop_database(direct).await;
     drop_database(borrowed).await;

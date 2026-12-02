@@ -4,6 +4,7 @@ use serde_json::{Map, Value, json};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Cardinality {
     Key,
+    Required,
     Optional,
     Many,
 }
@@ -31,10 +32,16 @@ const TYPES: &[Type] = &[
         fields: &[("item-id", Key), ("price", Optional), ("tag", Many)],
     },
     Type {
-        name: "buyer",
+        name: "account",
         parent: Some("stock-owner"),
+        abstract_: true,
+        fields: &[("balance", Optional)],
+    },
+    Type {
+        name: "buyer",
+        parent: Some("account"),
         abstract_: false,
-        fields: &[("buyer-id", Key), ("balance", Optional)],
+        fields: &[("buyer-id", Key), ("balance", Required)],
     },
     Type {
         name: "note",
@@ -65,18 +72,25 @@ fn ty(name: &str) -> &'static Type {
 pub fn is_a(name: &str, base: &str) -> bool {
     name == base || ty(name).parent.is_some_and(|p| is_a(p, base))
 }
-pub fn cardinality(owner: &str, field: &str) -> Cardinality {
+pub fn cardinality(owner: &str, field: &str) -> Option<Cardinality> {
     let t = ty(owner);
     t.fields
         .iter()
         .find(|(k, _)| *k == field)
         .map(|(_, c)| *c)
-        .unwrap_or_else(|| cardinality(t.parent.expect("fixture ownership"), field))
+        .or_else(|| cardinality(t.parent?, field))
+}
+pub fn required(owner: &str, field: &str) -> bool {
+    TYPES
+        .iter()
+        .filter(|t| !t.abstract_ && is_a(t.name, owner))
+        .all(|t| matches!(cardinality(t.name, field), Some(Key | Required)))
 }
 impl Cardinality {
     fn tql(self) -> &'static str {
         match self {
             Key => " @key",
+            Required => " @card(1)",
             Many => " @card(0..3)",
             Optional => "",
         }
@@ -84,6 +98,7 @@ impl Cardinality {
     fn yaml(self) -> Value {
         match self {
             Key => json!({"key":true}),
+            Required => json!({"card":{"min":1,"max":1}}),
             Many => json!({"card":{"min":0,"max":3}}),
             Optional => json!({}),
         }
@@ -100,7 +115,7 @@ pub fn definitions() -> (String, String) {
         let kind = if relation { "relation" } else { "entity" };
         let mut parts = vec![format!("{kind} {}", t.name)];
         if let Some(parent) = t.parent {
-            parts[0] += &format!(" sub {parent}");
+            parts.push(format!("sub {parent}"));
             props.insert("sub".into(), json!(parent));
         }
         if t.abstract_ {
@@ -113,8 +128,10 @@ pub fn definitions() -> (String, String) {
             } else {
                 "integer"
             };
-            schema["attributes"][field] = json!({"value":domain});
-            attributes += &format!("attribute {field}, value {domain};\n");
+            if schema["attributes"][field].is_null() {
+                schema["attributes"][field] = json!({"value":domain});
+                attributes += &format!("attribute {field}, value {domain};\n");
+            }
             props.entry("owns").or_insert(json!({}))[field] = card.yaml();
             parts.push(format!("owns {field}{}", card.tql()));
         }

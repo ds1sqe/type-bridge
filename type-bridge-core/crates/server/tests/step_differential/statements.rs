@@ -3,7 +3,9 @@ use super::cases::{Case, End, Op::*, Pin, Read, Window};
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::ValueComparator::*;
 use type_bridge_contract::query_plan::{ArithOp, OrderDirection, Reducer};
-use type_bridge_contract::query_steps::{Column, Step, Thing, Value, insert, plan, put, select};
+use type_bridge_contract::query_steps::{
+    Column, Condition, Step, Thing, Value, insert, plan, put, select,
+};
 use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
 
@@ -63,6 +65,9 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             op,
             Insert(Read::Literal | Read::Other)
                 | Put(Read::Literal | Read::Other)
+                | StockFromAbstractBalance
+                | StockWithEitherGuard
+                | StockWithNegatedGuard
                 | SetBuyerBalance
                 | IncrementBuyerStock { .. }
                 | CopyBuyerStock
@@ -169,6 +174,31 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
                 let value = Value::arith(ArithOp::Add, b.field(attr("stock")), number(1));
                 (
                     owner.set(vec![(owns("buyer", "stock"), value)]),
+                    b.clone(),
+                    "buyer-id",
+                )
+            }
+            StockFromAbstractBalance => {
+                let owner = Thing::subtypes(ty("account"));
+                (
+                    owner.set(vec![(
+                        owns("account", "stock"),
+                        owner.field(attr("balance")),
+                    )]),
+                    owner,
+                    "balance",
+                )
+            }
+            StockWithEitherGuard | StockWithNegatedGuard => {
+                let has = b.has(attr("stock"));
+                let cond = if *op == StockWithEitherGuard {
+                    Condition::any(vec![has, b.has(attr("balance"))])
+                } else {
+                    has.not()
+                };
+                (
+                    b.and(cond)
+                        .set(vec![(owns("buyer", "balance"), b.field(attr("stock")))]),
                     b.clone(),
                     "buyer-id",
                 )
@@ -307,13 +337,16 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             | End::BonusOrder
             | End::Related
             | End::ParentStock
+            | End::NarrowedParent(_)
     ) {
-        let owner = if c.end == End::ParentStock {
+        let owner = if matches!(c.end, End::ParentStock | End::NarrowedParent(_)) {
             Thing::subtypes(ty("stock-owner"))
         } else {
             a.clone()
         };
-        let base = if c.end == End::Related {
+        let base = if matches!(c.end, End::NarrowedParent(_)) {
+            owner.and(owner.is(ty("item"), false)).step()
+        } else if c.end == End::Related {
             let sale = Thing::get(ty("sale"), attr("ticket"), number(0));
             sale.and(sale.links(role("goods"), &owner)).step()
         } else {
@@ -358,6 +391,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
                 let value = match end {
                     End::PinnedColumn => missing,
                     End::BonusColumn => bonus,
+                    End::NarrowedParent(name) => owner.field(attr(name)),
                     End::ParentStock => owner.field(attr("stock")),
                     _ => owner.field(attr("price")),
                 };
@@ -412,6 +446,21 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
         End::UnsortedCount => a.step().offset(1).limit(1).count(),
         End::OptionalModel => select(vec![Column::Optional(last)]),
         End::StockColumn => select(vec![Column::Value(last.field(attr("stock")))]),
+        End::MixedStock => plan(&[
+            s,
+            select(vec![Column::Value(Value::arith(
+                ArithOp::Add,
+                b.field(attr("balance")),
+                b.field(attr("stock")),
+            ))]),
+        ]),
+        End::MinBalance => s.reduce(
+            vec![],
+            vec![
+                (Reducer::Count, None),
+                (Reducer::Min, Some(b.field(attr("balance")))),
+            ],
+        ),
         End::ComputedStock => s.reduce(
             vec![],
             vec![(
@@ -449,7 +498,8 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
         | End::BonusCondition
         | End::BonusOrder
         | End::Related
-        | End::ParentStock => unreachable!("handled above"),
+        | End::ParentStock
+        | End::NarrowedParent(_) => unreachable!("handled above"),
         End::Models | End::Select | End::SelectItem | End::Pair => s,
         End::Count => s.count(),
         End::CountAfterBuyerStep => plan(&[s, b.step()]).count(),

@@ -213,8 +213,8 @@ fn build(
 fn build_decisions_match_the_oracle() {
     let (installed, _) = fixture::projection();
     let registry = installed.manager_registry().unwrap();
-    let mut applicable = BTreeSet::new();
-    let mut sole = BTreeSet::new();
+    let mut refusals = BTreeSet::new();
+    let mut overlapping = BTreeSet::new();
     for case in cases::cases(3) {
         let actual = build(
             &case,
@@ -225,26 +225,34 @@ fn build_decisions_match_the_oracle() {
         .err()
         .map(|d| d.code().as_str());
         match oracle::evaluate(&case, |_| "") {
-            Decision::Refuse { codes, .. } => {
-                applicable.extend(&codes);
-                if codes.len() == 1 {
-                    sole.extend(&codes);
+            Decision::Refuse { points, code } => {
+                if points.len() == 1 {
+                    refusals.insert((*points.first().unwrap(), code));
+                } else {
+                    overlapping.extend(points.iter().map(|p| (*p, code)));
                 }
+                assert_eq!(actual, Some(code), "{} violates {points:?}", case.name);
+            }
+            Decision::OverlappingRules(rules) => {
                 assert!(
-                    actual.is_some_and(|code| codes.contains(code)),
-                    "{}: expected {codes:?}, got {actual:?}",
+                    rules.iter().any(|&(_, code)| Some(code) == actual),
+                    "{}: {actual:?}",
                     case.name
                 );
+                overlapping.extend(rules);
             }
             Decision::Run(_) | Decision::ByIid(..) => assert_eq!(actual, None, "{}", case.name),
         }
     }
-    assert_eq!(
-        applicable, sole,
-        "every refusal must be isolated by a statement"
+    assert!(
+        overlapping.is_subset(&refusals),
+        "each overlapping rule needs an exact witness"
     );
     assert_eq!(
-        sole,
+        refusals
+            .iter()
+            .map(|(_, code)| *code)
+            .collect::<BTreeSet<_>>(),
         BTreeSet::from([
             "non_scalar_order_field",
             "query_plan_expression_optional_input",
@@ -253,6 +261,7 @@ fn build_decisions_match_the_oracle() {
             "query_plan_step_required_thing",
             "query_plan_step_write_multiplies",
             "query_plan_step_write_value",
+            "query_plan_undeclared_owns",
             "query_plan_write_binding_not_fresh",
         ])
     );
@@ -280,32 +289,24 @@ fn a_tied_window_follows_iid_order_even_when_item_keys_run_backwards() {
 }
 
 #[test]
-fn an_unguarded_multivalued_put_sorted_by_its_created_field_reports_each_rule() {
-    let case = cases::cases(3)
+fn a_write_through_an_abstract_owner_needs_the_field_only_on_concrete_candidates() {
+    assert!(matches!(
+        schema::cardinality("account", "balance"),
+        Some(schema::Cardinality::Optional)
+    ));
+    assert!(schema::required("account", "balance"));
+    let case = cases::cases(0)
         .into_iter()
-        .find(|c| {
-            c.ops == [cases::Op::Put(cases::Read::Multi)]
-                && c.window == cases::Window::After
-                && c.end == cases::End::Models
-        })
+        .find(|c| c.ops == [cases::Op::StockFromAbstractBalance])
         .unwrap();
-    let Decision::Refuse { codes, .. } = oracle::evaluate(&case, |_| "") else {
-        panic!("expected a refusal");
-    };
-    assert_eq!(
-        codes,
-        BTreeSet::from([
-            "query_plan_expression_optional_input",
-            "query_plan_step_write_multiplies",
-            "query_plan_write_binding_not_fresh",
-        ])
-    );
+    let registry = fixture::projection().0.manager_registry().unwrap();
+    build(&case, &registry, "", "").unwrap();
 }
 
 impl Actual {
     fn agrees_with(&self, expected: &Decision) -> bool {
         match (self, expected) {
-            (Self::Build(code), Decision::Refuse { codes, .. }) => codes.contains(code.as_str()),
+            (Self::Build(actual), Decision::Refuse { code, .. }) => actual == code,
             (Self::Live(observed), Decision::Run(want) | Decision::ByIid(want, _)) => {
                 observed == want
             }
@@ -432,7 +433,7 @@ async fn enumerate(db: &Database, name: &str) -> (usize, usize) {
         .unwrap_or_else(|| std::env::temp_dir().join("step-differential.jsonl"));
     let mut report = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
     let mut names = BTreeSet::new();
-    let (mut disagreements, mut refused, undecided, mut built, mut route_differences) =
+    let (mut disagreements, mut refused, mut overlaps, mut built, mut route_differences) =
         (0, 0, 0, 0, 0);
     let version = db.server_version().unwrap().to_string();
     for c in cases::cases(n) {
@@ -441,31 +442,38 @@ async fn enumerate(db: &Database, name: &str) -> (usize, usize) {
         let direct = runner.run(&c, false, &mut expected_direct).await;
         let mut expected_proxy = runner.expected(&c);
         let proxy = runner.run(&c, true, &mut expected_proxy).await;
-        let (points, refusal_codes) = match &expected_direct {
-            Decision::Refuse { points, codes } => {
-                refused += 1;
-                (Some(points), Some(codes))
+        let differs = match expected_direct {
+            // Both routes must refuse. There is no specified diagnostic to score.
+            Decision::OverlappingRules(_) => {
+                assert!(
+                    matches!(direct, Actual::Build(_)) && matches!(proxy, Actual::Build(_)),
+                    "{}",
+                    c.name
+                );
+                overlaps += 1;
+                None
             }
-            _ => (None, None),
+            _ => Some(!direct.agrees_with(&expected_direct) || !proxy.agrees_with(&expected_proxy)),
         };
-        if matches!(direct, Actual::Live(_)) {
-            built += 1;
-        }
-        let differs = !direct.agrees_with(&expected_direct) || !proxy.agrees_with(&expected_proxy);
+        refused += usize::from(matches!(
+            expected_direct,
+            Decision::Refuse { .. } | Decision::OverlappingRules(_)
+        ));
+        built += usize::from(matches!(direct, Actual::Live(_)));
         let by_iid =
             matches!(expected_direct, Decision::ByIid(..)) || c.window == cases::Window::Price;
-        disagreements += usize::from(differs);
-        route_differences += usize::from(direct != proxy && (!by_iid || differs));
+        disagreements += usize::from(differs == Some(true));
+        route_differences += usize::from(direct != proxy && (!by_iid || differs == Some(true)));
         let row = json!({
-            "statement":c.name, "syntax":c, "server":version, "n":n, "points":points,
-            "question":Json::Null, "refusal_codes":refusal_codes, "expected":expected_direct, "expected_proxy":expected_proxy, "direct":direct, "proxy":proxy,
+            "statement":c.name, "syntax":c, "server":version, "n":n,
+            "expected":expected_direct, "expected_proxy":expected_proxy, "direct":direct, "proxy":proxy,
             "disagreement":differs
         });
         writeln!(report, "{row}").unwrap();
     }
     report.flush().unwrap();
     eprintln!(
-        "server={version} N={n} statements={} oracle_refused={refused} undecided={undecided} built_and_run={built} build_refused={} disagreements={disagreements} route_differences={route_differences} elapsed={:.3}s report={}",
+        "server={version} N={n} statements={} oracle_refused={refused} overlapping_rules={overlaps} built_and_run={built} build_refused={} disagreements={disagreements} route_differences={route_differences} elapsed={:.3}s report={}",
         names.len(),
         names.len() - built,
         began.elapsed().as_secs_f64(),

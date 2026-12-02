@@ -1218,6 +1218,48 @@ fn read_rematch_is_fenced_by_receiver_capability() {
 }
 
 #[test]
+fn let_in_try_requires_the_optional_assignment_capability() {
+    use type_bridge_contract::query_plan::{Expr, QueryPattern, Stage};
+    let plan = QueryPlan::new(
+        support::spec(
+            vec![Stage::Match {
+                patterns: vec![
+                    support::isa(0, support::entity("account")).into(),
+                    QueryPattern::Try {
+                        patterns: vec![QueryPattern::Let {
+                            binding: support::id(1),
+                            expr: Expr::Operand(support::literal(1)),
+                        }],
+                    }
+                    .into(),
+                ],
+            }],
+            vec![0, 1],
+        ),
+        &support::schema(),
+    )
+    .unwrap();
+    let request = || StagedRequestSpec {
+        plans: vec![entry(plan.clone())],
+        ..spec()
+    };
+    let old = advertisement();
+    assert_eq!(
+        StagedRequest::new(request(), &support::schema(), &old)
+            .unwrap_err()
+            .code()
+            .as_str(),
+        "unsupported_required_capability"
+    );
+    let mut caps = old.capabilities().clone();
+    caps.insert(CapabilityId::new("query.pattern.optional-assignment").unwrap());
+    let current = RemoteCapabilities::new(caps, old.executor().clone(), old.reply_key())
+        .with_query_limits(old.query_limits())
+        .unwrap();
+    StagedRequest::new(request(), &support::schema(), &current).unwrap();
+}
+
+#[test]
 fn iid_expression_requires_receiver_capability() {
     let old = advertisement();
     let request_spec = || {

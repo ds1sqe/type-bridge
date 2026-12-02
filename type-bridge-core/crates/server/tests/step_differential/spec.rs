@@ -13,6 +13,7 @@ pub enum Var {
     Sale(i64),
     Created(usize, &'static str),
     Parent,
+    Account,
     Notes,
     Named,
 }
@@ -25,6 +26,7 @@ impl Var {
             Sale(_) => "sale",
             Created(_, t) => t,
             Parent => "stock-owner",
+            Account => "account",
             Notes => "note",
             Named => "named-note",
         }
@@ -75,23 +77,33 @@ pub enum Value {
     Bonus(Var),
 }
 impl Value {
-    pub fn fields(self) -> Vec<Field> {
-        match self {
-            Self::Literal(_) | Self::Bonus(_) => vec![],
+    // None means the function body, rather than its operands, determines the reads.
+    pub fn input_fields(self) -> Option<Vec<Field>> {
+        Some(match self {
+            Self::Bonus(_) => return None,
+            Self::Literal(_) => vec![],
             Self::Field(f) | Self::Add(f, _) => vec![f],
             Self::Sum(a, b) | Self::Sub(a, b) => vec![a, b],
-        }
+        })
     }
     pub fn owners(self) -> Vec<Var> {
         match self {
             Self::Bonus(v) => vec![v],
-            _ => self.fields().into_iter().map(|f| f.0).collect(),
+            _ => self
+                .input_fields()
+                .unwrap()
+                .into_iter()
+                .map(|f| f.0)
+                .collect(),
         }
     }
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Condition {
     Present(Field),
+    EitherPresent(Field, Field),
+    NotPresent(Field),
+    Is(Var, &'static str),
     Greater(Field, Value),
     AtLeast(Field, Field),
     Links(Var, &'static str, Var),
@@ -99,15 +111,16 @@ pub enum Condition {
 impl Condition {
     pub fn fields(self) -> Vec<Field> {
         match self {
-            Self::Present(f) => vec![f],
-            Self::Greater(f, v) => [vec![f], v.fields()].concat(),
-            Self::AtLeast(a, b) => vec![a, b],
-            Self::Links(..) => vec![],
+            Self::Present(f) | Self::NotPresent(f) => vec![f],
+            Self::Greater(f, v) => [vec![f], v.input_fields().unwrap_or_default()].concat(),
+            Self::AtLeast(a, b) | Self::EitherPresent(a, b) => vec![a, b],
+            Self::Links(..) | Self::Is(..) => vec![],
         }
     }
     pub fn owners(self) -> Vec<Var> {
         match self {
             Self::Links(r, _, p) => vec![r, p],
+            Self::Is(v, _) => vec![v],
             _ => self.fields().into_iter().map(|f| f.0).collect(),
         }
     }
@@ -176,6 +189,7 @@ pub enum Aggregate {
     Count,
     Sum(Value),
     Max(Value),
+    Min(Value),
 }
 #[derive(Clone, Debug)]
 pub enum Answer {
@@ -197,7 +211,7 @@ impl Answer {
             Self::Reduce(_, aggs) => aggs
                 .iter()
                 .filter_map(|a| match a {
-                    Aggregate::Sum(v) | Aggregate::Max(v) => Some(*v),
+                    Aggregate::Sum(v) | Aggregate::Max(v) | Aggregate::Min(v) => Some(*v),
                     _ => None,
                 })
                 .collect(),
@@ -265,6 +279,20 @@ impl Case {
             writes.push(match *op {
                 Op::Set(r) => Write::Set(stock, value(r)),
                 Op::Charge => Write::Set(balance, Value::Sub(balance, price)),
+                Op::StockFromAbstractBalance => {
+                    Write::Set(Account.field("stock"), field(Account.field("balance")))
+                }
+                Op::StockWithEitherGuard | Op::StockWithNegatedGuard => {
+                    conditions.push((
+                        i,
+                        if *op == Op::StockWithEitherGuard {
+                            Condition::EitherPresent(bstock, balance)
+                        } else {
+                            Condition::NotPresent(bstock)
+                        },
+                    ));
+                    Write::Set(balance, field(bstock))
+                }
                 Op::SetBuyerBalance => Write::Set(balance, Value::Literal(7)),
                 Op::CopyBuyerStock | Op::CopyStockToBalance => Write::Set(balance, field(bstock)),
                 Op::IncrementBuyerStock { require_stock } => {
@@ -362,10 +390,12 @@ impl Case {
             } else {
                 Buyer
             });
-        let key = if writes.is_empty() && last == Buyer {
-            bstock
-        } else {
-            last.key()
+        let key = || {
+            if writes.is_empty() && last == Buyer {
+                bstock
+            } else {
+                last.key()
+            }
         };
         let mut before = Slice::default();
         let mut after = Slice::default();
@@ -380,7 +410,7 @@ impl Case {
                 before.limit = Some(1);
             }
             Window::After => {
-                after = Slice::window(key);
+                after = Slice::window(key());
                 if self.end == End::Pair {
                     after.sort.push((field(Item.key()), false));
                 }
@@ -388,11 +418,13 @@ impl Case {
             Window::AfterInput => after = Slice::window(price),
             Window::BuyerStock => {
                 before.sort.push((
-                    field(if self.end == End::ParentStock {
-                        Parent.field("stock")
-                    } else {
-                        bstock
-                    }),
+                    field(
+                        if matches!(self.end, End::ParentStock | End::NarrowedParent(_)) {
+                            Parent.field("stock")
+                        } else {
+                            bstock
+                        },
+                    ),
                     false,
                 ));
                 before.limit = Some(2);
@@ -422,7 +454,7 @@ impl Case {
             }
             End::Exists => Answer::Exists,
             End::Reduce => Answer::Reduce(vec![], vec![Count]),
-            End::Sum => sum(field(key)),
+            End::Sum => sum(field(key())),
             End::SumPinnedStock => sum(field(Second.field("stock"))),
             End::GroupStock => Answer::Reduce(vec![last.field("stock")], vec![Count]),
             End::StockTotals | End::StockTotalsByBuyer => {
@@ -464,6 +496,12 @@ impl Case {
             }
             End::ItemId => scalar(field(Item.key())),
             End::StockColumn => scalar(field(bstock)),
+            End::MixedStock => scalar(Value::Sum(balance, bstock)),
+            End::MinBalance => Answer::Reduce(vec![], vec![Count, Min(field(balance))]),
+            End::NarrowedParent(name) => {
+                conditions.push((0, Condition::Is(Parent, "item")));
+                scalar(field(Parent.field(name)))
+            }
             End::ComputedStock => sum(Value::Add(bstock, 1)),
             End::NamedAmount | End::SubtypeAmounts => {
                 let v = if self.end == End::NamedAmount {

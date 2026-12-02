@@ -14,32 +14,33 @@ use std::{
 #[derive(Clone, serde::Serialize)]
 pub enum Decision {
     Refuse {
-        points: BTreeSet<u8>,
-        codes: BTreeSet<&'static str>,
+        points: BTreeSet<&'static str>,
+        code: &'static str,
     },
+    // The specification gives no diagnostic precedence across independent faults.
+    OverlappingRules(BTreeSet<(&'static str, &'static str)>),
     Run(Observation),
     ByIid(Observation, usize),
 }
 
 fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
-    let mut points = BTreeSet::new();
-    let mut codes = BTreeSet::new();
+    let mut rules = BTreeSet::new();
     let mut refuse = |point, code| {
-        points.insert(point);
-        codes.insert(code);
+        rules.insert((point, code));
     };
     let split = "query_plan_step_write_multiplies";
     // 14.1: a select needs a required thing to supply its rows.
     if s.writes.is_empty() && s.sources.is_empty() && matches!(s.answer, spec::Answer::Columns(_)) {
-        refuse(1, "query_plan_step_required_thing");
+        refuse("14.1", "query_plan_step_required_thing");
     }
     // 13.1: windows belong before all writes or after all writes.
     if c.window == Window::Between {
-        refuse(1, split);
+        refuse("13.1", split);
     }
     for v in &s.sources {
-        if v.pin(c) == Pin::NonKey && schema::cardinality(v.ty(), "price") != Cardinality::Key {
-            refuse(2, "query_plan_step_get_non_key");
+        if v.pin(c) == Pin::NonKey && schema::cardinality(v.ty(), "price") != Some(Cardinality::Key)
+        {
+            refuse("13.2", "query_plan_step_get_non_key");
         }
     }
     let groups = match &s.answer {
@@ -56,6 +57,12 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
     let guards: BTreeSet<_> = s
         .conditions
         .iter()
+        .filter(|(_, cond)| {
+            !matches!(
+                cond,
+                Condition::EitherPresent(..) | Condition::NotPresent(_)
+            )
+        })
         .flat_map(|(_, cond)| cond.fields())
         .collect();
     let distinct = |a: Var, b: Var| {
@@ -65,14 +72,15 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
                 .is_some_and(|(x, y)| x != y)
     };
     let overlaps = |a: Field, b: Field| a.1 == b.1 && !distinct(a.0, b.0);
-    let multi = |f: Field| schema::cardinality(f.0.ty(), f.1) == Cardinality::Many;
+    let multi = |f: Field| schema::cardinality(f.0.ty(), f.1) == Some(Cardinality::Many);
     for i in 0..=s.writes.len() {
         let stage = s.writes.get(i);
         let mut reads = Vec::new();
         for (_, condition) in s.conditions.iter().filter(|(pos, _)| *pos == i) {
             // A later condition cannot inspect a schema function's hidden field reads.
-            if i > 0 && matches!(condition, Condition::Greater(_, Value::Bonus(_))) {
-                refuse(3, split);
+            if i > 0 && matches!(condition, Condition::Greater(_, v) if v.input_fields().is_none())
+            {
+                refuse("13.3", split);
             }
             reads.extend(condition.fields());
         }
@@ -94,7 +102,7 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
                     .replace(tuple.clone())
                     .is_some_and(|old| old != tuple)
             {
-                refuse(2, split);
+                refuse("13.2", split);
             }
             if let Some(value) = w.value() {
                 values.push(value);
@@ -105,14 +113,12 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
                         .iter()
                         .any(|&v| v != target.0 && v.pin(c) == Pin::All)
                 {
-                    refuse(3, split);
+                    refuse("13.3", split);
                 }
-                for f in value.fields() {
+                for f in value.input_fields().into_iter().flatten() {
                     // 14.4: required on the owner or proved by a mandatory condition.
-                    if schema::cardinality(f.0.ty(), f.1) != Cardinality::Key
-                        && !guards.contains(&f)
-                    {
-                        refuse(4, "query_plan_expression_optional_input");
+                    if !schema::required(f.0.ty(), f.1) && !guards.contains(&f) {
+                        refuse("14.4", "query_plan_expression_optional_input");
                     }
                 }
             }
@@ -122,7 +128,7 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
                     .iter()
                     .any(|prior| matches!(prior, Write::Set(set, _) if overlaps(*set, *field)))
             {
-                refuse(4, split);
+                refuse("13.4", split);
             }
             // 13.4: put stands alone and answers only its writes; clears/unlinks finish a write.
             if matches!(w, Write::Create { put: true, .. })
@@ -130,7 +136,7 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
                 || matches!(w, Write::Clear(_) | Write::Link { unlink: true, .. })
                     && i + 1 < s.writes.len()
             {
-                refuse(4, split);
+                refuse("13.4", split);
             }
         } else {
             values.extend(outputs.iter().copied());
@@ -138,26 +144,29 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
             // 14.5: only one grouped field may contribute several values per row.
             let multi_groups: BTreeSet<_> = groups.iter().copied().filter(|&f| multi(f)).collect();
             if multi_groups.len() > 1 {
-                refuse(5, "non_scalar_order_field");
+                refuse("14.5", "non_scalar_order_field");
             }
             reads.extend(groups.iter().copied());
         }
         for v in values {
             // 13.3 and 14.5: write operands, sort terms, scalar columns and reducer arguments are single.
-            // A schema function hides its field reads in a writing statement (13.3).
-            if !s.writes.is_empty() && matches!(v, Value::Bonus(_)) {
-                refuse(3, split);
-            }
-            for f in v.fields() {
+            // 13.3: the inputs must prove what fields are read and how often.
+            let Some(fields) = v.input_fields() else {
+                if stage.is_some() || i > 0 {
+                    refuse("13.3", split);
+                }
+                continue;
+            };
+            for f in fields {
+                if schema::cardinality(f.0.ty(), f.1).is_none() {
+                    refuse("binding ownership", "query_plan_undeclared_owns");
+                }
                 if multi(f) {
-                    refuse(
-                        5,
-                        if stage.is_some() {
-                            "query_plan_step_write_multiplies"
-                        } else {
-                            "non_scalar_order_field"
-                        },
-                    );
+                    if stage.is_some() {
+                        refuse("13.3", split);
+                    } else {
+                        refuse("14.5", "non_scalar_order_field");
+                    }
                 }
                 reads.push(f);
             }
@@ -165,10 +174,10 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
         // 13.3 and 14.3: include the fields in a condition at its first mention.
         for f in reads {
             if created.contains(&f.0) {
-                refuse(3, "query_plan_write_binding_not_fresh");
+                refuse("13.3", "query_plan_write_binding_not_fresh");
             }
             if earlier.iter().any(|e| overlaps(*e, f)) {
-                refuse(3, "query_plan_step_write_value");
+                refuse("13.3", "query_plan_step_write_value");
             }
         }
         if let Some(w) = stage {
@@ -186,22 +195,31 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
     }
     // 13.5: writing statements have no exists answer.
     if !s.writes.is_empty() && matches!(s.answer, spec::Answer::Exists) {
-        refuse(5, split);
+        refuse("13.5", split);
     }
     if !deleted.is_empty() {
-        // 14.9: count (including reduce count) or the deleted models; a post-delete sort reads a value.
-        let count = matches!(&s.answer, spec::Answer::Count)
-            || matches!(&s.answer,spec::Answer::Reduce(g,a) if g.is_empty() && a.iter().all(|r|matches!(r,Aggregate::Count)));
-        let snapshots =
-            !models.is_empty() && models.iter().all(|v| deleted.contains(v)) && outputs.is_empty();
-        if (!count && !snapshots) || !s.after.sort.is_empty() {
-            refuse(9, "query_plan_step_write_value");
+        // 14.9: the answer may not inspect a surviving row after deletion.
+        if !outputs.is_empty()
+            || !groups.is_empty()
+            || !s.after.sort.is_empty()
+            || models.iter().any(|v| !deleted.contains(v))
+            || matches!(s.answer, spec::Answer::Exists)
+        {
+            refuse("14.9", "query_plan_step_write_value");
         }
-        if snapshots && s.writes.len() > 1 {
-            refuse(4, "query_plan_fetch_delete_prefix");
+        if models.iter().any(|v| deleted.contains(v)) && s.writes.len() > 1 {
+            refuse("13.4", "query_plan_fetch_delete_prefix");
         }
     }
-    (!codes.is_empty()).then_some(Decision::Refuse { points, codes })
+    let &(_, code) = rules.first()?;
+    if rules.iter().all(|&(_, other)| other == code) {
+        Some(Decision::Refuse {
+            points: rules.into_iter().map(|(p, _)| p).collect(),
+            code,
+        })
+    } else {
+        Some(Decision::OverlappingRules(rules))
+    }
 }
 
 type Row = BTreeMap<Var, usize>;
@@ -282,6 +300,13 @@ fn matches(c: &Case, s: &Statement, db: &Db) -> Vec<Row> {
         s.conditions.iter().all(|(_, cond)| {
             let val = |v| scalar(db, c, r, v);
             match *cond {
+                Condition::Is(owner, kind) => {
+                    schema::is_a(ty(db[r[&owner]].as_ref().unwrap()), kind)
+                }
+                Condition::NotPresent(f) => values(db, c, r, f).is_empty(),
+                Condition::EitherPresent(a, b) => {
+                    [a, b].into_iter().any(|f| !values(db, c, r, f).is_empty())
+                }
                 Condition::Present(f) => !values(db, c, r, f).is_empty(),
                 Condition::AtLeast(a, b) => val(Value::Field(a))
                     .zip(val(Value::Field(b)))
@@ -532,6 +557,7 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
                         Aggregate::Sum(v) => {
                             Some(rs.iter().filter_map(|r| scalar(&db, c, r, v)).sum())
                         }
+                        Aggregate::Min(v) => rs.iter().filter_map(|r| scalar(&db, c, r, v)).min(),
                         Aggregate::Max(v) => rs.iter().filter_map(|r| scalar(&db, c, r, v)).max(),
                     }));
                     key

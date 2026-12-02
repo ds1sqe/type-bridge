@@ -31,6 +31,9 @@ pub enum Op {
     CopyIdToPrice,
     ConditionalPrice,
     SetBuyerBalance,
+    StockFromAbstractBalance,
+    StockWithEitherGuard,
+    StockWithNegatedGuard,
     IncrementBuyerStock {
         require_stock: bool,
     },
@@ -90,6 +93,9 @@ pub enum End {
     BonusCondition,
     Related,
     ParentStock,
+    NarrowedParent(&'static str),
+    MixedStock,
+    MinBalance,
     First,
     One,
     Count,
@@ -238,6 +244,25 @@ pub fn cases(n: usize) -> Vec<Case> {
             end,
         })
     };
+    for op in [
+        StockWithEitherGuard,
+        StockWithNegatedGuard,
+        StockFromAbstractBalance,
+    ] {
+        for end in [Count, Models] {
+            family("stock-write", vec![op], All, Option::None, None, end);
+        }
+    }
+    for window in [None, BuyerStock] {
+        for end in [
+            NarrowedParent("stock"),
+            NarrowedParent("price"),
+            MixedStock,
+            MinBalance,
+        ] {
+            family("stock-read", vec![], All, Option::None, window, end);
+        }
+    }
     for op in [Set(Literal), Delete] {
         for end in [Models, Reduce, Sum] {
             family(
