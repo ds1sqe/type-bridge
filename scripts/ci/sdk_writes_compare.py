@@ -458,7 +458,10 @@ def race_problems(
                 for r in racers:
                     sdk = r["sdk"]
                     try:
-                        shapes = [shop_shape(p) for p in bindings[sdk]["scenarios"][name]["plans"]]
+                        plans = bindings[sdk]["scenarios"][name]["plans"]
+                        if isinstance(plans, dict) and "error" in plans:
+                            raise ValueError(f"plan capture failed: {plans['error']}")
+                        shapes = [shop_shape(p) for p in plans]
                         conflicts += direct_conflicts(r, shapes, packing)
                     except (ValueError, TypeError, KeyError) as error:
                         problems.setdefault(sdk, f"round {number}: {r[actor]} ({sdk}): {error}")
@@ -601,6 +604,8 @@ def scenario_cell(
         )
 
     built = actual.get("plans")
+    if isinstance(built, dict) and "error" in built:
+        return f"FAIL (plan capture failed: {built['error']})"
     if isinstance(built, list) and built:
         plan_wait = waiting.get(f"{sdk}.plan_bytes")
         if sdk == "c" and plan_wait and (problem := c_key_lookup_problem(built, plans[name])):

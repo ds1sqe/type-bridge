@@ -589,6 +589,24 @@ def change_c_order_time(report: dict[str, Any]) -> None:
         (ALICE, change_c_order_time, "direct", "plan 1 differs in given_rows"),
         (ALICE, lambda report: report["scenarios"].pop(ALICE), "proxy", "missing scenario"),
         (
+            LAST_COKE,
+            _set(("scenarios", LAST_COKE, "plans"), {"error": "missing capture label"}),
+            "direct",
+            "round 1: noor (c): plan capture failed: missing capture label",
+        ),
+        (
+            LAST_COKE,
+            _set(("scenarios", LAST_COKE, "plans"), {"error": "missing capture label"}),
+            "proxy",
+            "plan capture failed: missing capture label",
+        ),
+        (
+            ALICE,
+            _set(("scenarios", ALICE, "plans"), {"error": "missing capture label"}),
+            "direct",
+            "plan capture failed: missing capture label",
+        ),
+        (
             PACKERS,
             duplicate_packed_order,
             "direct",
