@@ -112,6 +112,7 @@ def run(
     env: dict[str, str] | None = None,
     cwd: Path = ROOT,
     capture: bool = False,
+    capture_stderr: bool = False,
 ) -> str:
     result = subprocess.run(
         command,
@@ -119,7 +120,8 @@ def run(
         env=env,
         check=False,
         text=True,
-        capture_output=capture,
+        stdout=subprocess.PIPE if capture else None,
+        stderr=subprocess.PIPE if capture_stderr else None,
     )
     if result.stderr:
         sys.stderr.write(result.stderr)
@@ -1495,6 +1497,7 @@ def run_shop_scenarios(
                         cwd=cwd,
                         env=environment | extra,
                         capture=True,
+                        capture_stderr=True,
                     )
                 )
             except (RunnerError, ValueError, OSError) as error:
@@ -1527,6 +1530,7 @@ def run_shop_scenarios(
                                     cwd=cwd,
                                     env=settings | extra | shop_target(target) | trace,
                                     capture=True,
+                                    capture_stderr=True,
                                 )
                             )
                     except (RunnerError, ValueError, OSError, KeyError) as error:
@@ -1608,6 +1612,7 @@ def writes_suite(
             ),
             env=environment,
             capture=True,
+            capture_stderr=suite == "scenarios",
         )
         + "\n"
     )

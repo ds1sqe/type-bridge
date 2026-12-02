@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import signal
 import subprocess
 import sys
@@ -28,6 +29,19 @@ def capture(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     commands: list[list[str]] = []
     monkeypatch.setattr(RUNNER, "run", lambda command, **_kwargs: commands.append(command))
     return commands
+
+
+def test_run_inherits_stderr_when_capturing_stdout(capfd: pytest.CaptureFixture[str]) -> None:
+    child = "import os, sys; print(os.fstat(2).st_ino); print('progress', file=sys.stderr)"
+    assert RUNNER.run([sys.executable, "-c", child], capture=True) == str(os.fstat(2).st_ino)
+    assert capfd.readouterr().err == "progress\n"
+
+
+def test_run_can_capture_a_scenario_failure(capsys: pytest.CaptureFixture[str]) -> None:
+    child = "import sys; print('attempt', file=sys.stderr); sys.exit('internal_failure')"
+    with pytest.raises(RUNNER.RunnerError, match="^internal_failure$"):
+        RUNNER.run([sys.executable, "-c", child], capture=True, capture_stderr=True)
+    assert capsys.readouterr().err == "attempt\ninternal_failure\n"
 
 
 def test_fragment_ledger_covers_each_binding_and_exact_validator(
