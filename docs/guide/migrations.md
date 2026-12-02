@@ -645,6 +645,8 @@ If cancellation interrupts a callback, the engine rolls back its writes and
 reports `migration_execution_cancelled` once TypeDB acknowledges cleanup.
 If a callback catches a write failure that leaves its transaction rollback-only
 and returns normally, the migration rolls back and reports `transaction_rollback_only`.
+After a raw query fails, the next step can run if TypeDB kept the transaction
+open. If TypeDB aborted it, the next step or raw query reports `raw_transaction_failed`.
 A process failure after commit is recovered from the marker without calling the
 callback again. Callbacks cannot commit, roll back or close the transaction;
 escaped handles and managers become invalid after return or cancellation.

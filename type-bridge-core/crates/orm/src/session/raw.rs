@@ -43,6 +43,13 @@ impl RawQueryError {
         }
     }
 
+    pub(super) fn transaction_failed() -> Self {
+        Self::refusal(
+            ErrorCode::RAW_TRANSACTION_FAILED.as_str(),
+            "a raw query failed; the transaction aborted without committing",
+        )
+    }
+
     pub(crate) fn unsupported() -> Self {
         Self::refusal(
             "raw_unsupported",
@@ -191,6 +198,16 @@ enum State {
     Unknown,
 }
 
+/// Only provider closure after a raw error proves the transaction aborted.
+pub(super) async fn direct_query(
+    provider: &mut dyn TransactionOps,
+    query: &str,
+) -> (Result<Vec<u8>, RawQueryError>, bool) {
+    let result = provider.query_raw(query).await;
+    let aborted = result.is_err() && !provider.raw_is_open();
+    (result, aborted)
+}
+
 /// An eager direct transaction or a single-query proxy transaction.
 /// Direct queries share one real transaction until the caller commits or closes.
 /// A proxy query completes on the host; no server transaction handle is retained.
@@ -249,19 +266,11 @@ impl RawTransaction {
         self.require_open()?;
         match &mut self.route {
             Route::Direct(transaction) => {
-                let result = transaction
-                    .as_mut()
-                    .expect("open raw transaction retains its provider")
-                    .query_raw(query)
-                    .await;
-                if result.is_err()
-                    && !transaction
-                        .as_ref()
-                        .expect("raw provider retained")
-                        .raw_is_open()
-                {
-                    // A query error alone does not abort a TypeDB transaction.
-                    // Only observed provider closure proves earlier writes cannot commit.
+                let provider = transaction
+                    .as_deref_mut()
+                    .expect("open raw transaction retains its provider");
+                let (result, aborted) = direct_query(provider, query).await;
+                if aborted {
                     self.state = State::QueryFailed;
                     if let Some(mut provider) = transaction.take()
                         && let Err(error) = provider.close_raw().await
@@ -433,10 +442,7 @@ impl RawTransaction {
     fn require_open(&self) -> Result<(), RawQueryError> {
         match self.state {
             State::Open => Ok(()),
-            State::QueryFailed => Err(RawQueryError::refusal(
-                "raw_transaction_failed",
-                "a raw query failed; the transaction aborted without committing",
-            )),
+            State::QueryFailed => Err(RawQueryError::transaction_failed()),
             State::Unknown => {
                 let mut error = RawQueryError::refusal(
                     "raw_transaction_closed",

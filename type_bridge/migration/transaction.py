@@ -33,5 +33,9 @@ class MigrationTransaction:
         return cast(T, _result_shape(value, statement._answer == "rows"))
 
     def execute_query(self, query: str) -> dict[str, JsonValue]:
-        """Run raw TypeQL and return the ordinary raw API's answer."""
+        """Run raw TypeQL and return the ordinary raw API's answer.
+
+        After an error, later queries can run if TypeDB kept the transaction
+        open. If TypeDB aborted it, later queries report `raw_transaction_failed`.
+        """
         return self._native_tx.execute_query(query)

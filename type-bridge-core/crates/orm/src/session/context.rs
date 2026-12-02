@@ -11,6 +11,7 @@ use super::backend::{
     QueryResult, TransactionOps, TxType,
 };
 use super::database::DatabaseExecutionIdentity;
+use super::raw::{RawQueryError, direct_query};
 use crate::_registry::DescriptorRegistry;
 use crate::QueryExecutionResourceLimits;
 use crate::error::{ClassifiedCommitError, OrmError, Result};
@@ -82,6 +83,25 @@ struct TransactionContextInner {
     transaction: Option<super::eager::EagerTransaction>,
     state: TransactionContextState,
     rollback_only_cause: Option<SdkExecutionDiagnostic>,
+}
+
+impl TransactionContextInner {
+    fn latch_rollback_only(&mut self, cause: SdkExecutionDiagnostic) {
+        if self.state == TransactionContextState::Active {
+            self.state = TransactionContextState::RollbackOnly;
+            self.rollback_only_cause = Some(cause);
+        }
+    }
+
+    fn inactive_error(&self) -> OrmError {
+        if self.state == TransactionContextState::RollbackOnly
+            && let Some(cause) = &self.rollback_only_cause
+            && cause.code() == ErrorCode::RAW_TRANSACTION_FAILED
+        {
+            return OrmError::ExecutionDiagnostic(Box::new(cause.clone()));
+        }
+        consumed_error()
+    }
 }
 
 /// Shared transaction context for grouping multiple operations into
@@ -257,17 +277,13 @@ impl TransactionContextMutationLease {
 
 impl Drop for TransactionContextMutationLease {
     fn drop(&mut self) {
-        if self.phase != MutationLeasePhase::PossibleEffect
-            || self.inner.state != TransactionContextState::Active
-        {
-            return;
+        if self.phase == MutationLeasePhase::PossibleEffect {
+            self.inner.latch_rollback_only(
+                self.exact_failure
+                    .take()
+                    .unwrap_or_else(SdkExecutionDiagnostic::internal_failure),
+            );
         }
-        self.inner.state = TransactionContextState::RollbackOnly;
-        self.inner.rollback_only_cause = Some(
-            self.exact_failure
-                .clone()
-                .unwrap_or_else(SdkExecutionDiagnostic::internal_failure),
-        );
     }
 }
 
@@ -461,7 +477,7 @@ impl TransactionContext {
             inner.state = TransactionContextState::Active;
         }
         if inner.state != TransactionContextState::Active || inner.transaction.is_none() {
-            return Err(consumed_error());
+            return Err(inner.inactive_error());
         }
         Ok(TransactionContextMutationLease {
             inner,
@@ -493,11 +509,10 @@ impl TransactionContext {
     /// against a competing clone that commits.
     #[doc(hidden)]
     pub async fn latch_rollback_only(&self, diagnostic: &SdkExecutionDiagnostic) {
-        let mut inner = self.inner.lock().await;
-        if inner.state == TransactionContextState::Active {
-            inner.state = TransactionContextState::RollbackOnly;
-            inner.rollback_only_cause = Some(diagnostic.clone());
-        }
+        self.inner
+            .lock()
+            .await
+            .latch_rollback_only(diagnostic.clone());
     }
 
     /// Execute a query on the shared transaction.
@@ -510,18 +525,26 @@ impl TransactionContext {
 
     /// Execute raw TypeQL on this exact transaction and return the ordinary
     /// raw API's encoded JSON answer. This never changes lifecycle ownership.
-    pub async fn execute_query(
-        &self,
-        typeql: &str,
-    ) -> std::result::Result<Vec<u8>, super::raw::RawQueryError> {
+    pub async fn execute_query(&self, typeql: &str) -> std::result::Result<Vec<u8>, RawQueryError> {
         let mut guard = self.inner.lock().await;
-        let tx = active_transaction(&mut guard).map_err(|_| {
-            super::raw::RawQueryError::refusal(
+        let tx = active_transaction(&mut guard).map_err(|error| match error {
+            OrmError::ExecutionDiagnostic(cause)
+                if cause.code() == ErrorCode::RAW_TRANSACTION_FAILED =>
+            {
+                RawQueryError::transaction_failed()
+            }
+            _ => RawQueryError::refusal(
                 "raw_transaction_closed",
                 "transaction is no longer available for raw execution",
-            )
+            ),
         })?;
-        tx.query_raw(typeql).await
+        let (result, aborted) = direct_query(tx, typeql).await;
+        if aborted {
+            guard.latch_rollback_only(SdkExecutionDiagnostic::from_code(
+                ErrorCode::RAW_TRANSACTION_FAILED,
+            ));
+        }
+        result
     }
 
     /// Stream a prepared read while preserving the caller's transaction lifecycle.
@@ -1078,7 +1101,7 @@ fn active_transaction(
         inner.state = TransactionContextState::Active;
     }
     if inner.state != TransactionContextState::Active {
-        return Err(consumed_error());
+        return Err(inner.inactive_error());
     }
     inner
         .transaction
@@ -1092,7 +1115,7 @@ fn active_transaction_ref(inner: &TransactionContextInner) -> Result<&dyn Transa
         inner.state,
         TransactionContextState::Active | TransactionContextState::RolledBack
     ) {
-        return Err(consumed_error());
+        return Err(inner.inactive_error());
     }
     inner
         .transaction

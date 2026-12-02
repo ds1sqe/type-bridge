@@ -26,6 +26,7 @@ use type_bridge_contract::migration::{
     SchemaDeltaStep,
 };
 use type_bridge_contract::migration_assertion::AssertionExpectation;
+use type_bridge_contract::query_steps::{Step, Thing};
 use type_bridge_contract::schema::{
     DeclaredSchema, DocumentId, SchemaFact, SourceSpan, SourcedSchemaFact, SubFact, SubFactId,
     TypeFact,
@@ -1224,11 +1225,11 @@ fn entity_data_programs(
     )
 }
 
-fn delete_one_after_first_person(
+fn data_person_step(
     schema: &DeclaredSchema,
+    build: impl FnOnce(&Thing) -> Step,
 ) -> type_bridge_orm::step_program::StepProgram {
     use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
-    use type_bridge_contract::query_steps::Thing;
 
     let projection = type_bridge_schema::project(
         &resolve(schema, &support::live_profile()).unwrap(),
@@ -1243,8 +1244,14 @@ fn delete_one_after_first_person(
         .manager_registry()
         .unwrap();
     let person = Thing::exact(entity_id("data-person"));
-    let delete = person.step().offset(1).delete(&person).one();
-    type_bridge_orm::step_program::StepProgram::new(registry, delete.record().unwrap()).unwrap()
+    type_bridge_orm::step_program::StepProgram::new(registry, build(&person).record().unwrap())
+        .unwrap()
+}
+
+fn delete_one_after_first_person(
+    schema: &DeclaredSchema,
+) -> type_bridge_orm::step_program::StepProgram {
+    data_person_step(schema, |p| p.step().offset(1).delete(p).one())
 }
 
 async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
@@ -1256,7 +1263,7 @@ async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
     let first = manifest_with_derived_assertions("0001_schema", vec![], &empty, &schema, &context);
     let (forward, reverse) = if program_kind == 1 {
         entity_data_programs(&schema, &context, "data-person")
-    } else if (2..=4).contains(&program_kind) {
+    } else if matches!(program_kind, 2..=4 | 6) {
         let user = DataProgram::User {
             step_id: MigrationStepId::new("seed-person").unwrap(),
         };
@@ -1308,17 +1315,22 @@ async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
             ErrorCode::TRANSACTION_ROLLBACK_ONLY,
         ],
         4 => &[ErrorCode::MIGRATION_USER_STEP_PANICKED],
+        6 => &[ErrorCode::TRANSACTION_ROLLBACK_ONLY],
         _ => &[],
     };
-    if (2..=4).contains(&program_kind) {
-        let delete = Arc::new(delete_one_after_first_person(&schema));
+    if matches!(program_kind, 2..=4 | 6) {
+        let program = Arc::new(if program_kind == 6 {
+            data_person_step(&schema, |p| p.step().count())
+        } else {
+            delete_one_after_first_person(&schema)
+        });
         let escaped = Arc::clone(&escaped);
         let attempted = Arc::clone(&attempted);
         users
             .register_with_reverse(
                 MigrationStepId::new("seed-person").unwrap(),
                 move |tx| {
-                    let delete = Arc::clone(&delete);
+                    let program = Arc::clone(&program);
                     let escaped = Arc::clone(&escaped);
                     let attempted = Arc::clone(&attempted);
                     async move {
@@ -1330,10 +1342,34 @@ async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
                             .await
                             .unwrap();
                         let attempt = attempted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        if attempt < failures.len() {
+                        if program_kind == 6 {
+                            let (limits, signal, deadline) = tx.step_execution_budget().unwrap();
+                            let query = if attempt == 0 {
+                                "insert $p isa no-such-type;"
+                            } else {
+                                "match $p isa no-such-type; fetch { 'iid': iid($p) };"
+                            };
+                            let error = tx.execute_query(query).await.unwrap_err();
+                            assert_eq!(error.error_code(), ErrorCode::PROVIDER_OPERATION_FAILED);
+                            let next = program.execute(&tx, limits, &signal, deadline).await;
+                            if attempt == 0 {
+                                let diagnostic = type_bridge_orm::lower_execution_error(
+                                    next.unwrap_err(),
+                                    type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read,
+                                );
+                                assert_eq!(diagnostic.code(), ErrorCode::RAW_TRANSACTION_FAILED);
+                                assert_eq!(
+                                    tx.execute_query("match $p isa data-person; reduce $n = count;")
+                                        .await.unwrap_err().error_code(),
+                                    ErrorCode::RAW_TRANSACTION_FAILED
+                                );
+                            } else {
+                                assert!(matches!(next.unwrap(), type_bridge_orm::step_program::StepOutcome::Count(1)));
+                            }
+                        } else if attempt < failures.len() {
                             assert_ne!(program_kind, 4, "injected callback panic");
                             let (limits, signal, deadline) = tx.step_execution_budget().unwrap();
-                            let error = delete
+                            let error = program
                                 .execute(&tx, limits, &signal, deadline)
                                 .await
                                 .unwrap_err();
@@ -1758,6 +1794,12 @@ async fn unregistered_user_step_refuses_before_any_control_write() {
 #[ignore = "requires an isolated TypeDB server paired with TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE"]
 async fn atomic_user_callback_rolls_back_errors_and_reverses() {
     atomic_data_round_trip(2, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an isolated TypeDB server paired with TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE"]
+async fn user_callback_step_after_raw_error_follows_provider_liveness() {
+    atomic_data_round_trip(6, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
