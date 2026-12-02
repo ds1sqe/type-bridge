@@ -433,7 +433,7 @@ impl<S: Schema> MigrationPlan<S> {
     ) -> Result<type_bridge_schema_migration::MigrationExecutionReport> {
         let holder = type_bridge_schema_migration::LeaseHolderId::new(holder)
             .map_err(migration_diagnostic)?;
-        let user_steps = self.user_steps.bind(database)?;
+        let user_steps = self.user_steps.bind()?;
         let database = Arc::new(database.inner_orm().clone());
         match &self.plan {
             MigrationPreviewInner::Apply(plan) => {

@@ -8,11 +8,11 @@ use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::migration::MigrationStepId;
-use type_bridge_orm::{QueryExecutionResourceLimits, TransactionContext};
+use type_bridge_orm::TransactionContext;
 
+use crate::Result;
 use crate::schema::{PlanSchema, Schema};
 use crate::step::{AllowedIn, IntoPlan, OfSchema, Read};
-use crate::{Database, Result};
 
 /// Callback-scoped execution on the engine's managed write transaction.
 ///
@@ -21,7 +21,6 @@ use crate::{Database, Result};
 /// when the callback returns.
 pub struct MigrationTransaction<S: Schema> {
     tx: TransactionContext,
-    limits: QueryExecutionResourceLimits,
     schema: PhantomData<fn() -> S>,
 }
 
@@ -42,7 +41,7 @@ impl<S: PlanSchema> MigrationTransaction<S> {
     where
         P::Schema: OfSchema<S>,
     {
-        crate::step::execute_borrowed(&self.tx, plan, self.limits).await
+        crate::step::execute_borrowed(&self.tx, plan).await
     }
 }
 
@@ -106,21 +105,16 @@ impl<S: Schema> UserSteps<S> {
         Ok(())
     }
 
-    pub(super) fn bind(
-        &self,
-        database: &Database<S>,
-    ) -> Result<type_bridge_schema_migration_typedb::MigrationUserSteps> {
+    pub(super) fn bind(&self) -> Result<type_bridge_schema_migration_typedb::MigrationUserSteps> {
         if self.0.is_empty() {
             return Ok(Default::default());
         }
-        let limits = database.operation_limits(Default::default());
         let mut result = type_bridge_schema_migration_typedb::MigrationUserSteps::default();
         let bind = |callback: &Callback<S>| {
             let callback = Arc::clone(callback);
             move |tx| {
                 let future = callback(MigrationTransaction {
                     tx,
-                    limits,
                     schema: PhantomData,
                 });
                 async move {

@@ -187,17 +187,18 @@ impl StepAnswer {
     fn decode<T: Decode>(
         &self,
         outcome: &StepOutcome,
-        deadline: Option<QueryExecutionDeadline>,
+        budget: Option<(AnswerCancellation, QueryExecutionDeadline)>,
     ) -> Result<T> {
-        T::__decode(outcome, &self.decoding(outcome, deadline)?)
+        T::__decode(outcome, &self.decoding(outcome, budget)?)
     }
 
     fn decoding(
         &self,
         outcome: &StepOutcome,
-        deadline: Option<QueryExecutionDeadline>,
+        budget: Option<(AnswerCancellation, QueryExecutionDeadline)>,
     ) -> Result<Decoding<'_>> {
         let materialize = |request: &ValidatedMatchRequest, result: &ValidatedMatchResult| {
+            let (signal, deadline) = budget.clone().unzip();
             self.origin
                 .clone()
                 .materialize_borrowed_with_budget(
@@ -206,7 +207,7 @@ impl StepAnswer {
                     request,
                     result,
                     self.limits.projected(),
-                    &AnswerCancellation::default(),
+                    &signal.unwrap_or_default(),
                     deadline,
                 )
                 .map(|(value, _)| value)
@@ -240,14 +241,16 @@ impl StepAnswer {
 pub(crate) async fn execute_borrowed<P: IntoPlan>(
     tx: &type_bridge_orm::TransactionContext,
     plan: P,
-    limits: QueryExecutionResourceLimits,
 ) -> Result<P::Out> {
-    let deadline = QueryExecutionDeadline::for_limits(limits);
+    // Count plan construction against the deadline and preserve its diagnostics.
+    let budget = tx.step_execution_budget();
     let origin = ProjectedQueryOrigin::for_transaction(tx).map_err(Error::from_sdk)?;
-    let answer = StepAnswer::new::<P::Schema>(checked_program(&plan)?, origin, limits)?;
+    let program = checked_program(&plan)?;
+    let (limits, signal, deadline) = budget.map_err(Error::from_orm)?;
+    let answer = StepAnswer::new::<P::Schema>(program, origin, limits)?;
     let outcome = answer
         .program
-        .execute(tx, limits, &AnswerCancellation::default(), deadline)
+        .execute(tx, limits, &signal, deadline)
         .await
         .map_err(|error| {
             use type_bridge_contract::sdk_diagnostic::SdkProviderOperation;
@@ -258,7 +261,7 @@ pub(crate) async fn execute_borrowed<P: IntoPlan>(
             };
             Error::from_orm_at(error, operation)
         })?;
-    answer.decode(&outcome, Some(deadline))
+    answer.decode(&outcome, Some((signal, deadline)))
 }
 
 impl<S: PlanSchema> Database<S> {
