@@ -2832,77 +2832,77 @@ fn compiled_c_step_family_fires_direct_and_over_a_proxy() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "expected to fail until 12.2d: Thing::get on a parent still uses isa!"]
+#[ignore = "requires live TypeDB and the C shared library"]
 fn compiled_c_step_get_finds_a_subtype_by_inherited_key() {
     compiled_c_steps_live(Some("get"));
 }
 
 #[cfg(unix)]
 #[test]
-#[ignore = "expected to fail until 12.2d: sorting by an optional field drops rows"]
+#[ignore = "requires live TypeDB and the C shared library"]
 fn compiled_c_step_family_optional_sort() {
     compiled_c_steps_live(Some("optional_sort"));
 }
 
 #[cfg(unix)]
 #[test]
-#[ignore = "expected to fail until 12.2d: sorting by a multi-valued field changes row multiplicity"]
+#[ignore = "waiting for the typed pipeline to sort multi-valued fields as TypeDB does"]
 fn compiled_c_step_family_list_sort() {
     compiled_c_steps_live(Some("list_sort"));
 }
 
 #[cfg(unix)]
 #[test]
-#[ignore = "expected to fail until 12.2d: a window before reduce reports query_plan_stage_order"]
+#[ignore = "requires live TypeDB and the C shared library"]
 fn compiled_c_step_family_window_reduce() {
     compiled_c_steps_live(Some("window_reduce"));
 }
 
 #[cfg(unix)]
 #[test]
-#[ignore = "expected to fail until 12.2d: a non-unique read over the proxy reports commit_outcome_unknown"]
+#[ignore = "requires live TypeDB and the C shared library"]
 fn compiled_c_step_family_one() {
     compiled_c_steps_live(Some("one"));
 }
 
 #[cfg(unix)]
 #[test]
-#[ignore = "expected to fail until 12.2d: a write returning an abstract parent reports plan_returning_models_shape"]
+#[ignore = "requires live TypeDB and the C shared library"]
 fn compiled_c_step_family_abstract_write() {
     compiled_c_steps_live(Some("abstract_write"));
 }
 
 #[cfg(unix)]
 #[test]
-#[ignore = "expected to fail until 12.2d: a positive type test reports query_plan_fetch_untyped_thing"]
+#[ignore = "requires live TypeDB and the C shared library"]
 fn compiled_c_step_family_type_test() {
     compiled_c_steps_live(Some("type_test"));
 }
 
 #[cfg(unix)]
 #[test]
-#[ignore = "waiting for 12.2d item 13: a model-answering delete over the proxy reports internal_failure"]
+#[ignore = "requires live TypeDB and the C shared library"]
 fn compiled_c_step_family_delete_rows() {
     compiled_c_steps_live(Some("delete_rows"));
 }
 
 #[cfg(unix)]
 #[test]
-#[ignore = "waiting for 12.2d item 16: ONE over zero rows on the proxy reports commit_outcome_unknown"]
+#[ignore = "requires live TypeDB and the C shared library"]
 fn compiled_c_step_family_zero_one() {
     compiled_c_steps_live(Some("zero_one"));
 }
 
 #[cfg(unix)]
 #[test]
-#[ignore = "waiting for 12.2d item R2: a selected optional field drops rows without that field"]
+#[ignore = "requires live TypeDB and the C shared library"]
 fn compiled_c_step_family_optional_column() {
     compiled_c_steps_live(Some("optional_column"));
 }
 
 #[cfg(unix)]
 #[test]
-#[ignore = "waiting for 12.2d item R2: a bare multi-valued select column is accepted"]
+#[ignore = "requires live TypeDB and the C shared library"]
 fn compiled_c_step_family_many_column() {
     compiled_c_steps_live(Some("many_column"));
 }

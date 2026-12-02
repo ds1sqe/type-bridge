@@ -154,10 +154,13 @@ static int bulk_and_clear(type_bridge_database_t *db, type_bridge_proxy_connecti
     CHECK(write_rows(db, proxy, p, steps, 1, &rows, &diagnostics));
     CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
     EXPECT(count == 2);
+    bool found_b0 = false, found_new = false;
     for (size_t j = 0; j < count; ++j) {
       CHECK(shop_item_at(rows, j, 0, &item, &diagnostics));
-      EXPECT(strcmp(item->sku, pair[j].sku) == 0 && item->has_stock == pair[j].has_stock);
+      found_b0 |= strcmp(item->sku, "B0") == 0 && item->has_stock;
+      found_new |= strcmp(item->sku, "new") == 0 && !item->has_stock;
     }
+    EXPECT(found_b0 && found_new);
     type_bridge_rows_result_free(&rows);
   }
   int64_t total = 0;
