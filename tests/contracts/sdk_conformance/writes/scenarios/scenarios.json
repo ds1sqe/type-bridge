@@ -173,14 +173,51 @@
           "(seller: $store, product: $item) isa listing, has stock 8;"
         ]
       ],
-      "answer": "The two pre-delete listings in order, each marked deleted.",
-      "state": "Only the two cheapest sold-out listings are gone. All five products remain.",
+      "answer": ["models", [
+        {"type": "listing", "deleted": true, "fields": {"stock": 0}, "roles": {"seller": "b-bay", "product": "iced-tea"}},
+        {"type": "listing", "deleted": true, "fields": {"stock": 0}, "roles": {"seller": "b-bay", "product": "paperback"}}
+      ]],
+      "state": {
+        "drinks": [
+          {"item": "coke", "price": 19},
+          {"item": "iced-tea", "price": 5}
+        ],
+        "balances": [
+          {"person": "alice", "balance": 10},
+          {"person": "danial", "balance": 100},
+          {"person": "jack", "balance": 100}
+        ],
+        "shelf": [
+          {"store": "b-bay", "item": "atlas", "stock": 0},
+          {"store": "b-bay", "item": "coke", "stock": 30},
+          {"store": "b-bay", "item": "pocket-guide", "stock": 8}
+        ],
+        "orders": []
+      },
       "waiting": {
-        "scenario": "write rule under design: sorting a listing delete by its product price",
-        "c.plan_bytes": "C lookup rebase: get uses exact isa! for keys",
-        "node.proxy": "core lane merge: proxy delete commits but loses its answer",
-        "rust.proxy": "core lane merge: proxy delete commits but loses its answer",
-        "c.proxy": "core lane merge: proxy delete commits but loses its answer"
+        "scenario": "Building the delete refuses sorting listings by their product’s price.",
+        "answer": ["failure", {"code": "query_plan_step_write_multiplies"}],
+        "state": {
+          "drinks": [
+            {"item": "coke", "price": 19},
+            {"item": "iced-tea", "price": 5}
+          ],
+          "balances": [
+            {"person": "alice", "balance": 10},
+            {"person": "danial", "balance": 100},
+            {"person": "jack", "balance": 100}
+          ],
+          "shelf": [
+            {"store": "b-bay", "item": "atlas", "stock": 0},
+            {"store": "b-bay", "item": "coke", "stock": 30},
+            {"store": "b-bay", "item": "iced-tea", "stock": 0},
+            {"store": "b-bay", "item": "paperback", "stock": 0},
+            {"store": "b-bay", "item": "pocket-guide", "stock": 8}
+          ],
+          "orders": []
+        },
+        "rust.statement": "Rust cannot sort a listing by the price expression bound to its product. error[E0277]: the trait bound `SortKey<Listing>: From<Expr<i64, AppSchema>>` is not satisfied: unsatisfied trait bound",
+        "c.statement": "The C listing’s product player cannot take an abstract Item handle. error: 'tb_writes_listing_plan_product_player_t' has no member named 'item'"
       }
     },
     "jack_cancels_his_order": {
@@ -273,7 +310,6 @@
       }
     },
     "what_the_stores_sell": {
-      "statement": "reads_what_the_stores_sell",
       "cast": [],
       "given": "B-bay lists Coke and the Paperback. Night Owl lists nothing. Jack bought a Coke and nobody bought the Paperback.",
       "when": "Read each store’s items under 25, cheapest first, with each item’s buyers.",
@@ -301,14 +337,14 @@
       "answer": "Both stores, ordered items, and each item’s buyers.",
       "state": "The shelves and orders are unchanged.",
       "waiting": {
-        "scenario": "nested reads: ordered child collections that keep empty lists"
+        "scenario": "No single ordered, nested read can keep the empty lists of buyers and items."
       }
     },
     "the_items_nobody_stocks_are_dropped": {
       "statement": "drops_unstocked_items",
-      "cast": [],
+      "cast": ["noor"],
       "given": "An iced tea and a Paperback are listed by no store. B-bay lists Coke.",
-      "when": "Delete all unlisted products through Item.",
+      "when": "Noor deletes all unlisted products through Item.",
       "then": "The iced tea comes back as a Drink and the Paperback as a Book.",
       "claim": "Deletion through Item retains every concrete field from the read before deletion.",
       "fails_if": "A listed item is removed or a deleted item loses its type or fields.",
@@ -320,13 +356,44 @@
           "insert $item isa book, has sku \"paperback\", has price 9, has author \"Noor Vale\";"
         ]
       ],
-      "answer": "The pre-delete Drink and Book with their fields, marked deleted.",
-      "state": "Only the two unlisted products have gone.",
+      "answer": ["models", [
+        {"type": "drink", "key": "iced-tea", "deleted": true, "fields": {"sku": "iced-tea", "price": 5, "volume": 500}, "roles": {}},
+        {"type": "book", "key": "paperback", "deleted": true, "fields": {"sku": "paperback", "price": 9, "author": "Noor Vale"}, "roles": {}}
+      ]],
+      "state": {
+        "drinks": [
+          {"item": "coke", "price": 19}
+        ],
+        "balances": [
+          {"person": "alice", "balance": 10},
+          {"person": "danial", "balance": 100},
+          {"person": "jack", "balance": 100}
+        ],
+        "shelf": [
+          {"store": "b-bay", "item": "coke", "stock": 30}
+        ],
+        "orders": []
+      },
       "waiting": {
-        "scenario": "core lane merge: abstract delete answering concrete models",
-        "node.proxy": "core lane merge: proxy delete commits but loses its answer",
-        "rust.proxy": "core lane merge: proxy delete commits but loses its answer",
-        "c.proxy": "core lane merge: proxy delete commits but loses its answer"
+        "scenario": "Lowering the delete through Item cannot return the concrete Drink and Book.",
+        "answer": ["failure", {"code": "plan_returning_models_shape"}],
+        "state": {
+          "drinks": [
+            {"item": "coke", "price": 19},
+            {"item": "iced-tea", "price": 5}
+          ],
+          "balances": [
+            {"person": "alice", "balance": 10},
+            {"person": "danial", "balance": 100},
+            {"person": "jack", "balance": 100}
+          ],
+          "shelf": [
+            {"store": "b-bay", "item": "coke", "stock": 30}
+          ],
+          "orders": []
+        },
+        "rust.statement": "The Rust listing binding has no bound product() accessor. error[E0599]: `type_bridge::step::Binding<type_bridge_generated_schema::Listing>` is not an iterator: `type_bridge::step::Binding<type_bridge_generated_schema::Listing>` is not an iterator",
+        "c.statement": "The C listing’s product player cannot take an abstract Item handle. error: 'tb_writes_listing_plan_product_player_t' has no member named 'item'"
       }
     }
   }

@@ -186,7 +186,11 @@ def named_answer(answer: Any, keys: dict[str, str]) -> Any:
             if not isinstance(model, dict) or "key" in model:
                 raise ValueError("expected a model with an IID")
             named = model.copy()
-            named["key"] = keys[named.pop("iid")]
+            iid = named.pop("iid")
+            if not isinstance(iid, str) or not iid:
+                raise ValueError("expected a model with an IID")
+            if named["type"] != "listing":  # A listing is identified by its seller and product.
+                named["key"] = keys[iid]
             named["roles"] = {role: keys[iid] for role, iid in named["roles"].items()}
             models.append(named)
         return ["models", models]
@@ -544,7 +548,23 @@ def scenario_cell(
     if not isinstance(actual, dict):
         return "FAIL (invalid scenario report)"
     waiting = story["waiting"]
-    if "scenario" in waiting and name not in plans and actual == {}:
+    if "scenario" in waiting and name not in plans:
+        reason = waiting.get(f"{sdk}.statement")
+        if reason or route == "offline" or "statement" not in story:
+            return (
+                f"waiting ({reason or waiting['scenario']})"
+                if actual == {}
+                else f"FAIL (unexpected evidence: {actual!r})"
+            )
+        answer = named_answer(actual.get(route), actual.get("keys", {}).get(route, {}))
+        states = actual.get("state")
+        state = states.get(route) if isinstance(states, dict) else states
+        if answer == story["answer"] and state == story["state"]:
+            return "FAIL (now passes; remove waiting)"
+        if answer != waiting["answer"]:
+            return f"FAIL (answer {answer!r}, expected {waiting['answer']!r})"
+        if state != waiting["state"]:
+            return f"FAIL (state {state!r}, expected {waiting['state']!r})"
         return f"waiting ({waiting['scenario']})"
     if name not in plans:
         return "FAIL (missing core recording)"
@@ -567,9 +587,10 @@ def scenario_cell(
         answer = named_answer(actual[route], actual.get("keys", {}).get(route, {}))
         problem = answer.get("error") if isinstance(answer, dict) else None
         matches = canonical_json_bytes(answer) == canonical_json_bytes(story["answer"])
-        route_wait = (
-            waiting.get(f"{sdk}.{route}") if matches or "internal_failure" in str(problem) else None
+        lost_answer = answer == ["failure", {"code": "internal_failure"}] or (
+            "internal_failure" in str(problem)
         )
+        route_wait = waiting.get(f"{sdk}.{route}") if matches or lost_answer else None
         checks.append(
             (matches, problem or f"answer {answer!r}, expected {story['answer']!r}", route_wait)
         )

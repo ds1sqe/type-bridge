@@ -1,4 +1,4 @@
-from shop_models import Account, Drink, Listing, OrderLine, Store, plan
+from shop_models import Account, Drink, Item, Listing, OrderLine, Store, plan
 
 
 def coke_at_b_bay():
@@ -50,3 +50,17 @@ def checks_out_a_coke(buyer: str):
 def takes_the_oldest_open_order(_packer: str):
     order = OrderLine.all()
     return order.sort(order.placed_at).limit(1).delete()
+
+
+def clears_its_sold_out_shelf(store: str):
+    item = Item.all()
+    shelf = Listing.where(
+        Listing.seller == Store.get(store), Listing.stock == 0, Listing.product == item
+    )
+    return shelf.sort(item.price).limit(2).delete()
+
+
+def drops_unstocked_items(_actor: str):
+    item = Item.all()
+    listing = Listing.all()
+    return item.where(~(listing.product == item)).delete()

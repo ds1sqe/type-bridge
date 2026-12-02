@@ -65,8 +65,6 @@ def race[T](
 
 def main() -> None:
     name, buyer, route, *mode = sys.argv[1:]
-    action = getattr(statements, name)(buyer)
-    first, statement = (action[:-1], action[-1]) if isinstance(action, tuple) else ((), action)
     if route not in ("direct", "proxy"):
         raise ValueError("Expected direct or proxy")
     if route == "proxy":
@@ -86,6 +84,8 @@ def main() -> None:
     refusal = mode[1] if len(mode) == 2 else None
     wait = racing
     try:
+        action = getattr(statements, name)(buyer)
+        first, statement = (action[:-1], action[-1]) if isinstance(action, tuple) else ((), action)
         while True:
             models = (
                 race(database, first, statement, racing, wait)
@@ -97,7 +97,7 @@ def main() -> None:
                 return
             wait = False
     except TypeBridgeError as error:
-        if error.code != refusal:
+        if racing and error.code != refusal:
             raise
         answer = {"error": error.code} if repeats else ["failure", {"code": error.code}]
         print(json.dumps(answer))

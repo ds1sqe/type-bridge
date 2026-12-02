@@ -1,4 +1,4 @@
-import { Account, Drink, Listing, OrderLine, Store, plan } from "./index.js";
+import { Account, Drink, Item, Listing, OrderLine, Store, plan } from "./index.js";
 
 function cokeAtBBay() {
   const coke = Drink.get("coke");
@@ -44,4 +44,18 @@ export function checks_out_a_coke(buyer: string) {
 
 export function takes_the_oldest_open_order(_packer: string) {
   return OrderLine.all().sort(OrderLine.placedAt).limit(1).delete();
+}
+
+export function clears_its_sold_out_shelf(store: string) {
+  const item = Item.all();
+  const shelf = Listing.where(
+    Listing.seller.eq(Store.get(store)), Listing.stock.eq(0n), Listing.product.eq(item),
+  );
+  return shelf.sort(item.price).limit(2).delete();
+}
+
+export function drops_unstocked_items(_actor: string) {
+  const item = Item.all();
+  const listing = Listing.all();
+  return item.where(listing.product.eq(item).not()).delete();
 }

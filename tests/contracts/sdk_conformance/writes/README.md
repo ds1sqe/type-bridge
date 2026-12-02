@@ -128,8 +128,12 @@ waits on the core proxy fix, and the round gets no participation count. In all o
 answer. Once all its proxy rounds pass, an SDK's waiting cell fails with
 `now passes; remove waiting`.
 
-The table reports each SDK and route. A whole story can wait for its named
-product item or phase. Alice’s C lookup currently produces different plan bytes, and her answer
+Python and TypeScript run B-bay’s shelf delete and Noor’s unstocked Item delete.
+Each waits for today’s refusal and unchanged state, and fails if either changes.
+The Rust and C cells explain why those SDKs cannot spell the statements.
+The ordered, nested store read has no statement yet.
+
+The table reports each SDK and route. Alice’s C lookup currently produces different plan bytes, and her answer
 and state must still match. When the recorded bytes match, the comparison
 fails with `now passes; remove waiting`.
 

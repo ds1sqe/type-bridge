@@ -25,8 +25,6 @@ function modelSnapshot(model: CompleteFacet<string>) {
 
 const [name, buyer, route, mode, refusal] = process.argv.slice(2);
 if (!Object.hasOwn(statements, name!)) throw new Error(`Missing statement ${name}`);
-const action = statements[name as keyof typeof statements](buyer!);
-const { before, answer: statement } = "before" in action ? action : { before: [], answer: action };
 const repeats = mode === "race-until-empty";
 if (route !== "direct" && route !== "proxy") throw new Error("Expected direct or proxy");
 const env = process.env;
@@ -38,12 +36,14 @@ const database = route === "proxy"
     ));
 const racing = mode === "race" || repeats;
 try {
+  const action = statements[name as keyof typeof statements](buyer!);
+  const { before, answer: statement } = "before" in action ? action : { before: [], answer: action };
   async function race(wait: boolean) {
     for (let attempt = 1; ; attempt++) {
       try {
         const [models] = await database.write(tx => {
           for (const step of before) tx.stage<unknown>(step);
-          const bought = tx.stage(statement);
+          const bought = tx.stage<CompleteFacet<string>[]>(statement);
           if (wait && attempt === 1) {
             writeSync(1, "ready\n");
             const line = new Uint8Array(1);
@@ -60,13 +60,13 @@ try {
   }
   let wait = racing;
   for (;;) {
-    const models = racing || before.length ? await race(wait) : await database.write(statement);
+    const models = racing || before.length ? await race(wait) : await database.write<CompleteFacet<string>[]>(statement);
     console.log(JSON.stringify(["models", models.map(modelSnapshot)]));
     if (!repeats || !models.length) break;
     wait = false;
   }
 } catch (error) {
-  if (error instanceof TypeBridgeError && refusal && error.code === refusal) {
+  if (error instanceof TypeBridgeError && (!racing || error.code === refusal)) {
     console.log(JSON.stringify(repeats ? { error: error.code } : ["failure", { code: error.code }]));
   } else {
     if (!(error instanceof Error && "code" in error)) throw error;

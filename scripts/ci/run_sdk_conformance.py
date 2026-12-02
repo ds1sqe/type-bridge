@@ -1290,7 +1290,7 @@ def shop_plan_capture(
     }
     try:
         frames = [json.loads(line) for line in trace.read_text().splitlines()]
-        if not frames or any(frame["call"] != name for frame in frames):
+        if (plans_per_attempt and not frames) or any(frame["call"] != name for frame in frames):
             raise RunnerError(f"missing or mislabeled {sdk} capture for {name}")
         if plans_per_attempt:
             attempt = frames[:plans_per_attempt]
@@ -1535,7 +1535,7 @@ def run_shop_scenarios(
     (schema,) = (workspace / "migrations/v2").glob("*.typeql")
     environment = environment | {"TB_SDK_WRITES_SCHEMA": str(schema)}
     for name, story in stories.items():
-        if "scenario" in story["waiting"] and name not in recorded:
+        if "statement" not in story:
             continue
         case = directory / name
         case.mkdir()
@@ -1546,8 +1546,10 @@ def run_shop_scenarios(
                 case, name, story, programs, settings, outputs, len(recorded[name])
             )
             continue
+        runnable = [sdk for sdk in programs if f"{sdk}.statement" not in story["waiting"]]
         with writes_fixture(case, "scenarios", settings) as fixture:
-            for sdk, (command, cwd, extra) in programs.items():
+            for sdk in runnable:
+                command, cwd, extra = programs[sdk]
                 entry = outputs[sdk][name]
                 target = fixture["bindings"][sdk]
                 entry["keys"] = target["keys"]
@@ -1570,7 +1572,8 @@ def run_shop_scenarios(
                     except (RunnerError, ValueError, OSError, KeyError) as error:
                         entry[route] = {"error": str(error)}
         server_version = fixture["server_version"]
-        for sdk, observed in fixture["observed"].items():
+        for sdk in runnable:
+            observed = fixture["observed"][sdk]
             outputs[sdk][name]["state"] = {
                 route: observed[f"{route}_state"] for route in writes_contract.TRANSPORTS
             }

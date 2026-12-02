@@ -382,6 +382,11 @@ def lose_packed_order(report: dict[str, Any]) -> None:
 
 def shop_report(binding: str) -> dict[str, Any]:
     scenarios: dict[str, Any] = dict.fromkeys(STORIES, {})
+    for name, story in STORIES.items():
+        wait = story["waiting"]
+        if "answer" in wait and f"{binding}.statement" not in wait:
+            scenarios[name] = {route: wait["answer"] for route in COMPARE.TRANSPORTS}
+            scenarios[name]["state"] = dict.fromkeys(COMPARE.TRANSPORTS, wait["state"])
     for name in SHOP_PLANS:
         story = STORIES[name]
         plans = binding_plans(name, binding)
@@ -414,11 +419,13 @@ def shop_report(binding: str) -> dict[str, Any]:
                     keys[f"iid-of-{player}"] = player
                     model["roles"][role] = f"iid-of-{player}"
             entry["keys"][route] = keys
-            entry[route] = (
-                {"error": "internal_failure"}
-                if f"{binding}.{route}" in story["waiting"]
-                else answer
-            )
+            if f"{binding}.{route}" in story["waiting"]:
+                answer = (
+                    ["failure", {"code": "internal_failure"}]
+                    if binding == "node"
+                    else {"error": "internal_failure"}
+                )
+            entry[route] = answer
             entry["state"][route] = copy.deepcopy(story["state"])
     return {
         "format": COMPARE.REPORT_FORMAT,
@@ -428,6 +435,48 @@ def shop_report(binding: str) -> dict[str, Any]:
         "server_version": "3.13.6",
         "scenarios": scenarios,
     }
+
+
+def test_waiting_shelf_checks_the_refusal_and_recognizes_a_successful_delete() -> None:
+    name = "b_bay_clears_its_sold_out_shelf"
+    story = STORIES[name]
+    report = shop_report("python")
+    entry = report["scenarios"][name]
+
+    def cell() -> str:
+        return COMPARE.scenario_cell(name, story, SHOP_PLANS, report, "direct")
+
+    assert cell() == f"waiting ({story['waiting']['scenario']})"
+    entry["direct"] = ["failure", {"code": "another_error"}]
+    assert cell().startswith("FAIL (answer") and "another_error" in cell()
+    entry["direct"] = story["waiting"]["answer"]
+    entry["state"]["direct"] = story["state"]
+    assert cell().startswith("FAIL (state")
+    models = copy.deepcopy(story["answer"][1])
+    keys = {"store-iid": "b-bay", "tea-iid": "iced-tea", "book-iid": "paperback"}
+    for model, product in zip(models, ("tea-iid", "book-iid"), strict=True):
+        model.update(iid=f"listing-{product}", roles={"seller": "store-iid", "product": product})
+    entry.update(direct=["models", models], keys={"direct": keys})
+    assert cell() == "FAIL (now passes; remove waiting)"
+
+
+def test_a_statement_rust_cannot_spell_requires_an_empty_entry() -> None:
+    name = "the_items_nobody_stocks_are_dropped"
+    report = shop_report("rust")
+    story = STORIES[name]
+    assert COMPARE.scenario_cell(name, story, SHOP_PLANS, report, "direct") == (
+        f"waiting ({story['waiting']['rust.statement']})"
+    )
+    report["scenarios"][name] = {"direct": ["models", []]}
+    assert COMPARE.scenario_cell(name, story, SHOP_PLANS, report, "direct").startswith("FAIL")
+
+
+def test_an_ordinary_story_with_empty_plan_capture_fails() -> None:
+    report = shop_report("python")
+    report["scenarios"][ALICE]["plans"] = []
+    assert COMPARE.scenario_cell(ALICE, STORIES[ALICE], SHOP_PLANS, report, "direct").startswith(
+        "FAIL (missing or failed plan build"
+    )
 
 
 def test_offline_shop_plans_require_a_firing_child(tmp_path: Path) -> None:
