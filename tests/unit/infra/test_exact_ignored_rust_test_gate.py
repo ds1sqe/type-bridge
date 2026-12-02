@@ -280,9 +280,8 @@ def test_profile_lane_steps_run_on_their_own_profile_job() -> None:
     assert job["services"]["typedb"]["options"] == "--tmpfs /var/lib/typedb/data:rw"
     assert job["env"] == {"TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE": "typedb-3.13.6/v1"}
     steps: dict[str, dict[str, Any]] = {step["name"]: step for step in job["steps"]}
-    # The concurrency guide's pinned outcomes, the C staged plans, and the
-    # writes and administration suites run on 3.13.6 only; the administration
-    # suite admits no other server. Serialization runs on both legs.
+    # The concurrency guide's outcomes, the C staged plans and administration
+    # are pinned to 3.13.6.
     assert {step["name"]: step["if"] for step in job["steps"] if "if" in step} == {
         name: "matrix.typedb == '3.13.6'"
         for name in (
@@ -290,8 +289,6 @@ def test_profile_lane_steps_run_on_their_own_profile_job() -> None:
             "Run concurrency guide races as staged plans",
             "Run C ABI 3.0 staged contract plans",
             "Run C ABI 3.0 builder purchase race",
-            "Run SDK writes in four languages",
-            "Upload SDK writes reports",
             "Run SDK administration in four languages",
             "Upload SDK administration reports",
         )

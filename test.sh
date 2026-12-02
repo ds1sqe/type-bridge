@@ -942,8 +942,6 @@ run_live_lane() {
                 --manifest-path type-bridge-core/Cargo.toml --locked \
                 -p type-bridge-orm --test plan_race_live
         fi
-        # The C staged plans and the four-language writes emit SDK conformance
-        # reports, which the profile matrix pairs with one server per profile.
         if [[ "$lane_in_sdk_matrix" == 1 ]]; then
         run_step "C ABI 3.0 staged contract plans (TypeDB $typedb_server_version)" \
             run_with_timeout 10m \
@@ -963,21 +961,19 @@ run_live_lane() {
                 live_c17_consumer_builds_stages_and_races_the_purchase \
                 --manifest-path type-bridge-core/Cargo.toml --locked \
                 -p type-bridge-c --test schema_package_abi
-        # The writes suites (purchase, constraints) in Python, TypeScript, Rust
-        # and C: identical plan bytes, and identical answers, typed failures
-        # and state directly and over the proxy.
+        else
+            printf "${CYAN}C staged plans need a profile in the SDK matrix; skipping TypeDB %s.${RESET}\n\n" \
+                "$typedb_server_version"
+        fi
         writes_output="$(mktemp -d "${TMPDIR:-/tmp}/typebridge-sdk-writes.XXXXXXXXXX")"
         run_step "SDK writes: one staged program in four languages (TypeDB $typedb_server_version)" \
             run_with_timeout 30m \
             uv run python scripts/ci/run_sdk_conformance.py writes \
                 --semantic-profile "$lane_profile" \
+                --expected-server-version "$typedb_server_version" \
                 --address "$TYPEDB_ADDRESS" --http-port "$TYPEDB_HTTP_PORT" \
                 --output "$writes_output/reports"
         rm -rf -- "$writes_output"
-        else
-            printf "${CYAN}C staged plans and SDK writes need a profile in the SDK matrix; skipping TypeDB %s.${RESET}\n\n" \
-                "$typedb_server_version"
-        fi
         # Three processes race staged plans on separate connections. The
         # paused-server case runs only when TB_RACE_CONTAINER names a TypeDB
         # container this run alone owns; it is `docker pause`d mid-commit.

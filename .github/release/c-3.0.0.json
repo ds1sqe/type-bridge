@@ -1111,7 +1111,7 @@
       "Run Rust SDK plan builder over the staged proxy": "success",
       "Run SDK administration in four languages": "skipped",
       "Run SDK serialization in four languages": "success",
-      "Run SDK writes in four languages": "skipped",
+      "Run SDK writes in four languages": "success",
       "Run concurrency guide TypeQL snippets": "skipped",
       "Run concurrency guide races as staged plans": "skipped",
       "Run exact integer round trip": "success",
@@ -1125,7 +1125,7 @@
       "Set up Python": "success",
       "Upload SDK administration reports": "skipped",
       "Upload SDK serialization reports": "success",
-      "Upload SDK writes reports": "skipped",
+      "Upload SDK writes reports": "success",
       "Wait for TypeDB 3.14.0": "success"
     },
     "Standalone CLI artifact (Linux x86_64 GNU)": {
@@ -1191,7 +1191,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "ced1ad2a6d6dac7c3f4a959cc6f4bc7ccba62fd11d31f4f6083d1c60002f923b",
+  "ci_workflow_sha256": "ca65f99ada13d313b9aba17f4b92d3cd24b263ba233a315552f032c23d761ee1",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",

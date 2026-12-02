@@ -965,7 +965,7 @@ async fn sdk_writes_fixture_serves_until_stopped() {
     let typeql = (suite.typeql)();
     let mut bindings = serde_json::Map::new();
     let mut held = Vec::new();
-    let mut profile = None;
+    let mut server_version = None;
     for binding in WRITES_BINDINGS {
         let mut databases = Vec::new();
         for transport in ["direct", "proxy"] {
@@ -984,10 +984,7 @@ async fn sdk_writes_fixture_serves_until_stopped() {
             if let Some(seed) = suite.seed {
                 db.execute_raw(seed, TxType::Write).await.expect("seed");
             }
-            profile.get_or_insert_with(|| {
-                semantic_profile_id(&db.server_version().expect("server version"))
-                    .expect("supported profile")
-            });
+            server_version.get_or_insert_with(|| db.server_version().expect("server version"));
             databases.push((name, db));
         }
         let policy = LivePolicy {
@@ -1013,8 +1010,10 @@ async fn sdk_writes_fixture_serves_until_stopped() {
         );
         held.push((binding, proxy, databases));
     }
+    let server_version = server_version.expect("writes fixture has bindings");
     let fixture = serde_json::json!({
-        "profile": profile,
+        "profile": semantic_profile_id(&server_version).expect("supported profile"),
+        "server_version": server_version.to_string(),
         "scope": suite.scope,
         "bindings": bindings,
     });

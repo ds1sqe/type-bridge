@@ -105,7 +105,7 @@ def test_live_step_gates_follow_the_lane_not_a_pinned_server() -> None:
     assert '"$typedb_server_version" == "3.12.3"' not in source
     lane = source[source.index("run_live_lane() {") : source.index("finish_sdk_evidence() {")]
     # Projected exact-live parity, C live, the fan-in skip notice, and the
-    # staged C ABI plans with the four-language writes.
+    # staged C ABI plans.
     assert lane.count('if [[ "$lane_in_sdk_matrix" == 1 ]]; then') == 4
     assert 'if [[ "$lane_migrations" == 1 ]]; then\n        run_live_migration_steps' in lane
     assert "lane_migrations=1" in lane

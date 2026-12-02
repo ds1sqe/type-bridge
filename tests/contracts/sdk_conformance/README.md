@@ -37,8 +37,9 @@ reports under `reports/<suite>/<binding>.json` when composed by
 example `--predecessor queries=reports/queries/python.json`, and must cover
 queries, models, administration and serialization for the same binding.
 
-`writes` is outside the FULL-C fan-in and needs the staged surface of TypeDB
-3.13.6, so it runs on `typedb-3.13.6/v1` only; see [writes](writes/README.md).
+`writes` runs independently of the FULL-C fan-in on TypeDB 3.13.6 and 3.14.0.
+Both servers use `typedb-3.13.6/v1`. Live reports record the observed server
+version. See [writes](writes/README.md).
 
 ## TypeDB profiles
 

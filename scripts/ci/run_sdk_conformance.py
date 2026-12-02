@@ -36,8 +36,7 @@ CORE = ROOT / "type-bridge-core"
 NODE = CORE / "crates/node"
 BINDINGS = ("python", "node", "rust", "c")
 SUITES = tuple(profile_matrix.SUITES)
-# Suites outside the FULL-C report fan-in: `writes` runs one staged program in
-# every binding and needs the staged surface of TypeDB 3.13.6.
+# Suites outside the FULL-C report fan-in.
 STAGED_SUITES = ("writes",)
 WRITES = ROOT / "tests/contracts/sdk_conformance/writes"
 # Each suite directory: its own schema and generated packages, one program per SDK.
@@ -1256,6 +1255,7 @@ def writes_reports(
     suite: str,
     outputs: dict[str, Any],
     profile: str,
+    server_version: str | None,
     observed: Mapping[str, Any] | None,
 ) -> tuple[Path, ...]:
     reports = directory / "reports"
@@ -1268,6 +1268,7 @@ def writes_reports(
             "binding": binding,
             "program": suite,
             "semantic_profile": profile,
+            **({"server_version": server_version} if server_version is not None else {}),
             "plans": output["plans"],
             "results": output["results"],
             "observed": None if observed is None else observed[binding],
@@ -1294,15 +1295,22 @@ def writes_suite(
     generated = writes_packages(directory, suite, environment)
     programs = writes_programs(directory, suite, generated, environment)
     observed = None
+    server_version = None
     if live:
         with writes_fixture(directory, suite, environment) as fixture:
             if fixture["profile"] != profile:
                 raise RunnerError(f"the writes fixture serves {fixture['profile']}")
+            server_version = fixture["server_version"]
+            expected_version = typedb_version(environment)
+            if server_version != expected_version:
+                raise RunnerError(
+                    f"the writes fixture serves TypeDB {server_version}, expected {expected_version}"
+                )
             outputs = writes_run(programs, suite, environment, fixture["bindings"])
         observed = fixture["observed"]
     else:
         outputs = writes_run(programs, suite, environment, {})
-    paths = writes_reports(directory, suite, outputs, profile, observed)
+    paths = writes_reports(directory, suite, outputs, profile, server_version, observed)
     summary = directory / "comparison.json"
     summary.write_text(
         run(

@@ -95,9 +95,12 @@ def test_selected_policy_matches_every_current_ci_step_and_workflow() -> None:
     for step in (
         "Run concurrency guide races as staged plans",
         "Run C ABI 3.0 staged contract plans",
-        "Run SDK writes in four languages",
     ):
         assert selected["ci_jobs"]["Staged plans live (typedb/typedb:3.14.0)"][step] == "skipped"
+    for server in ("3.13.6", "3.14.0"):
+        staged = selected["ci_jobs"][f"Staged plans live (typedb/typedb:{server})"]
+        assert staged["Run SDK writes in four languages"] == "success"
+        assert staged["Upload SDK writes reports"] == "success"
     assert selected["ci_jobs"]["Rust MSRV 1.88"]["Check C foundation on MSRV 1.88"] == "success"
     # The accepted run is a master push, so master-only cache saves run.
     assert selected["ci_jobs"]["Rust windows-2022"]["Save cargo build cache"] == "success"

@@ -54,21 +54,24 @@ transports.
 # Plan bytes only
 uv run python scripts/ci/run_sdk_conformance.py writes --offline \
     --semantic-profile typedb-3.13.6/v1 --output <new directory>
-# Plan bytes, answers and state on a live TypeDB 3.13.6
+# Plan bytes, answers and state on TypeDB 3.13.6 or 3.14.0
 uv run python scripts/ci/run_sdk_conformance.py writes \
-    --semantic-profile typedb-3.13.6/v1 --address <host:port> --http-port <port> \
+    --semantic-profile typedb-3.13.6/v1 --expected-server-version <version> \
+    --address <host:port> --http-port <port> \
     --output <new directory>
 ```
 
 The runner generates the four packages, builds the programs, and for a live
 run serves the server crate's `sdk_writes_fixture_serves_until_stopped`
-fixture: an empty direct database and an empty database behind a vouching
-proxy per binding. It publishes `reports/<binding>.json`
-(`typebridge.sdk-writes-report/v1`) and the comparison summary.
+fixture. Each binding gets fresh direct and proxy databases with the program's
+schema and seed. The runner publishes `<program>/<binding>.json`
+(`typebridge.sdk-writes-report/v1`) and `<program>/comparison.json`. Live
+reports and summaries include the server version observed by the fixture.
 `sdk_writes_compare.py` requires every report to equal `expected.json`, which
 `schema-codegen`'s `rust_plan_builder` tests tie to the hand-built golden
 purchase.
 
 For a shared local server, `TB_SDK_WRITES_DATABASE_PREFIX` selects the fixture's
-owned database prefix and `TB_STAGED_PROXY_PORT_BASE` selects four sequential
-proxy ports instead of random ports. The fixture drops its databases on exit.
+owned database prefix and `TB_STAGED_PROXY_PORT_RANGE=first-last` gives the
+fixture an inclusive range for its four proxy ports. The fixture drops its
+databases on exit.

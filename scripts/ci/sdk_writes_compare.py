@@ -23,6 +23,7 @@ from sdk_conformance_common import (  # noqa: E402
     _load_json,
     canonical_json_bytes,
 )
+from sdk_profile_matrix import require_server_profile, shared_value  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 SUITE = "tests/contracts/sdk_conformance/writes"
@@ -65,6 +66,7 @@ def _compare(label: str, actual: Any, expected: Any, code: str) -> None:
 def _validate(report: LoadedJson, expected: Any, *, live: bool, root: Path = ROOT) -> str:
     keys = (
         REPORT_KEYS
+        | ({"server_version"} if live else set())
         | ({"read_back"} if "read_back" in expected else set())
         | ({"explanation"} if expected["program"] == "purchase" else set())
     )
@@ -113,6 +115,7 @@ def _validate(report: LoadedJson, expected: Any, *, live: bool, root: Path = ROO
     if not live:
         _compare(f"{binding} observed", value["observed"], None, "unexpected_observation")
         return binding
+    require_server_profile(value["semantic_profile"], value["server_version"], error=ContractError)
     observed = _exact_object(value["observed"], OBSERVED_KEYS, f"{binding} observed")
     _compare(
         f"{binding} proxy commits",
@@ -146,10 +149,16 @@ def compare_reports(paths: list[Path], *, live: bool, root: Path = ROOT) -> dict
     bindings = [_validate(report, expected, live=live, root=root) for report in reports]
     if sorted(bindings) != sorted(BINDINGS):
         raise ContractError("incomplete_binding_set", f"reports cover {sorted(bindings)}")
+    server_version = shared_value(
+        (report.value.get("server_version") for report in reports),
+        "server version",
+        error=ContractError,
+    )
     return {
         "format": SUMMARY_FORMAT,
         "program": expected["program"],
         "semantic_profile": expected["semantic_profile"],
+        **({"server_version": server_version} if live else {}),
         "bindings": list(BINDINGS),
         "transports": list(TRANSPORTS) if live else [],
         "plan_sha256": {

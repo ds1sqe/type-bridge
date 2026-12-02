@@ -31,6 +31,7 @@ def report(binding: str, *, live: bool) -> dict[str, Any]:
         "binding": binding,
         "program": "purchase",
         "semantic_profile": EXPECTED["semantic_profile"],
+        **({"server_version": "3.14.0"} if live else {}),
         "plans": dict(EXPECTED["plans"]),
         "read_back": (
             {transport: dict(EXPECTED["read_back"]) for transport in COMPARE.TRANSPORTS}
@@ -115,6 +116,7 @@ def test_four_matching_reports_compare_in_any_order(tmp_path: Path, live: bool) 
     summary = COMPARE.compare_reports(list(reversed(paths)), live=live)
     assert summary["bindings"] == list(COMPARE.BINDINGS)
     assert summary["transports"] == (["direct", "proxy"] if live else [])
+    assert summary.get("server_version") == ("3.14.0" if live else None)
     assert set(summary["plan_sha256"]) == set(EXPECTED["plans"])
     assert set(summary["report_sha256"]) == set(COMPARE.BINDINGS)
 
@@ -145,6 +147,7 @@ def _flip_plan(item: dict[str, Any]) -> None:
         (_set(("observed", "proxy_state", "orders"), 50), "state_mismatch"),
         (_set(("observed", "proxy_commits"), ["true:ok"] * 2), "proxy_commits_mismatch"),
         (_set(("semantic_profile",), "typedb-3.12.1/v1"), "semantic_profile_mismatch"),
+        (_set(("server_version",), "3.13.6"), "mixed_server_version"),
         (lambda item: item["plans"].pop("touch"), "invalid_object_fields"),
         (_set(("format",), "typebridge.sdk-writes-report/v0"), "invalid_report_format"),
     ],

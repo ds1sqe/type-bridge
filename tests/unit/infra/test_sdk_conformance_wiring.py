@@ -437,9 +437,12 @@ def test_local_profile_lanes_run_the_writes_program_live_in_four_languages() -> 
         )
     ]
     step = lane[lane.index('run_step "SDK writes: one staged program in four languages') :]
+    matrix_gate = lane.index('if [[ "$lane_in_sdk_matrix" == 1 ]]; then')
+    assert lane.index("        fi\n", matrix_gate) < lane.index(step)
     step = step[: step.index("\n    fi\n")]
     assert "scripts/ci/run_sdk_conformance.py writes" in step
     assert '--semantic-profile "$lane_profile"' in step
+    assert '--expected-server-version "$typedb_server_version"' in step
     assert '--address "$TYPEDB_ADDRESS" --http-port "$TYPEDB_HTTP_PORT"' in step
     assert "--offline" not in step
     assert 'mktemp -d "${TMPDIR:-/tmp}/typebridge-sdk-writes.XXXXXXXXXX"' in lane
@@ -452,6 +455,7 @@ def test_hosted_profile_job_runs_the_writes_program_live_in_four_languages() -> 
     command = " ".join(steps["Run SDK writes in four languages"]["run"].split())
     assert command.startswith("uv run python scripts/ci/run_sdk_conformance.py writes ")
     assert "--semantic-profile typedb-3.13.6/v1" in command
+    assert "--expected-server-version ${{ matrix.typedb }}" in command
     assert "--address localhost:1729 --http-port 8000" in command
     assert '--output "$RUNNER_TEMP/typebridge-sdk-writes"' in command
     assert "--offline" not in command
