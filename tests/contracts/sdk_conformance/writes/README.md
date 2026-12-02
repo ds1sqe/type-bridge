@@ -97,6 +97,8 @@ Direct and proxy answers are checked independently. The offline run builds
 all four consumers and checks the story file, while only live runs compare
 scenario plan bytes captured from the process that fires the statement. Model
 answers carry the type, IID, fields, deleted flag and role-player IIDs.
+A live run leaves the test-capture builds of the Python extension and Node
+addon in the environment, as the models suite does.
 
 Danial and Jack each buy a Coke. In the last-Coke race, eight buyers compete
 for one. In the staged checkout, the same eight buyers pay first, take the last
@@ -108,24 +110,25 @@ monotonic clock must place the last release before the first complete answer,
 including the first claim in a packer’s loop. For purchases the comparer
 reconciles orders, stock and charges against the fixture’s raw reads.
 
-On direct, each provider result, including a zero-row write, is evidence from
-the shared runtime one layer below the SDK driver, with no server attestation.
-Its fingerprint must match the expected statement in each attempt. A retry
-reports the binding’s conflict code and attempt number. The direct trace must
+On the direct route, the comparer reads participation from each racer’s own
+process trace and takes the binding’s word for the conflict code. No server
+attests to either. Each provider result, including a zero-row write, must
+carry the expected statement’s fingerprint. On each retry the direct trace must
 show a failed commit followed by a fresh execution. The highest retry number
 plus one gives the peak attempts per claim (one with no retries), bounded at 21.
-The proxy records the outcome of each executed write. Subtracting its typed
-conflicts must leave one terminal exchange per buyer, or one per open order
-plus one final empty claim per packer. Each story must show a conflict on each
-route across the rounds.
+The proxy logs the outcome of each write transaction it executes. Subtracting
+conflicts from the round total must leave one terminal exchange per buyer,
+or one per open order plus one final empty claim per packer. Each race must
+show a conflict on each route across the rounds.
 
 Eight packers each claim the oldest open order until an empty answer or
 a terminal error. The first claim waits for release. In a valid round each
 returned model matches a distinct raw order, all twenty orders are gone, and
 balances and stock are unchanged. If a proxy packer stops with `internal_failure`,
 the report cannot tell who deleted an unanswered order. Every SDK in that round
-waits on the core proxy fix, and the round gets no participation count. In all other rounds, each deleted order must have an
-answer. Once all its proxy rounds pass, an SDK's waiting cell fails with
+waits on the core proxy fix, and the comparer skips the terminal count check
+for that round. In all other rounds, each deleted order must have an answer.
+Once all its proxy rounds pass, an SDK's waiting cell fails with
 `now passes; remove waiting`.
 
 Python and TypeScript run B-bay’s shelf delete and Noor’s unstocked Item delete.
