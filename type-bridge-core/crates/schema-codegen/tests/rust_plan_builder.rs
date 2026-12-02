@@ -424,6 +424,14 @@ fn alice_cannot_afford_a_coke() {
 }
 
 #[test]
+fn danial_and_jack_buy_at_the_same_moment() {
+    check_shop_plan(
+        "danial_and_jack_buy_at_the_same_moment",
+        buys_a_coke("danial"),
+    );
+}
+
+#[test]
 fn jack_cancels_his_order() {
     check_shop_plan("jack_cancels_his_order", cancels_an_order("jack"));
 }

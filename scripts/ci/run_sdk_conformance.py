@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import json
 import os
@@ -16,7 +17,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +51,8 @@ WRITES_PROGRAMS = {
     "scenarios": (ROOT / "examples/shop/scenarios", "shop_models"),
     "subtypes": (ROOT / "examples/purchase", "purchase_models"),
 }
+type WritesPrograms = dict[str, tuple[list[str], Path, dict[str, str]]]
+
 WRITES_FIXTURE_TIMEOUT = 600.0
 PYTHON_PROVIDER = ROOT / "tests/integration/schema/test_sdk_serialization_codec.py"
 NODE_PROVIDER = CORE / "crates/schema-codegen/tests/typescript_acceptance/codec_check.py"
@@ -1056,7 +1059,7 @@ def writes_rust_manifest(generated: Path) -> str:
 
 def writes_programs(
     directory: Path, suite: str, generated: Path, environment: dict[str, str]
-) -> dict[str, tuple[list[str], Path, dict[str, str]]]:
+) -> WritesPrograms:
     """Build each binding's program; return its command, directory and environment."""
 
     programs, package = WRITES_PROGRAMS[suite]
@@ -1228,7 +1231,7 @@ def writes_fixture(
 
 
 def writes_run(
-    programs: dict[str, tuple[list[str], Path, dict[str, str]]],
+    programs: WritesPrograms,
     suite: str,
     environment: dict[str, str],
     targets: Mapping[str, Mapping[str, str]],
@@ -1268,9 +1271,163 @@ def writes_run(
     return outputs
 
 
+@contextmanager
+def c_plan_capture(
+    case: Path, name: str, entry: dict[str, Any], *, racing: bool = False
+) -> Iterator[dict[str, str]]:
+    trace = case / "c-native.jsonl"
+    label = case / "c-label"
+    label.write_text(name)
+    yield {
+        "RUST_LOG": "type_bridge.plan=debug",
+        "TYPE_BRIDGE_TEST_PLAN_CAPTURE_LABEL": str(label),
+        "TYPE_BRIDGE_TEST_PLAN_CAPTURE": str(trace),
+    }
+    try:
+        frames = [json.loads(line) for line in trace.read_text().splitlines()]
+        if not frames or any(frame["call"] != name for frame in frames):
+            raise RunnerError(f"missing or mislabeled C capture for {name}")
+        if racing:
+            # Every attempt stages the same single purchase.
+            if any(frame != frames[0] for frame in frames):
+                raise RunnerError(f"C retries changed the purchase plan for {name}")
+            frames = frames[:1]
+        entry["plans"] = [
+            writes_contract.canonical_json_bytes(plan).rstrip(b"\n").hex()
+            for frame in frames
+            for plan in frame["plans"]
+        ]
+    except (OSError, ValueError, KeyError, RunnerError) as error:
+        entry["plans"] = {"error": str(error)}
+
+
+def shop_target(target: dict[str, Any]) -> dict[str, str]:
+    return {
+        "TYPE_BRIDGE_SDK_WRITES_DIRECT_DATABASE": target["direct_database"],
+        "TYPE_BRIDGE_SDK_WRITES_PROXY_ENDPOINT": target["proxy_endpoint"],
+    }
+
+
+async def race_buyers(
+    programs: WritesPrograms,
+    cast: list[tuple[str, str]],
+    statement: str,
+    route: str,
+    environment: dict[str, str],
+    capture: dict[str, str],
+) -> list[dict[str, Any]]:
+    ready = asyncio.Barrier(len(cast))
+
+    async def buy(sdk: str, buyer: str) -> dict[str, Any]:
+        command, cwd, extra = programs[sdk]
+        settings = environment | extra | (capture if (sdk, buyer) == cast[0] else {})
+        result: dict[str, Any] = {"sdk": sdk, "buyer": buyer}
+        with tempfile.TemporaryFile() as errors:
+            process = None
+            try:
+                async with asyncio.timeout(120):
+                    process = await asyncio.create_subprocess_exec(
+                        *command,
+                        statement,
+                        buyer,
+                        route,
+                        "race",
+                        cwd=cwd,
+                        env=settings,
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=errors,
+                        start_new_session=True,
+                    )
+                    assert process.stdout is not None
+                    if await process.stdout.readline() != b"ready\n":
+                        raise RunnerError("racer stopped before release")
+                    await ready.wait()
+                    output, _ = await process.communicate(b"\n")
+                    if process.returncode:
+                        raise RunnerError(f"racer exited {process.returncode}")
+                    result["answer"] = json.loads(output)
+            except (
+                OSError,
+                TimeoutError,
+                ValueError,
+                RunnerError,
+                asyncio.BrokenBarrierError,
+            ) as error:
+                await ready.abort()
+                result["error"] = str(error) or type(error).__name__
+            finally:
+                if process is not None and process.returncode is None:
+                    # Cargo and uv can have a driver child still waiting for release.
+                    with suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGKILL)
+                    await process.communicate()
+            errors.seek(0)
+            lines = errors.read().decode(errors="replace").splitlines()
+            result["attempts"] = lines.count("attempt")
+            if "error" in result:
+                detail = "\n".join(line for line in lines if line != "attempt")
+                if detail:
+                    result["error"] += ": " + detail[-2000:]
+        return result
+
+    return await asyncio.gather(*(buy(sdk, buyer) for sdk, buyer in cast))
+
+
+def run_shop_race(
+    case: Path,
+    name: str,
+    story: dict[str, Any],
+    programs: WritesPrograms,
+    environment: dict[str, str],
+    outputs: dict[str, Any],
+) -> str:
+    peaks = dict.fromkeys(writes_contract.TRANSPORTS, 0)
+    for number in range(1, writes_contract.RACE_ROUNDS + 1):
+        directory = case / str(number)
+        directory.mkdir()
+        cast = writes_contract.race_cast(story["cast"], number)
+        results = {}
+        with writes_fixture(directory, "scenarios", environment) as fixture:
+            (target,) = fixture["bindings"].values()
+            for route in writes_contract.TRANSPORTS:
+                entry = outputs["c"][name]
+                capture = route == "direct" and cast[0][0] == "c" and entry["plans"] is None
+                with (
+                    c_plan_capture(directory, name, entry, racing=True)
+                    if capture
+                    else nullcontext({}) as settings
+                ):
+                    racers = asyncio.run(
+                        race_buyers(
+                            programs,
+                            cast,
+                            story["statement"],
+                            route,
+                            environment | shop_target(target),
+                            settings,
+                        )
+                    )
+                results[route] = {
+                    "before": target["before"][route],
+                    "keys": target["keys"][route],
+                    "racers": racers,
+                }
+                peaks[route] = max(peaks[route], *(r["attempts"] for r in racers))
+        (observed,) = fixture["observed"].values()
+        for route, result in results.items():
+            result["after"] = observed[f"{route}_state"]
+            # Store the shared observation once, with the first buyer.
+            outputs[cast[0][0]][name].setdefault(route, {})[str(number)] = result
+    server = typedb_version(environment)  # writes_fixture verified this pin for every round.
+    for route, peak in peaks.items():
+        print(f"{name} {route} {server}: peak attempts {peak}", file=sys.stderr)
+    return server
+
+
 def run_shop_scenarios(
     directory: Path,
-    programs: dict[str, tuple[list[str], Path, dict[str, str]]],
+    programs: WritesPrograms,
     environment: dict[str, str],
     *,
     live: bool,
@@ -1296,54 +1453,56 @@ def run_shop_scenarios(
     for name, story in stories.items():
         if "scenario" in story["waiting"] and name not in recorded:
             continue
-        statement = story["statement"]
-        (buyer,) = story["cast"]
         case = directory / name
         case.mkdir()
-        targets = writes_fixture(case, "scenarios", environment | {"TB_SDK_WRITES_SCENARIO": name})
-        with targets if live else nullcontext({}) as fixture:
+        statement, buyer = story["statement"], story["cast"][0]
+        for sdk, (command, cwd, extra) in programs.items():
+            try:
+                plan = json.loads(
+                    run(
+                        [*command, statement, buyer, "plans"],
+                        cwd=cwd,
+                        env=environment | extra,
+                        capture=True,
+                    )
+                )
+            except (RunnerError, ValueError, OSError) as error:
+                plan = {"error": str(error)}
+            outputs[sdk][name]["plans"] = plan
+        if not live:
+            continue
+        settings = environment | {"TB_SDK_WRITES_SCENARIO": name}
+        if story.get("race"):
+            server_version = run_shop_race(case, name, story, programs, settings, outputs)
+            continue
+        with writes_fixture(case, "scenarios", settings) as fixture:
             for sdk, (command, cwd, extra) in programs.items():
                 entry = outputs[sdk][name]
-                target = fixture["bindings"][sdk] if live else {}
-                if live:
-                    entry["keys"] = target["keys"]
-                for route in ("plans", "direct", "proxy") if live else ("plans",):
-                    settings = environment | extra
-                    if live:
-                        settings |= {
-                            "TYPE_BRIDGE_SDK_WRITES_DIRECT_DATABASE": target["direct_database"],
-                            "TYPE_BRIDGE_SDK_WRITES_PROXY_ENDPOINT": target["proxy_endpoint"],
-                        }
-                    trace = case / "c-native.jsonl" if (sdk, route) == ("c", "direct") else None
-                    if trace is not None:
-                        label = case / "c-label"
-                        label.write_text(name)
-                        settings |= {
-                            "RUST_LOG": "type_bridge.plan=debug",
-                            "TYPE_BRIDGE_TEST_PLAN_CAPTURE_LABEL": str(label),
-                            "TYPE_BRIDGE_TEST_PLAN_CAPTURE": str(trace),
-                        }
+                target = fixture["bindings"][sdk]
+                entry["keys"] = target["keys"]
+                for route in writes_contract.TRANSPORTS:
+                    capture = (sdk, route) == ("c", "direct")
                     try:
-                        call = [*command, statement, buyer, route]
-                        entry[route] = json.loads(run(call, cwd=cwd, env=settings, capture=True))
-                        if trace is not None:
-                            frames = [json.loads(line) for line in trace.read_text().splitlines()]
-                            if not frames or any(frame["call"] != name for frame in frames):
-                                raise RunnerError(f"missing or mislabeled C capture for {name}")
-                            entry["plans"] = [
-                                writes_contract.canonical_json_bytes(plan).rstrip(b"\n").hex()
-                                for frame in frames
-                                for plan in frame["plans"]
-                            ]
+                        with (
+                            c_plan_capture(case, name, entry)
+                            if capture
+                            else nullcontext({}) as trace
+                        ):
+                            entry[route] = json.loads(
+                                run(
+                                    [*command, statement, buyer, route],
+                                    cwd=cwd,
+                                    env=settings | extra | shop_target(target) | trace,
+                                    capture=True,
+                                )
+                            )
                     except (RunnerError, ValueError, OSError, KeyError) as error:
                         entry[route] = {"error": str(error)}
-        if live:
-            server_version = fixture["server_version"]
-            for sdk in programs:
-                observed = fixture["observed"][sdk]
-                outputs[sdk][name]["state"] = {
-                    route: observed[f"{route}_state"] for route in writes_contract.TRANSPORTS
-                }
+        server_version = fixture["server_version"]
+        for sdk, observed in fixture["observed"].items():
+            outputs[sdk][name]["state"] = {
+                route: observed[f"{route}_state"] for route in writes_contract.TRANSPORTS
+            }
     return outputs, server_version
 
 

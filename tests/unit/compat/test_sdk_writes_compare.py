@@ -229,7 +229,42 @@ def test_explanation_drift_is_refused(tmp_path: Path) -> None:
 
 ALICE = "alice_cannot_afford_a_coke"
 JACK = "jack_cancels_his_order"
+TOGETHER = "danial_and_jack_buy_at_the_same_moment"
 STORIES, SHOP_PLANS = COMPARE.load_scenarios()
+
+
+def purchase_round(cast: list[tuple[str, str]]) -> dict[str, Any]:
+    before = copy.deepcopy(STORIES[ALICE]["state"])
+    after = copy.deepcopy(before)
+    after["shelf"][0]["stock"] = 28
+    for account in after["balances"]:
+        if account["person"] in STORIES[TOGETHER]["cast"]:
+            account["balance"] = 81
+    keys = {}
+    racers = []
+    for sdk, buyer in cast:
+        key = STORIES[TOGETHER]["answer"][buyer]
+        model = copy.deepcopy(STORIES[JACK]["answer"][1][0])
+        del model["key"]
+        model.update(iid=f"iid-of-{key}", deleted=False)
+        model["fields"]["order-id"] = key
+        model["roles"]["buyer"] = buyer
+        for role, player in model["roles"].items():
+            keys[f"iid-of-{player}"] = player
+            model["roles"][role] = f"iid-of-{player}"
+        racers.append({"sdk": sdk, "buyer": buyer, "answer": ["models", [model]], "attempts": 1})
+        after["orders"].append(
+            {
+                "order": key,
+                "iid": model["iid"],
+                "quantity": 1,
+                "placed-at": model["fields"]["placed-at"],
+                "store": "b-bay",
+                "item": "coke",
+                "buyer": buyer,
+            }
+        )
+    return {"before": before, "after": after, "racers": racers, "keys": keys}
 
 
 def shop_report(binding: str) -> dict[str, Any]:
@@ -243,6 +278,13 @@ def shop_report(binding: str) -> dict[str, Any]:
             plans = [plan.hex()]
         entry: dict[str, Any] = {"plans": plans, "state": {}, "keys": {}}
         scenarios[name] = entry
+        if name == TOGETHER:
+            for number in range(1, COMPARE.RACE_ROUNDS + 1):
+                cast = COMPARE.race_cast(story["cast"], number)
+                if cast[0][0] == binding:
+                    for route in COMPARE.TRANSPORTS:
+                        entry.setdefault(route, {})[str(number)] = purchase_round(cast)
+            continue
         for route in COMPARE.TRANSPORTS:
             answer = copy.deepcopy(story["answer"])
             keys = {}
@@ -300,6 +342,22 @@ def shop_report(binding: str) -> dict[str, Any]:
             "now passes; remove waiting",
         ),
         (ALICE, lambda report: report["scenarios"].pop(ALICE), "proxy", "missing scenario"),
+        (
+            TOGETHER,
+            lambda report: report["scenarios"][TOGETHER]["direct"]["4"]["after"]["shelf"][0].update(
+                stock=29
+            ),
+            "direct",
+            "round 4: no lost unit",
+        ),
+        (
+            TOGETHER,
+            lambda report: report["scenarios"][TOGETHER]["proxy"]["4"]["after"]["balances"][
+                1
+            ].update(balance=62),
+            "proxy",
+            "round 4: no lost coin",
+        ),
         (
             JACK,
             lambda report: report["scenarios"][JACK]["direct"][1][0]["roles"].update(

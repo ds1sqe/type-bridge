@@ -1022,11 +1022,12 @@ async fn sdk_writes_fixture_serves_until_stopped() {
     ))
     .expect("shop scenarios");
     let mut seeds = Vec::from_iter(suite.seed.map(str::to_owned));
+    let mut race = false;
     let scenario_reads = (suite_name == "scenarios").then(|| {
         let name = std::env::var("TB_SDK_WRITES_SCENARIO").expect("scenario name");
-        let givens = stories["scenarios"][name]["givens"]
-            .as_array()
-            .expect("scenario givens");
+        let story = &stories["scenarios"][name];
+        race = story["race"] == true;
+        let givens = story["givens"].as_array().expect("scenario givens");
         for query in std::iter::once(&stories["seed"]).chain(givens) {
             let lines = query.as_array().expect("lines of TypeQL");
             seeds.push(
@@ -1042,9 +1043,15 @@ async fn sdk_writes_fixture_serves_until_stopped() {
     let mut bindings = serde_json::Map::new();
     let mut held = Vec::new();
     let mut server_version = None;
-    for binding in WRITES_BINDINGS {
+    let bindings_needed = if race {
+        &WRITES_BINDINGS[..1]
+    } else {
+        &WRITES_BINDINGS[..]
+    };
+    for &binding in bindings_needed {
         let mut databases = Vec::new();
         let mut keys = serde_json::Map::new();
+        let mut before = serde_json::Map::new();
         for transport in ["direct", "proxy"] {
             let prefix = std::env::var("TB_SDK_WRITES_DATABASE_PREFIX")
                 .unwrap_or_else(|_| "tb_sdk_writes".to_owned());
@@ -1069,6 +1076,12 @@ async fn sdk_writes_fixture_serves_until_stopped() {
                 }
                 keys.insert(transport.to_owned(), names.into());
             }
+            if race {
+                before.insert(
+                    transport.to_owned(),
+                    writes_state(suite, scenario_reads, &db).await,
+                );
+            }
             databases.push((name, db));
         }
         let policy = LivePolicy {
@@ -1089,6 +1102,7 @@ async fn sdk_writes_fixture_serves_until_stopped() {
             serde_json::json!({
                 "direct_database": databases[0].0,
                 "keys": keys,
+                "before": before,
                 "proxy_database": databases[1].0,
                 "proxy_endpoint": format!("http://127.0.0.1:{port}"),
             }),

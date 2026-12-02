@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SUITE = "tests/contracts/sdk_conformance/writes"
 BINDINGS = ("python", "node", "rust", "c")
 TRANSPORTS = ("direct", "proxy")
+RACE_ROUNDS = 20
 REPORT_FORMAT = "typebridge.sdk-writes-report/v1"
 SUMMARY_FORMAT = "typebridge.sdk-writes-comparison/v1"
 REPORT_KEYS = {"format", "binding", "program", "semantic_profile", "plans", "results", "observed"}
@@ -147,8 +149,14 @@ def load_scenarios(*, root: Path = ROOT) -> tuple[dict[str, Any], dict[str, Any]
     return stories, plans
 
 
+def race_cast(cast: list[str], number: int) -> list[tuple[str, str]]:
+    return [
+        (BINDINGS[(number - 1 + index) % len(BINDINGS)], buyer) for index, buyer in enumerate(cast)
+    ]
+
+
 def named_answer(answer: Any, keys: dict[str, str]) -> Any:
-    """Resolve only IIDs returned by the SDK against this database before the write."""
+    """Resolve only IIDs returned by the SDK against the fixture’s raw reads of this database."""
     if (
         not isinstance(answer, list)
         or len(answer) != 2
@@ -170,7 +178,108 @@ def named_answer(answer: Any, keys: dict[str, str]) -> Any:
         return f"invalid model answer ({error}): {answer!r}"
 
 
-def scenario_cell(name: str, story: Any, plans: Any, report: Any, route: str) -> str:
+def books_balance(before: dict, after: dict) -> str | None:
+    """Reconcile purchases against the provider's two snapshots, including any seeded orders."""
+    prices = {r["item"]: r["price"] for r in before["drinks"]}
+    units, charges = Counter(), Counter()
+    for sign, state in ((-1, before), (1, after)):
+        for order in state["orders"]:
+            units[order["store"], order["item"]] += sign * order["quantity"]
+            charges[order["buyer"]] += sign * order["quantity"] * prices[order["item"]]
+
+    stock = {(r["store"], r["item"]): r["stock"] for r in before["shelf"]}
+    left = {(r["store"], r["item"]): r["stock"] for r in after["shelf"]}
+    balances = {r["person"]: r["balance"] for r in before["balances"]}
+    remaining = {r["person"]: r["balance"] for r in after["balances"]}
+    if stock.keys() != left.keys() or not units.keys() <= stock.keys():
+        return "no lost unit: shelf missing"
+    for shelf, count in stock.items():
+        if count - left[shelf] != units[shelf]:
+            return f"no lost unit: {shelf} has {left[shelf]}, expected {count - units[shelf]}"
+    debit = sum(balances.values()) - sum(remaining.values())
+    if debit != charges.total():
+        return f"no lost coin: accounts paid {debit}, orders cost {charges.total()}"
+    if (
+        balances.keys() != remaining.keys()
+        or not charges.keys() <= balances.keys()
+        or any(balances[buyer] - remaining[buyer] != charges[buyer] for buyer in balances)
+        or any(order not in after["orders"] for order in before["orders"])
+    ):
+        return "no half purchase: an order, its buyer's charge or a prior purchase is missing"
+    if any(value < 0 for value in (*left.values(), *remaining.values())):
+        return "nothing below zero: negative stock or balance"
+    return None
+
+
+def buying_round(story: dict, cast: list[tuple[str, str]], result: dict) -> str | None:
+    racers = result["racers"]
+    if [(r["sdk"], r["buyer"]) for r in racers] != cast:
+        return "missing or incorrect racers"
+    for racer in racers:
+        if "error" in racer or not 1 <= racer["attempts"] <= 20:
+            return f"{racer['buyer']} after {racer['attempts']} attempts: {racer.get('error', 'invalid attempt count')}"
+    before, after = result["before"], result["after"]
+    if problem := books_balance(before, after):
+        return problem
+    orders = {row["order"]: row for row in after["orders"]}
+    keys = result["keys"] | {order["iid"]: key for key, order in orders.items()}
+    if set(orders) != set(story["answer"].values()) or len(orders) != len(after["orders"]):
+        return f"orders {sorted(orders)}, expected {sorted(story['answer'].values())}"
+    for racer in racers:
+        buyer = racer["buyer"]
+        key = story["answer"][buyer]
+        order = orders[key]
+        expected = [
+            "models",
+            [
+                {
+                    "type": "order-line",
+                    "deleted": False,
+                    "key": key,
+                    "fields": {
+                        "order-id": key,
+                        "quantity": order["quantity"],
+                        "placed-at": order["placed-at"].removesuffix(".000000000"),
+                    },
+                    "roles": {"buyer": buyer, "seller": order["store"], "product": order["item"]},
+                }
+            ],
+        ]
+        if (
+            order["buyer"] != buyer
+            or order["quantity"] != 1
+            or canonical_json_bytes(named_answer(racer["answer"], keys))
+            != canonical_json_bytes(expected)
+        ):
+            return f"{buyer}'s answer does not match their one-unit order {key}"
+    balances = {r["person"]: r["balance"] for r in after["balances"]}
+    for buyer, expected_balance in story["state"]["balances"].items():
+        if balances.get(buyer) != expected_balance:
+            return f"{buyer} has {balances.get(buyer)}, expected {expected_balance}"
+    if after["shelf"] != story["state"]["shelf"] or before["drinks"] != after["drinks"]:
+        return f"shelf or item prices changed unexpectedly: {after!r}"
+    return None
+
+
+def race_problems(name: str, story: dict, bindings: dict, route: str) -> dict[str, str]:
+    problems = {}
+    for number in range(1, RACE_ROUNDS + 1):
+        cast = race_cast(story["cast"], number)
+        owner = bindings[cast[0][0]]["scenarios"]
+        try:
+            result = owner[name][route][str(number)]
+            problem = buying_round(story, cast, result)
+        except (KeyError, TypeError, ValueError, AttributeError) as error:
+            problem = f"missing or invalid round evidence ({error})"
+        if problem:
+            for sdk, _ in cast:
+                problems.setdefault(sdk, f"round {number}: {problem}")
+    return problems
+
+
+def scenario_cell(
+    name: str, story: Any, plans: Any, report: Any, route: str, race_problem: str | None = None
+) -> str:
     sdk = report["binding"]
     if name not in report["scenarios"]:
         return "FAIL (missing scenario)"
@@ -183,7 +292,10 @@ def scenario_cell(name: str, story: Any, plans: Any, report: Any, route: str) ->
     if name not in plans:
         return "FAIL (missing core recording)"
     checks = []
-    if route != "offline":
+    if route != "offline" and story.get("race"):
+        if race_problem:
+            return f"FAIL ({race_problem})"
+    elif route != "offline":
         if route not in actual:
             return "FAIL (missing answer)"
         answer = named_answer(actual[route], actual.get("keys", {}).get(route, {}))
@@ -265,10 +377,17 @@ def compare_scenarios(reports: list[LoadedJson], *, live: bool, root: Path) -> d
     ]
     failures = []
     for name, story in stories.items():
+        problems = (
+            {route: race_problems(name, story, bindings, route) for route in routes}
+            if live and story.get("race")
+            else {}
+        )
         for sdk in BINDINGS:
             cells = []
             for route in routes:
-                status = scenario_cell(name, story, plans, bindings[sdk], route)
+                status = scenario_cell(
+                    name, story, plans, bindings[sdk], route, problems.get(route, {}).get(sdk)
+                )
                 cells.append(status)
                 if status.startswith("FAIL"):
                     failures.append(f"{name} {sdk} {route} {server or 'offline'}: {status}")

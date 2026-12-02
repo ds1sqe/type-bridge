@@ -1,9 +1,12 @@
 use models::*;
 use serde_json::{Map, Value, json};
 use std::env;
+use std::io::{self, Write as _};
 use type_bridge::__codegen::{EncodedScalar, IntoHydratedSnapshot};
+use type_bridge::failure::{Failure, Reason};
+use type_bridge::step::{Rows, Write};
 use type_bridge::{
-    ConnectionOptions, Database, ProxyConnectionPolicy, ProxyDatabase, ProxyEndpoint,
+    Connection, ConnectionOptions, Database, ProxyConnectionPolicy, ProxyDatabase, ProxyEndpoint,
 };
 
 mod statements;
@@ -46,6 +49,44 @@ fn model_snapshot(
     )
 }
 
+async fn race(
+    db: &Connection<AppSchema>,
+    statement: Rows<OrderLine, Write, AppSchema>,
+) -> Result<Vec<OrderLine>, Box<dyn std::error::Error>> {
+    for attempt in 1..=20 {
+        eprintln!("attempt");
+        let mut tx = db.write_transaction().await?;
+        let bought = tx.stage(statement.clone())?;
+        if attempt == 1 {
+            println!("ready");
+            io::stdout().flush()?;
+            let mut line = String::new();
+            io::stdin().read_line(&mut line)?;
+            if line != "\n" {
+                return Err("race release missing".into());
+            }
+        }
+        match tx.commit().await {
+            Ok(()) => return Ok(bought.result()?),
+            Err(error)
+                if attempt < 20
+                    && error.retry_safe()
+                    && matches!(
+                        error.failure(),
+                        Some(Failure::Rejected {
+                            reason: Reason::Conflict { .. },
+                            ..
+                        })
+                    ) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    unreachable!("the last attempt returns")
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = env::args().skip(1);
@@ -71,8 +112,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             json!(plans)
         }
         route => {
-            let models = match route {
-                Some("direct") => {
+            let db = match route {
+                Some("direct") => Connection::Direct(
                     Database::connect(
                         ConnectionOptions::new(
                             env::var("TYPEDB_ADDRESS")?,
@@ -82,20 +123,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .credentials(env::var("TYPEDB_USERNAME")?, env::var("TYPEDB_PASSWORD")?),
                     )
                     .await?
-                    .with_schema(SCHEMA)?
-                    .write(statement)
-                    .await?
-                }
-                Some("proxy") => {
+                    .with_schema(SCHEMA)?,
+                ),
+                Some("proxy") => Connection::Proxy(
                     ProxyDatabase::connect(ProxyConnectionPolicy::new(ProxyEndpoint::new(
                         env::var("TYPE_BRIDGE_SDK_WRITES_PROXY_ENDPOINT")?,
                     )))
                     .await?
-                    .with_schema(SCHEMA)?
-                    .write(statement)
-                    .await?
-                }
+                    .with_schema(SCHEMA)?,
+                ),
                 _ => return Err("Expected plans, direct or proxy".into()),
+            };
+            let models = if arguments.next().as_deref() == Some("race") {
+                race(&db, statement).await?
+            } else {
+                db.write(statement).await?
             };
             let snapshots = models
                 .into_iter()

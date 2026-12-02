@@ -89,12 +89,19 @@ C’s printer reads each returned model type through its generated view because
 the C ABI has no generic model view.
 
 `scenarios/expected.json` holds the canonical plans from the core spelling
-in the `schema-codegen` tests for Alice’s checkout and Jack’s cancellation. Python, TypeScript
+in the `schema-codegen` tests for Alice’s and Danial’s purchases and Jack’s cancellation. Python, TypeScript
 and Rust expose these bytes offline. C’s offline cell says `live only`.
 On a live run the C runtime captures the direct execution’s canonical
 plan with the same test sink as the models and queries suites. Its direct
 and proxy answers are checked independently. Model answers carry the type,
 IID, fields, deleted flag and role-player IIDs.
+
+Danial and Jack race on each route for 20 rounds. Each round starts a fresh
+pair of databases and rotates the buyers across SDKs. The runner releases both
+staged processes together. Each retries a conflict on a fresh transaction up to
+20 attempts. The first buyer’s SDK report holds both answers and attempt counts
+with the fixture’s raw before and after reads. The comparer reconciles orders,
+stock and charges for the round and checks the story for both participating SDKs.
 
 The table reports each SDK and route. A whole story can wait for its named
 product item or phase. Alice’s C lookup currently produces different plan bytes, and her answer

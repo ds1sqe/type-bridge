@@ -5,7 +5,9 @@ import sys
 import statements
 from shop_models import DirectConnectionPolicy, connect, connect_proxy
 
+from type_bridge import TypeBridgeError
 from type_bridge.model_values import Model
+from type_bridge.steps import Plan, StepConnection
 
 
 def model_snapshot(model: Model) -> dict[str, object]:
@@ -26,8 +28,29 @@ def model_snapshot(model: Model) -> dict[str, object]:
     }
 
 
+def race[T](database: StepConnection, statement: Plan[T]) -> T:
+    attempt = 0
+    while True:
+        attempt += 1
+        print("attempt", file=sys.stderr)
+        try:
+            with database.write() as tx:
+                pending = tx.stage(statement)
+                if attempt == 1:
+                    print("ready", flush=True)
+                    if sys.stdin.readline() != "\n":
+                        raise RuntimeError("race release missing")
+            return pending.result()
+        except TypeBridgeError as error:
+            if (
+                not (error.failure and error.failure.reason == "conflict" and error.retry_safe)
+                or attempt == 20
+            ):
+                raise
+
+
 def main() -> None:
-    name, buyer, route = sys.argv[1:]
+    name, buyer, route, *mode = sys.argv[1:]
     statement = getattr(statements, name)(buyer)
     if route == "plans":
         print(json.dumps([plan.hex() for plan in statement._program().plan_bytes()]))
@@ -44,7 +67,8 @@ def main() -> None:
                 int(os.environ["TYPEDB_HTTP_PORT"]),
             )
         )
-    print(json.dumps(["models", [model_snapshot(model) for model in database.write(statement)]]))
+    models = race(database, statement) if mode == ["race"] else database.write(statement)
+    print(json.dumps(["models", [model_snapshot(model) for model in models]]))
 
 
 if __name__ == "__main__":

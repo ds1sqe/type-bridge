@@ -17,10 +17,10 @@
   ],
   "read_keys": "match { $thing has account-id $key; } or { $thing has sku $key; } or { $thing has store-name $key; } or { $thing has order-id $key; }; fetch {\"iid\": iid($thing), \"key\": $key};",
   "read_state": {
-    "drinks": "match $drink isa drink, has sku $sku; sort $sku; fetch {\"item\": $sku};",
+    "drinks": "match $drink isa drink, has sku $sku, has price $price; sort $sku; fetch {\"item\": $sku, \"price\": $price};",
     "balances": "match (holder: $person, held-account: $account) isa account-holding; $person has person-name $name; $account has balance $balance; sort $name; fetch {\"person\": $name, \"balance\": $balance};",
     "shelf": "match (seller: $store, product: $item) isa listing, has stock $stock; $store has store-name $name; $item has sku $sku; sort $name, $sku; fetch {\"store\": $name, \"item\": $sku, \"stock\": $stock};",
-    "orders": "match $order isa order-line, has order-id $key; sort $key; fetch {\"order\": $key};"
+    "orders": "match $order isa order-line, links (buyer: $buyer, seller: $store, product: $item), has order-id $key, has quantity $quantity, has placed-at $placed; $buyer has account-id $account; $store has store-name $name; $item has sku $sku; sort $key; fetch {\"order\": $key, \"iid\": iid($order), \"buyer\": $account, \"store\": $name, \"item\": $sku, \"quantity\": $quantity, \"placed-at\": $placed};"
   },
   "scenarios": {
     "alice_cannot_afford_a_coke": {
@@ -34,7 +34,7 @@
       "givens": [],
       "answer": ["models", []],
       "state": {
-        "drinks": [{"item": "coke"}],
+        "drinks": [{"item": "coke", "price": 19}],
         "balances": [
           {"person": "alice", "balance": 10},
           {"person": "danial", "balance": 100},
@@ -53,16 +53,19 @@
     "danial_and_jack_buy_at_the_same_moment": {
       "statement": "buys_a_coke",
       "cast": ["danial", "jack"],
+      "race": true,
       "given": "Danial and Jack have 100 each.",
       "when": "Both buy a Coke at the same moment.",
       "then": "Both pay 19 once, each has one order, and B-bay has 28 Cokes.",
       "claim": "Two buyers can buy the same product without losing a unit or a payment.",
       "fails_if": "The shelf has 29, either buyer pays twice or a purchase is only partly recorded.",
       "givens": [],
-      "answer": "One order per buyer.",
-      "state": "Stock plus ordered units and balances plus charges equal their starting totals. Every order has its unit and its charge. Nothing is negative.",
+      "answer": {"danial": "danials-coke", "jack": "jacks-coke"},
+      "state": {
+        "balances": {"danial": 81, "jack": 81},
+        "shelf": [{"store": "b-bay", "item": "coke", "stock": 28}]
+      },
       "waiting": {
-        "scenario": "phase 3: racers of all four SDKs",
         "c.plan_bytes": "C lookup rebase: get uses exact isa! for keys"
       }
     },
@@ -210,7 +213,7 @@
         "roles": {"buyer": "jack", "product": "coke", "seller": "b-bay"}
       }]],
       "state": {
-        "drinks": [{"item": "coke"}],
+        "drinks": [{"item": "coke", "price": 19}],
         "balances": [
           {"person": "alice", "balance": 10},
           {"person": "danial", "balance": 100},
