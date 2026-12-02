@@ -650,6 +650,8 @@ plan like any other:
   the thing `insert`/`put` creates. `thing.and(condition)` is the same
   thing with one more condition, so every refinement a statement mentions
   adds its conditions to the one variable; two roots are two variables.
+  A parent binding exposes only its model's fields even after `is`, so
+  bind the subtype to read a subtype-only field.
 - A `Value` is a field (`thing.field(attribute)`), an IID, a literal,
   arithmetic, a builtin or a schema function result; `value.compare(..)`,
   `relation.links(role, player)`, `has`, `lacks`, `is`, `Condition::all`,
@@ -685,6 +687,8 @@ stage targets and players, conditions, and unpinned owners of value reads
 supply the row bindings. Earlier steps keep their row sources when a later
 step replaces the answer. With no other row source, selecting only a pinned
 owner's fields gives one row on a hit and none on a miss.
+A condition that reads only another thing pinned by key keeps every row
+of a read or write if it holds and none otherwise.
 A step anywhere in the statement can narrow even an earlier write, so
 `plan([persons.set(rank=7), get(person, "NOPE").step()]).count()`
 writes nothing and answers 0 when the key is missing.

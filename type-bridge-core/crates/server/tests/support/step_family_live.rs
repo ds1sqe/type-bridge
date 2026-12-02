@@ -1085,6 +1085,38 @@ async fn step_put_matches_only_the_named_type() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
+async fn step_condition_on_another_keyed_thing_guards_every_row() {
+    use type_bridge_contract::{
+        migration_assertion::ValueComparator, query_steps::Value, schema::OwnsFactId,
+    };
+
+    each_route(async |r| {
+        let literal = |s: &str| Value::literal(super::text(s).unwrap());
+        let persons = Thing::subtypes(ty("person"));
+        let company = Thing::get(ty("company"), attr("cid"), literal("K"));
+        let name = OwnsFactId::new(ty("party"), attr("name")).unwrap();
+        for (cid, label, expected) in [("K", "written", 3), ("other", "overwritten", 0)] {
+            let guarded = persons.and(
+                company
+                    .field(attr("cid"))
+                    .compare(ValueComparator::Equal, &literal(cid)),
+            );
+            let read = r.run(guarded.step(), TransactionKind::Read).await.unwrap();
+            assert_eq!(read["rows"].as_array().unwrap().len(), expected);
+            let write = guarded.set(vec![(name.clone(), literal(label))]).count();
+            assert_eq!(
+                r.run(write, TransactionKind::Write).await.unwrap()["value"],
+                expected
+            );
+            let stored = r#"match $p isa person, has name "written"; select $p;"#;
+            assert_eq!(super::row_count(r.db, stored).await, 3);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
 async fn step_later_key_match_narrows_an_earlier_write() {
     use type_bridge_contract::{
         query_steps::{Value, plan},

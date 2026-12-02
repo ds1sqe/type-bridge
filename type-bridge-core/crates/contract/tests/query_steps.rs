@@ -813,24 +813,35 @@ fn sort_and_answer_fields_use_the_same_presence_rule() {
         };
         assert_eq!(plan.output_is_optional(columns[0]), optional);
     }
+}
+
+#[test]
+fn a_parent_binding_cannot_read_a_subtype_only_field() {
     let mut facts = schema_facts();
     facts.push(SchemaFact::Owns(OwnsFact::new(owns(
         entity("child_account"),
         "price",
     ))));
     let parent = Thing::subtypes(entity("account"));
-    let err = parent
-        .step()
-        .sort(vec![(
+    let declared = declare(facts);
+    let refined = parent.and(parent.is(entity("child_account"), false));
+    let price = refined.field(attribute("price"));
+    for step in [
+        parent.step().sort(vec![(
             parent.field(attribute("price")),
             OrderDirection::Ascending,
-        )])
-        .record()
-        .unwrap()
-        .builder
-        .build(&declare(facts), semantics())
-        .unwrap_err();
-    assert_eq!(err.code().as_str(), "query_plan_undeclared_owns");
+        )]),
+        refined.set(vec![(field("balance"), price.clone())]),
+        select(vec![Column::Model(refined), Column::Value(price)]),
+    ] {
+        let err = step
+            .record()
+            .unwrap()
+            .builder
+            .build(&declared, semantics())
+            .unwrap_err();
+        assert_eq!(err.code().as_str(), "query_plan_undeclared_owns");
+    }
 }
 
 #[test]
