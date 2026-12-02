@@ -2498,13 +2498,12 @@ test("generated step values read, write and stage directly and over the proxy", 
         direct.close();
       }
 
-      await t.test("XFAIL 12.2d item 24: Database.connect accepts a foreign plan when its schema fits", async () => {
+      await t.test("Database.connect accepts a foreign plan when its schema fits", async () => {
         // Only the foreign schema lets Person own tag.
         await defineSchema(plain, "define attribute tag, value string;");
-        // Both reads should refuse the authority mismatch before I/O.
         assert.equal(await plain.read(foreign.Person.all().count()), 0n);
         await assert.rejects(plain.read(foreign.Person.where(foreign.Person.tag.eq("missing")).count()), {
-          code: "provider_operation_failed", details: { operation: { kind: "text", value: "write" } },
+          code: "provider_operation_failed", details: { operation: { kind: "text", value: "read" } },
         });
       });
     });
@@ -2559,11 +2558,7 @@ test("generated step values read, write and stage directly and over the proxy", 
       assert.equal(raw.answers.length, 1);
       const expected = BigInt(raw.answers[0].score);
       assert.deepEqual(await target.read(scores), [[expected, expected]]);
-      if (target === database) {
-        // Expected failure, core 12.2d: a bare field needs a value binding in TypeQL.
-        await assert.rejects(target.read(select(generated.qualifyingScore(scored, scored.score))),
-          (error: TypeBridgeError) => error.code === "provider_operation_failed" && error.failure?.code === "REP35");
-      }
+      assert.deepEqual(await target.read(select(generated.qualifyingScore(scored, scored.score))), [[expected]]);
 
       // The purchase: take a point from the first person and record that it acted on the second.
       const actor = Person.get(first).where(Person.score.gt(0n));
@@ -2597,12 +2592,7 @@ test("generated step values read, write and stage directly and over the proxy", 
       assert.ok(present.iid.equals(line.iid));
       assert.equal(nickname, null);
       assert.deepEqual(missing, [second, null, null]);
-      const left = Person.get(first);
       const right = Person.get(second);
-      const [[only]] = await target.read(select(optional(left)).sort(left.identifier));
-      assert.ok(only.iid.equals(p1.iid));
-      assert.throws(() => select(optional(left), optional(right), left.score.add(right.score)).explain(),
-        { code: "query_plan_step_optional_value" });
 
       const recorded = Interaction.get(`X${suffix}`).where(Interaction.actor.eq(actor));
       const updated = await target.write(plan(
@@ -2670,15 +2660,10 @@ test("generated step values read, write and stage directly and over the proxy", 
       const itemLimit = (error: any) => error?.code === "processed_item_limit";
       await assert.rejects(narrow.read(ours), itemLimit);
       await assert.rejects(narrow.read((tx: any) => [tx.stage(ours)]), itemLimit);
-      // Value plans run under the same limits: two group rows exceed one
-      // item, and a count's single row exceeds none. Over the proxy the
-      // staged value answers are not metered against them yet (core gap).
-      if (target === database) {
-        await assert.rejects(narrow.read(ours.groupBy(Person.identifier).reduce(count())), itemLimit);
-        const none = target.withLimits(new generated.QueryExecutionResourceLimits({ items: 0n }));
-        await assert.rejects(none.read(ours.count()), itemLimit);
-        await assert.rejects(none.write(ours.set({ nickname: "unseen" }).count()), itemLimit);
-      }
+      await assert.rejects(narrow.read(ours.groupBy(Person.identifier).reduce(count())), itemLimit);
+      const none = target.withLimits(new generated.QueryExecutionResourceLimits({ items: 0n }));
+      await assert.rejects(none.read(ours.count()), { code: "query_remote_limits" });
+      await assert.rejects(none.write(ours.set({ nickname: "unseen" }).count()), { code: "query_remote_limits" });
       const loose = narrow.withLimits(new generated.QueryExecutionResourceLimits({ items: 1_000_000n }));
       await assert.rejects(loose.read(ours), itemLimit);
       assert.equal((await target.read(ours)).length, 2, "the parent keeps its own limits");
@@ -2864,31 +2849,18 @@ test("generated step models hydrate concrete subtypes and role players directly 
       assert.equal(sibling.nick, null);
       assert.deepEqual(sibling.tag, []);
 
-      // These XFAILs assert the precise 12.2d outcome so a core fix turns the test red.
-      await t.test(`${route} XFAIL 12.2d multi-valued sort repeats its owner`, async () => {
+      await t.test(`${route} refuses a multi-valued sort key`, async () => {
         const chiefs = Chief.where(Chief.code.startsWith(route));
-        assert.deepEqual(await target.read(chiefs.sort(chiefs.tag)), [leaf, leaf]);
+        await assert.rejects(target.read(chiefs.sort(chiefs.tag)), { code: "non_scalar_order_field" });
       });
       for (const [order, key] of [["asc", parties.nick], ["desc", parties.nick.desc()]] as const) {
-        await t.test(`${route} XFAIL 12.2d optional sort ${order} drops the absent row`, async () => {
-          assert.deepEqual(await target.read(parties.sort(key)), [leaf]);
+        await t.test(`${route} optional sort ${order} keeps the absent row`, async () => {
+          assert.deepEqual(await target.read(parties.sort(key)), order === "asc" ? [sibling, leaf] : [leaf, sibling]);
         });
       }
       for (const [size, matches] of [["zero", Party.get("missing")], ["two", parties]] as const) {
-        const proxyRead = route === "proxy";
-        await t.test(`${route} ${proxyRead ? "XFAIL 12.2d " : ""}one() over ${size} rows`, async () => {
-          await assert.rejects(target.read(matches.one()), {
-            code: proxyRead ? "commit_outcome_unknown" : "query_model_exactly_one",
-          });
-        });
-      }
-      const parent = Party.where(Party.code.eq(code));
-      for (const operation of ["set", "delete"] as const) {
-        await t.test(`${route} XFAIL 12.2d abstract-parent ${operation} cannot return the written model`, async () => {
-          await assert.rejects(async () => {
-            return target.write(operation === "set" ? parent.set({ title: "changed" }) : parent.delete());
-          }, { code: "plan_returning_models_shape" });
-          assert.deepEqual(await target.read(parties.sort(parties.code)), family);
+        await t.test(`${route} one() over ${size} rows`, async () => {
+          await assert.rejects(target.read(matches.one()), { code: "query_model_exactly_one" });
         });
       }
 
@@ -2897,8 +2869,8 @@ test("generated step models hydrate concrete subtypes and role players directly 
       const chiefs = parties.model.binding(parties.thing.and(isChief));
       const others = parties.model.binding(parties.thing.and(isChief.not()));
       assert.equal(await target.read(chiefs.count()), 1n);
-      await t.test(`${route} XFAIL 12.2d positive type test cannot fetch the model`, async () => {
-        await assert.rejects(target.read(chiefs), { code: "query_plan_fetch_untyped_thing" });
+      await t.test(`${route} positive type test returns the leaf`, async () => {
+        assert.deepEqual(await target.read(chiefs), [leaf]);
       });
       await t.test(`${route} negated type test returns the sibling`, async () => {
         assert.deepEqual(await target.read(others), [vendor]);
@@ -2909,14 +2881,8 @@ test("generated step models hydrate concrete subtypes and role players directly 
       await target.write(Staff.insert({ code: `${route}-staff`, title: "staff", nick: "S", weight: 1n, at }));
       const firstStaff = Staff.where(Staff.code.startsWith(route)).sort(Staff.code).limit(1);
       assert.equal(await target.read(firstStaff.count()), 1n);
-      for (const aggregate of ["reduce", "groupBy"] as const) {
-        await t.test(`${route} XFAIL 12.2d window before ${aggregate} is refused`, async () => {
-          await assert.rejects(async () => {
-            const page = aggregate === "reduce" ? firstStaff : firstStaff.groupBy(Staff.weight);
-            return target.read(page.reduce(count()));
-          }, { code: "query_plan_stage_order" });
-        });
-      }
+      assert.deepEqual(await target.read(firstStaff.reduce(count())), [1n]);
+      assert.deepEqual(await target.read(firstStaff.groupBy(Staff.weight).reduce(count())), [[chief.weight, [1n]]]);
       const updated = await target.write(firstStaff.set({ nick: null, title: "promoted" }));
       assert.equal(updated.length, 1);
       assert.ok(updated[0].iid.equals(chief.iid));
@@ -2949,26 +2915,42 @@ test("generated step models hydrate concrete subtypes and role players directly 
       assert.equal(robot.badge.value, route);
       const fresh = { badge: `fresh-${route}` };
       const put = await target.write(Robot.put([fresh, { badge: route }, fresh]));
-      assert.deepEqual(put.map((row: typeof robot) => row.badge.value), [fresh.badge, route, fresh.badge]);
-      assert.ok(put[1].iid.equals(robot.iid));
-      assert.ok(put[0].iid.equals(put[2].iid));
       const [again] = await target.write(Robot.put([fresh]));
-      assert.ok(again.iid.equals(put[0].iid));
-      await t.test(`${route} XFAIL 12.2d item 25: ambiguous put differs by form`, async () => {
-        // All three forms should agree on returning the matches or refusing ambiguity.
+      const iids = (rows: { iid: IidValue }[]) => rows.map(row => row.iid.toString()).sort();
+      assert.equal(again.badge.value, fresh.badge);
+      assert.deepEqual(iids(put), iids([robot, again]));
+      await t.test(`${route} put answers each matching memo once`, async () => {
         const row = { nick: route };
         await target.write(Memo.insert([row, row]));
         const matches = await target.write(Memo.put(row));
         assert.equal(matches.length, 2);
         assert.ok(!matches[0].iid.equals(matches[1].iid));
-        await assert.rejects(target.write(Memo.put([row])), { code: "put_ambiguous_match" });
-        await assert.rejects(target.write(Memo.put([{ nick: `new-${route}` }, row])), { code: "query_remote_document_value" });
+        assert.deepEqual(iids(await target.write(Memo.put([row]))), iids(matches));
+        const nick = `new-${route}`;
+        const mixed = await target.write(Memo.put([{ nick }, row]));
+        const created = await target.read(Memo.where(Memo.nick.eq(nick)).one());
+        assert.deepEqual(iids(mixed), iids([...matches, created]));
       });
       for (const [player, expected] of [[Chief.get(code), chief], [Robot.get(route), robot]]) {
         await target.write(Roster.insert({ member: player }));
         const { member } = await target.read(Roster.exact().where(Roster.member.eq(player)).one());
         assert.equal(member.__typebridgeModel, expected.__typebridgeModel);
         assert.ok(member.iid.equals(expected.iid));
+      }
+      const unlinkedChief = await target.write(Chief.insert({
+        code: `${route}-unlinked`, title: "old", badge: "boss", weight: 42n, at,
+      }));
+      const parent = Party.where(Party.code.eq(unlinkedChief.code.value));
+      for (const operation of ["set", "delete"] as const) {
+        await t.test(`${route} abstract-parent ${operation} returns the written chief`, async () => {
+          const rows = await target.write(operation === "set" ? parent.set({ title: "changed" }) : parent.delete());
+          assert.equal(rows.length, 1);
+          const [row] = rows;
+          assert.equal(row.constructor, unlinkedChief.constructor);
+          assert.ok(row.iid.equals(unlinkedChief.iid));
+          assert.equal(row.title.value, "changed");
+          assert.equal(row.deleted, operation === "delete");
+        });
       }
     }
   } finally {

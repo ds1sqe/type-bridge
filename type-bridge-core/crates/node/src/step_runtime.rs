@@ -147,7 +147,7 @@ impl NodeStepThing {
     pub fn get(type_json: String, key: String, value: &NodeStepValue) -> napi::Result<Self> {
         let type_id = type_id(&type_json)?;
         Ok(Self {
-            inner: Thing::get_with_subtypes(type_id, attribute(&key)?, value.inner.clone(), true),
+            inner: Thing::get(type_id, attribute(&key)?, value.inner.clone()),
         })
     }
 
