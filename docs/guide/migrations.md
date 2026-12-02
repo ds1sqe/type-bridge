@@ -643,6 +643,8 @@ All surfaces share the same engine transaction. The engine commits its data
 and completion marker together, or rolls both back on a callback error.
 If cancellation interrupts a callback, the engine rolls back its writes and
 reports `migration_execution_cancelled` once TypeDB acknowledges cleanup.
+A callback can keep running after its deadline expires, and the engine refuses
+further work it submits on the transaction.
 If a callback catches a write failure that leaves its transaction rollback-only
 and returns normally, the migration rolls back and reports `transaction_rollback_only`.
 After a raw query fails, the next step can run if TypeDB kept the transaction
