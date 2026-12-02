@@ -995,8 +995,8 @@ async fn step_later_key_match_narrows_an_earlier_write() {
             r.run(miss, write).await.unwrap_err(),
             "plan_returning_models_after_write"
         );
-        // The count for a pin that hits awaits a ruling.
-        r.run(statement("A").count(), write).await.unwrap();
+        let hit = r.run(statement("A").count(), write).await.unwrap();
+        assert_eq!(hit["value"], 1);
         assert_eq!(super::row_count(r.db, stored).await, 3);
     })
     .await;

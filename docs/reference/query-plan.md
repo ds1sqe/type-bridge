@@ -765,8 +765,9 @@ a deeper one is refused (`query_plan_step_refinement_scope`).
 
 ### Write counts
 
-A writing statement's `.count()` is the number of rows it ends with after
-projecting the distinct answer and applying the final window.
+A statement returns each distinct combination of its last step's things once,
+and `.count()` counts those answers after the final window while an earlier
+write still applies to every row it matched.
 
 - One person whose two tags were cleared counts 1.
 - One relation that lost two peers counts 1.
