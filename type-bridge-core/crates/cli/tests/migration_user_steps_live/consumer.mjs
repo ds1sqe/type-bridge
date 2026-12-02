@@ -36,6 +36,7 @@ await db.executeQuery(
 const escaped = [];
 let fail = true;
 let cancellation;
+let rawOutcome;
 let caughtWrite;
 catalog.register("derive-gender", async tx => {
   escaped.push(tx);
@@ -73,8 +74,13 @@ catalog.register("derive-gender", async tx => {
   if (fail) throw new Error("private failure detail");
   if (caughtWrite) return caughtWrite(tx);
   if (cancellation) {
-    cancellation.cancel();
-    await new Promise(resolve => setTimeout(resolve, 50));
+    // Keep the count in flight until the callback is cancelled.
+    await tx.executeQuery("insert " + Array.from({ length: 100 }, (_, i) =>
+      `$p${i} isa person, has ssn "cancel-${i}";`).join(" "));
+    rawOutcome = tx.executeQuery("match $a isa person; $b isa person; $c isa person; reduce $n = count;")
+      .then(() => "ok", error => error.code);
+    setTimeout(() => cancellation.cancel(), 50);
+    await rawOutcome;
     return;
   }
   const answer = await tx.executeQuery(
@@ -123,6 +129,7 @@ await assert.rejects(
   plan([ids[0]], [ids[1]]).executeControlled(db, "node-cancel", { cancellation }),
   /migration_execution_cancelled/,
 );
+assert.equal(await rawOutcome, "provider_cancelled");
 cancellation = undefined;
 assert.equal((await db.executeQuery(genderValues, "read")).answers.length, 0);
 console.log((await plan([ids[0]], [ids[1]]).execute(db, "node-data")).status);

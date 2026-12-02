@@ -538,7 +538,18 @@ impl TransactionContext {
                 "transaction is no longer available for raw execution",
             ),
         })?;
-        let (result, aborted) = direct_query(tx, typeql).await;
+        let query = direct_query(tx, typeql);
+        let (result, aborted) = match self.migration_controls.as_deref() {
+            Some((signal, _)) => tokio::select! {
+                biased;
+                () = signal.cancelled() => return Err(RawQueryError::refusal(
+                    ErrorCode::PROVIDER_CANCELLED.as_str(),
+                    "raw query execution was cancelled",
+                )),
+                outcome = query => outcome,
+            },
+            None => query.await,
+        };
         if aborted {
             guard.latch_rollback_only(SdkExecutionDiagnostic::from_code(
                 ErrorCode::RAW_TRANSACTION_FAILED,
