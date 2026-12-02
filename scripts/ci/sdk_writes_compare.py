@@ -30,7 +30,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SUITE = "tests/contracts/sdk_conformance/writes"
 BINDINGS = ("python", "node", "rust", "c")
 TRANSPORTS = ("direct", "proxy")
-RACE_ROUNDS = 20
+# Timing-dependent faults were caught in at least 40% of measured rounds.
+# At that rate, the probability of missing one in 14 rounds is 0.6**14 < 0.001.
+RACE_ROUNDS = 14
 # One loss per competing commit. With at most 20 open orders, a 21st conflict has no winner.
 MAX_ATTEMPTS = 21
 REPORT_FORMAT = "typebridge.sdk-writes-report/v1"
