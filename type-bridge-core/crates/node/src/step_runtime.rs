@@ -28,9 +28,7 @@ use type_bridge_contract::sdk_diagnostic::SdkProviderOperation;
 use type_bridge_orm::_registry::DescriptorRegistry;
 use type_bridge_orm::step_program::{StagedStep, StepError, StepOutcome, StepProgram};
 use type_bridge_orm::step_rows::{RowModels, step_rows};
-use type_bridge_orm::{
-    AnswerCancellation, InstalledRuntimeProjection, ProjectedQueryOrigin, QueryExecutionDeadline,
-};
+use type_bridge_orm::{InstalledRuntimeProjection, ProjectedQueryOrigin};
 
 use crate::plan_builder_runtime::{identity_error, spelling};
 use crate::plan_runtime::{NodePlanAuthority, napi_error};
@@ -853,21 +851,17 @@ impl NodeStepProgram {
         crate::proxy_connection_runtime::settle(&env, &runtime, async move {
             let origin = ProjectedQueryOrigin::for_transaction(&context)
                 .map_err(crate::match_runtime::napi_sdk_diagnostic)?;
-            // The borrowed context carries answer limits, but not the engine's cancellation or deadline.
+            let lower = |error| {
+                crate::match_runtime::napi_sdk_diagnostic(type_bridge_orm::lower_execution_error(
+                    error, operation,
+                ))
+            };
+            let (limits, signal, deadline) = context.step_execution_budget().map_err(lower)?;
             let outcome = program
                 .inner
-                .execute(
-                    &context,
-                    context.answer_limits().unwrap_or_default(),
-                    &AnswerCancellation::default(),
-                    QueryExecutionDeadline::from_timeout_milliseconds(0),
-                )
+                .execute(&context, limits, &signal, deadline)
                 .await
-                .map_err(|error| {
-                    crate::match_runtime::napi_sdk_diagnostic(
-                        type_bridge_orm::lower_execution_error(error, operation),
-                    )
-                })?;
+                .map_err(lower)?;
             program.rows_json(&outcome, origin)
         })
     }
