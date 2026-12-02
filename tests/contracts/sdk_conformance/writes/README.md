@@ -119,3 +119,17 @@ The table reports each SDK and route. A whole story can wait for its named
 product item or phase. Alice’s C lookup currently produces different plan bytes, and her answer
 and state must still match. When the recorded bytes match, the comparison
 fails with `now passes; remove waiting`.
+
+### Adding a scenario
+
+In `scenarios/scenarios.json`, name the `statement` and `cast`. Tell the story in
+`given`, `when` and `then`. Say what it proves in `claim` and what would disprove
+it in `fails_if`. Put extra setup queries in `givens` and expectations in `answer`
+and `state`. Use `race: true` for concurrent actors, `waiting` for a known blocker
+and `spelling` to explain why the statement needs a particular form.
+Use one function per `statement` in the four `examples/shop/scenarios/*/statements.*`
+files, with the same name and the few lines a user would write. Keep assertions and
+I/O out of it. Register new names in the Rust and C drivers. Record the core plan
+bytes from the `schema-codegen` crate’s `rust_plan_builder` test under the story’s
+name in `scenarios/expected.json`. Add a faulty report row to
+`tests/unit/compat/test_sdk_writes_compare.py`. Its failure must name the scenario, SDK and route.
