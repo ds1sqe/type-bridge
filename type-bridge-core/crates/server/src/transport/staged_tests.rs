@@ -1382,7 +1382,7 @@ async fn staged_fetch_documents_are_validated_and_metered_before_signing() {
     let document = serde_json::json!({"_iid":"0x01", "_type":"transport-person", "attributes":{"transport-name":"Ada"}});
     for (max_items, max_bytes, expected) in [
         (10, 4096, None),
-        (0, 4096, Some(type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT)),
+        (0, 4096, Some(type_bridge_contract::error_code::ErrorCode::QUERY_REMOTE_LIMITS)),
         (10, 1, Some(type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT)),
     ] {
         let fixture = configured_staged_fixture(

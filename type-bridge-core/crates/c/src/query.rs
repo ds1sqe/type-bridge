@@ -8734,7 +8734,7 @@ mod tests {
                 if statements {
                     type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
                 } else {
-                    type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str()
+                    type_bridge_contract::error_code::ErrorCode::QUERY_REMOTE_LIMITS.as_str()
                 }
             );
             unsafe {
