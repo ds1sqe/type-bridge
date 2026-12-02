@@ -663,11 +663,11 @@ mod tests {
         capabilities
     }
 
-    fn budget(items: u64) -> RemoteModelLimits {
+    fn budget(max_bytes: u64) -> RemoteModelLimits {
         RemoteModelLimits {
-            deadline_ms: Some(1000),
-            max_items: items,
-            max_bytes: 8192,
+            deadline_ms: Some(600_000),
+            max_items: 10,
+            max_bytes,
             max_graph_nodes: 100,
             max_attribute_values: 100,
             max_collection_members: 100,
@@ -822,16 +822,7 @@ functions:
             &registry,
             validated,
             b"advertisement decoding must not run",
-            RemoteModelLimits {
-                deadline_ms: Some(1_000),
-                max_bytes: 4_096,
-                max_items: 10,
-                max_collection_members: 10,
-                max_graph_nodes: 10,
-                max_attribute_values: 10,
-                max_role_players: 10,
-                max_statements: 3,
-            },
+            budget(4_096),
         );
         let error = match result {
             Err(RemoteModelQueryError::Match(error)) => error,
@@ -884,16 +875,7 @@ functions:
             &registry,
             validated,
             advertisement_bytes,
-            RemoteModelLimits {
-                deadline_ms: Some(1_000),
-                max_bytes: 4_096,
-                max_items: 10,
-                max_collection_members: 10,
-                max_graph_nodes: 10,
-                max_attribute_values: 10,
-                max_role_players: 10,
-                max_statements: 3,
-            },
+            budget(4_096),
         )
         .map(|pending| (pending, authority))
     }
@@ -1169,7 +1151,7 @@ functions:
             &registry,
             validate_match_request(&registry, validated.request().clone()).unwrap(),
             &make_ad(capabilities.clone()).encode().unwrap(),
-            budget(10),
+            budget(8_192),
         )
         .err()
         .expect("given capability required");
@@ -1183,7 +1165,7 @@ functions:
             &registry,
             validated,
             &advertisement.encode().unwrap(),
-            budget(10),
+            budget(8_192),
         )
         .unwrap();
         let staged = StagedRequest::decode(
@@ -1264,16 +1246,7 @@ functions:
             &registry,
             validated(),
             b"expired preparation must not decode an advertisement",
-            RemoteModelLimits {
-                deadline_ms: Some(0),
-                max_bytes: 4_096,
-                max_items: 10,
-                max_collection_members: 10,
-                max_graph_nodes: 10,
-                max_attribute_values: 10,
-                max_role_players: 10,
-                max_statements: 3,
-            },
+            budget(4_096),
             QueryExecutionDeadline::expired(),
             &AnswerCancellation::default(),
         );
@@ -1297,16 +1270,7 @@ functions:
             &registry,
             validated(),
             &advertisement.encode().expect("advertisement bytes"),
-            RemoteModelLimits {
-                deadline_ms: Some(1_000),
-                max_bytes: 4_096,
-                max_items: 10,
-                max_collection_members: 10,
-                max_graph_nodes: 10,
-                max_attribute_values: 10,
-                max_role_players: 10,
-                max_statements: 3,
-            },
+            budget(4_096),
         )
         .expect("cancelled typed reduction remote preparation");
         let claim_error = match cancelled_pending.claim_reply_with_cancellation(&cancellation) {
@@ -1334,24 +1298,17 @@ functions:
         );
         assert_eq!(replay.code().as_str(), "query_remote_reply_replayed");
 
-        let expired_pending = prepare_remote_model_query(
+        let mut expired_pending = prepare_remote_model_query(
             &authority,
             &registry,
             validated(),
             &advertisement.encode().expect("advertisement bytes"),
-            RemoteModelLimits {
-                deadline_ms: Some(100),
-                max_bytes: 4_096,
-                max_items: 10,
-                max_collection_members: 10,
-                max_graph_nodes: 10,
-                max_attribute_values: 10,
-                max_role_players: 10,
-                max_statements: 3,
-            },
+            budget(4_096),
         )
         .expect("expiring typed reduction remote preparation");
-        std::thread::sleep(std::time::Duration::from_millis(125));
+        Arc::get_mut(&mut expired_pending.state)
+            .expect("unclaimed pending request")
+            .deadline = QueryExecutionDeadline::expired();
         let expired = match expired_pending.claim_reply() {
             Err(error) => error,
             Ok(_) => panic!("expired semantic claim must not publish a claimed reply"),
@@ -1382,16 +1339,7 @@ functions:
             &registry,
             validated(),
             &advertisement.encode().expect("advertisement bytes"),
-            RemoteModelLimits {
-                deadline_ms: Some(1_000),
-                max_bytes: 4_096,
-                max_items: 10,
-                max_collection_members: 10,
-                max_graph_nodes: 10,
-                max_attribute_values: 10,
-                max_role_players: 10,
-                max_statements: 3,
-            },
+            budget(4_096),
         )
         .expect("closable typed reduction remote preparation");
         assert!(!closed_pending.is_closed());
@@ -1418,16 +1366,7 @@ functions:
             &registry,
             validated(),
             &advertisement.encode().expect("advertisement bytes"),
-            RemoteModelLimits {
-                deadline_ms: Some(1_000),
-                max_bytes: 4_096,
-                max_items: 10,
-                max_collection_members: 10,
-                max_graph_nodes: 10,
-                max_attribute_values: 10,
-                max_role_players: 10,
-                max_statements: 3,
-            },
+            budget(4_096),
         )
         .expect("claim-close typed reduction remote preparation");
         let closed_claim = closed_claim_pending.claim_reply().expect("claim");
@@ -1451,16 +1390,7 @@ functions:
             &registry,
             validated(),
             &advertisement.encode().expect("advertisement bytes"),
-            RemoteModelLimits {
-                deadline_ms: Some(1_000),
-                max_bytes: 4_096,
-                max_items: 10,
-                max_collection_members: 10,
-                max_graph_nodes: 10,
-                max_attribute_values: 10,
-                max_role_players: 10,
-                max_statements: 3,
-            },
+            budget(4_096),
         )
         .expect("typed reduction remote preparation");
         let envelope = StagedRequest::decode(
