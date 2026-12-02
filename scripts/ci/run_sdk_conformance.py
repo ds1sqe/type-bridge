@@ -1060,10 +1060,17 @@ def writes_rust_manifest(generated: Path) -> str:
 
 
 def writes_programs(
-    directory: Path, suite: str, generated: Path, environment: dict[str, str]
+    directory: Path, suite: str, generated: Path, environment: dict[str, str], *, live: bool
 ) -> WritesPrograms:
     """Build each binding's program; return its command, directory and environment."""
 
+    capture_flags = {}
+    if live and suite == "scenarios":
+        capture_flags["RUSTFLAGS"] = (
+            environment.get("RUSTFLAGS", "") + " --cfg type_bridge_test_plan_capture"
+        )
+        environment = environment | capture_flags
+        run(["bash", str(ROOT / "scripts/ci/run_maturin.sh"), "develop"], cwd=CORE, env=environment)
     programs, package = WRITES_PROGRAMS[suite]
     python_path = directory / "python"
     python_path.mkdir()
@@ -1114,13 +1121,7 @@ def writes_programs(
     if suite == "constraints":
         manifest.extend(["--features", "constraints"])
     run(["cargo", "build", *manifest], env=environment)
-    rust = (["cargo", "run", *manifest], consumer, {})
-
-    c_environment = environment
-    if suite == "scenarios":
-        c_environment = environment | {
-            "RUSTFLAGS": environment.get("RUSTFLAGS", "") + " --cfg type_bridge_test_plan_capture"
-        }
+    rust = (["cargo", "run", *manifest], consumer, capture_flags)
 
     run(
         [
@@ -1134,7 +1135,7 @@ def writes_programs(
             "type-bridge-c",
             "--lib",
         ],
-        env=c_environment,
+        env=environment,
     )
     library = cargo_target(environment) / "debug"
     executable = directory / "c-program"
@@ -1275,11 +1276,12 @@ def writes_run(
 
 
 @contextmanager
-def c_plan_capture(
-    case: Path, name: str, entry: dict[str, Any], *, plans_per_attempt: int = 0
+def shop_plan_capture(
+    case: Path, name: str, sdk: str, entry: dict[str, Any], *, plans_per_attempt: int = 0
 ) -> Iterator[dict[str, str]]:
-    trace = case / "c-native.jsonl"
-    label = case / "c-label"
+    trace = case / f"{sdk}-native.jsonl"
+    trace.write_text("")
+    label = case / f"{sdk}-label"
     label.write_text(name)
     yield {
         "RUST_LOG": "type_bridge.plan=debug",
@@ -1289,14 +1291,14 @@ def c_plan_capture(
     try:
         frames = [json.loads(line) for line in trace.read_text().splitlines()]
         if not frames or any(frame["call"] != name for frame in frames):
-            raise RunnerError(f"missing or mislabeled C capture for {name}")
+            raise RunnerError(f"missing or mislabeled {sdk} capture for {name}")
         if plans_per_attempt:
             attempt = frames[:plans_per_attempt]
             if len(frames) % plans_per_attempt or any(
                 frames[i : i + plans_per_attempt] != attempt
                 for i in range(0, len(frames), plans_per_attempt)
             ):
-                raise RunnerError(f"C retries changed the purchase plan for {name}")
+                raise RunnerError(f"{sdk} repeated a different plan for {name}")
             frames = attempt
         entry["plans"] = [
             writes_contract.canonical_json_bytes(plan).rstrip(b"\n").hex()
@@ -1468,10 +1470,12 @@ def run_shop_race(
         with writes_fixture(directory, "scenarios", environment) as fixture:
             (target,) = fixture["bindings"].values()
             for route in writes_contract.TRANSPORTS:
-                entry = outputs["c"][name]
-                capture = route == "direct" and cast[0][0] == "c" and entry["plans"] is None
+                # The first actor is the recording's buyer. Their SDK rotates each round.
+                sdk, _ = cast[0]
+                entry = outputs[sdk][name]
+                capture = route == "direct" and "plans" not in entry
                 with (
-                    c_plan_capture(directory, name, entry, plans_per_attempt=plan_count)
+                    shop_plan_capture(directory, name, sdk, entry, plans_per_attempt=plan_count)
                     if capture
                     else nullcontext({}) as settings
                 ):
@@ -1513,44 +1517,29 @@ def run_shop_scenarios(
 ) -> tuple[dict[str, Any], str | None]:
     stories, recorded = writes_contract.load_scenarios()
     outputs: dict[str, Any] = {sdk: {name: {} for name in stories} for sdk in programs}
+    if not live:
+        return outputs, None
     server_version = None
-    if live:
-        workspace = directory / "workspace"
-        run(
-            [
-                str(cargo_target(environment) / "debug/type-bridge"),
-                "migration",
-                "make",
-                "--name",
-                "open_the_shop",
-            ],
-            cwd=workspace,
-            env=environment,
-        )
-        (schema,) = (workspace / "migrations/v2").glob("*.typeql")
-        environment = environment | {"TB_SDK_WRITES_SCHEMA": str(schema)}
+    workspace = directory / "workspace"
+    run(
+        [
+            str(cargo_target(environment) / "debug/type-bridge"),
+            "migration",
+            "make",
+            "--name",
+            "open_the_shop",
+        ],
+        cwd=workspace,
+        env=environment,
+    )
+    (schema,) = (workspace / "migrations/v2").glob("*.typeql")
+    environment = environment | {"TB_SDK_WRITES_SCHEMA": str(schema)}
     for name, story in stories.items():
         if "scenario" in story["waiting"] and name not in recorded:
             continue
         case = directory / name
         case.mkdir()
         statement, buyer = story["statement"], story["cast"][0]
-        for sdk, (command, cwd, extra) in programs.items():
-            try:
-                plan = json.loads(
-                    run(
-                        [*command, statement, buyer, "plans"],
-                        cwd=cwd,
-                        env=environment | extra,
-                        capture=True,
-                        capture_stderr=True,
-                    )
-                )
-            except (RunnerError, ValueError, OSError) as error:
-                plan = {"error": str(error)}
-            outputs[sdk][name]["plans"] = plan
-        if not live:
-            continue
         settings = environment | {"TB_SDK_WRITES_SCENARIO": name}
         if story.get("race"):
             server_version = run_shop_race(
@@ -1563,11 +1552,10 @@ def run_shop_scenarios(
                 target = fixture["bindings"][sdk]
                 entry["keys"] = target["keys"]
                 for route in writes_contract.TRANSPORTS:
-                    capture = (sdk, route) == ("c", "direct")
                     try:
                         with (
-                            c_plan_capture(case, name, entry)
-                            if capture
+                            shop_plan_capture(case, name, sdk, entry)
+                            if route == "direct"
                             else nullcontext({}) as trace
                         ):
                             entry[route] = json.loads(
@@ -1637,7 +1625,7 @@ def writes_suite(
     if profile != expected_profile:
         raise RunnerError(f"the writes suite runs on {expected_profile}, not {profile}")
     generated = writes_packages(directory, suite, environment)
-    programs = writes_programs(directory, suite, generated, environment)
+    programs = writes_programs(directory, suite, generated, environment, live=live)
     observed = None
     server_version = None
     if suite == "scenarios":

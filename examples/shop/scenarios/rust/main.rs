@@ -75,15 +75,10 @@ struct Statements<M> {
 
 // Earlier statements have different Rust result types. Only the last answer is printed.
 trait BeforeAnswer {
-    fn step(&self) -> type_bridge::__steps::Step;
     fn stage(&self, tx: &mut Transaction<AppSchema, Write>) -> type_bridge::Result<()>;
 }
 
 impl<P: IntoPlan<Schema = AppSchema> + Clone> BeforeAnswer for P {
-    fn step(&self) -> type_bridge::__steps::Step {
-        self.__statement().0
-    }
-
     fn stage(&self, tx: &mut Transaction<AppSchema, Write>) -> type_bridge::Result<()> {
         tx.stage(self.clone())?;
         Ok(())
@@ -157,83 +152,58 @@ async fn run<M: IntoHydratedSnapshot>(
 where
     Vec<M>: Decode,
 {
-    let output = match arguments.next().as_deref() {
-        Some("plans") => {
-            let steps = statements
-                .before
-                .iter()
-                .map(|p| p.step())
-                .chain([statements.answer.__statement().0]);
-            let mut plans = Vec::new();
-            for step in steps {
-                let program = type_bridge::__steps::program::<AppSchema>(&step)?;
-                for plan in program.plans() {
-                    plans.push(
-                        plan.canonical_bytes()?
-                            .iter()
-                            .map(|b| format!("{b:02x}"))
-                            .collect::<String>(),
-                    );
-                }
-            }
-            json!(plans)
-        }
-        route => {
-            let db = match route {
-                Some("direct") => Connection::Direct(
-                    Database::connect(
-                        ConnectionOptions::new(
-                            env::var("TYPEDB_ADDRESS")?,
-                            env::var("TYPE_BRIDGE_SDK_WRITES_DIRECT_DATABASE")?,
-                        )
-                        .http_port(env::var("TYPEDB_HTTP_PORT")?.parse()?)
-                        .credentials(env::var("TYPEDB_USERNAME")?, env::var("TYPEDB_PASSWORD")?),
-                    )
-                    .await?
-                    .with_schema(SCHEMA)?,
-                ),
-                Some("proxy") => Connection::Proxy(
-                    ProxyDatabase::connect(ProxyConnectionPolicy::new(ProxyEndpoint::new(
-                        env::var("TYPE_BRIDGE_SDK_WRITES_PROXY_ENDPOINT")?,
-                    )))
-                    .await?
-                    .with_schema(SCHEMA)?,
-                ),
-                _ => return Err("Expected plans, direct or proxy".into()),
-            };
-            let mode = arguments.next();
-            let racing = mode.is_some();
-            let repeats = mode.as_deref() == Some("race-until-empty");
-            let refusal = arguments.next();
-            if racing || !statements.before.is_empty() {
-                let mut wait = racing;
-                loop {
-                    let answer = match race(&db, &statements, racing, wait).await {
-                        Ok(models) => model_answer(models, is_deleted)?,
-                        Err(error) => {
-                            let code = error.downcast_ref::<type_bridge::Error>().map(|e| e.code());
-                            if refusal.is_none()
-                                || code.as_ref().map(|c| c.as_str()) != refusal.as_deref()
-                            {
-                                return Err(error);
-                            }
-                            break if repeats {
-                                json!({"error": refusal})
-                            } else {
-                                json!(["failure", {"code": refusal}])
-                            };
-                        }
-                    };
-                    if !repeats || answer[1].as_array().is_none_or(Vec::is_empty) {
-                        break answer;
+    let db = match arguments.next().as_deref() {
+        Some("direct") => Connection::Direct(
+            Database::connect(
+                ConnectionOptions::new(
+                    env::var("TYPEDB_ADDRESS")?,
+                    env::var("TYPE_BRIDGE_SDK_WRITES_DIRECT_DATABASE")?,
+                )
+                .http_port(env::var("TYPEDB_HTTP_PORT")?.parse()?)
+                .credentials(env::var("TYPEDB_USERNAME")?, env::var("TYPEDB_PASSWORD")?),
+            )
+            .await?
+            .with_schema(SCHEMA)?,
+        ),
+        Some("proxy") => Connection::Proxy(
+            ProxyDatabase::connect(ProxyConnectionPolicy::new(ProxyEndpoint::new(env::var(
+                "TYPE_BRIDGE_SDK_WRITES_PROXY_ENDPOINT",
+            )?)))
+            .await?
+            .with_schema(SCHEMA)?,
+        ),
+        _ => return Err("Expected direct or proxy".into()),
+    };
+    let mode = arguments.next();
+    let racing = mode.is_some();
+    let repeats = mode.as_deref() == Some("race-until-empty");
+    let refusal = arguments.next();
+    let output = if racing || !statements.before.is_empty() {
+        let mut wait = racing;
+        loop {
+            let answer = match race(&db, &statements, racing, wait).await {
+                Ok(models) => model_answer(models, is_deleted)?,
+                Err(error) => {
+                    let code = error.downcast_ref::<type_bridge::Error>().map(|e| e.code());
+                    if refusal.is_none() || code.as_ref().map(|c| c.as_str()) != refusal.as_deref()
+                    {
+                        return Err(error);
                     }
-                    println!("{answer}");
-                    wait = false;
+                    break if repeats {
+                        json!({"error": refusal})
+                    } else {
+                        json!(["failure", {"code": refusal}])
+                    };
                 }
-            } else {
-                model_answer(db.write(statements.answer).await?, is_deleted)?
+            };
+            if !repeats || answer[1].as_array().is_none_or(Vec::is_empty) {
+                break answer;
             }
+            println!("{answer}");
+            wait = false;
         }
+    } else {
+        model_answer(db.write(statements.answer).await?, is_deleted)?
     };
     Ok(output)
 }

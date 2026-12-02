@@ -177,19 +177,6 @@ static type_bridge_status_t run(const char *name, const char *actor, const char 
     fprintf(stderr, "Missing statement %s\n", name);
     return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
   }
-  if (!strcmp(route, "plans")) {
-    for (size_t i = 0; i < action.count; ++i) {
-      const statement_t *statement = &action.statements[i];
-      type_bridge_canonical_bytes_t *explanation = NULL;
-      TRY(type_bridge_plan_step_explain(plan, statement->steps, statement->count, statement->shape,
-                                        &explanation, diagnostics));
-      type_bridge_canonical_bytes_close(&explanation);
-    }
-    type_bridge_plan_builder_free(&plan);
-    puts("null");
-    return TYPE_BRIDGE_STATUS_OK;
-  }
-
   type_bridge_schema_package_t *package = NULL;
   TRY(tb_writes_schema_package_open(&package, diagnostics));
   if (!strcmp(route, "direct")) {
@@ -231,6 +218,8 @@ static type_bridge_status_t run(const char *name, const char *actor, const char 
 int main(int argc, char **argv) {
   int repeats = argc >= 5 && !strcmp(argv[4], "race-until-empty");
   if (argc < 4 || argc > 6 || (argc >= 5 && !repeats && strcmp(argv[4], "race")))
+    return EXIT_FAILURE;
+  if (strcmp(argv[3], "direct") && strcmp(argv[3], "proxy"))
     return EXIT_FAILURE;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
   type_bridge_status_t status =

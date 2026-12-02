@@ -67,17 +67,8 @@ def main() -> None:
     name, buyer, route, *mode = sys.argv[1:]
     action = getattr(statements, name)(buyer)
     first, statement = (action[:-1], action[-1]) if isinstance(action, tuple) else ((), action)
-    if route == "plans":
-        print(
-            json.dumps(
-                [
-                    plan.hex()
-                    for step in (*first, statement)
-                    for plan in step._program().plan_bytes()
-                ]
-            )
-        )
-        return
+    if route not in ("direct", "proxy"):
+        raise ValueError("Expected direct or proxy")
     if route == "proxy":
         database = connect_proxy(os.environ["TYPE_BRIDGE_SDK_WRITES_PROXY_ENDPOINT"])
     else:

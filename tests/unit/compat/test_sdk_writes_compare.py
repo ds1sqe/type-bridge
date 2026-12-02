@@ -430,6 +430,20 @@ def shop_report(binding: str) -> dict[str, Any]:
     }
 
 
+def test_offline_shop_plans_require_a_firing_child(tmp_path: Path) -> None:
+    reports = [shop_report(sdk) for sdk in COMPARE.BINDINGS]
+    for report in reports:
+        report.pop("server_version")
+        report["scenarios"] = {name: {} for name in STORIES}
+    summary = COMPARE.compare_reports(write(tmp_path, reports), live=False)
+    for sdk in COMPARE.BINDINGS:
+        assert f"{ALICE} | {sdk} | live only" in summary["table"]
+
+    reports[0]["scenarios"][ALICE]["plans"] = SHOP_PLANS[ALICE]
+    with pytest.raises(COMPARE.ContractError, match="unexpected offline execution evidence"):
+        COMPARE.compare_reports(write(tmp_path, reports), live=False)
+
+
 def test_c_key_lookups_are_the_only_plan_difference_that_waits(tmp_path: Path) -> None:
     reports = [shop_report(sdk) for sdk in COMPARE.BINDINGS]
     summary = COMPARE.compare_reports(write(tmp_path, reports), live=True)

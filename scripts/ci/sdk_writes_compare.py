@@ -548,8 +548,10 @@ def scenario_cell(
         return f"waiting ({waiting['scenario']})"
     if name not in plans:
         return "FAIL (missing core recording)"
+    if route == "offline":
+        return "live only" if actual == {} else "FAIL (unexpected offline execution evidence)"
     checks = []
-    if route != "offline" and story.get("race"):
+    if story.get("race"):
         if race_problem:
             return f"FAIL ({race_problem})"
         checks.append(
@@ -559,7 +561,7 @@ def scenario_cell(
                 waiting.get(f"{sdk}.{route}"),
             )
         )
-    elif route != "offline":
+    else:
         if route not in actual:
             return "FAIL (missing answer)"
         answer = named_answer(actual[route], actual.get("keys", {}).get(route, {}))
@@ -576,8 +578,6 @@ def scenario_cell(
         checks.append(
             (state == story["state"], f"state {state!r}, expected {story['state']!r}", None)
         )
-    elif sdk == "c" and "plans" in actual and actual["plans"] is None:
-        return "live only"
 
     built = actual.get("plans")
     if isinstance(built, list) and built:
@@ -638,7 +638,7 @@ def compare_scenarios(reports: list[LoadedJson], *, live: bool, root: Path) -> d
     routes = TRANSPORTS if live else ("offline",)
     table = [
         "scenario | SDK | "
-        + " | ".join(f"{server} {route}" if live else "offline plan bytes" for route in routes)
+        + " | ".join(f"{server} {route}" if live else "offline" for route in routes)
     ]
     failures = []
     for name, story in stories.items():

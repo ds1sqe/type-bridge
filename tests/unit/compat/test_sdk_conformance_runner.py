@@ -675,24 +675,47 @@ def test_writes_refuses_a_profile_without_staged_plans(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("suite", "programs_dir", "package"),
+    ("suite", "programs_dir", "package", "live"),
     [
-        ("purchase", "purchase", "purchase_models"),
-        ("constraints", "purchase", "purchase_models"),
-        ("shop", "shop", "shop_models"),
-        ("subtypes", "purchase", "purchase_models"),
-        ("scenarios", "shop/scenarios", "shop_models"),
+        ("purchase", "purchase", "purchase_models", True),
+        ("constraints", "purchase", "purchase_models", True),
+        ("shop", "shop", "shop_models", True),
+        ("subtypes", "purchase", "purchase_models", True),
+        ("scenarios", "shop/scenarios", "shop_models", True),
+        ("scenarios", "shop/scenarios", "shop_models", False),
     ],
 )
 def test_writes_builds_every_binding_program_from_the_generated_packages(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suite: str, programs_dir: str, package: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    suite: str,
+    programs_dir: str,
+    package: str,
+    live: bool,
 ) -> None:
     generated = tmp_path / "generated"
     for binding in ("python", "typescript/src", "rust", "c"):
         (generated / binding).mkdir(parents=True)
     (tmp_path / "run").mkdir()
-    commands = capture(monkeypatch)
-    programs = RUNNER.writes_programs(tmp_path / "run", suite, generated, {})
+    builds = []
+
+    def record_build(command: list[str], *, env: dict, **_kwargs: Any) -> None:
+        builds.append((command, env))
+
+    monkeypatch.setattr(RUNNER, "run", record_build)
+    programs = RUNNER.writes_programs(tmp_path / "run", suite, generated, {}, live=live)
+    commands = [command for command, _ in builds]
+    flag = "--cfg type_bridge_test_plan_capture"
+    needs_capture = live and suite == "scenarios"
+    for command, env in builds:
+        if (
+            command[:2] == ["cargo", "build"]
+            or command == ["npm", "run", "build"]
+            or "develop" in command
+        ):
+            assert (flag in env.get("RUSTFLAGS", "")) == needs_capture
+    assert (flag in programs["rust"][2].get("RUSTFLAGS", "")) == needs_capture
+    assert any("develop" in command for command in commands) == needs_capture
     assert set(programs) == set(RUNNER.BINDINGS)
     assert programs["python"][0][-1].endswith(f"examples/{programs_dir}/python/program.py")
     assert (tmp_path / "run/python" / package).is_dir()
@@ -707,3 +730,28 @@ def test_writes_builds_every_binding_program_from_the_generated_packages(
     compile_c = next(command for command in commands if command[0] == "cc")
     assert "-Werror" in compile_c
     assert any(item.endswith(f"examples/{programs_dir}/c/program.c") for item in compile_c)
+
+
+def test_shop_plan_capture_checks_each_attempt_and_keeps_sdk_files_separate(tmp_path: Path) -> None:
+    name = "a_checkout_that_fails_after_paying"
+    writes = [{"call": name, "plans": [step]} for step in ("pay", "take", "order")]
+
+    def capture_attempts(sdk: str, frames: list[dict]) -> dict:
+        entry = {}
+        with RUNNER.shop_plan_capture(tmp_path, name, sdk, entry, plans_per_attempt=3) as env:
+            assert Path(env["TYPE_BRIDGE_TEST_PLAN_CAPTURE_LABEL"]).read_text() == name
+            Path(env["TYPE_BRIDGE_TEST_PLAN_CAPTURE"]).write_text(
+                "".join(json.dumps(frame) + "\n" for frame in frames)
+            )
+        return entry
+
+    correct = capture_attempts("python", writes * 2)
+    assert len(correct["plans"]) == 3
+    changed = capture_attempts("node", writes + [writes[1], writes[0], writes[2]])
+    assert "node repeated a different plan" in changed["plans"]["error"]
+    assert (tmp_path / "python-native.jsonl").read_bytes() != (
+        tmp_path / "node-native.jsonl"
+    ).read_bytes()
+    assert "missing or mislabeled rust capture" in capture_attempts("rust", [])["plans"]["error"]
+    wrong_label = [frame | {"call": "another_story"} for frame in writes]
+    assert "mislabeled c capture" in capture_attempts("c", wrong_label)["plans"]["error"]

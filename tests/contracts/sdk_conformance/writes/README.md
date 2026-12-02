@@ -51,7 +51,7 @@ report; with `TYPE_BRIDGE_SDK_WRITES_DIRECT_DATABASE` and
 transports.
 
 ```bash
-# Plan bytes only
+# Offline plan checks for the other writes programs; shop scenario captures require a live run
 uv run python scripts/ci/run_sdk_conformance.py writes --offline \
     --semantic-profile typedb-3.13.6/v1 --output <new directory>
 # Plan bytes, answers and state on TypeDB 3.13.6 or 3.14.0
@@ -88,13 +88,15 @@ and role players. The fixture reads the resulting state in raw TypeQL after the 
 C’s printer reads each returned model type through its generated view because
 the C ABI has no generic model view.
 
-`scenarios/expected.json` holds the canonical plans from the core spelling
-in the `schema-codegen` tests for Alice’s and Danial’s purchases and Jack’s cancellation. Python, TypeScript
-and Rust expose these bytes offline. C’s offline cell says `live only`.
-On a live run the C runtime captures the direct execution’s canonical
-plan with the same test sink as the models and queries suites. Its direct
-and proxy answers are checked independently. Model answers carry the type,
-IID, fields, deleted flag and role-player IIDs.
+`scenarios/expected.json` holds the canonical plans recorded from the core’s
+spelling of each story. On a live run the test builds of all four SDKs capture
+the plans lowered by the direct child that fires the statement. Each selected
+child has its own label and trace. For races the first actor rotates through
+the SDKs. Repeated attempts and packer claims must have the same plan stack.
+Direct and proxy answers are checked independently. Offline the consumers
+build. The table marks executable stories `live only` because the runtime
+records dispatch lowering and offline inspection emits no capture. Model
+answers carry the type, IID, fields, deleted flag and role-player IIDs.
 
 Danial and Jack each buy a Coke. In the last-Coke race, eight buyers compete
 for one. In the staged checkout, the same eight buyers pay first, take the last
