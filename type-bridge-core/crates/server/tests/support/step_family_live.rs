@@ -33,7 +33,8 @@ entities:
   party: {abstract: true, owns: {name: {}}}
   person: {sub: party, owns: {code: {key: true}, score: {}, tag: {card: {min: 0, max: 3}}}}
   employee: {sub: person, owns: {nick: {}}}
-  company: {sub: party, owns: {cid: {key: true}, score: {}}}
+  organisation: {sub: party}
+  company: {sub: organisation, owns: {cid: {key: true}, score: {}}}
 relations:
   membership: {relates: {member: {}}}
 plays:
@@ -52,7 +53,7 @@ functions:
 const DEFINE: &str = "define attribute code, value string; attribute name, value string;
 attribute score, value integer; attribute tag, value integer; attribute nick, value string; entity party @abstract, owns name;
 entity person sub party, owns code @key, owns score, owns tag @card(0..3); entity employee sub person, owns nick;
-attribute cid, value string; entity company sub party, owns cid @key, owns score; relation membership, relates member; person plays membership:member;
+attribute cid, value string; entity organisation sub party; entity company sub organisation, owns cid @key, owns score; relation membership, relates member; person plays membership:member;
 fun bonus($p: person) -> integer:
 match
   $p has score $s;
@@ -908,6 +909,58 @@ async fn a_keyed_subtype_writes_inherited_ownership() {
         );
     })
     .await
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn step_put_matches_only_the_named_type() {
+    use type_bridge_contract::{
+        query_steps::{Value, put},
+        schema::OwnsFactId,
+    };
+    each_route(async |r| {
+        let write = TransactionKind::Write;
+        let put_field = |target, owner, field, value| {
+            let field = OwnsFactId::new(ty(owner), attr(field)).unwrap();
+            let value = Value::literal(super::text(value).unwrap());
+            put(ty(target), vec![(field, value)], vec![]).0
+        };
+        let employee = Thing::exact(ty("employee")).step();
+        let before = r
+            .run(employee.clone(), TransactionKind::Read)
+            .await
+            .unwrap();
+        let keyed = put_field("person", "person", "code", "C");
+        let program = StepProgram::new(
+            r.installed.shared_match_registry().unwrap(),
+            keyed.record().unwrap(),
+        )
+        .unwrap();
+        let mut tx = r.transaction(write);
+        program.stage(&mut tx, Default::default()).unwrap();
+        let error = tx.commit().await.unwrap_err().diagnostic();
+        assert_eq!(error.code().as_str(), "provider_operation_failed");
+        assert_eq!(error.failure().unwrap().code(), Some("CNT9"));
+        assert_eq!(
+            r.run(employee, TransactionKind::Read).await.unwrap(),
+            before
+        );
+
+        r.db.execute_raw(
+            r#"match $c isa company; insert $c has name "K";"#,
+            TxType::Write,
+        )
+        .await
+        .unwrap();
+        r.run(put_field("organisation", "party", "name", "K"), write)
+            .await
+            .unwrap();
+        for label in ["organisation", "company"] {
+            let query = format!(r#"match $o isa! {label}, has name "K"; select $o;"#);
+            assert_eq!(super::row_count(r.db, &query).await, 1);
+        }
+    })
+    .await;
 }
 
 #[tokio::test]

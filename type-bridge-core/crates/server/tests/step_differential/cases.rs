@@ -121,6 +121,7 @@ pub fn cases(n: usize) -> Vec<Case> {
     let named = [
         Witness("p4", &[Set(Increment), Insert(Literal)], (All, All), Option::None, None, Models),
         Witness("purchase", &[Set(Decrement), Charge, Purchase], (Key, Key), Option::None, None, First),
+        // The literal amount also exists on a named-note; the put creates an exact note.
         Witness("B1", &[Put(Literal)], (All, All), Some(0), None, Models),
         Witness("B2", &[Set(Literal)], (Key, All), Option::None, After, One),
         Witness("B2-keyed-select", &[Link], (All, All), Option::None, None, Select),

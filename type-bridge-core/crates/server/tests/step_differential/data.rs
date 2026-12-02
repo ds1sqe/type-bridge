@@ -44,7 +44,7 @@ pub struct Observation {
 }
 
 pub fn seed() -> Vec<Model> {
-    let mut rows = vec![Model::Note(200), Model::NamedNote("alpha".into(), 41)];
+    let mut rows = vec![Model::Note(200), Model::NamedNote("alpha".into(), 70)];
     for id in 1..=2 {
         rows.push(Model::Item {
             id,

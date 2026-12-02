@@ -1336,11 +1336,12 @@ async fn helper_put_is_one_plan_with_replace_semantics_and_key_races() {
     )
     .await
     .unwrap();
-    assert!(
-        crud.put_entity(&db, &person(&installed, "emp", Some("x@example.test")))
-            .await
-            .is_err()
-    );
+    let error = crud
+        .put_entity(&db, &person(&installed, "emp", Some("x@example.test")))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code().as_str(), "provider_operation_failed");
+    assert_eq!(error.failure().unwrap().code(), Some("CNT9"));
     let employee = db
         .execute_raw(
             r#"match $e isa! employee, has identifier "emp", has email "e@example.test"; select $e;"#,

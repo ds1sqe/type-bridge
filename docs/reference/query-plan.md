@@ -723,9 +723,12 @@ A sorted, selected, grouped, reduced or computed value must read a thing
    `query_plan_expression_optional_input`. Add a presence condition or
    split the statement.
 4. A `put` is a statement of its own. It runs once per distinct
-   combination of the values and players it writes. Field clears and
-   unlinks are terminal writes. `set(stock=3, price=None)` sets stock
-   and then clears price.
+   combination of the values and players it writes.
+   Like `insert`, a `put` writes exactly the named type, so a stored subtype
+   holding the same key causes a key conflict, while a put through a keyless
+   parent inserts a separate thing if only a subtype matches its values.
+   Field clears and unlinks are terminal writes. `set(stock=3, price=None)`
+   sets stock and then clears price.
 5. A write answers one row per distinct combination of the models it
    wrote, read or created. It can narrow that answer with `first` or
    `one`, [count its rows](#write-counts), or reduce over single values.

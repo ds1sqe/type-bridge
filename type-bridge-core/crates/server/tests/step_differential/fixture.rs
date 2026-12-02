@@ -54,7 +54,7 @@ pub async fn reset(db: &Database) {
         "match $s isa sale; delete $s;",
         "match { $e isa item; } or { $e isa buyer; } or { $e isa note; }; delete $e;",
         r#"insert
-        $n isa note, has amount 200; $z isa named-note, has note-key "alpha", has amount 41;
+        $n isa note, has amount 200; $z isa named-note, has note-key "alpha", has amount 70;
         $a isa item, has item-id 1, has price 4, has stock 10, has tag 6, has tag 7;
         $b isa item, has item-id 2, has price 4, has stock 20, has tag 8;
         $_ isa item, has item-id 3;
