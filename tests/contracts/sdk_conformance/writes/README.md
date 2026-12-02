@@ -99,12 +99,21 @@ IID, fields, deleted flag and role-player IIDs.
 Danial and Jack each buy a Coke. In the last-Coke race, eight buyers compete
 for one. In the staged checkout, Jack and Danial pay, take stock and insert their
 orders. Jack’s existing key refuses the third statement (`CNT9`), rolling back
-his charge and stock change. Each race runs 20 rounds per route. Each round starts a fresh pair of
-databases and rotates the buyers across SDKs. The runner releases the staged
-processes together. Each retries a conflict on a fresh transaction up to 20
-attempts. The first buyer’s SDK report holds all answers and attempt counts
-with the fixture’s raw before and after reads. The comparer reconciles orders,
-stock and charges for the round and checks the story for every participating SDK.
+his charge and stock change. Each race runs 20 rounds per route. Each round
+starts a fresh pair of databases and rotates the cast across SDKs. The runner releases the staged
+processes together. Each retries a conflict on a fresh transaction up to 21
+attempts. The first racer’s SDK report holds all answers and attempt counts
+with the fixture’s raw before and after reads. For purchases the comparer
+reconciles orders, stock and charges.
+
+Eight packers each claim the oldest open order until an empty answer or
+a terminal error. The first claim waits for release. In a valid round each
+returned model matches a distinct raw order, all twenty orders are gone, and
+balances and stock are unchanged. On the proxy, each terminal `internal_failure`
+from a binding with a declared wait accounts for exactly one unanswered order.
+A duplicate, a different error or an unexplained gap fails the whole round.
+Only a binding with an accounted-for error across the twenty rounds waits.
+If it returns every claim, its waiting cell fails with `now passes; remove waiting`.
 
 The table reports each SDK and route. A whole story can wait for its named
 product item or phase. Alice’s C lookup currently produces different plan bytes, and her answer

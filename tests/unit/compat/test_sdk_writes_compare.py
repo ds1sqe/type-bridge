@@ -232,6 +232,7 @@ JACK = "jack_cancels_his_order"
 TOGETHER = "danial_and_jack_buy_at_the_same_moment"
 LAST_COKE = "the_last_coke"
 CHECKOUT = "a_checkout_that_fails_at_the_end"
+PACKERS = "packers_take_the_open_orders"
 STORIES, SHOP_PLANS = COMPARE.load_scenarios()
 
 
@@ -284,11 +285,69 @@ def purchase_round(
     return {"before": before, "after": after, "racers": racers, "keys": keys}
 
 
+def packer_round(cast: list[tuple[str, str]], route: str) -> dict[str, Any]:
+    # Start with the same raw order and SDK model that a purchase returns.
+    bought = purchase_round([("python", "danial")], 30, 1)
+    (raw,) = bought["after"]["orders"]
+    (model,) = bought["racers"][0]["answer"][1]
+    keys = bought["keys"]
+    before = copy.deepcopy(bought["before"])
+    after = copy.deepcopy(before)
+    racers = []
+    for sdk, packer in cast:
+        stopped = (
+            {"error": "internal_failure"}
+            if route == "proxy" and sdk != "python"
+            else ["models", []]
+        )
+        racers.append(
+            {
+                "sdk": sdk,
+                "packer": packer,
+                "attempts": 1,
+                "claim_attempts": [1],
+                "answer": ["models", []],
+                "stopped": stopped,
+            }
+        )
+    index = 0
+    for day in ("monday", "tuesday", "wednesday", "thursday", "friday"):
+        for meal in ("breakfast", "lunch", "supper", "picnic"):
+            key = f"{day}-{meal}"
+            iid = f"iid-of-{key}"
+            keys[iid] = key
+            before["orders"].append(dict(raw, iid=iid, order=key))
+            packer = racers[index % len(racers)]
+            if index >= len(racers) or packer["stopped"] == ["models", []]:
+                snapshot = copy.deepcopy(model)
+                snapshot.update(iid=iid, deleted=True)
+                snapshot["fields"]["order-id"] = key
+                packer["answer"][1].append(snapshot)
+                packer["claim_attempts"].append(1)
+            index += 1
+    return {"before": before, "after": after, "keys": keys, "racers": racers}
+
+
+def duplicate_packed_order(report: dict[str, Any]) -> None:
+    first, second, *_ = report["scenarios"][PACKERS]["direct"]["4"]["racers"]
+    second["answer"][1].append(first["answer"][1][0])
+    second["claim_attempts"].append(1)
+
+
+def lose_packed_order(report: dict[str, Any]) -> None:
+    cast = COMPARE.race_cast(STORIES[PACKERS]["cast"], 4)
+    clean = packer_round(cast, "direct")
+    report["scenarios"][PACKERS]["proxy"]["4"] = clean
+    packer = clean["racers"][0]
+    packer["answer"][1].pop(0)
+    packer["claim_attempts"].pop()
+
+
 def shop_report(binding: str) -> dict[str, Any]:
     scenarios: dict[str, Any] = dict.fromkeys(STORIES, {})
     for name, plans in SHOP_PLANS.items():
         story = STORIES[name]
-        if binding == "c":
+        if "c.plan_bytes" in story["waiting"] and binding == "c":
             plan = bytes.fromhex(plans[0]).replace(
                 b'"include_subtypes":true', b'"include_subtypes":false', 1
             )
@@ -300,7 +359,11 @@ def shop_report(binding: str) -> dict[str, Any]:
                 cast = COMPARE.race_cast(story["cast"], number)
                 if cast[0][0] == binding:
                     for route in COMPARE.TRANSPORTS:
-                        entry.setdefault(route, {})[str(number)] = purchase_round(
+                        rounds = entry.setdefault(route, {})
+                        if name == PACKERS:
+                            rounds[str(number)] = packer_round(cast, route)
+                            continue
+                        rounds[str(number)] = purchase_round(
                             cast,
                             stock=1 if name == LAST_COKE else 30,
                             winners=story["answer"]["winners"],
@@ -364,6 +427,18 @@ def shop_report(binding: str) -> dict[str, Any]:
             "now passes; remove waiting",
         ),
         (ALICE, lambda report: report["scenarios"].pop(ALICE), "proxy", "missing scenario"),
+        (
+            PACKERS,
+            duplicate_packed_order,
+            "direct",
+            "round 4: monday-breakfast answered to both danial and jack",
+        ),
+        (
+            PACKERS,
+            lose_packed_order,
+            "proxy",
+            "round 4: unanswered orders ['monday-breakfast'], 0 internal_failure errors",
+        ),
         (
             CHECKOUT,
             lambda report: next(

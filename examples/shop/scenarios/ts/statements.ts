@@ -38,3 +38,7 @@ export function checks_out_a_coke(buyer: string) {
     }),
   ] as const;
 }
+
+export function takes_the_oldest_open_order() {
+  return OrderLine.all().sort(OrderLine.placedAt).limit(1).delete();
+}

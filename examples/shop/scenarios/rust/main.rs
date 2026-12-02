@@ -11,6 +11,9 @@ use type_bridge::{
 
 mod statements;
 
+// One loss per competing commit. With at most 20 open orders, a 21st conflict has no winner.
+const MAX_ATTEMPTS: usize = 21;
+
 fn model_snapshot(
     model: impl IntoHydratedSnapshot,
     deleted: bool,
@@ -67,10 +70,11 @@ async fn race(
     first: Option<&PaymentAndStock>,
     statement: Rows<OrderLine, Write, AppSchema>,
     racing: bool,
+    wait: bool,
 ) -> Result<Value, Box<dyn std::error::Error>> {
-    for attempt in 1..=20 {
+    for attempt in 1..=MAX_ATTEMPTS {
         if racing {
-            eprintln!("attempt");
+            eprintln!("{}", if attempt == 1 { "attempt" } else { "retry" });
         }
         let mut tx = db.write_transaction().await?;
         if let Some((pay, take)) = first {
@@ -78,7 +82,7 @@ async fn race(
             tx.stage(take.clone())?;
         }
         let bought = tx.stage(statement.clone())?;
-        if racing && attempt == 1 {
+        if wait && attempt == 1 {
             println!("ready");
             io::stdout().flush()?;
             let mut line = String::new();
@@ -91,7 +95,7 @@ async fn race(
             Ok(()) => return model_answer(bought.result()?),
             Err(error)
                 if racing
-                    && attempt < 20
+                    && attempt < MAX_ATTEMPTS
                     && error.retry_safe()
                     && matches!(
                         error.failure(),
@@ -126,7 +130,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = env::args().skip(1);
     let name = arguments.next();
     let buyer = arguments.next().ok_or("Missing buyer")?;
+    let packing = name.as_deref() == Some("takes_the_oldest_open_order");
     let (first, statement) = match name.as_deref() {
+        Some("takes_the_oldest_open_order") => (None, statements::takes_the_oldest_open_order()),
         Some("buys_a_coke") => (None, statements::buys_a_coke(&buyer)),
         Some("cancels_an_order") => (None, statements::cancels_an_order(&buyer)),
         Some("checks_out_a_coke") => {
@@ -181,7 +187,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             let racing = arguments.next().as_deref() == Some("race");
             if racing || first.is_some() {
-                race(&db, first.as_ref(), statement, racing).await?
+                let mut wait = racing;
+                loop {
+                    let answer =
+                        match race(&db, first.as_ref(), statement.clone(), racing, wait).await {
+                            Ok(answer) => answer,
+                            Err(error)
+                                if packing
+                                    && racing
+                                    && error.downcast_ref::<type_bridge::Error>().is_some_and(
+                                        |error| error.code().as_str() == "internal_failure",
+                                    ) =>
+                            {
+                                break json!({"error": "internal_failure"});
+                            }
+                            Err(error) => return Err(error),
+                        };
+                    if !packing || !racing || answer[1].as_array().is_none_or(Vec::is_empty) {
+                        break answer;
+                    }
+                    println!("{answer}");
+                    wait = false;
+                }
             } else {
                 model_answer(db.write(statement).await?)?
             }

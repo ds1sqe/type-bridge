@@ -31,6 +31,8 @@ SUITE = "tests/contracts/sdk_conformance/writes"
 BINDINGS = ("python", "node", "rust", "c")
 TRANSPORTS = ("direct", "proxy")
 RACE_ROUNDS = 20
+# One loss per competing commit. With at most 20 open orders, a 21st conflict has no winner.
+MAX_ATTEMPTS = 21
 REPORT_FORMAT = "typebridge.sdk-writes-report/v1"
 SUMMARY_FORMAT = "typebridge.sdk-writes-comparison/v1"
 REPORT_KEYS = {"format", "binding", "program", "semantic_profile", "plans", "results", "observed"}
@@ -211,6 +213,20 @@ def books_balance(before: dict, after: dict) -> str | None:
     return None
 
 
+def order_model(order: dict, *, deleted: bool) -> dict:
+    return {
+        "type": "order-line",
+        "deleted": deleted,
+        "key": order["order"],
+        "fields": {
+            "order-id": order["order"],
+            "quantity": order["quantity"],
+            "placed-at": order["placed-at"].removesuffix(".000000000"),
+        },
+        "roles": {"buyer": order["buyer"], "seller": order["store"], "product": order["item"]},
+    }
+
+
 def buying_round(story: dict, cast: list[tuple[str, str]], result: dict) -> str | None:
     racers = result["racers"]
     if [(r["sdk"], r["buyer"]) for r in racers] != cast:
@@ -218,7 +234,7 @@ def buying_round(story: dict, cast: list[tuple[str, str]], result: dict) -> str 
     refused = story["answer"].get("refused")
     winners = set()
     for racer in racers:
-        if "error" in racer or not 1 <= racer["attempts"] <= 20:
+        if "error" in racer or not 1 <= racer["attempts"] <= MAX_ATTEMPTS:
             return f"{racer['buyer']} after {racer['attempts']} attempts: {racer.get('error', 'invalid attempt count')}"
         if racer["buyer"] == refused:
             if racer["answer"] != ["failure", story["answer"]["failure"]]:
@@ -251,22 +267,7 @@ def buying_round(story: dict, cast: list[tuple[str, str]], result: dict) -> str 
             continue
         key = f"{buyer}s-coke"
         order = orders[key]
-        expected = [
-            "models",
-            [
-                {
-                    "type": "order-line",
-                    "deleted": False,
-                    "key": key,
-                    "fields": {
-                        "order-id": key,
-                        "quantity": order["quantity"],
-                        "placed-at": order["placed-at"].removesuffix(".000000000"),
-                    },
-                    "roles": {"buyer": buyer, "seller": order["store"], "product": order["item"]},
-                }
-            ],
-        ]
+        expected = ["models", [order_model(order, deleted=False)]]
         if (
             order["buyer"] != buyer
             or order["quantity"] != 1
@@ -279,24 +280,95 @@ def buying_round(story: dict, cast: list[tuple[str, str]], result: dict) -> str 
     return None
 
 
-def race_problems(name: str, story: dict, bindings: dict, route: str) -> dict[str, str]:
+def packing_round(
+    story: dict, cast: list[tuple[str, str]], result: dict, route: str, gaps: set[str]
+) -> str | None:
+    before, after = result["before"], result["after"]
+    unchanged = {field: before[field] for field in ("balances", "shelf", "drinks")}
+    if after != unchanged | story["state"]:
+        return "open orders remain or other shop state changed"
+    orders = {row["order"]: row for row in before["orders"]}
+    if len(orders) != story["answer"]["open_orders"] or len(orders) != len(before["orders"]):
+        return "wrong number of distinct open orders before packing"
+    racers = result["racers"]
+    if [(r["sdk"], r["packer"]) for r in racers] != cast:
+        return "missing or incorrect packers"
+
+    owners: dict[str, str] = {}
+    failed = []
+    for racer in racers:
+        packer, sdk = racer["packer"], racer["sdk"]
+        if "error" in racer:
+            return f"{packer}: {racer['error']}"
+        match named_answer(racer["answer"], result["keys"]):
+            case ["models", list() as models]:
+                pass
+            case invalid:
+                return f"{packer} returned an invalid model answer: {invalid!r}"
+        for raw, model in zip(racer["answer"][1], models, strict=True):
+            key = model["key"]
+            if key in owners:
+                return f"{key} answered to both {owners[key]} and {packer}"
+            if (
+                key not in orders
+                or raw["iid"] != orders[key]["iid"]
+                or canonical_json_bytes(model)
+                != canonical_json_bytes(order_model(orders[key], deleted=True))
+            ):
+                return f"{packer}'s answer for {key} differs from the open order"
+            owners[key] = packer
+        if (
+            racer["stopped"] == {"error": "internal_failure"}
+            and f"{sdk}.{route}" in story["waiting"]
+        ):
+            failed.append(sdk)
+        elif racer["stopped"] != ["models", []]:
+            return f"{packer} stopped with {racer['stopped']!r}"
+        attempts = racer["claim_attempts"]
+        if (
+            len(attempts) != len(models) + 1
+            or not all(1 <= n <= MAX_ATTEMPTS for n in attempts)
+            or max(attempts) != racer["attempts"]
+        ):
+            return f"{packer} reported invalid claim attempts"
+    missing = sorted(orders.keys() - owners.keys())
+    if len(missing) != len(failed):
+        return f"unanswered orders {missing}, {len(failed)} internal_failure errors"
+    gaps.update(failed)
+    return None
+
+
+def race_problems(
+    name: str, story: dict, bindings: dict, route: str
+) -> tuple[dict[str, str], set[str]]:
     problems = {}
+    gaps: set[str] = set()
     for number in range(1, RACE_ROUNDS + 1):
         cast = race_cast(story["cast"], number)
         owner = bindings[cast[0][0]]["scenarios"]
         try:
             result = owner[name][route][str(number)]
-            problem = buying_round(story, cast, result)
+            problem = (
+                packing_round(story, cast, result, route, gaps)
+                if story["statement"] == "takes_the_oldest_open_order"
+                else buying_round(story, cast, result)
+            )
         except (KeyError, TypeError, ValueError, AttributeError) as error:
             problem = f"missing or invalid round evidence ({error})"
         if problem:
             for sdk, _ in cast:
                 problems.setdefault(sdk, f"round {number}: {problem}")
-    return problems
+    return problems, gaps
 
 
 def scenario_cell(
-    name: str, story: Any, plans: Any, report: Any, route: str, race_problem: str | None = None
+    name: str,
+    story: Any,
+    plans: Any,
+    report: Any,
+    route: str,
+    race_problem: str | None = None,
+    missed_claim: bool = False,
 ) -> str:
     sdk = report["binding"]
     if name not in report["scenarios"]:
@@ -313,6 +385,7 @@ def scenario_cell(
     if route != "offline" and story.get("race"):
         if race_problem:
             return f"FAIL ({race_problem})"
+        checks.append((not missed_claim, "unanswered claim", waiting.get(f"{sdk}.{route}")))
     elif route != "offline":
         if route not in actual:
             return "FAIL (missing answer)"
@@ -403,8 +476,9 @@ def compare_scenarios(reports: list[LoadedJson], *, live: bool, root: Path) -> d
         for sdk in BINDINGS:
             cells = []
             for route in routes:
+                errors, gaps = problems.get(route, ({}, set()))
                 status = scenario_cell(
-                    name, story, plans, bindings[sdk], route, problems.get(route, {}).get(sdk)
+                    name, story, plans, bindings[sdk], route, errors.get(sdk), sdk in gaps
                 )
                 cells.append(status)
                 if status.startswith("FAIL"):

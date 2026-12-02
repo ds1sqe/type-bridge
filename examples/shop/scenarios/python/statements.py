@@ -42,3 +42,8 @@ def checks_out_a_coke(buyer: str):
             seller=store,
         ),
     )
+
+
+def takes_the_oldest_open_order():
+    order = OrderLine.all()
+    return order.sort(order.placed_at).limit(1).delete()

@@ -75,3 +75,18 @@ static type_bridge_status_t cancels_an_order(type_bridge_plan_builder_t *plan, c
   *count = 1;
   return TYPE_BRIDGE_STATUS_OK;
 }
+
+static type_bridge_status_t takes_the_oldest_open_order(type_bridge_plan_builder_t *plan,
+                                                         tb_step_t *steps, size_t *count) {
+  tb_writes_order_line_handle_t order;
+  uint32_t placed_at, ascending = TYPE_BRIDGE_PLAN_STEP_ASCENDING;
+  TRY(tb_writes_order_line_all(plan, &order));
+  TRY(tb_writes_order_line_rows(plan, order, &steps[0]));
+  TRY(type_bridge_plan_datetime_step_value(plan, tb_writes_order_line_plan_placed_at(plan, order),
+                                           &placed_at));
+  TRY(type_bridge_plan_step_sort(plan, steps[0], &placed_at, &ascending, 1, &steps[0]));
+  TRY(type_bridge_plan_step_limit(plan, steps[0], 1, &steps[0]));
+  TRY(tb_writes_order_line_delete(plan, order, &steps[1]));
+  *count = 2;
+  return TYPE_BRIDGE_STATUS_OK;
+}

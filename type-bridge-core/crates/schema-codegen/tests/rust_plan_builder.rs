@@ -457,6 +457,29 @@ fn a_checkout_that_fails_at_the_end() {
     );
 }
 
+fn takes_the_oldest_open_order() -> Step {
+    use type_bridge_contract::{
+        id::{AttributeId, TypeId, TypeKind},
+        query_plan::OrderDirection,
+        query_steps::Thing,
+    };
+    let order = Thing::subtypes(TypeId::new(TypeKind::Relation, "order-line").unwrap());
+    let placed_at = order.field(AttributeId::new("placed-at").unwrap());
+    order
+        .step()
+        .sort(vec![(placed_at, OrderDirection::Ascending)])
+        .limit(1)
+        .delete(&order)
+}
+
+#[test]
+fn packers_take_the_open_orders() {
+    check_shop_plan(
+        "packers_take_the_open_orders",
+        [takes_the_oldest_open_order()],
+    );
+}
+
 #[test]
 fn jack_cancels_his_order() {
     check_shop_plan("jack_cancels_his_order", [cancels_an_order("jack")]);

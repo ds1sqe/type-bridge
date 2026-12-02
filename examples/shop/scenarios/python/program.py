@@ -9,6 +9,9 @@ from type_bridge import TypeBridgeError
 from type_bridge.model_values import Model
 from type_bridge.steps import Plan, StepConnection
 
+# One loss per competing commit. With at most 20 open orders, a 21st conflict has no winner.
+MAX_ATTEMPTS = 21
+
 
 def model_snapshot(model: Model) -> dict[str, object]:
     fields = {}
@@ -29,19 +32,23 @@ def model_snapshot(model: Model) -> dict[str, object]:
 
 
 def race[T](
-    database: StepConnection, first: tuple[Plan[object], ...], statement: Plan[T], racing: bool
+    database: StepConnection,
+    first: tuple[Plan[object], ...],
+    statement: Plan[T],
+    racing: bool,
+    wait: bool,
 ) -> T:
     attempt = 0
     while True:
         attempt += 1
         if racing:
-            print("attempt", file=sys.stderr)
+            print("attempt" if attempt == 1 else "retry", file=sys.stderr)
         try:
             with database.write() as tx:
                 for step in first:
                     tx.stage(step)
                 pending = tx.stage(statement)
-                if racing and attempt == 1:
+                if wait and attempt == 1:
                     print("ready", flush=True)
                     if sys.stdin.readline() != "\n":
                         raise RuntimeError("race release missing")
@@ -50,14 +57,17 @@ def race[T](
             if (
                 not racing
                 or not (error.failure and error.failure.reason == "conflict" and error.retry_safe)
-                or attempt == 20
+                or attempt == MAX_ATTEMPTS
             ):
                 raise
 
 
 def main() -> None:
     name, buyer, route, *mode = sys.argv[1:]
-    action = getattr(statements, name)(buyer)
+    packing = name == "takes_the_oldest_open_order"
+    action = (
+        statements.takes_the_oldest_open_order() if packing else getattr(statements, name)(buyer)
+    )
     first, statement = (action[:-1], action[-1]) if isinstance(action, tuple) else ((), action)
     if route == "plans":
         print(
@@ -83,13 +93,22 @@ def main() -> None:
             )
         )
     racing = mode == ["race"]
+    wait = racing
     try:
-        models = (
-            race(database, first, statement, racing)
-            if racing or first
-            else database.write(statement)
-        )
+        while True:
+            models = (
+                race(database, first, statement, racing, wait)
+                if racing or first
+                else database.write(statement)
+            )
+            print(json.dumps(["models", [model_snapshot(model) for model in models]]))
+            if not (racing and packing and models):
+                return
+            wait = False
     except TypeBridgeError as error:
+        if packing and racing and error.code == "internal_failure":
+            print(json.dumps({"error": error.code}))
+            return
         if not (racing or first) or not error.failure or error.failure.reason != "unique":
             raise
         print(
@@ -97,8 +116,6 @@ def main() -> None:
                 ["failure", {"code": error.failure.code, "op_index": error.failure.op_index}]
             )
         )
-        return
-    print(json.dumps(["models", [model_snapshot(model) for model in models]]))
 
 
 if __name__ == "__main__":

@@ -1319,12 +1319,13 @@ async def race_buyers(
     environment: dict[str, str],
     capture: dict[str, str],
 ) -> list[dict[str, Any]]:
+    packing = statement == "takes_the_oldest_open_order"
     ready = asyncio.Barrier(len(cast))
 
     async def buy(sdk: str, buyer: str) -> dict[str, Any]:
         command, cwd, extra = programs[sdk]
         settings = environment | extra | (capture if (sdk, buyer) == cast[0] else {})
-        result: dict[str, Any] = {"sdk": sdk, "buyer": buyer}
+        result: dict[str, Any] = {"sdk": sdk, "packer" if packing else "buyer": buyer}
         with tempfile.TemporaryFile() as errors:
             process = None
             try:
@@ -1349,7 +1350,25 @@ async def race_buyers(
                     output, _ = await process.communicate(b"\n")
                     if process.returncode:
                         raise RunnerError(f"racer exited {process.returncode}")
-                    result["answer"] = json.loads(output)
+                    if packing:
+                        claims = [json.loads(line) for line in output.splitlines()]
+                        if not claims:
+                            raise RunnerError("missing final claim")
+                        result["stopped"] = claims.pop()
+                        models = []
+                        for claim in claims:
+                            if not (
+                                isinstance(claim, list)
+                                and len(claim) == 2
+                                and claim[0] == "models"
+                                and isinstance(claim[1], list)
+                                and len(claim[1]) == 1
+                            ):
+                                raise RunnerError(f"expected one order per claim, got {claim!r}")
+                            models.extend(claim[1])
+                        result["answer"] = ["models", models]
+                    else:
+                        result["answer"] = json.loads(output)
             except (
                 OSError,
                 TimeoutError,
@@ -1367,9 +1386,17 @@ async def race_buyers(
                     await process.communicate()
             errors.seek(0)
             lines = errors.read().decode(errors="replace").splitlines()
-            result["attempts"] = lines.count("attempt")
+            attempts: list[int] = []
+            for line in lines:
+                if line == "attempt":
+                    attempts.append(1)
+                elif line == "retry" and attempts:
+                    attempts[-1] += 1
+            result["attempts"] = max(attempts, default=0)
+            if packing:
+                result["claim_attempts"] = attempts
             if "error" in result:
-                detail = "\n".join(line for line in lines if line != "attempt")
+                detail = "\n".join(line for line in lines if line not in ("attempt", "retry"))
                 if detail:
                     result["error"] += ": " + detail[-2000:]
         return result

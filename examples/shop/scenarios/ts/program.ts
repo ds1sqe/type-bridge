@@ -4,6 +4,9 @@ import { connect, connectProxy, DirectConnectionPolicy } from "./index.js";
 import type { CompleteFacet } from "./runtime.js";
 import * as statements from "./statements.js";
 
+// One loss per competing commit. With at most 20 open orders, a 21st conflict has no winner.
+const MAX_ATTEMPTS = 21;
+
 function modelSnapshot(model: CompleteFacet<string>) {
   const fields: Record<string, unknown> = {};
   const roles: Record<string, unknown> = {};
@@ -22,7 +25,8 @@ function modelSnapshot(model: CompleteFacet<string>) {
 
 const [name, buyer, route, mode] = process.argv.slice(2);
 if (!Object.hasOwn(statements, name!)) throw new Error(`Missing statement ${name}`);
-const action = statements[name as keyof typeof statements](buyer!);
+const packing = name === "takes_the_oldest_open_order";
+const action = packing ? statements.takes_the_oldest_open_order() : statements[name as keyof typeof statements](buyer!);
 const [first, statement] = "length" in action
   ? [[action[0], action[1]], action[2]] as const
   : [[], action] as const;
@@ -42,14 +46,14 @@ if (route === "plans") {
       ));
   const racing = mode === "race";
   try {
-    async function race() {
+    async function race(wait: boolean) {
       for (let attempt = 1; ; attempt++) {
-        if (racing) console.error("attempt");
+        if (racing) console.error(attempt === 1 ? "attempt" : "retry");
         try {
           const [models] = await database.write(tx => {
             for (const step of first) tx.stage<unknown>(step);
             const bought = tx.stage(statement);
-            if (racing && attempt === 1) {
+            if (wait && attempt === 1) {
               writeSync(1, "ready\n");
               const line = new Uint8Array(1);
               if (readSync(0, line, 0, 1, null) !== 1 || line[0] !== 10) throw Error("race release missing");
@@ -58,14 +62,21 @@ if (route === "plans") {
           });
           return models;
         } catch (error) {
-          if (!racing || !(error instanceof TypeBridgeError && error.failure?.reason === "conflict" && error.retrySafe) || attempt === 20) throw error;
+          if (!racing || !(error instanceof TypeBridgeError && error.failure?.reason === "conflict" && error.retrySafe) || attempt === MAX_ATTEMPTS) throw error;
         }
       }
     }
-    const models = racing || first.length ? await race() : await database.write(statement);
-    console.log(JSON.stringify(["models", models.map(modelSnapshot)]));
+    let wait = racing;
+    for (;;) {
+      const models = racing || first.length ? await race(wait) : await database.write(statement);
+      console.log(JSON.stringify(["models", models.map(modelSnapshot)]));
+      if (!racing || !packing || !models.length) break;
+      wait = false;
+    }
   } catch (error) {
-    if ((racing || first.length) && error instanceof TypeBridgeError && error.failure?.reason === "unique") {
+    if (packing && racing && error instanceof TypeBridgeError && error.code === "internal_failure") {
+      console.log(JSON.stringify({ error: error.code }));
+    } else if ((racing || first.length) && error instanceof TypeBridgeError && error.failure?.reason === "unique") {
       console.log(JSON.stringify(["failure", { code: error.failure.code, op_index: error.failure.opIndex }]));
     } else {
       if (!(error instanceof Error && "code" in error)) throw error;

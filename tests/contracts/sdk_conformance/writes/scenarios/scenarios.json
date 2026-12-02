@@ -238,7 +238,8 @@
     },
     "packers_take_the_open_orders": {
       "statement": "takes_the_oldest_open_order",
-      "cast": [],
+      "cast": ["danial", "jack", "mina", "noor", "iris", "owen", "priya", "rosa"],
+      "race": true,
       "given": "Twenty open orders have distinct placement times. Eight packers are ready.",
       "when": "Each packer claims the oldest open order until none remains.",
       "then": "Each order goes to one packer.",
@@ -271,10 +272,9 @@
           "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"party-coke\", has quantity 1, has placed-at 2026-12-02T09:19:00;"
         ]
       ],
-      "answer": "Twenty distinct deleted orders.",
-      "state": "No open orders remain.",
+      "answer": {"open_orders": 20},
+      "state": {"orders": []},
       "waiting": {
-        "scenario": "phase 3: racers of all four SDKs",
         "node.proxy": "core lane merge: proxy delete commits but loses its answer",
         "rust.proxy": "core lane merge: proxy delete commits but loses its answer",
         "c.proxy": "core lane merge: proxy delete commits but loses its answer"

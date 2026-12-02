@@ -56,3 +56,11 @@ pub fn checks_out_a_coke(buyer: &str) -> Checkout {
         ),)),
     )
 }
+
+pub fn takes_the_oldest_open_order() -> Rows<OrderLine, Write, AppSchema> {
+    let order = OrderLine::all();
+    plan((
+        order.clone().sort(OrderLine::PLACED_AT).limit(1),
+        order.delete(),
+    ))
+}
