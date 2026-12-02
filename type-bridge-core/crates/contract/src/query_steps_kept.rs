@@ -19,7 +19,7 @@ impl Reads {
         for column in columns {
             match column {
                 Column::Model(thing) | Column::Optional(thing) => self.things.push(thing.clone()),
-                Column::Value(value) => self.values.push((value.clone(), FieldRead::Selected)),
+                Column::Value(value) => self.values.push((value.clone(), FieldRead::Scalar)),
                 Column::Collect(_) => {}
             }
         }
@@ -69,7 +69,7 @@ impl Reads {
             Stage::Sort(terms) => reads.values.extend(
                 terms
                     .iter()
-                    .map(|(value, _)| (value.clone(), FieldRead::Sort)),
+                    .map(|(value, _)| (value.clone(), FieldRead::Scalar)),
             ),
             Stage::Set(thing, fields) => {
                 reads.things.push(thing.clone());
@@ -280,7 +280,7 @@ impl Flatten {
 
     pub(super) fn sort_operand(&mut self, value: &Value) -> Result<BindingId, Diagnostic> {
         binding_of(
-            self.read_operand(value, FieldRead::Sort)?,
+            self.read_operand(value, FieldRead::Scalar)?,
             "a sort key must read a thing",
         )
     }

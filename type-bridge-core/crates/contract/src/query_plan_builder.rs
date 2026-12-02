@@ -43,9 +43,8 @@ mod canonical;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum FieldRead {
     Required,
-    Selected,
     GroupKey,
-    Sort,
+    Scalar,
     Reducer,
 }
 
