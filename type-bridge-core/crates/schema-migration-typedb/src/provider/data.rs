@@ -156,7 +156,7 @@ impl TypeDbMigrationProvider {
             .await
             .map_err(map_orm_error)
             .map_err(definitely_aborted)?;
-        let mutation = await_interruptible_operation(control, async {
+        let present = await_interruptible_operation(control, async {
             let current = state(manifest, step)?;
             self.observe_in_transaction(&mut tx, lease, current, current)
                 .await?;
@@ -176,28 +176,36 @@ impl TypeDbMigrationProvider {
                     "data transaction lost its managed fence",
                 ));
             }
+            marker.present(&mut tx).await
+        })
+        .await;
+        let mutation = async {
             let forward = direction == DataStepDirection::Forward;
-            if marker.present(&mut tx).await? == forward {
+            if present? == forward {
                 return Ok(());
             }
             match program(step, direction)? {
                 DataProgram::Plan { plan } => {
                     let limits = type_bridge_orm::QueryExecutionResourceLimits::default();
-                    tx.execute_plans(
-                        std::slice::from_ref(plan.as_ref()),
-                        &limits,
-                        &type_bridge_orm::AnswerCancellation::default(),
-                        type_bridge_orm::QueryExecutionDeadline::for_limits(limits),
-                    )
-                    .await
-                    .map_err(map_orm_error)?;
+                    await_interruptible_operation(control, async {
+                        tx.execute_plans(
+                            std::slice::from_ref(plan.as_ref()),
+                            &limits,
+                            &type_bridge_orm::AnswerCancellation::default(),
+                            type_bridge_orm::QueryExecutionDeadline::for_limits(limits),
+                        )
+                        .await
+                        .map_err(map_orm_error)
+                    })
+                    .await?;
                 }
                 DataProgram::Typeql { text } => {
-                    tx.query(text).await.map_err(map_orm_error)?;
+                    await_interruptible_operation(control, async {
+                        tx.query(text).await.map_err(map_orm_error)
+                    })
+                    .await?;
                 }
                 DataProgram::User { step_id } => {
-                    // The outer interruptible step owns this signal: dropping
-                    // its future on cancellation also wakes provider cleanup.
                     struct CancelOnDrop(type_bridge_orm::AnswerCancellation);
                     impl Drop for CancelOnDrop {
                         fn drop(&mut self) {
@@ -209,8 +217,8 @@ impl TypeDbMigrationProvider {
                         || type_bridge_orm::QueryExecutionDeadline::from_timeout_milliseconds(0),
                         type_bridge_orm::QueryExecutionDeadline::from_instant,
                     );
-                    let borrowed = tx
-                        .borrow_migration_context(
+                    let borrowed = await_interruptible_operation(control, async {
+                        tx.borrow_migration_context(
                             &self.binding.managed_database,
                             lease.scope().managed_scope_id(),
                             lease.fence().get(),
@@ -219,26 +227,37 @@ impl TypeDbMigrationProvider {
                             deadline,
                         )
                         .await
-                        .map_err(map_orm_error)?;
-                    let result = self
-                        .user_steps
-                        .execute(step_id, direction, borrowed.context().clone())
-                        .await;
-                    let restored = borrowed.finish().await.map_err(map_orm_error);
-                    result?;
-                    restored?;
+                        .map_err(map_orm_error)
+                    })
+                    .await?;
+                    let context = borrowed.context().clone();
+                    let mut finish = std::pin::pin!(borrowed.finish());
+                    let result = await_interruptible_operation(control, async {
+                        let callback = self.user_steps.execute(step_id, direction, context).await;
+                        let restored = finish.as_mut().await.map_err(map_orm_error);
+                        Ok(callback.and(restored))
+                    })
+                    .await;
+                    match result {
+                        Ok(completed) => completed?,
+                        Err(interrupted) => {
+                            // Only the provider's lease return survives the interrupt.
+                            drop(cancellation);
+                            let _ = finish.await;
+                            return Err(interrupted);
+                        }
+                    }
                 }
             }
-            control.check()?;
             let write = crate::data_plan::write_data_marker(&marker.fields(), forward)?;
-            if matched_count(&mut tx, &write).await? != 1 {
+            if await_interruptible_operation(control, matched_count(&mut tx, &write)).await? != 1 {
                 return Err(Diagnostic::new(
                     ErrorCode::MIGRATION_DATA_MARKER_WRITE,
                     "data marker mutation did not affect exactly one marker",
                 ));
             }
             Ok(())
-        })
+        }
         .await;
         if let Err(error) = mutation {
             let error = finish_provider_data_guard::<()>(&mut tx, Err(error), "atomic data step")

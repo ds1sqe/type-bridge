@@ -1364,6 +1364,12 @@ async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
     let runner = runner.with_user_steps(users);
     let holder = LeaseHolderId::new("data-runner").unwrap();
     let approval = MigrationApplyApproval::for_manifest(&data).unwrap();
+    let count = |rows: type_bridge_orm::session::backend::QueryResult| match rows {
+        type_bridge_orm::session::backend::QueryResult::Documents(rows)
+        | type_bridge_orm::session::backend::QueryResult::Rows(rows) => rows.len(),
+        other => panic!("unexpected answer {other:?}"),
+    };
+    let query = "match $p isa data-person; fetch { \"iid\": iid($p) };";
     if checkpoint_gap {
         use type_bridge_schema_migration::{
             MigrationExecutionJournal, MigrationExecutionProvider, MigrationLeaseStore,
@@ -1443,51 +1449,94 @@ async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
         .unwrap();
         store.record_data_event(&lease, event).await.unwrap();
         if program_kind == 3 {
-            let cancellation = type_bridge_schema_migration::MigrationCancellation::default();
-            let signal = cancellation.clone();
-            let mut callbacks = type_bridge_schema_migration_typedb::MigrationUserSteps::default();
-            let escaped = Arc::new(std::sync::Mutex::new(None));
-            let retained = Arc::clone(&escaped);
-            callbacks
-                .register(MigrationStepId::new("seed-person").unwrap(), move |tx| {
-                    let signal = signal.clone();
-                    let retained = Arc::clone(&retained);
-                    async move {
-                        *retained.lock().unwrap() = Some(tx.clone());
-                        tx.execute_query("insert $p isa data-person;")
-                            .await
-                            .unwrap();
-                        signal.cancel();
-                        std::future::pending().await
-                    }
-                })
-                .unwrap();
-            let provider = provider.with_user_steps(callbacks);
-            let control = type_bridge_schema_migration::MigrationExecutionControl::new(
-                cancellation,
-                None,
-                Default::default(),
-            );
-            let failure = provider
-                .execute_data_step(
-                    &lease,
-                    &data,
-                    step,
-                    type_bridge_schema_migration::DataStepDirection::Forward,
-                    &control,
-                )
-                .await
-                .unwrap_err();
-            assert_eq!(
-                failure.certainty(),
-                type_bridge_schema_migration::GroupCommitCertainty::DefinitelyAborted
-            );
-            assert_eq!(
-                failure.diagnostic().code().as_str(),
-                "migration_execution_cancelled"
-            );
-            let saved = escaped.lock().unwrap().take().unwrap();
-            assert!(saved.query("insert $p isa data-person;").await.is_err());
+            let mut provider = provider;
+            for stage in [None, Some(Arc::new(delete_one_after_first_person(&schema)))] {
+                let cancellation = type_bridge_schema_migration::MigrationCancellation::default();
+                let signal = cancellation.clone();
+                let mut callbacks =
+                    type_bridge_schema_migration_typedb::MigrationUserSteps::default();
+                let escaped = Arc::new(std::sync::Mutex::new(None));
+                let retained = Arc::clone(&escaped);
+                callbacks
+                    .register(MigrationStepId::new("seed-person").unwrap(), move |tx| {
+                        let signal = signal.clone();
+                        let retained = Arc::clone(&retained);
+                        let stage = stage.clone();
+                        async move {
+                            *retained.lock().unwrap() = Some(tx.clone());
+                            tx.execute_query("insert $p isa data-person;")
+                                .await
+                                .unwrap();
+                            if let Some(stage) = stage {
+                                // SDK callback workers can outlive the future awaiting them.
+                                tokio::spawn(async move {
+                                    let (limits, stop, deadline) =
+                                        tx.step_execution_budget().unwrap();
+                                    let mut write =
+                                        std::pin::pin!(stage.execute(&tx, limits, &stop, deadline));
+                                    let first_poll = std::future::poll_fn(|cx| {
+                                        std::task::Poll::Ready(write.as_mut().poll(cx))
+                                    })
+                                    .await;
+                                    assert!(
+                                        first_poll.is_pending(),
+                                        "expected an in-flight TypeDB write"
+                                    );
+                                    tokio::spawn(async move { signal.cancel() });
+                                    stop.cancelled().await;
+                                    let _ = write.await;
+                                })
+                                .await
+                                .unwrap();
+                            } else {
+                                signal.cancel();
+                            }
+                            std::future::pending().await
+                        }
+                    })
+                    .unwrap();
+                provider = provider.with_user_steps(callbacks);
+                let control = type_bridge_schema_migration::MigrationExecutionControl::new(
+                    cancellation,
+                    None,
+                    Default::default(),
+                );
+                let failure = provider
+                    .execute_data_step(
+                        &lease,
+                        &data,
+                        step,
+                        type_bridge_schema_migration::DataStepDirection::Forward,
+                        &control,
+                    )
+                    .await
+                    .unwrap_err();
+                assert_eq!(
+                    failure.certainty(),
+                    type_bridge_schema_migration::GroupCommitCertainty::DefinitelyAborted
+                );
+                assert_eq!(
+                    failure.diagnostic().code().as_str(),
+                    "migration_execution_cancelled"
+                );
+                let saved = escaped.lock().unwrap().take().unwrap();
+                assert!(saved.query("insert $p isa data-person;").await.is_err());
+                assert_eq!(
+                    count(managed.execute_raw(query, TxType::Read).await.unwrap()),
+                    0
+                );
+                assert!(
+                    !provider
+                        .observe_data_step(
+                            &lease,
+                            &data,
+                            step,
+                            type_bridge_schema_migration::DataStepDirection::Forward
+                        )
+                        .await
+                        .unwrap()
+                );
+            }
             let event = type_bridge_schema_migration::DataStepEventRecord::new(
                 &lease,
                 &data,
@@ -1562,12 +1611,6 @@ async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
             .unwrap(),
         MigrationDirectoryApplyOutcome::UpToDate
     ));
-    let count = |rows: type_bridge_orm::session::backend::QueryResult| match rows {
-        type_bridge_orm::session::backend::QueryResult::Documents(rows)
-        | type_bridge_orm::session::backend::QueryResult::Rows(rows) => rows.len(),
-        other => panic!("unexpected answer {other:?}"),
-    };
-    let query = "match $p isa data-person; fetch { \"iid\": iid($p) };";
     assert_eq!(
         count(managed.execute_raw(query, TxType::Read).await.unwrap()),
         1
