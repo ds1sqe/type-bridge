@@ -93,9 +93,9 @@ spelling of each story. On a live run the test builds of all four SDKs capture
 the plans lowered by the direct child that fires the statement. Each selected
 child has its own label and trace. For races the first actor rotates through
 the SDKs. Repeated attempts and packer claims must have the same plan stack.
-Direct and proxy answers are checked independently. Offline the consumers
-build. The table marks executable stories `live only` because the runtime
-records dispatch lowering and offline inspection emits no capture. Model
+Direct and proxy answers are checked independently. The offline run builds
+all four consumers and checks the story file, while only live runs compare
+scenario plan bytes captured from the process that fires the statement. Model
 answers carry the type, IID, fields, deleted flag and role-player IIDs.
 
 Danial and Jack each buy a Coke. In the last-Coke race, eight buyers compete
