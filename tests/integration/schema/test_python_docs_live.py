@@ -42,6 +42,8 @@ def _schema(page: Path) -> tuple[str, Path]:
         return "shop", ACCEPTANCE_DIRECTORY / "schema-python-step-shop.yaml"
     if page.name == "upgrade-3.0.md":
         return "sales", ACCEPTANCE_DIRECTORY / "schema-python-step-inheritance.yaml"
+    if page.name == "typed-queries.md":
+        return "app_models", ACCEPTANCE_DIRECTORY / "schema-rust-guide.yaml"
     if page.name == "migrations.md":
         return "app_models", CORE / "crates/cli/tests/migration_user_steps_live/person.yaml"
     if page.name in (
@@ -124,7 +126,10 @@ def _seed(page: str, m: ModuleType, db: Any) -> None:
         for code in ("A", "B"):
             db.write(m.Employee.insert(code=code))
         db.write(m.SpecialDeal.insert(seller=m.Employee.get("B"), n=4))
-    elif page in ("queries.md", "typed-queries.md"):
+    elif page == "typed-queries.md":
+        db.write(m.Person.insert(name="Ada", age=36, score=42))
+        db.write(m.Employment.insert(employee=m.Person.get("Ada")))
+    elif page == "queries.md":
         db.write(m.Person.insert(person_id="ada", age=36))
         db.write(m.Company.insert(company_id="acme"))
         db.write(m.Employment.insert(employee=m.Person.get("ada"), employer=m.Company.get("acme")))

@@ -92,7 +92,11 @@ declared scalar domain.
 
 === "Python"
 
+    Use the package generated from the schema that declares `qualifying-score`.
+
     ```python
+    from app_models import Person, functions, select
+
     person = Person.all()
     score = functions.qualifying_score(person, 1)
     rows = db.read(select(functions.qualifying_score(person, score)))
