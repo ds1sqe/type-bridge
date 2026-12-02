@@ -570,8 +570,10 @@ run_step "released validation-rule wire without feature unification" \
     cargo test --locked \
     --manifest-path type-bridge-core/crates/core/tests/fixtures/rule-wire-standalone/Cargo.toml
 
+# Cargo 1.88 can keep the mutate lock when its cleanup probe finds the download lock busy.
+# --frozen skips the probe so nested Cargo can read the cache (fixed in rust-lang/cargo#15698).
 run_step "generated Rust projection acceptance on MSRV 1.88" \
-    cargo +1.88.0 test --locked \
+    cargo +1.88.0 test --frozen \
     --manifest-path type-bridge-core/Cargo.toml \
     -p type-bridge-schema-codegen --test rust_acceptance \
     generated_rust_crate_compiles_rejects_invalid_types_and_runs -- --exact
