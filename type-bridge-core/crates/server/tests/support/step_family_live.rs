@@ -1112,6 +1112,32 @@ async fn step_function_in_a_condition_after_a_write_is_refused() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
+async fn step_set_and_clear_of_the_same_field_is_refused() {
+    use type_bridge_contract::{query_steps::Value, schema::OwnsFactId, value::CanonicalValue};
+
+    each_route(async |r| {
+        let person = Thing::get(
+            ty("person"),
+            attr("code"),
+            Value::literal(super::text("B").unwrap()),
+        );
+        let score = OwnsFactId::new(ty("person"), attr("score")).unwrap();
+        let update = person
+            .set(vec![(
+                score.clone(),
+                Value::literal(CanonicalValue::Long(7)),
+            )])
+            .unset(&person, vec![score]);
+        let error = r.run(update, TransactionKind::Write).await.unwrap_err();
+        assert_eq!(error, "query_plan_step_write_multiplies");
+        let stored = r#"match $p isa person, has code "B", has score 1; select $p;"#;
+        assert_eq!(super::row_count(r.db, stored).await, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
 async fn step_answer_reads_keep_fixed_rows() {
     use type_bridge_contract::{
         id::FunctionId,

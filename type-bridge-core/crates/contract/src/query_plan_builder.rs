@@ -109,7 +109,7 @@ pub struct PlanBuilder {
     limits: QueryLimits,
     step_keys: BTreeSet<OwnsFactId>,
     step_sort: bool,
-    step_disjoint_types: BTreeSet<(TypeId, TypeId)>,
+    step_disjoint_types: BTreeMap<(TypeId, TypeId), fn() -> Diagnostic>,
     // Two row variables can read the same ownership independently.
     step_fields: BTreeSet<(OwnsFactId, FieldRead, usize)>,
     step_write_inputs: BTreeSet<(BindingId, AttributeId)>,
@@ -162,13 +162,6 @@ struct Scope {
 
 fn builder_error(code: ErrorCode, message: &'static str) -> Diagnostic {
     invalid(code, message)
-}
-
-fn step_write_value() -> Diagnostic {
-    builder_error(
-        ErrorCode::QUERY_PLAN_STEP_WRITE_VALUE,
-        "a later stage or answer may read a field written earlier. Use separate statements in one transaction",
-    )
 }
 
 impl PlanBuilder {
@@ -835,13 +828,15 @@ impl PlanBuilder {
     pub(crate) fn require_disjoint_step_types(
         &mut self,
         writer: &TypeId,
-        reader: &TypeId,
+        other: &TypeId,
+        conflict: fn() -> Diagnostic,
     ) -> Result<(), Diagnostic> {
-        if writer == reader {
-            return Err(step_write_value());
+        if writer == other {
+            return Err(conflict());
         }
         self.step_disjoint_types
-            .insert((writer.clone(), reader.clone()));
+            .entry((writer.clone(), other.clone()))
+            .or_insert(conflict);
         Ok(())
     }
 
@@ -895,10 +890,9 @@ impl PlanBuilder {
             return Ok(());
         }
         let index = SchemaIndex::new(schema);
-        for (writer, reader) in &self.step_disjoint_types {
-            if index.ancestors(writer).contains(reader) || index.ancestors(reader).contains(writer)
-            {
-                return Err(step_write_value());
+        for ((writer, other), conflict) in &self.step_disjoint_types {
+            if index.ancestors(writer).contains(other) || index.ancestors(other).contains(writer) {
+                return Err(conflict());
             }
         }
         for key in &self.step_keys {

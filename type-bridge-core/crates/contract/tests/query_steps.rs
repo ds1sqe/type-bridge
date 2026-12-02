@@ -1699,16 +1699,26 @@ fn unset_removes_fields_and_keeps_the_thing() {
         "{:#?}",
         built.pipeline()
     );
-    // Beside a set in one statement.
-    let both = plan(&[
-        item.set(vec![(owns(entity("item"), "stock"), long(0))]),
-        item.unset(vec![price]),
-    ]);
-    both.record()
-        .unwrap()
-        .builder
-        .build(&schema(), semantics())
-        .unwrap();
+    // set(stock=3, price=None) records the set and then the clear.
+    let set = item.set(vec![(owns(entity("item"), "stock"), long(3))]);
+    build(&set.unset(&item, vec![price.clone()]));
+    build(&plan(&[set, item.unset(vec![price])]));
+}
+
+#[test]
+fn a_clear_cannot_erase_a_set_on_the_same_field() {
+    let get = |ty, key| Thing::get(entity(ty), attribute("id"), Value::literal(text(key)));
+    let a = get("account", "A");
+    let set = a.set(vec![(field("score"), long(1))]);
+    let clear = |owner: &Thing| owner.unset(vec![owns(owner.type_id().clone(), "score")]);
+    for conflict in [
+        set.unset(&a, vec![field("score")]),
+        plan(&[set.clone(), clear(&a)]),
+        plan(&[set.clone(), clear(&get("child_account", "A"))]),
+    ] {
+        assert_eq!(refusal(&conflict), "query_plan_step_write_multiplies");
+    }
+    build(&plan(&[set, clear(&get("account", "B"))]));
 }
 
 #[test]

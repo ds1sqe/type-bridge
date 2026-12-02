@@ -107,6 +107,13 @@ impl Stage {
     }
 }
 
+fn step_write_value() -> Diagnostic {
+    Diagnostic::new(
+        ErrorCode::QUERY_PLAN_STEP_WRITE_VALUE,
+        "a later stage or answer may read a field written earlier. Use separate statements in one transaction",
+    )
+}
+
 fn split_statement() -> Diagnostic {
     Diagnostic::new(
         ErrorCode::QUERY_PLAN_STEP_WRITE_MULTIPLIES,
@@ -140,16 +147,17 @@ fn check_attribute(
     attribute: &AttributeId,
     earlier: &[Stage],
     builder: &mut PlanBuilder,
+    conflict: fn() -> Diagnostic,
 ) -> Result<(), Diagnostic> {
-    let reads_attribute = |field: &OwnsFactId| field.attribute() == attribute;
+    let same_attribute = |field: &OwnsFactId| field.attribute() == attribute;
     for stage in earlier {
         let owner = match stage {
-            Stage::Set(t, fields) if fields.iter().any(|(f, _)| reads_attribute(f)) => t,
-            Stage::Unset(t, fields) if fields.iter().any(reads_attribute) => t,
+            Stage::Set(t, fields) if fields.iter().any(|(f, _)| same_attribute(f)) => t,
+            Stage::Unset(t, fields) if fields.iter().any(same_attribute) => t,
             _ => continue,
         };
         if !different_literal_pins(owner, thing) {
-            builder.require_disjoint_step_types(owner.type_id(), thing.type_id())?;
+            builder.require_disjoint_step_types(owner.type_id(), thing.type_id(), conflict)?;
         }
     }
     Ok(())
@@ -212,7 +220,7 @@ fn check_conditions(
             } = thing.root.as_ref()
                 && keys.insert(identity(thing))
             {
-                check_attribute(thing, attribute, earlier, builder)?;
+                check_attribute(thing, attribute, earlier, builder, step_write_value)?;
                 operands.push(value);
             }
             let mut clauses: Vec<_> = thing.conditions.iter().collect();
@@ -239,7 +247,7 @@ fn check_conditions(
             }
         }
         for (thing, field) in fields {
-            check_attribute(thing, field, earlier, builder)?;
+            check_attribute(thing, field, earlier, builder, step_write_value)?;
         }
     }
     Ok(())
@@ -353,6 +361,18 @@ impl StatementReads {
         let mut created_per_match = BTreeSet::new();
         for (i, read) in &mut reads {
             let stage = node.stages.get(*i);
+            let earlier = &node.stages[..*i];
+            if let Some(Stage::Unset(thing, fields)) = stage {
+                for field in fields {
+                    check_attribute(
+                        thing,
+                        field.attribute(),
+                        earlier,
+                        &mut flatten.builder,
+                        split_statement,
+                    )?;
+                }
+            }
             let mut dependencies = Vec::new();
             for (value, usage) in &read.values {
                 check_value(value, writing, &mut |thing, attribute| {
@@ -366,7 +386,13 @@ impl StatementReads {
                             "pass the value that was written instead of reading a newly created field",
                         ));
                     }
-                    check_attribute(thing, attribute, &node.stages[..*i], &mut flatten.builder)?;
+                    check_attribute(
+                        thing,
+                        attribute,
+                        earlier,
+                        &mut flatten.builder,
+                        step_write_value,
+                    )?;
                     if *usage == FieldRead::Required {
                         let owner = flatten.thing(thing)?;
                         flatten.builder.step_write_input(owner, attribute);

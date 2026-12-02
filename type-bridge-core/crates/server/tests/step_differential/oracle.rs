@@ -60,6 +60,7 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
                 .zip(b.key_literal(c))
                 .is_some_and(|(x, y)| x != y)
     };
+    let overlaps = |a: Field, b: Field| a.1 == b.1 && !distinct(a.0, b.0);
     let multi = |f: Field| schema::cardinality(f.0.ty(), f.1) == Cardinality::Many;
     for i in 0..=s.writes.len() {
         let stage = s.writes.get(i);
@@ -111,6 +112,14 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
                     }
                 }
             }
+            // 13.4: a terminal clear cannot erase a set on a possible common owner.
+            if let Write::Clear(field) = w
+                && s.writes[..i]
+                    .iter()
+                    .any(|prior| matches!(prior, Write::Set(set, _) if overlaps(*set, *field)))
+            {
+                refuse(4, split);
+            }
             // 13.4: put stands alone and answers only its writes; clears/unlinks finish a write.
             if matches!(w, Write::Create { put: true, .. })
                 && (s.writes.len() != 1 || models.iter().any(|v| *v != w.result()))
@@ -154,7 +163,7 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
             if created.contains(&f.0) {
                 refuse(3, "query_plan_write_binding_not_fresh");
             }
-            if earlier.iter().any(|e| e.1 == f.1 && !distinct(e.0, f.0)) {
+            if earlier.iter().any(|e| overlaps(*e, f)) {
                 refuse(3, "query_plan_step_write_value");
             }
         }

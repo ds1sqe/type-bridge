@@ -740,6 +740,7 @@ A sorted, selected, grouped, reduced or computed value must read a thing
 statement into several statements in one transaction.
 
 - A write after a clear or unlink.
+- A set and a clear of the same attribute unless their owners provably differ.
 - A window between writes.
 - A put alongside another write.
 - A put selecting a source model. A put answers only what it writes.
