@@ -1367,6 +1367,8 @@ exact request fingerprint digest, and the nonce must equal that request's. A suc
 No partial answers escape a rejected or indeterminate transaction. A successful
 read transaction is closed, with `committed` denoting a final successful stack;
 execution does not try to commit a TypeDB read transaction.
+Opening a read or write transaction on a missing database reports
+`database_not_found` on both direct and proxy routes.
 
 The public authoring outcome is non-exhaustive and uses the existing
 `SdkExecutionDiagnostic`, not a second failure model. Failure details follow the

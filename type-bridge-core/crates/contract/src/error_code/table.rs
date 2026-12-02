@@ -313,6 +313,7 @@ codes! {
     CROSS_OWNER_ROLE = "cross_owner_role", InvalidPlan, "Cross owner role";
     CROSS_SESSION_HANDLE = "cross_session_handle", InvalidPlan, "handles from different construction sessions cannot be combined";
     DATABASE_DELETION_PLAN_CLOSED = "database_deletion_plan_closed", InvalidInput, "The database deletion plan was already executed or closed";
+    DATABASE_NOT_FOUND = "database_not_found", Transaction, "The requested database does not exist";
     DECLARED_SCHEMA_FINGERPRINT_MISMATCH = "declared_schema_fingerprint_mismatch", Integrity, "declared schema fingerprint does not match its reconstructed identity";
     DECLARED_SCHEMA_PROVENANCE_OVERFLOW = "declared_schema_provenance_overflow", ResourceLimit, "declared schema contains too many facts for compiled provenance";
     DELETE_RETURNING_OPERATION = "delete_returning_operation", InvalidInput, "Deletion snapshots require a delete batch";

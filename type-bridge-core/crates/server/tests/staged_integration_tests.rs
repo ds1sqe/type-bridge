@@ -2843,6 +2843,33 @@ async fn provider_unknown_type_is_a_stale_schema_failure_direct_and_staged() {
     drop_database(db).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn step_missing_database_refuses_reads_and_writes_on_both_routes() {
+    use type_bridge_orm::session::staged::TransactionKind;
+
+    let name = staged_live::database_name("missing");
+    let db = staged_live::connect(&name).await;
+    assert!(!db.database_exists().await.unwrap());
+    let proxy = proxy(&name, LivePolicy::default(), true).await;
+    for (kind, plan) in [
+        (TransactionKind::Read, race::stock_reduce_count()),
+        (TransactionKind::Write, race::drop_price()),
+    ] {
+        let options = TransactionOptions::default().with_kind(kind);
+        for mut tx in [db.transaction(options.clone()), proxy.transaction(options)] {
+            tx.stage_plan(&plan).unwrap();
+            let error = tx.commit().await.expect_err("database is absent");
+            assert_eq!(
+                error.diagnostic().code().as_str(),
+                "database_not_found",
+                "{error:?}"
+            );
+        }
+    }
+    db.close().unwrap();
+}
+
 /// The managed scope a projection's own plan authority carries.
 const STEP_SCOPE: &str = "typebridge-projection-plan-authority";
 

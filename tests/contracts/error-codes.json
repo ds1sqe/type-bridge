@@ -1481,6 +1481,11 @@
       "message": "The database deletion plan was already executed or closed"
     },
     {
+      "category": "transaction",
+      "code": "database_not_found",
+      "message": "The requested database does not exist"
+    },
+    {
       "category": "integrity",
       "code": "declared_schema_fingerprint_mismatch",
       "message": "declared schema fingerprint does not match its reconstructed identity"

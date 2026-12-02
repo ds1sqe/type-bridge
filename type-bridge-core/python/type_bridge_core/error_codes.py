@@ -316,6 +316,7 @@ type ErrorCode = Literal[
     "cross_owner_role",
     "cross_session_handle",
     "database_deletion_plan_closed",
+    "database_not_found",
     "declared_schema_fingerprint_mismatch",
     "declared_schema_provenance_overflow",
     "delete_returning_operation",

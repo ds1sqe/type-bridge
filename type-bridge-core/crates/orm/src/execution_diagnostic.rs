@@ -55,6 +55,12 @@ fn lower_orm_error_base(
         OrmError::Connection(_) | OrmError::QueryExecution(_) => {
             SdkExecutionDiagnostic::provider_failure(provider_operation)
         }
+        // The runtime retains the operation and structural server code in this redacted carrier.
+        OrmError::Transaction(message)
+            if message.starts_with("Failed to open transaction: [SRV3]") =>
+        {
+            SdkExecutionDiagnostic::from_code(ErrorCode::DATABASE_NOT_FOUND)
+        }
         OrmError::Transaction(_) => SdkExecutionDiagnostic::new(
             ErrorCode::TRANSACTION_STATE_INVALID,
             sdk_message("The transaction state does not permit the requested operation"),
@@ -510,6 +516,34 @@ mod tests {
         assert_eq!(diagnostic.category(), ErrorCategory::Transaction);
         assert_eq!(diagnostic.code().as_str(), "transaction_state_invalid");
         assert!(!format!("{diagnostic:?} {diagnostic}").contains(SECRET));
+    }
+
+    #[test]
+    fn only_an_open_rejected_with_srv3_reports_a_missing_database() {
+        for (message, code) in [
+            (
+                "Failed to open transaction: [SRV3] TypeDB operation failed",
+                ErrorCode::DATABASE_NOT_FOUND,
+            ),
+            (
+                "Failed to open transaction: [SRV3] Database does not exist",
+                ErrorCode::DATABASE_NOT_FOUND,
+            ),
+            (
+                "Failed to open transaction: [SRV4] TypeDB operation failed",
+                ErrorCode::TRANSACTION_STATE_INVALID,
+            ),
+            (
+                "Rollback failed: [SRV3] TypeDB operation failed",
+                ErrorCode::TRANSACTION_STATE_INVALID,
+            ),
+        ] {
+            let diagnostic = lower_execution_error(
+                OrmError::Transaction(message.into()),
+                SdkProviderOperation::Read,
+            );
+            assert_eq!(diagnostic.code(), code);
+        }
     }
 
     #[test]
