@@ -4611,6 +4611,19 @@ return first $next;";
     let registry = installed.manager_registry().unwrap();
     let account = Thing::exact(TypeId::new(TypeKind::Entity, "account").unwrap());
     let balance = type_bridge_contract::id::AttributeId::new("balance").unwrap();
+    let increment = |account: &Thing| {
+        Value::function(
+            FunctionId::new("increment").unwrap(),
+            vec![account.field(balance.clone())],
+        )
+    };
+    let scalar = StepProgram::new(
+        Arc::clone(&registry),
+        select(vec![Column::Value(increment(&account))])
+            .record()
+            .unwrap(),
+    )
+    .unwrap();
     let account = account.and(account.has(balance.clone()));
     let doubled = Value::function(
         FunctionId::new("doubled-balance").unwrap(),
@@ -4619,10 +4632,7 @@ return first $next;";
     let program = StepProgram::new(
         Arc::clone(&registry),
         select(vec![
-            Column::Value(Value::function(
-                FunctionId::new("increment").unwrap(),
-                vec![account.field(balance)],
-            )),
+            Column::Value(increment(&account)),
             Column::Value(doubled),
             Column::Model(account),
         ])
@@ -4655,7 +4665,7 @@ return first $next;";
         .await
         .expect("schema");
     db.execute_raw(
-        r#"insert $a isa account, has account-id "A1", has balance 100;"#,
+        r#"insert $a isa account, has account-id "A1", has balance 100; $b isa account, has account-id "A2";"#,
         TxType::Write,
     )
     .await
@@ -4696,11 +4706,22 @@ return first $next;";
     let staged = program
         .stage(&mut remote, limits())
         .expect("staged over the proxy");
+    let scalar_answer = scalar.stage(&mut remote, limits()).unwrap();
     remote.commit().await.expect("proxy commit");
     assert_eq!(
         doubled_of(&staged.outcome().expect("answer")),
         vec![serde_json::json!("101"), serde_json::json!("200")]
     );
+    for outcome in [
+        db.read_step(&scalar, limits()).await.unwrap(),
+        scalar_answer.outcome().unwrap(),
+    ] {
+        let cells = type_bridge_orm::step_rows::step_rows(&scalar, &outcome, None).unwrap();
+        let rows = cells["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.contains(&serde_json::json!(["101"])));
+        assert!(rows.contains(&serde_json::json!([null])));
+    }
     drop_database(db).await;
 }
 
@@ -5311,6 +5332,11 @@ async fn step_optional_columns_answer_absent_rows_on_every_target() {
         Column::Model(account.clone()),
         Column::Optional(bought.clone()),
     ]);
+    let with_iid = program(vec![
+        Column::Model(account.clone()),
+        Column::Optional(bought.clone()),
+        Column::Value(bought.iid()),
+    ]);
     let both = program(vec![
         Column::Model(account.clone()),
         Column::Optional(bought),
@@ -5400,6 +5426,23 @@ async fn step_optional_columns_answer_absent_rows_on_every_target() {
             .expect("staged over the proxy");
         remote.commit().await.expect("proxy commit");
         assert_eq!(&rows(staged.outcome().expect("answer")), expected);
+    }
+    let (mut remote, _) = sdk_transaction(&proxy, false);
+    let pending = with_iid.stage(&mut remote, limits()).unwrap();
+    remote.commit().await.unwrap();
+    for outcome in [
+        direct.read_step(&with_iid, limits()).await.unwrap(),
+        pending.outcome().unwrap(),
+    ] {
+        let cells = positional(&with_iid, &outcome);
+        let rows = cells.as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0][0][3], "A1");
+        assert_eq!(rows[0][1][0], "purchase");
+        assert!(rows[0][2].is_string());
+        assert_eq!(rows[0][2], rows[0][1][1]);
+        assert_eq!(rows[1][0][3], "A2");
+        assert!(rows[1][1].is_null() && rows[1][2].is_null());
     }
     drop(proxy);
     drop_database(direct).await;
