@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from type_bridge_core import JsonValue, PyTransactionContext
+    from type_bridge_core import JsonValue, PyTransactionContext, _ModelRegistry
 
     from type_bridge.steps import Plan
 
@@ -19,7 +19,10 @@ class MigrationTransaction:
     cancelled step reports `migration_execution_cancelled`.
     """
 
-    def __init__(self, native_transaction: PyTransactionContext) -> None:
+    def __init__(
+        self, native_transaction: PyTransactionContext, registry: _ModelRegistry | None = None
+    ) -> None:
+        self._registry = registry
         self._native_tx = native_transaction
 
     def execute[T](self, statement: Plan[T], /) -> T:
@@ -29,7 +32,7 @@ class MigrationTransaction:
 
         if not isinstance(statement, Plan):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("a plan argument must be a step")
-        value = statement._program().execute(self._native_tx, statement._layout)
+        value = statement._program(self._registry).execute(self._native_tx, statement._layout)
         return cast(T, _result_shape(value, statement._answer == "rows"))
 
     def execute_query(self, query: str) -> dict[str, JsonValue]:

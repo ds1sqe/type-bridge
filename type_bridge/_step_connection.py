@@ -92,13 +92,8 @@ class StagedTransaction[K: _Kind]:
             raise TypeError("a plan argument must be a step")
         if self._kind == "read" and not isinstance(statement, ReadPlan):
             raise _error("staged_read_only")
-        if (
-            self._registry is not None
-            and statement._scope()._model.__tb_registry__ is not self._registry
-        ):
-            raise _error("generated_token_package_mismatch")
         return Staged(
-            statement._program().stage(self._tx),
+            statement._program(self._registry).stage(self._tx),
             statement._layout,
             rows=statement._answer == "rows",
         )

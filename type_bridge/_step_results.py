@@ -8,7 +8,7 @@ from copy import copy
 from dataclasses import dataclass
 from typing import Literal, Self, cast, overload
 
-from type_bridge_core import _error, _Step, _step_plan, _StepProgram, _StepValue
+from type_bridge_core import _error, _ModelRegistry, _Step, _step_plan, _StepProgram, _StepValue
 
 from . import steps as s
 from ._explanation import ExecutionProgramExplanation
@@ -148,7 +148,10 @@ class Plan[R]:
     def _scope(self) -> s._Context:
         return self._context
 
-    def _program(self) -> _StepProgram:
+    def _program(self, expected: _ModelRegistry | None = None) -> _StepProgram:
+        registry = self._scope()._model.__tb_registry__
+        if expected is not None:
+            s._package(expected, registry)
         step = _step_plan([*self._prefix, self._step]) if self._prefix else self._step
         # A literal put returns one model in Python. Narrow the complete
         # statement so the core checks cardinality before commit.
@@ -156,7 +159,7 @@ class Plan[R]:
             step = step.one()
         elif self._answer == "optional":
             step = step.first()
-        return _StepProgram(step, self._scope()._model.__tb_registry__)
+        return _StepProgram(step, registry)
 
     def explain(self) -> ExecutionProgramExplanation:
         """Build the core's JSON explanation against the installed schema, without I/O."""

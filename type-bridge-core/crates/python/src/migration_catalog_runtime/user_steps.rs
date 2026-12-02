@@ -9,9 +9,19 @@ use type_bridge_schema_migration_typedb::MigrationUserSteps;
 
 type Callback = Arc<Py<PyAny>>;
 
-#[derive(Clone, Default)]
-pub(super) struct UserSteps(BTreeMap<MigrationStepId, (Callback, Option<Callback>)>);
+#[derive(Clone)]
+pub(super) struct UserSteps {
+    callbacks: BTreeMap<MigrationStepId, (Callback, Option<Callback>)>,
+    registry: Option<Arc<Py<PyAny>>>,
+}
 impl UserSteps {
+    pub(super) fn new(registry: Option<Py<PyAny>>) -> Self {
+        Self {
+            callbacks: BTreeMap::new(),
+            registry: registry.map(Arc::new),
+        }
+    }
+
     pub(super) fn register(
         &mut self,
         py: Python<'_>,
@@ -20,7 +30,7 @@ impl UserSteps {
         reverse: Option<Py<PyAny>>,
     ) -> PyResult<()> {
         let id = MigrationStepId::new(id).map_err(super::py_catalog_diagnostic)?;
-        if self.0.contains_key(&id) {
+        if self.callbacks.contains_key(&id) {
             return Err(super::py_catalog_code(
                 ErrorCode::MIGRATION_USER_STEP_DUPLICATE,
                 String::new(),
@@ -35,19 +45,21 @@ impl UserSteps {
                 "migration callbacks must be callable",
             ));
         }
-        self.0
+        self.callbacks
             .insert(id, (Arc::new(forward), reverse.map(Arc::new)));
         Ok(())
     }
 
     pub(super) fn bind(&self, runtime: &Arc<ProviderRuntimeOwner>) -> PyResult<MigrationUserSteps> {
-        if self.0.is_empty() {
+        if self.callbacks.is_empty() {
             return Ok(Default::default());
         }
         let bind = |callback: &Arc<Py<PyAny>>| {
             let callback = Arc::clone(callback);
             let runtime = Arc::clone(runtime);
+            let registry = self.registry.clone();
             move |tx| {
+                let registry = registry.clone();
                 let callback = Arc::clone(&callback);
                 let runtime = Arc::clone(&runtime);
                 async move {
@@ -59,7 +71,7 @@ impl UserSteps {
                             let wrapper = py
                                 .import("type_bridge.migration")?
                                 .getattr("MigrationTransaction")?
-                                .call1((native,))?;
+                                .call1((native, registry.as_deref()))?;
                             let result = callback.bind(py).call1((wrapper,))?;
                             if !result.is_none() {
                                 return Err(pyo3::exceptions::PyTypeError::new_err(
@@ -76,7 +88,7 @@ impl UserSteps {
             }
         };
         let mut result = MigrationUserSteps::default();
-        for (id, (forward, reverse)) in &self.0 {
+        for (id, (forward, reverse)) in &self.callbacks {
             match reverse {
                 Some(reverse) => {
                     result.register_with_reverse(id.clone(), bind(forward), bind(reverse))

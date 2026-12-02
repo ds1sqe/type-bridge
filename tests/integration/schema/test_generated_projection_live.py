@@ -4171,11 +4171,6 @@ def test_step_callback_reports_failed_raw_transaction_live(
 
 
 @pytest.mark.parametrize("operation", ["read", "write"])
-@pytest.mark.xfail(
-    reason="core, 12.2d item 10",
-    strict=True,
-    raises=pytest.RaisesExc(AssertionError, match="foreign callback plan reported stale_schema"),
-)
 def test_step_callback_reports_foreign_package_live(
     inheritance_models: ModuleType,
     callback_connection: tuple[Database, StepConnection],

@@ -1713,6 +1713,7 @@ class MigrationCatalog:
 def open_migration_catalog(
     schema_authority: bytes,
     history_bundle: bytes,
+    registry: _ModelRegistry | None = ...,
 ) -> MigrationCatalog: ...
 def blocking(target: object) -> Any: ...
 def _query_plan_round_trip(plan_bytes: bytes, schema_bytes: bytes) -> tuple[bytes, str]:

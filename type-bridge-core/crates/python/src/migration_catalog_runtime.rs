@@ -716,10 +716,11 @@ impl PyMigrationPreviewEntry {
 }
 
 /// Open canonical generated history bytes under their generated schema authority.
-#[pyfunction]
+#[pyfunction(signature = (schema_authority, history_bundle, registry=None))]
 fn open_migration_catalog(
     schema_authority: &Bound<'_, PyBytes>,
     history_bundle: &Bound<'_, PyBytes>,
+    registry: Option<Py<PyAny>>,
 ) -> PyResult<PyMigrationCatalog> {
     let capabilities = migration_runtime_capability_vocabulary().map_err(py_catalog_diagnostic)?;
     let authority =
@@ -737,7 +738,7 @@ fn open_migration_catalog(
     MigrationCatalog::open(history_bundle.as_bytes(), &context)
         .map(|inner| PyMigrationCatalog {
             inner,
-            user_steps: Default::default(),
+            user_steps: user_steps::UserSteps::new(registry).into(),
         })
         .map_err(py_catalog_diagnostic)
 }
