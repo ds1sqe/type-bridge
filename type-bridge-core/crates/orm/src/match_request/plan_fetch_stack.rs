@@ -2217,13 +2217,29 @@ fn build_single_fetch(
             .iter()
             .find(|descriptor| descriptor.descriptor() == concrete)
             .ok_or_else(failure)?;
-        if document.roles.len() != descriptor.roles().len()
-            || descriptor.roles().iter().any(|role| {
-                !document.roles.iter().any(|actual| {
-                    actual.role == *role.role() || role.reference_roles().contains(&actual.role)
-                })
+        if let Some(role) = descriptor.roles().iter().find(|role| {
+            !document.roles.iter().any(|actual| {
+                actual.role == *role.role() || role.reference_roles().contains(&actual.role)
             })
-        {
+        }) {
+            if plan.writes()
+                && !role
+                    .reference_roles()
+                    .iter()
+                    .any(|reference| reference.declaring_relation() == declared.label())
+            {
+                return Err(Diagnostic::new(
+                    ErrorCode::PLAN_RETURNING_MODELS_AFTER_WRITE,
+                    format!(
+                        "relation subtype '{label}' has role '{}' outside the fetch through '{}'. Count the write or read the models in the next statement of the transaction",
+                        role.role().label().as_str(),
+                        declared.label().as_str(),
+                    ),
+                ));
+            }
+            return Err(failure());
+        }
+        if document.roles.len() != descriptor.roles().len() {
             return Err(failure());
         }
     }

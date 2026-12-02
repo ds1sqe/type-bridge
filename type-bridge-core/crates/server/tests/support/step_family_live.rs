@@ -36,9 +36,11 @@ entities:
   organisation: {sub: party}
   company: {sub: organisation, owns: {cid: {key: true}, score: {}}}
 relations:
-  membership: {relates: {member: {}}}
+  membership: {owns: {name: {}}, relates: {member: {}}}
+  team: {sub: membership, relates: {leader: {}}}
+  volunteer-team: {sub: team}
 plays:
-  person: {membership: [member]}
+  person: {membership: [member], team: [leader]}
 functions:
   bonus:
     parameters: [{name: p, type: person}]
@@ -53,7 +55,9 @@ functions:
 const DEFINE: &str = "define attribute code, value string; attribute name, value string;
 attribute score, value integer; attribute tag, value integer; attribute nick, value string; entity party @abstract, owns name;
 entity person sub party, owns code @key, owns score, owns tag @card(0..3); entity employee sub person, owns nick;
-attribute cid, value string; entity organisation sub party; entity company sub organisation, owns cid @key, owns score; relation membership, relates member; person plays membership:member;
+attribute cid, value string; entity organisation sub party; entity company sub organisation, owns cid @key, owns score; relation membership, relates member, owns name;
+relation team sub membership, relates leader; relation volunteer-team sub team;
+person plays membership:member, plays team:leader;
 fun bonus($p: person) -> integer:
 match
   $p has score $s;
@@ -903,6 +907,57 @@ async fn writes_through_an_abstract_parent_answer_concrete_models() {
         }
     })
     .await
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn step_relation_write_returns_models_when_subtypes_share_its_roles() {
+    use type_bridge_contract::{query_steps::Value, schema::OwnsFactId};
+
+    each_route(async |r| {
+        r.db.execute_raw(
+            r#"match $p isa person, has code "A";
+               insert (member: $p, leader: $p) isa team, has name "old";
+                      (member: $p, leader: $p) isa volunteer-team, has name "old";"#,
+            TxType::Write,
+        )
+        .await
+        .unwrap();
+        let rename = |relation| {
+            let ty = TypeId::new(TypeKind::Relation, relation).unwrap();
+            Thing::subtypes(ty.clone()).set(vec![(
+                OwnsFactId::new(ty, attr("name")).unwrap(),
+                Value::literal(super::text("new").unwrap()),
+            )])
+        };
+        let error = StepProgram::new(
+            r.installed.shared_match_registry().unwrap(),
+            rename("membership").record().unwrap(),
+        )
+        .err()
+        .expect("the membership fetch omits the team leader");
+        assert_eq!(
+            r.run(rename("membership"), TransactionKind::Write).await.unwrap_err(),
+            "plan_returning_models_after_write"
+        );
+        assert_eq!(
+            error.message(),
+            "relation subtype 'team' has role 'leader' outside the fetch through 'membership'. Count the write or read the models in the next statement of the transaction"
+        );
+        let stored = |name| format!(r#"match $m isa membership, has name "{name}"; select $m;"#);
+        assert_eq!(super::row_count(r.db, &stored("old")).await, 2);
+
+        let answer = r.run(rename("team"), TransactionKind::Write).await.unwrap();
+        let mut labels = Vec::new();
+        for row in answer["rows"].as_array().unwrap() {
+            labels.push(row[0][0].as_str().unwrap());
+            assert_eq!(row[0][3], "new");
+        }
+        labels.sort_unstable();
+        assert_eq!(labels, ["team", "volunteer-team"]);
+        assert_eq!(super::row_count(r.db, &stored("new")).await, 2);
+    })
+    .await;
 }
 
 #[tokio::test]

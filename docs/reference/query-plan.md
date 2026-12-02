@@ -818,8 +818,10 @@ on how many rows a later match sees once the deleted variable is gone.
 Read the value before the delete in a separate statement in the same transaction.
 
 A write's `select` can return models its stages write, read or create.
-Selecting another model, or returning models through an abstract relation,
-is `plan_returning_models_after_write`. A single model is fetched in place.
+Selecting another model, returning models through an abstract relation, or
+fetching a relation whose subtype declares a role of its own and is included
+in the in-place fetch is `plan_returning_models_after_write`.
+A single model is fetched in place.
 For several models, each column is hydrated by literal IID in the same
 transaction. This requires `query.stage.hydration-v1` over a proxy
 (`staged_proxy_unsupported`). A selected value column in a writing
