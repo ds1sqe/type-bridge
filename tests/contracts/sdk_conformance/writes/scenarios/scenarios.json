@@ -130,7 +130,7 @@
       "cast": ["jack", "danial"],
       "race": true,
       "given": "Jack has already bought a Coke.",
-      "when": "Jack reuses his order key while Danial checks out. Each pays, takes a unit and writes an order in one transaction.",
+      "when": "Jack reuses his order key while Danial checks out. Each pays, takes a unit and writes an order in one transaction. The checkout fails unless payment comes from exactly one account and the Coke comes from exactly one listing.",
       "then": "Danial buys his Coke. Jack’s failed checkout costs him nothing.",
       "claim": "A refusal at the last statement rolls back the debit and the unit.",
       "fails_if": "Jack pays or takes stock twice, or Danial loses his purchase.",
