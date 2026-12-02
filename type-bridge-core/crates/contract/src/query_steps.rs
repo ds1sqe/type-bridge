@@ -792,7 +792,7 @@ fn create(
     (step, thing)
 }
 
-/// Select `columns` as the result: one tuple per row.
+/// Select one or more columns as a tuple per row.
 #[must_use]
 pub fn select(columns: Vec<Column>) -> Step {
     let mut step = Step::new(vec![], Shape::Rows(columns));
@@ -1767,6 +1767,10 @@ impl Step {
     /// recording is built.
     pub fn record(&self) -> Result<Recorded, Diagnostic> {
         let node = self.0.as_ref();
+        if matches!(&node.shape, Shape::Rows(columns) if columns.is_empty()) {
+            let code = ErrorCode::QUERY_PLAN_OUTPUT_LIMIT;
+            return Err(Diagnostic::new(code, code.message()));
+        }
         if let Some(recorded) = node.record_rows()? {
             return Ok(recorded);
         }

@@ -1278,6 +1278,26 @@ fn a_write_runs_once_per_distinct_match_of_what_it_reads() {
 }
 
 #[test]
+fn select_requires_at_least_one_column() {
+    let item = Thing::exact(entity("item"));
+    let empty = select(vec![]);
+    for step in [
+        plan(&[]),
+        plan(&[item.delete(), plan(&[])]),
+        empty.clone(),
+        plan(&[item.step(), empty.clone()]),
+        plan(&[
+            item.set(vec![(owns(entity("item"), "stock"), long(1))]),
+            empty.clone(),
+        ]),
+        plan(&[item.delete(), empty]),
+    ] {
+        let error = step.record().expect_err("empty selection");
+        assert_eq!(error.code().as_str(), "query_plan_output_limit");
+    }
+}
+
+#[test]
 fn a_result_before_another_step_is_refused() {
     let item = Thing::exact(entity("item"));
     let account = Thing::exact(entity("account"));
