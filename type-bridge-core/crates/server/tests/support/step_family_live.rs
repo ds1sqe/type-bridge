@@ -1138,6 +1138,50 @@ async fn step_set_and_clear_of_the_same_field_is_refused() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
+async fn step_two_independent_iid_pins_select_and_write() {
+    use type_bridge_contract::{
+        migration_assertion::ValueComparator, query_steps::Value, schema::OwnsFactId,
+    };
+    each_route(async |r| {
+        let person = Thing::exact(ty("person"));
+        let ordered = person.step().sort(vec![(
+            person.field(attr("code")),
+            OrderDirection::Ascending,
+        )]);
+        let rows = r.run(ordered, TransactionKind::Read).await.unwrap();
+        let pin = |row: usize| {
+            let person = Thing::exact(ty("person"));
+            let iid = rows["rows"][row][0][1].as_str().unwrap();
+            person.and(person.iid().compare(
+                ValueComparator::Equal,
+                &Value::literal(super::text(iid).unwrap()),
+            ))
+        };
+        let (a, b) = (pin(0), pin(1));
+        let pair = select(vec![Column::Model(a.clone()), Column::Model(b.clone())]);
+        let answer = r.run(pair, TransactionKind::Read).await.unwrap();
+        assert_eq!(
+            answer["rows"],
+            json!([[rows["rows"][0][0], rows["rows"][1][0]]])
+        );
+
+        let source = b.and(b.has(attr("score")));
+        let update = a.set(vec![(
+            OwnsFactId::new(ty("person"), attr("score")).unwrap(),
+            source.field(attr("score")),
+        )]);
+        assert_eq!(
+            r.run(update.count(), TransactionKind::Write).await.unwrap()["value"],
+            1
+        );
+        let stored = r#"match $p isa person, has code "A", has score 1; select $p;"#;
+        assert_eq!(super::row_count(r.db, stored).await, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
 async fn step_answer_reads_keep_fixed_rows() {
     use type_bridge_contract::{
         id::FunctionId,

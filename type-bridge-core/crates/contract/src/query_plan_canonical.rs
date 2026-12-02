@@ -824,7 +824,7 @@ impl ReadPlan {
 
     /// Refuse created bindings of the leading match that no positive
     /// pattern or write link connects, unless the caller declared their
-    /// cross join. A thing pinned by a key lookup (`get`) matches at most
+    /// cross join. A thing pinned by an IID literal or a key matches at most
     /// one row, so pairing it with anything multiplies no rows.
     fn connected(
         &self,
@@ -832,7 +832,7 @@ impl ReadPlan {
         schema: &DeclaredSchema,
     ) -> Result<(), Diagnostic> {
         let index = SchemaIndex::new(schema);
-        let keyed = |thing: &BindingId| {
+        let pinned = |thing: &BindingId| {
             let Some(type_id) = self.patterns.iter().find_map(|pattern| match pattern {
                 Pattern::Read(QueryPattern::Isa {
                     binding, type_id, ..
@@ -842,6 +842,9 @@ impl ReadPlan {
                 return false;
             };
             self.patterns.iter().any(|pattern| {
+                if let Pattern::Iid { binding, .. } = pattern {
+                    return binding == thing;
+                }
                 let Pattern::Read(QueryPattern::Has {
                     owner,
                     attribute,
@@ -877,13 +880,13 @@ impl ReadPlan {
                     })
             })
         };
-        // A key-pinned thing need not be connected (it is at most one row),
+        // A pinned thing need not be connected (it is at most one row),
         // but it still connects the things that join it.
         let roots = self.root_things();
         let things: Vec<BindingId> = roots
             .iter()
             .copied()
-            .filter(|thing| !keyed(thing))
+            .filter(|thing| !pinned(thing))
             .collect();
         if things.len() < 2 {
             return Ok(());

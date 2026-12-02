@@ -177,6 +177,7 @@ pub fn cases(n: usize) -> Vec<Case> {
         Witness("unsorted-window", &[], (All, All), Option::None, None, UnsortedCount),
         Witness("subtype-reduce", &[], (All, All), Option::None, None, SubtypeAmounts),
         Witness("string-key-reduce", &[], (All, All), Option::None, None, NamedAmount),
+        Witness("independent-iid-pins", &[Set(Literal)], (Iid, Iid), Option::None, None, CountAfterBuyerStep),
         Witness("two-iid-pins", &[Charge], (Iid, Iid), Option::None, None, Count),
         Witness("clear-then-read", &[Clear], (Key, All), Option::None, None, SumPinnedStock),
         Witness("clear-then-read-same-owner", &[Clear], (All, All), Option::None, None, SumPinnedStock),
