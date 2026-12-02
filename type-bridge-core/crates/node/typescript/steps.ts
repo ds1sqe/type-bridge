@@ -190,11 +190,11 @@ export interface Many<A, I> { readonly many: A; readonly input: I }
 export interface Role<P, R extends boolean> { readonly role: P; readonly required: R }
 
 type InputOf<D> = D extends { readonly input: infer I } ? I : never;
-type AttrOf<D> = D extends { readonly key: infer A } | { readonly one: infer A } | { readonly opt: infer A } ? A : never;
+type AttrOf<D> = D extends Key<infer A, unknown> | One<infer A, unknown> | Opt<infer A, unknown> | Many<infer A, unknown> ? A : never;
 type ReadValue<A> = A extends { readonly value: infer V } ? V : never;
 type FieldOn<S, D> = D extends Role<infer P, boolean> ? RoleRef<S, P>
-  : D extends Many<unknown, infer V> ? ManyField<S, V>
-  : Field<S, AttrOf<D>, ReadValue<AttrOf<D>>>;
+  : (D extends Many<unknown, infer V> ? ManyField<S, V> : Field<S, AttrOf<D>, ReadValue<AttrOf<D>>>)
+    & (AttrOf<D> extends StepAttributeDomain<"Boolean" | "Duration"> ? Record<"lt" | "le" | "gt" | "ge", never> : unknown);
 type Settable<F> = { [N in keyof F]: F[N] extends One<unknown, unknown> | Opt<unknown, unknown> ? N : never }[keyof F];
 type Required<F> = { [N in keyof F]: F[N] extends Key<unknown, unknown> | One<unknown, unknown> | Role<unknown, true> ? N : never }[keyof F];
 type Players<F> = { [N in keyof F]: F[N] extends Role<unknown, boolean> ? N : never }[keyof F];

@@ -1,7 +1,7 @@
 // The step surface over the acceptance package: each result type as an exact
 // equality, and every wrong call rejected (`@ts-expect-error`). Type-checked
 // only; the live suite runs the same shapes.
-import type { Binding, Database, Grouped, MigrationTransaction, Model } from "@type-bridge/node";
+import type { Binding, Database, Grouped, Many as ManyValues, MigrationTransaction, Model } from "@type-bridge/node";
 import { Many } from "./generated_plan_idioms/src/index.js";
 import { Association, Person as Participant } from "./generated_query_complex/src/index.js";
 import { Chief, Observation, Roster, Staff, staffWeight } from "./generated_subtypes/src/index.js";
@@ -12,6 +12,10 @@ import type * as Models from "./generated_package/src/index.js";
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 declare function is<A, B>(ok: Equal<A, B>): void;
 declare const db: Database;
+declare const repeated: Binding<Models.Person, {
+  flags: ManyValues<Models.ValBool, boolean>;
+  spans: ManyValues<Models.ValDuration, string>;
+}, Models.Person>;
 
 // The design's purchase, in this schema: take a point from one person and
 // record that it acted on another.
@@ -213,6 +217,16 @@ export async function steps(): Promise<void> {
   const times = await db.read(target.reduce(min(Person.valDatetime), max(Person.valDatetime)));
   is<typeof times, [Date | null, Date | null]>(true);
   target.where(Person.valDatetime.eq("2026-07-29T12:34:56"), Person.valDatetime.le(new Date()));
+  target.where(Person.valBool.eq(true), target.valDuration.ne("P1D"), Person.identifier.lt("Z"), target.aliases.ge("A"));
+  repeated.where(repeated.flags.ne(false), repeated.spans.eq("P1D"));
+  // @ts-expect-error boolean fields have no ordering
+  Person.valBool.gt(false);
+  // @ts-expect-error a duration's string representation does not give it string ordering
+  target.valDuration.lt("P2D");
+  // @ts-expect-error the element domain also determines the comparisons of a many-valued field
+  repeated.flags.le(true);
+  // @ts-expect-error a many-valued duration field has no ordering
+  repeated.spans.ge("P1D");
   target.set({ valDatetime: "2026-07-29T12:34:56", valDate: new Date() });
   target.set({ valDatetime: target.valDatetime });
   const j = await db.read(cross(Person.all(), Interaction.all()).limit(10));

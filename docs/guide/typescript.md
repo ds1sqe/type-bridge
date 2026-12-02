@@ -136,9 +136,10 @@ conversion describes a binding or plan field. Numeric conversion and JSON
 serialization raise `step_binding_requires_loaded_model`. Read the binding
 to inspect the model and its field values.
 
-Conditions compare a field with a value or another field: `eq`, `ne`, `lt`,
-`le`, `gt` and `ge`; strings add `contains`, `startsWith`, `endsWith` and
-`like`; `isPresent()` tests that the thing owns a value of the field. Combine
+Use `eq` and `ne` to compare a field with a value or another field. Except
+for booleans and durations, fields also support `lt`, `le`, `gt` and `ge`.
+Strings add `contains`, `startsWith`, `endsWith` and `like`.
+`isPresent()` tests that the thing owns a value of the field. Combine
 conditions with `and`, `or` and `not`, and compute values with `add`, `sub`,
 `mul`, `div` and `mod`. Literals are plain values typed by the field: a
 `bigint` for an integer field, a `string` for a string field.
