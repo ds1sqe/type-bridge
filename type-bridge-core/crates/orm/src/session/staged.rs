@@ -1910,6 +1910,8 @@ impl Transaction {
                     )
                     .map_err(invalid)?,
                 };
+                #[cfg(type_bridge_test_plan_capture)]
+                crate::debug::plan_capture::record(plan, None);
                 (None, Some(entry))
             }
         };
