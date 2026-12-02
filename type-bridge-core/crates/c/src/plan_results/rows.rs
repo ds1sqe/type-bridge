@@ -3,7 +3,6 @@ use super::*;
 use crate::staged_answers::PendingSource;
 use std::ffi::{c_char, c_void};
 use type_bridge_contract::error_code::ErrorCode;
-use type_bridge_contract::query_plan::Reducer;
 use type_bridge_contract::query_remote::{RemoteValue, StagedAnswer};
 use type_bridge_contract::value::ValueTypeTag;
 use type_bridge_orm::match_request::PlanFetchCell;
@@ -125,19 +124,15 @@ impl Cell {
     fn from_remote(
         cell: &RemoteValue,
         domain: Option<ValueTypeTag>,
-        reducer: Option<Reducer>,
+        optional: bool,
     ) -> Result<Self, SdkExecutionDiagnostic> {
         match cell {
-            // Some reducers have no static output domain. Their typed provider
-            // value carries the domain that the C scalar reader checks.
             RemoteValue::Value { value } | RemoteValue::Attribute { value, .. }
-                if domain.map_or(reducer.is_some(), |expected| expected == value.value_type()) =>
+                if domain.is_none_or(|expected| expected == value.value_type()) =>
             {
                 Self::scalar(value)
             }
-            RemoteValue::Absent if reducer.is_some_and(|r| !r.total_without_groups()) => {
-                Ok(Self::Absent)
-            }
+            RemoteValue::Absent if optional => Ok(Self::Absent),
             _ => Err(invalid(
                 ErrorCode::QUERY_REMOTE_ANSWER_KIND,
                 "The scalar cell does not match its selected column",
@@ -247,23 +242,16 @@ impl RowsResultState {
                 else {
                     return Err(SdkExecutionDiagnostic::internal_failure());
                 };
-                let reducer_at = |column: usize| {
-                    let StepResult::Values { groups, reducers } = program.result() else {
-                        return None;
-                    };
-                    reducers.get(column.checked_sub(*groups)?).copied()
-                };
                 let cells = rows
                     .iter()
                     .map(|row| {
                         row.iter()
                             .zip(columns)
-                            .enumerate()
-                            .map(|(index, (cell, binding))| {
+                            .map(|(cell, binding)| {
                                 Cell::from_remote(
                                     cell,
                                     plan.scalar_value_type(*binding),
-                                    reducer_at(index),
+                                    plan.output_is_optional(*binding),
                                 )
                             })
                             .collect::<Result<Vec<_>, _>>()

@@ -129,6 +129,15 @@ static int core_regression(const char *scenario, type_bridge_database_t *databas
         }
       }
       EXPECT(seen == 7);
+      type_bridge_rows_result_free(&rows);
+
+      bool absent;
+      CHECK(tree_person_get(p, "P", &person));
+      CHECK(type_bridge_plan_integer_64_step_value(p, tree_person_plan_score(p, person), &ids[1]));
+      CHECK(type_bridge_plan_step_select(p, &kinds[1], &ids[1], 1, &step));
+      CHECK(READ(TYPE_BRIDGE_PLAN_STEP_ONE));
+      CHECK(type_bridge_rows_result_absent(rows, 0, 0, &absent, &diagnostics));
+      EXPECT(absent);
     }
   } else if (strcmp(scenario, "abstract_write") == 0) {
     tree_party_handle_t party;

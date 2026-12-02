@@ -448,22 +448,12 @@ fn model_scalar_rows_share_core_bytes_ordinals_and_owner_with_checked_getters() 
 }
 
 #[test]
-fn only_partial_reducers_admit_absent_scalar_answers() {
-    for reducer in [
-        Reducer::Min,
-        Reducer::Max,
-        Reducer::Mean,
-        Reducer::Median,
-        Reducer::Std,
-    ] {
-        assert!(matches!(
-            Cell::from_remote(&RemoteValue::Absent, None, Some(reducer)),
-            Ok(Cell::Absent)
-        ));
-    }
-    for reducer in [None, Some(Reducer::Count), Some(Reducer::Sum)] {
-        assert!(Cell::from_remote(&RemoteValue::Absent, None, reducer).is_err());
-    }
+fn absent_scalar_answers_require_an_optional_binding() {
+    assert!(matches!(
+        Cell::from_remote(&RemoteValue::Absent, None, true),
+        Ok(Cell::Absent)
+    ));
+    assert!(Cell::from_remote(&RemoteValue::Absent, None, false).is_err());
 }
 
 fn all_scalar_getters(package: Arc<SchemaPackageState>) {
