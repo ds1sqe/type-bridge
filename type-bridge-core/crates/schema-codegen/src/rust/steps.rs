@@ -420,7 +420,6 @@ fn render_creates(
         } else {
             format!(" where {}", bounds.join(", "))
         };
-        let action = if verb == "New" { "Insert" } else { "Put" };
         let members_doc = if named {
             "Set every required member with its named setter."
         } else {
@@ -437,10 +436,15 @@ fn render_creates(
             params.join(", ")
         );
         if model.id().kind() == TypeKind::Entity && crate::supports_scalar_plan_writes(model) {
+            let (action, answers) = if method == "put" {
+                ("Put", "each distinct matched or inserted model once")
+            } else {
+                ("Insert", "one model per input row in order")
+            };
             let complete = state_arg(&|_| "type_bridge::step::IsSet".to_owned());
             let _ = writeln!(
                 output,
-                "/// {action} literal rows built with [`Self::{method}`] as a standalone write, answering one model per input row in order.\npub fn {method}_many(rows: impl IntoIterator<Item = type_bridge::step::Insert<Self, type_bridge::step::One, type_bridge::step::{verb}{complete}>>) -> type_bridge::step::Plan<Vec<Self>, type_bridge::step::Write, crate::AppSchema> {{ type_bridge::step::Insert::__many(rows) }}"
+                "/// {action} literal rows built with [`Self::{method}`] as a standalone write, answering {answers}.\npub fn {method}_many(rows: impl IntoIterator<Item = type_bridge::step::Insert<Self, type_bridge::step::One, type_bridge::step::{verb}{complete}>>) -> type_bridge::step::Plan<Vec<Self>, type_bridge::step::Write, crate::AppSchema> {{ type_bridge::step::Insert::__many(rows) }}"
             );
         }
     }

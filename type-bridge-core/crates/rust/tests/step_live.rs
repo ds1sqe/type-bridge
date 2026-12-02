@@ -138,7 +138,7 @@ async fn joined_writes_return_and_store_their_models_on_both_routes() -> type_br
             .await?;
         let priced: Vec<Item> = db.write(Item::put().price(40)).await?;
         assert_eq!(priced.len(), 2, "the literal put matches both items");
-        let items = Item::all();
+        let items = Item::where_(Item::STOCK.ge(i64::MIN));
         let inserted: Vec<Account> = db
             .write(plan((
                 items.set(Item::STOCK, items.stock() + 1),
@@ -151,7 +151,7 @@ async fn joined_writes_return_and_store_their_models_on_both_routes() -> type_br
             (Some("A2"), Some(7))
         );
         assert_eq!(db.read(Account::get("A2").one()).await?, inserted[0]);
-        let stocks = db.read(items.sort(Item::ITEM_ID)).await?;
+        let stocks = db.read(Item::all().sort(Item::ITEM_ID)).await?;
         assert_eq!(
             stocks.iter().map(|i| i.stock).collect::<Vec<_>>(),
             [Some(1), Some(6)]
@@ -418,12 +418,9 @@ async fn sdk_typed_reads_and_writes_answer_their_types() {
     drop_database(raw).await;
 }
 
-/// A derived proxy handle bounds value answers as it bounds models: group
-/// rows over its item limit are refused. The orm meters model fetches by
-/// the handle's limits today; value plans follow in 12.2d.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "waiting on 12.2d item 1 (derived limits): the orm meters every plan kind by the handle's limits"]
-async fn sdk_derived_proxy_limits_bound_value_plans_waiting_on_12_2d() {
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn sdk_derived_proxy_limits_bound_value_plans() {
     if !staged_live::given_rows_supported("sdk_derived_proxy_limits_bound_value_plans").await {
         return;
     }
@@ -460,8 +457,8 @@ async fn sdk_derived_proxy_limits_bound_value_plans_waiting_on_12_2d() {
 }
 
 #[tokio::test]
-#[ignore = "waiting on 12.2d item 4: proxy read one() must preserve the cardinality error"]
-async fn proxy_one_of_two_reports_cardinality_waiting_on_12_2d() {
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn proxy_one_of_two_reports_cardinality() {
     let (name, raw) = seeded("sdk-proxy-one").await;
     let db = database(name.clone()).await;
     db.write(Account::insert().account_id("A2").balance(5))
@@ -479,8 +476,8 @@ async fn proxy_one_of_two_reports_cardinality_waiting_on_12_2d() {
 }
 
 #[tokio::test]
-#[ignore = "waiting on 12.2d item 13: proxy delete must return the deleted models"]
-async fn proxy_delete_answers_deleted_models_waiting_on_12_2d() {
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn proxy_delete_answers_deleted_models() {
     let (name, raw) = seeded("sdk-proxy-delete").await;
     let db = proxy_database(&name).await;
     let before = db.read(Account::all()).await.unwrap();
@@ -493,8 +490,8 @@ async fn proxy_delete_answers_deleted_models_waiting_on_12_2d() {
 }
 
 #[tokio::test]
-#[ignore = "waiting on 12.2d item 12: optional aggregate arguments must preserve reduce rows and groups"]
-async fn optional_sum_keeps_every_item_in_counts_waiting_on_12_2d() {
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn optional_sum_keeps_every_item_in_counts() {
     let (name, raw) = seeded("sdk-reduce").await;
     let db = database(name).await;
     // I1 has stock 1 and price 40. I2 shares its group; I3 is a group without any price.
@@ -522,7 +519,7 @@ async fn optional_sum_keeps_every_item_in_counts_waiting_on_12_2d() {
 }
 
 #[tokio::test]
-#[ignore = "waiting on 12.2d item 15: refuse setting and clearing the same field in one statement"]
+#[ignore = "pins a refusal the typed pipeline removes"]
 async fn set_and_clear_same_field_is_refused_waiting_on_12_2d() {
     let (name, raw) = seeded("sdk-set-clear").await;
     let db = database(name).await;
@@ -540,7 +537,7 @@ async fn set_and_clear_same_field_is_refused_waiting_on_12_2d() {
 }
 
 #[tokio::test]
-#[ignore = "waiting on 12.2d item R1: a later condition must not read an earlier write"]
+#[ignore = "pins a refusal the typed pipeline removes"]
 async fn condition_on_a_written_field_is_refused_waiting_on_12_2d() {
     let (name, raw) = seeded("sdk-write-condition").await;
     let db = database(name).await;
@@ -561,8 +558,8 @@ async fn condition_on_a_written_field_is_refused_waiting_on_12_2d() {
 }
 
 #[tokio::test]
-#[ignore = "waiting on 12.2d item 16: proxy one() over zero rows must report the cardinality error"]
-async fn proxy_one_of_zero_reports_cardinality_waiting_on_12_2d() {
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn proxy_one_of_zero_reports_cardinality() {
     let (name, raw) = seeded("sdk-proxy-one-zero").await;
     let db = proxy_database(&name).await;
     let result = db.read(Account::get("absent").one()).await;

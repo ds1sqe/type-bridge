@@ -261,22 +261,23 @@ async fn bulk(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()>
     }
     assert_eq!(db.read(Company::all().count()).await?, 10_000);
 
-    // The row order crosses field shapes. Equal puts share an IID.
     let rows = db.write(Letter::put_many([
         Letter::put("a").nickname("draft"), Letter::put("b"), Letter::put("a").nickname("draft"),
     ])).await?;
-    assert_eq!(rows.len(), 3);
-    assert_eq!(rows[0].iid(), rows[2].iid());
-    assert_eq!(rows[0].nickname().unwrap().value(), "draft");
-    assert!(rows[1].nickname().is_none());
-    assert_eq!(db.write(Letter::put("a")).await?, rows[..1]);
+    assert_eq!(rows.len(), 2);
+    let a = rows.iter().find(|row| row.title().value() == "a").unwrap();
+    let b = rows.iter().find(|row| row.title().value() == "b").unwrap();
+    assert_ne!(a.iid(), b.iid());
+    assert_eq!(a.nickname().unwrap().value(), "draft");
+    assert!(b.nickname().is_none());
+    let repeated = db.write(Letter::put("a")).await?;
+    assert!(matches!(&repeated[..], [letter] if letter.iid() == a.iid()));
 
     let empty = Letter::insert_many([]);
     assert!(empty.explain()?.steps.is_empty());
     assert!(db.write(empty).await?.is_empty());
     let stored = db.read(Document::all().sort(Document::TITLE)).await?;
-    assert!(matches!(&stored[..], [DocumentFamily::Letter(a), DocumentFamily::Letter(b)]
-        if a == &rows[0] && b == &rows[1] && a.title().value() == "a" && b.title().value() == "b"));
+    assert_eq!(stored, [DocumentFamily::Letter(a.clone()), DocumentFamily::Letter(b.clone())]);
     Ok(())
 }
 
@@ -493,7 +494,7 @@ fn iid_lookup_matches_and_pins_on_both_routes() {
 
 #[test]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
-fn bulk_rows_answer_in_input_order_on_both_routes() {
+fn bulk_inserts_keep_input_order_and_puts_return_distinct_models_on_both_routes() {
     run_consumer(&["bulk-direct"]);
     run_consumer(&["bulk-proxy"]);
 }
@@ -506,8 +507,8 @@ fn selected_values_answer_on_both_routes() {
 }
 
 #[test]
-#[ignore = "waiting on 12.2d item R2: a selected optional field does not drop the row (row rule)"]
-fn missing_selected_field_keeps_its_row_waiting_on_12_2d() {
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+fn missing_selected_field_keeps_its_row() {
     run_consumer(&["missing-field"]);
 }
 
@@ -519,44 +520,44 @@ fn scalar_schema_functions_answer_on_both_routes() {
 }
 
 #[test]
-#[ignore = "waiting on 12.2d item R2: the row rule keeps a row whose function value is absent"]
-fn missing_function_value_keeps_its_row_waiting_on_12_2d() {
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+fn missing_function_value_keeps_its_row() {
     run_consumer(&["missing-function-value"]);
 }
 
 #[test]
-#[ignore = "waiting on 12.2d item 18: a function-only select needs a required thing"]
+#[ignore = "pins a refusal the typed pipeline removes"]
 fn select_only_a_function_waiting_on_12_2d() {
     run_consumer(&["function-only"]);
 }
 
 #[test]
-#[ignore = "waiting on 12.2d item 23: a later condition cannot read a written field through a function"]
+#[ignore = "pins a refusal the typed pipeline removes"]
 fn function_condition_after_write_waiting_on_12_2d() {
     run_consumer(&["function-after-write"]);
 }
 
 #[test]
-#[ignore = "waiting on 12.2d item 21: bind an attribute's value before passing it to a scalar function parameter"]
-fn function_scalar_field_waiting_on_12_2d() {
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+fn function_scalar_field() {
     run_consumer(&["function-field"]);
 }
 
 #[test]
-#[ignore = "waiting on 12.2d item 5: returning models written through an abstract parent"]
-fn abstract_write_models_waiting_on_12_2d() {
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+fn abstract_write_models() {
     run_consumer(&["abstract-write"]);
 }
 
 #[test]
-#[ignore = "waiting on 12.2d item 2: sorting by an optional field drops missing rows"]
-fn optional_sort_waiting_on_12_2d() {
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+fn optional_sort() {
     run_consumer(&["optional-sort"]);
 }
 
 #[test]
-#[ignore = "waiting on 12.2d item 1: refuse a sort by a multi-valued field"]
-fn multiple_sort_waiting_on_12_2d() {
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+fn multiple_sort() {
     run_consumer(&["multiple-sort"]);
 }
 

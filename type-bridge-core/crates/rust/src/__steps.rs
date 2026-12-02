@@ -21,7 +21,7 @@ pub fn get(
     key: type_bridge_contract::id::AttributeId,
     value: Value,
 ) -> Thing {
-    Thing::get_with_subtypes(model, key, value, true)
+    Thing::get(model, key, value)
 }
 
 /// Build `step` under `S`'s generated package: its plans, and the

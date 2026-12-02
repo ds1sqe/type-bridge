@@ -89,17 +89,6 @@ impl Thing {
         Self::matched(type_id, true, Some((key, value)))
     }
 
-    /// Compatibility alias for [`Self::get`]. Keyed lookups always include subtypes.
-    #[must_use]
-    pub fn get_with_subtypes(
-        type_id: TypeId,
-        key: AttributeId,
-        value: Value,
-        _subtypes: bool,
-    ) -> Self {
-        Self::get(type_id, key, value)
-    }
-
     /// The same thing, also satisfying `condition`.
     #[must_use]
     pub fn and(&self, condition: Condition) -> Self {

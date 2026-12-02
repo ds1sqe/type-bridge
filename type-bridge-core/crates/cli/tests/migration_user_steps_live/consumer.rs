@@ -214,8 +214,7 @@ async fn generated_step_plans_share_the_callback_transaction() {
 }
 
 #[tokio::test]
-#[ignore = "waiting on 12.2d item 10: migration_typedb_provider_error hides that the callback left the transaction rollback-only"]
-async fn swallowed_write_reports_rollback_waiting_on_12_2d() {
+async fn swallowed_write_reports_rollback() {
     let mut c = open_migration_catalog().unwrap();
     let db = seeded_database(&c, "_swallowed").await;
     c.register("derive-gender", |tx| async move {
