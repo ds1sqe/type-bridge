@@ -305,8 +305,8 @@ capabilities. Its answer is validated against the environment before deletion;
 the deleted binding remains unavailable afterward. The delete must remove
 exactly the fetched thing (`query_plan_fetch_delete_target` otherwise).
 Only `sort`, `offset` and `limit` may follow this delete, in that order.
-An offset or limit requires a sort on a binding still in scope
-(`query_plan_unordered_truncation`).
+An offset or limit requires a preceding sort (`query_plan_unordered_truncation`).
+A sort before the delete already orders the snapshots.
 These stages shape the snapshots returned. The delete still removes every
 thing matched by its prefix.
 Write prefixes are refused with `query_plan_fetch_delete_prefix` because
@@ -560,8 +560,8 @@ order:
   selected created bindings (`let $item_iid = iid($item); sort $item_iid`),
   then by the visible values of root ownerships with an ordered value type,
   so rows that differ only in one of a thing's several values keep one
-  order. In a write plan each run of read stages between write stages is
-  ordered on its own, so `limit` before or after a write is deterministic.
+  order. A step window after a write keeps the order of a sort before the
+  write.
 
 A plan refuses bindings created in its leading match (outside `not`,
 `optional` and `or`) that no positive pattern connects:

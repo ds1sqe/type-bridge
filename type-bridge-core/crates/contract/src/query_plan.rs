@@ -337,7 +337,7 @@ fn validate_native_pipeline(
     limits: StructuralLimits,
     nodes: &mut usize,
     retained: &BTreeSet<BindingId>,
-) -> Result<(BTreeSet<BindingId>, BTreeSet<BindingId>, bool), Diagnostic> {
+) -> Result<(BTreeSet<BindingId>, BTreeSet<BindingId>), Diagnostic> {
     validate_pipeline_inner(
         pipeline,
         binding_count,
@@ -357,7 +357,7 @@ fn validate_pipeline_inner(
     nodes: &mut usize,
     native_optional_union: bool,
     retained: &BTreeSet<BindingId>,
-) -> Result<(BTreeSet<BindingId>, BTreeSet<BindingId>, bool), Diagnostic> {
+) -> Result<(BTreeSet<BindingId>, BTreeSet<BindingId>), Diagnostic> {
     let Some((first, rest)) = pipeline.split_first() else {
         return Err(Diagnostic::new(
             crate::error_code::ErrorCode::QUERY_PLAN_EMPTY_PIPELINE,
@@ -430,9 +430,8 @@ fn validate_read_stages(
     pattern_bound: &BTreeSet<BindingId>,
     binding_count: usize,
     limits: StructuralLimits,
-) -> Result<(BTreeSet<BindingId>, BTreeSet<BindingId>, bool), Diagnostic> {
+) -> Result<(BTreeSet<BindingId>, BTreeSet<BindingId>), Diagnostic> {
     let mut previous_ordinal = 0u8;
-    let mut has_sort = false;
     // Possibly absent reduction results cannot order rows.
     let mut reduced_absent = BTreeSet::new();
     for stage in rest {
@@ -571,12 +570,11 @@ fn validate_read_stages(
                         ));
                     }
                 }
-                has_sort = true;
             }
             ReadStage::Offset { .. } | ReadStage::Limit { .. } => {}
         }
     }
-    Ok((mandatory, optional, has_sort))
+    Ok((mandatory, optional))
 }
 
 fn canonical_stage_set(

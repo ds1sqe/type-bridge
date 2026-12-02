@@ -497,6 +497,16 @@ impl From<ReadStage> for Stage {
 }
 
 impl Stage {
+    /// A write preserves the stream's order. A new match or reduction starts
+    /// a new stream and needs its own order before a window.
+    pub(super) fn stream_is_sorted(stages: &[Self]) -> bool {
+        stages
+            .iter()
+            .rev()
+            .take_while(|s| !matches!(s, Self::Match { .. } | Self::Reduce { .. }))
+            .any(|s| matches!(s, Self::Sort { .. }))
+    }
+
     /// Whether this stage mutates provider data.
     #[must_use]
     pub const fn is_write(&self) -> bool {
@@ -1515,6 +1525,7 @@ fn validate_stages(
                 ));
             }
             (mandatory, optional) = validate_read_tail(
+                &spec.pipeline[..stage_index],
                 &read_tail,
                 mandatory,
                 optional,
@@ -1584,6 +1595,7 @@ fn validate_stages(
                         ));
                     }
                     let visible = validate_read_tail(
+                        &spec.pipeline[..stage_index],
                         &read_tail,
                         std::mem::take(&mut mandatory),
                         std::mem::take(&mut optional),
@@ -1655,7 +1667,7 @@ fn validate_stages(
                     .map(|(required, optional)| required.union(optional).copied().collect())
                     .unwrap_or_default();
                 if !reads.is_empty() {
-                    (mandatory, optional, _) = validate_native_pipeline(
+                    (mandatory, optional) = validate_native_pipeline(
                         &[ReadStage::Match {
                             patterns: reads.clone(),
                         }],
@@ -2205,6 +2217,7 @@ fn validate_stages(
         }
     }
     let (mandatory, optional) = validate_read_tail(
+        &spec.pipeline,
         &read_tail,
         mandatory,
         optional,
@@ -2294,6 +2307,7 @@ fn validate_stages(
 
 #[allow(clippy::too_many_arguments)]
 fn validate_read_tail(
+    pipeline: &[Stage],
     read_tail: &[ReadStage],
     mandatory: BTreeSet<BindingId>,
     optional: BTreeSet<BindingId>,
@@ -2303,7 +2317,7 @@ fn validate_read_tail(
     scalar_types: &BTreeMap<BindingId, ValueTypeTag>,
     allow_single_witness: bool,
 ) -> Result<(BTreeSet<BindingId>, BTreeSet<BindingId>), Diagnostic> {
-    let (mandatory, optional, has_sort) = validate_read_stages(
+    let (mandatory, optional) = validate_read_stages(
         read_tail,
         mandatory,
         optional,
@@ -2328,11 +2342,11 @@ fn validate_read_tail(
             read_tail,
             [ReadStage::Select { .. }, ReadStage::Limit { rows: 1 }]
         );
-    if !has_sort
-        && !single_witness
+    if !single_witness
         && read_tail
             .iter()
             .any(|stage| matches!(stage, ReadStage::Offset { .. } | ReadStage::Limit { .. }))
+        && !Stage::stream_is_sorted(pipeline)
     {
         return Err(invalid(
             ErrorCode::QUERY_PLAN_UNORDERED_TRUNCATION,

@@ -112,6 +112,12 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
     if c.window == Window::Before {
         steps.push(window(a.step(), &a, "item-id"));
     }
+    if c.window == Window::LimitAfterSortBeforeWrite {
+        steps.push(
+            a.step()
+                .sort(vec![(a.field(attr("item-id")), OrderDirection::Descending)]),
+        );
+    }
     if c.window == Window::Price {
         steps.push(
             a.step()
@@ -268,6 +274,9 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
         ]));
     }
     let mut s = plan(&steps);
+    if c.window == Window::LimitAfterSortBeforeWrite {
+        s = s.limit(2);
+    }
     if c.window == Window::AfterInput {
         s = window(s, &a, "price");
     }

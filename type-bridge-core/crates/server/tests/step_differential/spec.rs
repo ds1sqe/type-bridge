@@ -370,6 +370,10 @@ impl Case {
         let mut after = Slice::default();
         match self.window {
             Window::Before | Window::Between => before = Slice::window(Item.key()),
+            Window::LimitAfterSortBeforeWrite => {
+                before.sort.push((field(Item.key()), true));
+                after.limit = Some(2);
+            }
             Window::Price => {
                 before.sort.push((field(price), true));
                 before.limit = Some(1);

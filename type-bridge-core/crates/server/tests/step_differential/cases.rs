@@ -52,6 +52,7 @@ pub enum Window {
     After,
     Between,
     AfterInput,
+    LimitAfterSortBeforeWrite,
     BuyerStock,
     Price,
 }
@@ -232,6 +233,18 @@ pub fn cases(n: usize) -> Vec<Case> {
             end,
         })
     };
+    for op in [Set(Literal), Delete] {
+        for end in [Models, Reduce, Sum] {
+            family(
+                "sorted-write",
+                vec![op],
+                All,
+                Option::None,
+                LimitAfterSortBeforeWrite,
+                end,
+            );
+        }
+    }
     for pin in [All, Key, Missing] {
         for window in [None, Before] {
             for (group, end) in [

@@ -680,6 +680,71 @@ async fn a_failed_one_reports_its_check_in_read_and_write_transactions() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
+async fn step_window_after_a_write_keeps_the_earlier_sort() {
+    use type_bridge_contract::{
+        query_plan::Reducer, query_steps::Value, schema::OwnsFactId, value::CanonicalValue,
+    };
+    each_route(async |r| {
+        let p = Thing::subtypes(ty("person"));
+        let code = || p.field(attr("code"));
+        let sorted = p.step().sort(vec![(code(), OrderDirection::Descending)]);
+        let set = sorted.set(
+            &p,
+            vec![(
+                OwnsFactId::new(ty("person"), attr("score")).unwrap(),
+                Value::literal(CanonicalValue::Long(7)),
+            )],
+        );
+        let delete = sorted.delete(&p);
+        let range = set.limit(2).reduce(
+            vec![],
+            vec![(Reducer::Max, Some(code())), (Reducer::Min, Some(code()))],
+        );
+        let count = delete.limit(2).reduce(vec![], vec![(Reducer::Count, None)]);
+        let codes = |answer: &Json| -> Vec<String> {
+            answer["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row[0][3].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let seed = r#"insert $a isa person, has code "A"; $b isa person, has code "B";
+            $c isa person, has code "C"; $e isa person, has code "E"; $f isa person, has code "F";
+            $m isa person, has code "M"; $n isa person, has code "N";"#;
+        r.db.execute_raw("match $p isa person; delete $p;", TxType::Write)
+            .await
+            .unwrap();
+        for (set, delete, expected) in [
+            (set.limit(2), delete.limit(2), Some(&["N", "M"][..])),
+            (set.first(), delete.first(), Some(&["N"][..])),
+            (range, count, None),
+        ] {
+            r.db.execute_raw(seed, TxType::Write).await.unwrap();
+            let updated = r.run(set, TransactionKind::Write).await.unwrap();
+            assert_eq!(
+                staged_live::row_count(r.db, "match $p isa person, has score 7; select $p;").await,
+                7
+            );
+            let deleted = r.run(delete, TransactionKind::Write).await.unwrap();
+            assert_eq!(
+                staged_live::row_count(r.db, "match $p isa person; select $p;").await,
+                0
+            );
+            if let Some(expected) = expected {
+                assert_eq!(codes(&updated), expected);
+                assert_eq!(codes(&deleted), expected);
+            } else {
+                assert_eq!(updated["rows"], json!([["N", "M"]]));
+                assert_eq!(deleted["rows"], json!([["2"]]));
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
 async fn step_delete_returns_the_models_captured_before_commit() {
     each_route(async |r| {
         r.db.execute_raw(

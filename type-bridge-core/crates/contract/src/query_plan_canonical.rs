@@ -1066,8 +1066,8 @@ impl ReadPlan {
         forwards
     }
 
-    /// Order windows and break ties in authored step sorts: each run of read stages
-    /// between writes is a window of its own. A window is ordered by the
+    /// Order windows and break ties in authored step sorts: a window keeps an earlier
+    /// step sort across a write. An unordered window is ordered by the
     /// IIDs of its selected things, then by the visible value columns of
     /// ordered types: a thing that owns several values gives rows that
     /// differ only there. A read plan has one run.
@@ -1118,9 +1118,12 @@ impl ReadPlan {
         else {
             return;
         };
-        if self.stages[start..window]
-            .iter()
-            .any(|stage| matches!(stage, Stage::Sort { .. } | Stage::Reduce { .. }))
+        let explicit = matches!(self.stages[window], Stage::Sort { .. });
+        let order_start = if step_sort { 0 } else { start };
+        if !explicit && Stage::stream_is_sorted(&self.stages[order_start..window])
+            || self.stages[start..window]
+                .iter()
+                .any(|stage| matches!(stage, Stage::Reduce { .. }))
         {
             return;
         }
@@ -1143,7 +1146,6 @@ impl ReadPlan {
             .rposition(|stage| matches!(stage, Stage::Select { .. }));
         // Only the final run reads the plan's output columns.
         let output = if last { self.output.clone() } else { vec![] };
-        let explicit = matches!(self.stages[window], Stage::Sort { .. });
         let values = if explicit {
             vec![]
         } else {
