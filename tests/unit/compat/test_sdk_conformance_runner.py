@@ -732,26 +732,23 @@ def test_writes_builds_every_binding_program_from_the_generated_packages(
     assert any(item.endswith(f"examples/{programs_dir}/c/program.c") for item in compile_c)
 
 
-def test_shop_plan_capture_checks_each_attempt_and_keeps_sdk_files_separate(tmp_path: Path) -> None:
-    name = "a_checkout_that_fails_after_paying"
-    writes = [{"call": name, "plans": [step]} for step in ("pay", "take", "order")]
-
-    def capture_attempts(sdk: str, frames: list[dict]) -> dict:
+def test_shop_plan_capture_checks_each_attempt_and_keeps_racers_separate(tmp_path: Path) -> None:
+    def capture(label: str, steps: list[str], *, wrong_label: bool = False) -> dict:
         entry = {}
-        with RUNNER.shop_plan_capture(tmp_path, name, sdk, entry, plans_per_attempt=3) as env:
-            assert Path(env["TYPE_BRIDGE_TEST_PLAN_CAPTURE_LABEL"]).read_text() == name
+        with RUNNER.shop_plan_capture(tmp_path, label, entry, "plans", plans_per_attempt=3) as env:
+            assert Path(env["TYPE_BRIDGE_TEST_PLAN_CAPTURE_LABEL"]).read_text() == label
+            frames = [{"call": "wrong" if wrong_label else label, "plans": [s]} for s in steps]
             Path(env["TYPE_BRIDGE_TEST_PLAN_CAPTURE"]).write_text(
                 "".join(json.dumps(frame) + "\n" for frame in frames)
             )
         return entry
 
-    correct = capture_attempts("python", writes * 2)
-    assert len(correct["plans"]) == 3
-    changed = capture_attempts("node", writes + [writes[1], writes[0], writes[2]])
-    assert "node repeated a different plan" in changed["plans"]["error"]
-    assert (tmp_path / "python-native.jsonl").read_bytes() != (
-        tmp_path / "node-native.jsonl"
+    steps = ["pay", "take", "order"]
+    assert len(capture("direct.python.danial", steps * 2)["plans"]) == 3
+    error = capture("direct.python.iris", steps + ["take", "pay", "order"])["plans"]["error"]
+    assert "repeated a different plan" in error
+    assert (tmp_path / "direct.python.danial-native.jsonl").read_bytes() != (
+        tmp_path / "direct.python.iris-native.jsonl"
     ).read_bytes()
-    assert "missing or mislabeled rust capture" in capture_attempts("rust", [])["plans"]["error"]
-    wrong_label = [frame | {"call": "another_story"} for frame in writes]
-    assert "mislabeled c capture" in capture_attempts("c", wrong_label)["plans"]["error"]
+    assert "empty capture" in capture("direct.rust.jack", [])["plans"]["error"]
+    assert "mislabeled" in capture("proxy.c.noor", steps, wrong_label=True)["plans"]["error"]

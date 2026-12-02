@@ -73,24 +73,26 @@ def _duplicate_key_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return value
 
 
-def _load_json(path: Path, label: str, *, require_canonical: bool = False) -> LoadedJson:
+def _load_json(
+    path: Path, label: str, *, require_canonical: bool = False, max_bytes: int = MAX_JSON_BYTES
+) -> LoadedJson:
     try:
         metadata = path.lstat()
     except OSError as error:
         raise ContractError("invalid_source_file", f"{label} cannot be inspected") from error
     if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
         raise ContractError("invalid_source_file", f"{label} is not a regular non-symlink file")
-    if metadata.st_size > MAX_JSON_BYTES:
+    if metadata.st_size > max_bytes:
         raise ContractError(
             "json_size_limit_exceeded",
-            f"{label} exceeds the {MAX_JSON_BYTES}-byte limit",
+            f"{label} exceeds the {max_bytes}-byte limit",
         )
     with path.open("rb") as source:
-        raw = source.read(MAX_JSON_BYTES + 1)
-    if len(raw) > MAX_JSON_BYTES:
+        raw = source.read(max_bytes + 1)
+    if len(raw) > max_bytes:
         raise ContractError(
             "json_size_limit_exceeded",
-            f"{label} exceeds the {MAX_JSON_BYTES}-byte limit",
+            f"{label} exceeds the {max_bytes}-byte limit",
         )
     try:
         text = raw.decode("utf-8")

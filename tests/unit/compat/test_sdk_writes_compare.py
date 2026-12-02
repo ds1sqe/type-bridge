@@ -236,8 +236,8 @@ PACKERS = "packers_take_the_open_orders"
 STORIES, SHOP_PLANS = COMPARE.load_scenarios()
 
 
-def binding_plans(name: str, binding: str) -> list[str]:
-    story, plans = STORIES[name], SHOP_PLANS[name]
+def binding_plans(name: str, binding: str, actor: str) -> list[str]:
+    story, plans = STORIES[name], SHOP_PLANS[name][actor]
     if "c.plan_bytes" in story["waiting"] and binding == "c":
         key_patterns = {
             "buys_a_coke": ((1, 2, 3),),
@@ -260,7 +260,8 @@ def binding_plans(name: str, binding: str) -> list[str]:
 def with_race_evidence(name: str, result: dict) -> dict:
     exchanges = ["STC2"]
     for i, r in enumerate(result["racers"]):
-        writes = [COMPARE.shop_shape(p) for p in binding_plans(name, r["sdk"])]
+        r["plans"] = binding_plans(name, r["sdk"], r["packer" if name == PACKERS else "buyer"])
+        writes = [COMPARE.shop_shape(p) for p in r["plans"]]
         r.update(release_ns=10 + i, first_answer_ns=100 + i, commits=[])
         if i == 0:
             r["commits"].append({"writes": writes, "outcome": "error", "conflict": "STC2"})
@@ -275,7 +276,7 @@ def with_race_evidence(name: str, result: dict) -> dict:
 
 
 def purchase_round(
-    cast: list[tuple[str, str]], stock: int, winners: int, refusal: str | None = None
+    name: str, cast: list[tuple[str, str]], stock: int, winners: int, refusal: str | None = None
 ) -> dict[str, Any]:
     before = copy.deepcopy(STORIES[ALICE]["state"])
     before["shelf"][0]["stock"] = stock
@@ -318,14 +319,14 @@ def purchase_round(
             }
         )
     return with_race_evidence(
-        CHECKOUT if refusal else LAST_COKE,
+        name,
         {"before": before, "after": after, "racers": racers, "keys": keys},
     )
 
 
 def packer_round(cast: list[tuple[str, str]], route: str) -> dict[str, Any]:
     # Start with the same raw order and SDK model that a purchase returns.
-    bought = purchase_round([("python", "danial")], 30, 1)
+    bought = purchase_round(LAST_COKE, [("python", "danial")], 30, 1)
     (raw,) = bought["after"]["orders"]
     (model,) = bought["racers"][0]["answer"][1]
     keys = bought["keys"]
@@ -389,8 +390,7 @@ def shop_report(binding: str) -> dict[str, Any]:
             scenarios[name]["state"] = dict.fromkeys(COMPARE.TRANSPORTS, wait["state"])
     for name in SHOP_PLANS:
         story = STORIES[name]
-        plans = binding_plans(name, binding)
-        entry: dict[str, Any] = {"plans": plans, "state": {}, "keys": {}}
+        entry: dict[str, Any] = {"state": {}, "keys": {}}
         scenarios[name] = entry
         if story.get("race"):
             for number in range(1, COMPARE.RACE_ROUNDS + 1):
@@ -402,12 +402,16 @@ def shop_report(binding: str) -> dict[str, Any]:
                             rounds[str(number)] = packer_round(cast, route)
                             continue
                         rounds[str(number)] = purchase_round(
+                            name,
                             cast,
                             stock=1 if name in (LAST_COKE, CHECKOUT) else 30,
                             winners=story["answer"]["buyers who get a Coke"],
                             refusal=story["answer"].get("refusal"),
                         )
             continue
+        entry["plans"] = {
+            route: binding_plans(name, binding, story["cast"][0]) for route in COMPARE.TRANSPORTS
+        }
         for route in COMPARE.TRANSPORTS:
             answer = copy.deepcopy(story["answer"])
             keys = {}
@@ -493,11 +497,12 @@ def test_a_statement_rust_cannot_spell_requires_an_empty_entry() -> None:
     assert COMPARE.scenario_cell(name, story, SHOP_PLANS, report, "direct").startswith("FAIL")
 
 
-def test_an_ordinary_story_with_empty_plan_capture_fails() -> None:
+@pytest.mark.parametrize("route", COMPARE.TRANSPORTS)
+def test_an_ordinary_story_with_empty_plan_capture_fails(route: str) -> None:
     report = shop_report("python")
-    report["scenarios"][ALICE]["plans"] = []
-    assert COMPARE.scenario_cell(ALICE, STORIES[ALICE], SHOP_PLANS, report, "direct").startswith(
-        "FAIL (missing or failed plan build"
+    report["scenarios"][ALICE]["plans"][route] = []
+    assert COMPARE.scenario_cell(ALICE, STORIES[ALICE], SHOP_PLANS, report, route).startswith(
+        "FAIL (plan capture failed: empty or missing capture"
     )
 
 
@@ -549,7 +554,7 @@ def test_a_hidden_loss_makes_every_proxy_packer_wait(tmp_path: Path) -> None:
 
 
 def change_c_order_time(report: dict[str, Any]) -> None:
-    plans = report["scenarios"][ALICE]["plans"]
+    plans = report["scenarios"][ALICE]["plans"]["direct"]
     plan = json.loads(bytes.fromhex(plans[0]))
     placed_at = plan["given_rows"][0][1]
     assert placed_at["kind"] == "datetime"
@@ -582,27 +587,20 @@ def change_c_order_time(report: dict[str, Any]) -> None:
         ),
         (
             ALICE,
-            _set(("scenarios", ALICE, "plans"), SHOP_PLANS[ALICE]),
+            _set(("scenarios", ALICE, "plans", "direct"), SHOP_PLANS[ALICE]["alice"]),
             "direct",
             "now passes; remove waiting",
         ),
-        (ALICE, change_c_order_time, "direct", "plan 1 differs in given_rows"),
-        (ALICE, lambda report: report["scenarios"].pop(ALICE), "proxy", "missing scenario"),
-        (
-            LAST_COKE,
-            _set(("scenarios", LAST_COKE, "plans"), {"error": "missing capture label"}),
-            "direct",
-            "round 1: noor (c): plan capture failed: missing capture label",
-        ),
-        (
-            LAST_COKE,
-            _set(("scenarios", LAST_COKE, "plans"), {"error": "missing capture label"}),
-            "proxy",
-            "plan capture failed: missing capture label",
-        ),
         (
             ALICE,
-            _set(("scenarios", ALICE, "plans"), {"error": "missing capture label"}),
+            change_c_order_time,
+            "direct",
+            "plan 1 differs from alice's recording in given_rows",
+        ),
+        (ALICE, lambda report: report["scenarios"].pop(ALICE), "proxy", "missing scenario"),
+        (
+            ALICE,
+            _set(("scenarios", ALICE, "plans", "direct"), {"error": "missing capture label"}),
             "direct",
             "plan capture failed: missing capture label",
         ),
@@ -649,6 +647,7 @@ def change_c_order_time(report: dict[str, Any]) -> None:
             _set(
                 ("scenarios", CHECKOUT, "direct", "4"),
                 purchase_round(
+                    CHECKOUT,
                     COMPARE.race_cast(STORIES[CHECKOUT]["cast"], 4),
                     stock=1,
                     winners=2,
@@ -663,7 +662,7 @@ def change_c_order_time(report: dict[str, Any]) -> None:
             _set(
                 ("scenarios", LAST_COKE, "direct", "4"),
                 purchase_round(
-                    COMPARE.race_cast(STORIES[LAST_COKE]["cast"], 4), stock=1, winners=2
+                    LAST_COKE, COMPARE.race_cast(STORIES[LAST_COKE]["cast"], 4), stock=1, winners=2
                 ),
             ),
             "direct",
@@ -713,6 +712,38 @@ def test_shop_scenario_names_the_failing_cell(
     reports = [shop_report(sdk) for sdk in COMPARE.BINDINGS]
     error = reject_one_changed_report(tmp_path, reports, mutate)
     assert f"{scenario} c {route} 3.13.6: FAIL ({message}" in str(error)
+
+
+@pytest.mark.parametrize("route", COMPARE.TRANSPORTS)
+@pytest.mark.parametrize(
+    ("fault", "message"),
+    [
+        ("store", "plan 1 differs from iris's recording in given_rows"),
+        ("buyer", "plan 1 differs from iris's recording in given_rows"),
+        ("statement", "plan 1 differs from iris's recording in bindings"),
+        ("empty", "plan capture failed: empty or missing capture"),
+        ("error", "plan capture failed: missing capture label"),
+    ],
+)
+def test_each_racer_must_fire_its_own_plan(route: str, fault: str, message: str) -> None:
+    reports = {sdk: shop_report(sdk) for sdk in COMPARE.BINDINGS}
+    racers = reports["python"]["scenarios"][LAST_COKE][route]["1"]["racers"]
+    racer = next(r for r in racers if r["buyer"] == "iris")
+    assert racer["sdk"] == "python"
+    if fault == "store":
+        plan = bytes.fromhex(racer["plans"][0])
+        assert b'"b-bay"' in plan
+        racer["plans"] = [plan.replace(b'"b-bay"', b'"night-owl"').hex()]
+    elif fault == "buyer":
+        racer["plans"] = SHOP_PLANS[LAST_COKE]["danial"]
+    elif fault == "statement":
+        racer["plans"] = SHOP_PLANS[JACK]["jack"]
+    else:
+        racer["plans"] = [] if fault == "empty" else {"error": "missing capture label"}
+    problems, _ = COMPARE.race_problems(
+        LAST_COKE, STORIES[LAST_COKE], SHOP_PLANS[LAST_COKE], reports, route
+    )
+    assert problems["python"] == f"round 1: iris (python): {message}"
 
 
 @pytest.mark.parametrize("name", [TOGETHER, LAST_COKE, CHECKOUT, PACKERS])

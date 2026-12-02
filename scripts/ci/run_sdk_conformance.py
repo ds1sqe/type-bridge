@@ -17,7 +17,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -1277,36 +1277,39 @@ def writes_run(
 
 @contextmanager
 def shop_plan_capture(
-    case: Path, name: str, sdk: str, entry: dict[str, Any], *, plans_per_attempt: int = 0
+    case: Path, label: str, result: dict[str, Any], key: str, *, plans_per_attempt: int = 0
 ) -> Iterator[dict[str, str]]:
-    trace = case / f"{sdk}-native.jsonl"
+    trace = case / f"{label}-native.jsonl"
     trace.write_text("")
-    label = case / f"{sdk}-label"
-    label.write_text(name)
+    label_file = case / f"{label}-label"
+    label_file.write_text(label)
     yield {
         "RUST_LOG": "type_bridge.plan=debug",
-        "TYPE_BRIDGE_TEST_PLAN_CAPTURE_LABEL": str(label),
+        "TYPE_BRIDGE_TEST_PLAN_CAPTURE_LABEL": str(label_file),
         "TYPE_BRIDGE_TEST_PLAN_CAPTURE": str(trace),
     }
     try:
         frames = [json.loads(line) for line in trace.read_text().splitlines()]
-        if (plans_per_attempt and not frames) or any(frame["call"] != name for frame in frames):
-            raise RunnerError(f"missing or mislabeled {sdk} capture for {name}")
-        if plans_per_attempt:
-            attempt = frames[:plans_per_attempt]
-            if len(frames) % plans_per_attempt or any(
-                frames[i : i + plans_per_attempt] != attempt
-                for i in range(0, len(frames), plans_per_attempt)
-            ):
-                raise RunnerError(f"{sdk} repeated a different plan for {name}")
-            frames = attempt
-        entry["plans"] = [
+        if any(frame["call"] != label for frame in frames):
+            raise RunnerError(f"mislabeled capture for {label}")
+        plans = [
             writes_contract.canonical_json_bytes(plan).rstrip(b"\n").hex()
             for frame in frames
             for plan in frame["plans"]
         ]
-    except (OSError, ValueError, KeyError, RunnerError) as error:
-        entry["plans"] = {"error": str(error)}
+        if plans_per_attempt:
+            if not plans:
+                raise RunnerError(f"empty capture for {label}")
+            attempt = plans[:plans_per_attempt]
+            if len(plans) % plans_per_attempt or any(
+                plans[i : i + plans_per_attempt] != attempt
+                for i in range(0, len(plans), plans_per_attempt)
+            ):
+                raise RunnerError(f"{label} repeated a different plan")
+            plans = attempt
+        result[key] = plans
+    except (OSError, ValueError, KeyError, TypeError, RunnerError) as error:
+        result[key] = {"error": str(error)}
 
 
 def shop_target(target: dict[str, Any]) -> dict[str, str]:
@@ -1350,7 +1353,8 @@ async def race_buyers(
     story: dict[str, Any],
     route: str,
     environment: dict[str, str],
-    capture: dict[str, str],
+    directory: Path,
+    recorded: dict[str, list[str]],
 ) -> list[dict[str, Any]]:
     repeats = story.get("repeat_until_empty", False)
     mode = ["race-until-empty" if repeats else "race"]
@@ -1360,11 +1364,20 @@ async def race_buyers(
 
     async def buy(sdk: str, buyer: str) -> dict[str, Any]:
         command, cwd, extra = programs[sdk]
-        settings = environment | extra | (capture if (sdk, buyer) == cast[0] else {})
-        if route == "direct":
-            settings["RUST_LOG"] = "type_bridge.io=debug,type_bridge.plan=debug"
         result: dict[str, Any] = {"sdk": sdk, "packer" if repeats else "buyer": buyer}
-        with tempfile.TemporaryFile() as errors:
+        with (
+            tempfile.TemporaryFile() as errors,
+            shop_plan_capture(
+                directory,
+                f"{route}.{sdk}.{buyer}",
+                result,
+                "plans",
+                plans_per_attempt=len(recorded[buyer]),
+            ) as capture,
+        ):
+            settings = environment | extra | capture
+            if route == "direct":
+                settings["RUST_LOG"] = "type_bridge.io=debug,type_bridge.plan=debug"
             process = None
             try:
                 async with asyncio.timeout(120):
@@ -1459,7 +1472,7 @@ def run_shop_race(
     programs: WritesPrograms,
     environment: dict[str, str],
     outputs: dict[str, Any],
-    plan_count: int,
+    recorded: dict[str, list[str]],
 ) -> str:
     peaks = dict.fromkeys(writes_contract.TRANSPORTS, 0)
     for number in range(1, writes_contract.RACE_ROUNDS + 1):
@@ -1470,25 +1483,17 @@ def run_shop_race(
         with writes_fixture(directory, "scenarios", environment) as fixture:
             (target,) = fixture["bindings"].values()
             for route in writes_contract.TRANSPORTS:
-                # The first actor is the recording's buyer. Their SDK rotates each round.
-                sdk, _ = cast[0]
-                entry = outputs[sdk][name]
-                capture = route == "direct" and "plans" not in entry
-                with (
-                    shop_plan_capture(directory, name, sdk, entry, plans_per_attempt=plan_count)
-                    if capture
-                    else nullcontext({}) as settings
-                ):
-                    racers = asyncio.run(
-                        race_buyers(
-                            programs,
-                            cast,
-                            story,
-                            route,
-                            environment | shop_target(target),
-                            settings,
-                        )
+                racers = asyncio.run(
+                    race_buyers(
+                        programs,
+                        cast,
+                        story,
+                        route,
+                        environment | shop_target(target),
+                        directory,
+                        recorded,
                     )
+                )
                 results[route] = {
                     "before": target["before"][route],
                     "keys": target["keys"][route],
@@ -1543,7 +1548,7 @@ def run_shop_scenarios(
         settings = environment | {"TB_SDK_WRITES_SCENARIO": name}
         if story.get("race"):
             server_version = run_shop_race(
-                case, name, story, programs, settings, outputs, len(recorded[name])
+                case, name, story, programs, settings, outputs, recorded[name]
             )
             continue
         runnable = [sdk for sdk in programs if f"{sdk}.statement" not in story["waiting"]]
@@ -1554,12 +1559,10 @@ def run_shop_scenarios(
                 target = fixture["bindings"][sdk]
                 entry["keys"] = target["keys"]
                 for route in writes_contract.TRANSPORTS:
-                    try:
-                        with (
-                            shop_plan_capture(case, name, sdk, entry)
-                            if route == "direct"
-                            else nullcontext({}) as trace
-                        ):
+                    with shop_plan_capture(
+                        case, f"{route}.{sdk}.{buyer}", entry.setdefault("plans", {}), route
+                    ) as trace:
+                        try:
                             entry[route] = json.loads(
                                 run(
                                     [*command, statement, buyer, route],
@@ -1569,8 +1572,8 @@ def run_shop_scenarios(
                                     capture_stderr=True,
                                 )
                             )
-                    except (RunnerError, ValueError, OSError, KeyError) as error:
-                        entry[route] = {"error": str(error)}
+                        except (RunnerError, ValueError, OSError, KeyError) as error:
+                            entry[route] = {"error": str(error)}
         server_version = fixture["server_version"]
         for sdk in runnable:
             observed = fixture["observed"][sdk]

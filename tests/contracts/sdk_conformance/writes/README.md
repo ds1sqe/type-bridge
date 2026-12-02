@@ -88,11 +88,11 @@ and role players. The fixture reads the resulting state in raw TypeQL after the 
 C’s printer reads each returned model type through its generated view because
 the C ABI has no generic model view.
 
-`scenarios/expected.json` holds the canonical plans recorded from the core’s
-spelling of each story. On a live run the test builds of all four SDKs capture
-the plans lowered by the direct child that fires the statement. Each selected
-child has its own label and trace. For races the first actor rotates through
-the SDKs. Repeated attempts and packer claims must have the same plan stack.
+`scenarios/expected.json` holds the core’s canonical plans for each actor
+in each recorded story. On both live routes, the process that fires the
+statement has its own label and capture file. The comparer checks every
+actor’s captured bytes, including input values, against that actor’s recording.
+Repeated attempts and packer claims must have the same plan stack.
 Direct and proxy answers are checked independently. The offline run builds
 all four consumers and checks the story file, while only live runs compare
 scenario plan bytes captured from the process that fires the statement. Model
@@ -157,6 +157,6 @@ Add one function taking the actor’s name in each SDK’s statements file under
 `examples/shop/scenarios/{python,node,rust,c}`. Return one statement or the
 statements to stage together, with the last supplying the answer. C and Rust
 also need one name-to-function registration line each. Record the core plan
-bytes from the `schema-codegen` crate’s `rust_plan_builder` test under the story’s
-name in `scenarios/expected.json`. Add a faulty report row to
+bytes from the `schema-codegen` crate’s `rust_plan_builder` test under the
+story and actor names in `scenarios/expected.json`. Add a faulty report row to
 `tests/unit/compat/test_sdk_writes_compare.py`. Its failure must name the scenario, SDK and route.

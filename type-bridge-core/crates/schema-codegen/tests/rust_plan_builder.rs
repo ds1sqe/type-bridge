@@ -399,7 +399,7 @@ fn cancels_an_order(buyer: &str) -> Step {
     .delete()
 }
 
-fn check_shop_plan(scenario: &str, statements: impl IntoIterator<Item = Step>) {
+fn check_shop_plan<const N: usize>(scenario: &str, statements: impl Fn(&str) -> [Step; N]) {
     use type_bridge_orm::{InstalledRuntimeProjection, step_program::StepProgram};
 
     let suite = repository_root().join("tests/contracts/sdk_conformance/writes/scenarios");
@@ -415,45 +415,32 @@ fn check_shop_plan(scenario: &str, statements: impl IntoIterator<Item = Step>) {
     .with_schema_authority(&authority)
     .shared_match_registry()
     .unwrap();
-    let mut plans = Vec::new();
-    for statement in statements {
-        let program = StepProgram::new(registry.clone(), statement.record().unwrap()).unwrap();
-        plans.extend(program.plans().iter().map(|plan| {
-            plan.canonical_bytes()
-                .unwrap()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
-        }));
+    let stories: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(suite.join("scenarios.json")).unwrap()).unwrap();
+    let story = &stories["scenarios"][scenario];
+    let setup = story["setup_from"].as_str().unwrap_or(scenario);
+    let mut actors = serde_json::Map::new();
+    for actor in stories["scenarios"][setup]["cast"].as_array().unwrap() {
+        let actor = actor.as_str().unwrap();
+        let mut plans = Vec::new();
+        for statement in statements(actor) {
+            let program = StepProgram::new(registry.clone(), statement.record().unwrap()).unwrap();
+            plans.extend(program.plans().iter().map(|plan| {
+                plan.canonical_bytes()
+                    .unwrap()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>()
+            }));
+        }
+        actors.insert(actor.to_owned(), serde_json::json!(plans));
     }
     let expected: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(suite.join("expected.json")).unwrap()).unwrap();
-    assert_eq!(serde_json::json!(plans), expected[scenario]);
-}
-
-#[test]
-fn alice_cannot_afford_a_coke() {
-    check_shop_plan("alice_cannot_afford_a_coke", [buys_a_coke("alice")]);
-}
-
-#[test]
-fn danial_and_jack_buy_at_the_same_moment() {
-    check_shop_plan(
-        "danial_and_jack_buy_at_the_same_moment",
-        [buys_a_coke("danial")],
-    );
-}
-
-#[test]
-fn the_last_coke() {
-    check_shop_plan("the_last_coke", [buys_a_coke("danial")]);
-}
-
-#[test]
-fn a_checkout_that_fails_after_paying() {
-    check_shop_plan(
-        "a_checkout_that_fails_after_paying",
-        checks_out_a_coke("danial"),
+    assert_eq!(
+        serde_json::Value::Object(actors),
+        expected[scenario],
+        "{scenario}"
     );
 }
 
@@ -473,16 +460,19 @@ fn takes_the_oldest_open_order() -> Step {
 }
 
 #[test]
-fn packers_take_the_open_orders() {
-    check_shop_plan(
-        "packers_take_the_open_orders",
-        [takes_the_oldest_open_order()],
-    );
-}
-
-#[test]
-fn jack_cancels_his_order() {
-    check_shop_plan("jack_cancels_his_order", [cancels_an_order("jack")]);
+fn shop_plans_match_each_actors_recording() {
+    for story in [
+        "alice_cannot_afford_a_coke",
+        "danial_and_jack_buy_at_the_same_moment",
+        "the_last_coke",
+    ] {
+        check_shop_plan(story, |buyer| [buys_a_coke(buyer)]);
+    }
+    check_shop_plan("a_checkout_that_fails_after_paying", checks_out_a_coke);
+    check_shop_plan("packers_take_the_open_orders", |_| {
+        [takes_the_oldest_open_order()]
+    });
+    check_shop_plan("jack_cancels_his_order", |buyer| [cancels_an_order(buyer)]);
 }
 
 #[test]

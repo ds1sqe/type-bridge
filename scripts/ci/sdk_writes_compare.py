@@ -20,6 +20,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sdk_conformance_common import (  # noqa: E402
+    MAX_JSON_BYTES,
     ContractError,
     LoadedJson,
     _exact_object,
@@ -156,6 +157,8 @@ def load_scenarios(*, root: Path = ROOT) -> tuple[dict[str, Any], dict[str, Any]
     plans = _load_json(directory / "expected.json", "shop plans").value
     if set(plans) - set(stories):
         raise ContractError("unknown_scenario", "a recorded plan has no shop story")
+    for name, actors in plans.items():
+        _exact_object(actors, set(stories[name]["cast"]), f"{name} recordings")
     return stories, plans
 
 
@@ -433,7 +436,7 @@ def check_overlap(racers: list[dict], cast: list[tuple[str, str]], actor: str) -
 
 
 def race_problems(
-    name: str, story: dict, bindings: dict, route: str
+    name: str, story: dict, recorded: dict, bindings: dict, route: str
 ) -> tuple[dict[str, str], set[str]]:
     problems = {}
     gaps: set[str] = set()
@@ -450,21 +453,23 @@ def race_problems(
             racers = result["racers"]
             check_overlap(racers, cast, actor)
             for r in racers:
-                if not 1 <= r["attempts"] <= MAX_ATTEMPTS:
-                    raise ValueError(f"{r[actor]} ({r['sdk']}) reported invalid attempt count")
+                sdk, person = r["sdk"], r[actor]
+                try:
+                    if not 1 <= r["attempts"] <= MAX_ATTEMPTS:
+                        raise ValueError("reported invalid attempt count")
+                    built = r.get("plans")
+                    check_shop_plans(
+                        built,
+                        recorded[person],
+                        person,
+                        sdk == "c" and "c.plan_bytes" in story["waiting"],
+                    )
+                    if route == "direct":
+                        conflicts += direct_conflicts(r, [shop_shape(p) for p in built], packing)
+                except (ValueError, TypeError, KeyError) as error:
+                    problems.setdefault(sdk, f"round {number}: {person} ({sdk}): {error}")
             if route == "proxy":
                 conflicts += proxy_conflicts(story, result)
-            else:
-                for r in racers:
-                    sdk = r["sdk"]
-                    try:
-                        plans = bindings[sdk]["scenarios"][name]["plans"]
-                        if isinstance(plans, dict) and "error" in plans:
-                            raise ValueError(f"plan capture failed: {plans['error']}")
-                        shapes = [shop_shape(p) for p in plans]
-                        conflicts += direct_conflicts(r, shapes, packing)
-                    except (ValueError, TypeError, KeyError) as error:
-                        problems.setdefault(sdk, f"round {number}: {r[actor]} ({sdk}): {error}")
             check_order_rows(result["before"])
             check_order_rows(result["after"])
             problem = (
@@ -485,54 +490,72 @@ def race_problems(
     return problems, gaps
 
 
-def c_key_lookup_problem(built: list, recorded: list[str]) -> str | None:
-    # Until the C rebase, get(key) uses exact isa and only needs the subtype
-    # capability if another isa in the same plan still includes subtypes.
-    if len(built) != len(recorded):
-        return f"expected {len(recorded)} plans, got {len(built)}"
+def normalize_c_key_lookups(plan: dict) -> None:
+    # C key lookups currently match the exact type. Only those isa flags and
+    # the corresponding capability may differ from the recorded plan.
     subtype_tag = "query.pattern.isa-subtypes"
+    patterns = plan["pipeline"][0]["patterns"]
+    equal_inputs = {
+        p["left"]["binding"]
+        for p in patterns
+        if p["kind"] == "value"
+        and p["comparator"] == "equal"
+        and p["left"]["kind"] == "binding"
+        and p["right"]["kind"] == "input"
+    }
+    keyed = {
+        p["owner"]
+        for p in patterns
+        if p["kind"] == "has"
+        and p["attribute_id"] in {"account-id", "order-id", "sku", "store-name"}
+        and p["attribute"] in equal_inputs
+    }
+    isa = [p for p in patterns if p["kind"] == "isa"]
+    tags = plan["required_capabilities"]
+    if any(p["include_subtypes"] is True for p in isa) != (subtype_tag in tags):
+        raise ValueError(f"inconsistent {subtype_tag} capability")
+    for p in isa:
+        if p["binding"] in keyed and p["include_subtypes"] is False:
+            p["include_subtypes"] = True
+            if subtype_tag not in tags:
+                insort(tags, subtype_tag)
+
+
+def check_shop_plans(built: Any, recorded: list[str], actor: str, c_key_lookup: bool) -> None:
+    if isinstance(built, dict) and "error" in built:
+        raise ValueError(f"plan capture failed: {built['error']}")
+    if not isinstance(built, list) or not built:
+        raise ValueError("plan capture failed: empty or missing capture")
+    if built == recorded:
+        if c_key_lookup:
+            raise ValueError("now passes; remove waiting")
+        return
+    if len(built) != len(recorded):
+        raise ValueError(f"expected {len(recorded)} plans, got {len(built)}")
     for number, (encoded, golden) in enumerate(zip(built, recorded, strict=True), start=1):
         if encoded == golden:
             continue
         expected = json.loads(bytes.fromhex(golden))
         try:
             plan = json.loads(bytes.fromhex(encoded))
-            if canonical_json_bytes(plan).rstrip(b"\n").hex() != encoded:
-                return f"plan {number} bytes are not canonical"
-            patterns = plan["pipeline"][0]["patterns"]
-            equal_inputs = {
-                p["left"]["binding"]
-                for p in patterns
-                if p["kind"] == "value"
-                and p["comparator"] == "equal"
-                and p["left"]["kind"] == "binding"
-                and p["right"]["kind"] == "input"
-            }
-            keyed = {
-                p["owner"]
-                for p in patterns
-                if p["kind"] == "has"
-                and p["attribute_id"] in {"account-id", "order-id", "sku", "store-name"}
-                and p["attribute"] in equal_inputs
-            }
-            isa = [p for p in patterns if p["kind"] == "isa"]
-            tags = plan["required_capabilities"]
-            if any(p["include_subtypes"] is True for p in isa) != (subtype_tag in tags):
-                return f"plan {number} has inconsistent {subtype_tag} capability"
-            for p in isa:
-                if p["binding"] in keyed and p["include_subtypes"] is False:
-                    p["include_subtypes"] = True
-                    if subtype_tag not in tags:
-                        insort(tags, subtype_tag)
-            if canonical_json_bytes(plan).rstrip(b"\n").hex() != golden:
-                for field in sorted(expected.keys() | plan.keys()):
-                    if field not in plan or field not in expected:
-                        return f"plan {number} fields differ at {field}"
-                    if canonical_json_bytes(plan[field]) != canonical_json_bytes(expected[field]):
-                        return f"plan {number} differs in {field}: {plan[field]!r}, expected {expected[field]!r}"
-        except (ValueError, TypeError, KeyError, IndexError, RecursionError):
-            return f"plan {number} has invalid plan bytes or structure"
-    return None
+            if (
+                not isinstance(plan, dict)
+                or canonical_json_bytes(plan).rstrip(b"\n").hex() != encoded
+            ):
+                raise ValueError("invalid canonical plan")
+            if c_key_lookup:
+                normalize_c_key_lookups(plan)
+        except (ValueError, TypeError, KeyError, IndexError, RecursionError) as error:
+            raise ValueError(
+                f"plan {number} has invalid plan bytes or structure: {error}"
+            ) from error
+        for field in sorted(expected.keys() | plan.keys()):
+            if (
+                field not in plan
+                or field not in expected
+                or canonical_json_bytes(plan[field]) != canonical_json_bytes(expected[field])
+            ):
+                raise ValueError(f"plan {number} differs from {actor}'s recording in {field}")
 
 
 def scenario_cell(
@@ -574,6 +597,7 @@ def scenario_cell(
     if route == "offline":
         return "live only" if actual == {} else "FAIL (unexpected offline execution evidence)"
     checks = []
+    plan_wait = waiting.get("c.plan_bytes") if sdk == "c" else None
     if story.get("race"):
         if race_problem:
             return f"FAIL ({race_problem})"
@@ -603,16 +627,15 @@ def scenario_cell(
             (state == story["state"], f"state {state!r}, expected {story['state']!r}", None)
         )
 
-    built = actual.get("plans")
-    if isinstance(built, dict) and "error" in built:
-        return f"FAIL (plan capture failed: {built['error']})"
-    if isinstance(built, list) and built:
-        plan_wait = waiting.get(f"{sdk}.plan_bytes")
-        if sdk == "c" and plan_wait and (problem := c_key_lookup_problem(built, plans[name])):
-            return f"FAIL ({problem})"
-        checks.append((built == plans[name], "plan bytes differ from core", plan_wait))
-    else:
-        checks.append((False, f"missing or failed plan build: {built}", None))
+        actor = story["cast"][0]
+        try:
+            captures = actual.get("plans")
+            built = captures.get(route) if isinstance(captures, dict) else None
+            check_shop_plans(built, plans[name][actor], actor, bool(plan_wait))
+        except ValueError as error:
+            return f"FAIL ({error})"
+    if plan_wait:
+        checks.append((False, "plan bytes differ from core", plan_wait))
     whole_story = waiting.get("scenario")
     awaiting = []
     for passed, problem, reason in checks:
@@ -669,8 +692,8 @@ def compare_scenarios(reports: list[LoadedJson], *, live: bool, root: Path) -> d
     failures = []
     for name, story in stories.items():
         problems = (
-            {route: race_problems(name, story, bindings, route) for route in routes}
-            if live and story.get("race")
+            {route: race_problems(name, story, plans[name], bindings, route) for route in routes}
+            if live and story.get("race") and name in plans
             else {}
         )
         for sdk in BINDINGS:
@@ -699,7 +722,11 @@ def compare_scenarios(reports: list[LoadedJson], *, live: bool, root: Path) -> d
 def compare_reports(paths: list[Path], *, live: bool, root: Path = ROOT) -> dict[str, Any]:
     """Validate one report per binding against the program's expectations."""
 
-    reports = [_load_json(path, path.name, require_canonical=True) for path in paths]
+    # A live shop report carries every racer's full plan on both routes.
+    reports = [
+        _load_json(path, path.name, require_canonical=True, max_bytes=4 * MAX_JSON_BYTES)
+        for path in paths
+    ]
     # The reports of one run name one suite; its contract is the expectation.
     names = {
         report.value.get("program") if type(report.value) is dict else None for report in reports
