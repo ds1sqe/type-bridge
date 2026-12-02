@@ -797,7 +797,10 @@ fn unordered_schema_aware_evidence_uses_the_same_native_fixed_resources() {
             .contains("from ._authority import SCHEMA_AUTHORITY_BYTES as _SCHEMA_AUTHORITY_BYTES")
     );
     let python_init = std::str::from_utf8(python_package.get("__init__.py").unwrap()).unwrap();
-    assert!(python_init.contains("_open_migration_catalog(_SCHEMA_AUTHORITY_BYTES, history)"));
+    assert!(
+        python_init
+            .contains("_open_migration_catalog(_SCHEMA_AUTHORITY_BYTES, history, _registry)")
+    );
 
     let typescript = TypeScriptEmitter::new();
     assert_eq!(
