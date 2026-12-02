@@ -106,7 +106,7 @@ declared scalar domain.
 
     Import the function and its model from the package generated for the
     scoring schema. The inner call supplies the outer call's integer
-    argument. Passing a bare field there currently raises TypeDB error `REP35`.
+    argument.
 
     ```ts
     import { Person as ScoredPerson, qualifyingScore } from "./generated_package/dist/index.js";

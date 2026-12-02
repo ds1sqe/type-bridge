@@ -288,7 +288,7 @@ async fn walkthrough(db: &Database<AppSchema>, capture: &Statements) -> Result<(
         db,
         capture,
         "delete_subtypes",
-        "Rust steps cannot return snapshots deleted through abstract `Document` yet (`plan_returning_models_shape`).",
+        r#"Rust uses `Document::where_(Document::STATUS.eq("archived")).delete()` to delete the matching subtypes."#,
         deletion,
         2,
         false,

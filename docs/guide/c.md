@@ -135,14 +135,8 @@ available.
 Start with `<m>_all` and refine with `<m>_where` to read, update or delete
 matching subtypes as well. An abstract model has no `<m>_exact`.
 The generator emits `<m>_get` when the model declares or inherits exactly
-one eligible `@key`. A `datetime-tz` key is ineligible, and keys declared
-only on descendants belong to those descendants. Until the core supports
-subtype key lookup, `get` on a concrete parent finds only exact instances.
-Firing `get` on an abstract model returns
-`TYPE_BRIDGE_STATUS_INVALID_ARGUMENT` with `query_plan_abstract_exact_read`.
-Use `<m>_all` followed by `<m>_where` on the key to find a subtype today.
-A write returning rows of an abstract parent currently reports
-`plan_returning_models_shape`.
+one eligible `@key`. The lookup includes subtypes. A `datetime-tz` key is
+ineligible, and keys declared only on descendants belong to those descendants.
 
 `<m>_values_t` takes host values: a required field is a plain member, an
 optional one has a `has_` flag, a role takes the player's handle. For a
@@ -216,8 +210,7 @@ result, &rows, &diagnostics)`. `result` is `TYPE_BRIDGE_PLAN_STEP_ROWS`,
 `_COUNT` or `_EXISTS`; a read refuses a statement that writes. The same
 program runs unchanged against TypeDB directly or through a TypeBridge
 server; only the target differs. Firing neither consumes nor freezes the
-plan, and one plan can hold a page and its count. A non-unique `_ONE` read
-currently reports `commit_outcome_unknown` over the proxy.
+plan, and one plan can hold a page and its count.
 
 Fire `<m>_insert_many` or `<m>_put_many` as a single step with
 `TYPE_BRIDGE_PLAN_STEP_ROWS`. An empty batch returns zero rows.

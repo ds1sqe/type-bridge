@@ -193,8 +193,7 @@ parameters is available from the generated package. A model parameter accepts
 a binding of that model or any subtype. Pass a literal or bound expression
 for a scalar parameter.
 For example, `select(qualifyingScore(person, 1n))` selects the integer
-returned by the schema's `qualifying-score` function as a `bigint`. Passing
-a bare field as a scalar argument currently raises TypeDB error `REP35`.
+returned by the schema's `qualifying-score` function as a `bigint`.
 
 Division returns a `number`. A remainder is a `bigint` for integer
 operands and a `number` for decimal or double operands.
@@ -224,7 +223,7 @@ const insertedPen = await db.write(Item.insert({ sku: "pen", price: 3n, stock: 1
 const lamps = await db.write(Item.put({ sku: "lamp", price: 10n, stock: 1n })); // Item[]
 const mugs = await db.write(Item.insert([{ sku: "mug", price: 4n, stock: 2n }])); // Item[]
 
-const mug = Item.get("mug");
+const mug = Item.get("mug").where(Item.stock.gt(0n));
 await db.write(mug.set({ stock: mug.stock.sub(1n) })); // Item[], as written
 const removed = await db.write(Item.get("lamp").delete()); // Item[], each `deleted`
 const cleared = await db.write(Item.where(Item.stock.eq(0n)).delete().count()); // bigint
@@ -236,8 +235,9 @@ await db.write(OrderLine.insert({ orderId: "O1", quantity: 1n, buyer: Account.ge
 Only concrete models expose `insert` and `put`. Pass an array of literal field
 objects to either method for a standalone write on an entity whose declared
 and inherited ownerships are all single-valued. Each row needs the model's
-required fields and may omit optional fields. The result is an array of models
-in input order, including an empty array for an empty input.
+required fields and may omit optional fields. Inserts return models in input
+order. Puts return each distinct matched or inserted model once. Both return
+`[]` for empty input.
 
 An insert of one literal object answers its model. An insert that reads a
 binding, as a player or a field value, inserts once per match and answers the

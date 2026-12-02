@@ -159,7 +159,8 @@ let person: Person = db.write(Person::insert("ada").aliases(["Ada", "Countess"])
 
 // set and delete answer the models they changed; `.count()` the number.
 let item = Item::get("I1");
-let sold: Vec<Item> = db.write(item.set(Item::STOCK, item.stock() - 1)).await?;
+let in_stock = item.clone().where_(Item::STOCK.gt(0));
+let sold: Vec<Item> = db.write(in_stock.set(Item::STOCK, in_stock.stock() - 1)).await?;
 // None clears an optional field. In a chain, clears run after assignments.
 let updated: Vec<Item> = db.write(item.set(Item::STOCK, 3).set(Item::PRICE, None)).await?;
 let gone: u64 = db.write(Item::where_(Item::STOCK.eq(0)).delete().count()).await?;
@@ -228,8 +229,7 @@ let rows: Vec<(Person, Option<i64>)> = db.read(select((&matches, score))).await?
 
 Only a single required built-in scalar result has a step callable.
 Functions with an attribute-typed parameter or a thing, tuple or stream result have no step callable.
-Compare a call in the root conjunction. Passing a field directly to a scalar
-parameter currently raises TypeDB error `REP35`. A function result used as
+Compare a call in the root conjunction. A function result used as
 the value of `set` reports `query_plan_step_write_multiplies`.
 
 An insert column is selected inside a `plan((..))` that inserts it first,
@@ -248,12 +248,8 @@ answer. A plan that matches no row writes nothing, so one plan is a
 complete conditional write. Which writes make it race-safe is in
 [Concurrency and conditional writes](concurrency.md).
 
-The purchase checks the stock and the balance, takes the item and charges
-the price, and records the purchase:
-
-In a [statement authored as steps](../reference/query-plan.md#how-often-a-write-runs),
-add a mandatory condition for each nullable field used in a write value.
-Here the stock and affordability checks guarantee the inputs to both updates:
+In this [purchase statement](../reference/query-plan.md#how-often-a-write-runs),
+the stock and affordability checks guarantee the inputs to both updates.
 
 <!-- rust-plan-example:begin -->
 ```rust

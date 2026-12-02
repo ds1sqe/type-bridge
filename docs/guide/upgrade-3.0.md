@@ -123,7 +123,7 @@ handle the list of matches.
 | Plain model and descriptor constructors | Construct `Employee(code="E")`. Use `model_validate`, `model_dump` and `model_dump_json` for application data. Use the generated create, reference, snapshot and archive codecs for interoperable records. Load a stored model with `decode_snapshot`. |
 | `Model.manager(db)`, keyword filters and attribute owner lookups | Put the predicate on its owner, as in `Employee.where(Employee.code == "E")`. Fire the binding or its `first()`, `count()` or `exists()` with `db.read(...)`. For a key use `db.read(Employee.get("E"))`. |
 | `get_by_iid` and IID-list filters | Use `db.read(Employee.where(Employee.iid == iid).first())`. Loaded and selected IIDs use the same `type_bridge.Iid`. For an ordered list of lookups, stage one statement per IID in input order. |
-| Manager `insert`, `put`, `insert_many`, `put_many`, `WriteResult` and `BatchWriteResult` | Use `db.write(Employee.insert(code="E"))`. Raw scalar keywords yield one model. Attribute operands and player bindings yield model rows. For an entity whose ownerships are all scalar, `db.write(Company.put([Company(cid="C")]))` returns each distinct matched or inserted model once. |
+| Manager `insert`, `put`, `insert_many`, `put_many`, `WriteResult` and `BatchWriteResult` | A literal insert such as `db.write(Employee.insert(code="E"))` returns the stored model. Attribute operands and player bindings yield model rows. For an entity whose ownerships are all scalar, `db.write(Company.put([Company(cid="C")]))` returns each distinct matched or inserted model once. |
 | Instance updates, filtered mutations and returning deletes | Bind the target, then fire `target.set(n=3)`, `target.set(nick=None)` or `target.delete()`. A delete returns pre-delete snapshots. Use `target.delete().count()` for the row count. Stage separate assignments for heterogeneous targets. |
 | Manager hooks, `CrudEvent`, `CrudHook` and hook cancellation | Run application validation before staging and post-commit work after successful block exit. |
 | `Model.query(db)`, `QuerySession`, `BoundVar`, `match` and `require` | Create a binding per variable. Join with a role predicate such as `SpecialDeal.seller == employees`. Use a generated scalar schema function directly in a predicate or a selection. |
@@ -141,7 +141,7 @@ scan field or a multi-valued ownership produces `Many[A]` in a plan. Import
 Selecting the field returns an `A` cell, and a loaded multi-valued
 ownership holds a list. A `set` source must be single-valued. To increment
 each target’s own field, use the class field, as in
-`Employee.all().set(n=Employee.n + 1)`. For raw TypeQL on a direct
+`Employee.where(Employee.n.present()).set(n=Employee.n + 1)`. For raw TypeQL on a direct
 database, use `execute_query` or `raw_transaction`.
 [Model values, write steps and connections](models.md#python-model-values)
 
@@ -398,7 +398,7 @@ are no longer part of the public API. See [Rust Client](rust.md#plans).
 | `Plan::build(\|p\| Item::matching(p, "I1").where_(..).models())?` | `Item::get("I1").where_(..)` |
 | `Item::subtypes()` | `Item::all()` |
 | `Item::all()` for exactly a concrete parent | `Item::exact()` |
-| `item.set().stock(item.stock() - 1_i64)` in a recording | `item.set(Item::STOCK, item.stock() - 1)` |
+| `item.set().stock(item.stock() - 1_i64)` in a recording | `let item = item.where_(Item::STOCK.gt(0));` then `item.set(Item::STOCK, item.stock() - 1)`. |
 | `handle.unset(Item::PRICE)` | `item.set(Item::PRICE, None)` |
 | `Item::insert(p, Item::new("M1").price(3))` | `Item::insert("M1").price(3)` |
 | `Item::insert_many(p, rows_of_ItemNew)` | `Item::insert_many(rows_of_Item::insert(..))` |

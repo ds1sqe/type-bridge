@@ -3952,7 +3952,7 @@ def test_step_bulk_limit_rolls_back_live(
     ids=["key", "zoned-key"],
 )
 @pytest.mark.xfail(
-    reason="core, 12.2d item 14",
+    reason="waiting for plain put to match subtypes in the typed pipeline",
     strict=True,
     raises=pytest.RaisesExc(pytest.fail.Exception, match="parent put refused the stored subtype"),
 )
@@ -3979,7 +3979,7 @@ def test_step_keyed_put_returns_subtype_live(
 
 
 @pytest.mark.xfail(
-    reason="core, 12.2d item 14",
+    reason="waiting for plain put to match subtypes in the typed pipeline",
     strict=True,
     raises=pytest.RaisesExc(pytest.fail.Exception, match="parent put inserted a second Deal"),
 )

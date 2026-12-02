@@ -136,21 +136,21 @@ the expression a `Many[Integer]` for this integer-returning function.
 ## Python write steps
 
 `Item.insert(sku="ABC", stock=4)` and `Item.put(sku="ABC", stock=4)`
-record a single model write. Raw keyword values produce one model.
+accept raw keyword values. A literal insert returns the stored model.
 Passing an attribute object (loaded, computed, or a plan field) or a
-player binding produces rows. A loaded attribute produces a list of one.
-Use its `.value` to request the single-model form.
+player binding produces rows.
 
 For an entity with only scalar ownerships, pass a positional list of its
 exact generated model to `insert` or `put`. For example,
 `db.write(Item.insert([Item(sku="A"), Item(sku="B")]))` returns the stored
-models in input order. An empty list returns `[]`. Equal rows in a bulk
-`put` share the stored IID and keep their positions in the answer. Each
+models in input order. A list `put` returns each distinct matched or
+inserted model once. An empty list returns `[]`. Each
 list is a standalone statement that can be staged in a write block.
 
 ```python
 item = Item.get("ABC")
-decrement = item.set(stock=item.stock - 1)
+in_stock = item.where(Item.stock > 0)
+decrement = in_stock.set(stock=in_stock.stock - 1)
 line = OrderLine.insert(item=item)
 attach = OrderLine.all().link(item=item)
 detach = OrderLine.all().unlink(item=item)
@@ -160,10 +160,10 @@ remove = item.delete()
 Use `set` for scalar non-key fields. Its source must be single-valued.
 Pass `None` to clear an optional field, as in `employee.set(name=None)`.
 You can set and clear fields in one call. Omitted fields keep their values.
-A target missing a field the call reads keeps all its values, so
-`Person.all().set(name=None, n=Person.n + 1)` leaves a person without `n` unchanged.
-In a bulk update, `lines.set(total=OrderLine.quantity * 2)` reads each target
-row’s own quantity, like SQL `UPDATE order_line SET total = quantity * 2`.
+Reading an optional field in a write value without a condition that guarantees
+its presence raises `query_plan_expression_optional_input` (TypeDB `WCP14`).
+With `lines = OrderLine.where(OrderLine.quantity.present())`,
+`lines.set(quantity=OrderLine.quantity * 2)` doubles each matched line’s quantity.
 The binding field `lines.quantity` has type `Many[Quantity]`.
 Each `link` or `unlink` changes one
 edge between the relation and a player binding. A delete returns the

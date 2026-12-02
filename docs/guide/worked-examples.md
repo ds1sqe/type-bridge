@@ -647,7 +647,7 @@ Plan.build(() => Document.subtypes().where(Document.status.eq("archived")).delet
 ### Rust
 
 <!-- walkthrough:delete_subtypes:call:rust -->
-Rust steps cannot return snapshots deleted through abstract `Document` yet (`plan_returning_models_shape`).
+Rust uses `Document::where_(Document::STATUS.eq("archived")).delete()` to delete the matching subtypes.
 
 ### C
 
