@@ -160,8 +160,8 @@ def load_scenarios(*, root: Path = ROOT) -> tuple[dict[str, Any], dict[str, Any]
 
 
 def race_refusal(story: dict, route: str) -> str | None:
-    if route == "proxy" and story.get("proxy_stop") == "a deleted order loses its answer":
-        return "internal_failure"
+    if route == "proxy" and "proxy_stop_code" in story:
+        return story["proxy_stop_code"]
     return story["answer"].get("refusal")
 
 
@@ -200,7 +200,7 @@ def named_answer(answer: Any, keys: dict[str, str]) -> Any:
 
 def books_balance(before: dict, after: dict) -> str | None:
     """Reconcile purchases against the provider's two snapshots, including any seeded orders."""
-    prices = {r["item"]: r["price"] for r in before["drinks"]}
+    prices = {item["fields"]["sku"]: item["fields"]["price"] for item in before["catalog"]}
     units, charges = Counter(), Counter()
     for sign, state in ((-1, before), (1, after)):
         for order in state["orders"]:
@@ -292,8 +292,8 @@ def buying_round(story: dict, result: dict) -> str | None:
             != canonical_json_bytes(expected)
         ):
             return f"{buyer}'s answer does not match their one-unit order {key}"
-    if after["shelf"] != story["state"]["shelf"] or before["drinks"] != after["drinks"]:
-        return f"shelf or item prices changed unexpectedly: {after!r}"
+    if after["shelf"] != story["state"]["shelf"] or before["catalog"] != after["catalog"]:
+        return f"shelf or catalog changed unexpectedly: {after!r}"
     return None
 
 
@@ -301,7 +301,7 @@ def packing_round(
     story: dict, cast: list[tuple[str, str]], result: dict, route: str, gaps: set[str]
 ) -> str | None:
     before, after = result["before"], result["after"]
-    unchanged = {field: before[field] for field in ("balances", "shelf", "drinks")}
+    unchanged = {field: before[field] for field in ("balances", "shelf", "catalog")}
     if after != unchanged | story["state"]:
         return "open orders remain or other shop state changed"
     orders = {row["order"]: row for row in before["orders"]}
@@ -439,7 +439,7 @@ def race_problems(
     gaps: set[str] = set()
     conflicts = 0
     participants = set()
-    packing = story.get("repeats") == "until nothing comes back"
+    packing = story.get("repeat_until_empty", False)
     actor = "packer" if packing else "buyer"
     for number in range(1, RACE_ROUNDS + 1):
         cast = race_cast(story["cast"], number)
@@ -618,7 +618,7 @@ def scenario_cell(
                 return f"FAIL ({problem})"
             awaiting.append(reason or whole_story)
     if awaiting:
-        return f"waiting ({'; '.join(dict.fromkeys(awaiting))})"
+        return f"waiting ({' '.join(dict.fromkeys(awaiting))})"
     return "FAIL (now passes; remove waiting)" if whole_story else "pass"
 
 

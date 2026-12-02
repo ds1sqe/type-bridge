@@ -460,6 +460,28 @@ def test_waiting_shelf_checks_the_refusal_and_recognizes_a_successful_delete() -
     assert cell() == "FAIL (now passes; remove waiting)"
 
 
+@pytest.mark.parametrize(
+    ("name", "sku", "field", "expected"),
+    [
+        ("b_bay_clears_its_sold_out_shelf", "pocket-guide", "author", "Mina Reed"),
+        ("the_items_nobody_stocks_are_dropped", "coke", "volume", 330),
+    ],
+)
+def test_a_refused_delete_preserves_the_listed_item(
+    name: str, sku: str, field: str, expected: str | int
+) -> None:
+    story = STORIES[name]
+    report = shop_report("python")
+    state = copy.deepcopy(story["waiting"]["state"])
+    report["scenarios"][name]["state"]["direct"] = state
+    item = next(row for row in state["catalog"] if row["fields"]["sku"] == sku)
+    assert item in story["state"]["catalog"]
+    assert item["fields"].pop(field) == expected
+    assert COMPARE.scenario_cell(name, story, SHOP_PLANS, report, "direct").startswith(
+        "FAIL (state"
+    )
+
+
 def test_a_statement_rust_cannot_spell_requires_an_empty_entry() -> None:
     name = "the_items_nobody_stocks_are_dropped"
     report = shop_report("rust")

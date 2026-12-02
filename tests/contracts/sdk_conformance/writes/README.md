@@ -129,7 +129,8 @@ answer. Once all its proxy rounds pass, an SDK's waiting cell fails with
 `now passes; remove waiting`.
 
 Python and TypeScript run B-bay’s shelf delete and Noor’s unstocked Item delete.
-Each waits for today’s refusal and unchanged state, and fails if either changes.
+Each checks today’s refusal and the unchanged shelf and catalog, including each
+drink’s volume and each book’s author.
 The Rust and C cells explain why those SDKs cannot spell the statements.
 The ordered, nested store read has no statement yet.
 
@@ -143,12 +144,11 @@ In `scenarios/scenarios.json`, name the `statement` and `cast`. Tell the story i
 `given`, `when` and `then`. Say what it proves in `claim` and what would disprove
 it in `fails_if`. Put extra setup queries in `givens`, or use `setup_from` to
 reuse another story's cast and givens. Put expectations in `answer`
-and `state`. Use `race: true` for concurrent actors. A packer’s
-`"repeats": "until nothing comes back"` tells the runner to collect each claim.
-The checkout names its accepted `refusal` in the answer. The packers’ `proxy_stop`
-names the lost answer the proxy route can excuse. The runner passes the loop
-mode and the applicable refusal code to every driver.
-Use `waiting` for a known blocker and `spelling` for a required statement form.
+and `state`. Use `race: true` for concurrent actors. The packers set
+`repeat_until_empty` to true so each packer keeps claiming orders until none
+comes back. The checkout’s `answer.refusal` and the packers’ `proxy_stop_code`
+give the error codes their drivers may accept. Use `waiting` to describe a
+current limitation.
 
 Add one function taking the actor’s name in each SDK’s statements file under
 `examples/shop/scenarios/{python,node,rust,c}`. Return one statement or the

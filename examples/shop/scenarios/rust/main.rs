@@ -211,6 +211,7 @@ where
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if env::var_os("RUST_LOG").is_some() {
+        // The builder installs the trace subscriber used to capture plans and observe commits.
         drop(type_bridge::__legacy::plan::PlanBuilder::<AppSchema>::new());
     }
     let mut arguments = env::args().skip(1);

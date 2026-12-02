@@ -1352,7 +1352,7 @@ async def race_buyers(
     environment: dict[str, str],
     capture: dict[str, str],
 ) -> list[dict[str, Any]]:
-    repeats = story.get("repeats") == "until nothing comes back"
+    repeats = story.get("repeat_until_empty", False)
     mode = ["race-until-empty" if repeats else "race"]
     if refusal := writes_contract.race_refusal(story, route):
         mode.append(refusal)

@@ -17,7 +17,7 @@
   ],
   "read_keys": "match { $thing has account-id $key; } or { $thing has sku $key; } or { $thing has store-name $key; } or { $thing has order-id $key; }; fetch {\"iid\": iid($thing), \"key\": $key};",
   "read_state": {
-    "drinks": "match $drink isa drink, has sku $sku, has price $price; sort $sku; fetch {\"item\": $sku, \"price\": $price};",
+    "catalog": "match $item isa item, has sku $sku; $item isa! $type; sort $sku; fetch {\"type\": label($type), \"fields\": { $item.* }};",
     "balances": "match (holder: $person, held-account: $account) isa account-holding; $person has person-name $name; $account has balance $balance; sort $name; fetch {\"person\": $name, \"balance\": $balance};",
     "shelf": "match (seller: $store, product: $item) isa listing, has stock $stock; $store has store-name $name; $item has sku $sku; sort $name, $sku; fetch {\"store\": $name, \"item\": $sku, \"stock\": $stock};",
     "orders": "match $order isa order-line, has order-id $key; try { $order links (buyer: $buyer); $buyer has account-id $account; }; try { $order links (seller: $store); $store has store-name $name; }; try { $order links (product: $item); $item has sku $sku; }; try { $order has quantity $quantity; }; try { $order has placed-at $placed; }; sort $key; fetch {\"order\": $key, \"iid\": iid($order), \"buyer\": $account, \"store\": $name, \"item\": $sku, \"quantity\": $quantity, \"placed-at\": $placed};"
@@ -34,7 +34,9 @@
       "givens": [],
       "answer": ["models", []],
       "state": {
-        "drinks": [{"item": "coke", "price": 19}],
+        "catalog": [
+          {"type": "drink", "fields": {"sku": "coke", "price": 19, "volume": 330}}
+        ],
         "balances": [
           {"person": "alice", "balance": 10},
           {"person": "danial", "balance": 100},
@@ -46,9 +48,8 @@
         "orders": []
       },
       "waiting": {
-        "c.plan_bytes": "C lookup rebase: get uses exact isa! for keys"
-      },
-      "spelling": "Looking up Alice through the person or paying first can multiply the writes and is refused; rewrite this function when the write rule lands."
+        "c.plan_bytes": "C’s key lookup matches only the exact type, so its plan differs."
+      }
     },
     "danial_and_jack_buy_at_the_same_moment": {
       "statement": "buys_a_coke",
@@ -66,7 +67,7 @@
         "shelf": [{"store": "b-bay", "item": "coke", "stock": 28}]
       },
       "waiting": {
-        "c.plan_bytes": "C lookup rebase: get uses exact isa! for keys"
+        "c.plan_bytes": "C’s key lookup matches only the exact type, so its plan differs."
       }
     },
     "the_last_coke": {
@@ -122,7 +123,7 @@
         "shelf": [{"store": "b-bay", "item": "coke", "stock": 0}]
       },
       "waiting": {
-        "c.plan_bytes": "C lookup rebase: get uses exact isa! for keys"
+        "c.plan_bytes": "C’s key lookup matches only the exact type, so its plan differs."
       }
     },
     "a_checkout_that_fails_after_paying": {
@@ -140,7 +141,7 @@
         "shelf": [{"store": "b-bay", "item": "coke", "stock": 0}]
       },
       "waiting": {
-        "c.plan_bytes": "C lookup rebase: get uses exact isa! for keys"
+        "c.plan_bytes": "C’s key lookup matches only the exact type, so its plan differs."
       }
     },
     "b_bay_clears_its_sold_out_shelf": {
@@ -178,9 +179,12 @@
         {"type": "listing", "deleted": true, "fields": {"stock": 0}, "roles": {"seller": "b-bay", "product": "paperback"}}
       ]],
       "state": {
-        "drinks": [
-          {"item": "coke", "price": 19},
-          {"item": "iced-tea", "price": 5}
+        "catalog": [
+          {"type": "book", "fields": {"sku": "atlas", "price": 24, "author": "Iris Lane"}},
+          {"type": "drink", "fields": {"sku": "coke", "price": 19, "volume": 330}},
+          {"type": "drink", "fields": {"sku": "iced-tea", "price": 5, "volume": 500}},
+          {"type": "book", "fields": {"sku": "paperback", "price": 9, "author": "Noor Vale"}},
+          {"type": "book", "fields": {"sku": "pocket-guide", "price": 2, "author": "Mina Reed"}}
         ],
         "balances": [
           {"person": "alice", "balance": 10},
@@ -195,12 +199,15 @@
         "orders": []
       },
       "waiting": {
-        "scenario": "Building the delete refuses sorting listings by their product’s price.",
+        "scenario": "Deleting listings sorted by product price is refused.",
         "answer": ["failure", {"code": "query_plan_step_write_multiplies"}],
         "state": {
-          "drinks": [
-            {"item": "coke", "price": 19},
-            {"item": "iced-tea", "price": 5}
+          "catalog": [
+            {"type": "book", "fields": {"sku": "atlas", "price": 24, "author": "Iris Lane"}},
+            {"type": "drink", "fields": {"sku": "coke", "price": 19, "volume": 330}},
+            {"type": "drink", "fields": {"sku": "iced-tea", "price": 5, "volume": 500}},
+            {"type": "book", "fields": {"sku": "paperback", "price": 9, "author": "Noor Vale"}},
+            {"type": "book", "fields": {"sku": "pocket-guide", "price": 2, "author": "Mina Reed"}}
           ],
           "balances": [
             {"person": "alice", "balance": 10},
@@ -216,8 +223,8 @@
           ],
           "orders": []
         },
-        "rust.statement": "Rust cannot sort a listing by the price expression bound to its product. error[E0277]: the trait bound `SortKey<Listing>: From<Expr<i64, AppSchema>>` is not satisfied: unsatisfied trait bound",
-        "c.statement": "The C listing’s product player cannot take an abstract Item handle. error: 'tb_writes_listing_plan_product_player_t' has no member named 'item'"
+        "rust.statement": "Rust can sort listings only by fields on the listing itself.",
+        "c.statement": "C requires a concrete product type when matching a listing."
       }
     },
     "jack_cancels_his_order": {
@@ -246,7 +253,9 @@
         "roles": {"buyer": "jack", "product": "coke", "seller": "b-bay"}
       }]],
       "state": {
-        "drinks": [{"item": "coke", "price": 19}],
+        "catalog": [
+          {"type": "drink", "fields": {"sku": "coke", "price": 19, "volume": 330}}
+        ],
         "balances": [
           {"person": "alice", "balance": 10},
           {"person": "danial", "balance": 100},
@@ -256,16 +265,16 @@
         "orders": []
       },
       "waiting": {
-        "c.plan_bytes": "C lookup rebase: get uses exact isa! for keys",
-        "node.proxy": "core lane merge: proxy delete commits but loses its answer",
-        "rust.proxy": "core lane merge: proxy delete commits but loses its answer",
-        "c.proxy": "core lane merge: proxy delete commits but loses its answer"
+        "c.plan_bytes": "C’s key lookup matches only the exact type, so its plan differs.",
+        "node.proxy": "Over the proxy, the delete commits and its answer is lost.",
+        "rust.proxy": "Over the proxy, the delete commits and its answer is lost.",
+        "c.proxy": "Over the proxy, the delete commits and its answer is lost."
       }
     },
     "packers_take_the_open_orders": {
       "statement": "takes_the_oldest_open_order",
-      "repeats": "until nothing comes back",
-      "proxy_stop": "a deleted order loses its answer",
+      "repeat_until_empty": true,
+      "proxy_stop_code": "internal_failure",
       "cast": ["danial", "jack", "mina", "noor", "iris", "owen", "priya", "rosa"],
       "race": true,
       "given": "Twenty open orders have distinct placement times. Eight packers are ready.",
@@ -303,10 +312,10 @@
       "answer": {"open_orders": 20},
       "state": {"orders": []},
       "waiting": {
-        "python.proxy": "The core proxy can delete an order and lose its answer. The report cannot tell which packer lost it.",
-        "node.proxy": "The core proxy can delete an order and lose its answer. The report cannot tell which packer lost it.",
-        "rust.proxy": "The core proxy can delete an order and lose its answer. The report cannot tell which packer lost it.",
-        "c.proxy": "The core proxy can delete an order and lose its answer. The report cannot tell which packer lost it."
+        "python.proxy": "A proxy delete can commit without telling the packer which order it took.",
+        "node.proxy": "A proxy delete can commit without telling the packer which order it took.",
+        "rust.proxy": "A proxy delete can commit without telling the packer which order it took.",
+        "c.proxy": "A proxy delete can commit without telling the packer which order it took."
       }
     },
     "what_the_stores_sell": {
@@ -337,7 +346,7 @@
       "answer": "Both stores, ordered items, and each item’s buyers.",
       "state": "The shelves and orders are unchanged.",
       "waiting": {
-        "scenario": "No single ordered, nested read can keep the empty lists of buyers and items."
+        "scenario": "An ordered store query cannot keep both empty buyer lists and empty item lists."
       }
     },
     "the_items_nobody_stocks_are_dropped": {
@@ -361,8 +370,8 @@
         {"type": "book", "key": "paperback", "deleted": true, "fields": {"sku": "paperback", "price": 9, "author": "Noor Vale"}, "roles": {}}
       ]],
       "state": {
-        "drinks": [
-          {"item": "coke", "price": 19}
+        "catalog": [
+          {"type": "drink", "fields": {"sku": "coke", "price": 19, "volume": 330}}
         ],
         "balances": [
           {"person": "alice", "balance": 10},
@@ -375,12 +384,13 @@
         "orders": []
       },
       "waiting": {
-        "scenario": "Lowering the delete through Item cannot return the concrete Drink and Book.",
+        "scenario": "Deleting through Item cannot return the Drink and Book with their own fields.",
         "answer": ["failure", {"code": "plan_returning_models_shape"}],
         "state": {
-          "drinks": [
-            {"item": "coke", "price": 19},
-            {"item": "iced-tea", "price": 5}
+          "catalog": [
+            {"type": "drink", "fields": {"sku": "coke", "price": 19, "volume": 330}},
+            {"type": "drink", "fields": {"sku": "iced-tea", "price": 5, "volume": 500}},
+            {"type": "book", "fields": {"sku": "paperback", "price": 9, "author": "Noor Vale"}}
           ],
           "balances": [
             {"person": "alice", "balance": 10},
@@ -392,8 +402,8 @@
           ],
           "orders": []
         },
-        "rust.statement": "The Rust listing binding has no bound product() accessor. error[E0599]: `type_bridge::step::Binding<type_bridge_generated_schema::Listing>` is not an iterator: `type_bridge::step::Binding<type_bridge_generated_schema::Listing>` is not an iterator",
-        "c.statement": "The C listing’s product player cannot take an abstract Item handle. error: 'tb_writes_listing_plan_product_player_t' has no member named 'item'"
+        "rust.statement": "Rust has no accessor for the product of a bound listing.",
+        "c.statement": "C requires a concrete product type when matching a listing."
       }
     }
   }
