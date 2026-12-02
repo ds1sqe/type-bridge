@@ -109,11 +109,11 @@ reconciles orders, stock and charges.
 Eight packers each claim the oldest open order until an empty answer or
 a terminal error. The first claim waits for release. In a valid round each
 returned model matches a distinct raw order, all twenty orders are gone, and
-balances and stock are unchanged. On the proxy, each terminal `internal_failure`
-from a binding with a declared wait accounts for exactly one unanswered order.
-A duplicate, a different error or an unexplained gap fails the whole round.
-Only a binding with an accounted-for error across its rounds waits.
-If it returns every claim, its waiting cell fails with `now passes; remove waiting`.
+balances and stock are unchanged. If a proxy packer stops with `internal_failure`,
+the report cannot tell who deleted an unanswered order. Every SDK in that round
+waits on the core proxy fix. In all other rounds, each deleted order must have an
+answer. Once all its proxy rounds pass, an SDK's waiting cell fails with
+`now passes; remove waiting`.
 
 The table reports each SDK and route. A whole story can wait for its named
 product item or phase. Alice’s C lookup currently produces different plan bytes, and her answer

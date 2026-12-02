@@ -415,6 +415,33 @@ def test_c_key_lookups_are_the_only_plan_difference_that_waits(tmp_path: Path) -
     assert f"{ALICE} | c | {waiting} | {waiting}" in summary["table"]
 
 
+def test_a_hidden_loss_makes_every_proxy_packer_wait(tmp_path: Path) -> None:
+    reports = [shop_report(sdk) for sdk in COMPARE.BINDINGS]
+    for report in reports:
+        rounds = report["scenarios"][PACKERS]
+        rounds["proxy"] = copy.deepcopy(rounds["direct"])
+
+    with pytest.raises(COMPARE.ContractError) as clean:
+        COMPARE.compare_reports(write(tmp_path, reports), live=True)
+    for sdk in COMPARE.BINDINGS:
+        assert f"{PACKERS} {sdk} proxy 3.13.6: FAIL (now passes; remove waiting)" in str(
+            clean.value
+        )
+
+    c_report = next(report for report in reports if report["binding"] == "c")
+    racers = c_report["scenarios"][PACKERS]["proxy"]["4"]["racers"]
+    node = next(r for r in racers if r["sdk"] == "node")
+    node["stopped"] = {"error": "internal_failure"}
+    python = next(r for r in racers if r["sdk"] == "python")
+    python["answer"][1].pop()
+    python["claim_attempts"].pop()
+
+    summary = COMPARE.compare_reports(write(tmp_path, reports), live=True)
+    reason = STORIES[PACKERS]["waiting"]["python.proxy"]
+    for sdk in COMPARE.BINDINGS:
+        assert f"{PACKERS} | {sdk} | pass | waiting ({reason})" in summary["table"]
+
+
 def change_c_order_time(report: dict[str, Any]) -> None:
     plans = report["scenarios"][ALICE]["plans"]
     plan = json.loads(bytes.fromhex(plans[0]))
@@ -473,7 +500,7 @@ def change_c_order_time(report: dict[str, Any]) -> None:
             PACKERS,
             lose_packed_order,
             "proxy",
-            "round 4: unanswered orders ['monday-breakfast'], 0 internal_failure errors",
+            "round 4: unanswered orders ['monday-breakfast']",
         ),
         (
             CHECKOUT,

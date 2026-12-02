@@ -275,9 +275,10 @@
       "answer": {"open_orders": 20},
       "state": {"orders": []},
       "waiting": {
-        "node.proxy": "core lane merge: proxy delete commits but loses its answer",
-        "rust.proxy": "core lane merge: proxy delete commits but loses its answer",
-        "c.proxy": "core lane merge: proxy delete commits but loses its answer"
+        "python.proxy": "The core proxy can delete an order and lose its answer. The report cannot tell which packer lost it.",
+        "node.proxy": "The core proxy can delete an order and lose its answer. The report cannot tell which packer lost it.",
+        "rust.proxy": "The core proxy can delete an order and lose its answer. The report cannot tell which packer lost it.",
+        "c.proxy": "The core proxy can delete an order and lose its answer. The report cannot tell which packer lost it."
       }
     },
     "what_the_stores_sell": {

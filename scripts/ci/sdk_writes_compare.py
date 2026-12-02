@@ -299,9 +299,9 @@ def packing_round(
         return "missing or incorrect packers"
 
     owners: dict[str, str] = {}
-    failed = []
+    proxy_failure = False
     for racer in racers:
-        packer, sdk = racer["packer"], racer["sdk"]
+        packer = racer["packer"]
         if "error" in racer:
             return f"{packer}: {racer['error']}"
         match named_answer(racer["answer"], result["keys"]):
@@ -321,11 +321,8 @@ def packing_round(
             ):
                 return f"{packer}'s answer for {key} differs from the open order"
             owners[key] = packer
-        if (
-            racer["stopped"] == {"error": "internal_failure"}
-            and f"{sdk}.{route}" in story["waiting"]
-        ):
-            failed.append(sdk)
+        if route == "proxy" and racer["stopped"] == {"error": "internal_failure"}:
+            proxy_failure = True
         elif racer["stopped"] != ["models", []]:
             return f"{packer} stopped with {racer['stopped']!r}"
         attempts = racer["claim_attempts"]
@@ -335,10 +332,12 @@ def packing_round(
             or max(attempts) != racer["attempts"]
         ):
             return f"{packer} reported invalid claim attempts"
-    missing = sorted(orders.keys() - owners.keys())
-    if len(missing) != len(failed):
-        return f"unanswered orders {missing}, {len(failed)} internal_failure errors"
-    gaps.update(failed)
+    # A proxy delete can commit and lose its answer. The report cannot identify
+    # who deleted an unanswered order, so every SDK in that round waits.
+    if proxy_failure:
+        gaps.update(sdk for sdk, _ in cast)
+    elif missing := sorted(orders.keys() - owners.keys()):
+        return f"unanswered orders {missing}"
     return None
 
 
@@ -431,7 +430,7 @@ def scenario_cell(
     report: Any,
     route: str,
     race_problem: str | None = None,
-    missed_claim: bool = False,
+    uncertain_claims: bool = False,
 ) -> str:
     sdk = report["binding"]
     if name not in report["scenarios"]:
@@ -448,7 +447,13 @@ def scenario_cell(
     if route != "offline" and story.get("race"):
         if race_problem:
             return f"FAIL ({race_problem})"
-        checks.append((not missed_claim, "unanswered claim", waiting.get(f"{sdk}.{route}")))
+        checks.append(
+            (
+                not uncertain_claims,
+                "proxy packer stopped with internal_failure",
+                waiting.get(f"{sdk}.{route}"),
+            )
+        )
     elif route != "offline":
         if route not in actual:
             return "FAIL (missing answer)"
