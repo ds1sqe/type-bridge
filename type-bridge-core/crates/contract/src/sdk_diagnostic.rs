@@ -319,7 +319,8 @@ pub enum SdkDiagnosticPathSegment {
 /// Provider-specific error text, codes, endpoints, and query text are not
 /// retained. Commit is intentionally absent: failed commits use
 /// [`SdkCommitFailureOutcome`] so their durability certainty cannot be lost.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum SdkProviderOperation {
     /// Establish or verify a direct database connection.
@@ -757,6 +758,11 @@ impl SdkExecutionDiagnostic {
             host.insert("op_index".into(), index);
         }
         crate::failure::Failure::from_host_json(&serde_json::Value::Object(host))
+    }
+
+    /// Restore the classification whose details and path were already decoded.
+    pub(crate) fn restore_projected_failure(&mut self, failure: Option<crate::failure::Failure>) {
+        self.failure = failure.map(Box::new);
     }
 
     /// Typed provider failure when constructed from the runtime's classification.

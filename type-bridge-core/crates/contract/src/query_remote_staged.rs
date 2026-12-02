@@ -1270,6 +1270,11 @@ impl SdkDiagnosticProjection {
                         .map(identity)
                         .collect::<Result<_, _>>()?,
                 ),
+                "text" if name == "operation" && value.is_string() => {
+                    SdkDiagnosticDetailValue::ProviderOperation(
+                        serde_json::from_value(value.clone()).map_err(|_| bad_diagnostic())?,
+                    )
+                }
                 "text" if value.is_string() => SdkDiagnosticDetailValue::Capability(
                     CapabilityId::new(value.as_str().ok_or_else(bad_diagnostic)?)
                         .map_err(|_| bad_diagnostic())?,
@@ -1299,9 +1304,7 @@ impl SdkDiagnosticProjection {
                 )
                 .map_err(|_| bad_diagnostic())?;
         }
-        if let Some(failure) = self.failure() {
-            diagnostic = diagnostic.with_failure(&failure, FailureContext::default());
-        }
+        diagnostic.restore_projected_failure(self.failure());
         Ok(diagnostic)
     }
 

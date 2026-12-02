@@ -1546,23 +1546,12 @@ pub(crate) fn proxy_failure(projection: &SdkDiagnosticProjection) -> CommitError
         .and_then(|index| usize::try_from(index).ok());
     let mut commit = CommitError::new(error, op_index, Default::default());
     if !unknown && projection.code() != "commit_definitely_aborted" {
-        commit.remote = SdkExecutionDiagnostic::from_remote_code(projection.code()).map(Box::new);
-    }
-    // Retain the server's clock and phase facts instead of reconstructing a
-    // client-side timeline when the authenticated failure crosses the proxy.
-    if let Some(remote) = commit.remote.as_mut()
-        && let Ok(typed) = projection.to_query_diagnostic()
-    {
-        for (name, value) in typed.details() {
-            if remote.details().contains_key(name) {
-                continue;
-            }
-            **remote = remote
-                .as_ref()
-                .clone()
-                .try_with_detail(name.clone(), value.clone())
-                .expect("verified server details fit the diagnostic budget");
+        if let Ok(diagnostic) = projection.to_query_diagnostic() {
+            commit.failure = diagnostic.failure().cloned().map(Box::new);
+            commit.remote = Some(Box::new(diagnostic));
+            return commit;
         }
+        commit.remote = SdkExecutionDiagnostic::from_remote_code(projection.code()).map(Box::new);
     }
     // The signed details carry the failure the server classified, so a
     // refusal is typed exactly as the direct commit would be; the refusal
@@ -3183,11 +3172,10 @@ mod tests {
             assert_eq!(diagnostic.code().as_str(), projection.code());
             assert_eq!(commit.pending().failure(), Some(&failure));
         }
-        // A refusal whose details name no failure stays code-only.
-        let plain = signed(&SdkExecutionDiagnostic::provider_failure(
-            SdkProviderOperation::Write,
-        ));
-        let commit = proxy_failure(&plain);
+        // The operation alone does not classify a provider failure.
+        let plain = SdkExecutionDiagnostic::provider_failure(SdkProviderOperation::Write);
+        let commit = proxy_failure(&signed(&plain));
+        assert_eq!(commit.diagnostic().details(), plain.details());
         assert!(commit.failure.is_none());
         assert!(commit.diagnostic().failure().is_none());
         assert_eq!(

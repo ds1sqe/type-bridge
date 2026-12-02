@@ -264,9 +264,10 @@ async fn step_provider_refusal_names_the_statement_operation() {
     each_route_with_schema(&define, async |r| {
         let person = Thing::exact(ty("person"));
         let tagged = person.and(person.has(attr("tag")));
+        let name = OwnsFactId::new(ty("party"), attr("name")).unwrap();
         let mark = |who: &Thing| {
             who.set(vec![(
-                OwnsFactId::new(ty("party"), attr("name")).unwrap(),
+                name.clone(),
                 Value::literal(super::text("marker").unwrap()),
             )])
             .count()
@@ -286,34 +287,19 @@ async fn step_provider_refusal_names_the_statement_operation() {
             (TransactionKind::Write, &read, "read"),
             (TransactionKind::Write, &write, "write"),
         ] {
-            let mut programs = Vec::new();
+            let mut tx = r.transaction(kind);
             if kind == TransactionKind::Write {
-                programs.push(&marker);
+                marker.stage(&mut tx, Default::default()).unwrap();
             }
-            programs.push(statement);
-            let diagnostic = if let Some(proxy) = r.proxy {
-                let entries = programs
-                    .iter()
-                    .flat_map(|p| p.plans())
-                    .map(|p| {
-                        super::StagedPlan::new(
-                            p,
-                            p.given_rows().unwrap_or_default().to_vec(),
-                            &proxy.declared,
-                        )
-                        .unwrap()
-                    })
-                    .collect();
-                let request = super::request(proxy, entries);
-                let reply = super::verify(proxy, &request, &super::post(proxy, &request).await);
-                reply.diagnostic().unwrap().host_json().unwrap()
-            } else {
-                let mut tx = r.transaction(kind);
-                for p in programs {
-                    p.stage(&mut tx, Default::default()).unwrap();
-                }
-                json!(tx.commit().await.unwrap_err().diagnostic().host_json())
-            };
+            statement.stage(&mut tx, Default::default()).unwrap();
+            let diagnostic = json!(tx.commit().await.unwrap_err().diagnostic().host_json());
+            let index = usize::from(kind == TransactionKind::Write);
+            let mut path = vec![json!({"kind": "index", "value": index})];
+            if operation == "write" {
+                path.push(json!({"kind": "type", "value": ty("party")}));
+                path.push(json!({"kind": "field", "value": name}));
+            }
+            assert_eq!(diagnostic["path"], json!(path));
             assert_eq!(diagnostic["code"], "provider_operation_failed");
             assert_eq!(diagnostic["details"]["code"]["value"], "INF11");
             assert_eq!(
