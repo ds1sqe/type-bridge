@@ -1010,6 +1010,11 @@ fn map_assertion_error(error: MigrationAssertionExecutionError) -> Diagnostic {
 }
 
 pub(crate) fn map_orm_error(error: OrmError) -> Diagnostic {
+    if let OrmError::ExecutionDiagnostic(diagnostic) = &error
+        && diagnostic.code() == ErrorCode::TRANSACTION_ROLLBACK_ONLY
+    {
+        return Diagnostic::new(diagnostic.code(), diagnostic.error_message());
+    }
     Diagnostic::new(
         ErrorCode::MIGRATION_TYPEDB_PROVIDER_ERROR,
         "TypeDB migration execution provider operation failed",

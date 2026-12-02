@@ -1224,6 +1224,29 @@ fn entity_data_programs(
     )
 }
 
+fn delete_one_after_first_person(
+    schema: &DeclaredSchema,
+) -> type_bridge_orm::step_program::StepProgram {
+    use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
+    use type_bridge_contract::query_steps::Thing;
+
+    let projection = type_bridge_schema::project(
+        &resolve(schema, &support::live_profile()).unwrap(),
+        BindingTarget::Python,
+        &ProjectionConfig::python(),
+        &[ProjectionHandler::python_v1()],
+        &[],
+    )
+    .unwrap();
+    let registry = type_bridge_orm::InstalledRuntimeProjection::try_new(projection)
+        .unwrap()
+        .manager_registry()
+        .unwrap();
+    let person = Thing::exact(entity_id("data-person"));
+    let delete = person.step().offset(1).delete(&person).one();
+    type_bridge_orm::step_program::StepProgram::new(registry, delete.record().unwrap()).unwrap()
+}
+
 async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
     use type_bridge_contract::migration_data::{DataProgram, DataStep};
     let (managed, journal) = databases().await;
@@ -1279,14 +1302,23 @@ async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
     let mut users = type_bridge_schema_migration_typedb::MigrationUserSteps::default();
     let escaped = Arc::new(std::sync::Mutex::new(None));
     let attempted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let failures: &[ErrorCode] = match program_kind {
+        2 => &[
+            ErrorCode::MIGRATION_EXECUTION_UNEXPECTED_OBSERVATION,
+            ErrorCode::TRANSACTION_ROLLBACK_ONLY,
+        ],
+        4 => &[ErrorCode::MIGRATION_USER_STEP_PANICKED],
+        _ => &[],
+    };
     if (2..=4).contains(&program_kind) {
-        let inject_failure = program_kind == 2 || program_kind == 4;
+        let delete = Arc::new(delete_one_after_first_person(&schema));
         let escaped = Arc::clone(&escaped);
         let attempted = Arc::clone(&attempted);
         users
             .register_with_reverse(
                 MigrationStepId::new("seed-person").unwrap(),
                 move |tx| {
+                    let delete = Arc::clone(&delete);
                     let escaped = Arc::clone(&escaped);
                     let attempted = Arc::clone(&attempted);
                     async move {
@@ -1297,14 +1329,25 @@ async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
                         tx.execute_query("insert $p isa data-person;")
                             .await
                             .unwrap();
-                        if attempted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0
-                            && inject_failure
-                        {
+                        let attempt = attempted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        if attempt < failures.len() {
                             assert_ne!(program_kind, 4, "injected callback panic");
-                            return Err(type_bridge_contract::diagnostic::Diagnostic::new(
-                                ErrorCode::MIGRATION_EXECUTION_UNEXPECTED_OBSERVATION,
-                                "failure after data write",
-                            ));
+                            let (limits, signal, deadline) = tx.step_execution_budget().unwrap();
+                            let error = delete
+                                .execute(&tx, limits, &signal, deadline)
+                                .await
+                                .unwrap_err();
+                            assert!(
+                                matches!(error, type_bridge_orm::OrmError::Match(ref proof)
+                                if proof.code() == ErrorCode::QUERY_MODEL_EXACTLY_ONE),
+                                "{error}"
+                            );
+                            if attempt == 0 {
+                                return Err(type_bridge_contract::diagnostic::Diagnostic::new(
+                                    ErrorCode::MIGRATION_EXECUTION_UNEXPECTED_OBSERVATION,
+                                    "failure after data write",
+                                ));
+                            }
                         }
                         Ok(())
                     }
@@ -1470,7 +1513,7 @@ async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
         // but no Committed event or applied record was ever written.
         store.release(&lease).await.unwrap();
     }
-    if program_kind == 2 || program_kind == 4 {
+    for &expected in failures {
         let error = runner
             .apply(
                 directory.path(),
@@ -1481,11 +1524,8 @@ async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
             .await
             .unwrap_err();
         assert!(
-            error.to_string().contains(if program_kind == 4 {
-                "migration_user_step_panicked"
-            } else {
-                "migration_execution_unexpected_observation"
-            }),
+            matches!(&error, MigrationDirectoryApplyError::Diagnostic(diagnostic)
+            if diagnostic.code() == expected),
             "{error}"
         );
         let saved = escaped.lock().unwrap().take().unwrap();

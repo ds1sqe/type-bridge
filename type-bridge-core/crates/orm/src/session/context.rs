@@ -19,9 +19,7 @@ use crate::match_request::{
     CapabilitySet, MatchExecutionLimits, ValidatedMatchRequest, ValidatedMatchResult,
 };
 use type_bridge_contract::error_code::ErrorCode;
-use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticMessage, SdkExecutionDiagnostic, SdkProviderOperation,
-};
+use type_bridge_contract::sdk_diagnostic::{SdkExecutionDiagnostic, SdkProviderOperation};
 use type_bridge_core_lib::version::Version;
 
 pub(crate) fn ensure_transaction_can_execute(active: TxType, required: TxType) -> Result<()> {
@@ -1107,12 +1105,8 @@ fn consumed_error() -> OrmError {
     OrmError::Transaction("Transaction already consumed".into())
 }
 
-fn transaction_rollback_only_diagnostic() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::new(
-        ErrorCode::TRANSACTION_ROLLBACK_ONLY,
-        SdkDiagnosticMessage::new("The transaction is rollback-only and cannot be committed")
-            .expect("the rollback-only diagnostic message is canonical"),
-    )
+pub(super) fn transaction_rollback_only_diagnostic() -> SdkExecutionDiagnostic {
+    SdkExecutionDiagnostic::from_code(ErrorCode::TRANSACTION_ROLLBACK_ONLY)
 }
 
 impl Clone for TransactionContext {

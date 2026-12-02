@@ -640,8 +640,10 @@ C callbacks must not unwind. Cancellation invalidates the borrowed transaction;
 the execute call waits for the C function to return before releasing its context.
 
 All surfaces share the same engine transaction. The engine commits its data
-and completion marker together, or rolls both back on a callback error. A
-process failure after commit is recovered from the marker without calling the
+and completion marker together, or rolls both back on a callback error.
+If a callback catches a write failure that leaves its transaction rollback-only
+and returns normally, the migration rolls back and reports `transaction_rollback_only`.
+A process failure after commit is recovered from the marker without calling the
 callback again. Callbacks cannot commit, roll back or close the transaction;
 escaped handles and managers become invalid after return or cancellation.
 Keep external side effects out of callbacks: retries cannot roll those back.
