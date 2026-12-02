@@ -250,6 +250,7 @@ fn build_decisions_match_the_oracle() {
             "query_plan_expression_optional_input",
             "query_plan_fetch_delete_prefix",
             "query_plan_step_get_non_key",
+            "query_plan_step_required_thing",
             "query_plan_step_write_multiplies",
             "query_plan_step_write_value",
             "query_plan_write_binding_not_fresh",

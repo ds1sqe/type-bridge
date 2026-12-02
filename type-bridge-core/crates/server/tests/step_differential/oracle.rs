@@ -29,6 +29,10 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
         codes.insert(code);
     };
     let split = "query_plan_step_write_multiplies";
+    // 14.1: a select needs a required thing to supply its rows.
+    if s.writes.is_empty() && s.sources.is_empty() && matches!(s.answer, spec::Answer::Columns(_)) {
+        refuse(1, "query_plan_step_required_thing");
+    }
     // 13.1: windows belong before all writes or after all writes.
     if c.window == Window::Between {
         refuse(1, split);

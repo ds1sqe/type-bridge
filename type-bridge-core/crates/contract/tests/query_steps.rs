@@ -1131,7 +1131,10 @@ fn a_thing_read_only_inside_not_is_matched_there() {
 
 #[test]
 fn a_value_that_reads_no_thing_is_refused() {
-    let constant = select(vec![Column::Value(long(1))]);
+    let constant = select(vec![
+        Column::Model(Thing::exact(entity("account"))),
+        Column::Value(long(1)),
+    ]);
     assert_eq!(refusal(&constant), "query_plan_step_value_unbound");
 }
 
@@ -1592,6 +1595,41 @@ fn two_collected_columns_join_the_rows_own_thing() {
 }
 
 #[test]
+fn a_select_requires_a_thing_outside_its_optional_and_collected_columns() {
+    let p = Thing::exact(entity("account"));
+    let other = Thing::exact(entity("item"));
+    let opt = Column::Optional(p.clone());
+    let score = Column::Value(p.field(attribute("score")));
+    let collect = Column::Collect(other.clone());
+    let top = Column::Value(Value::function(
+        type_bridge_contract::id::FunctionId::new("top-score").unwrap(),
+        vec![],
+    ));
+    for columns in [
+        vec![opt.clone()],
+        vec![opt.clone(), collect.clone()],
+        vec![opt.clone(), score.clone()],
+        vec![score, opt.clone()],
+        vec![opt.clone(), Column::Optional(other)],
+        vec![collect, top.clone()],
+        vec![opt.clone(), top.clone()],
+        vec![top],
+        vec![Column::Value(long(1))],
+    ] {
+        assert_eq!(refusal(&select(columns)), "query_plan_step_required_thing");
+    }
+    build(&plan(&[p.step(), select(vec![opt.clone()])]));
+    let pin = Thing::get(
+        entity("account"),
+        attribute("id"),
+        Value::literal(text("A")),
+    );
+    let field = Column::Value(pin.field(attribute("score")));
+    build(&select(vec![field.clone()]));
+    build(&select(vec![opt, field]));
+}
+
+#[test]
 fn an_optional_model_orders_by_its_optional_iid_and_keeps_its_window() {
     // Selected or sorted, the purchase's field is read where the purchase
     // is matched, so the purchase stays optional and the value is absent
@@ -1600,7 +1638,8 @@ fn an_optional_model_orders_by_its_optional_iid_and_keeps_its_window() {
     let id = purchase.field(attribute("purchase-id"));
     let optional_only = select(vec![Column::Optional(purchase.clone())])
         .sort(vec![(id.clone(), OrderDirection::Ascending)]);
-    build(&optional_only);
+    // The account mentioned only inside the optional purchase is matched inside its try.
+    assert_eq!(refusal(&optional_only), "query_plan_step_required_thing");
     let read = select(vec![
         Column::Model(account.clone()),
         Column::Optional(purchase.clone()),

@@ -833,6 +833,8 @@ same key. Two input keys can name the same owner, so split a debit and credit
 that use them into two statements in one transaction. For a transfer between
 distinct literal keys, a condition on each account can require its nullable balance.
 
+A select needs a required thing to supply its rows, either from a step,
+a model column, or a selected field whose owner is required.
 A column is a model, an optional model (TypeQL `try`, absent in rows
 where it does not match), a value or a collected list. An optional
 column's refinements of required things stay outside its `try`, and a

@@ -1852,9 +1852,17 @@ impl Step {
             flatten.mention(right, &mut pending);
         }
         // With no other row source, the answer's pins supply the rows.
-        if pending.is_empty() && optional.is_empty() && !writes {
+        if pending.is_empty() && !writes {
             for value in kept::Reads::result(&node.shape).values() {
-                flatten.mention_value(value, &mut pending);
+                visit_owners(value, &mut |owner, _| {
+                    if !optional.iter().any(|thing| thing.same(owner)) {
+                        flatten.mention(owner, &mut pending);
+                    }
+                });
+            }
+            if pending.is_empty() && node.is_result && matches!(node.shape, Shape::Rows(_)) {
+                let code = ErrorCode::QUERY_PLAN_STEP_REQUIRED_THING;
+                return Err(Diagnostic::new(code, code.message()));
             }
         }
         flatten.settle(&mut pending, &|_, _| false);

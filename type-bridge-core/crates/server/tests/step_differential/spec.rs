@@ -168,6 +168,7 @@ impl Write {
 #[derive(Clone, Copy, Debug)]
 pub enum Column {
     Model(Var),
+    Optional(Var),
     Value(Value),
 }
 #[derive(Clone, Copy, Debug)]
@@ -405,6 +406,7 @@ impl Case {
         let answer = match self.end {
             End::Models | End::Select | End::First | End::One => cols(last),
             End::SelectItem => cols(Item),
+            End::OptionalModel => Answer::Columns(vec![Column::Optional(last)]),
             End::Pair => Answer::Columns(vec![Column::Model(last), Column::Model(Item)]),
             End::Count => Answer::Count,
             End::BonusCondition => {
@@ -527,21 +529,33 @@ impl Case {
                 .into_iter()
                 .filter(|v| !matches!(v, Created(..))),
         );
-        for v in answer
-            .values()
-            .iter()
-            .flat_map(|v| v.owners())
-            .chain(match &answer {
-                Answer::Reduce(g, _) => g.iter().map(|f| f.0).collect(),
-                _ => Vec::new(),
-            })
-        {
+        let optional = |v: &Var| match &answer {
+            Answer::Columns(cols) => cols
+                .iter()
+                .any(|c| matches!(c, Column::Optional(owner) if owner == v)),
+            _ => false,
+        };
+        let field_owners = || {
+            answer
+                .values()
+                .into_iter()
+                .flat_map(Value::owners)
+                .filter(|v| !optional(v))
+        };
+        for v in field_owners().chain(match &answer {
+            Answer::Reduce(g, _) => g.iter().map(|f| f.0).collect(),
+            _ => Vec::new(),
+        }) {
             if v.pin(self) == Pin::All && !matches!(v, Created(..)) {
                 sources.insert(v);
             }
         }
         if sources.is_empty() && writes.is_empty() {
-            sources.insert(last);
+            if matches!(answer, Answer::Columns(_)) {
+                sources.extend(field_owners());
+            } else {
+                sources.insert(last);
+            }
         }
         Statement {
             writes,

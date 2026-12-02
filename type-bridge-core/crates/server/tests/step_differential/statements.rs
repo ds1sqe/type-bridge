@@ -410,6 +410,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             ])
             .limit(1),
         End::UnsortedCount => a.step().offset(1).limit(1).count(),
+        End::OptionalModel => select(vec![Column::Optional(last)]),
         End::StockColumn => select(vec![Column::Value(last.field(attr("stock")))]),
         End::ComputedStock => s.reduce(
             vec![],

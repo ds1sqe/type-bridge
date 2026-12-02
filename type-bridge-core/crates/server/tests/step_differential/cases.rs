@@ -58,6 +58,7 @@ pub enum Window {
 }
 #[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum End {
+    OptionalModel,
     Models,
     Select,
     SelectItem,
@@ -181,6 +182,8 @@ pub fn cases(n: usize) -> Vec<Case> {
         Witness("two-iid-pins", &[Charge], (Iid, Iid), Option::None, None, Count),
         Witness("clear-then-read", &[Clear], (Key, All), Option::None, None, SumPinnedStock),
         Witness("clear-then-read-same-owner", &[Clear], (All, All), Option::None, None, SumPinnedStock),
+        Witness("optional-only", &[], (All, All), Option::None, None, OptionalModel),
+        Witness("optional-only-pin", &[], (All, Key), Option::None, None, OptionalModel),
         Witness("selected-optional-stock", &[], (All, All), Option::None, None, StockColumn),
         Witness("nullable-computed-reducer", &[], (All, All), Option::None, None, ComputedStock),
         Witness("non-key", &[Set(Literal)], (NonKey, All), Option::None, None, Models),

@@ -1182,6 +1182,43 @@ async fn step_two_independent_iid_pins_select_and_write() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
+async fn step_select_needs_a_required_thing() {
+    use type_bridge_contract::query_steps::Value;
+    each_route(async |r| {
+        let person = Thing::exact(ty("person"));
+        let optional = Column::Optional(person.clone());
+        for columns in [
+            vec![optional.clone()],
+            vec![Column::Value(person.field(attr("code"))), optional],
+        ] {
+            assert_eq!(
+                r.run(select(columns), TransactionKind::Read)
+                    .await
+                    .unwrap_err(),
+                "query_plan_step_required_thing"
+            );
+        }
+        for (key, expected) in [("B", json!([["1"]])), ("NOPE", json!([]))] {
+            let pin = Thing::get(
+                ty("person"),
+                attr("code"),
+                Value::literal(super::text(key).unwrap()),
+            );
+            let answer = r
+                .run(
+                    select(vec![Column::Value(pin.field(attr("score")))]),
+                    TransactionKind::Read,
+                )
+                .await
+                .unwrap();
+            assert_eq!(answer["rows"], expected);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
 async fn step_answer_reads_keep_fixed_rows() {
     use type_bridge_contract::{
         id::FunctionId,
