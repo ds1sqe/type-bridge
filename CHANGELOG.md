@@ -93,6 +93,25 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   and Node entries in this section that describe managers, sessions or
   recorded plans predate this change.
 
+- Step statements behave the same on the direct and the proxy route in
+  more places. A keyed `get` matches the named type and its subtypes
+  in every SDK, so C's key lookups build the same plan as the others.
+  A list put (`put_many`, C `insert_rows` with put) answers each
+  distinct thing it matched or inserted once, as TypeDB's put does,
+  and a row that matches several stored things is no longer refused;
+  the manager `put_many` calls keep their positional answers and
+  `put_ambiguous_match`. An item budget is one budget for a staged
+  transaction, a reply over its byte ceiling is refused before commit
+  (`response_byte_limit`), a zero item or byte budget is refused
+  before any I/O (`query_remote_limits`), and a direct connection's
+  byte, statement and semantic ceilings now apply to its
+  transactions. Opening a missing database reports
+  `database_not_found` instead of `transaction_state_invalid`. A
+  statement TypeDB refuses reports its own operation (`read` or
+  `write`) and path on both routes. A `select` with no columns is
+  refused (`query_plan_output_limit`), and one with no required thing
+  with `query_plan_step_required_thing`. TypeScript's `lt`, `le`, `gt`
+  and `ge` no longer accept boolean or duration fields.
 - `QueryPattern::Links` gains `include_subtypes: bool`. Rust code that
   builds the variant with a struct literal sets it (`false` keeps the
   exact meaning), and a match on the variant without `..` names it. In
@@ -1437,7 +1456,8 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 - Python, Node and C keyless `put_many` and explicit batch `Put` change from
   refused to match-or-insert in one transaction, with the answers of
   sequential single-row puts in row order; identical rows return the same
-  instance. The `put_requires_projected_key` refusal is removed. Rows of one
+  instance (the manager calls; a step `put_many` answers each distinct thing
+  once). The `put_requires_projected_key` refusal is removed. Rows of one
   shape (the same fields and player references) share one put statement, so
   distinct rows need one statement whatever their number. A row that may
   match an earlier row's instance (equal values, or a subset of its fields
@@ -1449,9 +1469,10 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   refused with `projected_batch_statement_limit` when the call executes,
   where a keyless batch used to fail with `batch_statement_limit` when it was
   built.
-- A keyless put whose pattern matches more than one existing instance fails
-  with `put_ambiguous_match` (invalid input) before commit; in `put_many` the
-  whole call is refused and no row is committed. The same rule applies to
+- A manager keyless put whose pattern matches more than one existing
+  instance fails with `put_ambiguous_match` (invalid input) before commit; in
+  the manager's `put_many` the whole call is refused and no row is committed.
+  Step puts answer every match instead. The same rule applies to
   authored single-row put plans: `[Put, Fetch]` of one thing, or
   `[Match, Put, Fetch]` whose match binds only the put's role players, each by
   IID or by a key attribute equal to a literal or input value. Such a plan
@@ -1733,8 +1754,8 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   statements in one transaction. Over a proxy every result check that
   can fail on data is proved before commit, so a statement commits,
   refuses and answers the same on both routes.
-- Steps gain `insert_many` and `put_many` rows (equal rows of a bulk put
-  put one thing), `unset` (removes fields and keeps the thing), a write
+- Steps gain `insert_many` and `put_many` rows (a list put answers each
+  distinct thing it matched or inserted once), `unset` (removes fields and keeps the thing), a write
   ending in a `select` of several models, optional values and optional
   model columns in reads, IID lookups (`query_plan_invalid_iid` for text
   that is not an IID), and a thing as a schema function's argument. A
@@ -2434,6 +2455,16 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Fixed
 
+- Migration callbacks report what happened: `transaction_rollback_only`
+  after a caught failed write, `raw_transaction_failed` after a raw
+  query that made TypeDB abort the transaction,
+  `migration_execution_cancelled` for a cancel TypeDB acknowledged, and
+  `generated_token_package_mismatch` for a plan from another generated
+  package (Python, TypeScript). Their steps share the migration's
+  cancellation, deadline and limits (TypeScript, Rust), and a cancel or
+  a deadline interrupts a raw query that is still running.
+- A C optional scalar column whose value is absent reads as absent
+  instead of failing the answer.
 - A generated Rust package no longer fails when a create role played by
   several models would name its reference union like an existing model or
   reference: the member moves (`manager_2`) and the union follows
