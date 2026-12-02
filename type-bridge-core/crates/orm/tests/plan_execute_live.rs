@@ -4558,7 +4558,7 @@ fn a_write_through_an_abstract_relation_cannot_answer_models() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn abstract_managers_and_exact_bindings_return_concrete_subtypes() {
+async fn abstract_managers_read_subtypes_and_exact_bindings_are_refused() {
     use std::sync::Arc;
     use type_bridge_orm::match_request::{
         MatchMode, MatchResult, RowCardinality, SessionHandle, Window,
@@ -4649,7 +4649,12 @@ async fn abstract_managers_and_exact_bindings_return_concrete_subtypes() {
                 .unwrap()
                 .is_some()
         );
-        let binding = session.exact(name).unwrap();
+        assert!(matches!(
+            session.exact(name),
+            Err(type_bridge_orm::OrmError::Match(error))
+                if error.code().as_str() == "query_plan_abstract_exact_read"
+        ));
+        let binding = session.subtypes(name).unwrap();
         let query = session
             .query(session.positional([binding.one()]).unwrap())
             .unwrap();
