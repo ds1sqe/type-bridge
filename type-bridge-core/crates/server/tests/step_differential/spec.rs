@@ -407,6 +407,13 @@ impl Case {
             End::SelectItem => cols(Item),
             End::Pair => Answer::Columns(vec![Column::Model(last), Column::Model(Item)]),
             End::Count => Answer::Count,
+            End::BonusCondition => {
+                conditions.push((
+                    writes.len(),
+                    Condition::Greater(Item.key(), Value::Bonus(Item)),
+                ));
+                Answer::Count
+            }
             End::CountAfterBuyerStep => {
                 sources.insert(Buyer);
                 Answer::Count

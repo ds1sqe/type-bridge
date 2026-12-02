@@ -303,6 +303,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             | End::PinnedSum
             | End::BonusColumn
             | End::BonusSum
+            | End::BonusCondition
             | End::BonusOrder
             | End::Related
             | End::ParentStock
@@ -341,6 +342,10 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
                 vec![],
                 vec![(Reducer::Count, None), (Reducer::Sum, Some(missing))],
             ),
+            End::BonusCondition => {
+                let filtered = owner.and(owner.field(attr("item-id")).compare(Greater, &bonus));
+                plan(&[base, filtered.step()]).count()
+            }
             End::BonusSum => base.reduce(vec![], vec![(Reducer::Sum, Some(bonus))]),
             End::BonusOrder => base
                 .sort(vec![(bonus, OrderDirection::Ascending)])
@@ -440,6 +445,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
         | End::PinnedSum
         | End::BonusColumn
         | End::BonusSum
+        | End::BonusCondition
         | End::BonusOrder
         | End::Related
         | End::ParentStock => unreachable!("handled above"),

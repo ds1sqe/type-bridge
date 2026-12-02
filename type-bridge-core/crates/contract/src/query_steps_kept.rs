@@ -155,45 +155,25 @@ fn check_attribute(
     Ok(())
 }
 
-fn check_value(
-    value: &Value,
-    earlier: &[Stage],
-    flatten: &mut Flatten,
+fn check_value<'a>(
+    value: &'a Value,
     writing: bool,
-    usage: FieldRead,
+    read: &mut impl FnMut(&'a Thing, Option<&'a AttributeId>) -> Result<(), Diagnostic>,
 ) -> Result<(), Diagnostic> {
     match value.0.as_ref() {
-        ValueNode::Field { thing, attribute } => {
-            if writing && matches!(thing.root.as_ref(), Root::Created { .. }) {
-                return Err(Diagnostic::new(
-                    ErrorCode::QUERY_PLAN_WRITE_BINDING_NOT_FRESH,
-                    "pass the value that was written instead of reading a newly created field",
-                ));
-            }
-            check_attribute(thing, attribute, earlier, &mut flatten.builder)?;
-            if usage == FieldRead::Required {
-                let owner = flatten.thing(thing)?;
-                flatten.builder.step_write_input(owner, attribute);
-            }
-            flatten.builder.step_field(
-                OwnsFactId::new(thing.type_id().clone(), attribute.clone()).expect("thing owner"),
-                usage,
-                identity(thing),
-            );
-        }
+        ValueNode::Field { thing, attribute } => read(thing, Some(attribute))?,
+        ValueNode::Thing(thing) | ValueNode::Iid(thing) => read(thing, None)?,
         ValueNode::Arith { lhs, rhs, .. } => {
-            check_value(lhs, earlier, flatten, writing, usage)?;
-            check_value(rhs, earlier, flatten, writing, usage)?;
+            check_value(lhs, writing, read)?;
+            check_value(rhs, writing, read)?;
         }
-        ValueNode::Function { .. } if writing => {
-            return Err(split_statement());
-        }
+        ValueNode::Function { .. } if writing => return Err(split_statement()),
         ValueNode::Call { args, .. } | ValueNode::Function { args, .. } => {
             for arg in args {
-                check_value(arg, earlier, flatten, writing, usage)?;
+                check_value(arg, writing, read)?;
             }
         }
-        _ => {}
+        ValueNode::Literal(_) => {}
     }
     Ok(())
 }
@@ -209,6 +189,7 @@ fn check_conditions(
     let mut mentions = node.mentions.iter().peekable();
     for (i, read) in reads {
         let earlier = &node.stages[..*i];
+        let after_write = earlier.iter().any(Stage::writes);
         let mut pending: Vec<_> = read.things.iter().collect();
         while let Some((_, thing)) = mentions.next_if(|(stage, _)| stage == i) {
             pending.push(thing);
@@ -224,6 +205,7 @@ fn check_conditions(
                     fields.push((owner, field));
                 }
             };
+            let mut operands = Vec::new();
             if let Root::Matched {
                 key: Some((attribute, value)),
                 ..
@@ -231,7 +213,7 @@ fn check_conditions(
                 && keys.insert(identity(thing))
             {
                 check_attribute(thing, attribute, earlier, builder)?;
-                visit_owners(value, &mut visit);
+                operands.push(value);
             }
             let mut clauses: Vec<_> = thing.conditions.iter().collect();
             while let Some(condition) = clauses.pop() {
@@ -242,8 +224,18 @@ fn check_conditions(
                 if let ConditionNode::All(parts) = condition.0.as_ref() {
                     clauses.extend(parts);
                 } else {
-                    condition.visit_reads(false, &mut |owner, field, _| visit(owner, field));
+                    condition.visit_reads(
+                        false,
+                        &mut |owner, field, _| visit(owner, field),
+                        &mut |value, _, _| operands.push(value),
+                    );
                 }
+            }
+            for value in operands {
+                check_value(value, after_write, &mut |owner, field| {
+                    visit(owner, field);
+                    Ok(())
+                })?;
             }
         }
         for (thing, field) in fields {
@@ -363,8 +355,30 @@ impl StatementReads {
             let stage = node.stages.get(*i);
             let mut dependencies = Vec::new();
             for (value, usage) in &read.values {
-                check_value(value, &node.stages[..*i], flatten, writing, *usage)?;
-                owners(value, &mut dependencies);
+                check_value(value, writing, &mut |thing, attribute| {
+                    dependencies.push(thing.clone());
+                    let Some(attribute) = attribute else {
+                        return Ok(());
+                    };
+                    if writing && matches!(thing.root.as_ref(), Root::Created { .. }) {
+                        return Err(Diagnostic::new(
+                            ErrorCode::QUERY_PLAN_WRITE_BINDING_NOT_FRESH,
+                            "pass the value that was written instead of reading a newly created field",
+                        ));
+                    }
+                    check_attribute(thing, attribute, &node.stages[..*i], &mut flatten.builder)?;
+                    if *usage == FieldRead::Required {
+                        let owner = flatten.thing(thing)?;
+                        flatten.builder.step_write_input(owner, attribute);
+                    }
+                    flatten.builder.step_field(
+                        OwnsFactId::new(thing.type_id().clone(), attribute.clone())
+                            .expect("thing owner"),
+                        *usage,
+                        identity(thing),
+                    );
+                    Ok(())
+                })?;
                 if *usage == FieldRead::Required
                     && let QueryOperand::Binding { binding } = flatten.operand(value)?
                 {

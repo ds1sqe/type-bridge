@@ -744,14 +744,12 @@ statement into several statements in one transaction.
 - A put alongside another write.
 - A put selecting a source model. A put answers only what it writes.
 - A multi-valued field used by a write or its sort, or a schema function
-  used in a write value, sort key or answer. A function hides its field reads.
+  used in a write value, sort key, answer, or condition first mentioned after
+  a write. A function hides its field reads.
 - A set value that can vary for the same target.
 - `exists` after a write.
 - Stages with different nonempty sets of unpinned things, or a once-only
   stage before one that reads unpinned things.
-
-A function in a later condition can see the value from before a write.
-Run that condition in a separate statement in the same transaction.
 
 Reading a newly inserted thing’s field is `query_plan_write_binding_not_fresh`.
 Pass the value that was written.

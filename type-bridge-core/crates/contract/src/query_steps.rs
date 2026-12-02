@@ -322,17 +322,19 @@ enum ConditionNode {
 pub struct Condition(Arc<ConditionNode>);
 
 impl Condition {
-    /// Visit each thing and attribute read, keeping track of nested pattern scopes.
-    fn visit_reads<'a>(
+    /// Visit direct thing reads and comparison operands in their pattern scope.
+    fn visit_reads<'a, V>(
         &'a self,
         nested: bool,
-        visit: &mut impl FnMut(&'a Thing, Option<&'a AttributeId>, bool),
-    ) {
+        visit: &mut V,
+        value: &mut impl FnMut(&'a Value, bool, &mut V),
+    ) where
+        V: FnMut(&'a Thing, Option<&'a AttributeId>, bool),
+    {
         match self.0.as_ref() {
             ConditionNode::Compare { left, right, .. } => {
-                let mut operand = |thing, field| visit(thing, field, nested);
-                visit_owners(left, &mut operand);
-                visit_owners(right, &mut operand);
+                value(left, nested, visit);
+                value(right, nested, visit);
             }
             ConditionNode::Links {
                 relation: source,
@@ -350,11 +352,21 @@ impl Condition {
             ConditionNode::All(conditions) | ConditionNode::Any(conditions) => {
                 let nested = nested || matches!(self.0.as_ref(), ConditionNode::Any(_));
                 for condition in conditions {
-                    condition.visit_reads(nested, visit);
+                    condition.visit_reads(nested, visit, value);
                 }
             }
-            ConditionNode::Not(condition) => condition.visit_reads(true, visit),
+            ConditionNode::Not(condition) => condition.visit_reads(true, visit, value),
         }
+    }
+
+    fn visit_things<'a>(&'a self, mut visit: impl FnMut(&'a Thing, bool)) {
+        self.visit_reads(
+            false,
+            &mut |thing, _, nested| visit(thing, nested),
+            &mut |value, nested, visit| {
+                visit_owners(value, &mut |thing, field| visit(thing, field, nested))
+            },
+        );
     }
 
     /// Every condition holds.
@@ -1276,7 +1288,7 @@ impl Flatten {
 
     /// A thing first read inside a `not` or `any` is matched there.
     fn mention_condition(&mut self, condition: &Condition, pending: &mut Vec<Thing>) {
-        condition.visit_reads(false, &mut |thing, _, nested| {
+        condition.visit_things(|thing, nested| {
             if nested {
                 self.mention_nested(thing);
             } else {
@@ -1294,7 +1306,7 @@ impl Flatten {
             return;
         }
         for condition in thing.conditions.iter() {
-            condition.visit_reads(true, &mut |t, _, _| self.mention_nested(t));
+            condition.visit_things(|t, _| self.mention_nested(t));
         }
         if let Root::Matched {
             key: Some((_, value)),

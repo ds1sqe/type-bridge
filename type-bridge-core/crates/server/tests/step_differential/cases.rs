@@ -86,6 +86,7 @@ pub enum End {
     BonusColumn,
     BonusSum,
     BonusOrder,
+    BonusCondition,
     Related,
     ParentStock,
     First,
@@ -260,7 +261,7 @@ pub fn cases(n: usize) -> Vec<Case> {
             }
         }
         family("function", vec![], pin, Option::None, None, BonusOrder);
-        for end in [BonusColumn, BonusSum, BonusOrder] {
+        for end in [BonusColumn, BonusSum, BonusOrder, BonusCondition] {
             family(
                 "writing-function",
                 vec![Set(Literal)],

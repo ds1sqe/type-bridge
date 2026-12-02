@@ -1069,6 +1069,49 @@ async fn step_later_key_match_narrows_an_earlier_write() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
+async fn step_function_in_a_condition_after_a_write_is_refused() {
+    use type_bridge_contract::{
+        id::FunctionId,
+        migration_assertion::ValueComparator,
+        query_steps::{Value, plan},
+        schema::OwnsFactId,
+        value::CanonicalValue,
+    };
+    each_route(async |r| {
+        let pin = |owner, key, value| {
+            Thing::get(
+                ty(owner),
+                attr(key),
+                Value::literal(super::text(value).unwrap()),
+            )
+        };
+        let person = pin("person", "code", "B");
+        let company = pin("company", "cid", "K");
+        let high = Value::literal(CanonicalValue::Long(100));
+        let bonus = Value::function(
+            FunctionId::new("bonus").unwrap(),
+            vec![Value::thing(&person)],
+        );
+        let set_high = |t: &Thing| {
+            t.set(vec![(
+                OwnsFactId::new(t.type_id().clone(), attr("score")).unwrap(),
+                high.clone(),
+            )])
+        };
+        let company = company.and(bonus.compare(ValueComparator::Greater, &high));
+        let update = plan(&[set_high(&person), set_high(&company)]).count();
+        let error = r.run(update, TransactionKind::Write).await.unwrap_err();
+        assert_eq!(error, "query_plan_step_write_multiplies");
+
+        let stored = r#"match $p isa person, has code "B", has score 1;
+            $c isa company, has cid "K"; not { $c has score $s; }; select $p, $c;"#;
+        assert_eq!(super::row_count(r.db, stored).await, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
 async fn step_answer_reads_keep_fixed_rows() {
     use type_bridge_contract::{
         id::FunctionId,

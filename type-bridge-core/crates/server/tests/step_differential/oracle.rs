@@ -63,12 +63,14 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
     let multi = |f: Field| schema::cardinality(f.0.ty(), f.1) == Cardinality::Many;
     for i in 0..=s.writes.len() {
         let stage = s.writes.get(i);
-        let mut reads: Vec<Field> = s
-            .conditions
-            .iter()
-            .filter(|(pos, _)| *pos == i)
-            .flat_map(|(_, p)| p.fields())
-            .collect();
+        let mut reads = Vec::new();
+        for (_, condition) in s.conditions.iter().filter(|(pos, _)| *pos == i) {
+            // A later condition cannot inspect a schema function's hidden field reads.
+            if i > 0 && matches!(condition, Condition::Greater(_, Value::Bonus(_))) {
+                refuse(3, split);
+            }
+            reads.extend(condition.fields());
+        }
         let mut values = Vec::new();
         if i == 0 {
             values.extend(s.before.values());

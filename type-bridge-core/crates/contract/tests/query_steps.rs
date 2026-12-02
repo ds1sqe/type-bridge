@@ -1960,6 +1960,61 @@ fn a_condition_first_mentioned_after_a_write_cannot_read_the_written_field() {
 }
 
 #[test]
+fn a_function_condition_is_checked_where_it_first_filters_the_rows() {
+    use type_bridge_contract::id::{FunctionId, Label};
+    use type_bridge_contract::schema::{
+        FunctionBody, FunctionFact, FunctionParameter, FunctionReturnElement, FunctionReturnMode,
+        FunctionSignature, TypeReference,
+    };
+    use type_bridge_contract::value::ValueTypeTag;
+
+    let rank = FunctionId::new("rank").unwrap();
+    let mut facts = schema_facts();
+    facts.push(SchemaFact::Function(FunctionFact::new(
+        rank.clone(),
+        FunctionSignature::new(
+            vec![FunctionParameter::new(
+                Label::new("a").unwrap(),
+                TypeReference::Schema(Label::new("account").unwrap()),
+            )],
+            FunctionReturnMode::scalar(FunctionReturnElement::new(
+                TypeReference::Value(ValueTypeTag::Long),
+                false,
+            )),
+        )
+        .unwrap(),
+        FunctionBody::new("match $a has score $s; return first $s;").unwrap(),
+    )));
+    let schema = declare(facts);
+    let a = Thing::exact(entity("account"));
+    let set = a.set(vec![(field("score"), long(10))]);
+    let rank = Value::function(rank, vec![Value::thing(&a)]);
+    let high =
+        Value::arith(ArithOp::Add, rank, long(1)).compare(ValueComparator::Greater, &long(5));
+    let build = |steps: &[Step]| {
+        plan(steps)
+            .count()
+            .record()?
+            .builder
+            .build(&schema, semantics())
+    };
+    for condition in [
+        high.clone(),
+        Condition::any(vec![a.has(attribute("balance")), high.clone()]),
+        high.not(),
+        Condition::any(vec![a.has(attribute("balance")), high.not()]),
+    ] {
+        let error = build(&[set.clone(), a.and(condition).step()]).unwrap_err();
+        assert_eq!(error.code().as_str(), "query_plan_step_write_multiplies");
+    }
+    let filtered = a.and(high.clone());
+    build(&[filtered.step(), set.clone(), filtered.step()]).unwrap();
+    // Negating a previous comparison introduces a new condition.
+    let error = build(&[filtered.step(), set, a.and(high.not()).step()]).unwrap_err();
+    assert_eq!(error.code().as_str(), "query_plan_step_write_multiplies");
+}
+
+#[test]
 fn write_inputs_require_present_fields_in_the_leading_match() {
     let a = Thing::exact(entity("account"));
     let score = attribute("score");
