@@ -76,8 +76,8 @@ if (route === "plans") {
   } catch (error) {
     if (packing && racing && error instanceof TypeBridgeError && error.code === "internal_failure") {
       console.log(JSON.stringify({ error: error.code }));
-    } else if ((racing || first.length) && error instanceof TypeBridgeError && error.failure?.reason === "unique") {
-      console.log(JSON.stringify(["failure", { code: error.failure.code, op_index: error.failure.opIndex }]));
+    } else if (racing && first.length && error instanceof TypeBridgeError && error.code === "query_model_exactly_one") {
+      console.log(JSON.stringify(["failure", { code: error.code }]));
     } else {
       if (!(error instanceof Error && "code" in error)) throw error;
       console.error(error.code, error.message);

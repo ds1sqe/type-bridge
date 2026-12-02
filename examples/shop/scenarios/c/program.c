@@ -97,13 +97,13 @@ static type_bridge_status_t race(type_bridge_database_t *db, type_bridge_proxy_c
     }
     if (status == TYPE_BRIDGE_STATUS_OK) {
       status = type_bridge_staged_step_rows(bought, rows, diagnostics);
-    } else if (*diagnostics) {
-      type_bridge_execution_failure_v1_t failure;
-      if (type_bridge_execution_diagnostics_failure_get_v1(*diagnostics, 0, &failure) ==
-              TYPE_BRIDGE_STATUS_OK && failure.reason == TYPE_BRIDGE_FAILURE_REASON_UNIQUE &&
-          failure.has_op_index) {
-        printf("[\"failure\",{\"code\":\"%.*s\",\"op_index\":%u}]\n",
-               (int)failure.code.length, failure.code.data, failure.op_index);
+    } else if (racing && checkout && *diagnostics) {
+      type_bridge_execution_diagnostic_view_v1_t error;
+      const char refusal[] = "query_model_exactly_one";
+      if (type_bridge_execution_diagnostics_get_v1(*diagnostics, 0, &error) ==
+              TYPE_BRIDGE_STATUS_OK && error.code.length == sizeof(refusal) - 1 &&
+          !memcmp(error.code.data, refusal, error.code.length)) {
+        printf("[\"failure\",{\"code\":\"%s\"}]\n", refusal);
         type_bridge_execution_diagnostics_close(diagnostics);
         status = TYPE_BRIDGE_STATUS_OK;
       }

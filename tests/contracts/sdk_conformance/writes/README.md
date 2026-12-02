@@ -97,9 +97,10 @@ and proxy answers are checked independently. Model answers carry the type,
 IID, fields, deleted flag and role-player IIDs.
 
 Danial and Jack each buy a Coke. In the last-Coke race, eight buyers compete
-for one. In the staged checkout, Jack and Danial pay, take stock and insert their
-orders. Jack’s existing key refuses the third statement (`CNT9`), rolling back
-his charge and stock change. Each race runs 14 rounds per route. Each round
+for one. In the staged checkout, the same eight buyers pay first, take the last
+unit and write an order in one transaction. Only one buyer keeps the charge
+and gets an order. The other seven payments roll back when taking the unit
+returns `query_model_exactly_one`. Each race runs 14 rounds per route. Each round
 starts a fresh pair of databases and rotates the cast across SDKs. The runner releases the staged
 processes together. Each retries a conflict on a fresh transaction up to 21
 attempts. The first racer’s SDK report holds all answers and attempt counts
@@ -124,7 +125,8 @@ fails with `now passes; remove waiting`.
 
 In `scenarios/scenarios.json`, name the `statement` and `cast`. Tell the story in
 `given`, `when` and `then`. Say what it proves in `claim` and what would disprove
-it in `fails_if`. Put extra setup queries in `givens` and expectations in `answer`
+it in `fails_if`. Put extra setup queries in `givens`, or use `setup_from` to
+reuse another story's cast and givens. Put expectations in `answer`
 and `state`. Use `race: true` for concurrent actors, `waiting` for a known blocker
 and `spelling` to explain why the statement needs a particular form.
 Use one function per `statement` in the four `examples/shop/scenarios/*/statements.*`

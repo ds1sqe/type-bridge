@@ -450,10 +450,10 @@ fn the_last_coke() {
 }
 
 #[test]
-fn a_checkout_that_fails_at_the_end() {
+fn a_checkout_that_fails_after_paying() {
     check_shop_plan(
-        "a_checkout_that_fails_at_the_end",
-        checks_out_a_coke("jack"),
+        "a_checkout_that_fails_after_paying",
+        checks_out_a_coke("danial"),
     );
 }
 

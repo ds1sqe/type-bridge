@@ -1027,7 +1027,10 @@ async fn sdk_writes_fixture_serves_until_stopped() {
         let name = std::env::var("TB_SDK_WRITES_SCENARIO").expect("scenario name");
         let story = &stories["scenarios"][name];
         race = story["race"] == true;
-        let givens = story["givens"].as_array().expect("scenario givens");
+        let setup = story["setup_from"]
+            .as_str()
+            .map_or(story, |name| &stories["scenarios"][name]);
+        let givens = setup["givens"].as_array().expect("scenario givens");
         for query in std::iter::once(&stories["seed"]).chain(givens) {
             let lines = query.as_array().expect("lines of TypeQL");
             seeds.push(

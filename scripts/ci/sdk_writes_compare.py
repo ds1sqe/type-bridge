@@ -149,6 +149,10 @@ def _validate(report: LoadedJson, expected: Any, *, live: bool, root: Path = ROO
 def load_scenarios(*, root: Path = ROOT) -> tuple[dict[str, Any], dict[str, Any]]:
     directory = root / SUITE / "scenarios"
     stories = _load_json(directory / "scenarios.json", "shop scenarios").value["scenarios"]
+    for story in stories.values():
+        if "setup_from" in story:
+            setup = stories[story["setup_from"]]
+            story.update(cast=setup["cast"], givens=setup["givens"])
     plans = _load_json(directory / "expected.json", "shop plans").value
     if set(plans) - set(stories):
         raise ContractError("unknown_scenario", "a recorded plan has no shop story")
@@ -235,30 +239,30 @@ def buying_round(story: dict, cast: list[tuple[str, str]], result: dict) -> str 
     racers = result["racers"]
     if [(r["sdk"], r["buyer"]) for r in racers] != cast:
         return "missing or incorrect racers"
-    refused = story["answer"].get("refused")
+    refusal = story["answer"].get("refusal")
+    losing_answer = ["failure", {"code": refusal}] if refusal else ["models", []]
     winners = set()
     for racer in racers:
         if "error" in racer or not 1 <= racer["attempts"] <= MAX_ATTEMPTS:
             return f"{racer['buyer']} after {racer['attempts']} attempts: {racer.get('error', 'invalid attempt count')}"
-        if racer["buyer"] == refused:
-            if racer["answer"] != ["failure", story["answer"]["failure"]]:
-                return f"{refused} expected a duplicate-key refusal at the order, got {racer['answer']!r}"
-        elif racer["answer"] != ["models", []]:
-            winners.add(racer["buyer"])
+        answer = racer["answer"]
+        if answer == losing_answer:
+            continue
+        match answer:
+            case ["models", [dict()]]:
+                winners.add(racer["buyer"])
+            case _:
+                return f"{racer['buyer']} expected one order or {losing_answer!r}, got {answer!r}"
     if len(winners) != story["answer"]["winners"]:
         return f"{len(winners)} winners {sorted(winners)}, expected {story['answer']['winners']}"
     before, after = result["before"], result["after"]
+    if before["orders"]:
+        return "expected no orders before the buyers started"
     if problem := books_balance(before, after):
         return problem
     orders = {row["order"]: row for row in after["orders"]}
     keys = result["keys"] | {order["iid"]: key for key, order in orders.items()}
     expected_orders = {f"{buyer}s-coke" for buyer in winners}
-    if refused:
-        prior = story["state"]["prior_order"]
-        prior_orders = [(order["order"], order["buyer"]) for order in before["orders"]]
-        if prior_orders != [(prior, refused)]:
-            return f"{refused}'s prior order {prior} is missing"
-        expected_orders.add(prior)
     if set(orders) != expected_orders or len(orders) != len(after["orders"]):
         return f"orders {sorted(orders)}, expected {sorted(expected_orders)}"
     balances = {r["person"]: r["balance"] for r in after["balances"]}

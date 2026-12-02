@@ -125,30 +125,19 @@
         "c.plan_bytes": "C lookup rebase: get uses exact isa! for keys"
       }
     },
-    "a_checkout_that_fails_at_the_end": {
+    "a_checkout_that_fails_after_paying": {
       "statement": "checks_out_a_coke",
-      "cast": ["jack", "danial"],
+      "setup_from": "the_last_coke",
       "race": true,
-      "given": "Jack has already bought a Coke.",
-      "when": "Jack reuses his order key while Danial checks out. Each pays, takes a unit and writes an order in one transaction. The checkout fails unless payment comes from exactly one account and the Coke comes from exactly one listing.",
-      "then": "Danial buys his Coke. Jack’s failed checkout costs him nothing.",
-      "claim": "A refusal at the last statement rolls back the debit and the unit.",
-      "fails_if": "Jack pays or takes stock twice, or Danial loses his purchase.",
-      "givens": [
-        [
-          "match $jack isa account, has account-id \"jack\";",
-          "$store isa store, has store-name \"b-bay\";",
-          "$coke isa drink, has sku \"coke\";",
-          "$listing isa listing, links (seller: $store, product: $coke);",
-          "update $jack has balance 81; $listing has stock 29;",
-          "insert (buyer: $jack, product: $coke, seller: $store) isa order-line, has order-id \"jacks-coke\", has quantity 1, has placed-at 2026-12-02T09:00:00;"
-        ]
-      ],
-      "answer": {"winners": 1, "refused": "jack", "failure": {"code": "CNT9", "op_index": 2}},
+      "given": "B-bay has one Coke left. Danial, Jack, Mina, Noor, Iris, Owen, Priya and Rosa each have 100. A Coke costs 19.",
+      "when": "All eight check out together. Each pays first, takes one Coke and writes an order as three statements in one transaction.",
+      "then": "One buyer pays 19 and gets the only order. The other seven are refused at the shelf and keep their 100. B-bay has no Coke left.",
+      "claim": "When taking the unit finds no Coke, query_model_exactly_one rolls back the payment the buyer already made in that transaction.",
+      "fails_if": "A losing buyer’s payment or order remains, two buyers get the Coke, stock goes below zero or a loser receives any other answer.",
+      "answer": {"winners": 1, "refusal": "query_model_exactly_one"},
       "state": {
-        "balances": {"winner": 81, "loser": 81},
-        "prior_order": "jacks-coke",
-        "shelf": [{"store": "b-bay", "item": "coke", "stock": 28}]
+        "balances": {"winner": 81, "loser": 100},
+        "shelf": [{"store": "b-bay", "item": "coke", "stock": 0}]
       },
       "waiting": {
         "c.plan_bytes": "C lookup rebase: get uses exact isa! for keys"

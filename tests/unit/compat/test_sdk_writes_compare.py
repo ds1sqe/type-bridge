@@ -231,13 +231,13 @@ ALICE = "alice_cannot_afford_a_coke"
 JACK = "jack_cancels_his_order"
 TOGETHER = "danial_and_jack_buy_at_the_same_moment"
 LAST_COKE = "the_last_coke"
-CHECKOUT = "a_checkout_that_fails_at_the_end"
+CHECKOUT = "a_checkout_that_fails_after_paying"
 PACKERS = "packers_take_the_open_orders"
 STORIES, SHOP_PLANS = COMPARE.load_scenarios()
 
 
 def purchase_round(
-    cast: list[tuple[str, str]], stock: int, winners: int, refused: str | None = None
+    cast: list[tuple[str, str]], stock: int, winners: int, refusal: str | None = None
 ) -> dict[str, Any]:
     before = copy.deepcopy(STORIES[ALICE]["state"])
     before["shelf"][0]["stock"] = stock
@@ -246,14 +246,16 @@ def purchase_round(
         {"person": buyer, "balance": 100} for _, buyer in cast if buyer not in accounts
     )
     after = copy.deepcopy(before)
-    after["shelf"][0]["stock"] -= winners + bool(refused)
+    after["shelf"][0]["stock"] -= winners
     balances = {row["person"]: row for row in after["balances"]}
     keys = {}
     racers = []
     for index, (sdk, buyer) in enumerate(cast):
         models = []
         racers.append({"sdk": sdk, "buyer": buyer, "answer": ["models", models], "attempts": 1})
-        if index >= winners and not refused:
+        if index >= winners:
+            if refusal:
+                racers[-1]["answer"] = ["failure", {"code": refusal}]
             continue
         balances[buyer]["balance"] -= 19
         key = f"{buyer}s-coke"
@@ -277,11 +279,6 @@ def purchase_round(
                 "buyer": buyer,
             }
         )
-        if buyer == refused:
-            before["orders"].append(copy.deepcopy(after["orders"][-1]))
-            before["shelf"][0]["stock"] -= 1
-            next(row for row in before["balances"] if row["person"] == buyer)["balance"] = 81
-            racers[-1]["answer"] = ["failure", {"code": "CNT9", "op_index": 2}]
     return {"before": before, "after": after, "racers": racers, "keys": keys}
 
 
@@ -376,9 +373,9 @@ def shop_report(binding: str) -> dict[str, Any]:
                             continue
                         rounds[str(number)] = purchase_round(
                             cast,
-                            stock=1 if name == LAST_COKE else 30,
+                            stock=1 if name in (LAST_COKE, CHECKOUT) else 30,
                             winners=story["answer"]["winners"],
-                            refused=story["answer"].get("refused"),
+                            refusal=story["answer"].get("refusal"),
                         )
             continue
         for route in COMPARE.TRANSPORTS:
@@ -508,9 +505,31 @@ def change_c_order_time(report: dict[str, Any]) -> None:
                 row
                 for row in report["scenarios"][CHECKOUT]["direct"]["4"]["after"]["balances"]
                 if row["person"] == "jack"
-            ).update(balance=62),
+            ).update(balance=81),
             "direct",
             "round 4: no lost coin: accounts paid 38, orders cost 19",
+        ),
+        (
+            CHECKOUT,
+            lambda report: report["scenarios"][CHECKOUT]["proxy"]["4"]["racers"][1].update(
+                answer=["failure", {"code": "internal_failure"}]
+            ),
+            "proxy",
+            "round 4: jack expected one order or ['failure', {'code': 'query_model_exactly_one'}], got ['failure', {'code': 'internal_failure'}]",
+        ),
+        (
+            CHECKOUT,
+            _set(
+                ("scenarios", CHECKOUT, "direct", "4"),
+                purchase_round(
+                    COMPARE.race_cast(STORIES[CHECKOUT]["cast"], 4),
+                    stock=1,
+                    winners=2,
+                    refusal="query_model_exactly_one",
+                ),
+            ),
+            "direct",
+            "round 4: 2 winners ['danial', 'jack'], expected 1",
         ),
         (
             LAST_COKE,

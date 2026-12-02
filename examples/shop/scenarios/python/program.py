@@ -109,13 +109,10 @@ def main() -> None:
         if packing and racing and error.code == "internal_failure":
             print(json.dumps({"error": error.code}))
             return
-        if not (racing or first) or not error.failure or error.failure.reason != "unique":
-            raise
-        print(
-            json.dumps(
-                ["failure", {"code": error.failure.code, "op_index": error.failure.op_index}]
-            )
-        )
+        if racing and first and error.code == "query_model_exactly_one":
+            print(json.dumps(["failure", {"code": error.code}]))
+            return
+        raise
 
 
 if __name__ == "__main__":

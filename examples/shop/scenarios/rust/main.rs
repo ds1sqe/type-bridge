@@ -107,19 +107,14 @@ async fn race(
             {
                 continue;
             }
-            Err(error) => {
-                if let Some(
-                    failure @ Failure::Rejected {
-                        reason: Reason::Unique,
-                        op_index,
-                        ..
-                    },
-                ) = error.failure()
-                {
-                    return Ok(json!(["failure", {"code": failure.code(), "op_index": op_index}]));
-                }
-                return Err(error.into());
+            Err(error)
+                if racing
+                    && first.is_some()
+                    && error.code().as_str() == "query_model_exactly_one" =>
+            {
+                return Ok(json!(["failure", {"code": error.code().as_str()}]));
             }
+            Err(error) => return Err(error.into()),
         }
     }
     unreachable!("the last attempt returns")
