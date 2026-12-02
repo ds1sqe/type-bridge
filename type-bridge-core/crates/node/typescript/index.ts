@@ -475,8 +475,8 @@ export class MigrationCatalog {
   /** Register async user code before creating a migration preview. */
   register(stepId: string, forward: (tx: MigrationTransaction) => Promise<void>, reverse?: (tx: MigrationTransaction) => Promise<void>): void {
     planNativeCall(() => this.#native.register(stepId,
-      (tx) => forward(createMigrationTransaction(tx)),
-      reverse ? (tx) => reverse(createMigrationTransaction(tx)) : undefined));
+      (tx) => forward(createMigrationTransaction(tx, this)),
+      reverse ? (tx) => reverse(createMigrationTransaction(tx, this)) : undefined));
   }
 
   get length(): number {
@@ -833,14 +833,14 @@ export class MigrationTransaction {
   read<T>(plan: StepPlan<T, "read">): Promise<T>;
   read<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<"read">) => S): Promise<StepResults<S>>;
   read(target: unknown): Promise<unknown> {
-    return fireSteps(this.#native, "read", target);
+    return fireSteps(this.#native, "read", target, connectionPackages.get(this));
   }
 
   /** Run a plan or mixed read/write block in this callback's transaction. */
   write<T>(plan: StepPlan<T, StepKind>): Promise<T>;
   write<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<StepKind>) => S): Promise<StepResults<S>>;
   write(target: unknown): Promise<unknown> {
-    return fireSteps(this.#native, "write", target);
+    return fireSteps(this.#native, "write", target, connectionPackages.get(this));
   }
 
   executeQuery(query: string): Promise<RawValue> {
@@ -848,12 +848,12 @@ export class MigrationTransaction {
   }
 }
 
-function createMigrationTransaction(native: NativeTransactionContext): MigrationTransaction {
+function createMigrationTransaction(native: NativeTransactionContext, catalog: MigrationCatalog): MigrationTransaction {
   const Constructor = MigrationTransaction as unknown as new (
     native: NativeTransactionContext,
     token: typeof MIGRATION_TRANSACTION_CONSTRUCTOR,
   ) => MigrationTransaction;
-  return new Constructor(native, MIGRATION_TRANSACTION_CONSTRUCTOR);
+  return bindStepPackage(new Constructor(native, MIGRATION_TRANSACTION_CONSTRUCTOR), connectionPackages.get(catalog));
 }
 
 function parseJson<T>(value: string): T {

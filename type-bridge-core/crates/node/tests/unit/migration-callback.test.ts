@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MigrationCatalog, MigrationTransaction } from "../../typescript/index.js";
+import { bindStepPackage, defineModel, type StepPackage } from "../../typescript/steps.js";
 import { isRegisteredConnection, rustTransactionHandle } from "../../typescript/internal/runtime-handles.js";
 
 test("migration registration wraps the same native transaction without lifecycle methods", async () => {
@@ -10,6 +11,10 @@ test("migration registration wraps the same native transaction without lifecycle
   const catalog = new MigrationCatalog({
     register(...args: Parameters<Register>) { registered = args; },
   } as NativeCatalog);
+  bindStepPackage(catalog, {} as StepPackage);
+  const foreign = defineModel({} as StepPackage, {
+    type: '{"kind":"entity","label":"person"}', concrete: true, key: null, fields: {}, roles: {},
+  });
   const answer = { answers: [{ value: 9223372036854775807n }] };
   let escaped: MigrationTransaction | undefined;
   catalog.register("derive-gender", async (tx) => {
@@ -17,6 +22,9 @@ test("migration registration wraps the same native transaction without lifecycle
     assert.ok(tx instanceof MigrationTransaction);
     assert.ok(isRegisteredConnection(tx));
     assert.equal(await tx.executeQuery("match exact;"), answer);
+    const mismatch = { code: "generated_token_package_mismatch" };
+    await assert.rejects(tx.read(foreign.all()), mismatch);
+    await assert.rejects(tx.write(block => [block.stage(foreign.all().delete())]), mismatch);
     for (const method of ["commit", "rollback", "close"]) assert.equal(method in tx, false);
   });
   assert.equal(registered?.[0], "derive-gender");
