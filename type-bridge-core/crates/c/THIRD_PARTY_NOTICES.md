@@ -714,7 +714,7 @@ and fails the byte-for-byte CI freshness check.
 - Server root: `crates/server/Cargo.toml` with default features
 - Release targets: `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`
 - Excluded from this package inventory: build-only and development-only dependencies, plus private TypeBridge-authored crates covered by the MIT section
-- Closure fingerprint: `sha256:9678ee0f2c68d64e00d95f3c6b0b7e600f69b4a6e6fdc1a5a7eac2b2a56b9c5a`
+- Closure fingerprint: `sha256:86d7df3f26b873a8d5099dedb64a26440e6dcd1647cf95a3f20396474b09ced3`
 
 Every evaluated package's complete cargo-about-resolved SPDX expression is retained
 below. The
@@ -880,7 +880,7 @@ bytes actually reproduced in this notice.
 | `phf_shared` | `0.11.3` | Python, Node, CLI, C, Server | `crates.io` | `MIT` | `MIT@sha256:0ab4d106b6faac07fb6a051815fd1b4d862d730895e2d7d7358c2f13565e7a38` |
 | `pin-project` | `1.1.11` | Python, Node, CLI, C, Server | `crates.io` | `Apache-2.0 OR MIT` | `MIT@sha256:23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3` |
 | `pin-project-internal` | `1.1.11` | Python, Node, CLI, C, Server | `crates.io` | `Apache-2.0 OR MIT` | `MIT@sha256:23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3` |
-| `pin-project-lite` | `0.2.17` | Python, Node, CLI, C, Server | `crates.io` | `Apache-2.0 OR MIT` | `MIT@sha256:23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3` |
+| `pin-project-lite` | `0.2.19` | Python, Node, CLI, C, Server | `crates.io` | `Apache-2.0 OR MIT` | `MIT@sha256:23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3` |
 | `potential_utf` | `0.1.5` | Python, Node, CLI, C, Server | `crates.io` | `Unicode-3.0` | `Unicode-3.0@sha256:f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2` |
 | `ppv-lite86` | `0.2.21` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:4cada0bd02ea3692eee6f16400d86c6508bbd3bafb2b65fed0419f36d4f83e8f` |
 | `proc-macro2` | `1.0.106` | Python, Node, CLI, C, Server | `crates.io` | `MIT OR Apache-2.0` | `MIT@sha256:23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3` |
