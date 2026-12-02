@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -40,13 +40,14 @@ SUITES = tuple(profile_matrix.SUITES)
 STAGED_SUITES = ("writes",)
 WRITES = ROOT / "tests/contracts/sdk_conformance/writes"
 # Each suite directory: its own schema and generated packages, one program per SDK.
-WRITES_SUITES = ("purchase", "constraints", "shop", "subtypes")
+WRITES_SUITES = ("purchase", "constraints", "shop", "subtypes", "scenarios")
 # The program directory each suite runs and the module name its programs
 # import the generated Python package under.
 WRITES_PROGRAMS = {
     "purchase": (ROOT / "examples/purchase", "purchase_models"),
     "constraints": (ROOT / "examples/purchase", "purchase_models"),
     "shop": (ROOT / "examples/shop", "shop_models"),
+    "scenarios": (ROOT / "examples/shop/scenarios", "shop_models"),
     "subtypes": (ROOT / "examples/purchase", "purchase_models"),
 }
 WRITES_FIXTURE_TIMEOUT = 600.0
@@ -115,10 +116,17 @@ def run(
         env=env,
         check=False,
         text=True,
-        stdout=subprocess.PIPE if capture else None,
+        capture_output=capture,
     )
+    if result.stderr:
+        sys.stderr.write(result.stderr)
     if result.returncode != 0:
-        raise RunnerError(f"command failed with exit {result.returncode}: {' '.join(command)}")
+        detail = (result.stderr or "").strip().splitlines()
+        raise RunnerError(
+            detail[-1]
+            if detail
+            else f"command failed with exit {result.returncode}: {' '.join(command)}"
+        )
     return result.stdout.strip() if capture else ""
 
 
@@ -1008,12 +1016,6 @@ def cargo_target(environment: Mapping[str, str]) -> Path:
     return Path(environment.get("CARGO_TARGET_DIR", CORE / "target"))
 
 
-def writes_profile(suite: str) -> str:
-    return json.loads((WRITES / suite / "program.json").read_text(encoding="utf-8"))[
-        "semantic_profile"
-    ]
-
-
 def writes_packages(directory: Path, suite: str, environment: dict[str, str]) -> Path:
     """Generate the four packages from a private copy of the suite workspace."""
 
@@ -1082,9 +1084,10 @@ def writes_programs(
         cwd=typescript,
         env=environment,
     )
-    shutil.copy2(programs / "ts/program.ts", typescript / "src/program.ts")
-    if (programs / "ts/program_explicit.ts").is_file():
-        shutil.copy2(programs / "ts/program_explicit.ts", typescript / "src/program_explicit.ts")
+    shutil.copy2(programs / "ts/program.ts", typescript / "src")
+    for name in ("program_explicit.ts", "statements.ts"):
+        if (source := programs / "ts" / name).is_file():
+            shutil.copy2(source, typescript / "src")
     run(
         ["node", str(NODE / "node_modules/typescript/bin/tsc"), "-p", "tsconfig.json"],
         cwd=typescript,
@@ -1095,9 +1098,10 @@ def writes_programs(
     # The consumer resolves offline from the workspace lockfile's versions.
     consumer = directory / "rust"
     (consumer / "src").mkdir(parents=True)
-    shutil.copy2(programs / "rust/main.rs", consumer / "src/main.rs")
-    if (programs / "rust/main_explicit.rs").is_file():
-        shutil.copy2(programs / "rust/main_explicit.rs", consumer / "src/main_explicit.rs")
+    shutil.copy2(programs / "rust/main.rs", consumer / "src")
+    for name in ("main_explicit.rs", "statements.rs"):
+        if (source := programs / "rust" / name).is_file():
+            shutil.copy2(source, consumer / "src")
     shutil.copy2(CORE / "Cargo.lock", consumer / "Cargo.lock")
     (consumer / "Cargo.toml").write_text(writes_rust_manifest(generated / "rust"))
     manifest = ["--quiet", "--offline", "--manifest-path", str(consumer / "Cargo.toml")]
@@ -1105,6 +1109,12 @@ def writes_programs(
         manifest.extend(["--features", "constraints"])
     run(["cargo", "build", *manifest], env=environment)
     rust = (["cargo", "run", *manifest], consumer, {})
+
+    c_environment = environment
+    if suite == "scenarios":
+        c_environment = environment | {
+            "RUSTFLAGS": environment.get("RUSTFLAGS", "") + " --cfg type_bridge_test_plan_capture"
+        }
 
     run(
         [
@@ -1118,7 +1128,7 @@ def writes_programs(
             "type-bridge-c",
             "--lib",
         ],
-        env=environment,
+        env=c_environment,
     )
     library = cargo_target(environment) / "debug"
     executable = directory / "c-program"
@@ -1192,6 +1202,14 @@ def writes_fixture(
                 raise RunnerError("the writes fixture did not start in time")
             time.sleep(0.2)
         fixture = json.loads((fixture_dir / "fixture.json").read_text(encoding="utf-8"))
+        profile = environment[profile_matrix.SEMANTIC_PROFILE_ENV]
+        if fixture["profile"] != profile:
+            raise RunnerError(f"the writes fixture serves {fixture['profile']}")
+        expected_version = typedb_version(environment)
+        if fixture["server_version"] != expected_version:
+            raise RunnerError(
+                f"the writes fixture serves TypeDB {fixture['server_version']}, expected {expected_version}"
+            )
         yield fixture
         (fixture_dir / "stop").touch()
         if process.wait(timeout=WRITES_FIXTURE_TIMEOUT) != 0:
@@ -1250,6 +1268,82 @@ def writes_run(
     return outputs
 
 
+def run_shop_scenarios(
+    directory: Path,
+    programs: dict[str, tuple[list[str], Path, dict[str, str]]],
+    environment: dict[str, str],
+    *,
+    live: bool,
+) -> tuple[dict[str, Any], str | None]:
+    stories, recorded = writes_contract.load_scenarios()
+    outputs: dict[str, Any] = {sdk: {name: {} for name in stories} for sdk in programs}
+    server_version = None
+    if live:
+        workspace = directory / "workspace"
+        run(
+            [
+                str(cargo_target(environment) / "debug/type-bridge"),
+                "migration",
+                "make",
+                "--name",
+                "open_the_shop",
+            ],
+            cwd=workspace,
+            env=environment,
+        )
+        (schema,) = (workspace / "migrations/v2").glob("*.typeql")
+        environment = environment | {"TB_SDK_WRITES_SCHEMA": str(schema)}
+    for name, story in stories.items():
+        if "scenario" in story["waiting"] and name not in recorded:
+            continue
+        case = directory / name
+        case.mkdir()
+        targets = writes_fixture(case, "scenarios", environment | {"TB_SDK_WRITES_SCENARIO": name})
+        with targets if live else nullcontext({}) as fixture:
+            for sdk, (command, cwd, extra) in programs.items():
+                entry = outputs[sdk][name]
+                target = fixture["bindings"][sdk] if live else {}
+                for route in ("plans", "direct", "proxy") if live else ("plans",):
+                    settings = environment | extra
+                    if live:
+                        settings |= {
+                            "TYPE_BRIDGE_SDK_WRITES_DIRECT_DATABASE": target["direct_database"],
+                            "TYPE_BRIDGE_SDK_WRITES_PROXY_ENDPOINT": target["proxy_endpoint"],
+                        }
+                    trace = case / "c-native.jsonl" if (sdk, route) == ("c", "direct") else None
+                    if trace is not None:
+                        label = case / "c-label"
+                        label.write_text(name)
+                        settings |= {
+                            "RUST_LOG": "type_bridge.plan=debug",
+                            "TYPE_BRIDGE_TEST_PLAN_CAPTURE_LABEL": str(label),
+                            "TYPE_BRIDGE_TEST_PLAN_CAPTURE": str(trace),
+                        }
+                    try:
+                        entry[route] = json.loads(
+                            run([*command, name, route], cwd=cwd, env=settings, capture=True)
+                        )
+                        if trace is not None:
+                            frames = [json.loads(line) for line in trace.read_text().splitlines()]
+                            if not frames or any(frame["call"] != name for frame in frames):
+                                raise RunnerError(f"missing or mislabeled C capture for {name}")
+                            entry["plans"] = [
+                                writes_contract.canonical_json_bytes(plan).rstrip(b"\n").hex()
+                                for frame in frames
+                                for plan in frame["plans"]
+                            ]
+                    except (RunnerError, ValueError, OSError, KeyError) as error:
+                        entry[route] = {"error": str(error)}
+        if live:
+            server_version = fixture["server_version"]
+            for sdk in programs:
+                observed = fixture["observed"][sdk]
+                outputs[sdk][name]["state"] = {
+                    route: observed[f"{route}_state"] for route in writes_contract.TRANSPORTS
+                }
+    return outputs, server_version
+
+
 def writes_reports(
     directory: Path,
     suite: str,
@@ -1263,16 +1357,21 @@ def writes_reports(
     paths = []
     for binding in BINDINGS:
         output = outputs[binding]
-        report = {
+        report: dict[str, Any] = {
             "format": writes_contract.REPORT_FORMAT,
             "binding": binding,
             "program": suite,
             "semantic_profile": profile,
             **({"server_version": server_version} if server_version is not None else {}),
-            "plans": output["plans"],
-            "results": output["results"],
-            "observed": None if observed is None else observed[binding],
         }
+        if suite == "scenarios":
+            report["scenarios"] = output
+        else:
+            report.update(
+                plans=output["plans"],
+                results=output["results"],
+                observed=None if observed is None else observed[binding],
+            )
         if "read_back" in output:
             report["read_back"] = output["read_back"]
         if suite == "purchase":
@@ -1288,7 +1387,7 @@ def writes_suite(
 ) -> dict[str, Path]:
     """One suite: plan bytes offline; with ``live``, results directly and over the proxy."""
 
-    expected_profile = writes_profile(suite)
+    expected_profile = writes_contract.writes_profile(suite)
     profile = environment[profile_matrix.SEMANTIC_PROFILE_ENV]
     if profile != expected_profile:
         raise RunnerError(f"the writes suite runs on {expected_profile}, not {profile}")
@@ -1296,16 +1395,11 @@ def writes_suite(
     programs = writes_programs(directory, suite, generated, environment)
     observed = None
     server_version = None
-    if live:
+    if suite == "scenarios":
+        outputs, server_version = run_shop_scenarios(directory, programs, environment, live=live)
+    elif live:
         with writes_fixture(directory, suite, environment) as fixture:
-            if fixture["profile"] != profile:
-                raise RunnerError(f"the writes fixture serves {fixture['profile']}")
             server_version = fixture["server_version"]
-            expected_version = typedb_version(environment)
-            if server_version != expected_version:
-                raise RunnerError(
-                    f"the writes fixture serves TypeDB {server_version}, expected {expected_version}"
-                )
             outputs = writes_run(programs, suite, environment, fixture["bindings"])
         observed = fixture["observed"]
     else:
@@ -1478,9 +1572,9 @@ def main(argv: list[str] | None = None) -> int:
         profile = arguments.semantic_profile
         if arguments.suite == "writes" and profile is None:
             # The program has one profile; an unset lane selects it.
-            profile = environment.get(profile_matrix.SEMANTIC_PROFILE_ENV) or writes_profile(
-                WRITES_SUITES[0]
-            )
+            profile = environment.get(
+                profile_matrix.SEMANTIC_PROFILE_ENV
+            ) or writes_contract.writes_profile(WRITES_SUITES[0])
         if arguments.expected_server_version is not None:
             environment[profile_matrix.EXPECTED_SERVER_ENV] = arguments.expected_server_version
         identity = lane(profile, environment)

@@ -136,6 +136,15 @@ def _flip_plan(item: dict[str, Any]) -> None:
     item["plans"]["batch"] = encoded[:-2] + ("00" if encoded[-2:] != "00" else "01")
 
 
+def reject_one_changed_report(
+    tmp_path: Path, reports: list[dict[str, Any]], mutate: Callable[[dict[str, Any]], None]
+) -> Any:
+    mutate(reports[-1])
+    with pytest.raises(COMPARE.ContractError) as error:
+        COMPARE.compare_reports(write(tmp_path, reports), live=True)
+    return error.value
+
+
 @pytest.mark.parametrize(
     ("mutate", "code"),
     [
@@ -156,10 +165,7 @@ def test_one_divergent_binding_rejects_the_live_set(
     tmp_path: Path, mutate: Callable[[dict[str, Any]], None], code: str
 ) -> None:
     reports = [report(binding, live=True) for binding in COMPARE.BINDINGS]
-    mutate(reports[3])
-    with pytest.raises(COMPARE.ContractError) as error:
-        COMPARE.compare_reports(write(tmp_path, reports), live=True)
-    assert error.value.code == code
+    assert reject_one_changed_report(tmp_path, reports, mutate).code == code
 
 
 def test_an_offline_report_set_cannot_pass_as_live(tmp_path: Path) -> None:
@@ -219,3 +225,66 @@ def test_explanation_drift_is_refused(tmp_path: Path) -> None:
     reports[0]["explanation"]["statements"][0] += " "
     with pytest.raises(COMPARE.ContractError, match="explanation"):
         COMPARE.compare_reports(write(tmp_path, reports), live=False)
+
+
+ALICE = "alice_cannot_afford_a_coke"
+STORIES, SHOP_PLANS = COMPARE.load_scenarios()
+
+
+def alices_checkout(binding: str) -> dict[str, Any]:
+    story = STORIES[ALICE]
+    plans = SHOP_PLANS[ALICE]
+    if binding == "c":
+        plan = bytes.fromhex(plans[0]).replace(
+            b'"include_subtypes":true', b'"include_subtypes":false', 1
+        )
+        plans = [plan.hex()]
+    checkout = {
+        "plans": plans,
+        **{route: story["answer"] for route in COMPARE.TRANSPORTS},
+        "state": {route: copy.deepcopy(story["state"]) for route in COMPARE.TRANSPORTS},
+    }
+    return {
+        "format": COMPARE.REPORT_FORMAT,
+        "binding": binding,
+        "program": "scenarios",
+        "semantic_profile": EXPECTED["semantic_profile"],
+        "server_version": "3.13.6",
+        "scenarios": dict.fromkeys(STORIES, {}) | {ALICE: checkout},
+    }
+
+
+@pytest.mark.parametrize(
+    ("mutate", "route", "message"),
+    [
+        (
+            _set(("scenarios", ALICE, "proxy"), ["models", [{"type": "order-line"}]]),
+            "proxy",
+            "answer",
+        ),
+        (
+            lambda report: report["scenarios"][ALICE]["state"]["proxy"]["shelf"][0].update(
+                stock=29
+            ),
+            "proxy",
+            "state",
+        ),
+        (
+            _set(("scenarios", ALICE, "direct"), {"error": "connection refused"}),
+            "direct",
+            "connection refused",
+        ),
+        (
+            _set(("scenarios", ALICE, "plans"), SHOP_PLANS[ALICE]),
+            "direct",
+            "now passes; remove waiting",
+        ),
+        (lambda report: report["scenarios"].pop(ALICE), "proxy", "missing scenario"),
+    ],
+)
+def test_alices_checkout_names_the_failing_cell(
+    tmp_path: Path, mutate: Callable[[dict[str, Any]], None], route: str, message: str
+) -> None:
+    reports = [alices_checkout(sdk) for sdk in COMPARE.BINDINGS]
+    error = reject_one_changed_report(tmp_path, reports, mutate)
+    assert f"{ALICE} c {route} 3.13.6: FAIL ({message}" in str(error)

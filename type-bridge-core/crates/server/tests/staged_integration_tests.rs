@@ -772,7 +772,38 @@ fn purchase_typeql() -> String {
         .replace(" @card(0..1)", "")
 }
 
-const WRITES_SUITES: [(&str, WritesSuite); 4] = [
+const WRITES_SUITES: [(&str, WritesSuite); 5] = [
+    (
+        "scenarios",
+        WritesSuite {
+            document: "shelf.yaml",
+            schema: include_str!(
+                "../../../../tests/contracts/sdk_conformance/writes/scenarios/schema/fragments/shelf.yaml"
+            ),
+            workspace: include_str!(
+                "../../../../tests/contracts/sdk_conformance/writes/scenarios/typebridge.yaml"
+            ),
+            scope: "sdk-writes-scenarios",
+            typeql: || {
+                let preview =
+                    std::fs::read_to_string(std::env::var("TB_SDK_WRITES_SCHEMA").unwrap())
+                        .unwrap();
+                format!(
+                    "define {}",
+                    preview
+                        .trim()
+                        .split("\n\n")
+                        .map(|statement| statement
+                            .strip_prefix("define ")
+                            .expect("initial schema definition"))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                )
+            },
+            seed: None,
+            state: &[],
+        },
+    ),
     (
         "purchase",
         WritesSuite {
@@ -919,9 +950,22 @@ relation order-line, relates buyer, relates item, owns order-id @card(0..1), own
 
 async fn writes_state(
     suite: &WritesSuite,
+    scenario_reads: Option<&serde_json::Value>,
     db: &type_bridge_orm::session::database::Database,
 ) -> serde_json::Value {
     let mut state = serde_json::Map::new();
+    if let Some(reads) = scenario_reads {
+        for (name, query) in reads.as_object().expect("named raw reads") {
+            let type_bridge_orm::session::backend::QueryResult::Documents(documents) = db
+                .execute_raw(query.as_str().unwrap(), TxType::Read)
+                .await
+                .expect("read shop state")
+            else {
+                panic!("shop state read must fetch documents")
+            };
+            state.insert(name.clone(), documents.into());
+        }
+    }
     for (name, query) in suite.state {
         state.insert((*name).to_owned(), row_count(db, query).await.into());
     }
@@ -963,6 +1007,28 @@ async fn sdk_writes_fixture_serves_until_stopped() {
     let declared = type_bridge_schema::normalize_documents(&documents).expect("suite schema");
     // The live-authority check is exact: the live schema is the declared one.
     let typeql = (suite.typeql)();
+    let stories: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../tests/contracts/sdk_conformance/writes/scenarios/scenarios.json"
+    ))
+    .expect("shop scenarios");
+    let mut seeds = Vec::from_iter(suite.seed.map(str::to_owned));
+    let scenario_reads = (suite_name == "scenarios").then(|| {
+        let name = std::env::var("TB_SDK_WRITES_SCENARIO").expect("scenario name");
+        let givens = stories["scenarios"][name]["givens"]
+            .as_array()
+            .expect("scenario givens");
+        for query in std::iter::once(&stories["seed"]).chain(givens) {
+            let lines = query.as_array().expect("lines of TypeQL");
+            seeds.push(
+                lines
+                    .iter()
+                    .map(|line| line.as_str().unwrap())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        }
+        &stories["read_state"]
+    });
     let mut bindings = serde_json::Map::new();
     let mut held = Vec::new();
     let mut server_version = None;
@@ -981,7 +1047,7 @@ async fn sdk_writes_fixture_serves_until_stopped() {
             db.execute_raw(&typeql, TxType::Schema)
                 .await
                 .expect("schema");
-            if let Some(seed) = suite.seed {
+            for seed in &seeds {
                 db.execute_raw(seed, TxType::Write).await.expect("seed");
             }
             server_version.get_or_insert_with(|| db.server_version().expect("server version"));
@@ -1037,8 +1103,8 @@ async fn sdk_writes_fixture_serves_until_stopped() {
             (*binding).to_owned(),
             serde_json::json!({
                 "proxy_commits": commits,
-                "direct_state": writes_state(suite, &databases[0].1).await,
-                "proxy_state": writes_state(suite, &databases[1].1).await,
+                "direct_state": writes_state(suite, scenario_reads, &databases[0].1).await,
+                "proxy_state": writes_state(suite, scenario_reads, &databases[1].1).await,
             }),
         );
     }

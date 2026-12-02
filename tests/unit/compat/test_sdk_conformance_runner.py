@@ -623,7 +623,7 @@ def test_writes_runs_every_suite_in_its_own_directory(
     monkeypatch.setattr(RUNNER, "writes_suite", writes_suite)
     files = RUNNER.writes(tmp_path, {}, live=True)
     assert calls == [(tmp_path / suite, suite, True) for suite in RUNNER.WRITES_SUITES]
-    assert RUNNER.WRITES_SUITES == ("purchase", "constraints", "shop", "subtypes")
+    assert RUNNER.WRITES_SUITES == ("purchase", "constraints", "shop", "subtypes", "scenarios")
     assert sorted(files) == sorted(
         f"{suite}/{name}"
         for suite in RUNNER.WRITES_SUITES

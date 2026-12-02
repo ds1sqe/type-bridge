@@ -15,7 +15,7 @@ inventory is supporting evidence; it does not define FULL acceptance.
 | `administration` | Database administration, migration history, rollback and backfill | `sdk_administration_compare.py` |
 | `serialization` | Canonical generated records, archives and lifecycle evidence | `sdk_serialization_compare.py` |
 | `artifacts` | C distribution and terminal cross-slice acceptance, binding the other four suites | `sdk_artifacts_compare.py` |
-| `writes` | One staged program per binding: plan bytes offline, answers and state live, direct and over the proxy | `sdk_writes_compare.py` |
+| `writes` | Staged programs and shop scenarios across four bindings, with live answers and raw state on both routes | `sdk_writes_compare.py` |
 
 Every suite except `writes` has `catalog.json`, `journey.json`,
 `report-schema.json`, and `profiles.json`. Additional evidence schemas, proof allowlists and workspaces

@@ -1,8 +1,8 @@
 # Writes suite
 
-One staged program, written once per binding, must give the same plan bytes
-and the same results in Python, TypeScript, Rust and C, directly and over the
-proxy.
+Each staged program is written in Python, TypeScript, Rust and C. The suite
+compares their plan bytes, answers and resulting database state directly
+and over the proxy.
 
 `purchase/` holds the program contract:
 
@@ -75,3 +75,24 @@ For a shared local server, `TB_SDK_WRITES_DATABASE_PREFIX` selects the fixture's
 owned database prefix and `TB_STAGED_PROXY_PORT_RANGE=first-last` gives the
 fixture an inclusive range for its four proxy ports. The fixture drops its
 databases on exit.
+
+## Shop scenarios
+
+`scenarios/scenarios.json` holds the common seed, each story’s extra givens,
+and what its answer and state must show. The four statements files in
+`examples/shop/scenarios/` use generated model steps. The runner builds
+each package once and starts the fixture afresh for each executable story.
+The fixture reads the resulting shelves, orders and balances with raw TypeQL.
+
+`scenarios/expected.json` holds the canonical plans from the core spelling
+in the `schema-codegen` test `alice_cannot_afford_a_coke`. Python, TypeScript
+and Rust expose these bytes offline. C’s offline cell says `live only`.
+On a live run the C runtime captures the direct execution’s canonical
+plan with the same test sink as the models and queries suites. Its direct
+and proxy answers are checked independently. Model answers carry the type,
+IID, fields, deleted flag and role-player IIDs.
+
+The table reports each SDK and route. A whole story can wait for its named
+product item or phase. Alice’s C lookup currently produces different plan bytes, and her answer
+and state must still match. When the recorded bytes match, the comparison
+fails with `now passes; remove waiting`.

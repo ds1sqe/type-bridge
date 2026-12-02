@@ -3420,6 +3420,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "type-bridge-contract",
+ "type-bridge-orm",
  "type-bridge-schema",
  "type-bridge-schema-migration",
 ]

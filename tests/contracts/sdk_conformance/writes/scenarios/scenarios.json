@@ -1,0 +1,296 @@
+{
+  "semantic_profile": "typedb-3.13.6/v1",
+  "seed": [
+    "insert",
+    "$alice isa person, has person-name \"alice\";",
+    "$alice_account isa account, has account-id \"alice\", has balance 10;",
+    "(holder: $alice, held-account: $alice_account) isa account-holding;",
+    "$danial isa person, has person-name \"danial\";",
+    "$danial_account isa account, has account-id \"danial\", has balance 100;",
+    "(holder: $danial, held-account: $danial_account) isa account-holding;",
+    "$jack isa person, has person-name \"jack\";",
+    "$jack_account isa account, has account-id \"jack\", has balance 100;",
+    "(holder: $jack, held-account: $jack_account) isa account-holding;",
+    "$b_bay isa store, has store-name \"b-bay\";",
+    "$coke isa drink, has sku \"coke\", has price 19, has volume 330;",
+    "(seller: $b_bay, product: $coke) isa listing, has stock 30;"
+  ],
+  "read_state": {
+    "balances": "match (holder: $person, held-account: $account) isa account-holding; $person has person-name $name; $account has balance $balance; sort $name; fetch {\"person\": $name, \"balance\": $balance};",
+    "shelf": "match (seller: $store, product: $item) isa listing, has stock $stock; $store has store-name $name; $item has sku $sku; sort $name, $sku; fetch {\"store\": $name, \"item\": $sku, \"stock\": $stock};",
+    "orders": "match $order isa order-line, has order-id $key; sort $key; fetch {\"order\": $key};"
+  },
+  "scenarios": {
+    "alice_cannot_afford_a_coke": {
+      "given": "Alice has 10. A Coke costs 19, and B-bay has 30.",
+      "when": "Alice buys a Coke.",
+      "then": "Alice is told she bought nothing. Her balance and the shelf stay as they were.",
+      "claim": "A buyer who cannot afford a Coke spends nothing and takes nothing.",
+      "fails_if": "An order appears, a balance changes or a Coke leaves the shelf.",
+      "givens": [],
+      "answer": ["models", []],
+      "state": {
+        "balances": [
+          {"person": "alice", "balance": 10},
+          {"person": "danial", "balance": 100},
+          {"person": "jack", "balance": 100}
+        ],
+        "shelf": [
+          {"store": "b-bay", "item": "coke", "stock": 30}
+        ],
+        "orders": []
+      },
+      "waiting": {
+        "c.plan_bytes": "C lookup rebase: get uses exact isa! for keys"
+      },
+      "spelling": "Looking up Alice through the person or paying first is refused by query_plan_step_write_multiplies; rewrite this function when the write rule lands."
+    },
+    "danial_and_jack_buy_at_the_same_moment": {
+      "given": "Danial and Jack have 100 each.",
+      "when": "Both buy a Coke at the same moment.",
+      "then": "Both pay 19 once, each has one order, and B-bay has 28 Cokes.",
+      "claim": "Two buyers can buy the same product without losing a unit or a payment.",
+      "fails_if": "The shelf has 29, either buyer pays twice or a purchase is only partly recorded.",
+      "givens": [],
+      "answer": "One order per buyer.",
+      "state": "Stock plus ordered units and balances plus charges equal their starting totals. Every order has its unit and its charge. Nothing is negative.",
+      "waiting": {
+        "scenario": "phase 3: racers of all four SDKs",
+        "c.plan_bytes": "C lookup rebase: get uses exact isa! for keys"
+      }
+    },
+    "the_last_coke": {
+      "given": "One Coke remains. Danial, Jack, Mina, Noor, Iris, Owen, Priya and Rosa can each afford it.",
+      "when": "Eight buyers try to buy the last Coke together.",
+      "then": "One pays 19 and gets it. Seven buy nothing.",
+      "claim": "Only one buyer can take the last unit.",
+      "fails_if": "Two buyers win, a loser pays or stock goes negative.",
+      "givens": [
+        [
+          "match $listing isa listing, links (seller: $store, product: $coke);",
+          "$store has store-name \"b-bay\";",
+          "$coke has sku \"coke\";",
+          "update $listing has stock 1;"
+        ],
+        [
+          "insert $person isa person, has person-name \"mina\";",
+          "$account isa account, has account-id \"mina\", has balance 100;",
+          "(holder: $person, held-account: $account) isa account-holding;"
+        ],
+        [
+          "insert $person isa person, has person-name \"noor\";",
+          "$account isa account, has account-id \"noor\", has balance 100;",
+          "(holder: $person, held-account: $account) isa account-holding;"
+        ],
+        [
+          "insert $person isa person, has person-name \"iris\";",
+          "$account isa account, has account-id \"iris\", has balance 100;",
+          "(holder: $person, held-account: $account) isa account-holding;"
+        ],
+        [
+          "insert $person isa person, has person-name \"owen\";",
+          "$account isa account, has account-id \"owen\", has balance 100;",
+          "(holder: $person, held-account: $account) isa account-holding;"
+        ],
+        [
+          "insert $person isa person, has person-name \"priya\";",
+          "$account isa account, has account-id \"priya\", has balance 100;",
+          "(holder: $person, held-account: $account) isa account-holding;"
+        ],
+        [
+          "insert $person isa person, has person-name \"rosa\";",
+          "$account isa account, has account-id \"rosa\", has balance 100;",
+          "(holder: $person, held-account: $account) isa account-holding;"
+        ]
+      ],
+      "answer": "One order and seven empty answers.",
+      "state": "Stock plus ordered units and balances plus charges equal their starting totals. Every order has its unit and its charge. Nothing is negative.",
+      "waiting": {
+        "scenario": "phase 3: racers of all four SDKs",
+        "c.plan_bytes": "C lookup rebase: get uses exact isa! for keys"
+      }
+    },
+    "a_checkout_that_fails_at_the_end": {
+      "given": "Jack has already bought a Coke.",
+      "when": "Jack reuses his order key while Danial checks out. Each pays, takes a unit and writes an order in one transaction.",
+      "then": "Danial buys his Coke. Jack’s failed checkout costs him nothing.",
+      "claim": "A refusal at the last statement rolls back the debit and the unit.",
+      "fails_if": "Jack pays or takes stock twice, or Danial loses his purchase.",
+      "givens": [
+        [
+          "match $jack isa account, has account-id \"jack\";",
+          "$store isa store, has store-name \"b-bay\";",
+          "$coke isa drink, has sku \"coke\";",
+          "$listing isa listing, links (seller: $store, product: $coke);",
+          "update $jack has balance 81; $listing has stock 29;",
+          "insert (buyer: $jack, product: $coke, seller: $store) isa order-line, has order-id \"jacks-coke\", has quantity 1, has placed-at 2026-12-02T09:00:00;"
+        ]
+      ],
+      "answer": "Danial receives an order. Jack receives a duplicate-key failure.",
+      "state": "Stock plus ordered units and balances plus charges equal their starting totals. Every order has its unit and its charge. Nothing is negative.",
+      "waiting": {
+        "scenario": "phase 3: racers of all four SDKs",
+        "c.plan_bytes": "C lookup rebase: get uses exact isa! for keys"
+      }
+    },
+    "b_bay_clears_its_sold_out_shelf": {
+      "given": "B-bay lists five products. Iced tea, the Paperback and the atlas are sold out.",
+      "when": "B-bay removes its two cheapest sold-out listings.",
+      "then": "The listings for iced tea and the Paperback come back in price order, marked deleted.",
+      "claim": "The answer preserves the listings and their fields as read just before removal.",
+      "fails_if": "A kept listing changes, a catalog item disappears or the answer differs from the read.",
+      "givens": [
+        [
+          "match $store isa store, has store-name \"b-bay\";",
+          "insert $item isa drink, has sku \"iced-tea\", has price 5, has volume 500;",
+          "(seller: $store, product: $item) isa listing, has stock 0;"
+        ],
+        [
+          "match $store isa store, has store-name \"b-bay\";",
+          "insert $item isa book, has sku \"paperback\", has price 9, has author \"Noor Vale\";",
+          "(seller: $store, product: $item) isa listing, has stock 0;"
+        ],
+        [
+          "match $store isa store, has store-name \"b-bay\";",
+          "insert $item isa book, has sku \"atlas\", has price 24, has author \"Iris Lane\";",
+          "(seller: $store, product: $item) isa listing, has stock 0;"
+        ],
+        [
+          "match $store isa store, has store-name \"b-bay\";",
+          "insert $item isa book, has sku \"pocket-guide\", has price 2, has author \"Mina Reed\";",
+          "(seller: $store, product: $item) isa listing, has stock 8;"
+        ]
+      ],
+      "answer": "The two pre-delete listings in order, each marked deleted.",
+      "state": "Only the two cheapest sold-out listings are gone. All five products remain.",
+      "waiting": {
+        "scenario": "write rule under design: sorting a listing delete by its product price",
+        "c.plan_bytes": "C lookup rebase: get uses exact isa! for keys",
+        "node.proxy": "core lane merge: proxy delete commits but loses its answer",
+        "rust.proxy": "core lane merge: proxy delete commits but loses its answer",
+        "c.proxy": "core lane merge: proxy delete commits but loses its answer"
+      }
+    },
+    "jack_cancels_his_order": {
+      "given": "Jack bought a Coke.",
+      "when": "Jack cancels his order.",
+      "then": "Jack receives the deleted order with his account and the Coke.",
+      "claim": "Deleting an order preserves its players in the snapshot and the database.",
+      "fails_if": "The order is missing either player or a player disappears from the database.",
+      "givens": [
+        [
+          "match $jack isa account, has account-id \"jack\";",
+          "$store isa store, has store-name \"b-bay\";",
+          "$coke isa drink, has sku \"coke\";",
+          "$listing isa listing, links (seller: $store, product: $coke);",
+          "update $jack has balance 81; $listing has stock 29;",
+          "insert (buyer: $jack, product: $coke, seller: $store) isa order-line, has order-id \"jacks-coke\", has quantity 1, has placed-at 2026-12-02T09:00:00;"
+        ]
+      ],
+      "answer": "Jack’s deleted order with its buyer and product.",
+      "state": "The order is gone. Jack’s account and the Coke remain.",
+      "waiting": {
+        "scenario": "phase 2: order cancellation",
+        "c.plan_bytes": "C lookup rebase: get uses exact isa! for keys",
+        "node.proxy": "core lane merge: proxy delete commits but loses its answer",
+        "rust.proxy": "core lane merge: proxy delete commits but loses its answer",
+        "c.proxy": "core lane merge: proxy delete commits but loses its answer"
+      }
+    },
+    "packers_take_the_open_orders": {
+      "given": "Twenty open orders have distinct placement times. Eight packers are ready.",
+      "when": "Each packer claims the oldest open order until none remains.",
+      "then": "Each order goes to one packer.",
+      "claim": "An order can be claimed exactly once.",
+      "fails_if": "An order is answered twice, disappears unanswered or remains on the shelf.",
+      "givens": [
+        [
+          "match $buyer isa account, has account-id \"danial\";",
+          "$store isa store, has store-name \"b-bay\";",
+          "$coke isa drink, has sku \"coke\";",
+          "insert (buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"breakfast-coke\", has quantity 1, has placed-at 2026-12-02T09:00:00;",
+          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"lunch-coke\", has quantity 1, has placed-at 2026-12-02T09:01:00;",
+          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"picnic-coke\", has quantity 1, has placed-at 2026-12-02T09:02:00;",
+          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"supper-coke\", has quantity 1, has placed-at 2026-12-02T09:03:00;",
+          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"sunrise-coke\", has quantity 1, has placed-at 2026-12-02T09:04:00;",
+          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"sunset-coke\", has quantity 1, has placed-at 2026-12-02T09:05:00;",
+          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"morning-coke\", has quantity 1, has placed-at 2026-12-02T09:06:00;",
+          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"afternoon-coke\", has quantity 1, has placed-at 2026-12-02T09:07:00;",
+          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"evening-coke\", has quantity 1, has placed-at 2026-12-02T09:08:00;",
+          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"midnight-coke\", has quantity 1, has placed-at 2026-12-02T09:09:00;",
+          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"monday-coke\", has quantity 1, has placed-at 2026-12-02T09:10:00;",
+          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"tuesday-coke\", has quantity 1, has placed-at 2026-12-02T09:11:00;",
+          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"wednesday-coke\", has quantity 1, has placed-at 2026-12-02T09:12:00;",
+          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"thursday-coke\", has quantity 1, has placed-at 2026-12-02T09:13:00;",
+          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"friday-coke\", has quantity 1, has placed-at 2026-12-02T09:14:00;",
+          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"saturday-coke\", has quantity 1, has placed-at 2026-12-02T09:15:00;",
+          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"sunday-coke\", has quantity 1, has placed-at 2026-12-02T09:16:00;",
+          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"tea-coke\", has quantity 1, has placed-at 2026-12-02T09:17:00;",
+          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"brunch-coke\", has quantity 1, has placed-at 2026-12-02T09:18:00;",
+          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"party-coke\", has quantity 1, has placed-at 2026-12-02T09:19:00;"
+        ]
+      ],
+      "answer": "Twenty distinct deleted orders.",
+      "state": "No open orders remain.",
+      "waiting": {
+        "scenario": "phase 3: racers of all four SDKs",
+        "node.proxy": "core lane merge: proxy delete commits but loses its answer",
+        "rust.proxy": "core lane merge: proxy delete commits but loses its answer",
+        "c.proxy": "core lane merge: proxy delete commits but loses its answer"
+      }
+    },
+    "what_the_stores_sell": {
+      "given": "B-bay lists Coke and the Paperback. Night Owl lists nothing. Jack bought a Coke and nobody bought the Paperback.",
+      "when": "Read each store’s items under 25, cheapest first, with each item’s buyers.",
+      "then": "The Drink keeps its volume and the Book its author. The Paperback and Night Owl each keep their empty list.",
+      "claim": "One ordered read preserves subtype fields and empty collections.",
+      "fails_if": "An empty row disappears, an item loses its concrete type or the order is wrong.",
+      "givens": [
+        [
+          "match $store isa store, has store-name \"b-bay\";",
+          "insert $item isa book, has sku \"paperback\", has price 9, has author \"Noor Vale\";",
+          "(seller: $store, product: $item) isa listing, has stock 4;"
+        ],
+        [
+          "insert $store isa store, has store-name \"night-owl\";"
+        ],
+        [
+          "match $jack isa account, has account-id \"jack\";",
+          "$store isa store, has store-name \"b-bay\";",
+          "$coke isa drink, has sku \"coke\";",
+          "$listing isa listing, links (seller: $store, product: $coke);",
+          "update $jack has balance 81; $listing has stock 29;",
+          "insert (buyer: $jack, product: $coke, seller: $store) isa order-line, has order-id \"jacks-coke\", has quantity 1, has placed-at 2026-12-02T09:00:00;"
+        ]
+      ],
+      "answer": "Both stores, ordered items, and each item’s buyers.",
+      "state": "The shelves and orders are unchanged.",
+      "waiting": {
+        "scenario": "nested reads: ordered child collections that keep empty lists"
+      }
+    },
+    "the_items_nobody_stocks_are_dropped": {
+      "given": "An iced tea and a Paperback are listed by no store. B-bay lists Coke.",
+      "when": "Delete all unlisted products through Item.",
+      "then": "The iced tea comes back as a Drink and the Paperback as a Book.",
+      "claim": "Deletion through Item retains every concrete field from the read before deletion.",
+      "fails_if": "A listed item is removed or a deleted item loses its type or fields.",
+      "givens": [
+        [
+          "insert $item isa drink, has sku \"iced-tea\", has price 5, has volume 500;"
+        ],
+        [
+          "insert $item isa book, has sku \"paperback\", has price 9, has author \"Noor Vale\";"
+        ]
+      ],
+      "answer": "The pre-delete Drink and Book with their fields, marked deleted.",
+      "state": "Only the two unlisted products have gone.",
+      "waiting": {
+        "scenario": "core lane merge: abstract delete answering concrete models",
+        "node.proxy": "core lane merge: proxy delete commits but loses its answer",
+        "rust.proxy": "core lane merge: proxy delete commits but loses its answer",
+        "c.proxy": "core lane merge: proxy delete commits but loses its answer"
+      }
+    }
+  }
+}

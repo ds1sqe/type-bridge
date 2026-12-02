@@ -35,6 +35,11 @@ REPORT_KEYS = {"format", "binding", "program", "semantic_profile", "plans", "res
 OBSERVED_KEYS = {"proxy_commits", "direct_state", "proxy_state"}
 
 
+def writes_profile(suite: str, *, root: Path = ROOT) -> str:
+    document = "scenarios.json" if suite == "scenarios" else "program.json"
+    return _load_json(root / SUITE / suite / document, suite).value["semantic_profile"]
+
+
 def load_program(name: str = "purchase", *, root: Path = ROOT) -> tuple[Any, Any]:
     """The program's step layout and its expected bytes, answers and state."""
 
@@ -133,6 +138,130 @@ def _validate(report: LoadedJson, expected: Any, *, live: bool, root: Path = ROO
     return binding
 
 
+def load_scenarios(*, root: Path = ROOT) -> tuple[dict[str, Any], dict[str, Any]]:
+    directory = root / SUITE / "scenarios"
+    stories = _load_json(directory / "scenarios.json", "shop scenarios").value["scenarios"]
+    plans = _load_json(directory / "expected.json", "shop plans").value
+    if set(plans) - set(stories):
+        raise ContractError("unknown_scenario", "a recorded plan has no shop story")
+    return stories, plans
+
+
+def scenario_cell(name: str, story: Any, plans: Any, report: Any, route: str) -> str:
+    sdk = report["binding"]
+    if name not in report["scenarios"]:
+        return "FAIL (missing scenario)"
+    actual = report["scenarios"][name]
+    if not isinstance(actual, dict):
+        return "FAIL (invalid scenario report)"
+    waiting = story["waiting"]
+    if "scenario" in waiting and name not in plans and actual == {}:
+        return f"waiting ({waiting['scenario']})"
+    if name not in plans:
+        return "FAIL (missing core recording)"
+    checks = []
+    if route != "offline":
+        if route not in actual:
+            return "FAIL (missing answer)"
+        answer = actual[route]
+        problem = answer.get("error") if isinstance(answer, dict) else None
+        checks.append(
+            (
+                answer == story["answer"],
+                problem or f"answer {answer!r}, expected {story['answer']!r}",
+                waiting.get(f"{sdk}.{route}"),
+            )
+        )
+        states = actual.get("state")
+        state = states.get(route) if isinstance(states, dict) else None
+        checks.append(
+            (state == story["state"], f"state {state!r}, expected {story['state']!r}", None)
+        )
+    elif sdk == "c" and "plans" in actual and actual["plans"] is None:
+        return "live only"
+
+    built = actual.get("plans")
+    if isinstance(built, list) and built:
+        checks.append(
+            (built == plans[name], "plan bytes differ from core", waiting.get(f"{sdk}.plan_bytes"))
+        )
+    else:
+        checks.append((False, f"missing or failed plan build: {built}", None))
+    whole_story = waiting.get("scenario")
+    awaiting = None
+    for passed, problem, reason in checks:
+        if passed and reason:
+            return "FAIL (now passes; remove waiting)"
+        if not passed:
+            if not (reason or whole_story):
+                return f"FAIL ({problem})"
+            awaiting = reason or whole_story
+    if awaiting:
+        return f"waiting ({awaiting})"
+    return "FAIL (now passes; remove waiting)" if whole_story else "pass"
+
+
+def compare_scenarios(reports: list[LoadedJson], *, live: bool, root: Path) -> dict[str, Any]:
+    stories, plans = load_scenarios(root=root)
+    profile = writes_profile("scenarios", root=root)
+    bindings = {}
+    for report in reports:
+        value = _exact_object(
+            report.value,
+            {"format", "program", "semantic_profile", "binding", "scenarios"}
+            | ({"server_version"} if live else set()),
+            report.path.name,
+        )
+        sdk = value["binding"]
+        _compare("report format", value["format"], REPORT_FORMAT, "invalid_report_format")
+        _compare(
+            "semantic profile",
+            value["semantic_profile"],
+            profile,
+            "semantic_profile_mismatch",
+        )
+        if live:
+            require_server_profile(
+                value["semantic_profile"], value["server_version"], error=ContractError
+            )
+        if sdk in bindings or sdk not in BINDINGS:
+            raise ContractError("invalid_binding", f"unexpected or duplicate binding {sdk}")
+        if extra := set(value["scenarios"]) - set(stories):
+            raise ContractError(
+                "unknown_scenario", f"{sdk} reports unknown scenarios {sorted(extra)}"
+            )
+        bindings[sdk] = value
+    _compare("bindings", sorted(bindings), sorted(BINDINGS), "incomplete_binding_set")
+    server = shared_value(
+        (v.get("server_version") for v in bindings.values()), "server version", error=ContractError
+    )
+    routes = TRANSPORTS if live else ("offline",)
+    table = [
+        "scenario | SDK | "
+        + " | ".join(f"{server} {route}" if live else "offline plan bytes" for route in routes)
+    ]
+    failures = []
+    for name, story in stories.items():
+        for sdk in BINDINGS:
+            cells = []
+            for route in routes:
+                status = scenario_cell(name, story, plans, bindings[sdk], route)
+                cells.append(status)
+                if status.startswith("FAIL"):
+                    failures.append(f"{name} {sdk} {route} {server or 'offline'}: {status}")
+            table.append(" | ".join([name, sdk, *cells]))
+    print("\n".join(table), file=sys.stderr)
+    if failures:
+        raise ContractError("scenario_failed", "\n".join(failures))
+    return {
+        "format": SUMMARY_FORMAT,
+        "program": "scenarios",
+        "semantic_profile": profile,
+        **({"server_version": server} if live else {}),
+        "table": table,
+    }
+
+
 def compare_reports(paths: list[Path], *, live: bool, root: Path = ROOT) -> dict[str, Any]:
     """Validate one report per binding against the program's expectations."""
 
@@ -145,6 +274,8 @@ def compare_reports(paths: list[Path], *, live: bool, root: Path = ROOT) -> dict
         raise ContractError("program_mismatch", "the reports name no single program")
     if not (root / SUITE / name).is_dir():
         raise ContractError("program_mismatch", f"no writes suite named {name!r}")
+    if name == "scenarios":
+        return compare_scenarios(reports, live=live, root=root)
     _, expected = load_program(name, root=root)
     bindings = [_validate(report, expected, live=live, root=root) for report in reports]
     if sorted(bindings) != sorted(BINDINGS):
