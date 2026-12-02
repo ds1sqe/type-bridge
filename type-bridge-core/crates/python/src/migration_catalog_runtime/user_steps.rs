@@ -9,7 +9,7 @@ use type_bridge_schema_migration_typedb::MigrationUserSteps;
 
 type Callback = Arc<Py<PyAny>>;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct UserSteps {
     callbacks: BTreeMap<MigrationStepId, (Callback, Option<Callback>)>,
     registry: Option<Arc<Py<PyAny>>>,

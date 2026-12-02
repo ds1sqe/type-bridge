@@ -160,7 +160,7 @@ fn schema_api(stub: bool) -> String {
              from ._schema import SEMANTIC_SCHEMA_FINGERPRINT_JSON as SEMANTIC_SCHEMA_FINGERPRINT_JSON\n\n\
              MIGRATION_HISTORY_RESOURCE = \"typebridge/migration-history.json\"\n\n\
              def open_migration_catalog() -> MigrationCatalog:\n\
-             \x20\x20\x20\x20from .models import _registry\n\
+             \x20\x20\x20\x20from .models import _registry  # pyright: ignore[reportPrivateUsage]\n\
              \x20\x20\x20\x20history = (_Path(__file__).parent / MIGRATION_HISTORY_RESOURCE).read_bytes()\n\
              \x20\x20\x20\x20return _open_migration_catalog(_SCHEMA_AUTHORITY_BYTES, history, _registry)\n\n\
              _schema_authority: list[_PlanAuthority] = []\n\n\

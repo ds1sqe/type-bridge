@@ -110,7 +110,7 @@ if query_aliases != -1 and query_aliases <= native_install:
     raise AssertionError("ordered model query aliases were not deferred past native admission")
 
 ordered_init = (SOURCE / "__init__.py").read_text()
-if ordered_init.index("from . import _models") >= ordered_init.index("from .models import "):
+if ordered_init.index("from . import _models") >= ordered_init.index("\nfrom .models import "):
     raise AssertionError("ordered package init did not trigger model admission before query")
 if (SOURCE / "_query.py").read_bytes() != (STAGE / "generated_package" / "_query.py").read_bytes():
     raise AssertionError("ordered package changed the fixed Python query resource")
