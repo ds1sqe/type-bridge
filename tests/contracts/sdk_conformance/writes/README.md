@@ -118,8 +118,14 @@ show a failed commit followed by a fresh execution. The highest retry number
 plus one gives the peak attempts per claim (one with no retries), bounded at 21.
 The proxy logs the outcome of each write transaction it executes. Subtracting
 conflicts from the round total must leave one terminal exchange per buyer,
-or one per open order plus one final empty claim per packer. Each race must
-show a conflict on each route across the rounds.
+or one per open order plus one final empty claim per packer.
+
+For each race and route, each SDK must contend in at least half the rounds it
+enters, with a conflict from one of its own racers or, in a two-racer round,
+from either racer. In every proxy round the racers’ conflict counts must add
+up to the proxy log’s `STC2` count. Requiring every round would fail healthy runs because an SDK’s racers
+can all win or be refused without a conflict, as happened in about 1 in 6,000
+SDK-rounds across 16 healthy runs.
 
 Eight packers each claim the oldest open order until an empty answer or
 a terminal error. The first claim waits for release. In a valid round each

@@ -366,7 +366,7 @@ def shop_shape(encoded: str) -> str:
     return digest.hexdigest()
 
 
-def direct_conflicts(racer: dict, shapes: list[str], packing: bool) -> int:
+def check_direct_commits(racer: dict, shapes: list[str], packing: bool) -> None:
     terminals = len(racer["answer"][1]) + 1 if packing else 1
     commits = racer["commits"]
     conflicts = 0
@@ -389,12 +389,11 @@ def direct_conflicts(racer: dict, shapes: list[str], packing: bool) -> int:
         raise ValueError(
             f"{len(commits) - conflicts} terminal provider executions, expected {terminals}"
         )
-    if attempts != 1 or peak != racer["attempts"] or peak > MAX_ATTEMPTS:
+    if attempts != 1 or peak != racer["attempts"] or conflicts != racer["conflicts"]:
         raise ValueError("conflict retries do not match the fresh native executions")
-    return conflicts
 
 
-def proxy_conflicts(story: dict, result: dict) -> int:
+def check_proxy_exchanges(story: dict, result: dict) -> None:
     exchanges = result["exchanges"]
     refusal = story["answer"].get("refusal")
     if not isinstance(exchanges, list) or any(
@@ -402,6 +401,9 @@ def proxy_conflicts(story: dict, result: dict) -> int:
     ):
         raise ValueError("invalid proxy write outcome")
     conflicts = exchanges.count("STC2")
+    reported = sum(r["conflicts"] for r in result["racers"])
+    if reported != conflicts:
+        raise ValueError(f"racers report {reported} conflicts, the proxy logged {conflicts}")
     open_orders = story["answer"].get("open_orders", 0)
     allowed_stop = race_refusal(story, "proxy")
     if (
@@ -409,14 +411,13 @@ def proxy_conflicts(story: dict, result: dict) -> int:
         and allowed_stop
         and any(r.get("stopped") == {"error": allowed_stop} for r in result["racers"])
     ):
-        return conflicts
+        return
     actual = len(exchanges) - conflicts
     expected = len(story["cast"]) + open_orders
     if actual != expected:
         raise ValueError(
             f"{actual} terminal proxy exchanges, expected {expected} ({len(exchanges)} executed, {conflicts} conflicts)"
         )
-    return conflicts
 
 
 def check_overlap(racers: list[dict], cast: list[tuple[str, str]], actor: str) -> None:
@@ -440,23 +441,27 @@ def race_problems(
 ) -> tuple[dict[str, str], set[str]]:
     problems = {}
     gaps: set[str] = set()
-    conflicts = 0
-    participants = set()
+    rounds = Counter()
+    contended = Counter()
     packing = story.get("repeat_until_empty", False)
     actor = "packer" if packing else "buyer"
     for number in range(1, RACE_ROUNDS + 1):
         cast = race_cast(story["cast"], number)
-        participants.update(sdk for sdk, _ in cast)
+        sdks = {sdk for sdk, _ in cast}
+        rounds.update(sdks)
         owner = bindings[cast[0][0]]["scenarios"]
         try:
             result = owner[name][route][str(number)]
             racers = result["racers"]
             check_overlap(racers, cast, actor)
+            contenders = set()
             for r in racers:
                 sdk, person = r["sdk"], r[actor]
                 try:
                     if not 1 <= r["attempts"] <= MAX_ATTEMPTS:
                         raise ValueError("reported invalid attempt count")
+                    if type(r["conflicts"]) is not int or r["conflicts"] < 0:
+                        raise ValueError("reported invalid conflict count")
                     built = r.get("plans")
                     check_shop_plans(
                         built,
@@ -465,11 +470,14 @@ def race_problems(
                         sdk == "c" and "c.plan_bytes" in story["waiting"],
                     )
                     if route == "direct":
-                        conflicts += direct_conflicts(r, [shop_shape(p) for p in built], packing)
+                        check_direct_commits(r, [shop_shape(p) for p in built], packing)
+                    if r["conflicts"]:
+                        contenders.add(sdk)
                 except (ValueError, TypeError, KeyError) as error:
                     problems.setdefault(sdk, f"round {number}: {person} ({sdk}): {error}")
             if route == "proxy":
-                conflicts += proxy_conflicts(story, result)
+                check_proxy_exchanges(story, result)
+            contended.update(sdks if len(cast) == 2 and contenders else contenders)
             check_order_rows(result["before"])
             check_order_rows(result["after"])
             problem = (
@@ -484,9 +492,12 @@ def race_problems(
         if problem:
             for sdk, _ in cast:
                 problems.setdefault(sdk, f"round {number}: {problem}")
-    if not conflicts:
-        for sdk in participants:
-            problems.setdefault(sdk, f"rounds 1–{RACE_ROUNDS}: no STC2 conflict")
+    for sdk, total in rounds.items():
+        needed = (total + 1) // 2
+        if contended[sdk] < needed:
+            problems.setdefault(
+                sdk, f"{sdk} contended in {contended[sdk]} of {total} rounds, needs {needed}"
+            )
     return problems, gaps
 
 

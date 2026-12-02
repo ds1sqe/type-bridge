@@ -1319,14 +1319,18 @@ def shop_target(target: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def race_trace(lines: list[str]) -> tuple[list[dict], int]:
+def race_trace(lines: list[str]) -> tuple[list[dict], int, int]:
     """Group provider write results at each native commit; the driver names a retry's cause."""
     commits = []
     writes = []
     peak = 1
+    conflicts = 0
     for line in lines:
         if line.startswith("conflict "):
             _, code, attempt = line.split()
+            if code != "STC2":
+                raise ValueError(f"unexpected conflict code {code}")
+            conflicts += 1
             peak = max(peak, int(attempt) + 1)
             if commits:
                 commits[-1]["conflict"] = code
@@ -1344,7 +1348,7 @@ def race_trace(lines: list[str]) -> tuple[list[dict], int]:
                 writes = []
     if writes:
         raise ValueError("provider writes have no commit outcome")
-    return commits, peak
+    return commits, peak, conflicts
 
 
 async def race_buyers(
@@ -1449,7 +1453,7 @@ async def race_buyers(
             errors.seek(0)
             lines = errors.read().decode(errors="replace").splitlines()
             try:
-                commits, result["attempts"] = race_trace(lines)
+                commits, result["attempts"], result["conflicts"] = race_trace(lines)
                 if route == "direct":
                     result["commits"] = commits
             except (ValueError, TypeError, KeyError) as error:

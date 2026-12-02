@@ -752,3 +752,10 @@ def test_shop_plan_capture_checks_each_attempt_and_keeps_racers_separate(tmp_pat
     ).read_bytes()
     assert "empty capture" in capture("direct.rust.jack", [])["plans"]["error"]
     assert "mislabeled" in capture("proxy.c.noor", steps, wrong_label=True)["plans"]["error"]
+
+
+def test_race_trace_counts_conflicts_across_packer_claims() -> None:
+    commits, peak, conflicts = RUNNER.race_trace(
+        ["conflict STC2 1", "conflict STC2 2", "conflict STC2 1", "conflict STC2 1"]
+    )
+    assert (commits, peak, conflicts) == ([], 3, 4)

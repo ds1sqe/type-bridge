@@ -258,12 +258,13 @@ def binding_plans(name: str, binding: str, actor: str) -> list[str]:
 
 
 def with_race_evidence(name: str, result: dict) -> dict:
-    exchanges = ["STC2"]
+    exchanges = []
     for i, r in enumerate(result["racers"]):
         r["plans"] = binding_plans(name, r["sdk"], r["packer" if name == PACKERS else "buyer"])
         writes = [COMPARE.shop_shape(p) for p in r["plans"]]
-        r.update(release_ns=10 + i, first_answer_ns=100 + i, commits=[])
-        if i == 0:
+        r.update(release_ns=10 + i, first_answer_ns=100 + i, commits=[], conflicts=int(i > 0))
+        if r["conflicts"]:
+            exchanges.append("STC2")
             r["commits"].append({"writes": writes, "outcome": "error", "conflict": "STC2"})
             r["attempts"] = 2
         terminal = len(r["answer"][1]) + 1 if name == PACKERS else 1
@@ -748,8 +749,8 @@ def test_each_racer_must_fire_its_own_plan(route: str, fault: str, message: str)
 
 @pytest.mark.parametrize("name", [TOGETHER, LAST_COKE, CHECKOUT, PACKERS])
 @pytest.mark.parametrize("route", COMPARE.TRANSPORTS)
-@pytest.mark.parametrize("fault", ["serial", "idle", "no conflict"])
-def test_each_race_requires_execution_overlap_and_contention(
+@pytest.mark.parametrize("fault", ["serial", "idle"])
+def test_each_race_requires_execution_and_overlap(
     tmp_path: Path, name: str, route: str, fault: str
 ) -> None:
     reports = [shop_report(sdk) for sdk in COMPARE.BINDINGS]
@@ -758,31 +759,63 @@ def test_each_race_requires_execution_overlap_and_contention(
     if fault == "serial":
         racers[1].update(release_ns=110, first_answer_ns=120)
         message = "jack (node) released after danial (python) answered"
-    elif fault == "idle":
-        if route == "direct":
-            racers[1]["commits"][-1]["writes"].pop()
-            message = "round 1: jack (node): provider results do not match the expected statements"
-        else:
-            if name == PACKERS:
-                first_round.update(
-                    packer_round(COMPARE.race_cast(STORIES[name]["cast"], 1), "direct")
-                )
-            first_round["exchanges"][-1] = "STC2"
-            expected = len(racers) + STORIES[name]["answer"].get("open_orders", 0)
-            message = f"{expected - 1} terminal proxy exchanges, expected {expected}"
+    elif route == "direct":
+        racers[1]["commits"][-1]["writes"].pop()
+        message = "round 1: jack (node): provider results do not match the expected statements"
     else:
-        for report in reports:
-            for rnd in report["scenarios"][name][route].values():
-                if route == "direct":
-                    for racer in rnd["racers"]:
-                        racer["commits"] = [c for c in racer["commits"] if "conflict" not in c]
-                        racer["attempts"] = 1
-                else:
-                    rnd["exchanges"].remove("STC2")
-        message = f"rounds 1–{COMPARE.RACE_ROUNDS}: no STC2 conflict"
+        if name == PACKERS:
+            first_round.update(packer_round(COMPARE.race_cast(STORIES[name]["cast"], 1), "direct"))
+        first_round["exchanges"].pop()
+        expected = len(racers) + STORIES[name]["answer"].get("open_orders", 0)
+        message = f"{expected - 1} terminal proxy exchanges, expected {expected}"
     with pytest.raises(COMPARE.ContractError) as error:
         COMPARE.compare_reports(write(tmp_path, reports), live=True)
     assert any(
         f"{name} node {route} 3.13.6: FAIL" in line and message in line
         for line in str(error.value).splitlines()
     )
+
+
+@pytest.mark.parametrize("route", COMPARE.TRANSPORTS)
+@pytest.mark.parametrize("contended", [0, 1, 6, 7])
+def test_python_must_contend_in_half_its_own_rounds(route: str, contended: int) -> None:
+    story = STORIES[LAST_COKE]
+    reports = {sdk: shop_report(sdk) for sdk in COMPARE.BINDINGS}
+    for report in reports.values():
+        for number, rnd in report["scenarios"][LAST_COKE][route].items():
+            if int(number) <= contended:
+                continue
+            for racer in rnd["racers"]:
+                if racer["sdk"] == "python" and racer["conflicts"]:
+                    racer.update(conflicts=0, attempts=1)
+                    racer["commits"] = [c for c in racer["commits"] if "conflict" not in c]
+                    rnd["exchanges"].remove("STC2")
+    problems, _ = COMPARE.race_problems(LAST_COKE, story, SHOP_PLANS[LAST_COKE], reports, route)
+    assert problems == (
+        {}
+        if contended == 7
+        else {"python": f"python contended in {contended} of 14 rounds, needs 7"}
+    )
+
+
+@pytest.mark.parametrize("route", COMPARE.TRANSPORTS)
+def test_one_conflict_counts_for_both_racers_in_a_pair(
+    monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    monkeypatch.setattr(COMPARE, "RACE_ROUNDS", 1)
+    reports = {sdk: shop_report(sdk) for sdk in COMPARE.BINDINGS}
+    racers = reports["python"]["scenarios"][TOGETHER][route]["1"]["racers"]
+    assert [(r["sdk"], r["conflicts"]) for r in racers] == [("python", 0), ("node", 1)]
+    problems, _ = COMPARE.race_problems(
+        TOGETHER, STORIES[TOGETHER], SHOP_PLANS[TOGETHER], reports, route
+    )
+    assert not problems
+
+
+@pytest.mark.parametrize("name", [LAST_COKE, PACKERS])
+def test_proxy_conflict_total_must_match_even_when_packers_stop(name: str) -> None:
+    reports = {sdk: shop_report(sdk) for sdk in COMPARE.BINDINGS}
+    rnd = reports["python"]["scenarios"][name]["proxy"]["5"]
+    rnd["racers"][1]["conflicts"] -= 1
+    problems, _ = COMPARE.race_problems(name, STORIES[name], SHOP_PLANS[name], reports, "proxy")
+    assert set(problems.values()) == {"round 5: racers report 6 conflicts, the proxy logged 7"}
