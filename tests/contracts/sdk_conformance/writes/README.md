@@ -96,12 +96,13 @@ plan with the same test sink as the models and queries suites. Its direct
 and proxy answers are checked independently. Model answers carry the type,
 IID, fields, deleted flag and role-player IIDs.
 
-Danial and Jack race on each route for 20 rounds. Each round starts a fresh
-pair of databases and rotates the buyers across SDKs. The runner releases both
-staged processes together. Each retries a conflict on a fresh transaction up to
-20 attempts. The first buyer’s SDK report holds both answers and attempt counts
+Danial and Jack each buy a Coke. In the last-Coke race, eight buyers compete
+for one. Each race runs 20 rounds per route. Each round starts a fresh pair of
+databases and rotates the buyers across SDKs. The runner releases the staged
+processes together. Each retries a conflict on a fresh transaction up to 20
+attempts. The first buyer’s SDK report holds all answers and attempt counts
 with the fixture’s raw before and after reads. The comparer reconciles orders,
-stock and charges for the round and checks the story for both participating SDKs.
+stock and charges for the round and checks the story for every participating SDK.
 
 The table reports each SDK and route. A whole story can wait for its named
 product item or phase. Alice’s C lookup currently produces different plan bytes, and her answer

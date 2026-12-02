@@ -218,16 +218,26 @@ def buying_round(story: dict, cast: list[tuple[str, str]], result: dict) -> str 
     for racer in racers:
         if "error" in racer or not 1 <= racer["attempts"] <= 20:
             return f"{racer['buyer']} after {racer['attempts']} attempts: {racer.get('error', 'invalid attempt count')}"
+    winners = {r["buyer"] for r in racers if r["answer"] != ["models", []]}
+    if len(winners) != story["answer"]["winners"]:
+        return f"{len(winners)} winners {sorted(winners)}, expected {story['answer']['winners']}"
     before, after = result["before"], result["after"]
     if problem := books_balance(before, after):
         return problem
     orders = {row["order"]: row for row in after["orders"]}
     keys = result["keys"] | {order["iid"]: key for key, order in orders.items()}
-    if set(orders) != set(story["answer"].values()) or len(orders) != len(after["orders"]):
-        return f"orders {sorted(orders)}, expected {sorted(story['answer'].values())}"
+    expected_orders = {f"{buyer}s-coke" for buyer in winners}
+    if set(orders) != expected_orders or len(orders) != len(after["orders"]):
+        return f"orders {sorted(orders)}, expected {sorted(expected_orders)}"
+    balances = {r["person"]: r["balance"] for r in after["balances"]}
     for racer in racers:
         buyer = racer["buyer"]
-        key = story["answer"][buyer]
+        expected_balance = story["state"]["balances"]["winner" if buyer in winners else "loser"]
+        if balances.get(buyer) != expected_balance:
+            return f"{buyer} has {balances.get(buyer)}, expected {expected_balance}"
+        if buyer not in winners:
+            continue
+        key = f"{buyer}s-coke"
         order = orders[key]
         expected = [
             "models",
@@ -252,10 +262,6 @@ def buying_round(story: dict, cast: list[tuple[str, str]], result: dict) -> str 
             != canonical_json_bytes(expected)
         ):
             return f"{buyer}'s answer does not match their one-unit order {key}"
-    balances = {r["person"]: r["balance"] for r in after["balances"]}
-    for buyer, expected_balance in story["state"]["balances"].items():
-        if balances.get(buyer) != expected_balance:
-            return f"{buyer} has {balances.get(buyer)}, expected {expected_balance}"
     if after["shelf"] != story["state"]["shelf"] or before["drinks"] != after["drinks"]:
         return f"shelf or item prices changed unexpectedly: {after!r}"
     return None

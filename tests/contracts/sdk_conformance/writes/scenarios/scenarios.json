@@ -60,9 +60,9 @@
       "claim": "Two buyers can buy the same product without losing a unit or a payment.",
       "fails_if": "The shelf has 29, either buyer pays twice or a purchase is only partly recorded.",
       "givens": [],
-      "answer": {"danial": "danials-coke", "jack": "jacks-coke"},
+      "answer": {"winners": 2},
       "state": {
-        "balances": {"danial": 81, "jack": 81},
+        "balances": {"winner": 81},
         "shelf": [{"store": "b-bay", "item": "coke", "stock": 28}]
       },
       "waiting": {
@@ -72,6 +72,7 @@
     "the_last_coke": {
       "statement": "buys_a_coke",
       "cast": ["danial", "jack", "mina", "noor", "iris", "owen", "priya", "rosa"],
+      "race": true,
       "given": "One Coke remains. Danial, Jack, Mina, Noor, Iris, Owen, Priya and Rosa can each afford it.",
       "when": "Eight buyers try to buy the last Coke together.",
       "then": "One pays 19 and gets it. Seven buy nothing.",
@@ -115,10 +116,12 @@
           "(holder: $person, held-account: $account) isa account-holding;"
         ]
       ],
-      "answer": "One order and seven empty answers.",
-      "state": "Stock plus ordered units and balances plus charges equal their starting totals. Every order has its unit and its charge. Nothing is negative.",
+      "answer": {"winners": 1},
+      "state": {
+        "balances": {"winner": 81, "loser": 100},
+        "shelf": [{"store": "b-bay", "item": "coke", "stock": 0}]
+      },
       "waiting": {
-        "scenario": "phase 3: racers of all four SDKs",
         "c.plan_bytes": "C lookup rebase: get uses exact isa! for keys"
       }
     },

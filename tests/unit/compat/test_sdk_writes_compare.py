@@ -230,20 +230,29 @@ def test_explanation_drift_is_refused(tmp_path: Path) -> None:
 ALICE = "alice_cannot_afford_a_coke"
 JACK = "jack_cancels_his_order"
 TOGETHER = "danial_and_jack_buy_at_the_same_moment"
+LAST_COKE = "the_last_coke"
 STORIES, SHOP_PLANS = COMPARE.load_scenarios()
 
 
-def purchase_round(cast: list[tuple[str, str]]) -> dict[str, Any]:
+def purchase_round(cast: list[tuple[str, str]], stock: int, winners: int) -> dict[str, Any]:
     before = copy.deepcopy(STORIES[ALICE]["state"])
+    before["shelf"][0]["stock"] = stock
+    accounts = {row["person"] for row in before["balances"]}
+    before["balances"].extend(
+        {"person": buyer, "balance": 100} for _, buyer in cast if buyer not in accounts
+    )
     after = copy.deepcopy(before)
-    after["shelf"][0]["stock"] = 28
-    for account in after["balances"]:
-        if account["person"] in STORIES[TOGETHER]["cast"]:
-            account["balance"] = 81
+    after["shelf"][0]["stock"] -= winners
+    balances = {row["person"]: row for row in after["balances"]}
     keys = {}
     racers = []
-    for sdk, buyer in cast:
-        key = STORIES[TOGETHER]["answer"][buyer]
+    for index, (sdk, buyer) in enumerate(cast):
+        models = []
+        racers.append({"sdk": sdk, "buyer": buyer, "answer": ["models", models], "attempts": 1})
+        if index >= winners:
+            continue
+        balances[buyer]["balance"] -= 19
+        key = f"{buyer}s-coke"
         model = copy.deepcopy(STORIES[JACK]["answer"][1][0])
         del model["key"]
         model.update(iid=f"iid-of-{key}", deleted=False)
@@ -252,7 +261,7 @@ def purchase_round(cast: list[tuple[str, str]]) -> dict[str, Any]:
         for role, player in model["roles"].items():
             keys[f"iid-of-{player}"] = player
             model["roles"][role] = f"iid-of-{player}"
-        racers.append({"sdk": sdk, "buyer": buyer, "answer": ["models", [model]], "attempts": 1})
+        models.append(model)
         after["orders"].append(
             {
                 "order": key,
@@ -278,12 +287,16 @@ def shop_report(binding: str) -> dict[str, Any]:
             plans = [plan.hex()]
         entry: dict[str, Any] = {"plans": plans, "state": {}, "keys": {}}
         scenarios[name] = entry
-        if name == TOGETHER:
+        if story.get("race"):
             for number in range(1, COMPARE.RACE_ROUNDS + 1):
                 cast = COMPARE.race_cast(story["cast"], number)
                 if cast[0][0] == binding:
                     for route in COMPARE.TRANSPORTS:
-                        entry.setdefault(route, {})[str(number)] = purchase_round(cast)
+                        entry.setdefault(route, {})[str(number)] = purchase_round(
+                            cast,
+                            stock=1 if name == LAST_COKE else 30,
+                            winners=story["answer"]["winners"],
+                        )
             continue
         for route in COMPARE.TRANSPORTS:
             answer = copy.deepcopy(story["answer"])
@@ -342,6 +355,17 @@ def shop_report(binding: str) -> dict[str, Any]:
             "now passes; remove waiting",
         ),
         (ALICE, lambda report: report["scenarios"].pop(ALICE), "proxy", "missing scenario"),
+        (
+            LAST_COKE,
+            _set(
+                ("scenarios", LAST_COKE, "direct", "4"),
+                purchase_round(
+                    COMPARE.race_cast(STORIES[LAST_COKE]["cast"], 4), stock=1, winners=2
+                ),
+            ),
+            "direct",
+            "round 4: 2 winners ['danial', 'jack'], expected 1",
+        ),
         (
             TOGETHER,
             lambda report: report["scenarios"][TOGETHER]["direct"]["4"]["after"]["shelf"][0].update(
