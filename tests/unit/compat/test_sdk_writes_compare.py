@@ -348,10 +348,21 @@ def shop_report(binding: str) -> dict[str, Any]:
     for name, plans in SHOP_PLANS.items():
         story = STORIES[name]
         if "c.plan_bytes" in story["waiting"] and binding == "c":
-            plan = bytes.fromhex(plans[0]).replace(
-                b'"include_subtypes":true', b'"include_subtypes":false', 1
-            )
-            plans = [plan.hex(), *plans[1:]]
+            key_patterns = {
+                "buys_a_coke": ((1, 2, 3),),
+                "cancels_an_order": ((0,),),
+                "checks_out_a_coke": ((0, 1), (1, 2), (0, 1, 2)),
+            }[story["statement"]]
+            c_plans = []
+            for encoded, indices in zip(plans, key_patterns, strict=True):
+                plan = json.loads(bytes.fromhex(encoded))
+                patterns = plan["pipeline"][0]["patterns"]
+                for index in indices:
+                    patterns[index]["include_subtypes"] = False
+                if len(indices) == sum(p["kind"] == "isa" for p in patterns):
+                    plan["required_capabilities"].remove("query.pattern.isa-subtypes")
+                c_plans.append(COMPARE.canonical_json_bytes(plan).rstrip(b"\n").hex())
+            plans = c_plans
         entry: dict[str, Any] = {"plans": plans, "state": {}, "keys": {}}
         scenarios[name] = entry
         if story.get("race"):
@@ -397,6 +408,22 @@ def shop_report(binding: str) -> dict[str, Any]:
     }
 
 
+def test_c_key_lookups_are_the_only_plan_difference_that_waits(tmp_path: Path) -> None:
+    reports = [shop_report(sdk) for sdk in COMPARE.BINDINGS]
+    summary = COMPARE.compare_reports(write(tmp_path, reports), live=True)
+    waiting = f"waiting ({STORIES[ALICE]['waiting']['c.plan_bytes']})"
+    assert f"{ALICE} | c | {waiting} | {waiting}" in summary["table"]
+
+
+def change_c_order_time(report: dict[str, Any]) -> None:
+    plans = report["scenarios"][ALICE]["plans"]
+    plan = json.loads(bytes.fromhex(plans[0]))
+    placed_at = plan["given_rows"][0][1]
+    assert placed_at["kind"] == "datetime"
+    placed_at["value"] = "2026-12-03T23:59:00"
+    plans[0] = COMPARE.canonical_json_bytes(plan).rstrip(b"\n").hex()
+
+
 @pytest.mark.parametrize(
     ("scenario", "mutate", "route", "message"),
     [
@@ -426,6 +453,7 @@ def shop_report(binding: str) -> dict[str, Any]:
             "direct",
             "now passes; remove waiting",
         ),
+        (ALICE, change_c_order_time, "direct", "plan 1 differs in given_rows"),
         (ALICE, lambda report: report["scenarios"].pop(ALICE), "proxy", "missing scenario"),
         (
             PACKERS,

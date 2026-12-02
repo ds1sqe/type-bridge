@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import sys
+from bisect import insort
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -363,6 +365,56 @@ def race_problems(
     return problems, gaps
 
 
+def c_key_lookup_problem(built: list, recorded: list[str]) -> str | None:
+    # Until the C rebase, get(key) uses exact isa and only needs the subtype
+    # capability if another isa in the same plan still includes subtypes.
+    if len(built) != len(recorded):
+        return f"expected {len(recorded)} plans, got {len(built)}"
+    subtype_tag = "query.pattern.isa-subtypes"
+    for number, (encoded, golden) in enumerate(zip(built, recorded, strict=True), start=1):
+        if encoded == golden:
+            continue
+        expected = json.loads(bytes.fromhex(golden))
+        try:
+            plan = json.loads(bytes.fromhex(encoded))
+            if canonical_json_bytes(plan).rstrip(b"\n").hex() != encoded:
+                return f"plan {number} bytes are not canonical"
+            patterns = plan["pipeline"][0]["patterns"]
+            equal_inputs = {
+                p["left"]["binding"]
+                for p in patterns
+                if p["kind"] == "value"
+                and p["comparator"] == "equal"
+                and p["left"]["kind"] == "binding"
+                and p["right"]["kind"] == "input"
+            }
+            keyed = {
+                p["owner"]
+                for p in patterns
+                if p["kind"] == "has"
+                and p["attribute_id"] in {"account-id", "order-id", "sku", "store-name"}
+                and p["attribute"] in equal_inputs
+            }
+            isa = [p for p in patterns if p["kind"] == "isa"]
+            tags = plan["required_capabilities"]
+            if any(p["include_subtypes"] is True for p in isa) != (subtype_tag in tags):
+                return f"plan {number} has inconsistent {subtype_tag} capability"
+            for p in isa:
+                if p["binding"] in keyed and p["include_subtypes"] is False:
+                    p["include_subtypes"] = True
+                    if subtype_tag not in tags:
+                        insort(tags, subtype_tag)
+            if canonical_json_bytes(plan).rstrip(b"\n").hex() != golden:
+                for field in sorted(expected.keys() | plan.keys()):
+                    if field not in plan or field not in expected:
+                        return f"plan {number} fields differ at {field}"
+                    if canonical_json_bytes(plan[field]) != canonical_json_bytes(expected[field]):
+                        return f"plan {number} differs in {field}: {plan[field]!r}, expected {expected[field]!r}"
+        except (ValueError, TypeError, KeyError, IndexError, RecursionError):
+            return f"plan {number} has invalid plan bytes or structure"
+    return None
+
+
 def scenario_cell(
     name: str,
     story: Any,
@@ -410,9 +462,10 @@ def scenario_cell(
 
     built = actual.get("plans")
     if isinstance(built, list) and built:
-        checks.append(
-            (built == plans[name], "plan bytes differ from core", waiting.get(f"{sdk}.plan_bytes"))
-        )
+        plan_wait = waiting.get(f"{sdk}.plan_bytes")
+        if sdk == "c" and plan_wait and (problem := c_key_lookup_problem(built, plans[name])):
+            return f"FAIL ({problem})"
+        checks.append((built == plans[name], "plan bytes differ from core", plan_wait))
     else:
         checks.append((False, f"missing or failed plan build: {built}", None))
     whole_story = waiting.get("scenario")
