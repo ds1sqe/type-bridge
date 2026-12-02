@@ -830,6 +830,25 @@ trait StagedProgram: Send + Sync {
     fn remote_limits(&self) -> Option<&MatchExecutionLimits> {
         None
     }
+    fn prepare(&mut self, _hydration: bool) -> Result<(usize, usize), OrmError> {
+        Ok((0, 0))
+    }
+    fn preparation_error(&self, cause: OrmError, index: usize) -> CommitError {
+        let mut error = CommitError::new(cause.into(), Some(index), Default::default());
+        if let Some(limits) = self.remote_limits() {
+            let mut origins = std::collections::BTreeMap::new();
+            constrain_match_policy(
+                &mut None,
+                &mut origins,
+                limits.policy(),
+                "program",
+                Some(index),
+            );
+            let code = error.diagnostic().code();
+            annotate_match_limit(&mut error, code.as_str(), limits.policy(), &origins);
+        }
+        error
+    }
     fn prepare_remote(
         &mut self,
         _proxy: &ProxyStaging,
@@ -895,11 +914,10 @@ struct MatchProgram {
         crate::error::Result<DescriptorRegistry>,
         Arc<ValidatedMatchRequest>,
     )>,
-    remote: Option<(
+    prepared: Option<(
         DescriptorRegistry,
         Arc<ValidatedMatchRequest>,
         crate::match_request::plan_adapter::AdaptedMatchRequest,
-        crate::QueryExecutionResourceLimits,
     )>,
     limits: MatchExecutionLimits,
     capabilities: crate::match_request::CapabilitySet,
@@ -910,26 +928,42 @@ impl StagedProgram for MatchProgram {
     fn remote_limits(&self) -> Option<&MatchExecutionLimits> {
         Some(&self.limits)
     }
+    fn prepare(&mut self, hydration: bool) -> Result<(usize, usize), OrmError> {
+        if let Some(deadline) = self.limits.deadline() {
+            self.limits.capture_deadline(deadline);
+        }
+        let (registry, request) = self
+            .input
+            .take()
+            .ok_or_else(|| OrmError::Transaction("staged model program already ran".into()))?;
+        let registry = registry?;
+        let executor =
+            SelectedResultExecutor::new(&registry, self.capabilities.clone(), self.limits.clone());
+        let stack = executor.adapt_owned(&request, self.supports_given)?;
+        let deferred = if hydration {
+            stack.hydration_partitions()
+        } else {
+            0
+        };
+        let fixed = stack.plans.len() - deferred;
+        self.prepared = Some((registry, request, stack));
+        Ok((fixed, deferred))
+    }
+
     fn run<'t>(
         &'t mut self,
         transaction: &'t mut OwnedTransaction,
         bounds: BoundedAnswerLimits,
         reply_budget: &'t mut StagedReplyBudget,
     ) -> BoxFuture<'t, Result<(), OrmError>> {
-        let input = self.input.take();
+        let prepared = self.prepared.take();
         Box::pin(async move {
-            let (registry, request) = input
+            let (registry, request, stack) = prepared
                 .ok_or_else(|| OrmError::Transaction("staged model program already ran".into()))?;
-            let registry = registry?;
             let limits = self.limits.clone().bounded_by(&bounds);
             self.answer = Some(
                 SelectedResultExecutor::new(&registry, self.capabilities.clone(), limits)
-                    .execute_compatible_staged(
-                        transaction,
-                        &request,
-                        self.supports_given,
-                        reply_budget,
-                    )
+                    .execute_adapted_staged(transaction, &request, &stack, reply_budget)
                     .await?,
             );
             Ok(())
@@ -941,17 +975,7 @@ impl StagedProgram for MatchProgram {
         offset: u32,
         _bounds: &BoundedAnswerLimits,
     ) -> Result<Vec<StagedPlan>, OrmError> {
-        if let Some(deadline) = self.limits.deadline() {
-            self.limits.capture_deadline(deadline);
-        }
-        let (registry, request) = self
-            .input
-            .take()
-            .ok_or_else(|| OrmError::Transaction("staged model program already ran".into()))?;
-        let registry = registry?;
-        let executor =
-            SelectedResultExecutor::new(&registry, self.capabilities.clone(), self.limits.clone());
-        let mut stack = executor.adapt_owned(&request, self.supports_given)?;
+        let (_, _, stack) = self.prepared.as_mut().expect("model program was prepared");
         let policy = self.limits.policy();
         let plans = stack
             .staged_entries(proxy.declared(), policy.bytes, proxy.supports_hydration())
@@ -963,7 +987,6 @@ impl StagedProgram for MatchProgram {
             })
             .map_err(plan_answer_error)?;
         stack.plans.clear();
-        self.remote = Some((registry, request, stack, policy));
         Ok(plans)
     }
     fn resolve_remote(
@@ -971,8 +994,8 @@ impl StagedProgram for MatchProgram {
         plans: &mut dyn Iterator<Item = StagedPlan>,
         answers: &[type_bridge_contract::query_remote::StagedAnswer],
     ) -> Result<(), OrmError> {
-        let (registry, request, stack, policy) = self
-            .remote
+        let (registry, request, stack) = self
+            .prepared
             .as_mut()
             .ok_or_else(|| OrmError::Transaction("staged model program was not prepared".into()))?;
         SelectedResultExecutor::new(registry, self.capabilities.clone(), self.limits.clone())
@@ -992,7 +1015,9 @@ impl StagedProgram for MatchProgram {
                 request,
                 stack,
                 &answers,
-                policy.for_adapter_statements(stack.plans.len()),
+                self.limits
+                    .policy()
+                    .for_adapter_statements(stack.plans.len()),
             )?,
         );
         Ok(())
@@ -1149,6 +1174,34 @@ impl Item {
         let dependency = self.remote.as_ref()?.hydration()?;
         Some(self.deferred.as_ref()?.source_base + dependency.source_plan as usize)
     }
+    /// Fixed provider statements and result-dependent hydration entries in a model stack.
+    fn prepare_model_counts(
+        &mut self,
+        index: usize,
+        hydration: bool,
+    ) -> Result<(usize, usize), CommitError> {
+        if self.hydration_source().is_some() {
+            return Ok((0, 1));
+        }
+        match &mut self.slot {
+            Slot::Program(program) => program
+                .prepare(hydration)
+                .map_err(|cause| program.preparation_error(cause, index)),
+            Slot::Plan { plan, .. } => {
+                let plan = plan.plan().map_err(|cause| {
+                    CommitError::new(
+                        plan_answer_error(cause).into(),
+                        Some(index),
+                        Default::default(),
+                    )
+                })?;
+                let (reads, writes) = plan.statement_counts();
+                Ok((reads + writes, 0))
+            }
+            Slot::Query(_) => Ok((0, 0)),
+        }
+    }
+
     fn writes(&self) -> bool {
         self.query.as_ref().is_some_and(|query| query.writes)
             || self
@@ -1520,7 +1573,6 @@ type PrepareReply<'a> = (
 /// Nothing opens until commit; drop discards staged work without committing.
 pub struct Transaction {
     backend: Backend,
-    database: String,
     options: TransactionOptions,
     stack: Execution,
     empty: Vec<(AnswerState<PlanAnswer>, Arc<PlanAnswer>)>,
@@ -1529,7 +1581,7 @@ pub struct Transaction {
     closed: bool,
 }
 enum Backend {
-    Local(Arc<dyn DriverBackend>),
+    Local(super::Database),
     Proxy(Arc<ProxyStaging>),
 }
 impl std::fmt::Debug for Transaction {
@@ -1543,16 +1595,12 @@ impl std::fmt::Debug for Transaction {
     }
 }
 impl Transaction {
-    pub(crate) fn new(
-        backend: Arc<dyn DriverBackend>,
-        database: String,
-        options: TransactionOptions,
-    ) -> Self {
-        Self::with_backend(Backend::Local(backend), database, options)
+    pub(crate) fn new(database: super::Database, options: TransactionOptions) -> Self {
+        Self::with_backend(Backend::Local(database), options)
     }
     /// A transaction whose commit is one signed `query-remote/v3` exchange.
     pub(crate) fn new_proxy(proxy: ProxyStaging, options: TransactionOptions) -> Self {
-        Self::with_backend(Backend::Proxy(Arc::new(proxy)), String::new(), options)
+        Self::with_backend(Backend::Proxy(Arc::new(proxy)), options)
     }
     /// A transaction over a caller-owned proxy exchange: `exchange` sends
     /// the exact request bytes to `/v3/staged` and returns the exact reply
@@ -1577,7 +1625,7 @@ impl Transaction {
             ProxyStaging::new(None, Some(exchange), staged_advertisement, declared, limits)?;
         Ok(Self::new_proxy(proxy, options))
     }
-    fn with_backend(backend: Backend, database: String, mut options: TransactionOptions) -> Self {
+    fn with_backend(backend: Backend, mut options: TransactionOptions) -> Self {
         if let Some(deadline) = options.answer_limits.answer.deadline.take() {
             let timeout = deadline.saturating_duration_since(Instant::now());
             options.answer_timeout = Some(
@@ -1588,7 +1636,6 @@ impl Transaction {
         }
         Self {
             backend,
-            database,
             options,
             stack: Execution::default(),
             empty: Vec::new(),
@@ -1607,7 +1654,7 @@ impl Transaction {
 
     fn local(&self) -> Result<&Arc<dyn DriverBackend>, PendingError> {
         match &self.backend {
-            Backend::Local(backend) => Ok(backend),
+            Backend::Local(db) => Ok(&db.backend),
             Backend::Proxy(_) => Err(PendingError::InvalidPlan(Box::new(proxy_refusal(
                 "only plans stage on a proxy transaction",
             )))),
@@ -1835,11 +1882,10 @@ impl Transaction {
         let invalid = |diagnostic| PendingError::InvalidPlan(Box::new(diagnostic));
         let answer_rows = remote_entry.as_ref().and_then(StagedPlan::answer_rows);
         let (query, remote) = match &self.backend {
-            Backend::Local(backend) => {
-                crate::query_plan_exec::check_provider(plan, backend.server_version())
+            Backend::Local(db) => {
+                crate::query_plan_exec::check_provider(plan, db.server_version())
                     .map_err(invalid)?;
-                let supports_given =
-                    super::database::backend_supports_given_stage(backend.as_ref());
+                let supports_given = db.supports_given_stage();
                 // Local staged plans retain their explicit source even when
                 // the provider cannot send rows. Remote entries may inline.
                 let query = if remote_entry.is_some() && !supports_given {
@@ -2029,10 +2075,7 @@ impl Transaction {
         self.admit(false)?;
         self.admit_typed()?;
         let (capabilities, supports_given) = match &self.backend {
-            Backend::Local(backend) => (
-                backend.match_capabilities(),
-                super::database::backend_supports_given_stage(backend.as_ref()),
-            ),
+            Backend::Local(db) => (db.backend.match_capabilities(), db.supports_given_stage()),
             Backend::Proxy(_) => (
                 crate::match_request::Capability::ALL.into_iter().collect(),
                 true,
@@ -2048,7 +2091,7 @@ impl Transaction {
             slot: Slot::Program(Box::new(MatchProgram {
                 state: Arc::clone(&state),
                 input: Some((registry.owned_registry_snapshot(), validated)),
-                remote: None,
+                prepared: None,
                 limits,
                 capabilities,
                 supports_given,
@@ -2277,15 +2320,18 @@ impl Transaction {
         }
         // Plain plan stacks carry the same item and byte budgets.
         let model_policy = policy.is_some();
-        if let Backend::Proxy(proxy) = &self.backend {
-            let connection = match proxy.match_limits() {
-                Ok(connection) => connection,
+        let connection = match &self.backend {
+            Backend::Local(db) => db.answer_limits(),
+            Backend::Proxy(proxy) => match proxy.match_limits() {
+                Ok(connection) => Some(connection),
                 Err(diagnostic) => {
                     let pending = PendingError::InvalidPlan(Box::new(diagnostic));
                     execution.fail(pending.clone());
                     return Err(CommitError::lifecycle(pending));
                 }
-            };
+            },
+        };
+        if let Some(connection) = connection {
             constrain_match_policy(&mut policy, &mut origins, connection, "connection", None);
         }
         let bounds = &self.options.answer_limits;
@@ -2323,7 +2369,7 @@ impl Transaction {
             }
         }
         let effective = policy.expect("the transaction supplies its answer limits");
-        if effective.items == 0 {
+        if effective.items == 0 || effective.bytes == 0 {
             let code = ErrorCode::QUERY_REMOTE_LIMITS;
             let error = CommitError::staging(PendingError::InvalidPlan(Box::new(Diagnostic::new(
                 code,
@@ -2332,8 +2378,43 @@ impl Transaction {
             execution.fail(error.pending());
             return Err(error);
         }
-        let backend = match &self.backend {
-            Backend::Local(backend) => Arc::clone(backend),
+        let policy = if model_policy {
+            let hydration = self.stages_hydration();
+            let mut need = 0;
+            let mut deferred = 0;
+            for (index, item) in execution.0.iter_mut().enumerate() {
+                match item.prepare_model_counts(index, hydration) {
+                    Ok((fixed, partitions)) => {
+                        need += fixed;
+                        deferred += partitions;
+                    }
+                    Err(error) => {
+                        execution.fail(error.pending());
+                        return Err(error);
+                    }
+                }
+            }
+            if let Some(cap) = effective.statements
+                && need > cap as usize
+            {
+                let code = ErrorCode::STATEMENT_COUNT_LIMIT;
+                let cause = MatchError::new(code, "Statement count limit exceeded").measurement(
+                    type_bridge_contract::execution_limits::scope::STAGED_MODEL_STACK,
+                    need as u64,
+                    u64::from(cap),
+                );
+                let mut error =
+                    CommitError::new(OrmError::from(cause).into(), None, Default::default());
+                annotate_match_limit(&mut error, code.as_str(), effective, &origins);
+                execution.fail(error.pending());
+                return Err(error);
+            }
+            Some(effective.for_read_program(need, deferred))
+        } else {
+            None
+        };
+        let database = match &self.backend {
+            Backend::Local(db) => db,
             Backend::Proxy(proxy) => {
                 return self
                     .commit_proxy(
@@ -2341,7 +2422,7 @@ impl Transaction {
                         execution,
                         deadline,
                         limits,
-                        model_policy.then_some(effective),
+                        policy,
                         effective,
                         origins,
                     )
@@ -2366,7 +2447,7 @@ impl Transaction {
         let result = async {
             answer_limits.deadline = deadline.instant();
             let opened = bounded(&answer_limits, async {
-                backend.open_with_options(&self.database, kind.into(), &self.options).await
+                database.backend.open_with_options(database.database_name(), kind.into(), &self.options).await
             })
             .await
             .map_err(|error| CommitError::new(error.into(), None, Default::default()))?;
@@ -2375,8 +2456,8 @@ impl Transaction {
             crate::execution_phases::record(type_bridge_contract::execution_timeline::ExecutionPhase::Accepted);
             crate::execution_phases::record(type_bridge_contract::execution_timeline::ExecutionPhase::ExecutionStarted);
             let mut provider = Some(opened);
-            let server_version = backend.server_version();
-            let supports_given = super::database::backend_supports_given_stage(backend.as_ref());
+            let server_version = database.server_version();
+            let supports_given = database.supports_given_stage();
             let mut answers = Vec::with_capacity(execution.0.len());
 
             let mut plan_meter = crate::answer_meter::PlanMeter::new(&self.options.answer_limits);
@@ -2552,7 +2633,7 @@ impl Transaction {
         mut execution: Execution,
         deadline: crate::QueryExecutionDeadline,
         limits: Option<&MatchExecutionLimits>,
-        mut policy: Option<crate::QueryExecutionResourceLimits>,
+        policy: Option<crate::QueryExecutionResourceLimits>,
         effective: crate::QueryExecutionResourceLimits,
         origins: std::collections::BTreeMap<&'static str, (&'static str, Option<usize>)>,
     ) -> Result<(), CommitError> {
@@ -2581,25 +2662,8 @@ impl Transaction {
                             counts.push(remote.len());
                             plans.extend(remote);
                         }
-                        Err(error) => {
-                            let code = match &error {
-                                OrmError::Match(error) => Some(error.code().as_str().to_owned()),
-                                _ => None,
-                            };
-                            let mut error =
-                                CommitError::new(error.into(), Some(index), Default::default());
-                            if let (Some(code), Some(limits)) = (code, program.remote_limits()) {
-                                let mut origins = std::collections::BTreeMap::new();
-                                let mut policy = None;
-                                constrain_match_policy(
-                                    &mut policy,
-                                    &mut origins,
-                                    limits.policy(),
-                                    "program",
-                                    Some(index),
-                                );
-                                annotate_match_limit(&mut error, &code, limits.policy(), &origins);
-                            }
+                        Err(cause) => {
+                            let error = program.preparation_error(cause, index);
                             execution.fail(error.pending());
                             return Err(error);
                         }
@@ -2630,53 +2694,10 @@ impl Transaction {
                 }
             }
         }
-        if policy.is_some() {
-            if let Some(held) = policy {
-                for entry in &mut plans {
-                    entry.constrain_hydration_bytes(held.bytes);
-                }
+        if let Some(held) = policy {
+            for entry in &mut plans {
+                entry.constrain_hydration_bytes(held.bytes);
             }
-            let deferred = plans
-                .iter()
-                .filter(|entry| entry.hydration().is_some())
-                .count();
-            let need = plans
-                .iter()
-                .filter(|entry| entry.hydration().is_none())
-                .map(|entry| {
-                    let (read, write) = entry.plan().statement_counts();
-                    read + write
-                })
-                .sum();
-            if let Some(cap) = policy.and_then(|policy| policy.statements)
-                && need > cap as usize
-            {
-                let mut error = CommitError::new(
-                    OrmError::from(
-                        MatchError::new(
-                            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
-                            "Statement count limit exceeded",
-                        )
-                        .measurement(
-                            type_bridge_contract::execution_limits::scope::STAGED_MODEL_STACK,
-                            need as u64,
-                            u64::from(cap),
-                        ),
-                    )
-                    .into(),
-                    None,
-                    Default::default(),
-                );
-                annotate_match_limit(
-                    &mut error,
-                    type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
-                    policy.expect("match policy"),
-                    &origins,
-                );
-                execution.fail(error.pending());
-                return Err(error);
-            }
-            policy = policy.map(|policy| policy.for_read_program(need, deferred));
         }
         if let Err(diagnostic) = deadline.check(&self.options.answer_limits.answer.cancellation) {
             let error = CommitError::new(
@@ -3968,7 +3989,8 @@ mod tests {
     fn fixture(options: TransactionOptions) -> (Transaction, Arc<Mutex<State>>) {
         let state = Arc::new(Mutex::new(State::default()));
         (
-            Transaction::new(Arc::new(Fake(Arc::clone(&state))), "test".into(), options),
+            crate::Database::with_backend(Box::new(Fake(Arc::clone(&state))), "test")
+                .transaction(options),
             state,
         )
     }
@@ -5903,11 +5925,8 @@ mod tests {
                 true
             }
         }
-        let mut tx = Transaction::new(
-            Arc::new(Blocking),
-            "test".into(),
-            TransactionOptions::default(),
-        );
+        let mut tx = crate::Database::with_backend(Box::new(Blocking), "test")
+            .transaction(Default::default());
         let answer = tx.stage(StagedQuery::new("pending", false)).unwrap();
         assert!(
             tokio::time::timeout(Duration::from_millis(5), tx.commit())
@@ -6145,23 +6164,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_zero_step_item_budget_is_refused_before_opening_the_provider() {
+    async fn a_zero_step_item_or_byte_budget_is_refused_before_opening_the_provider() {
         let (_, registry, _) = proxy_match_fixture(Default::default(), false, None);
         let program = step_insert(&Arc::new(registry));
-        let (mut tx, state) = fixture(TransactionOptions::default());
-        let staged = program
-            .stage(
-                &mut tx,
-                crate::QueryExecutionResourceLimits {
-                    items: 0,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        let error = tx.commit().await.unwrap_err();
-        assert_eq!(error.diagnostic().code(), ErrorCode::QUERY_REMOTE_LIMITS);
-        assert!(staged.outcome().is_err());
-        assert!(state.lock().unwrap().events.is_empty());
+        for (items, bytes) in [(0, 1024), (1, 0)] {
+            let (mut tx, state) = fixture(TransactionOptions::default());
+            let staged = program
+                .stage(
+                    &mut tx,
+                    crate::QueryExecutionResourceLimits {
+                        items,
+                        bytes,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let error = tx.commit().await.unwrap_err();
+            assert_eq!(error.diagnostic().code(), ErrorCode::QUERY_REMOTE_LIMITS);
+            assert!(staged.outcome().is_err());
+            assert!(state.lock().unwrap().kinds.is_empty());
+        }
     }
 
     #[test]

@@ -103,6 +103,55 @@ impl Route<'_> {
         }
     }
 
+    async fn transaction_with_ceiling(
+        &self,
+        ceiling: type_bridge_orm::QueryExecutionResourceLimits,
+    ) -> type_bridge_orm::session::staged::Transaction {
+        use std::sync::Arc;
+        use type_bridge_orm::{
+            DirectConnectionPolicy, ProxyQueryConnection, plan_authority::QueryAuthority,
+        };
+
+        if let Some(proxy) = self.proxy {
+            let ad = proxy.advertisement.encode().unwrap();
+            let authority = QueryAuthority::from_declared_bytes(
+                &type_bridge_contract::schema::encode_declared_schema(&proxy.declared).unwrap(),
+                STEP_SCOPE,
+                "typedb-3.13.6/v1",
+            )
+            .unwrap();
+            let connection =
+                ProxyQueryConnection::with_exchange(ad.clone(), Arc::new(authority), ceiling)
+                    .unwrap();
+            let router = proxy.router.clone();
+            connection
+                .staged_transaction_with_exchange(
+                    &ad,
+                    Arc::new(move |body| {
+                        let router = router.clone();
+                        Box::pin(async move {
+                            Ok(staged_live::call(&router, "POST", "/v3/staged", body).await)
+                        })
+                    }),
+                    Default::default(),
+                )
+                .unwrap()
+        } else {
+            let policy = DirectConnectionPolicy::new(
+                std::env::var("TYPEDB_ADDRESS").unwrap(),
+                self.db.database_name(),
+                "admin",
+                "password",
+            )
+            .http_port(staged_live::connect_options().http_port)
+            .answer_limits(ceiling);
+            Database::connect_direct(self.installed, &policy, Default::default())
+                .await
+                .unwrap()
+                .transaction(Default::default())
+        }
+    }
+
     async fn run(&self, step: Step, kind: TransactionKind) -> Result<Json, String> {
         let registry = self.installed.shared_match_registry().unwrap();
         let program = step
@@ -199,6 +248,65 @@ async fn each_route(check: impl AsyncFn(&Route<'_>)) {
     if let Err(panic) = result {
         std::panic::resume_unwind(panic);
     }
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn step_connection_ceiling_refuses_reads_and_rolls_back_writes() {
+    use type_bridge_contract::{query_steps::Value, schema::OwnsFactId, value::CanonicalValue};
+    use type_bridge_orm::QueryExecutionResourceLimits as Limits;
+
+    each_route(async |r| {
+        let person = Thing::exact(ty("person"));
+        let write = person.set(vec![(
+            OwnsFactId::new(ty("person"), attr("score")).unwrap(),
+            Value::literal(CanonicalValue::Long(773)),
+        )]);
+        let bytes = |bytes| Limits {
+            bytes,
+            ..Default::default()
+        };
+        let statements = |n| Limits {
+            statements: Some(n),
+            ..Default::default()
+        };
+        let registry = r.installed.shared_match_registry().unwrap();
+        let default = Limits::default();
+        for (connection, step, repetitions, expected) in [
+            (default, bytes(0), 1, "query_remote_limits"),
+            (bytes(0), default, 1, "query_remote_limits"),
+            (bytes(1), default, 1, "response_byte_limit"),
+            (statements(0), default, 1, "statement_count_limit"),
+            (statements(1), default, 2, "statement_count_limit"),
+        ] {
+            for operation in [person.step(), write.clone()] {
+                let operation = if connection.statements.is_some() {
+                    operation
+                } else {
+                    operation.count()
+                };
+                let program =
+                    StepProgram::new(registry.clone(), operation.record().unwrap()).unwrap();
+                let mut tx = r.transaction_with_ceiling(connection).await;
+                let pending = (0..repetitions)
+                    .map(|_| program.stage(&mut tx, step).unwrap())
+                    .collect::<Vec<_>>();
+                let error = tx.commit().await.unwrap_err().diagnostic();
+                assert_eq!(error.code().as_str(), expected);
+                for handle in pending {
+                    let Err(StepError::Pending(error)) = handle.outcome() else {
+                        panic!("expected a failed pending handle");
+                    };
+                    assert_eq!(error.diagnostic().unwrap().code().as_str(), expected);
+                }
+                assert_eq!(
+                    super::row_count(r.db, "match $p isa person, has score 773; select $p;").await,
+                    0
+                );
+            }
+        }
+    })
+    .await;
 }
 
 #[tokio::test]

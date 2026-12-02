@@ -397,19 +397,19 @@ impl<'a> SelectedResultExecutor<'a> {
     /// Any transaction kind but `Schema` (refused at staging) is allowed:
     /// commit is the only executor, so nothing interleaves the program's
     /// statements and its answer is published only after the commit.
-    pub(crate) async fn execute_compatible_staged(
+    pub(crate) async fn execute_adapted_staged(
         &self,
         transaction: &mut Transaction,
         validated: &ValidatedMatchRequest,
-        supports_given_stage: bool,
+        adapted: &AdaptedMatchRequest,
         reply_budget: &mut StagedReplyBudget,
     ) -> Result<ValidatedMatchResult, OrmError> {
         let result = async {
-            let adapted = self.adapt_owned(validated, supports_given_stage)?;
+            self.check_lifecycle_budget()?;
             self.execute_adapted_transaction(
                 transaction,
                 validated,
-                &adapted,
+                adapted,
                 self.limits.deadline(),
                 Some(reply_budget),
             )

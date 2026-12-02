@@ -501,8 +501,15 @@ impl Database {
         mut options: super::staged::TransactionOptions,
     ) -> super::staged::Transaction {
         if let Some(ceiling) = self.answer_limits {
-            options.answer_limits.answer.max_items =
-                options.answer_limits.answer.max_items.min(ceiling.items);
+            let bounds = &mut options.answer_limits;
+            bounds.answer.max_items = bounds.answer.max_items.min(ceiling.items);
+            bounds.answer.max_bytes = bounds.answer.max_bytes.min(ceiling.bytes);
+            bounds.max_graph_nodes = bounds.max_graph_nodes.min(ceiling.graph_nodes);
+            bounds.max_attribute_values = bounds.max_attribute_values.min(ceiling.attribute_values);
+            bounds.max_collection_members = bounds
+                .max_collection_members
+                .min(ceiling.collection_members);
+            bounds.max_role_players = bounds.max_role_players.min(ceiling.role_players);
             options.collect_phase_timestamps |= ceiling.collect_phase_timestamps;
             options.timeout = Some(
                 options
@@ -511,11 +518,7 @@ impl Database {
                     .constrained_by(ceiling.timeout_milliseconds),
             );
         }
-        super::staged::Transaction::new(
-            Arc::clone(&self.backend),
-            self.database_name.clone(),
-            options,
-        )
+        super::staged::Transaction::new(self.clone(), options)
     }
 
     pub(crate) async fn open_eager(

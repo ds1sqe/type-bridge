@@ -1292,7 +1292,8 @@ Archival decoding is separate from the wall-clock freshness check.
 Direct and proxy execution charge each canonical answer to one transaction-wide
 `max_items` budget before provider commit. A scalar costs one item, rows count
 individually, and documents include each root and its collected player documents.
-A zero item budget is refused with `query_remote_limits` before the statement runs.
+Both routes apply the connection ceiling. An effective item or byte budget of
+zero is refused with `query_remote_limits` before any provider transaction opens.
 Both routes check the complete signed success reply size against `max_bytes` before provider commit.
 
 The complete `limits` object always includes these fields, including defaults:
@@ -1339,8 +1340,9 @@ receive the static fetch stack.
 Read and write statement budgets are separate. A static typed read with an
 unset statement budget admits at least three statements or its complete
 static stack. A deferred read uses the supported ceiling of 4,096, subject
-to any tighter connection or transaction limit. An explicit ceiling counts
-statements actually dispatched. With a ceiling of one, an empty selection
+to any tighter connection or transaction limit. A connection statement ceiling
+bounds model-answering programs. A stack containing only plain staged statements
+does not consume that budget today. With a ceiling of one, an empty selection
 succeeds and a nonempty selection that needs hydration fails with
 `statement_count_limit` before its first fetch. The read returns no partial
 result.
