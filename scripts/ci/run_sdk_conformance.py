@@ -1273,7 +1273,7 @@ def writes_run(
 
 @contextmanager
 def c_plan_capture(
-    case: Path, name: str, entry: dict[str, Any], *, racing: bool = False
+    case: Path, name: str, entry: dict[str, Any], *, plans_per_attempt: int = 0
 ) -> Iterator[dict[str, str]]:
     trace = case / "c-native.jsonl"
     label = case / "c-label"
@@ -1287,11 +1287,14 @@ def c_plan_capture(
         frames = [json.loads(line) for line in trace.read_text().splitlines()]
         if not frames or any(frame["call"] != name for frame in frames):
             raise RunnerError(f"missing or mislabeled C capture for {name}")
-        if racing:
-            # Every attempt stages the same single purchase.
-            if any(frame != frames[0] for frame in frames):
+        if plans_per_attempt:
+            attempt = frames[:plans_per_attempt]
+            if len(frames) % plans_per_attempt or any(
+                frames[i : i + plans_per_attempt] != attempt
+                for i in range(0, len(frames), plans_per_attempt)
+            ):
                 raise RunnerError(f"C retries changed the purchase plan for {name}")
-            frames = frames[:1]
+            frames = attempt
         entry["plans"] = [
             writes_contract.canonical_json_bytes(plan).rstrip(b"\n").hex()
             for frame in frames
@@ -1381,6 +1384,7 @@ def run_shop_race(
     programs: WritesPrograms,
     environment: dict[str, str],
     outputs: dict[str, Any],
+    plan_count: int,
 ) -> str:
     peaks = dict.fromkeys(writes_contract.TRANSPORTS, 0)
     for number in range(1, writes_contract.RACE_ROUNDS + 1):
@@ -1394,7 +1398,7 @@ def run_shop_race(
                 entry = outputs["c"][name]
                 capture = route == "direct" and cast[0][0] == "c" and entry["plans"] is None
                 with (
-                    c_plan_capture(directory, name, entry, racing=True)
+                    c_plan_capture(directory, name, entry, plans_per_attempt=plan_count)
                     if capture
                     else nullcontext({}) as settings
                 ):
@@ -1473,7 +1477,9 @@ def run_shop_scenarios(
             continue
         settings = environment | {"TB_SDK_WRITES_SCENARIO": name}
         if story.get("race"):
-            server_version = run_shop_race(case, name, story, programs, settings, outputs)
+            server_version = run_shop_race(
+                case, name, story, programs, settings, outputs, len(recorded[name])
+            )
             continue
         with writes_fixture(case, "scenarios", settings) as fixture:
             for sdk, (command, cwd, extra) in programs.items():

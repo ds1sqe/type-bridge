@@ -1,7 +1,11 @@
 #include <tb_writes/models.h>
 
-static type_bridge_status_t buys_a_coke(type_bridge_plan_builder_t *plan, const char *buyer,
-                                        tb_step_t *steps, size_t *count) {
+typedef struct {
+  tb_step_t pay, take, order;
+} coke_purchase_t;
+
+static type_bridge_status_t purchase_steps(type_bridge_plan_builder_t *plan, const char *buyer,
+                                           int staged, coke_purchase_t *steps) {
   tb_writes_store_handle_t store;
   tb_writes_drink_handle_t coke;
   tb_writes_listing_handle_t shelf;
@@ -18,6 +22,7 @@ static type_bridge_status_t buys_a_coke(type_bridge_plan_builder_t *plan, const 
   TRY(tb_writes_account_get(plan, buyer, &account));
   tb_integer_64_t balance = tb_writes_account_plan_balance(plan, account);
   tb_integer_64_t price = tb_writes_drink_plan_price(plan, coke);
+  tb_writes_account_handle_t payer = account;
   TRY(tb_writes_account_where(plan, &account, tb_integer_64_ge(balance, price)));
 
   tb_writes_listing_set_t take = {
@@ -29,12 +34,33 @@ static type_bridge_status_t buys_a_coke(type_bridge_plan_builder_t *plan, const 
   tb_writes_order_line_values_t purchase = {.order_id = order_id,
                                             .placed_at = "2026-12-02T09:00:00",
                                             .quantity = 1,
-                                            .buyer = account,
+                                            .buyer = staged ? payer : account,
                                             .product = {.drink = coke},
                                             .seller = store};
-  TRY(tb_writes_listing_set(plan, shelf, &take, &steps[0]));
-  TRY(tb_writes_account_set(plan, account, &pay, &steps[1]));
-  TRY(tb_writes_order_line_insert(plan, &purchase, &steps[2], &order));
+  TRY(tb_writes_listing_set(plan, shelf, &take, &steps->take));
+  TRY(tb_writes_account_set(plan, account, &pay, &steps->pay));
+  TRY(tb_writes_order_line_insert(plan, &purchase, &steps->order, &order));
+  return TYPE_BRIDGE_STATUS_OK;
+}
+
+static type_bridge_status_t buys_a_coke(type_bridge_plan_builder_t *plan, const char *buyer,
+                                        tb_step_t *steps, size_t *count) {
+  coke_purchase_t purchase;
+  TRY(purchase_steps(plan, buyer, 0, &purchase));
+  steps[0] = purchase.take;
+  steps[1] = purchase.pay;
+  steps[2] = purchase.order;
+  *count = 3;
+  return TYPE_BRIDGE_STATUS_OK;
+}
+
+static type_bridge_status_t checks_out_a_coke(type_bridge_plan_builder_t *plan, const char *buyer,
+                                              tb_step_t *steps, size_t *count) {
+  coke_purchase_t purchase;
+  TRY(purchase_steps(plan, buyer, 1, &purchase));
+  steps[0] = purchase.pay;
+  steps[1] = purchase.take;
+  steps[2] = purchase.order;
   *count = 3;
   return TYPE_BRIDGE_STATUS_OK;
 }

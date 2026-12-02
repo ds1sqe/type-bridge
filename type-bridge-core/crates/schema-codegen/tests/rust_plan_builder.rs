@@ -5,6 +5,7 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
+use type_bridge_contract::query_steps::Step;
 
 use type_bridge_schema_codegen::RustEmitter;
 
@@ -300,12 +301,12 @@ fn writes_suite_purchase_bytes_are_the_hand_built_purchase() {
     assert_eq!(expected["plans"]["purchase"], hex);
 }
 
-fn buys_a_coke(buyer: &str) -> type_bridge_contract::query_steps::Step {
+fn purchase_steps(buyer: &str, staged: bool) -> [Step; 3] {
     use type_bridge_contract::{
         id::{AttributeId, RoleId, TypeId, TypeKind},
         migration_assertion::ValueComparator,
         query_plan::ArithOp,
-        query_steps::{Thing, Value, insert, plan},
+        query_steps::{Thing, Value, insert},
         schema::OwnsFactId,
         value::{CanonicalString, CanonicalValue},
     };
@@ -337,15 +338,15 @@ fn buys_a_coke(buyer: &str) -> type_bridge_contract::query_steps::Step {
         .and(shelf.links(role("listing", "seller"), &store))
         .and(shelf.links(role("listing", "product"), &coke))
         .and(stock.compare(ValueComparator::Greater, &number(0)));
-    let account = account.and(balance.compare(ValueComparator::GreaterOrEqual, &price));
+    let funded = account.and(balance.compare(ValueComparator::GreaterOrEqual, &price));
     let order = relation("order-line");
     let take = shelf.set(vec![(
         owns(shelf.type_id(), "stock"),
         Value::arith(ArithOp::Sub, shelf.field(attribute("stock")), number(1)),
     )]);
-    let pay = account.set(vec![(
-        owns(account.type_id(), "balance"),
-        Value::arith(ArithOp::Sub, account.field(attribute("balance")), price),
+    let pay = funded.set(vec![(
+        owns(funded.type_id(), "balance"),
+        Value::arith(ArithOp::Sub, funded.field(attribute("balance")), price),
     )]);
     let (purchase, _) = insert(
         order.clone(),
@@ -360,15 +361,28 @@ fn buys_a_coke(buyer: &str) -> type_bridge_contract::query_steps::Step {
             (owns(&order, "quantity"), number(1)),
         ],
         vec![
-            (role("order-line", "buyer"), account),
+            (
+                role("order-line", "buyer"),
+                if staged { account } else { funded },
+            ),
             (role("order-line", "product"), coke),
             (role("order-line", "seller"), store),
         ],
     );
-    plan(&[take, pay, purchase])
+    [pay, take, purchase]
 }
 
-fn cancels_an_order(buyer: &str) -> type_bridge_contract::query_steps::Step {
+fn buys_a_coke(buyer: &str) -> Step {
+    let [pay, take, order] = purchase_steps(buyer, false);
+    type_bridge_contract::query_steps::plan(&[take, pay, order])
+}
+
+fn checks_out_a_coke(buyer: &str) -> [Step; 3] {
+    let [pay, take, order] = purchase_steps(buyer, true);
+    [pay.one(), take.one(), order]
+}
+
+fn cancels_an_order(buyer: &str) -> Step {
     use type_bridge_contract::{
         id::{AttributeId, TypeId, TypeKind},
         query_steps::{Thing, Value},
@@ -385,7 +399,7 @@ fn cancels_an_order(buyer: &str) -> type_bridge_contract::query_steps::Step {
     .delete()
 }
 
-fn check_shop_plan(scenario: &str, statement: type_bridge_contract::query_steps::Step) {
+fn check_shop_plan(scenario: &str, statements: impl IntoIterator<Item = Step>) {
     use type_bridge_orm::{InstalledRuntimeProjection, step_program::StepProgram};
 
     let suite = repository_root().join("tests/contracts/sdk_conformance/writes/scenarios");
@@ -401,18 +415,17 @@ fn check_shop_plan(scenario: &str, statement: type_bridge_contract::query_steps:
     .with_schema_authority(&authority)
     .shared_match_registry()
     .unwrap();
-    let program = StepProgram::new(registry, statement.record().unwrap()).unwrap();
-    let plans: Vec<String> = program
-        .plans()
-        .iter()
-        .map(|plan| {
+    let mut plans = Vec::new();
+    for statement in statements {
+        let program = StepProgram::new(registry.clone(), statement.record().unwrap()).unwrap();
+        plans.extend(program.plans().iter().map(|plan| {
             plan.canonical_bytes()
                 .unwrap()
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
-                .collect()
-        })
-        .collect();
+                .collect::<String>()
+        }));
+    }
     let expected: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(suite.join("expected.json")).unwrap()).unwrap();
     assert_eq!(serde_json::json!(plans), expected[scenario]);
@@ -420,25 +433,33 @@ fn check_shop_plan(scenario: &str, statement: type_bridge_contract::query_steps:
 
 #[test]
 fn alice_cannot_afford_a_coke() {
-    check_shop_plan("alice_cannot_afford_a_coke", buys_a_coke("alice"));
+    check_shop_plan("alice_cannot_afford_a_coke", [buys_a_coke("alice")]);
 }
 
 #[test]
 fn danial_and_jack_buy_at_the_same_moment() {
     check_shop_plan(
         "danial_and_jack_buy_at_the_same_moment",
-        buys_a_coke("danial"),
+        [buys_a_coke("danial")],
     );
 }
 
 #[test]
 fn the_last_coke() {
-    check_shop_plan("the_last_coke", buys_a_coke("danial"));
+    check_shop_plan("the_last_coke", [buys_a_coke("danial")]);
+}
+
+#[test]
+fn a_checkout_that_fails_at_the_end() {
+    check_shop_plan(
+        "a_checkout_that_fails_at_the_end",
+        checks_out_a_coke("jack"),
+    );
 }
 
 #[test]
 fn jack_cancels_his_order() {
-    check_shop_plan("jack_cancels_his_order", cancels_an_order("jack"));
+    check_shop_plan("jack_cancels_his_order", [cancels_an_order("jack")]);
 }
 
 #[test]

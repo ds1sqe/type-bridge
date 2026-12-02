@@ -231,10 +231,13 @@ ALICE = "alice_cannot_afford_a_coke"
 JACK = "jack_cancels_his_order"
 TOGETHER = "danial_and_jack_buy_at_the_same_moment"
 LAST_COKE = "the_last_coke"
+CHECKOUT = "a_checkout_that_fails_at_the_end"
 STORIES, SHOP_PLANS = COMPARE.load_scenarios()
 
 
-def purchase_round(cast: list[tuple[str, str]], stock: int, winners: int) -> dict[str, Any]:
+def purchase_round(
+    cast: list[tuple[str, str]], stock: int, winners: int, refused: str | None = None
+) -> dict[str, Any]:
     before = copy.deepcopy(STORIES[ALICE]["state"])
     before["shelf"][0]["stock"] = stock
     accounts = {row["person"] for row in before["balances"]}
@@ -242,14 +245,14 @@ def purchase_round(cast: list[tuple[str, str]], stock: int, winners: int) -> dic
         {"person": buyer, "balance": 100} for _, buyer in cast if buyer not in accounts
     )
     after = copy.deepcopy(before)
-    after["shelf"][0]["stock"] -= winners
+    after["shelf"][0]["stock"] -= winners + bool(refused)
     balances = {row["person"]: row for row in after["balances"]}
     keys = {}
     racers = []
     for index, (sdk, buyer) in enumerate(cast):
         models = []
         racers.append({"sdk": sdk, "buyer": buyer, "answer": ["models", models], "attempts": 1})
-        if index >= winners:
+        if index >= winners and not refused:
             continue
         balances[buyer]["balance"] -= 19
         key = f"{buyer}s-coke"
@@ -273,6 +276,11 @@ def purchase_round(cast: list[tuple[str, str]], stock: int, winners: int) -> dic
                 "buyer": buyer,
             }
         )
+        if buyer == refused:
+            before["orders"].append(copy.deepcopy(after["orders"][-1]))
+            before["shelf"][0]["stock"] -= 1
+            next(row for row in before["balances"] if row["person"] == buyer)["balance"] = 81
+            racers[-1]["answer"] = ["failure", {"code": "CNT9", "op_index": 2}]
     return {"before": before, "after": after, "racers": racers, "keys": keys}
 
 
@@ -284,7 +292,7 @@ def shop_report(binding: str) -> dict[str, Any]:
             plan = bytes.fromhex(plans[0]).replace(
                 b'"include_subtypes":true', b'"include_subtypes":false', 1
             )
-            plans = [plan.hex()]
+            plans = [plan.hex(), *plans[1:]]
         entry: dict[str, Any] = {"plans": plans, "state": {}, "keys": {}}
         scenarios[name] = entry
         if story.get("race"):
@@ -296,6 +304,7 @@ def shop_report(binding: str) -> dict[str, Any]:
                             cast,
                             stock=1 if name == LAST_COKE else 30,
                             winners=story["answer"]["winners"],
+                            refused=story["answer"].get("refused"),
                         )
             continue
         for route in COMPARE.TRANSPORTS:
@@ -355,6 +364,16 @@ def shop_report(binding: str) -> dict[str, Any]:
             "now passes; remove waiting",
         ),
         (ALICE, lambda report: report["scenarios"].pop(ALICE), "proxy", "missing scenario"),
+        (
+            CHECKOUT,
+            lambda report: next(
+                row
+                for row in report["scenarios"][CHECKOUT]["direct"]["4"]["after"]["balances"]
+                if row["person"] == "jack"
+            ).update(balance=62),
+            "direct",
+            "round 4: no lost coin: accounts paid 38, orders cost 19",
+        ),
         (
             LAST_COKE,
             _set(

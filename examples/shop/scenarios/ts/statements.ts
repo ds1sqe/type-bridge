@@ -20,3 +20,21 @@ export function buys_a_coke(buyer: string) {
 export function cancels_an_order(buyer: string) {
   return OrderLine.get(`${buyer}s-coke`).delete();
 }
+
+export function checks_out_a_coke(buyer: string) {
+  const coke = Drink.get("coke");
+  const store = Store.get("b-bay");
+  const account = Account.get(buyer);
+  const funded = account.where(Account.balance.ge(coke.price));
+  const shelf = Listing.where(
+    Listing.seller.eq(store), Listing.product.eq(coke), Listing.stock.gt(0n),
+  );
+  return [
+    funded.set({ balance: funded.balance.sub(coke.price) }).one(),
+    shelf.set({ stock: shelf.stock.sub(1n) }).one(),
+    OrderLine.insert({
+      orderId: buyer + "s-coke", placedAt: "2026-12-02T09:00:00", quantity: 1n,
+      buyer: account, product: coke, seller: store,
+    }),
+  ] as const;
+}

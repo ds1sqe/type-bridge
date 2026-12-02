@@ -97,7 +97,9 @@ and proxy answers are checked independently. Model answers carry the type,
 IID, fields, deleted flag and role-player IIDs.
 
 Danial and Jack each buy a Coke. In the last-Coke race, eight buyers compete
-for one. Each race runs 20 rounds per route. Each round starts a fresh pair of
+for one. In the staged checkout, Jack and Danial pay, take stock and insert their
+orders. Jack’s existing key refuses the third statement (`CNT9`), rolling back
+his charge and stock change. Each race runs 20 rounds per route. Each round starts a fresh pair of
 databases and rotates the buyers across SDKs. The runner releases the staged
 processes together. Each retries a conflict on a fresh transaction up to 20
 attempts. The first buyer’s SDK report holds all answers and attempt counts

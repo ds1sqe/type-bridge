@@ -215,10 +215,16 @@ def buying_round(story: dict, cast: list[tuple[str, str]], result: dict) -> str 
     racers = result["racers"]
     if [(r["sdk"], r["buyer"]) for r in racers] != cast:
         return "missing or incorrect racers"
+    refused = story["answer"].get("refused")
+    winners = set()
     for racer in racers:
         if "error" in racer or not 1 <= racer["attempts"] <= 20:
             return f"{racer['buyer']} after {racer['attempts']} attempts: {racer.get('error', 'invalid attempt count')}"
-    winners = {r["buyer"] for r in racers if r["answer"] != ["models", []]}
+        if racer["buyer"] == refused:
+            if racer["answer"] != ["failure", story["answer"]["failure"]]:
+                return f"{refused} expected a duplicate-key refusal at the order, got {racer['answer']!r}"
+        elif racer["answer"] != ["models", []]:
+            winners.add(racer["buyer"])
     if len(winners) != story["answer"]["winners"]:
         return f"{len(winners)} winners {sorted(winners)}, expected {story['answer']['winners']}"
     before, after = result["before"], result["after"]
@@ -227,6 +233,12 @@ def buying_round(story: dict, cast: list[tuple[str, str]], result: dict) -> str 
     orders = {row["order"]: row for row in after["orders"]}
     keys = result["keys"] | {order["iid"]: key for key, order in orders.items()}
     expected_orders = {f"{buyer}s-coke" for buyer in winners}
+    if refused:
+        prior = story["state"]["prior_order"]
+        prior_orders = [(order["order"], order["buyer"]) for order in before["orders"]]
+        if prior_orders != [(prior, refused)]:
+            return f"{refused}'s prior order {prior} is missing"
+        expected_orders.add(prior)
     if set(orders) != expected_orders or len(orders) != len(after["orders"]):
         return f"orders {sorted(orders)}, expected {sorted(expected_orders)}"
     balances = {r["person"]: r["balance"] for r in after["balances"]}

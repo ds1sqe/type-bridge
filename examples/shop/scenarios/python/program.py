@@ -28,22 +28,28 @@ def model_snapshot(model: Model) -> dict[str, object]:
     }
 
 
-def race[T](database: StepConnection, statement: Plan[T]) -> T:
+def race[T](
+    database: StepConnection, first: tuple[Plan[object], ...], statement: Plan[T], racing: bool
+) -> T:
     attempt = 0
     while True:
         attempt += 1
-        print("attempt", file=sys.stderr)
+        if racing:
+            print("attempt", file=sys.stderr)
         try:
             with database.write() as tx:
+                for step in first:
+                    tx.stage(step)
                 pending = tx.stage(statement)
-                if attempt == 1:
+                if racing and attempt == 1:
                     print("ready", flush=True)
                     if sys.stdin.readline() != "\n":
                         raise RuntimeError("race release missing")
             return pending.result()
         except TypeBridgeError as error:
             if (
-                not (error.failure and error.failure.reason == "conflict" and error.retry_safe)
+                not racing
+                or not (error.failure and error.failure.reason == "conflict" and error.retry_safe)
                 or attempt == 20
             ):
                 raise
@@ -51,9 +57,18 @@ def race[T](database: StepConnection, statement: Plan[T]) -> T:
 
 def main() -> None:
     name, buyer, route, *mode = sys.argv[1:]
-    statement = getattr(statements, name)(buyer)
+    action = getattr(statements, name)(buyer)
+    first, statement = (action[:-1], action[-1]) if isinstance(action, tuple) else ((), action)
     if route == "plans":
-        print(json.dumps([plan.hex() for plan in statement._program().plan_bytes()]))
+        print(
+            json.dumps(
+                [
+                    plan.hex()
+                    for step in (*first, statement)
+                    for plan in step._program().plan_bytes()
+                ]
+            )
+        )
         return
     if route == "proxy":
         database = connect_proxy(os.environ["TYPE_BRIDGE_SDK_WRITES_PROXY_ENDPOINT"])
@@ -67,7 +82,22 @@ def main() -> None:
                 int(os.environ["TYPEDB_HTTP_PORT"]),
             )
         )
-    models = race(database, statement) if mode == ["race"] else database.write(statement)
+    racing = mode == ["race"]
+    try:
+        models = (
+            race(database, first, statement, racing)
+            if racing or first
+            else database.write(statement)
+        )
+    except TypeBridgeError as error:
+        if not (racing or first) or not error.failure or error.failure.reason != "unique":
+            raise
+        print(
+            json.dumps(
+                ["failure", {"code": error.failure.code, "op_index": error.failure.op_index}]
+            )
+        )
+        return
     print(json.dumps(["models", [model_snapshot(model) for model in models]]))
 
 

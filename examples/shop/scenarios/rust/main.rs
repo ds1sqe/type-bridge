@@ -49,15 +49,36 @@ fn model_snapshot(
     )
 }
 
+fn model_answer(models: Vec<OrderLine>) -> Result<Value, Box<dyn std::error::Error>> {
+    let snapshots = models
+        .into_iter()
+        .map(|model| {
+            let deleted = model.deleted();
+            model_snapshot(model, deleted)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(json!(["models", snapshots]))
+}
+
+type PaymentAndStock = (statements::WriteOne<Account>, statements::WriteOne<Listing>);
+
 async fn race(
     db: &Connection<AppSchema>,
+    first: Option<&PaymentAndStock>,
     statement: Rows<OrderLine, Write, AppSchema>,
-) -> Result<Vec<OrderLine>, Box<dyn std::error::Error>> {
+    racing: bool,
+) -> Result<Value, Box<dyn std::error::Error>> {
     for attempt in 1..=20 {
-        eprintln!("attempt");
+        if racing {
+            eprintln!("attempt");
+        }
         let mut tx = db.write_transaction().await?;
+        if let Some((pay, take)) = first {
+            tx.stage(pay.clone())?;
+            tx.stage(take.clone())?;
+        }
         let bought = tx.stage(statement.clone())?;
-        if attempt == 1 {
+        if racing && attempt == 1 {
             println!("ready");
             io::stdout().flush()?;
             let mut line = String::new();
@@ -67,9 +88,10 @@ async fn race(
             }
         }
         match tx.commit().await {
-            Ok(()) => return Ok(bought.result()?),
+            Ok(()) => return model_answer(bought.result()?),
             Err(error)
-                if attempt < 20
+                if racing
+                    && attempt < 20
                     && error.retry_safe()
                     && matches!(
                         error.failure(),
@@ -81,7 +103,19 @@ async fn race(
             {
                 continue;
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => {
+                if let Some(
+                    failure @ Failure::Rejected {
+                        reason: Reason::Unique,
+                        op_index,
+                        ..
+                    },
+                ) = error.failure()
+                {
+                    return Ok(json!(["failure", {"code": failure.code(), "op_index": op_index}]));
+                }
+                return Err(error.into());
+            }
         }
     }
     unreachable!("the last attempt returns")
@@ -92,22 +126,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = env::args().skip(1);
     let name = arguments.next();
     let buyer = arguments.next().ok_or("Missing buyer")?;
-    let statement = match name.as_deref() {
-        Some("buys_a_coke") => statements::buys_a_coke(&buyer),
-        Some("cancels_an_order") => statements::cancels_an_order(&buyer),
+    let (first, statement) = match name.as_deref() {
+        Some("buys_a_coke") => (None, statements::buys_a_coke(&buyer)),
+        Some("cancels_an_order") => (None, statements::cancels_an_order(&buyer)),
+        Some("checks_out_a_coke") => {
+            let (pay, take, order) = statements::checks_out_a_coke(&buyer);
+            (Some((pay, take)), order)
+        }
         name => return Err(format!("Missing statement {name:?}").into()),
     };
     let output = match arguments.next().as_deref() {
         Some("plans") => {
-            let program = type_bridge::__steps::program::<AppSchema>(&statement.__statement().0)?;
+            let mut steps = Vec::new();
+            if let Some((pay, take)) = first {
+                steps.extend([pay.__statement().0, take.__statement().0]);
+            }
+            steps.push(statement.__statement().0);
             let mut plans = Vec::new();
-            for plan in program.plans() {
-                plans.push(
-                    plan.canonical_bytes()?
-                        .iter()
-                        .map(|b| format!("{b:02x}"))
-                        .collect::<String>(),
-                );
+            for step in steps {
+                let program = type_bridge::__steps::program::<AppSchema>(&step)?;
+                for plan in program.plans() {
+                    plans.push(
+                        plan.canonical_bytes()?
+                            .iter()
+                            .map(|b| format!("{b:02x}"))
+                            .collect::<String>(),
+                    );
+                }
             }
             json!(plans)
         }
@@ -134,19 +179,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ),
                 _ => return Err("Expected plans, direct or proxy".into()),
             };
-            let models = if arguments.next().as_deref() == Some("race") {
-                race(&db, statement).await?
+            let racing = arguments.next().as_deref() == Some("race");
+            if racing || first.is_some() {
+                race(&db, first.as_ref(), statement, racing).await?
             } else {
-                db.write(statement).await?
-            };
-            let snapshots = models
-                .into_iter()
-                .map(|model| {
-                    let deleted = model.deleted();
-                    model_snapshot(model, deleted)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            json!(["models", snapshots])
+                model_answer(db.write(statement).await?)?
+            }
         }
     };
     println!("{output}");

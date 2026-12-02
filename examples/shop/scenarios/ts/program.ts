@@ -22,10 +22,15 @@ function modelSnapshot(model: CompleteFacet<string>) {
 
 const [name, buyer, route, mode] = process.argv.slice(2);
 if (!Object.hasOwn(statements, name!)) throw new Error(`Missing statement ${name}`);
-const statement = statements[name as keyof typeof statements](buyer!);
+const action = statements[name as keyof typeof statements](buyer!);
+const [first, statement] = "length" in action
+  ? [[action[0], action[1]], action[2]] as const
+  : [[], action] as const;
 if (route === "plans") {
-  const recorder = statement as unknown as { program(): { planBytes(): Uint8Array[] } };
-  const plans = recorder.program().planBytes();
+  const plans = [...first, statement].flatMap(step => {
+    const recorder = step as unknown as { program(): { planBytes(): Uint8Array[] } };
+    return recorder.program().planBytes();
+  });
   console.log(JSON.stringify(plans.map(bytes => Buffer.from(bytes).toString("hex"))));
 } else {
   const env = process.env;
@@ -35,14 +40,16 @@ if (route === "plans") {
         env.TYPEDB_ADDRESS!, env.TYPE_BRIDGE_SDK_WRITES_DIRECT_DATABASE!,
         { username: env.TYPEDB_USERNAME!, password: env.TYPEDB_PASSWORD!, httpPort: Number(env.TYPEDB_HTTP_PORT) },
       ));
+  const racing = mode === "race";
   try {
     async function race() {
       for (let attempt = 1; ; attempt++) {
-        console.error("attempt");
+        if (racing) console.error("attempt");
         try {
           const [models] = await database.write(tx => {
+            for (const step of first) tx.stage<unknown>(step);
             const bought = tx.stage(statement);
-            if (attempt === 1) {
+            if (racing && attempt === 1) {
               writeSync(1, "ready\n");
               const line = new Uint8Array(1);
               if (readSync(0, line, 0, 1, null) !== 1 || line[0] !== 10) throw Error("race release missing");
@@ -51,15 +58,19 @@ if (route === "plans") {
           });
           return models;
         } catch (error) {
-          if (!(error instanceof TypeBridgeError && error.failure?.reason === "conflict" && error.retrySafe) || attempt === 20) throw error;
+          if (!racing || !(error instanceof TypeBridgeError && error.failure?.reason === "conflict" && error.retrySafe) || attempt === 20) throw error;
         }
       }
     }
-    const models = mode === "race" ? await race() : await database.write(statement);
+    const models = racing || first.length ? await race() : await database.write(statement);
     console.log(JSON.stringify(["models", models.map(modelSnapshot)]));
   } catch (error) {
-    if (!(error instanceof Error && "code" in error)) throw error;
-    console.error(error.code, error.message);
-    process.exitCode = 1;
+    if ((racing || first.length) && error instanceof TypeBridgeError && error.failure?.reason === "unique") {
+      console.log(JSON.stringify(["failure", { code: error.failure.code, op_index: error.failure.opIndex }]));
+    } else {
+      if (!(error instanceof Error && "code" in error)) throw error;
+      console.error(error.code, error.message);
+      process.exitCode = 1;
+    }
   }
 }

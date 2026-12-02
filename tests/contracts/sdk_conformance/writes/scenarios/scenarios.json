@@ -126,8 +126,9 @@
       }
     },
     "a_checkout_that_fails_at_the_end": {
-      "statement": "buys_a_coke",
+      "statement": "checks_out_a_coke",
       "cast": ["jack", "danial"],
+      "race": true,
       "given": "Jack has already bought a Coke.",
       "when": "Jack reuses his order key while Danial checks out. Each pays, takes a unit and writes an order in one transaction.",
       "then": "Danial buys his Coke. Jack’s failed checkout costs him nothing.",
@@ -143,10 +144,13 @@
           "insert (buyer: $jack, product: $coke, seller: $store) isa order-line, has order-id \"jacks-coke\", has quantity 1, has placed-at 2026-12-02T09:00:00;"
         ]
       ],
-      "answer": "Danial receives an order. Jack receives a duplicate-key failure.",
-      "state": "Stock plus ordered units and balances plus charges equal their starting totals. Every order has its unit and its charge. Nothing is negative.",
+      "answer": {"winners": 1, "refused": "jack", "failure": {"code": "CNT9", "op_index": 2}},
+      "state": {
+        "balances": {"winner": 81, "loser": 81},
+        "prior_order": "jacks-coke",
+        "shelf": [{"store": "b-bay", "item": "coke", "stock": 28}]
+      },
       "waiting": {
-        "scenario": "phase 3: racers of all four SDKs",
         "c.plan_bytes": "C lookup rebase: get uses exact isa! for keys"
       }
     },
