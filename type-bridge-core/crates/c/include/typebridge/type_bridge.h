@@ -2634,10 +2634,10 @@ type_bridge_plan_step_set(type_bridge_plan_builder_t *builder, uint32_t thing,
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_delete(type_bridge_plan_builder_t *builder, uint32_t thing,
                              tb_step_t *out_step);
-/* insert_rows inserts (put 0) or puts (put 1) one thing per row of literal
- * step values, row_count rows of field_count cells, a cell of
- * TYPE_BRIDGE_PLAN_STEP_NO_VALUE omitting its field; it is a statement of
- * its own, answering the models in row order. */
+/* insert_rows inserts (put 0) or puts (put 1) row_count rows of field_count
+ * literal cells. TYPE_BRIDGE_PLAN_STEP_NO_VALUE omits its field. This
+ * standalone statement answers inserts in input order. A put answers each
+ * matched or inserted model once. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_insert_rows(type_bridge_plan_builder_t *builder, uint32_t type,
                                   uint8_t put, const uint32_t *fields, size_t field_count,

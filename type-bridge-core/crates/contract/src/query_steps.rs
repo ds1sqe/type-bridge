@@ -446,7 +446,7 @@ enum Stage {
         player: Thing,
         unlink: bool,
     },
-    /// One thing per row of literal fields; a statement of its own.
+    /// A standalone insert or put over literal rows.
     CreateRows {
         thing: Thing,
         put: bool,
@@ -748,8 +748,8 @@ pub fn insert_many(type_id: TypeId, rows: Vec<Vec<(OwnsFactId, Value)>>) -> Step
     create_rows(type_id, false, rows)
 }
 
-/// [`insert_many`] as TypeQL `put`: each row's thing unless an equal one
-/// exists.
+/// Put each row of literal fields and answer every distinct model matched
+/// or inserted across the rows.
 #[must_use]
 pub fn put_many(type_id: TypeId, rows: Vec<Vec<(OwnsFactId, Value)>>) -> Step {
     create_rows(type_id, true, rows)
@@ -930,9 +930,8 @@ pub enum Models {
         /// Its declared type.
         type_id: TypeId,
     },
-    /// One created thing per bound row (`PlanBuilder::bind_model_rows`),
-    /// fetched in place, in row order: build it with
-    /// `PlanBuilder::build_plans`.
+    /// Models fetched from a standalone bulk write. Build the bound rows
+    /// with `PlanBuilder::build_step_row_models`.
     Rows {
         /// The created binding.
         thing: BindingId,

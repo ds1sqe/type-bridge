@@ -3352,7 +3352,7 @@ async fn step_transaction_item_budget_rolls_back_the_whole_stack() {
             identical,
             1,
             Some(1),
-            Some((vec![6], (1, 0))),
+            Some((vec![1], (1, 0))),
         ),
         ("value step cap", counts(), 2, Some(1), None),
         ("plain plan cap", counts(), 1, None, None),
@@ -4189,19 +4189,19 @@ async fn step_programs_execute_in_the_callers_transaction_context() {
 }
 
 /// `insert_many` answers one model per row, in row order, with one
-/// statement per field shape; `put_many` of the same rows inserts nothing
-/// more and answers them again; no rows answer no models and send nothing.
+/// statement per field shape. A put answers each distinct model. Empty
+/// inputs answer no models and send nothing.
 /// Alike directly, borrowed and over the proxy.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
-async fn step_rows_insert_and_put_one_model_per_row_on_every_target() {
+async fn step_rows_inserts_in_order_and_puts_distinct_models_on_every_target() {
     use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
     use type_bridge_contract::query_steps::{Value, insert_many, put_many};
     use type_bridge_contract::schema::OwnsFactId;
     use type_bridge_orm::QueryExecutionResourceLimits;
     use type_bridge_orm::step_program::{StepOutcome, StepProgram};
     if !staged_live::given_rows_supported(
-        "step_rows_insert_and_put_one_model_per_row_on_every_target",
+        "step_rows_inserts_in_order_and_puts_distinct_models_on_every_target",
     )
     .await
     {
@@ -4250,7 +4250,8 @@ async fn step_rows_insert_and_put_one_model_per_row_on_every_target() {
         )
         .unwrap()["rows"]
             .clone();
-        rows.as_array()
+        let mut result = rows
+            .as_array()
             .unwrap()
             .iter()
             .map(|row| {
@@ -4260,7 +4261,11 @@ async fn step_rows_insert_and_put_one_model_per_row_on_every_target() {
                     .find(|id| cells.contains(&serde_json::json!(id)))
                     .unwrap_or("?")
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        if !std::ptr::eq(program, &inserted) {
+            result.sort_unstable();
+        }
+        result
     };
     let ordered = ["N1", "N2", "N3"];
     let new_items = r#"match $i isa item, has stock 1, has item-id $id; $id like "^N"; select $i;"#;
@@ -4308,7 +4313,7 @@ async fn step_rows_insert_and_put_one_model_per_row_on_every_target() {
             assert_eq!(row_count(db, new_items).await, 3);
         }
     }
-    // Equal rows of a put put one thing, answered at each of its rows.
+    // Equal rows of a put answer one model.
     let repeated = program(put_many(
         item.clone(),
         vec![row("D1", None), row("D1", None), row("N1", Some(5))],
@@ -4318,32 +4323,23 @@ async fn step_rows_insert_and_put_one_model_per_row_on_every_target() {
         .write_step(&repeated, limits())
         .await
         .expect("direct");
-    assert_eq!(ids(&direct, &repeated, &outcome), ["D1", "D1", "N1"]);
+    assert_eq!(ids(&direct, &repeated, &outcome), ["D1", "N1"]);
     let mut tx = borrowed.transaction(TransactionOptions::default());
     let staged = repeated.stage(&mut tx, limits()).expect("staged");
     tx.commit().await.expect("borrowed commit");
     assert_eq!(
         ids(&borrowed, &repeated, &staged.outcome().expect("answer")),
-        ["D1", "D1", "N1"]
+        ["D1", "N1"]
     );
     let (mut remote, _) = sdk_transaction(&proxy, false);
     let staged = repeated
         .stage(&mut remote, limits())
         .expect("staged over the proxy");
     remote.commit().await.expect("proxy commit");
-    let cells = type_bridge_orm::step_rows::step_rows(
-        &repeated,
-        &staged.outcome().expect("answer"),
-        Some(type_bridge_orm::step_rows::RowModels {
-            installed: &installed,
-            registry: &registry,
-            origin: type_bridge_orm::ProjectedQueryOrigin::for_database(&proxied),
-        }),
-    )
-    .unwrap()["rows"]
-        .clone();
-    // Rows 0 and 1 are the one D1.
-    assert_eq!(cells[0][0][1], cells[1][0][1], "{cells:#}");
+    assert_eq!(
+        ids(&proxied, &repeated, &staged.outcome().expect("answer")),
+        ["D1", "N1"]
+    );
     for db in [&direct, &borrowed, &proxied] {
         assert_eq!(row_count(db, d1).await, 1);
     }
@@ -4542,8 +4538,7 @@ entity reading, owns at, owns weight;";
     let durable = row_count(&db, "match $r isa reading; select $r;").await;
     drop_database(db).await;
     assert_eq!(durable, 1);
-    assert_eq!(answered.as_array().unwrap().len(), 2);
-    assert_eq!(answered[0], answered[1]);
+    assert_eq!(answered.as_array().unwrap().len(), 1);
 }
 
 /// A schema function taking a thing reads the step's thing as its

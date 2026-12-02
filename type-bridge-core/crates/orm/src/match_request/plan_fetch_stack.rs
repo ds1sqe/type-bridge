@@ -317,8 +317,8 @@ fn build_fetch_stack(
 }
 
 /// Prepare complete authored bulk model results for precommit group publication.
-/// The core retains the chunk correlation evidence and restores original input
-/// order before issuing one model proof. Stage this with Transaction::stage_plan_fetch.
+/// The core merges all chunks before issuing one model proof. Stage this
+/// with Transaction::stage_plan_fetch.
 pub fn build_bulk_plan_fetch_stack(
     registry: &DescriptorRegistry,
     plans: type_bridge_contract::query_plan::BuiltPlans,
@@ -1491,8 +1491,7 @@ impl PlanFetchStack {
         let super::MatchResult::Rows { rows } = result.for_request(&request)? else {
             unreachable!("single fetch model result")
         };
-        // A document per input row; equal rows of a put share one model,
-        // the result's rows following the documents' first IIDs.
+        // Each document refers to its model in first-seen IID order.
         let mut first = BTreeMap::new();
         let model_rows = documents
             .iter()

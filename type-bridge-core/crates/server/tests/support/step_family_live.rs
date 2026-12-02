@@ -1400,3 +1400,91 @@ async fn step_answer_reads_keep_fixed_rows() {
     }
     each_route(check).await;
 }
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn step_put_answers_each_matched_or_inserted_thing_once() {
+    use type_bridge_contract::{
+        query_steps::{Value, put, put_many},
+        schema::OwnsFactId,
+    };
+
+    each_route(async |r| {
+        r.db.execute_raw(
+            r#"insert $x isa organisation, has name "B"; $y isa organisation, has name "B";"#,
+            TxType::Write,
+        )
+        .await
+        .unwrap();
+        let org = ty("organisation");
+        let name = OwnsFactId::new(ty("party"), attr("name")).unwrap();
+        let literal = |s: &str| Value::literal(super::text(s).unwrap());
+        let row = |value| vec![(name.clone(), value)];
+        let batch =
+            |names: &[&str]| put_many(org.clone(), names.iter().map(|s| row(literal(s))).collect());
+        let iids = |rows: Json| {
+            let mut iids = rows["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row[0][1].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>();
+            iids.sort_unstable();
+            assert!(iids.windows(2).all(|pair| pair[0] != pair[1]));
+            iids
+        };
+        let write = async |step| iids(r.run(step, TransactionKind::Write).await.unwrap());
+        let stored = async || {
+            iids(
+                r.run(Thing::exact(org.clone()).step(), TransactionKind::Read)
+                    .await
+                    .unwrap(),
+            )
+        };
+        let dup = stored().await;
+        assert_eq!(dup.len(), 2);
+        let person = Thing::get(ty("person"), attr("code"), literal("B"));
+        for step in [
+            put(org.clone(), row(literal("B")), vec![]).0,
+            put(org.clone(), row(person.field(attr("code"))), vec![]).0,
+            batch(&["B"]),
+        ] {
+            assert_eq!(write(step).await, dup);
+            assert_eq!(stored().await, dup);
+        }
+        let mixed = write(batch(&["fresh", "B"])).await;
+        assert_eq!(mixed.len(), 3);
+        assert!(dup.iter().all(|iid| mixed.contains(iid)));
+        assert_eq!(stored().await, mixed);
+        assert_eq!(
+            staged_live::row_count(
+                r.db,
+                r#"match $o isa organisation, has name "fresh"; select $o;"#
+            )
+            .await,
+            1
+        );
+
+        let repeated = write(batch(&["a", "a"])).await;
+        assert_eq!(repeated.len(), 1);
+        assert!(!mixed.contains(&repeated[0]));
+        assert_eq!(
+            staged_live::row_count(
+                r.db,
+                r#"match $o isa organisation, has name "a"; select $o;"#
+            )
+            .await,
+            1
+        );
+        let mut all = mixed;
+        all.extend(repeated);
+        all.sort_unstable();
+        assert_eq!(stored().await, all);
+
+        // The empty pattern in a separate field group also matches both Bs.
+        let overlapping = put_many(org.clone(), vec![vec![], row(literal("B"))]);
+        assert_eq!(write(overlapping).await, all);
+        assert_eq!(stored().await, all);
+    })
+    .await;
+}

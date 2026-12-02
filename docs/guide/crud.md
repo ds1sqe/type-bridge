@@ -25,11 +25,12 @@ counts matching people. See [queries and predicates](queries.md) for joins and w
 ## Batches
 
 An entity whose ownerships are all scalar accepts a list of its exact generated
-model. The returned models follow input order. For example:
+model. Inserts return models in input order. Puts return each distinct matched
+or inserted model once. For example:
 
 ```python
 rows = db.write(Person.put([Person(person_id="grace", age=45), Person(person_id="lin", age=32)]))
-assert [person.person_id.value for person in rows] == ["grace", "lin"]
+assert sorted(person.person_id.value for person in rows) == ["grace", "lin"]
 ```
 
 ## Caller-owned transactions

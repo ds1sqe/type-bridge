@@ -666,18 +666,18 @@ plan like any other:
   `insert`, `put`, `select`, `cross`, `first`, `one`, `count`, `exists` and
   `reduce`. `plan(steps)` joins steps: their stages run in order and the
   last step is the result.
-- `insert_many(type, rows)` and `put_many(type, rows)` insert or put one
-  thing per row of literal fields and answer their models in row order:
-  one statement per field shape and chunk of at most 4096 rows, listed by
-  `explain()`. They are a statement of their own: joined with another
-  step, narrowed or counted they are `query_plan_step_rows_alone`, and a
-  field that is not a literal is `query_plan_step_rows_literal`. Equal
-  rows of a `put_many` (and of a typed bulk put) put one thing, answered
-  at each input position. TypeDB stores IANA zone names in their canonical
+- `insert_many(type, rows)` and `put_many(type, rows)` take rows of literal
+  fields. Inserts answer one model per input row in order. Puts answer each
+  distinct matched or inserted model once. Both run one statement per field
+  shape and chunk of at most 4096 rows, listed by `explain()`. Joining
+  either with another step, narrowing it or counting it raises
+  `query_plan_step_rows_alone`. A nonliteral field raises
+  `query_plan_step_rows_literal`. The legacy typed bulk put answers at
+  each input position. TypeDB stores IANA zone names in their canonical
   spelling, so `europe/amsterdam` and `Europe/Amsterdam` at the same
   instant and effective offset share a put result. A row with an invalid
-  zone offset fails the whole write in either input order. Different zones at one instant remain
-  distinct in both the put and its answer. TypeDB also stores `0.0` and
+  zone offset fails the whole write in either input order. Different zones
+  at one instant remain distinct in both the put and its answer. TypeDB also stores `0.0` and
   `-0.0` separately. An empty input answers no models without provider work.
 
 The steps fix the rows. Their model columns (including optional models),

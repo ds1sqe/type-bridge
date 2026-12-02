@@ -319,8 +319,8 @@ A required list given no values is refused with `missing_required_member`
 at that field before any I/O.
 
 For concrete entities with only scalar fields (including inherited fields),
-pass literal rows to a standalone write. The returned models follow input
-order. Equal `put_many` rows return the same model at each position, and an
+pass literal rows to a standalone write. `insert_many` returns models in input
+order. `put_many` returns each distinct matched or inserted model once. An
 empty input returns an empty vector.
 
 ```rust

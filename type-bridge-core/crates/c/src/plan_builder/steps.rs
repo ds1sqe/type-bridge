@@ -571,11 +571,11 @@ pub unsafe extern "C" fn type_bridge_plan_step_set(
     }
 }
 
-/// Insert (`put` 0) or put (`put` 1) one thing of the registered type per
-/// row: `values` holds `row_count` rows of `field_count` step values, one
+/// Insert (`put` 0) or put (`put` 1) rows of the registered type.
+/// `values` holds `row_count` rows of `field_count` step values, one
 /// per field, and TYPE_BRIDGE_PLAN_STEP_NO_VALUE omits that field from its
-/// row. The values are literals; the statement is one of its own and
-/// answers the models in row order.
+/// row. This standalone statement takes literal values. Insert answers in
+/// input order. Put answers each matched or inserted model once.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn type_bridge_plan_step_insert_rows(

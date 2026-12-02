@@ -152,7 +152,7 @@ impl BuiltPlans {
     }
 
     /// The input positions a put repeats, each with the position of the
-    /// first equal row, whose answer it shares: equal rows put one thing.
+    /// first equal row, for callers that restore input positions.
     #[must_use]
     pub fn bulk_aliases(&self) -> &[(usize, usize)] {
         &self.aliases

@@ -1678,6 +1678,39 @@ impl PlanBuilder {
         selection: BuildSelection<'_>,
         limits: crate::split::SplitLimits,
     ) -> Result<BuiltPlans, Diagnostic> {
+        self.split_plans(schema, semantics, selection, limits, |_| {})
+    }
+
+    /// Fetch the models of a step over literal rows. A put selects its
+    /// distinct things before the fetch in each split statement.
+    pub fn build_step_row_models(
+        &self,
+        schema: &DeclaredSchema,
+        semantics: ManagedSemanticSchemaFingerprint,
+        thing: BindingId,
+        roles: Vec<DocumentRole>,
+    ) -> Result<BuiltPlans, Diagnostic> {
+        self.split_plans(
+            schema,
+            semantics,
+            BuildSelection::Model(&ThingDocument::new(thing, roles)),
+            crate::split::SplitLimits::CANONICAL,
+            |base| {
+                if matches!(base.stages.as_slice(), [Stage::Put { .. }]) {
+                    base.select(vec![thing]).distinct();
+                }
+            },
+        )
+    }
+
+    fn split_plans(
+        &self,
+        schema: &DeclaredSchema,
+        semantics: ManagedSemanticSchemaFingerprint,
+        selection: BuildSelection<'_>,
+        limits: crate::split::SplitLimits,
+        project_rows: impl FnOnce(&mut Self),
+    ) -> Result<BuiltPlans, Diagnostic> {
         let finish = |builder: &Self| builder.build_selected(schema, semantics.clone(), selection);
         let Some((thing, groups)) = &self.bulk_model else {
             return finish(self).map(BuiltPlans::single);
@@ -1699,6 +1732,7 @@ impl PlanBuilder {
         base.bulk_model = None;
         base.bulk_inputs = false;
         base.implicit_inputs = false;
+        project_rows(&mut base);
         let empty = finish(&base)?;
         let documents = empty.fetch_document_shape().is_some();
         if !documents
@@ -1727,7 +1761,7 @@ impl PlanBuilder {
                 "generated bulk writes require scalar ownerships",
             ));
         }
-        // Equal rows of a put put one thing: each repeat shares its answer.
+        // Run each distinct put pattern once. Positional callers share its answer.
         let (groups, aliases) = if matches!(&self.stages[0], Stage::Put { .. }) {
             let (groups, aliases) = super::bulk::distinct_bulk_rows(groups);
             (Arc::new(groups), aliases)

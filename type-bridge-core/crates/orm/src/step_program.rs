@@ -184,15 +184,8 @@ impl StepProgram {
                 let roles = crate::match_request::plan_fetch_stack::model_document_roles(
                     &registry, &authority, &type_id,
                 )?;
-                builder.fetch_held(thing, roles);
-                // One statement per field shape and chunk of rows; the
-                // models come back in row order.
-                let plans = builder.build_plans(
-                    authority.declared(),
-                    semantics,
-                    false,
-                    type_bridge_contract::split::SplitLimits::CANONICAL,
-                )?;
+                let plans =
+                    builder.build_step_row_models(authority.declared(), semantics, thing, roles)?;
                 let stack = crate::match_request::build_bulk_plan_fetch_stack(
                     &registry,
                     plans,

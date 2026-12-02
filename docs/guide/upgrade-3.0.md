@@ -123,7 +123,7 @@ handle the list of matches.
 | Plain model and descriptor constructors | Construct `Employee(code="E")`. Use `model_validate`, `model_dump` and `model_dump_json` for application data. Use the generated create, reference, snapshot and archive codecs for interoperable records. Load a stored model with `decode_snapshot`. |
 | `Model.manager(db)`, keyword filters and attribute owner lookups | Put the predicate on its owner, as in `Employee.where(Employee.code == "E")`. Fire the binding or its `first()`, `count()` or `exists()` with `db.read(...)`. For a key use `db.read(Employee.get("E"))`. |
 | `get_by_iid` and IID-list filters | Use `db.read(Employee.where(Employee.iid == iid).first())`. Loaded and selected IIDs use the same `type_bridge.Iid`. For an ordered list of lookups, stage one statement per IID in input order. |
-| Manager `insert`, `put`, `insert_many`, `put_many`, `WriteResult` and `BatchWriteResult` | Use `db.write(Employee.insert(code="E"))`. Raw scalar keywords yield one model. Attribute operands and player bindings yield model rows. For an entity whose ownerships are all scalar, `db.write(Company.put([Company(cid="C")]))` returns models in input order. |
+| Manager `insert`, `put`, `insert_many`, `put_many`, `WriteResult` and `BatchWriteResult` | Use `db.write(Employee.insert(code="E"))`. Raw scalar keywords yield one model. Attribute operands and player bindings yield model rows. For an entity whose ownerships are all scalar, `db.write(Company.put([Company(cid="C")]))` returns each distinct matched or inserted model once. |
 | Instance updates, filtered mutations and returning deletes | Bind the target, then fire `target.set(n=3)`, `target.set(nick=None)` or `target.delete()`. A delete returns pre-delete snapshots. Use `target.delete().count()` for the row count. Stage separate assignments for heterogeneous targets. |
 | Manager hooks, `CrudEvent`, `CrudHook` and hook cancellation | Run application validation before staging and post-commit work after successful block exit. |
 | `Model.query(db)`, `QuerySession`, `BoundVar`, `match` and `require` | Create a binding per variable. Join with a role predicate such as `SpecialDeal.seller == employees`. Use a generated scalar schema function directly in a predicate or a selection. |
@@ -478,7 +478,7 @@ A Rust literal insert answers the model itself
 The following rules apply to manager writes. A standalone Rust step
 `Model::put(..)` returns all matching models in a vector.
 In TypeScript, `db.write(Model.put(row))` also returns all matching models.
-An array of rows uses the bulk write path, which can refuse an ambiguous match.
+A put with an array of rows returns a flat list of distinct matched or inserted models.
 
 Manager `put` on a model without a key is TypeQL `put` of the whole given
 pattern: every supplied field value and, for relations, every supplied role

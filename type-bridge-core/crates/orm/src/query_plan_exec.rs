@@ -700,9 +700,8 @@ fn staged_value_unserializable() -> Diagnostic {
 }
 
 /// An answer kind must match the validated plan.
-/// Resolve one authored call's committed answers, correlating bulk documents
-/// with canonical input values and restoring original input order. Every SDK
-/// uses this function; no binding assumes provider ordering.
+/// Merge the answers of a split call. Distinct model selections use the IID
+/// across chunks. Positional writes use the input correlation and aliases.
 ///
 /// # Errors
 /// Refuses incomplete, extra, mismatched or malformed bulk answers.
@@ -761,6 +760,31 @@ pub fn merge_plan_answers(
             total = total.checked_add(*count).ok_or_else(bad)?;
         }
         return Ok(Arc::new(PlanAnswer::Matched(total)));
+    }
+    // A distinct selection applies across field shapes and chunks as well.
+    if plans
+        .projection_plan()
+        .pipeline()
+        .contains(&Stage::Distinct)
+    {
+        let mut models = BTreeMap::new();
+        for answer in answers {
+            let PlanAnswer::Documents(documents) = answer.as_ref() else {
+                return Err(bad());
+            };
+            for document in documents {
+                let iid = document["_iid"].as_str().ok_or_else(bad)?;
+                if models
+                    .insert(iid, document)
+                    .is_some_and(|previous| previous != document)
+                {
+                    return Err(bad());
+                }
+            }
+        }
+        return Ok(Arc::new(PlanAnswer::Documents(
+            models.into_values().cloned().collect(),
+        )));
     }
     let count = chunks
         .clone()
