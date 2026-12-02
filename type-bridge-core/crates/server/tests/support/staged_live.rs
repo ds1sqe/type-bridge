@@ -61,6 +61,7 @@ pub struct LivePolicy {
     pub execution_timeout: Option<type_bridge_orm::QueryTimeout>,
     pub answer_limits: Option<type_bridge_orm::QueryExecutionResourceLimits>,
     pub withhold_next_reply: Arc<AtomicBool>,
+    pub record_writes_only: bool,
     pub commits: Arc<Mutex<Vec<CommitRecord>>>,
 }
 
@@ -135,6 +136,11 @@ impl Interceptor for LivePolicy {
         outcome: &'a CommitOutcome<'a>,
         _ctx: &'a RequestContext,
     ) -> Pin<Box<dyn Future<Output = Result<(), InterceptError>> + Send + 'a>> {
+        if self.record_writes_only
+            && outcome.kind() != type_bridge_orm::session::staged::TransactionKind::Write
+        {
+            return Box::pin(async { Ok(()) });
+        }
         self.commits.lock().expect("commits").push((
             outcome.committed(),
             outcome.code().to_owned(),

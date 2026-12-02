@@ -1313,6 +1313,34 @@ def shop_target(target: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def race_trace(lines: list[str]) -> tuple[list[dict], int]:
+    """Group provider write results at each native commit; the driver names a retry's cause."""
+    commits = []
+    writes = []
+    peak = 1
+    for line in lines:
+        if line.startswith("conflict "):
+            _, code, attempt = line.split()
+            peak = max(peak, int(attempt) + 1)
+            if commits:
+                commits[-1]["conflict"] = code
+        elif line.startswith("{"):
+            event = json.loads(line)
+            fields = event.get("fields", {})
+            if (
+                event.get("name") == "type_bridge.io.provider"
+                and fields.get("writes")
+                and "outcome" in fields
+            ):
+                writes.append(fields["fingerprint"])
+            elif event.get("name") == "type_bridge.plan.commit" and "outcome" in fields:
+                commits.append({"writes": writes, "outcome": fields["outcome"]})
+                writes = []
+    if writes:
+        raise ValueError("provider writes have no commit outcome")
+    return commits, peak
+
+
 async def race_buyers(
     programs: WritesPrograms,
     cast: list[tuple[str, str]],
@@ -1327,6 +1355,8 @@ async def race_buyers(
     async def buy(sdk: str, buyer: str) -> dict[str, Any]:
         command, cwd, extra = programs[sdk]
         settings = environment | extra | (capture if (sdk, buyer) == cast[0] else {})
+        if route == "direct":
+            settings["RUST_LOG"] = "type_bridge.io=debug,type_bridge.plan=debug"
         result: dict[str, Any] = {"sdk": sdk, "packer" if packing else "buyer": buyer}
         with tempfile.TemporaryFile() as errors:
             process = None
@@ -1349,11 +1379,22 @@ async def race_buyers(
                     if await process.stdout.readline() != b"ready\n":
                         raise RunnerError("racer stopped before release")
                     await ready.wait()
-                    output, _ = await process.communicate(b"\n")
+                    assert process.stdin is not None
+                    process.stdin.write(b"\n")
+                    result["release_ns"] = time.monotonic_ns()
+                    process.stdin.close()
+                    replies = []
+                    async for line in process.stdout:
+                        if not replies:
+                            result["first_answer_ns"] = time.monotonic_ns()
+                        if not line.endswith(b"\n"):
+                            raise RunnerError("incomplete racer answer")
+                        replies.append(json.loads(line))
+                    await process.wait()
                     if process.returncode:
                         raise RunnerError(f"racer exited {process.returncode}")
                     if packing:
-                        claims = [json.loads(line) for line in output.splitlines()]
+                        claims = replies
                         if not claims:
                             raise RunnerError("missing final claim")
                         result["stopped"] = claims.pop()
@@ -1370,7 +1411,7 @@ async def race_buyers(
                             models.extend(claim[1])
                         result["answer"] = ["models", models]
                     else:
-                        result["answer"] = json.loads(output)
+                        (result["answer"],) = replies
             except (
                 OSError,
                 TimeoutError,
@@ -1388,17 +1429,16 @@ async def race_buyers(
                     await process.communicate()
             errors.seek(0)
             lines = errors.read().decode(errors="replace").splitlines()
-            attempts: list[int] = []
-            for line in lines:
-                if line == "attempt":
-                    attempts.append(1)
-                elif line == "retry" and attempts:
-                    attempts[-1] += 1
-            result["attempts"] = max(attempts, default=0)
-            if packing:
-                result["claim_attempts"] = attempts
+            try:
+                commits, result["attempts"] = race_trace(lines)
+                if route == "direct":
+                    result["commits"] = commits
+            except (ValueError, TypeError, KeyError) as error:
+                result.update(error=f"invalid racer trace: {error}", attempts=0)
             if "error" in result:
-                detail = "\n".join(line for line in lines if line not in ("attempt", "retry"))
+                detail = "\n".join(
+                    line for line in lines if not line.startswith(("{", "conflict "))
+                )
                 if detail:
                     result["error"] += ": " + detail[-2000:]
         return result
@@ -1450,6 +1490,8 @@ def run_shop_race(
         (observed,) = fixture["observed"].values()
         for route, result in results.items():
             result["after"] = observed[f"{route}_state"]
+            if route == "proxy":
+                result["exchanges"] = observed["proxy_commits"]
             # Store the shared observation once, with the first buyer.
             outputs[cast[0][0]][name].setdefault(route, {})[str(number)] = result
     server = typedb_version(environment)  # writes_fixture verified this pin for every round.

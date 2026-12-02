@@ -5,7 +5,7 @@ import sys
 import statements
 from shop_models import DirectConnectionPolicy, connect, connect_proxy
 
-from type_bridge import TypeBridgeError
+from type_bridge import TypeBridgeError, debug
 from type_bridge.model_values import Model
 from type_bridge.steps import Plan, StepConnection
 
@@ -41,8 +41,6 @@ def race[T](
     attempt = 0
     while True:
         attempt += 1
-        if racing:
-            print("attempt" if attempt == 1 else "retry", file=sys.stderr)
         try:
             with database.write() as tx:
                 for step in first:
@@ -60,6 +58,9 @@ def race[T](
                 or attempt == MAX_ATTEMPTS
             ):
                 raise
+            if os.environ.get("RUST_LOG"):
+                debug.flush()
+            print(f"conflict {error.failure.code} {attempt}", file=sys.stderr)
 
 
 def main() -> None:
@@ -101,7 +102,7 @@ def main() -> None:
                 if racing or first
                 else database.write(statement)
             )
-            print(json.dumps(["models", [model_snapshot(model) for model in models]]))
+            print(json.dumps(["models", [model_snapshot(model) for model in models]]), flush=True)
             if not (racing and packing and models):
                 return
             wait = False
@@ -113,6 +114,9 @@ def main() -> None:
             print(json.dumps(["failure", {"code": error.code}]))
             return
         raise
+    finally:
+        if racing and route == "direct":
+            debug.flush()
 
 
 if __name__ == "__main__":

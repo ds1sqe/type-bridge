@@ -101,18 +101,28 @@ for one. In the staged checkout, the same eight buyers pay first, take the last
 unit and write an order in one transaction. Only one buyer keeps the charge
 and gets an order. The other seven payments roll back when taking the unit
 returns `query_model_exactly_one`. Each race runs 14 rounds per route. Each round
-starts a fresh pair of databases and rotates the cast across SDKs. The runner releases the staged
-processes together. Each retries a conflict on a fresh transaction up to 21
-attempts. The first racer’s SDK report holds all answers and attempt counts
-with the fixture’s raw before and after reads. For purchases the comparer
-reconciles orders, stock and charges.
+starts a fresh pair of databases and rotates the cast across SDKs. The runner’s
+monotonic clock must place the last release before the first complete answer,
+including the first claim in a packer’s loop. For purchases the comparer
+reconciles orders, stock and charges against the fixture’s raw reads.
+
+On direct, each provider result, including a zero-row write, is evidence from
+the shared runtime one layer below the SDK driver, with no server attestation.
+Its fingerprint must match the expected statement in each attempt. A retry
+reports the binding’s conflict code and attempt number. The direct trace must
+show a failed commit followed by a fresh execution. The highest retry number
+plus one gives the peak attempts per claim (one with no retries), bounded at 21.
+The proxy records the outcome of each executed write. Subtracting its typed
+conflicts must leave one terminal exchange per buyer, or one per open order
+plus one final empty claim per packer. Each story must show a conflict on each
+route across the rounds.
 
 Eight packers each claim the oldest open order until an empty answer or
 a terminal error. The first claim waits for release. In a valid round each
 returned model matches a distinct raw order, all twenty orders are gone, and
 balances and stock are unchanged. If a proxy packer stops with `internal_failure`,
 the report cannot tell who deleted an unanswered order. Every SDK in that round
-waits on the core proxy fix. In all other rounds, each deleted order must have an
+waits on the core proxy fix, and the round gets no participation count. In all other rounds, each deleted order must have an
 answer. Once all its proxy rounds pass, an SDK's waiting cell fails with
 `now passes; remove waiting`.
 

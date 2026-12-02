@@ -1089,6 +1089,7 @@ async fn sdk_writes_fixture_serves_until_stopped() {
         }
         let policy = LivePolicy {
             vouch: true,
+            record_writes_only: race,
             ..LivePolicy::default()
         };
         let proxy = staged_live::proxy_with(
@@ -1130,10 +1131,15 @@ async fn sdk_writes_fixture_serves_until_stopped() {
             .lock()
             .expect("commits")
             .iter()
-            // A program retries a commit that lost a race (STC2); how many
-            // attempts lose depends on timing, so they are not recorded.
-            .filter(|(.., failure)| failure.as_deref() != Some("STC2"))
-            .map(|(committed, code, ..)| format!("{committed}:{code}"))
+            .filter_map(|(committed, code, _, failure)| {
+                if race {
+                    Some(failure.as_ref().unwrap_or(code).clone())
+                } else if failure.as_deref() == Some("STC2") {
+                    None
+                } else {
+                    Some(format!("{committed}:{code}"))
+                }
+            })
             .collect();
         observed.insert(
             (*binding).to_owned(),

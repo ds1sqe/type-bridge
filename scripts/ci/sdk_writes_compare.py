@@ -235,16 +235,12 @@ def order_model(order: dict, *, deleted: bool) -> dict:
     }
 
 
-def buying_round(story: dict, cast: list[tuple[str, str]], result: dict) -> str | None:
+def buying_round(story: dict, result: dict) -> str | None:
     racers = result["racers"]
-    if [(r["sdk"], r["buyer"]) for r in racers] != cast:
-        return "missing or incorrect racers"
     refusal = story["answer"].get("refusal")
     losing_answer = ["failure", {"code": refusal}] if refusal else ["models", []]
     winners = set()
     for racer in racers:
-        if "error" in racer or not 1 <= racer["attempts"] <= MAX_ATTEMPTS:
-            return f"{racer['buyer']} after {racer['attempts']} attempts: {racer.get('error', 'invalid attempt count')}"
         answer = racer["answer"]
         if answer == losing_answer:
             continue
@@ -299,15 +295,11 @@ def packing_round(
     if len(orders) != story["answer"]["open_orders"] or len(orders) != len(before["orders"]):
         return "wrong number of distinct open orders before packing"
     racers = result["racers"]
-    if [(r["sdk"], r["packer"]) for r in racers] != cast:
-        return "missing or incorrect packers"
 
     owners: dict[str, str] = {}
     proxy_failure = False
     for racer in racers:
         packer = racer["packer"]
-        if "error" in racer:
-            return f"{packer}: {racer['error']}"
         match named_answer(racer["answer"], result["keys"]):
             case ["models", list() as models]:
                 pass
@@ -329,13 +321,6 @@ def packing_round(
             proxy_failure = True
         elif racer["stopped"] != ["models", []]:
             return f"{packer} stopped with {racer['stopped']!r}"
-        attempts = racer["claim_attempts"]
-        if (
-            len(attempts) != len(models) + 1
-            or not all(1 <= n <= MAX_ATTEMPTS for n in attempts)
-            or max(attempts) != racer["attempts"]
-        ):
-            return f"{packer} reported invalid claim attempts"
     # A proxy delete can commit and lose its answer. The report cannot identify
     # who deleted an unanswered order, so every SDK in that round waits.
     if proxy_failure:
@@ -352,28 +337,129 @@ def check_order_rows(state: dict) -> None:
                 raise ValueError(f"order {order['order']} is missing {field}")
 
 
+def shop_shape(encoded: str) -> str:
+    """The shop steps parameterize their literals, so only the input rows vary by buyer."""
+    plan = json.loads(bytes.fromhex(encoded))
+    plan.pop("given_rows", None)
+    digest = hashlib.sha256(b"typebridge.fingerprint/v1\0")
+    for field in (b"typebridge.query.plan-shape", b"typebridge.query-plan-c14n/v3"):
+        digest.update(len(field).to_bytes(8, "big") + field)
+    shape = canonical_json_bytes(plan).rstrip(b"\n")
+    digest.update(b"\0" + len(shape).to_bytes(8, "big") + shape)
+    return digest.hexdigest()
+
+
+def direct_conflicts(racer: dict, shapes: list[str], packing: bool) -> int:
+    terminals = len(racer["answer"][1]) + 1 if packing else 1
+    commits = racer["commits"]
+    conflicts = 0
+    attempts = peak = 1
+    for commit in commits:
+        if commit["writes"] != shapes:
+            raise ValueError("provider results do not match the expected statements")
+        if "conflict" in commit:
+            if commit["conflict"] != "STC2" or commit["outcome"] != "error":
+                raise ValueError("reported conflict without a failed native commit")
+            conflicts += 1
+            attempts += 1
+            peak = max(peak, attempts)
+        else:
+            expected = "error" if racer["answer"][0] == "failure" else "ok"
+            if commit["outcome"] != expected:
+                raise ValueError(f"native commit outcome {commit['outcome']}, expected {expected}")
+            attempts = 1
+    if len(commits) - conflicts != terminals:
+        raise ValueError(
+            f"{len(commits) - conflicts} terminal provider executions, expected {terminals}"
+        )
+    if attempts != 1 or peak != racer["attempts"] or peak > MAX_ATTEMPTS:
+        raise ValueError("conflict retries do not match the fresh native executions")
+    return conflicts
+
+
+def proxy_conflicts(story: dict, result: dict) -> int:
+    exchanges = result["exchanges"]
+    refusal = story["answer"].get("refusal")
+    if not isinstance(exchanges, list) or any(
+        code not in ("STC2", "ok", refusal) or not code for code in exchanges
+    ):
+        raise ValueError("invalid proxy write outcome")
+    conflicts = exchanges.count("STC2")
+    open_orders = story["answer"].get("open_orders", 0)
+    if open_orders and any(
+        r.get("stopped") == {"error": "internal_failure"} for r in result["racers"]
+    ):
+        return conflicts
+    actual = len(exchanges) - conflicts
+    expected = len(story["cast"]) + open_orders
+    if actual != expected:
+        raise ValueError(
+            f"{actual} terminal proxy exchanges, expected {expected} ({len(exchanges)} executed, {conflicts} conflicts)"
+        )
+    return conflicts
+
+
+def check_overlap(racers: list[dict], cast: list[tuple[str, str]], actor: str) -> None:
+    if [(r["sdk"], r[actor]) for r in racers] != cast:
+        raise ValueError("missing or incorrect racers")
+    for r in racers:
+        if "error" in r:
+            raise ValueError(f"{r[actor]} ({r['sdk']}): {r['error']}")
+        if not 0 < r["release_ns"] < r["first_answer_ns"]:
+            raise ValueError(f"invalid release or first answer for {r[actor]} ({r['sdk']})")
+    latest = max(racers, key=lambda r: r["release_ns"])
+    first = min(racers, key=lambda r: r["first_answer_ns"])
+    if latest["release_ns"] >= first["first_answer_ns"]:
+        raise ValueError(
+            f"{latest[actor]} ({latest['sdk']}) released after {first[actor]} ({first['sdk']}) answered"
+        )
+
+
 def race_problems(
     name: str, story: dict, bindings: dict, route: str
 ) -> tuple[dict[str, str], set[str]]:
     problems = {}
     gaps: set[str] = set()
+    conflicts = 0
+    participants = set()
+    packing = story["statement"] == "takes_the_oldest_open_order"
+    actor = "packer" if packing else "buyer"
     for number in range(1, RACE_ROUNDS + 1):
         cast = race_cast(story["cast"], number)
+        participants.update(sdk for sdk, _ in cast)
         owner = bindings[cast[0][0]]["scenarios"]
         try:
             result = owner[name][route][str(number)]
+            racers = result["racers"]
+            check_overlap(racers, cast, actor)
+            for r in racers:
+                if not 1 <= r["attempts"] <= MAX_ATTEMPTS:
+                    raise ValueError(f"{r[actor]} ({r['sdk']}) reported invalid attempt count")
+            if route == "proxy":
+                conflicts += proxy_conflicts(story, result)
+            else:
+                for r in racers:
+                    sdk = r["sdk"]
+                    try:
+                        shapes = [shop_shape(p) for p in bindings[sdk]["scenarios"][name]["plans"]]
+                        conflicts += direct_conflicts(r, shapes, packing)
+                    except (ValueError, TypeError, KeyError) as error:
+                        problems.setdefault(sdk, f"round {number}: {r[actor]} ({sdk}): {error}")
             check_order_rows(result["before"])
             check_order_rows(result["after"])
             problem = (
                 packing_round(story, cast, result, route, gaps)
-                if story["statement"] == "takes_the_oldest_open_order"
-                else buying_round(story, cast, result)
+                if packing
+                else buying_round(story, result)
             )
         except (KeyError, TypeError, ValueError, AttributeError) as error:
             problem = f"missing or invalid round evidence ({error})"
         if problem:
             for sdk, _ in cast:
                 problems.setdefault(sdk, f"round {number}: {problem}")
+    if not conflicts:
+        for sdk in participants:
+            problems.setdefault(sdk, f"rounds 1–{RACE_ROUNDS}: no STC2 conflict")
     return problems, gaps
 
 

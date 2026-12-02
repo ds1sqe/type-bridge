@@ -48,7 +48,6 @@ if (route === "plans") {
   try {
     async function race(wait: boolean) {
       for (let attempt = 1; ; attempt++) {
-        if (racing) console.error(attempt === 1 ? "attempt" : "retry");
         try {
           const [models] = await database.write(tx => {
             for (const step of first) tx.stage<unknown>(step);
@@ -63,6 +62,7 @@ if (route === "plans") {
           return models;
         } catch (error) {
           if (!racing || !(error instanceof TypeBridgeError && error.failure?.reason === "conflict" && error.retrySafe) || attempt === MAX_ATTEMPTS) throw error;
+          console.error(`conflict ${error.failure.code} ${attempt}`);
         }
       }
     }

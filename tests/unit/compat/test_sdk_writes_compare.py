@@ -236,6 +236,44 @@ PACKERS = "packers_take_the_open_orders"
 STORIES, SHOP_PLANS = COMPARE.load_scenarios()
 
 
+def binding_plans(name: str, binding: str) -> list[str]:
+    story, plans = STORIES[name], SHOP_PLANS[name]
+    if "c.plan_bytes" in story["waiting"] and binding == "c":
+        key_patterns = {
+            "buys_a_coke": ((1, 2, 3),),
+            "cancels_an_order": ((0,),),
+            "checks_out_a_coke": ((0, 1), (1, 2), (0, 1, 2)),
+        }[story["statement"]]
+        c_plans = []
+        for encoded, indices in zip(plans, key_patterns, strict=True):
+            plan = json.loads(bytes.fromhex(encoded))
+            patterns = plan["pipeline"][0]["patterns"]
+            for index in indices:
+                patterns[index]["include_subtypes"] = False
+            if len(indices) == sum(p["kind"] == "isa" for p in patterns):
+                plan["required_capabilities"].remove("query.pattern.isa-subtypes")
+            c_plans.append(COMPARE.canonical_json_bytes(plan).rstrip(b"\n").hex())
+        plans = c_plans
+    return plans
+
+
+def with_race_evidence(name: str, result: dict) -> dict:
+    exchanges = ["STC2"]
+    for i, r in enumerate(result["racers"]):
+        writes = [COMPARE.shop_shape(p) for p in binding_plans(name, r["sdk"])]
+        r.update(release_ns=10 + i, first_answer_ns=100 + i, commits=[])
+        if i == 0:
+            r["commits"].append({"writes": writes, "outcome": "error", "conflict": "STC2"})
+            r["attempts"] = 2
+        terminal = len(r["answer"][1]) + 1 if name == PACKERS else 1
+        refused = r["answer"][0] == "failure"
+        for _ in range(terminal):
+            r["commits"].append({"writes": writes, "outcome": "error" if refused else "ok"})
+            exchanges.append("query_model_exactly_one" if refused else "ok")
+    result["exchanges"] = exchanges
+    return result
+
+
 def purchase_round(
     cast: list[tuple[str, str]], stock: int, winners: int, refusal: str | None = None
 ) -> dict[str, Any]:
@@ -279,7 +317,10 @@ def purchase_round(
                 "buyer": buyer,
             }
         )
-    return {"before": before, "after": after, "racers": racers, "keys": keys}
+    return with_race_evidence(
+        CHECKOUT if refusal else LAST_COKE,
+        {"before": before, "after": after, "racers": racers, "keys": keys},
+    )
 
 
 def packer_round(cast: list[tuple[str, str]], route: str) -> dict[str, Any]:
@@ -302,7 +343,6 @@ def packer_round(cast: list[tuple[str, str]], route: str) -> dict[str, Any]:
                 "sdk": sdk,
                 "packer": packer,
                 "attempts": 1,
-                "claim_attempts": [1],
                 "answer": ["models", []],
                 "stopped": stopped,
             }
@@ -320,15 +360,16 @@ def packer_round(cast: list[tuple[str, str]], route: str) -> dict[str, Any]:
                 snapshot.update(iid=iid, deleted=True)
                 snapshot["fields"]["order-id"] = key
                 packer["answer"][1].append(snapshot)
-                packer["claim_attempts"].append(1)
             index += 1
-    return {"before": before, "after": after, "keys": keys, "racers": racers}
+    return with_race_evidence(
+        PACKERS, {"before": before, "after": after, "keys": keys, "racers": racers}
+    )
 
 
 def duplicate_packed_order(report: dict[str, Any]) -> None:
     first, second, *_ = report["scenarios"][PACKERS]["direct"]["4"]["racers"]
     second["answer"][1].append(first["answer"][1][0])
-    second["claim_attempts"].append(1)
+    second["commits"].append(second["commits"][-1])
 
 
 def lose_packed_order(report: dict[str, Any]) -> None:
@@ -337,29 +378,13 @@ def lose_packed_order(report: dict[str, Any]) -> None:
     report["scenarios"][PACKERS]["proxy"]["4"] = clean
     packer = clean["racers"][0]
     packer["answer"][1].pop(0)
-    packer["claim_attempts"].pop()
 
 
 def shop_report(binding: str) -> dict[str, Any]:
     scenarios: dict[str, Any] = dict.fromkeys(STORIES, {})
-    for name, plans in SHOP_PLANS.items():
+    for name in SHOP_PLANS:
         story = STORIES[name]
-        if "c.plan_bytes" in story["waiting"] and binding == "c":
-            key_patterns = {
-                "buys_a_coke": ((1, 2, 3),),
-                "cancels_an_order": ((0,),),
-                "checks_out_a_coke": ((0, 1), (1, 2), (0, 1, 2)),
-            }[story["statement"]]
-            c_plans = []
-            for encoded, indices in zip(plans, key_patterns, strict=True):
-                plan = json.loads(bytes.fromhex(encoded))
-                patterns = plan["pipeline"][0]["patterns"]
-                for index in indices:
-                    patterns[index]["include_subtypes"] = False
-                if len(indices) == sum(p["kind"] == "isa" for p in patterns):
-                    plan["required_capabilities"].remove("query.pattern.isa-subtypes")
-                c_plans.append(COMPARE.canonical_json_bytes(plan).rstrip(b"\n").hex())
-            plans = c_plans
+        plans = binding_plans(name, binding)
         entry: dict[str, Any] = {"plans": plans, "state": {}, "keys": {}}
         scenarios[name] = entry
         if story.get("race"):
@@ -431,7 +456,6 @@ def test_a_hidden_loss_makes_every_proxy_packer_wait(tmp_path: Path) -> None:
     node["stopped"] = {"error": "internal_failure"}
     python = next(r for r in racers if r["sdk"] == "python")
     python["answer"][1].pop()
-    python["claim_attempts"].pop()
 
     summary = COMPARE.compare_reports(write(tmp_path, reports), live=True)
     reason = STORIES[PACKERS]["waiting"]["python.proxy"]
@@ -586,3 +610,45 @@ def test_shop_scenario_names_the_failing_cell(
     reports = [shop_report(sdk) for sdk in COMPARE.BINDINGS]
     error = reject_one_changed_report(tmp_path, reports, mutate)
     assert f"{scenario} c {route} 3.13.6: FAIL ({message}" in str(error)
+
+
+@pytest.mark.parametrize("name", [TOGETHER, LAST_COKE, CHECKOUT, PACKERS])
+@pytest.mark.parametrize("route", COMPARE.TRANSPORTS)
+@pytest.mark.parametrize("fault", ["serial", "idle", "no conflict"])
+def test_each_race_requires_execution_overlap_and_contention(
+    tmp_path: Path, name: str, route: str, fault: str
+) -> None:
+    reports = [shop_report(sdk) for sdk in COMPARE.BINDINGS]
+    first_round = reports[0]["scenarios"][name][route]["1"]
+    racers = first_round["racers"]
+    if fault == "serial":
+        racers[1].update(release_ns=110, first_answer_ns=120)
+        message = "jack (node) released after danial (python) answered"
+    elif fault == "idle":
+        if route == "direct":
+            racers[1]["commits"][-1]["writes"].pop()
+            message = "round 1: jack (node): provider results do not match the expected statements"
+        else:
+            if name == PACKERS:
+                first_round.update(
+                    packer_round(COMPARE.race_cast(STORIES[name]["cast"], 1), "direct")
+                )
+            first_round["exchanges"][-1] = "STC2"
+            expected = len(racers) + STORIES[name]["answer"].get("open_orders", 0)
+            message = f"{expected - 1} terminal proxy exchanges, expected {expected}"
+    else:
+        for report in reports:
+            for rnd in report["scenarios"][name][route].values():
+                if route == "direct":
+                    for racer in rnd["racers"]:
+                        racer["commits"] = [c for c in racer["commits"] if "conflict" not in c]
+                        racer["attempts"] = 1
+                else:
+                    rnd["exchanges"].remove("STC2")
+        message = f"rounds 1–{COMPARE.RACE_ROUNDS}: no STC2 conflict"
+    with pytest.raises(COMPARE.ContractError) as error:
+        COMPARE.compare_reports(write(tmp_path, reports), live=True)
+    assert any(
+        f"{name} node {route} 3.13.6: FAIL" in line and message in line
+        for line in str(error.value).splitlines()
+    )

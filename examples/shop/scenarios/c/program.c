@@ -56,6 +56,7 @@ static type_bridge_status_t print_models(const type_bridge_rows_result_t *rows,
            product_iid, order->seller->iid);
   }
   puts("]]");
+  fflush(stdout);
   return TYPE_BRIDGE_STATUS_OK;
 }
 
@@ -64,8 +65,6 @@ static type_bridge_status_t race(type_bridge_database_t *db, type_bridge_proxy_c
                                  size_t count, int checkout, int racing, int wait, type_bridge_rows_result_t **rows,
                                  type_bridge_execution_diagnostics_t **diagnostics) {
   for (unsigned attempt = 1;; ++attempt) {
-    if (racing)
-      fputs(attempt == 1 ? "attempt\n" : "retry\n", stderr);
     type_bridge_staged_transaction_t *tx = NULL;
     type_bridge_staged_step_t *bought = NULL;
     type_bridge_status_t status =
@@ -89,11 +88,12 @@ static type_bridge_status_t race(type_bridge_database_t *db, type_bridge_proxy_c
     if (status == TYPE_BRIDGE_STATUS_OK) {
       status = type_bridge_staged_transaction_commit(tx, diagnostics);
       type_bridge_execution_failure_v1_t failure;
-      retry = status == TYPE_BRIDGE_STATUS_COMMIT_CONFLICT ||
-              (status != TYPE_BRIDGE_STATUS_OK && *diagnostics &&
-               type_bridge_execution_diagnostics_failure_get_v1(*diagnostics, 0, &failure) ==
-                   TYPE_BRIDGE_STATUS_OK &&
-               failure.retry_safe && failure.reason == TYPE_BRIDGE_FAILURE_REASON_CONFLICT);
+      retry = status != TYPE_BRIDGE_STATUS_OK && *diagnostics &&
+              type_bridge_execution_diagnostics_failure_get_v1(*diagnostics, 0, &failure) ==
+                  TYPE_BRIDGE_STATUS_OK &&
+              failure.retry_safe && failure.reason == TYPE_BRIDGE_FAILURE_REASON_CONFLICT;
+      if (retry && racing && attempt < MAX_ATTEMPTS)
+        fprintf(stderr, "conflict %.*s %u\n", (int)failure.code.length, failure.code.data, attempt);
     }
     if (status == TYPE_BRIDGE_STATUS_OK) {
       status = type_bridge_staged_step_rows(bought, rows, diagnostics);

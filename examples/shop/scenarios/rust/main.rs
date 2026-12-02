@@ -73,9 +73,6 @@ async fn race(
     wait: bool,
 ) -> Result<Value, Box<dyn std::error::Error>> {
     for attempt in 1..=MAX_ATTEMPTS {
-        if racing {
-            eprintln!("{}", if attempt == 1 { "attempt" } else { "retry" });
-        }
         let mut tx = db.write_transaction().await?;
         if let Some((pay, take)) = first {
             tx.stage(pay.clone())?;
@@ -105,6 +102,10 @@ async fn race(
                         })
                     ) =>
             {
+                eprintln!(
+                    "conflict {} {attempt}",
+                    error.failure().and_then(Failure::code).unwrap()
+                );
                 continue;
             }
             Err(error)
@@ -122,6 +123,9 @@ async fn race(
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if env::var_os("RUST_LOG").is_some() {
+        drop(type_bridge::__legacy::plan::PlanBuilder::<AppSchema>::new());
+    }
     let mut arguments = env::args().skip(1);
     let name = arguments.next();
     let buyer = arguments.next().ok_or("Missing buyer")?;
