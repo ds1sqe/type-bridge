@@ -2323,6 +2323,15 @@ impl Transaction {
             }
         }
         let effective = policy.expect("the transaction supplies its answer limits");
+        if effective.items == 0 {
+            let code = ErrorCode::QUERY_REMOTE_LIMITS;
+            let error = CommitError::staging(PendingError::InvalidPlan(Box::new(Diagnostic::new(
+                code,
+                code.message(),
+            ))));
+            execution.fail(error.pending());
+            return Err(error);
+        }
         let backend = match &self.backend {
             Backend::Local(backend) => Arc::clone(backend),
             Backend::Proxy(proxy) => {
@@ -6136,13 +6145,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn step_models_over_the_answer_limit_roll_back_before_the_provider_commits() {
+    async fn a_zero_step_item_budget_is_refused_before_opening_the_provider() {
         let (_, registry, _) = proxy_match_fixture(Default::default(), false, None);
         let program = step_insert(&Arc::new(registry));
         let (mut tx, state) = fixture(TransactionOptions::default());
-        state.lock().unwrap().snapshot_documents = Some(vec![
-            serde_json::json!({"_iid":"0x01", "_type":"person", "attributes":{}}),
-        ]);
         let staged = program
             .stage(
                 &mut tx,
@@ -6153,11 +6159,9 @@ mod tests {
             )
             .unwrap();
         let error = tx.commit().await.unwrap_err();
-        assert_eq!(error.diagnostic().code(), ErrorCode::PROCESSED_ITEM_LIMIT);
+        assert_eq!(error.diagnostic().code(), ErrorCode::QUERY_REMOTE_LIMITS);
         assert!(staged.outcome().is_err());
-        let events = state.lock().unwrap().events.clone();
-        assert!(!events.iter().any(|event| event == "commit"), "{events:?}");
-        assert!(events.iter().any(|event| event == "rollback"), "{events:?}");
+        assert!(state.lock().unwrap().events.is_empty());
     }
 
     #[test]

@@ -3207,6 +3207,7 @@ async fn step_signed_reply_bytes_are_checked_before_commit() {
 async fn step_transaction_item_budget_rolls_back_the_whole_stack() {
     use futures::FutureExt;
     use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
+    use type_bridge_contract::query_plan::Reducer;
     use type_bridge_contract::query_steps::{Thing, Value, insert, insert_many, put_many};
     use type_bridge_contract::schema::OwnsFactId;
     use type_bridge_orm::QueryExecutionResourceLimits;
@@ -3255,9 +3256,47 @@ async fn step_transaction_item_budget_rolls_back_the_whole_stack() {
         .map(|i| insert(item.clone(), row(i, false), vec![]).0)
         .collect();
     let counts = || sets().map(|step| step.count()).to_vec();
+    let items = Thing::exact(item.clone());
+    let sum = || {
+        vec![(
+            Reducer::Sum,
+            Some(items.field(AttributeId::new("stock").unwrap())),
+        )]
+    };
+    let missing = Thing::get(
+        item.clone(),
+        AttributeId::new("item-id").unwrap(),
+        Value::literal(text("missing").unwrap()),
+    );
     // None for last_cap exercises stage_plan with only transaction options.
     // Successful entries list their positional model counts and stored (items, accounts).
     for (label, steps, tx_cap, last_cap, success) in [
+        ("zero count", vec![items.step().count()], 0, Some(1), None),
+        (
+            "zero reduce",
+            vec![items.step().reduce(vec![], sum())],
+            0,
+            Some(1),
+            None,
+        ),
+        (
+            "zero grouped reduce",
+            vec![items.step().reduce(
+                vec![items.field(AttributeId::new("item-id").unwrap())],
+                sum(),
+            )],
+            0,
+            Some(1),
+            None,
+        ),
+        (
+            "zero write count",
+            vec![sets()[0].count()],
+            0,
+            Some(1),
+            None,
+        ),
+        ("zero empty read", vec![missing.step()], 0, Some(1), None),
         ("one shape", one_shape, 3, Some(3), None),
         ("two shape insert", two_shapes.clone(), 3, Some(3), None),
         ("tight transaction", two_shapes.clone(), 3, Some(6), None),
@@ -3352,7 +3391,11 @@ async fn step_transaction_item_budget_rolls_back_the_whole_stack() {
                 } else {
                     assert_eq!(
                         result.unwrap_err().diagnostic().code().as_str(),
-                        "processed_item_limit",
+                        if tx_cap == 0 {
+                            "query_remote_limits"
+                        } else {
+                            "processed_item_limit"
+                        },
                         "{label}, remote={remote}"
                     );
                     assert!(pending.iter().all(|handle| handle.outcome().is_err()));

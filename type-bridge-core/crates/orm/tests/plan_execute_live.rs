@@ -2208,7 +2208,7 @@ async fn fetch_documents_resolve_and_enforce_answer_limits_before_commit() {
         (
             0,
             4096,
-            type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
+            type_bridge_contract::error_code::ErrorCode::QUERY_REMOTE_LIMITS,
         ),
         (
             10,
@@ -2260,7 +2260,7 @@ async fn deletion_snapshots_return_pre_images_and_rollback_with_the_stack() {
             .diagnostic()
             .code()
             .as_str(),
-        type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT.as_str()
+        type_bridge_contract::error_code::ErrorCode::QUERY_REMOTE_LIMITS.as_str()
     );
     let mut failed = db.transaction(TransactionOptions::default());
     let pending = failed.stage_plan(&plan).unwrap();

@@ -1283,6 +1283,7 @@ Archival decoding is separate from the wall-clock freshness check.
 Direct and proxy execution charge each canonical answer to one transaction-wide
 `max_items` budget before provider commit. A scalar costs one item, rows count
 individually, and documents include each root and its collected player documents.
+A zero item budget is refused with `query_remote_limits` before the statement runs.
 Both routes check the complete signed success reply size against `max_bytes` before provider commit.
 
 The complete `limits` object always includes these fields, including defaults:
