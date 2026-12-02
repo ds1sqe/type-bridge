@@ -342,6 +342,13 @@ def packing_round(
     return None
 
 
+def check_order_rows(state: dict) -> None:
+    for order in state["orders"]:
+        for field in ("buyer", "store", "item", "quantity", "placed-at"):
+            if order.get(field) is None:
+                raise ValueError(f"order {order['order']} is missing {field}")
+
+
 def race_problems(
     name: str, story: dict, bindings: dict, route: str
 ) -> tuple[dict[str, str], set[str]]:
@@ -352,6 +359,8 @@ def race_problems(
         owner = bindings[cast[0][0]]["scenarios"]
         try:
             result = owner[name][route][str(number)]
+            check_order_rows(result["before"])
+            check_order_rows(result["after"])
             problem = (
                 packing_round(story, cast, result, route, gaps)
                 if story["statement"] == "takes_the_oldest_open_order"

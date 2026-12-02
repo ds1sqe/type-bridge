@@ -20,7 +20,7 @@
     "drinks": "match $drink isa drink, has sku $sku, has price $price; sort $sku; fetch {\"item\": $sku, \"price\": $price};",
     "balances": "match (holder: $person, held-account: $account) isa account-holding; $person has person-name $name; $account has balance $balance; sort $name; fetch {\"person\": $name, \"balance\": $balance};",
     "shelf": "match (seller: $store, product: $item) isa listing, has stock $stock; $store has store-name $name; $item has sku $sku; sort $name, $sku; fetch {\"store\": $name, \"item\": $sku, \"stock\": $stock};",
-    "orders": "match $order isa order-line, links (buyer: $buyer, seller: $store, product: $item), has order-id $key, has quantity $quantity, has placed-at $placed; $buyer has account-id $account; $store has store-name $name; $item has sku $sku; sort $key; fetch {\"order\": $key, \"iid\": iid($order), \"buyer\": $account, \"store\": $name, \"item\": $sku, \"quantity\": $quantity, \"placed-at\": $placed};"
+    "orders": "match $order isa order-line, has order-id $key; try { $order links (buyer: $buyer); $buyer has account-id $account; }; try { $order links (seller: $store); $store has store-name $name; }; try { $order links (product: $item); $item has sku $sku; }; try { $order has quantity $quantity; }; try { $order has placed-at $placed; }; sort $key; fetch {\"order\": $key, \"iid\": iid($order), \"buyer\": $account, \"store\": $name, \"item\": $sku, \"quantity\": $quantity, \"placed-at\": $placed};"
   },
   "scenarios": {
     "alice_cannot_afford_a_coke": {

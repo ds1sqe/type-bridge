@@ -463,6 +463,14 @@ def change_c_order_time(report: dict[str, Any]) -> None:
         ),
         (
             PACKERS,
+            lambda report: report["scenarios"][PACKERS]["proxy"]["4"]["before"]["orders"][0].update(
+                buyer=None
+            ),
+            "proxy",
+            "round 4: missing or invalid round evidence (order monday-breakfast is missing buyer)",
+        ),
+        (
+            PACKERS,
             lose_packed_order,
             "proxy",
             "round 4: unanswered orders ['monday-breakfast'], 0 internal_failure errors",
