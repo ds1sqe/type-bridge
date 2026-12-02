@@ -184,6 +184,10 @@ impl Route<'_> {
 }
 
 async fn each_route(check: impl AsyncFn(&Route<'_>)) {
+    each_route_with_schema(DEFINE, check).await;
+}
+
+async fn each_route_with_schema(define: &str, check: impl AsyncFn(&Route<'_>)) {
     let docs = SchemaDocumentSet::parse([(DocumentId::new("family.yaml").unwrap(), YAML)]).unwrap();
     let declared = normalize_documents(&docs).unwrap();
     let resolved = resolve(
@@ -217,7 +221,7 @@ async fn each_route(check: impl AsyncFn(&Route<'_>)) {
     let db = staged_live::connect(&name).await;
     db.create_database().await.unwrap();
     let result = std::panic::AssertUnwindSafe(async {
-        db.execute_raw(DEFINE, TxType::Schema).await.unwrap();
+        db.execute_raw(define, TxType::Schema).await.unwrap();
         let proxy = staged_live::proxy_with(
             &name,
             LivePolicy {
@@ -248,6 +252,79 @@ async fn each_route(check: impl AsyncFn(&Route<'_>)) {
     if let Err(panic) = result {
         std::panic::resume_unwind(panic);
     }
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn step_provider_refusal_names_the_statement_operation() {
+    use type_bridge_contract::{query_steps::Value, schema::OwnsFactId};
+
+    // The projection permits person.tag, but the database only declares tag.
+    let define = DEFINE.replace(", owns tag @card(0..3)", "");
+    each_route_with_schema(&define, async |r| {
+        let person = Thing::exact(ty("person"));
+        let tagged = person.and(person.has(attr("tag")));
+        let mark = |who: &Thing| {
+            who.set(vec![(
+                OwnsFactId::new(ty("party"), attr("name")).unwrap(),
+                Value::literal(super::text("marker").unwrap()),
+            )])
+            .count()
+        };
+        let program = |step: Step| {
+            StepProgram::new(
+                r.installed.shared_match_registry().unwrap(),
+                step.record().unwrap(),
+            )
+            .unwrap()
+        };
+        let read = program(tagged.step().count());
+        let write = program(mark(&tagged));
+        let marker = program(mark(&person));
+        for (kind, statement, operation) in [
+            (TransactionKind::Read, &read, "read"),
+            (TransactionKind::Write, &read, "read"),
+            (TransactionKind::Write, &write, "write"),
+        ] {
+            let mut programs = Vec::new();
+            if kind == TransactionKind::Write {
+                programs.push(&marker);
+            }
+            programs.push(statement);
+            let diagnostic = if let Some(proxy) = r.proxy {
+                let entries = programs
+                    .iter()
+                    .flat_map(|p| p.plans())
+                    .map(|p| {
+                        super::StagedPlan::new(
+                            p,
+                            p.given_rows().unwrap_or_default().to_vec(),
+                            &proxy.declared,
+                        )
+                        .unwrap()
+                    })
+                    .collect();
+                let request = super::request(proxy, entries);
+                let reply = super::verify(proxy, &request, &super::post(proxy, &request).await);
+                reply.diagnostic().unwrap().host_json().unwrap()
+            } else {
+                let mut tx = r.transaction(kind);
+                for p in programs {
+                    p.stage(&mut tx, Default::default()).unwrap();
+                }
+                json!(tx.commit().await.unwrap_err().diagnostic().host_json())
+            };
+            assert_eq!(diagnostic["code"], "provider_operation_failed");
+            assert_eq!(diagnostic["details"]["code"]["value"], "INF11");
+            assert_eq!(
+                diagnostic["details"]["operation"]["value"], operation,
+                "{diagnostic}"
+            );
+            let marked = r#"match $p isa person, has name "marker"; select $p;"#;
+            assert_eq!(super::row_count(r.db, marked).await, 0);
+        }
+    })
+    .await;
 }
 
 #[tokio::test]

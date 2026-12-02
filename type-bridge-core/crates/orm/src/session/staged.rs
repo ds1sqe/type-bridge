@@ -20,7 +20,7 @@ use crate::match_request::{
 };
 pub use crate::query_plan_exec::{PlanAnswer, merge_plan_answers};
 use type_bridge_contract::diagnostic::Diagnostic;
-use type_bridge_contract::failure::Failure;
+use type_bridge_contract::failure::{Failure, Phase};
 use type_bridge_contract::query_plan::QueryPlan;
 use type_bridge_contract::query_remote::{
     SdkDiagnosticProjection, StagedAnswer, StagedAnswerRows, StagedPlan, StagedRequest,
@@ -482,6 +482,7 @@ pub struct CommitError {
     pub failure: Option<Box<Failure>>,
     /// Schema identities from the executing staged item.
     pub context: Box<FailureContext>,
+    operation: Option<SdkProviderOperation>,
     /// The signed server refusal of a proxy commit, kept under its own code.
     remote: Option<Box<SdkExecutionDiagnostic>>,
     source_error: Option<Box<crate::QueryTargetError>>,
@@ -494,6 +495,7 @@ impl std::fmt::Debug for CommitError {
             .field("error", &self.error)
             .field("failure", &self.failure)
             .field("context", &self.context)
+            .field("operation", &self.operation)
             .field("remote", &self.remote)
             .field(
                 "source_error",
@@ -561,6 +563,7 @@ impl CommitError {
             error: Box::new(error),
             failure: failure.map(Box::new),
             context: Box::new(context),
+            operation: None,
             remote: None,
             source_error: None,
         }
@@ -661,8 +664,20 @@ impl CommitError {
         if let Some(remote) = &self.remote {
             return remote.as_ref().clone();
         }
-        match &self.failure {
-            Some(failure) => {
+        match (self.failure.as_deref(), self.operation) {
+            (
+                Some(
+                    failure @ Failure::Rejected {
+                        phase: Phase::Query,
+                        ..
+                    },
+                ),
+                Some(operation),
+            ) if !failure.names_unknown_schema() => {
+                SdkExecutionDiagnostic::provider_failure(operation)
+                    .with_failure(failure, self.context.as_ref().clone())
+            }
+            (Some(failure), _) => {
                 SdkExecutionDiagnostic::from_failure(failure, self.context.as_ref().clone())
             }
             // An untyped failure keeps the path its refusal names: a proxy
@@ -670,10 +685,11 @@ impl CommitError {
             // the reply, where no staged index exists, so adding one here
             // would split direct and proxy paths. A typed failure's index
             // reaches the path through `with_failure`.
-            None => match self.error.as_ref() {
-                ClassifiedCommitError::Orm(error) => {
-                    crate::execution_diagnostic::lower_orm_error(error, SdkProviderOperation::Write)
-                }
+            (None, operation) => match self.error.as_ref() {
+                ClassifiedCommitError::Orm(error) => crate::execution_diagnostic::lower_orm_error(
+                    error,
+                    operation.unwrap_or(SdkProviderOperation::Write),
+                ),
                 error => crate::execution_diagnostic::lower_commit_error(error),
             },
         }
@@ -2572,11 +2588,13 @@ impl Transaction {
                             }
                             let _ = bounded(&answer_limits, ops.close()).await;
                         }
-                        return Err(CommitError::new(
-                            error.into(),
-                            Some(index),
-                            item.failure_context(),
-                        ));
+                        let mut error = CommitError::new(error.into(), Some(index), item.failure_context());
+                        error.operation = Some(if item.writes() {
+                            SdkProviderOperation::Write
+                        } else {
+                            SdkProviderOperation::Read
+                        });
+                        return Err(error);
                     }
                 }
             }
@@ -3020,6 +3038,27 @@ mod tests {
     fn signed(diagnostic: &SdkExecutionDiagnostic) -> SdkDiagnosticProjection {
         let host = serde_json::to_value(diagnostic.host_json()).expect("host json");
         serde_json::from_value(host).expect("a valid projection")
+    }
+
+    #[test]
+    fn untyped_query_failure_names_the_statement_operation() {
+        for (operation, label) in [
+            (Some(SdkProviderOperation::Read), "read"),
+            (Some(SdkProviderOperation::Write), "write"),
+            (None, "write"),
+        ] {
+            let source = OrmError::QueryExecution("[INF11] Provider query failed".into());
+            let mut error = CommitError::new(source.into(), Some(0), Default::default());
+            error.operation = operation;
+            let diagnostic = error.diagnostic();
+            assert!(diagnostic.failure().is_none());
+            assert_eq!(diagnostic.code().as_str(), "provider_operation_failed");
+            assert_eq!(
+                serde_json::json!(diagnostic.host_json())["details"]["operation"]["value"],
+                label
+            );
+            assert!(error.to_string().contains("[INF11]"));
+        }
     }
 
     #[test]

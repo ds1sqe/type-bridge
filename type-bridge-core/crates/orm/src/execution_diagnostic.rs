@@ -119,6 +119,7 @@ pub fn query_resource_closed_diagnostic() -> SdkExecutionDiagnostic {
     )
 }
 
+/// A query rejection with only a classified commit error reports the commit as a write.
 pub(crate) fn lower_commit_error(error: &ClassifiedCommitError) -> SdkExecutionDiagnostic {
     if let Some(failure) = error.failure() {
         return SdkExecutionDiagnostic::from_failure(&failure, Default::default());
