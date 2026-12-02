@@ -385,7 +385,7 @@ def _scan_root[B: _Bound](  # pyright: ignore[reportUnusedFunction]
 ) -> B:
     """A model root includes descendants unless the caller requests exact()."""
     if key is not None:
-        thing = _StepThing.get(model.__type_id__, *key, subtypes=not exact)
+        thing = _StepThing.get(model.__type_id__, *key)
     else:
         scan = _StepThing.exact if exact else _StepThing.subtypes
         thing = scan(model.__type_id__)

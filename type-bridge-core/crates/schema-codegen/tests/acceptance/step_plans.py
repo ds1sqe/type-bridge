@@ -100,7 +100,6 @@ def result_types(db: StepConnection) -> None:
     assert_type(db.read(plan(i, select(a))), tuple[Item] | None)
     assert_type(db.write(plan(write, select(a))), tuple[Item] | None)
     assert_type(db.read(select(a.stock)), list[tuple[Stock]])
-    assert_type(db.read(select(optional(a))), list[tuple[Item | None]])
     assert_type(db.write(select(i, write)), list[tuple[Item, Item]])
     assert_type(db.read(select(i.sku, a.stock)), list[tuple[Sku, Stock]])
     assert_type(

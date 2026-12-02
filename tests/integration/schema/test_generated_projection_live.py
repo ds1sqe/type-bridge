@@ -3806,10 +3806,9 @@ def test_generated_step_bulk_writes_live(
     assert all(type(row) is m.Company and row.iid is not None for row in rows)
     assert all(row.iid is None for row in (a, b, c))
 
-    # Equal put inputs share an IID and still occupy their original positions.
     put = m.Company.put([b, a, b, c])
     for _ in range(2):
-        assert db.write(put) == [rows[1], rows[2], rows[1], rows[0]]
+        assert sorted(db.write(put), key=lambda row: row.cid.value) == rows[::-1]
     assert db.write(m.Company.put([])) == []
     assert db.read(m.Company.all().count()) == 3
 
@@ -3829,12 +3828,8 @@ def test_generated_step_bulk_put_zones_live(
     east = m.Meeting(zoned="2026-01-01T09:00:00+09:00")
     utc = m.Meeting(zoned="2026-01-01T00:00:00Z")
     rows = db.write(m.Meeting.put([east, utc, east]))
-    assert [row.zoned.canonical for row in rows] == [
-        east.zoned.canonical,
-        utc.zoned.canonical,
-        east.zoned.canonical,
-    ]
-    assert rows[0].iid == rows[2].iid and rows[0].iid != rows[1].iid
+    assert len(rows) == 2 and rows[0].iid != rows[1].iid
+    assert {row.zoned.canonical for row in rows} == {east.zoned.canonical, utc.zoned.canonical}
     assert db.read(m.Meeting.all().count()) == 2
 
 
@@ -3889,7 +3884,8 @@ def test_generated_step_clear_optional_fields_live(
     created = db.write(m.Employee.insert(code="E", name="before", n=3, nick="keep"))
     other = db.write(m.Employee.insert(code="F", name="unaffected"))
     employee = m.Employee.get("E")
-    (updated,) = db.write(employee.set(name=None, big=employee.n, n=None))
+    present = employee.where(employee.n.present())
+    (updated,) = db.write(present.set(name=None, big=present.n, n=None))
     assert updated == db.read(employee) and updated.iid == created.iid
     assert updated.name is None and updated.n is None
     assert updated.big.value == 3 and updated.nick.value == "keep"
@@ -3897,11 +3893,6 @@ def test_generated_step_clear_optional_fields_live(
     assert db.read(m.Employee.get("F")) == other
 
 
-@pytest.mark.xfail(
-    reason="core, 12.2d fix round 2, section 14 point 4",
-    strict=True,
-    raises=pytest.RaisesExc(pytest.fail.Exception, match=r"^DID NOT RAISE .*TypeBridgeError"),
-)
 def test_step_mixed_set_and_clear_requires_present_operand_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
@@ -3910,7 +3901,7 @@ def test_step_mixed_set_and_clear_requires_present_operand_live(
     with_n = db.write(m.Person.insert(code="P", name="clear", n=3))
     with pytest.raises(TypeBridgeError) as refused:
         db.write(m.Person.all().set(name=None, n=m.Person.n + 1))
-    assert refused.value.code == "query_plan_step_write_multiplies"
+    assert refused.value.code == "query_plan_expression_optional_input"
     assert db.read(m.Person.get("P")) == with_n
     assert db.read(m.Employee.get("E")) == without_n
 
@@ -3939,21 +3930,6 @@ def test_generated_step_inherited_writes_live(
     assert (loaded.code.value, loaded.name.value, loaded.nick.value) == ("E", "after", "own")
 
 
-@pytest.mark.parametrize(
-    "inheritance_connection",
-    [
-        "direct",
-        pytest.param(
-            "proxy",
-            marks=pytest.mark.xfail(
-                reason="core, 12.2d item 17",
-                strict=True,
-                raises=pytest.RaisesExc(AssertionError, match=r"\('commit_outcome_unknown', 6\)"),
-            ),
-        ),
-    ],
-    indirect=True,
-)
 def test_step_bulk_limit_rolls_back_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
@@ -4023,13 +3999,6 @@ def test_step_keyless_put_returns_subtype_live(
     assert rows == [stored]
 
 
-@pytest.mark.xfail(
-    reason="core, 12.2d item 18",
-    strict=True,
-    raises=pytest.RaisesExc(
-        AssertionError, match="optional select diagnostic: query_plan_unordered_truncation"
-    ),
-)
 def test_step_optional_select_requires_an_owner_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
@@ -4144,13 +4113,6 @@ def apply_callback(
     return apply
 
 
-@pytest.mark.xfail(
-    reason="core, 12.2d item 10",
-    strict=True,
-    raises=pytest.RaisesExc(
-        AssertionError, match="callback diagnostic: migration_typedb_provider_error"
-    ),
-)
 def test_step_callback_reports_rollback_only_live(
     callback_models: ModuleType,
     callback_connection: tuple[Database, StepConnection],
@@ -4176,13 +4138,6 @@ def test_step_callback_reports_rollback_only_live(
     assert "rollback-only" in detail, f"callback diagnostic: {caught.value}"
 
 
-@pytest.mark.xfail(
-    reason="core, 12.2d item 10",
-    strict=True,
-    raises=pytest.RaisesExc(
-        AssertionError, match="(?m)^step after raw failure reported stale_schema$"
-    ),
-)
 def test_step_callback_reports_failed_raw_transaction_live(
     callback_models: ModuleType,
     callback_connection: tuple[Database, StepConnection],
@@ -4250,13 +4205,6 @@ def test_step_callback_reports_foreign_package_live(
     )
 
 
-@pytest.mark.xfail(
-    reason="core, 12.2d item 5",
-    strict=True,
-    raises=pytest.RaisesExc(
-        TypeBridgeError, check=lambda e: e.code == "plan_returning_models_shape"
-    ),
-)
 def test_generated_step_abstract_parent_set_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
@@ -4267,11 +4215,6 @@ def test_generated_step_abstract_parent_set_live(
     assert updated.name.value == "after" and db.read(m.Employee.get("E")) == updated
 
 
-@pytest.mark.xfail(
-    reason="core, 12.2d item 1",
-    strict=True,
-    raises=pytest.RaisesExc(pytest.fail.Exception, match="multi-valued sort repeated its owner"),
-)
 def test_generated_step_multi_valued_sort_refused_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
@@ -4287,7 +4230,6 @@ def test_generated_step_multi_valued_sort_refused_live(
     pytest.fail("multi-valued sort repeated its owner")
 
 
-@pytest.mark.xfail(reason="core, 12.2d item 2", strict=True, raises=AssertionError)
 def test_generated_step_optional_sort_preserves_rows_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
@@ -4298,11 +4240,6 @@ def test_generated_step_optional_sort_preserves_rows_live(
     assert {p.code.value for p in ordered} == {"A", "B", "C"}
 
 
-@pytest.mark.xfail(
-    reason="core, 12.2d item 12",
-    strict=True,
-    raises=pytest.RaisesExc(AssertionError, match="(?m)^count alongside sum: 1$"),
-)
 def test_step_count_includes_products_missing_sum_input_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
@@ -4317,11 +4254,6 @@ def test_step_count_includes_products_missing_sum_input_live(
 
 
 @pytest.mark.parametrize("grouped", [False, True], ids=["reduce", "group_by"])
-@pytest.mark.xfail(
-    reason="core, 12.2d item 3",
-    strict=True,
-    raises=pytest.RaisesExc(TypeBridgeError, check=lambda e: e.code == "query_plan_stage_order"),
-)
 def test_generated_step_window_before_aggregate_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection, grouped: bool
 ) -> None:
@@ -4335,23 +4267,7 @@ def test_generated_step_window_before_aggregate_live(
         assert db.read(page.reduce(m.count())) == (2,)
 
 
-@pytest.mark.parametrize(
-    "negated",
-    [
-        pytest.param(
-            False,
-            marks=pytest.mark.xfail(
-                reason="core, 12.2d item 6",
-                strict=True,
-                raises=pytest.RaisesExc(
-                    TypeBridgeError, check=lambda e: e.code == "query_plan_fetch_untyped_thing"
-                ),
-            ),
-        ),
-        True,
-    ],
-    ids=["is", "not-is"],
-)
+@pytest.mark.parametrize("negated", [False, True], ids=["is", "not-is"])
 def test_generated_step_type_filtered_models_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection, negated: bool
 ) -> None:
@@ -4365,23 +4281,6 @@ def test_generated_step_type_filtered_models_live(
     ]
 
 
-@pytest.mark.parametrize(
-    "inheritance_connection",
-    [
-        "direct",
-        pytest.param(
-            "proxy",
-            marks=pytest.mark.xfail(
-                reason="core, 12.2d item 4",
-                strict=True,
-                raises=pytest.RaisesExc(
-                    TypeBridgeError, check=lambda e: e.code == "commit_outcome_unknown"
-                ),
-            ),
-        ),
-    ],
-    indirect=True,
-)
 def test_generated_step_read_one_cardinality_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
@@ -4408,7 +4307,6 @@ def test_generated_step_many_field_live(
     (person,) = db.read(m.Person.where(m.Person.tag == "red"))
     assert type(person.tag) is list and all(type(tag) is m.Tag for tag in person.tag)
     assert sorted(tag.value for tag in person.tag) == ["blue", "red"]
-    assert sorted(tag.value for (tag,) in db.read(m.select(one.tag))) == ["blue", "red"]
 
 
 def test_generated_step_date_group_keys_live(

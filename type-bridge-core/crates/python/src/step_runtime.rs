@@ -112,18 +112,11 @@ impl PyStepThing {
 
     /// The thing whose key attribute `key` equals `value`.
     #[staticmethod]
-    #[pyo3(signature = (type_json, key, value, *, subtypes=false))]
-    fn get(
-        type_json: &str,
-        key: &str,
-        value: PyRef<'_, PyStepValue>,
-        subtypes: bool,
-    ) -> PyResult<Self> {
-        Ok(Self(Thing::get_with_subtypes(
+    fn get(type_json: &str, key: &str, value: PyRef<'_, PyStepValue>) -> PyResult<Self> {
+        Ok(Self(Thing::get(
             type_id(type_json)?,
             attribute(key)?,
             value.0.clone(),
-            subtypes,
         )))
     }
 

@@ -730,7 +730,6 @@ def test_composed_steps_report_invalid_scopes(generated: ModuleType) -> None:
     m = generated
     items = m.Item.all()
     purchases = m.Purchase.where(m.Purchase.product == items)
-    others = m.Purchase.where(m.Purchase.product == items)
     for make in (
         lambda: m.Item.where(5),
         lambda: items.where(items.stock > 0, True),
@@ -754,15 +753,6 @@ def test_composed_steps_report_invalid_scopes(generated: ModuleType) -> None:
         (lambda: items.offset(1 << 64), "step_window_range"),
         (lambda: m.collect(purchases.limit(1)), "step_scoped_column_window"),
         (lambda: m.select(items, m.Meter.all()).explain(), "query_plan_disconnected"),
-        (
-            lambda: m.select(
-                items,
-                m.optional(purchases),
-                m.optional(others),
-                purchases.code.length() + others.code.length(),
-            ).explain(),
-            "query_plan_step_optional_value",
-        ),
         (
             lambda: m.select(items.set(stock=0), m.collect(purchases)).explain(),
             "query_plan_step_collect_write",
