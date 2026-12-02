@@ -28,8 +28,8 @@ def order_snapshot(order: OrderLine) -> dict[str, object]:
 
 
 def main() -> None:
-    scenario, route = sys.argv[1:]
-    statement = getattr(statements, scenario)()
+    name, buyer, route = sys.argv[1:]
+    statement = getattr(statements, name)(buyer)
     if route == "plans":
         print(json.dumps([plan.hex() for plan in statement._program().plan_bytes()]))
         return

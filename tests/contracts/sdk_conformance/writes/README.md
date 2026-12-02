@@ -78,9 +78,9 @@ databases on exit.
 
 ## Shop scenarios
 
-`scenarios/scenarios.json` holds the common seed, each story’s extra givens,
-and what its answer and state must show. The four statements files in
-`examples/shop/scenarios/` use generated model steps. The runner builds
+`scenarios/scenarios.json` holds the common seed and names each story’s
+statement, cast, extra givens, expected answer and state. The four statements
+files in `examples/shop/scenarios/` use generated model steps. The runner builds
 each package once and starts the fixture afresh for each executable story.
 The fixture reads the resulting shelves, orders and balances with raw TypeQL.
 

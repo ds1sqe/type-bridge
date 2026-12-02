@@ -13,9 +13,9 @@ function snapshot(order: OrderLine) {
   };
 }
 
-const [scenario, route] = process.argv.slice(2);
-if (!Object.hasOwn(statements, scenario!)) throw new Error(`Missing scenario ${scenario}`);
-const statement = statements[scenario as keyof typeof statements]();
+const [name, buyer, route] = process.argv.slice(2);
+if (!Object.hasOwn(statements, name!)) throw new Error(`Missing statement ${name}`);
+const statement = statements[name as keyof typeof statements](buyer!);
 if (route === "plans") {
   const recorder = statement as unknown as { program(): { planBytes(): Uint8Array[] } };
   const plans = recorder.program().planBytes();

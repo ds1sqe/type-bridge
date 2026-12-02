@@ -300,9 +300,7 @@ fn writes_suite_purchase_bytes_are_the_hand_built_purchase() {
     assert_eq!(expected["plans"]["purchase"], hex);
 }
 
-/// The SDKs compare Alice's checkout with these bytes from the core step API.
-#[test]
-fn alice_cannot_afford_a_coke() {
+fn buys_a_coke(buyer: &str) -> type_bridge_contract::query_steps::Step {
     use type_bridge_contract::{
         id::{AttributeId, RoleId, TypeId, TypeKind},
         migration_assertion::ValueComparator,
@@ -311,21 +309,7 @@ fn alice_cannot_afford_a_coke() {
         schema::OwnsFactId,
         value::{CanonicalString, CanonicalValue},
     };
-    use type_bridge_orm::{InstalledRuntimeProjection, step_program::StepProgram};
 
-    let suite = repository_root().join("tests/contracts/sdk_conformance/writes/scenarios");
-    let source = fs::read_to_string(suite.join("schema/fragments/shelf.yaml")).unwrap();
-    let profile = purchase_plan::PROFILE;
-    let authority = support::authority_with(&source, "sdk-writes-scenarios", profile);
-    let registry = InstalledRuntimeProjection::try_new(support::rust_projection_on(
-        &source,
-        "shelf.yaml",
-        profile,
-    ))
-    .unwrap()
-    .with_schema_authority(&authority)
-    .shared_match_registry()
-    .unwrap();
     let attribute = |name| AttributeId::new(name).unwrap();
     let text =
         |word: &str| Value::literal(CanonicalValue::String(CanonicalString::new(word).unwrap()));
@@ -344,29 +328,29 @@ fn alice_cannot_afford_a_coke() {
 
     let store = get("store", "store-name", "b-bay");
     let coke = get("drink", "sku", "coke");
-    let alice = get("account", "account-id", "alice");
+    let account = get("account", "account-id", buyer);
     let shelf = Thing::subtypes(relation("listing"));
     let stock = shelf.field(attribute("stock"));
-    let balance = alice.field(attribute("balance"));
+    let balance = account.field(attribute("balance"));
     let price = coke.field(attribute("price"));
     let shelf = shelf
         .and(shelf.links(role("listing", "seller"), &store))
         .and(shelf.links(role("listing", "product"), &coke))
         .and(stock.compare(ValueComparator::Greater, &number(0)));
-    let alice = alice.and(balance.compare(ValueComparator::GreaterOrEqual, &price));
+    let account = account.and(balance.compare(ValueComparator::GreaterOrEqual, &price));
     let order = relation("order-line");
     let take = shelf.set(vec![(
         owns(shelf.type_id(), "stock"),
         Value::arith(ArithOp::Sub, shelf.field(attribute("stock")), number(1)),
     )]);
-    let pay = alice.set(vec![(
-        owns(alice.type_id(), "balance"),
-        Value::arith(ArithOp::Sub, alice.field(attribute("balance")), price),
+    let pay = account.set(vec![(
+        owns(account.type_id(), "balance"),
+        Value::arith(ArithOp::Sub, account.field(attribute("balance")), price),
     )]);
     let (purchase, _) = insert(
         order.clone(),
         vec![
-            (owns(&order, "order-id"), text("alices-coke")),
+            (owns(&order, "order-id"), text(&format!("{buyer}s-coke"))),
             (
                 owns(&order, "placed-at"),
                 Value::literal(CanonicalValue::DateTime(
@@ -376,13 +360,33 @@ fn alice_cannot_afford_a_coke() {
             (owns(&order, "quantity"), number(1)),
         ],
         vec![
-            (role("order-line", "buyer"), alice),
+            (role("order-line", "buyer"), account),
             (role("order-line", "product"), coke),
             (role("order-line", "seller"), store),
         ],
     );
-    let checkout =
-        StepProgram::new(registry, plan(&[take, pay, purchase]).record().unwrap()).unwrap();
+    plan(&[take, pay, purchase])
+}
+
+/// The SDKs compare Alice's checkout with these bytes from the core step API.
+#[test]
+fn alice_cannot_afford_a_coke() {
+    use type_bridge_orm::{InstalledRuntimeProjection, step_program::StepProgram};
+
+    let suite = repository_root().join("tests/contracts/sdk_conformance/writes/scenarios");
+    let source = fs::read_to_string(suite.join("schema/fragments/shelf.yaml")).unwrap();
+    let profile = purchase_plan::PROFILE;
+    let authority = support::authority_with(&source, "sdk-writes-scenarios", profile);
+    let registry = InstalledRuntimeProjection::try_new(support::rust_projection_on(
+        &source,
+        "shelf.yaml",
+        profile,
+    ))
+    .unwrap()
+    .with_schema_authority(&authority)
+    .shared_match_registry()
+    .unwrap();
+    let checkout = StepProgram::new(registry, buys_a_coke("alice").record().unwrap()).unwrap();
     let plans: Vec<String> = checkout
         .plans()
         .iter()

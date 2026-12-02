@@ -1296,6 +1296,8 @@ def run_shop_scenarios(
     for name, story in stories.items():
         if "scenario" in story["waiting"] and name not in recorded:
             continue
+        statement = story["statement"]
+        (buyer,) = story["cast"]
         case = directory / name
         case.mkdir()
         targets = writes_fixture(case, "scenarios", environment | {"TB_SDK_WRITES_SCENARIO": name})
@@ -1320,9 +1322,8 @@ def run_shop_scenarios(
                             "TYPE_BRIDGE_TEST_PLAN_CAPTURE": str(trace),
                         }
                     try:
-                        entry[route] = json.loads(
-                            run([*command, name, route], cwd=cwd, env=settings, capture=True)
-                        )
+                        call = [*command, statement, buyer, route]
+                        entry[route] = json.loads(run(call, cwd=cwd, env=settings, capture=True))
                         if trace is not None:
                             frames = [json.loads(line) for line in trace.read_text().splitlines()]
                             if not frames or any(frame["call"] != name for frame in frames):

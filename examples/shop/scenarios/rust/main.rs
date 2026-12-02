@@ -32,9 +32,11 @@ fn snapshot(order: &OrderLine) -> Value {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = env::args().skip(1);
-    let statement = match arguments.next().as_deref() {
-        Some("alice_cannot_afford_a_coke") => statements::alice_cannot_afford_a_coke(),
-        name => return Err(format!("Missing scenario {name:?}").into()),
+    let name = arguments.next();
+    let buyer = arguments.next().ok_or("Missing buyer")?;
+    let statement = match name.as_deref() {
+        Some("buys_a_coke") => statements::buys_a_coke(&buyer),
+        name => return Err(format!("Missing statement {name:?}").into()),
     };
     let output = match arguments.next().as_deref() {
         Some("plans") => {

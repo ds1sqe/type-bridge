@@ -22,6 +22,8 @@
   },
   "scenarios": {
     "alice_cannot_afford_a_coke": {
+      "statement": "buys_a_coke",
+      "cast": ["alice"],
       "given": "Alice has 10. A Coke costs 19, and B-bay has 30.",
       "when": "Alice buys a Coke.",
       "then": "Alice is told she bought nothing. Her balance and the shelf stay as they were.",
@@ -46,6 +48,8 @@
       "spelling": "Looking up Alice through the person or paying first is refused by query_plan_step_write_multiplies; rewrite this function when the write rule lands."
     },
     "danial_and_jack_buy_at_the_same_moment": {
+      "statement": "buys_a_coke",
+      "cast": ["danial", "jack"],
       "given": "Danial and Jack have 100 each.",
       "when": "Both buy a Coke at the same moment.",
       "then": "Both pay 19 once, each has one order, and B-bay has 28 Cokes.",
@@ -60,6 +64,8 @@
       }
     },
     "the_last_coke": {
+      "statement": "buys_a_coke",
+      "cast": ["danial", "jack", "mina", "noor", "iris", "owen", "priya", "rosa"],
       "given": "One Coke remains. Danial, Jack, Mina, Noor, Iris, Owen, Priya and Rosa can each afford it.",
       "when": "Eight buyers try to buy the last Coke together.",
       "then": "One pays 19 and gets it. Seven buy nothing.",
@@ -111,6 +117,8 @@
       }
     },
     "a_checkout_that_fails_at_the_end": {
+      "statement": "buys_a_coke",
+      "cast": ["jack", "danial"],
       "given": "Jack has already bought a Coke.",
       "when": "Jack reuses his order key while Danial checks out. Each pays, takes a unit and writes an order in one transaction.",
       "then": "Danial buys his Coke. Jack’s failed checkout costs him nothing.",
@@ -134,6 +142,8 @@
       }
     },
     "b_bay_clears_its_sold_out_shelf": {
+      "statement": "clears_its_sold_out_shelf",
+      "cast": ["b-bay"],
       "given": "B-bay lists five products. Iced tea, the Paperback and the atlas are sold out.",
       "when": "B-bay removes its two cheapest sold-out listings.",
       "then": "The listings for iced tea and the Paperback come back in price order, marked deleted.",
@@ -172,6 +182,8 @@
       }
     },
     "jack_cancels_his_order": {
+      "statement": "cancels_an_order",
+      "cast": ["jack"],
       "given": "Jack bought a Coke.",
       "when": "Jack cancels his order.",
       "then": "Jack receives the deleted order with his account and the Coke.",
@@ -198,6 +210,8 @@
       }
     },
     "packers_take_the_open_orders": {
+      "statement": "takes_the_oldest_open_order",
+      "cast": [],
       "given": "Twenty open orders have distinct placement times. Eight packers are ready.",
       "when": "Each packer claims the oldest open order until none remains.",
       "then": "Each order goes to one packer.",
@@ -240,6 +254,8 @@
       }
     },
     "what_the_stores_sell": {
+      "statement": "reads_what_the_stores_sell",
+      "cast": [],
       "given": "B-bay lists Coke and the Paperback. Night Owl lists nothing. Jack bought a Coke and nobody bought the Paperback.",
       "when": "Read each store’s items under 25, cheapest first, with each item’s buyers.",
       "then": "The Drink keeps its volume and the Book its author. The Paperback and Night Owl each keep their empty list.",
@@ -270,6 +286,8 @@
       }
     },
     "the_items_nobody_stocks_are_dropped": {
+      "statement": "drops_unstocked_items",
+      "cast": [],
       "given": "An iced tea and a Paperback are listed by no store. B-bay lists Coke.",
       "when": "Delete all unlisted products through Item.",
       "then": "The iced tea comes back as a Drink and the Paperback as a Book.",

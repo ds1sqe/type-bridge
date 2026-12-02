@@ -1,19 +1,19 @@
 from shop_models import Account, Drink, Listing, OrderLine, Store, plan
 
 
-def alice_cannot_afford_a_coke():
+def buys_a_coke(buyer: str):
     coke = Drink.get("coke")
     store = Store.get("b-bay")
     shelf = Listing.where(Listing.seller == store, Listing.product == coke, Listing.stock > 0)
-    alice = Account.get("alice").where(Account.balance >= coke.price)
+    account = Account.get(buyer).where(Account.balance >= coke.price)
     return plan(
-        shelf.set(stock=Listing.stock - 1),
-        alice.set(balance=alice.balance - coke.price),
+        shelf.set(stock=shelf.stock - 1),
+        account.set(balance=account.balance - coke.price),
         OrderLine.insert(
-            order_id="alices-coke",
+            order_id=f"{buyer}s-coke",
             placed_at="2026-12-02T09:00:00",
             quantity=1,
-            buyer=alice,
+            buyer=account,
             product=coke,
             seller=store,
         ),

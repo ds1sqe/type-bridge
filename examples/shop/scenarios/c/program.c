@@ -51,17 +51,17 @@ static type_bridge_status_t print_orders(const type_bridge_rows_result_t *rows,
   return TYPE_BRIDGE_STATUS_OK;
 }
 
-static type_bridge_status_t run(const char *scenario, const char *route,
+static type_bridge_status_t run(const char *statement, const char *buyer, const char *route,
                                 type_bridge_execution_diagnostics_t **diagnostics) {
   type_bridge_plan_builder_t *plan = NULL;
   TRY(tb_writes_plan_open(NULL, &plan, diagnostics));
   tb_step_t steps[3];
   size_t count;
-  if (strcmp(scenario, "alice_cannot_afford_a_coke")) {
-    fprintf(stderr, "Missing scenario %s\n", scenario);
+  if (strcmp(statement, "buys_a_coke")) {
+    fprintf(stderr, "Missing statement %s\n", statement);
     return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
   }
-  TRY(alice_cannot_afford_a_coke(plan, steps, &count));
+  TRY(buys_a_coke(plan, buyer, steps, &count));
   const uint32_t answer = TYPE_BRIDGE_PLAN_STEP_ROWS;
   if (!strcmp(route, "plans")) {
     type_bridge_canonical_bytes_t *explanation = NULL;
@@ -113,10 +113,10 @@ static type_bridge_status_t run(const char *scenario, const char *route,
 }
 
 int main(int argc, char **argv) {
-  if (argc != 3)
+  if (argc != 4)
     return EXIT_FAILURE;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
-  type_bridge_status_t status = run(argv[1], argv[2], &diagnostics);
+  type_bridge_status_t status = run(argv[1], argv[2], argv[3], &diagnostics);
   if (diagnostics) {
     type_bridge_execution_diagnostic_view_v1_t first;
     if (type_bridge_execution_diagnostics_get_v1(diagnostics, 0, &first) == TYPE_BRIDGE_STATUS_OK)
