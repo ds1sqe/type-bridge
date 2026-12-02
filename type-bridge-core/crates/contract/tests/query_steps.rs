@@ -127,14 +127,14 @@ fn purchase_recording() -> QueryPlan {
         rhs: Box::new(Expr::Operand(right)),
     };
     let mut p = PlanBuilder::new();
-    let item = p.exact(entity("item"));
+    let item = p.subtypes(entity("item"));
     let key = p.field(item, attribute("item-id"));
     let value = p.bind_value(Site::new(item, "item-id"), text("item-1"));
     p.compare(binding(key), ValueComparator::Equal, value);
     let stock = p.field(item, attribute("stock"));
     let zero = p.bind_value(Site::new(item, "stock"), CanonicalValue::Long(0));
     p.compare(binding(stock), ValueComparator::Greater, zero);
-    let buyer = p.exact(entity("account"));
+    let buyer = p.subtypes(entity("account"));
     let id = p.field(buyer, attribute("id"));
     let value = p.bind_value(Site::new(buyer, "id"), text("buyer-1"));
     p.compare(binding(id), ValueComparator::Equal, value);

@@ -81,23 +81,23 @@ impl Thing {
         Self::matched(type_id, true, None)
     }
 
-    /// Match the declared key against a value. A literal identifies at most
-    /// one thing. A field of another thing joins the two matches.
-    /// Generated code names the type's key attribute.
+    /// Match things of `type_id` or its subtypes by their declared key.
+    /// A literal identifies at most one thing. A field of another thing joins
+    /// the two matches. Generated code names the type's key attribute.
     #[must_use]
     pub fn get(type_id: TypeId, key: AttributeId, value: Value) -> Self {
-        Self::get_with_subtypes(type_id, key, value, false)
+        Self::matched(type_id, true, Some((key, value)))
     }
 
-    /// Lookup by a key owned by the named type, optionally including its descendants.
+    /// Compatibility alias for [`Self::get`]. Keyed lookups always include subtypes.
     #[must_use]
     pub fn get_with_subtypes(
         type_id: TypeId,
         key: AttributeId,
         value: Value,
-        subtypes: bool,
+        _subtypes: bool,
     ) -> Self {
-        Self::matched(type_id, subtypes, Some((key, value)))
+        Self::get(type_id, key, value)
     }
 
     /// The same thing, also satisfying `condition`.

@@ -78,7 +78,7 @@ def recorded_purchase(order: str) -> bytes:
     """The same purchase recorded call by call, values bound in place: each
     comparison reads its own field, and the writes share theirs."""
     core = _PlanBuilderCore()
-    item = core.exact(ITEM)
+    item = core.subtypes(ITEM)
     key = core.field(item, _owns(ITEM, "item-id"))
     core.compare(
         ("binding", key), "equal", ("input", core.bind_value(item, "item-id", "string", "I1"))
@@ -87,7 +87,7 @@ def recorded_purchase(order: str) -> bytes:
     core.compare(
         ("binding", stock), "greater", ("input", core.bind_value(item, "stock", "integer", 0))
     )
-    buyer = core.exact(ACCOUNT)
+    buyer = core.subtypes(ACCOUNT)
     account = core.field(buyer, _owns(ACCOUNT, "account-id"))
     core.compare(
         ("binding", account),

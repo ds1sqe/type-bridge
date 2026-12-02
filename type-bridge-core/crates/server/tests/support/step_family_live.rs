@@ -33,6 +33,7 @@ entities:
   party: {abstract: true, owns: {name: {}}}
   person: {sub: party, owns: {code: {key: true}, score: {}, tag: {card: {min: 0, max: 3}}}}
   employee: {sub: person, owns: {nick: {}}}
+  contractor: {sub: person}
   organisation: {sub: party}
   company: {sub: organisation, owns: {cid: {key: true}, score: {}}}
 relations:
@@ -55,6 +56,7 @@ functions:
 const DEFINE: &str = "define attribute code, value string; attribute name, value string;
 attribute score, value integer; attribute tag, value integer; attribute nick, value string; entity party @abstract, owns name;
 entity person sub party, owns code @key, owns score, owns tag @card(0..3); entity employee sub person, owns nick;
+entity contractor sub person;
 attribute cid, value string; entity organisation sub party; entity company sub organisation, owns cid @key, owns score; relation membership, relates member, owns name;
 relation team sub membership, relates leader; relation volunteer-team sub team;
 person plays membership:member, plays team:leader;
@@ -80,6 +82,19 @@ struct Route<'a> {
 }
 
 impl Route<'_> {
+    async fn assert_duplicate_key(&self, step: Step) {
+        let program = StepProgram::new(
+            self.installed.shared_match_registry().unwrap(),
+            step.record().unwrap(),
+        )
+        .unwrap();
+        let mut tx = self.transaction(TransactionKind::Write);
+        program.stage(&mut tx, Default::default()).unwrap();
+        let error = tx.commit().await.unwrap_err().diagnostic();
+        assert_eq!(error.code().as_str(), "provider_operation_failed");
+        assert_eq!(error.failure().unwrap().code(), Some("CNT9"));
+    }
+
     fn transaction(&self, kind: TransactionKind) -> type_bridge_orm::session::staged::Transaction {
         let options = TransactionOptions::default().with_kind(kind);
         match self.proxy {
@@ -1033,6 +1048,28 @@ async fn a_keyed_subtype_writes_inherited_ownership() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
+async fn step_get_finds_the_subtype_that_owns_the_parent_key() {
+    use type_bridge_contract::{
+        query_steps::{Value, insert},
+        schema::OwnsFactId,
+    };
+    each_route(async |r| {
+        let code = Value::literal(super::text("C").unwrap());
+        let field = OwnsFactId::new(ty("contractor"), attr("code")).unwrap();
+        let (duplicate, _) = insert(ty("contractor"), vec![(field, code.clone())], vec![]);
+        r.assert_duplicate_key(duplicate).await;
+
+        let person = Thing::get(ty("person"), attr("code"), code);
+        let answer = r.run(person.step(), TransactionKind::Read).await.unwrap();
+        let rows = answer["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0][0][0], "employee");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
 async fn step_put_matches_only_the_named_type() {
     use type_bridge_contract::{
         query_steps::{Value, put},
@@ -1051,16 +1088,7 @@ async fn step_put_matches_only_the_named_type() {
             .await
             .unwrap();
         let keyed = put_field("person", "person", "code", "C");
-        let program = StepProgram::new(
-            r.installed.shared_match_registry().unwrap(),
-            keyed.record().unwrap(),
-        )
-        .unwrap();
-        let mut tx = r.transaction(write);
-        program.stage(&mut tx, Default::default()).unwrap();
-        let error = tx.commit().await.unwrap_err().diagnostic();
-        assert_eq!(error.code().as_str(), "provider_operation_failed");
-        assert_eq!(error.failure().unwrap().code(), Some("CNT9"));
+        r.assert_duplicate_key(keyed).await;
         assert_eq!(
             r.run(employee, TransactionKind::Read).await.unwrap(),
             before

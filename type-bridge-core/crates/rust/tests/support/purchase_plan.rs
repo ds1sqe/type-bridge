@@ -341,14 +341,14 @@ pub fn step_purchase(
     };
     let text = |value| CanonicalValue::String(CanonicalString::new(value).unwrap());
     let mut p = PlanBuilder::new();
-    let item = p.exact(entity("item"));
+    let item = p.subtypes(entity("item"));
     let key = p.field(item, attribute("item-id"));
     let value = p.bind_value(Site::new(item, "item-id"), text(item_id));
     p.compare(binding(key), ValueComparator::Equal, value);
     let stock = p.field(item, attribute("stock"));
     let zero = p.bind_value(Site::new(item, "stock"), CanonicalValue::Long(0));
     p.compare(binding(stock), ValueComparator::Greater, zero);
-    let buyer = p.exact(entity("account"));
+    let buyer = p.subtypes(entity("account"));
     let key = p.field(buyer, attribute("account-id"));
     let value = p.bind_value(Site::new(buyer, "account-id"), text(account_id));
     p.compare(binding(key), ValueComparator::Equal, value);

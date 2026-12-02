@@ -645,9 +645,10 @@ record through the plan builder, so a statement built from steps is a
 plan like any other:
 
 - A `Thing` is one TypeQL variable of one type. Its identity is its root
-  constructor: `Thing::exact`, `Thing::subtypes`, `Thing::get` (the thing
-  whose key attribute equals a value; generated code names the key), or
-  the thing `insert`/`put` creates. `thing.and(condition)` is the same
+  constructor: `Thing::exact`, `Thing::subtypes`, `Thing::get`, or
+  the thing `insert`/`put` creates. `Thing::get` matches the type and its
+  subtypes where the key equals the supplied value. Generated code names
+  the key attribute. `thing.and(condition)` is the same
   thing with one more condition, so every refinement a statement mentions
   adds its conditions to the one variable; two roots are two variables.
   A parent binding exposes only its model's fields even after `is`, so
