@@ -1,0 +1,4095 @@
+{
+  "format": "perf-result/v1",
+  "run": {
+    "commit": "0afa38f6a1442fbedb3874e5f4051b2c37aaef30",
+    "branch": "master",
+    "version": "2.3.4",
+    "trigger": "schedule",
+    "runner": {
+      "image": "ubuntu24/20261122.23.1",
+      "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "cores": 4
+    },
+    "toolchains": {
+      "rust": "1.94.1",
+      "python": "3.13.5",
+      "node": "v20.20.2",
+      "cc": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+    },
+    "typedb": "3.13.6",
+    "started_at": "2026-12-03T02:10:53Z"
+  },
+  "metrics": [
+    {
+      "id": "binding.rust.build_purchase",
+      "family": "binding",
+      "unit": "ns",
+      "value": 67241.0,
+      "n": 30,
+      "samples": [
+        97857.0,
+        79360.0,
+        68673.0,
+        67281.0,
+        67522.0,
+        66811.0,
+        70095.0,
+        70496.0,
+        72169.0,
+        71107.0,
+        69414.0,
+        66980.0,
+        66991.0,
+        66060.0,
+        88262.0,
+        72279.0,
+        67292.0,
+        67201.0,
+        67321.0,
+        65599.0,
+        65398.0,
+        65729.0,
+        65298.0,
+        65148.0,
+        65328.0,
+        64978.0,
+        65218.0,
+        64487.0,
+        65448.0,
+        83555.0
+      ],
+      "p50": 67241.0,
+      "p90": 79779.5,
+      "p99": 95074.45000000001
+    },
+    {
+      "id": "binding.rust.build_rows_1k",
+      "family": "binding",
+      "unit": "ns",
+      "value": 1770203.5,
+      "n": 30,
+      "samples": [
+        1764435.0,
+        1775792.0,
+        1773318.0,
+        1769653.0,
+        1769923.0,
+        1772107.0,
+        1771065.0,
+        1777174.0,
+        1831686.0,
+        1774120.0,
+        1781741.0,
+        1771626.0,
+        1763053.0,
+        1766157.0,
+        1756864.0,
+        1764585.0,
+        1742162.0,
+        1767259.0,
+        1764435.0,
+        1770484.0,
+        1765837.0,
+        1762922.0,
+        1765216.0,
+        1825527.0,
+        1779828.0,
+        1785677.0,
+        1726648.0,
+        1750644.0,
+        1861231.0,
+        1914701.0
+      ],
+      "p50": 1770203.5,
+      "p90": 1826142.9,
+      "p99": 1899194.7
+    },
+    {
+      "id": "binding.rust.encode_rows_1k",
+      "family": "binding",
+      "unit": "ns",
+      "value": 1267292.0,
+      "n": 30,
+      "samples": [
+        1295479.0,
+        1260998.0,
+        1278223.0,
+        1286817.0,
+        1267467.0,
+        1271333.0,
+        1273977.0,
+        1267117.0,
+        1261008.0,
+        1261898.0,
+        1265223.0,
+        1276450.0,
+        1267978.0,
+        1262440.0,
+        1269170.0,
+        1275059.0,
+        1263141.0,
+        1263090.0,
+        1279735.0,
+        1263001.0,
+        1260026.0,
+        1265975.0,
+        1270782.0,
+        1263682.0,
+        1270392.0,
+        1269500.0,
+        1282901.0,
+        1264592.0,
+        1265764.0,
+        1260557.0
+      ],
+      "p50": 1267292.0,
+      "p90": 1280051.6,
+      "p99": 1292967.02
+    },
+    {
+      "id": "binding.python.build_purchase",
+      "family": "binding",
+      "unit": "ns",
+      "value": 125443.5,
+      "n": 30,
+      "samples": [
+        129985.0,
+        130186.0,
+        128133.0,
+        172049.0,
+        129395.0,
+        124748.0,
+        125448.0,
+        124117.0,
+        124227.0,
+        122854.0,
+        145389.0,
+        138649.0,
+        127963.0,
+        126931.0,
+        122014.0,
+        121212.0,
+        129324.0,
+        123746.0,
+        156236.0,
+        126180.0,
+        123456.0,
+        121753.0,
+        126179.0,
+        125439.0,
+        123226.0,
+        121883.0,
+        159119.0,
+        124377.0,
+        122644.0,
+        122825.0
+      ],
+      "p50": 125443.5,
+      "p90": 146473.7,
+      "p99": 168299.30000000002
+    },
+    {
+      "id": "binding.python.build_purchase.overhead",
+      "family": "binding",
+      "unit": "ns",
+      "value": 58202.5
+    },
+    {
+      "id": "binding.python.build_rows_1k",
+      "family": "binding",
+      "unit": "ns",
+      "value": 5352934.5,
+      "n": 30,
+      "samples": [
+        5304972.0,
+        5311903.0,
+        5490121.0,
+        5553376.0,
+        5416460.0,
+        5867980.0,
+        6027770.0,
+        5914049.0,
+        5408729.0,
+        5765475.0,
+        5297151.0,
+        5276309.0,
+        5296430.0,
+        5288829.0,
+        5269890.0,
+        5387697.0,
+        5352544.0,
+        5318182.0,
+        5398843.0,
+        5429940.0,
+        5318222.0,
+        5354016.0,
+        5380696.0,
+        5353325.0,
+        5313365.0,
+        5295037.0,
+        5341858.0,
+        5302799.0,
+        5286144.0,
+        5424012.0
+      ],
+      "p50": 5352934.5,
+      "p90": 5775725.5,
+      "p99": 5994790.91
+    },
+    {
+      "id": "binding.python.build_rows_1k.overhead",
+      "family": "binding",
+      "unit": "ns",
+      "value": 3582731.0
+    },
+    {
+      "id": "binding.python.encode_rows_1k",
+      "family": "binding",
+      "unit": "ns",
+      "value": 1255078.0,
+      "n": 30,
+      "samples": [
+        1257593.0,
+        1253676.0,
+        1268849.0,
+        1252905.0,
+        1253176.0,
+        1251994.0,
+        1264703.0,
+        1261017.0,
+        1267577.0,
+        1272925.0,
+        1268379.0,
+        1246275.0,
+        1243922.0,
+        1257883.0,
+        1238083.0,
+        1251213.0,
+        1251774.0,
+        1249299.0,
+        1235850.0,
+        1239135.0,
+        1236631.0,
+        1247657.0,
+        1264763.0,
+        1256751.0,
+        1256480.0,
+        1256971.0,
+        1262179.0,
+        1245815.0,
+        1260326.0,
+        1266135.0
+      ],
+      "p50": 1255078.0,
+      "p90": 1267657.2,
+      "p99": 1271742.96
+    },
+    {
+      "id": "binding.python.encode_rows_1k.overhead",
+      "family": "binding",
+      "unit": "ns",
+      "value": 0.0
+    },
+    {
+      "id": "binding.node.build_purchase",
+      "family": "binding",
+      "unit": "ns",
+      "value": 134542.5,
+      "n": 30,
+      "samples": [
+        158759.0,
+        149285.0,
+        192480.0,
+        234382.0,
+        191288.0,
+        140061.0,
+        128833.0,
+        129254.0,
+        135654.0,
+        131798.0,
+        174372.0,
+        152229.0,
+        138288.0,
+        135424.0,
+        128633.0,
+        132019.0,
+        134312.0,
+        150957.0,
+        146170.0,
+        129935.0,
+        127452.0,
+        134773.0,
+        130666.0,
+        126370.0,
+        128643.0,
+        164788.0,
+        128614.0,
+        126700.0,
+        126391.0,
+        125268.0
+      ],
+      "p50": 134542.5,
+      "p90": 176063.60000000003,
+      "p99": 222230.42000000004
+    },
+    {
+      "id": "binding.node.build_purchase.overhead",
+      "family": "binding",
+      "unit": "ns",
+      "value": 67301.5
+    },
+    {
+      "id": "binding.node.build_rows_1k",
+      "family": "binding",
+      "unit": "ns",
+      "value": 5617713.0,
+      "n": 30,
+      "samples": [
+        5076519.0,
+        6038946.0,
+        5104480.0,
+        6353930.0,
+        5174937.0,
+        5344071.0,
+        5648990.0,
+        7517592.0,
+        7560957.0,
+        5515900.0,
+        5754248.0,
+        6040839.0,
+        7409450.0,
+        5363110.0,
+        5264852.0,
+        5586436.0,
+        7563962.0,
+        5362279.0,
+        5440036.0,
+        5743082.0,
+        7704392.0,
+        5291802.0,
+        5408328.0,
+        8286879.0,
+        5516851.0,
+        5442169.0,
+        5400226.0,
+        6499830.0,
+        6070034.0,
+        5996974.0
+      ],
+      "p50": 5617713.0,
+      "p90": 7561257.5,
+      "p99": 8117957.7700000005
+    },
+    {
+      "id": "binding.node.build_rows_1k.overhead",
+      "family": "binding",
+      "unit": "ns",
+      "value": 3847509.5
+    },
+    {
+      "id": "binding.node.encode_rows_1k",
+      "family": "binding",
+      "unit": "ns",
+      "value": 1379004.5,
+      "n": 30,
+      "samples": [
+        1357002.0,
+        1379896.0,
+        1376892.0,
+        1392886.0,
+        1399967.0,
+        1369010.0,
+        1380247.0,
+        1391204.0,
+        1374539.0,
+        1398204.0,
+        1365775.0,
+        1378113.0,
+        1382580.0,
+        1370823.0,
+        1370593.0,
+        1395360.0,
+        1362129.0,
+        1405104.0,
+        1372665.0,
+        1384894.0,
+        1385514.0,
+        1376321.0,
+        1403151.0,
+        1369661.0,
+        1362931.0,
+        1383402.0,
+        1441439.0,
+        1395380.0,
+        1371914.0,
+        1377683.0
+      ],
+      "p50": 1379004.5,
+      "p90": 1400285.4,
+      "p99": 1430901.85
+    },
+    {
+      "id": "binding.node.encode_rows_1k.overhead",
+      "family": "binding",
+      "unit": "ns",
+      "value": 111712.5
+    },
+    {
+      "id": "binding.c.build_purchase",
+      "family": "binding",
+      "unit": "ns",
+      "value": 95504.0,
+      "n": 30,
+      "samples": [
+        99510.0,
+        96776.0,
+        96545.0,
+        99420.0,
+        93781.0,
+        96745.0,
+        97046.0,
+        97357.0,
+        103916.0,
+        96956.0,
+        95294.0,
+        94372.0,
+        93971.0,
+        99049.0,
+        95714.0,
+        94082.0,
+        95283.0,
+        92950.0,
+        93821.0,
+        105770.0,
+        95734.0,
+        94973.0,
+        93651.0,
+        93380.0,
+        93010.0,
+        93411.0,
+        93450.0,
+        94002.0,
+        96074.0,
+        102934.0
+      ],
+      "p50": 95504.0,
+      "p90": 99852.40000000001,
+      "p99": 105232.34
+    },
+    {
+      "id": "binding.c.build_purchase.overhead",
+      "family": "binding",
+      "unit": "ns",
+      "value": 28263.0
+    },
+    {
+      "id": "binding.c.build_rows_1k",
+      "family": "binding",
+      "unit": "ns",
+      "value": 3039348.0,
+      "n": 30,
+      "samples": [
+        4232519.0,
+        3832016.0,
+        3048707.0,
+        3036780.0,
+        3062458.0,
+        3041116.0,
+        3044161.0,
+        3060124.0,
+        3029970.0,
+        3027856.0,
+        3039503.0,
+        3026524.0,
+        3054406.0,
+        3082649.0,
+        3026464.0,
+        3031772.0,
+        3042067.0,
+        3040095.0,
+        3031051.0,
+        3030289.0,
+        3033655.0,
+        3035518.0,
+        3046574.0,
+        3038041.0,
+        3043620.0,
+        3039193.0,
+        3036539.0,
+        3030310.0,
+        3032303.0,
+        3039874.0
+      ],
+      "p50": 3039348.0,
+      "p90": 3064477.1,
+      "p99": 4116373.1300000004
+    },
+    {
+      "id": "binding.c.build_rows_1k.overhead",
+      "family": "binding",
+      "unit": "ns",
+      "value": 1269144.5
+    },
+    {
+      "id": "binding.c.encode_rows_1k",
+      "family": "binding",
+      "unit": "ns",
+      "value": 1883.0,
+      "n": 30,
+      "samples": [
+        1883.0,
+        1912.0,
+        1893.0,
+        1883.0,
+        1883.0,
+        1883.0,
+        1883.0,
+        1863.0,
+        1883.0,
+        1912.0,
+        1893.0,
+        1883.0,
+        1863.0,
+        1893.0,
+        1903.0,
+        1913.0,
+        1903.0,
+        1892.0,
+        1863.0,
+        1843.0,
+        1903.0,
+        1883.0,
+        1843.0,
+        1913.0,
+        1862.0,
+        1892.0,
+        1873.0,
+        1893.0,
+        1923.0,
+        1873.0
+      ],
+      "p50": 1883.0,
+      "p90": 1912.1,
+      "p99": 1920.1
+    },
+    {
+      "id": "binding.c.encode_rows_1k.overhead",
+      "family": "binding",
+      "unit": "ns",
+      "value": 0.0
+    },
+    {
+      "id": "build.node.wall",
+      "family": "build",
+      "unit": "s",
+      "value": 255.27129611099986
+    },
+    {
+      "id": "build.public.wall",
+      "family": "build",
+      "unit": "s",
+      "value": 283.065146344
+    },
+    {
+      "id": "build.python.wall",
+      "family": "build",
+      "unit": "s",
+      "value": 346.9358501930001
+    },
+    {
+      "id": "build.unit.type_bridge_contract",
+      "family": "build",
+      "unit": "s",
+      "value": 350.11
+    },
+    {
+      "id": "build.unit.type_bridge_orm",
+      "family": "build",
+      "unit": "s",
+      "value": 268.69
+    },
+    {
+      "id": "build.unit.type_bridge_migration",
+      "family": "build",
+      "unit": "s",
+      "value": 152.01
+    },
+    {
+      "id": "build.unit.type_bridge_core_lib",
+      "family": "build",
+      "unit": "s",
+      "value": 127.97
+    },
+    {
+      "id": "build.unit.type_bridge_schema",
+      "family": "build",
+      "unit": "s",
+      "value": 119.28999999999999
+    },
+    {
+      "id": "build.unit.type_bridge_schema_compat",
+      "family": "build",
+      "unit": "s",
+      "value": 104.44
+    },
+    {
+      "id": "build.unit.typedb_driver",
+      "family": "build",
+      "unit": "s",
+      "value": 102.83999999999999
+    },
+    {
+      "id": "build.unit.type_bridge_typedb_driver_b8",
+      "family": "build",
+      "unit": "s",
+      "value": 96.03999999999999
+    },
+    {
+      "id": "build.unit.type_bridge_schema_migration",
+      "family": "build",
+      "unit": "s",
+      "value": 83.77
+    },
+    {
+      "id": "build.unit.type_bridge_schema_migration_typedb",
+      "family": "build",
+      "unit": "s",
+      "value": 74.16
+    },
+    {
+      "id": "build.unit.type_bridge_schema_codegen",
+      "family": "build",
+      "unit": "s",
+      "value": 72.59
+    },
+    {
+      "id": "build.unit.type_bridge_cli",
+      "family": "build",
+      "unit": "s",
+      "value": 70.95
+    },
+    {
+      "id": "build.unit.typeql",
+      "family": "build",
+      "unit": "s",
+      "value": 61.150000000000006
+    },
+    {
+      "id": "build.unit.rustls",
+      "family": "build",
+      "unit": "s",
+      "value": 58.18
+    },
+    {
+      "id": "build.unit.type_bridge_typedb_runtime",
+      "family": "build",
+      "unit": "s",
+      "value": 55.74
+    },
+    {
+      "id": "build.unit.type_bridge_core",
+      "family": "build",
+      "unit": "s",
+      "value": 53.61
+    },
+    {
+      "id": "build.unit.type_bridge_server",
+      "family": "build",
+      "unit": "s",
+      "value": 52.4
+    },
+    {
+      "id": "build.unit.regex_automata",
+      "family": "build",
+      "unit": "s",
+      "value": 49.14
+    },
+    {
+      "id": "build.unit.type_bridge_workspace",
+      "family": "build",
+      "unit": "s",
+      "value": 46.68
+    },
+    {
+      "id": "build.unit.ring",
+      "family": "build",
+      "unit": "s",
+      "value": 42.47
+    },
+    {
+      "id": "micro.core.compile.arithmetic_match",
+      "family": "micro",
+      "unit": "ns",
+      "value": 8154.619075243946,
+      "n": 100,
+      "ci95": [
+        8136.367359219259,
+        8182.729905363105
+      ],
+      "p50": 8135.706051406598
+    },
+    {
+      "id": "micro.core.compile.batch_50_clauses",
+      "family": "micro",
+      "unit": "ns",
+      "value": 121545.76404052647,
+      "n": 100,
+      "ci95": [
+        121265.99982059581,
+        121976.37922528593
+      ],
+      "p50": 121164.32062298604
+    },
+    {
+      "id": "micro.core.compile.complex_10_patterns",
+      "family": "micro",
+      "unit": "ns",
+      "value": 26923.373664177627,
+      "n": 100,
+      "ci95": [
+        26858.210411278575,
+        27013.43045690534
+      ],
+      "p50": 26820.93923092619
+    },
+    {
+      "id": "micro.core.compile.deeply_nested_3_levels",
+      "family": "micro",
+      "unit": "ns",
+      "value": 61272.956250908515,
+      "n": 100,
+      "ci95": [
+        61200.578149320456,
+        61365.2785846489
+      ],
+      "p50": 61179.17962184874
+    },
+    {
+      "id": "micro.core.compile.fetch_variable",
+      "family": "micro",
+      "unit": "ns",
+      "value": 3018.365110842467,
+      "n": 100,
+      "ci95": [
+        3014.2398276371046,
+        3023.516636577308
+      ],
+      "p50": 3013.535095498637
+    },
+    {
+      "id": "micro.core.compile.graph_traversal_8_hops",
+      "family": "micro",
+      "unit": "ns",
+      "value": 76253.21672462783,
+      "n": 100,
+      "ci95": [
+        76096.27494361755,
+        76445.92268319828
+      ],
+      "p50": 76029.01155336911
+    },
+    {
+      "id": "micro.core.compile.heavy_insert_100x6",
+      "family": "micro",
+      "unit": "ns",
+      "value": 1201167.176392346,
+      "n": 100,
+      "ci95": [
+        1197836.1168184741,
+        1205920.9722554774
+      ],
+      "p50": 1197475.2896825396
+    },
+    {
+      "id": "micro.core.compile.isa_constraint",
+      "family": "micro",
+      "unit": "ns",
+      "value": 8920.643826277477,
+      "n": 100,
+      "ci95": [
+        8908.566241980185,
+        8937.242415315977
+      ],
+      "p50": 8906.69582082082
+    },
+    {
+      "id": "micro.core.compile.large_batch_200_clauses",
+      "family": "micro",
+      "unit": "ns",
+      "value": 1087938.96305347,
+      "n": 100,
+      "ci95": [
+        1084961.342979965,
+        1092636.9983358372
+      ],
+      "p50": 1083684.5605028812
+    },
+    {
+      "id": "micro.core.compile.long_30_patterns",
+      "family": "micro",
+      "unit": "ns",
+      "value": 89509.56396868665,
+      "n": 100,
+      "ci95": [
+        89405.63247289885,
+        89657.94924878642
+      ],
+      "p50": 89397.02584115806
+    },
+    {
+      "id": "micro.core.compile.match_let_3_assignments",
+      "family": "micro",
+      "unit": "ns",
+      "value": 2043.5528147076816,
+      "n": 100,
+      "ci95": [
+        2040.3850642312627,
+        2047.2774615889073
+      ],
+      "p50": 2039.5569239189929
+    },
+    {
+      "id": "micro.core.compile.match_with_constraints",
+      "family": "micro",
+      "unit": "ns",
+      "value": 4941.833774258315,
+      "n": 100,
+      "ci95": [
+        4932.325475336562,
+        4957.024975809784
+      ],
+      "p50": 4927.039518607033
+    },
+    {
+      "id": "micro.core.compile.nested_arithmetic_4_levels",
+      "family": "micro",
+      "unit": "ns",
+      "value": 10030.395297275883,
+      "n": 100,
+      "ci95": [
+        10008.59884797525,
+        10063.220955336557
+      ],
+      "p50": 10000.590046753769
+    },
+    {
+      "id": "micro.core.compile.reduce_with_groupby",
+      "family": "micro",
+      "unit": "ns",
+      "value": 2407.7597868107746,
+      "n": 100,
+      "ci95": [
+        2404.124389872146,
+        2413.496196488456
+      ],
+      "p50": 2403.390800891182
+    },
+    {
+      "id": "micro.core.compile.relation_insert",
+      "family": "micro",
+      "unit": "ns",
+      "value": 8144.779092441104,
+      "n": 100,
+      "ci95": [
+        8124.144700472424,
+        8175.103849124833
+      ],
+      "p50": 8122.534954153932
+    },
+    {
+      "id": "micro.core.compile.simple_match",
+      "family": "micro",
+      "unit": "ns",
+      "value": 1185.6177979940167,
+      "n": 100,
+      "ci95": [
+        1184.3151203702444,
+        1187.3616188241767
+      ],
+      "p50": 1184.2289801033753
+    },
+    {
+      "id": "micro.core.compile.standalone_delete_10",
+      "family": "micro",
+      "unit": "ns",
+      "value": 2185.5866926930526,
+      "n": 100,
+      "ci95": [
+        2181.3081991333256,
+        2192.1219690243192
+      ],
+      "p50": 2180.138962194073
+    },
+    {
+      "id": "micro.core.compile.standalone_insert_5x4",
+      "family": "micro",
+      "unit": "ns",
+      "value": 35849.03897607955,
+      "n": 100,
+      "ci95": [
+        35748.34799459315,
+        35963.55067196701
+      ],
+      "p50": 35625.167397660814
+    },
+    {
+      "id": "micro.core.compile.standalone_update_20",
+      "family": "micro",
+      "unit": "ns",
+      "value": 42900.539013033376,
+      "n": 100,
+      "ci95": [
+        42819.66871560924,
+        43030.75150182325
+      ],
+      "p50": 42787.190814393936
+    },
+    {
+      "id": "micro.core.schema.from_json",
+      "family": "micro",
+      "unit": "ns",
+      "value": 19318.23735038656,
+      "n": 100,
+      "ci95": [
+        19276.24365902104,
+        19376.670603102662
+      ],
+      "p50": 19239.417254273503
+    },
+    {
+      "id": "micro.core.schema.parse_large_120types",
+      "family": "micro",
+      "unit": "ns",
+      "value": 112442.40440445945,
+      "n": 100,
+      "ci95": [
+        112207.50087360397,
+        112805.68948170298
+      ],
+      "p50": 112152.92356902357
+    },
+    {
+      "id": "micro.core.schema.parse_medium",
+      "family": "micro",
+      "unit": "ns",
+      "value": 20637.670321687732,
+      "n": 100,
+      "ci95": [
+        20614.530411734548,
+        20667.705205348295
+      ],
+      "p50": 20628.56131628788
+    },
+    {
+      "id": "micro.core.schema.parse_small",
+      "family": "micro",
+      "unit": "ns",
+      "value": 2908.9564848241025,
+      "n": 100,
+      "ci95": [
+        2904.9370157300496,
+        2915.2450949768872
+      ],
+      "p50": 2905.002436291977
+    },
+    {
+      "id": "micro.core.schema.resolve_inheritance_depth10",
+      "family": "micro",
+      "unit": "ns",
+      "value": 57291.19531151154,
+      "n": 100,
+      "ci95": [
+        57193.27945349212,
+        57444.68393545279
+      ],
+      "p50": 57193.9928306049
+    },
+    {
+      "id": "micro.core.schema.to_json",
+      "family": "micro",
+      "unit": "ns",
+      "value": 12277.632474871558,
+      "n": 100,
+      "ci95": [
+        12211.545125047793,
+        12343.070685577415
+      ],
+      "p50": 12460.262580834802
+    },
+    {
+      "id": "micro.core.validate_pattern.complex_nested",
+      "family": "micro",
+      "unit": "ns",
+      "value": 1147.8411638296584,
+      "n": 100,
+      "ci95": [
+        1145.743389439832,
+        1151.4181761411742
+      ],
+      "p50": 1145.827275171394
+    },
+    {
+      "id": "micro.core.validate_pattern.simple_entity",
+      "family": "micro",
+      "unit": "ns",
+      "value": 247.9492099080093,
+      "n": 100,
+      "ci95": [
+        247.63840524662132,
+        248.33648757947955
+      ],
+      "p50": 247.46891126523866
+    },
+    {
+      "id": "micro.core.validate_statement.relation_with_attrs",
+      "family": "micro",
+      "unit": "ns",
+      "value": 762.5882562583324,
+      "n": 100,
+      "ci95": [
+        761.7988757692331,
+        763.7125900710149
+      ],
+      "p50": 761.6125127214398
+    },
+    {
+      "id": "micro.core.validate_statement.simple_isa",
+      "family": "micro",
+      "unit": "ns",
+      "value": 75.28580957390216,
+      "n": 100,
+      "ci95": [
+        75.19478282212765,
+        75.39673243026618
+      ],
+      "p50": 75.19313677008881
+    },
+    {
+      "id": "micro.core.validate_type_name.attribute_context",
+      "family": "micro",
+      "unit": "ns",
+      "value": 51.17176592762115,
+      "n": 100,
+      "ci95": [
+        51.03771881463155,
+        51.35362345926908
+      ],
+      "p50": 50.99087097052329
+    },
+    {
+      "id": "micro.core.validate_type_name.batch_1000",
+      "family": "micro",
+      "unit": "ns",
+      "value": 70764.88057885284,
+      "n": 100,
+      "ci95": [
+        70595.65448468097,
+        70993.0201820137
+      ],
+      "p50": 70501.34758800521
+    },
+    {
+      "id": "micro.core.validate_type_name.batch_5000",
+      "family": "micro",
+      "unit": "ns",
+      "value": 350669.4687923467,
+      "n": 100,
+      "ci95": [
+        350068.9619506014,
+        351609.2633569462
+      ],
+      "p50": 349881.12319688115
+    },
+    {
+      "id": "micro.core.validate_type_name.invalid_digit_start",
+      "family": "micro",
+      "unit": "ns",
+      "value": 112.07469675359553,
+      "n": 100,
+      "ci95": [
+        111.62341308105218,
+        112.65736975137264
+      ],
+      "p50": 111.34783370086912
+    },
+    {
+      "id": "micro.core.validate_type_name.long_100ch",
+      "family": "micro",
+      "unit": "ns",
+      "value": 176.54293969815757,
+      "n": 100,
+      "ci95": [
+        176.26172300440876,
+        176.99971773300157
+      ],
+      "p50": 176.21201690066215
+    },
+    {
+      "id": "micro.core.validate_type_name.relation_context",
+      "family": "micro",
+      "unit": "ns",
+      "value": 51.08744342586844,
+      "n": 100,
+      "ci95": [
+        50.98625803660617,
+        51.19923273494465
+      ],
+      "p50": 50.86524944106624
+    },
+    {
+      "id": "micro.core.validate_type_name.reserved_word",
+      "family": "micro",
+      "unit": "ns",
+      "value": 109.78377602619159,
+      "n": 100,
+      "ci95": [
+        109.63612355320038,
+        109.98344630615696
+      ],
+      "p50": 109.59958047573016
+    },
+    {
+      "id": "micro.core.validate_type_name.role_context",
+      "family": "micro",
+      "unit": "ns",
+      "value": 45.611891951922445,
+      "n": 100,
+      "ci95": [
+        45.51215522369894,
+        45.76609899893198
+      ],
+      "p50": 45.48703346413832
+    },
+    {
+      "id": "micro.core.validate_type_name.simple",
+      "family": "micro",
+      "unit": "ns",
+      "value": 42.94881481174641,
+      "n": 100,
+      "ci95": [
+        42.91739513350305,
+        42.9838811751125
+      ],
+      "p50": 42.93108982671053
+    },
+    {
+      "id": "micro.core.validate_type_name.unicode",
+      "family": "micro",
+      "unit": "ns",
+      "value": 75.60854487576137,
+      "n": 100,
+      "ci95": [
+        75.51521501604878,
+        75.71722534179305
+      ],
+      "p50": 75.58338361131766
+    },
+    {
+      "id": "micro.core.validate_variable_name.invalid_no_dollar",
+      "family": "micro",
+      "unit": "ns",
+      "value": 77.04689791558826,
+      "n": 100,
+      "ci95": [
+        76.85755093007566,
+        77.25569537716812
+      ],
+      "p50": 77.17982141097244
+    },
+    {
+      "id": "micro.core.validate_variable_name.valid",
+      "family": "micro",
+      "unit": "ns",
+      "value": 10.222582503486638,
+      "n": 100,
+      "ci95": [
+        10.188903475653241,
+        10.262117170957419
+      ],
+      "p50": 10.17286624404234
+    },
+    {
+      "id": "micro.orm.query_codegen.medium_schema",
+      "family": "micro",
+      "unit": "ns",
+      "value": 37277.08351541447,
+      "n": 100,
+      "ci95": [
+        37205.308824142536,
+        37386.859539432684
+      ],
+      "p50": 37205.33634696016
+    },
+    {
+      "id": "micro.orm.query_codegen.small_schema",
+      "family": "micro",
+      "unit": "ns",
+      "value": 7748.836726463881,
+      "n": 100,
+      "ci95": [
+        7736.793263454787,
+        7764.566954679309
+      ],
+      "p50": 7733.609531419102
+    },
+    {
+      "id": "micro.orm.query_schema_generate.large_30_entities",
+      "family": "micro",
+      "unit": "ns",
+      "value": 167360.44442659098,
+      "n": 100,
+      "ci95": [
+        166996.10472277476,
+        167974.0362055714
+      ],
+      "p50": 166919.50583982203
+    },
+    {
+      "id": "micro.orm.query_schema_generate.medium_10_entities",
+      "family": "micro",
+      "unit": "ns",
+      "value": 55224.63278606178,
+      "n": 100,
+      "ci95": [
+        55117.64807961606,
+        55400.11614649991
+      ],
+      "p50": 55088.81050290487
+    },
+    {
+      "id": "micro.orm.query_schema_generate.small_5_entities",
+      "family": "micro",
+      "unit": "ns",
+      "value": 25413.27520786928,
+      "n": 100,
+      "ci95": [
+        25360.452159722092,
+        25486.616270255476
+      ],
+      "p50": 25353.073560298104
+    },
+    {
+      "id": "micro.orm.serde.value_type_batch_roundtrip",
+      "family": "micro",
+      "unit": "ns",
+      "value": 335.38055249705775,
+      "n": 100,
+      "ci95": [
+        334.6513306040025,
+        336.3403573200793
+      ],
+      "p50": 334.2105942874
+    },
+    {
+      "id": "micro.orm.serde_attribute_value.boolean_roundtrip",
+      "family": "micro",
+      "unit": "ns",
+      "value": 46.49528350905263,
+      "n": 100,
+      "ci95": [
+        46.360845346115944,
+        46.67756749392908
+      ],
+      "p50": 46.32269388603102
+    },
+    {
+      "id": "micro.orm.serde_attribute_value.date_roundtrip",
+      "family": "micro",
+      "unit": "ns",
+      "value": 96.46884358734138,
+      "n": 100,
+      "ci95": [
+        96.28460021853941,
+        96.75482070590243
+      ],
+      "p50": 96.26775627924387
+    },
+    {
+      "id": "micro.orm.serde_attribute_value.datetime_roundtrip",
+      "family": "micro",
+      "unit": "ns",
+      "value": 92.69862472624577,
+      "n": 100,
+      "ci95": [
+        92.55849878563215,
+        92.87274866517471
+      ],
+      "p50": 92.52847266352526
+    },
+    {
+      "id": "micro.orm.serde_attribute_value.double_roundtrip",
+      "family": "micro",
+      "unit": "ns",
+      "value": 81.01072772226334,
+      "n": 100,
+      "ci95": [
+        80.8496245087942,
+        81.22703242993411
+      ],
+      "p50": 80.89474121927508
+    },
+    {
+      "id": "micro.orm.serde_attribute_value.long_roundtrip",
+      "family": "micro",
+      "unit": "ns",
+      "value": 49.293198646804385,
+      "n": 100,
+      "ci95": [
+        49.1909402307881,
+        49.45859712748425
+      ],
+      "p50": 49.18620171709324
+    },
+    {
+      "id": "micro.orm.serde_attribute_value.string_roundtrip",
+      "family": "micro",
+      "unit": "ns",
+      "value": 83.14733628916473,
+      "n": 100,
+      "ci95": [
+        82.96295467760683,
+        83.41416108729356
+      ],
+      "p50": 82.91794122745628
+    },
+    {
+      "id": "micro.orm.serde_expr.agg_roundtrip",
+      "family": "micro",
+      "unit": "ns",
+      "value": 198.34194385520377,
+      "n": 100,
+      "ci95": [
+        198.15292182881385,
+        198.55504278784633
+      ],
+      "p50": 198.26570995714476
+    },
+    {
+      "id": "micro.orm.serde_expr.deep_deserialize",
+      "family": "micro",
+      "unit": "ns",
+      "value": 13303.298918315617,
+      "n": 100,
+      "ci95": [
+        13265.595254146618,
+        13367.792125787544
+      ],
+      "p50": 13258.37724941725
+    },
+    {
+      "id": "micro.orm.serde_expr.deep_serialize",
+      "family": "micro",
+      "unit": "ns",
+      "value": 5102.6616132355975,
+      "n": 100,
+      "ci95": [
+        5090.9028950801285,
+        5117.631601327131
+      ],
+      "p50": 5113.647385923131
+    },
+    {
+      "id": "micro.orm.serde_expr.sort_dir_roundtrip",
+      "family": "micro",
+      "unit": "ns",
+      "value": 90.79189202577275,
+      "n": 100,
+      "ci95": [
+        90.45164929975434,
+        91.20775348410545
+      ],
+      "p50": 90.5315833017925
+    },
+    {
+      "id": "micro.orm.serde_schema_info.large_deserialize",
+      "family": "micro",
+      "unit": "ns",
+      "value": 69665.92356115943,
+      "n": 100,
+      "ci95": [
+        69556.3288664678,
+        69833.41315682155
+      ],
+      "p50": 69556.60573770493
+    },
+    {
+      "id": "micro.orm.serde_schema_info.large_serialize",
+      "family": "micro",
+      "unit": "ns",
+      "value": 25956.20139426836,
+      "n": 100,
+      "ci95": [
+        25839.334842690463,
+        26055.618734927717
+      ],
+      "p50": 26146.30927491974
+    },
+    {
+      "id": "micro.orm.serde_schema_info.small_deserialize",
+      "family": "micro",
+      "unit": "ns",
+      "value": 3658.454356230381,
+      "n": 100,
+      "ci95": [
+        3652.736576349485,
+        3668.1851801100156
+      ],
+      "p50": 3652.0954259296286
+    },
+    {
+      "id": "micro.orm.serde_schema_info.small_serialize",
+      "family": "micro",
+      "unit": "ns",
+      "value": 1315.0431927976745,
+      "n": 100,
+      "ci95": [
+        1310.0671432834172,
+        1321.7974012780528
+      ],
+      "p50": 1307.330117981434
+    },
+    {
+      "id": "micro.orm.staged.mixed_commit",
+      "family": "micro",
+      "unit": "ns",
+      "value": 33613.63135566035,
+      "n": 100,
+      "ci95": [
+        33502.47940194885,
+        33771.73422825872
+      ],
+      "p50": 33403.64304720248
+    },
+    {
+      "id": "micro.core.compile.arithmetic_match.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 4450226
+    },
+    {
+      "id": "micro.core.compile.batch_50_clauses.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 5811564
+    },
+    {
+      "id": "micro.core.compile.complex_10_patterns.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 4663626
+    },
+    {
+      "id": "micro.core.compile.deeply_nested_3_levels.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 5083988
+    },
+    {
+      "id": "micro.core.compile.fetch_variable.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 4377177
+    },
+    {
+      "id": "micro.core.compile.graph_traversal_8_hops.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 5262326
+    },
+    {
+      "id": "micro.core.compile.heavy_insert_100x6.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 18810470
+    },
+    {
+      "id": "micro.core.compile.isa_constraint.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 4458080
+    },
+    {
+      "id": "micro.core.compile.large_batch_200_clauses.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 16726414
+    },
+    {
+      "id": "micro.core.compile.long_30_patterns.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 5447583
+    },
+    {
+      "id": "micro.core.compile.match_let_3_assignments.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 8773034
+    },
+    {
+      "id": "micro.core.compile.match_with_constraints.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 4405701
+    },
+    {
+      "id": "micro.core.compile.nested_arithmetic_4_levels.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 4473787
+    },
+    {
+      "id": "micro.core.compile.reduce_with_groupby.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 4377458
+    },
+    {
+      "id": "micro.core.compile.relation_insert.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 4443542
+    },
+    {
+      "id": "micro.core.compile.simple_match.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 4358419
+    },
+    {
+      "id": "micro.core.compile.standalone_delete_10.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 4374218
+    },
+    {
+      "id": "micro.core.compile.standalone_insert_5x4.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 4762649
+    },
+    {
+      "id": "micro.core.compile.standalone_update_20.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 4853580
+    },
+    {
+      "id": "micro.core.schema.from_json.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 240703
+    },
+    {
+      "id": "micro.core.schema.parse_large_120types.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 1257916
+    },
+    {
+      "id": "micro.core.schema.parse_medium.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 238016
+    },
+    {
+      "id": "micro.core.schema.parse_small.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 30227
+    },
+    {
+      "id": "micro.core.schema.resolve_inheritance_depth10.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 666142
+    },
+    {
+      "id": "micro.core.schema.to_json.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 170972
+    },
+    {
+      "id": "micro.core.validate_pattern.complex_nested.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 66574
+    },
+    {
+      "id": "micro.core.validate_pattern.simple_entity.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 51271
+    },
+    {
+      "id": "micro.core.validate_statement.relation_with_attrs.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 59730
+    },
+    {
+      "id": "micro.core.validate_statement.simple_isa.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 47838
+    },
+    {
+      "id": "micro.core.validate_type_name.attribute_context.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 47615
+    },
+    {
+      "id": "micro.core.validate_type_name.batch_1000.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 1165563
+    },
+    {
+      "id": "micro.core.validate_type_name.batch_5000.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 5565999
+    },
+    {
+      "id": "micro.core.validate_type_name.invalid_digit_start.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 48868
+    },
+    {
+      "id": "micro.core.validate_type_name.long_100ch.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 49575
+    },
+    {
+      "id": "micro.core.validate_type_name.relation_context.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 47426
+    },
+    {
+      "id": "micro.core.validate_type_name.reserved_word.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 48529
+    },
+    {
+      "id": "micro.core.validate_type_name.role_context.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 47607
+    },
+    {
+      "id": "micro.core.validate_type_name.simple.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 47328
+    },
+    {
+      "id": "micro.core.validate_type_name.unicode.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 47720
+    },
+    {
+      "id": "micro.core.validate_variable_name.invalid_no_dollar.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 1193
+    },
+    {
+      "id": "micro.core.validate_variable_name.valid.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 71
+    },
+    {
+      "id": "micro.orm.query_codegen.medium_schema.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 482043
+    },
+    {
+      "id": "micro.orm.query_codegen.small_schema.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 95296
+    },
+    {
+      "id": "micro.orm.query_schema_generate.large_30_entities.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 2075136
+    },
+    {
+      "id": "micro.orm.query_schema_generate.medium_10_entities.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 673609
+    },
+    {
+      "id": "micro.orm.query_schema_generate.small_5_entities.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 309812
+    },
+    {
+      "id": "micro.orm.serde.value_type_batch_roundtrip.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 5797
+    },
+    {
+      "id": "micro.orm.serde_attribute_value.boolean_roundtrip.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 897
+    },
+    {
+      "id": "micro.orm.serde_attribute_value.date_roundtrip.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 1253
+    },
+    {
+      "id": "micro.orm.serde_attribute_value.datetime_roundtrip.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 1395
+    },
+    {
+      "id": "micro.orm.serde_attribute_value.double_roundtrip.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 1232
+    },
+    {
+      "id": "micro.orm.serde_attribute_value.long_roundtrip.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 973
+    },
+    {
+      "id": "micro.orm.serde_attribute_value.string_roundtrip.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 1295
+    },
+    {
+      "id": "micro.orm.serde_expr.agg_roundtrip.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 3016
+    },
+    {
+      "id": "micro.orm.serde_expr.deep_deserialize.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 153995
+    },
+    {
+      "id": "micro.orm.serde_expr.deep_serialize.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 67405
+    },
+    {
+      "id": "micro.orm.serde_expr.sort_dir_roundtrip.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 1457
+    },
+    {
+      "id": "micro.orm.serde_schema_info.large_deserialize.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 804515
+    },
+    {
+      "id": "micro.orm.serde_schema_info.large_serialize.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 392747
+    },
+    {
+      "id": "micro.orm.serde_schema_info.small_deserialize.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 40467
+    },
+    {
+      "id": "micro.orm.serde_schema_info.small_serialize.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 21782
+    },
+    {
+      "id": "micro.orm.staged.mixed_commit.instructions",
+      "family": "micro",
+      "unit": "instructions",
+      "value": 4751321
+    },
+    {
+      "id": "binding.python.compilation.compile_arithmetic_match",
+      "family": "binding",
+      "unit": "ns",
+      "value": 23967.28290794995,
+      "n": 7179,
+      "p50": 23105.000082068727
+    },
+    {
+      "id": "binding.python.compilation.compile_batch",
+      "family": "binding",
+      "unit": "ns",
+      "value": 264771.3973115761,
+      "n": 2308,
+      "p50": 261374.4999280243
+    },
+    {
+      "id": "binding.python.compilation.compile_complex_query",
+      "family": "binding",
+      "unit": "ns",
+      "value": 60365.315468922665,
+      "n": 4945,
+      "p50": 58839.00007574994
+    },
+    {
+      "id": "binding.python.compilation.compile_constrained_match",
+      "family": "binding",
+      "unit": "ns",
+      "value": 14576.315679418427,
+      "n": 13273,
+      "p50": 13640.999895869754
+    },
+    {
+      "id": "binding.python.compilation.compile_deeply_nested",
+      "family": "binding",
+      "unit": "ns",
+      "value": 144730.63845557117,
+      "n": 4478,
+      "p50": 142173.99996141467
+    },
+    {
+      "id": "binding.python.compilation.compile_deeply_nested_e2e",
+      "family": "binding",
+      "unit": "ns",
+      "value": 194183.1915605974,
+      "n": 3200,
+      "p50": 189866.49990893056
+    },
+    {
+      "id": "binding.python.compilation.compile_e2e_batch",
+      "family": "binding",
+      "unit": "ns",
+      "value": 357045.49270521256,
+      "n": 1851,
+      "p50": 354044.00000516034
+    },
+    {
+      "id": "binding.python.compilation.compile_e2e_complex",
+      "family": "binding",
+      "unit": "ns",
+      "value": 80732.74630155215,
+      "n": 4194,
+      "p50": 77807.00002513186
+    },
+    {
+      "id": "binding.python.compilation.compile_fetch_variable",
+      "family": "binding",
+      "unit": "ns",
+      "value": 6876.962938512156,
+      "n": 15812,
+      "p50": 6259.999963731389
+    },
+    {
+      "id": "binding.python.compilation.compile_graph_traversal",
+      "family": "binding",
+      "unit": "ns",
+      "value": 159281.57041658158,
+      "n": 4367,
+      "p50": 156236.0000662011
+    },
+    {
+      "id": "binding.python.compilation.compile_graph_traversal_e2e",
+      "family": "binding",
+      "unit": "ns",
+      "value": 203621.57963382197,
+      "n": 3359,
+      "p50": 197206.99992831214
+    },
+    {
+      "id": "binding.python.compilation.compile_heavy_insert",
+      "family": "binding",
+      "unit": "ns",
+      "value": 2398699.597914934,
+      "n": 383,
+      "p50": 2390414.000046803
+    },
+    {
+      "id": "binding.python.compilation.compile_heavy_insert_e2e",
+      "family": "binding",
+      "unit": "ns",
+      "value": 2932811.4570455183,
+      "n": 291,
+      "p50": 2918128.9999087313
+    },
+    {
+      "id": "binding.python.compilation.compile_isa_constraint",
+      "family": "binding",
+      "unit": "ns",
+      "value": 23758.875726615603,
+      "n": 9270,
+      "p50": 22884.999907546444
+    },
+    {
+      "id": "binding.python.compilation.compile_large_batch",
+      "family": "binding",
+      "unit": "ns",
+      "value": 2378810.0026902817,
+      "n": 372,
+      "p50": 2356537.500077138
+    },
+    {
+      "id": "binding.python.compilation.compile_large_batch_e2e",
+      "family": "binding",
+      "unit": "ns",
+      "value": 3503456.1027432634,
+      "n": 292,
+      "p50": 3210165.000041343
+    },
+    {
+      "id": "binding.python.compilation.compile_large_fetch",
+      "family": "binding",
+      "unit": "ns",
+      "value": 26955.771503952892,
+      "n": 14066,
+      "p50": 25949.000018954393
+    },
+    {
+      "id": "binding.python.compilation.compile_long_query",
+      "family": "binding",
+      "unit": "ns",
+      "value": 197706.78339537425,
+      "n": 3721,
+      "p50": 194543.00013421744
+    },
+    {
+      "id": "binding.python.compilation.compile_long_query_e2e",
+      "family": "binding",
+      "unit": "ns",
+      "value": 257721.41962885857,
+      "n": 2588,
+      "p50": 254283.00000385207
+    },
+    {
+      "id": "binding.python.compilation.compile_match_let_multiple",
+      "family": "binding",
+      "unit": "ns",
+      "value": 11756.825702277498,
+      "n": 13236,
+      "p50": 11106.999863841338
+    },
+    {
+      "id": "binding.python.compilation.compile_match_let_single",
+      "family": "binding",
+      "unit": "ns",
+      "value": 5990.773480727856,
+      "n": 1501,
+      "p50": 5458.000032376731
+    },
+    {
+      "id": "binding.python.compilation.compile_nested_arithmetic",
+      "family": "binding",
+      "unit": "ns",
+      "value": 33071.8483587374,
+      "n": 8896,
+      "p50": 32067.999882201548
+    },
+    {
+      "id": "binding.python.compilation.compile_realistic_pipeline",
+      "family": "binding",
+      "unit": "ns",
+      "value": 49434.252633954675,
+      "n": 5795,
+      "p50": 48132.00007447449
+    },
+    {
+      "id": "binding.python.compilation.compile_realistic_pipeline_e2e",
+      "family": "binding",
+      "unit": "ns",
+      "value": 69147.78363044656,
+      "n": 6059,
+      "p50": 66561.00003965548
+    },
+    {
+      "id": "binding.python.compilation.compile_reduce",
+      "family": "binding",
+      "unit": "ns",
+      "value": 16015.085084484332,
+      "n": 12282,
+      "p50": 15263.000022969209
+    },
+    {
+      "id": "binding.python.compilation.compile_relation_insert",
+      "family": "binding",
+      "unit": "ns",
+      "value": 21018.424773593284,
+      "n": 11213,
+      "p50": 17907.00002857193
+    },
+    {
+      "id": "binding.python.compilation.compile_simple_match",
+      "family": "binding",
+      "unit": "ns",
+      "value": 5027.038427887909,
+      "n": 1171,
+      "p50": 4557.000011118362
+    },
+    {
+      "id": "binding.python.compilation.compile_standalone_delete",
+      "family": "binding",
+      "unit": "ns",
+      "value": 10644.261293024463,
+      "n": 21451,
+      "p50": 9985.000133383437
+    },
+    {
+      "id": "binding.python.compilation.compile_standalone_insert",
+      "family": "binding",
+      "unit": "ns",
+      "value": 75907.29887361873,
+      "n": 5243,
+      "p50": 74522.9999665753
+    },
+    {
+      "id": "binding.python.compilation.compile_standalone_update",
+      "family": "binding",
+      "unit": "ns",
+      "value": 88641.84358101572,
+      "n": 5383,
+      "p50": 87201.00004211417
+    },
+    {
+      "id": "binding.python.compilation.serde_conversion_overhead_batch",
+      "family": "binding",
+      "unit": "ns",
+      "value": 76832.62855859306,
+      "n": 10750,
+      "p50": 75974.99984512979
+    },
+    {
+      "id": "binding.python.compilation.serde_conversion_overhead_complex",
+      "family": "binding",
+      "unit": "ns",
+      "value": 17931.24298350966,
+      "n": 19026,
+      "p50": 17677.000187177327
+    },
+    {
+      "id": "binding.python.compilation.serde_conversion_overhead_simple",
+      "family": "binding",
+      "unit": "ns",
+      "value": 789.4032735949604,
+      "n": 195810,
+      "p50": 780.9999260643963
+    },
+    {
+      "id": "binding.python.compilation.serde_overhead_arithmetic",
+      "family": "binding",
+      "unit": "ns",
+      "value": 7962.359151831316,
+      "n": 30714,
+      "p50": 7850.999963920913
+    },
+    {
+      "id": "binding.python.compilation.serde_overhead_deeply_nested",
+      "family": "binding",
+      "unit": "ns",
+      "value": 44517.11077757488,
+      "n": 13333,
+      "p50": 44015.999947077944
+    },
+    {
+      "id": "binding.python.compilation.serde_overhead_fetch_variable",
+      "family": "binding",
+      "unit": "ns",
+      "value": 2859.678026965107,
+      "n": 81044,
+      "p50": 2834.0000426396728
+    },
+    {
+      "id": "binding.python.compilation.serde_overhead_graph_traversal",
+      "family": "binding",
+      "unit": "ns",
+      "value": 38315.666550254515,
+      "n": 17163,
+      "p50": 37886.99996221112
+    },
+    {
+      "id": "binding.python.compilation.serde_overhead_heavy_insert",
+      "family": "binding",
+      "unit": "ns",
+      "value": 570752.0567141986,
+      "n": 1340,
+      "p50": 509488.00003425276
+    },
+    {
+      "id": "binding.python.compilation.serde_overhead_large_batch",
+      "family": "binding",
+      "unit": "ns",
+      "value": 684684.3995786136,
+      "n": 1434,
+      "p50": 684322.0000973815
+    },
+    {
+      "id": "binding.python.compilation.serde_overhead_long_query",
+      "family": "binding",
+      "unit": "ns",
+      "value": 56143.46367659713,
+      "n": 12774,
+      "p50": 55563.99992201477
+    },
+    {
+      "id": "binding.python.compilation.serde_overhead_match_let",
+      "family": "binding",
+      "unit": "ns",
+      "value": 3188.5829830324833,
+      "n": 128189,
+      "p50": 3135.0000426755287
+    },
+    {
+      "id": "binding.python.compilation.serde_overhead_standalone_delete",
+      "family": "binding",
+      "unit": "ns",
+      "value": 8469.947578499503,
+      "n": 66614,
+      "p50": 8403.000038015307
+    },
+    {
+      "id": "binding.python.compilation.serde_overhead_standalone_insert",
+      "family": "binding",
+      "unit": "ns",
+      "value": 14102.481275558664,
+      "n": 28464,
+      "p50": 13951.00002810068
+    },
+    {
+      "id": "binding.python.compilation.serde_overhead_standalone_update",
+      "family": "binding",
+      "unit": "ns",
+      "value": 14272.537831693035,
+      "n": 37454,
+      "p50": 14121.999811322894
+    },
+    {
+      "id": "binding.python.validation.validate_attribute_context",
+      "family": "binding",
+      "unit": "ns",
+      "value": 166.48968985822785,
+      "n": 137156,
+      "p50": 161.2999994904385
+    },
+    {
+      "id": "binding.python.validation.validate_batch",
+      "family": "binding",
+      "unit": "ns",
+      "value": 141828.43256498832,
+      "n": 6406,
+      "p50": 140080.9999267949
+    },
+    {
+      "id": "binding.python.validation.validate_batch_5000",
+      "family": "binding",
+      "unit": "ns",
+      "value": 706297.1492743691,
+      "n": 1380,
+      "p50": 700220.4999935202
+    },
+    {
+      "id": "binding.python.validation.validate_batch_variable",
+      "family": "binding",
+      "unit": "ns",
+      "value": 39686.70395702276,
+      "n": 18379,
+      "p50": 39039.00005752803
+    },
+    {
+      "id": "binding.python.validation.validate_digit_start",
+      "family": "binding",
+      "unit": "ns",
+      "value": 699.0760629390667,
+      "n": 162629,
+      "p50": 690.9999683557544
+    },
+    {
+      "id": "binding.python.validation.validate_empty_name",
+      "family": "binding",
+      "unit": "ns",
+      "value": 611.7092653634701,
+      "n": 132241,
+      "p50": 601.0000106471125
+    },
+    {
+      "id": "binding.python.validation.validate_long_name",
+      "family": "binding",
+      "unit": "ns",
+      "value": 277.80538976072256,
+      "n": 198887,
+      "p50": 274.3333374787148
+    },
+    {
+      "id": "binding.python.validation.validate_pattern_complex",
+      "family": "binding",
+      "unit": "ns",
+      "value": 12329.042788075434,
+      "n": 27508,
+      "p50": 12148.999985583941
+    },
+    {
+      "id": "binding.python.validation.validate_pattern_simple",
+      "family": "binding",
+      "unit": "ns",
+      "value": 4109.331880827981,
+      "n": 32813,
+      "p50": 4045.999958179891
+    },
+    {
+      "id": "binding.python.validation.validate_relation_context",
+      "family": "binding",
+      "unit": "ns",
+      "value": 158.2245215030578,
+      "n": 149477,
+      "p50": 156.70000266254647
+    },
+    {
+      "id": "binding.python.validation.validate_reserved_word",
+      "family": "binding",
+      "unit": "ns",
+      "value": 693.3072345349016,
+      "n": 69774,
+      "p50": 681.000074109761
+    },
+    {
+      "id": "binding.python.validation.validate_role_context",
+      "family": "binding",
+      "unit": "ns",
+      "value": 158.15772988576643,
+      "n": 150830,
+      "p50": 156.2000079502468
+    },
+    {
+      "id": "binding.python.validation.validate_single_name",
+      "family": "binding",
+      "unit": "ns",
+      "value": 252.58195998448466,
+      "n": 39403,
+      "p50": 250.00008463393897
+    },
+    {
+      "id": "binding.python.validation.validate_statement_relation",
+      "family": "binding",
+      "unit": "ns",
+      "value": 8128.886063125362,
+      "n": 30157,
+      "p50": 8021.9999745168025
+    },
+    {
+      "id": "binding.python.validation.validate_statement_simple",
+      "family": "binding",
+      "unit": "ns",
+      "value": 1513.2177757802688,
+      "n": 124348,
+      "p50": 1462.0000001741573
+    },
+    {
+      "id": "binding.python.validation.validate_unicode_name",
+      "family": "binding",
+      "unit": "ns",
+      "value": 283.98780328617835,
+      "n": 82319,
+      "p50": 271.00008992420044
+    },
+    {
+      "id": "binding.python.validation.validate_variable_invalid",
+      "family": "binding",
+      "unit": "ns",
+      "value": 628.190241615419,
+      "n": 117193,
+      "p50": 621.0000265127746
+    },
+    {
+      "id": "binding.python.validation.validate_variable_valid",
+      "family": "binding",
+      "unit": "ns",
+      "value": 108.80343091528698,
+      "n": 196928,
+      "p50": 107.48888901919904
+    },
+    {
+      "id": "pipeline.rust.insert_one",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 2179637.0,
+      "n": 30,
+      "samples": [
+        3216675.0,
+        3215734.0,
+        3154157.0,
+        3223137.0,
+        2035340.0,
+        2181379.0,
+        2107675.0,
+        2141394.0,
+        2139068.0,
+        2083374.0,
+        2127833.0,
+        2127114.0,
+        2177895.0,
+        3208589.0,
+        2164097.0,
+        3134463.0,
+        2613411.0,
+        2712938.0,
+        3156118.0,
+        2221394.0,
+        2018474.0,
+        2159749.0,
+        8524719.0,
+        2104969.0,
+        2130684.0,
+        2207769.0,
+        3147512.0,
+        2176799.0,
+        3103102.0,
+        2113840.0
+      ],
+      "p50": 2179637.0,
+      "p90": 3215828.1,
+      "p99": 6987260.220000004,
+      "stages": {
+        "tb.commit": 813062.0,
+        "tb.decode": 7244.0,
+        "tb.orm.plan": 65533.0,
+        "tb.query.compile": 25663.0,
+        "tb.runtime.execute": 1304335.0
+      }
+    },
+    {
+      "id": "pipeline.rust.insert_one.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 371.1520716186914
+    },
+    {
+      "id": "pipeline.rust.fetch_by_key",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 1829168.0,
+      "n": 30,
+      "samples": [
+        5131454.0,
+        2891384.0,
+        1772451.0,
+        1851769.0,
+        1851327.0,
+        1721827.0,
+        1853120.0,
+        1797708.0,
+        1869811.0,
+        1855507.0,
+        1849439.0,
+        1755105.0,
+        1682451.0,
+        1896313.0,
+        1740975.0,
+        1839066.0,
+        1733710.0,
+        1890042.0,
+        1713640.0,
+        1851394.0,
+        1857635.0,
+        1937411.0,
+        1816334.0,
+        1836974.0,
+        1748291.0,
+        1809831.0,
+        1735020.0,
+        1786898.0,
+        1821362.0,
+        1669595.0
+      ],
+      "p50": 1829168.0,
+      "p90": 1900422.8,
+      "p99": 4481833.700000002,
+      "stages": {
+        "tb.decode": 3476.5,
+        "tb.orm.plan": 47629.0,
+        "tb.query.compile": 25733.0,
+        "tb.runtime.execute": 1704118.5
+      }
+    },
+    {
+      "id": "pipeline.rust.fetch_by_key.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 512.2264702111964
+    },
+    {
+      "id": "pipeline.rust.fetch_filtered",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 18374298.5,
+      "n": 30,
+      "samples": [
+        17658534.0,
+        18382416.0,
+        18072131.0,
+        18204410.0,
+        18977059.0,
+        18174809.0,
+        18927713.0,
+        17993260.0,
+        18574908.0,
+        18139570.0,
+        18366181.0,
+        18545390.0,
+        18052104.0,
+        17695790.0,
+        18039470.0,
+        18119046.0,
+        18251142.0,
+        18252656.0,
+        18524248.0,
+        18393856.0,
+        18504240.0,
+        18811295.0,
+        18434034.0,
+        18663309.0,
+        17621237.0,
+        18546670.0,
+        18538012.0,
+        18837828.0,
+        18839800.0,
+        18088923.0
+      ],
+      "p50": 18374298.5,
+      "p90": 18838025.2,
+      "p99": 18962748.66,
+      "stages": {
+        "tb.decode": 292510.5,
+        "tb.orm.plan": 105798.0,
+        "tb.query.compile": 32646.5,
+        "tb.runtime.execute": 17735816.0
+      }
+    },
+    {
+      "id": "pipeline.rust.fetch_filtered.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 54.522650100087866
+    },
+    {
+      "id": "pipeline.rust.update",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 2133140.5,
+      "n": 30,
+      "samples": [
+        2055661.0,
+        3207331.0,
+        2122945.0,
+        2144378.0,
+        2144878.0,
+        2111847.0,
+        2112429.0,
+        2174484.0,
+        2065889.0,
+        2141914.0,
+        2099062.0,
+        2146371.0,
+        2104420.0,
+        2111055.0,
+        2158335.0,
+        2131752.0,
+        2110193.0,
+        2111367.0,
+        8601671.0,
+        3137560.0,
+        2058073.0,
+        2132344.0,
+        2133937.0,
+        2134047.0,
+        3218138.0,
+        2106546.0,
+        2154287.0,
+        2139568.0,
+        2117457.0,
+        2135250.0
+      ],
+      "p50": 2133140.5,
+      "p90": 3144537.1,
+      "p99": 7040446.430000004,
+      "stages": {
+        "tb.commit": 594304.0,
+        "tb.decode": 8010.0,
+        "tb.orm.plan": 81648.0,
+        "tb.query.compile": 50825.0,
+        "tb.runtime.execute": 1359350.0
+      }
+    },
+    {
+      "id": "pipeline.rust.update.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 409.1475072094859
+    },
+    {
+      "id": "pipeline.rust.delete",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 2137393.0,
+      "n": 30,
+      "samples": [
+        2155528.0,
+        2072636.0,
+        2145639.0,
+        2144718.0,
+        2146794.0,
+        2140438.0,
+        2079896.0,
+        2180437.0,
+        2102950.0,
+        2133176.0,
+        2125181.0,
+        2143195.0,
+        3197120.0,
+        2177088.0,
+        2167230.0,
+        2109823.0,
+        2146411.0,
+        2112176.0,
+        3331379.0,
+        2018003.0,
+        2144102.0,
+        2141827.0,
+        2116925.0,
+        2113990.0,
+        2134348.0,
+        2109532.0,
+        2095093.0,
+        2133466.0,
+        2165166.0,
+        2124159.0
+      ],
+      "p50": 2137393.0,
+      "p90": 2177422.9,
+      "p99": 3292443.89,
+      "stages": {
+        "tb.commit": 702355.0,
+        "tb.decode": 3646.5,
+        "tb.orm.plan": 59561.0,
+        "tb.query.compile": 26855.5,
+        "tb.runtime.execute": 1312699.5
+      }
+    },
+    {
+      "id": "pipeline.rust.delete.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 453.79994374695895
+    },
+    {
+      "id": "pipeline.rust.batch_given_rows_1k",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 204834766.0,
+      "n": 30,
+      "samples": [
+        203647220.0,
+        202659671.0,
+        204184053.0,
+        204556765.0,
+        206181390.0,
+        204475532.0,
+        205453426.0,
+        206274577.0,
+        208082202.0,
+        207208480.0,
+        214312875.0,
+        208971038.0,
+        205551156.0,
+        204882869.0,
+        203507837.0,
+        211551877.0,
+        209677505.0,
+        203897353.0,
+        206321501.0,
+        272790691.0,
+        205882368.0,
+        200958592.0,
+        203621025.0,
+        204786663.0,
+        205584870.0,
+        200781890.0,
+        204419479.0,
+        202832946.0,
+        201828230.0,
+        203500301.0
+      ],
+      "p50": 204834766.0,
+      "p90": 209864942.2,
+      "p99": 255832124.36000004,
+      "stages": {
+        "tb.commit": 20136204.5,
+        "tb.decode": 7219476.5,
+        "tb.orm.plan": 2251779.5,
+        "tb.query.compile": 246888.0,
+        "tb.runtime.execute": 172543347.0
+      }
+    },
+    {
+      "id": "pipeline.rust.batch_given_rows_1k.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 4816.658407708402
+    },
+    {
+      "id": "pipeline.rust.staged_mixed",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 20235933.0,
+      "n": 30,
+      "samples": [
+        19275083.0,
+        20252173.0,
+        20098118.0,
+        20147249.0,
+        19111916.0,
+        21352296.0,
+        20284171.0,
+        20032487.0,
+        20767434.0,
+        20241775.0,
+        20127109.0,
+        20370027.0,
+        20238863.0,
+        22367736.0,
+        19333157.0,
+        20192050.0,
+        20276894.0,
+        20212070.0,
+        21522060.0,
+        20119453.0,
+        20172210.0,
+        22407741.0,
+        21190544.0,
+        19176780.0,
+        20292388.0,
+        20112668.0,
+        20233003.0,
+        20217882.0,
+        21335070.0,
+        22334231.0
+      ],
+      "p50": 20235933.0,
+      "p90": 21603277.1,
+      "p99": 22396139.55,
+      "stages": {
+        "tb.commit": 2422204.0,
+        "tb.decode": 487202.5,
+        "tb.orm.plan": 294267.0,
+        "tb.query.compile": 125777.0,
+        "tb.runtime.execute": 16516897.5
+      }
+    },
+    {
+      "id": "pipeline.rust.staged_mixed.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 48.87628229818456
+    },
+    {
+      "id": "pipeline.rust.migration_apply",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 476876476.0,
+      "n": 5,
+      "samples": [
+        466060862.0,
+        473657543.0,
+        476876476.0,
+        478222566.0,
+        492981681.0
+      ],
+      "p50": 476876476.0,
+      "p90": 487078035.0,
+      "p99": 492391316.4,
+      "stages": {
+        "tb.commit": 23328149,
+        "tb.decode": 573568,
+        "tb.orm.plan": 35717,
+        "tb.query.compile": 559209,
+        "tb.runtime.execute": 221850292
+      }
+    },
+    {
+      "id": "pipeline.rust.migration_apply.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 2.0939784847764633
+    },
+    {
+      "id": "pipeline.python.insert_one",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 2116193.5,
+      "n": 30,
+      "samples": [
+        2151821.0,
+        2117437.0,
+        2071164.0,
+        2093748.0,
+        2117036.0,
+        2087070.0,
+        2116008.0,
+        2136899.0,
+        2090987.0,
+        2090676.0,
+        2114872.0,
+        2116379.0,
+        2140576.0,
+        2089995.0,
+        2113208.0,
+        2138176.0,
+        2103434.0,
+        2163613.0,
+        2074346.0,
+        2201705.0,
+        2040633.0,
+        2130611.0,
+        2129740.0,
+        2124971.0,
+        2066832.0,
+        2136328.0,
+        2106940.0,
+        2130461.0,
+        2129785.0,
+        2085561.0
+      ],
+      "p50": 2116193.5,
+      "p90": 2141700.5,
+      "p99": 2190658.32,
+      "stages": {
+        "tb.commit": 647375.5,
+        "tb.decode": 6597.5,
+        "tb.orm.plan": 68053.0,
+        "tb.query.compile": 25949.0,
+        "tb.runtime.execute": 1226760.0,
+        "tb.sdk.entry": 21990.5
+      }
+    },
+    {
+      "id": "pipeline.python.insert_one.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 473.10394604646905
+    },
+    {
+      "id": "pipeline.python.fetch_by_key",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 1897069.5,
+      "n": 30,
+      "samples": [
+        5453024.0,
+        5801976.0,
+        3052492.0,
+        1957136.0,
+        1890422.0,
+        1988244.0,
+        1881714.0,
+        1892224.0,
+        1863940.0,
+        1866153.0,
+        1986234.0,
+        1861859.0,
+        1854082.0,
+        1779181.0,
+        1969769.0,
+        1965732.0,
+        1947016.0,
+        1906896.0,
+        1879094.0,
+        1954250.0,
+        1837600.0,
+        1901915.0,
+        1887615.0,
+        1824105.0,
+        1952030.0,
+        1850535.0,
+        1987979.0,
+        2023747.0,
+        1851945.0,
+        1816320.0
+      ],
+      "p50": 1897069.5,
+      "p90": 2126621.5000000014,
+      "p99": 5700779.92,
+      "stages": {
+        "tb.decode": 3852.5,
+        "tb.orm.plan": 51547.0,
+        "tb.query.compile": 25423.0,
+        "tb.runtime.execute": 1703728.5,
+        "tb.sdk.entry": 22133.5
+      }
+    },
+    {
+      "id": "pipeline.python.fetch_by_key.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 456.72368745186225
+    },
+    {
+      "id": "pipeline.python.fetch_filtered",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 18369902.5,
+      "n": 30,
+      "samples": [
+        18167056.0,
+        18495515.0,
+        18632668.0,
+        18304599.0,
+        19096877.0,
+        18649183.0,
+        18145649.0,
+        18148908.0,
+        18299619.0,
+        19150520.0,
+        18308221.0,
+        18972411.0,
+        18383833.0,
+        18624986.0,
+        18640064.0,
+        18556495.0,
+        18474062.0,
+        18361161.0,
+        18358621.0,
+        18378644.0,
+        18010530.0,
+        17868686.0,
+        18357462.0,
+        18397451.0,
+        19195407.0,
+        18128341.0,
+        17973723.0,
+        17716844.0,
+        17882742.0,
+        18892140.0
+      ],
+      "p50": 18369902.5,
+      "p90": 18984857.6,
+      "p99": 19182389.77,
+      "stages": {
+        "tb.decode": 293240.5,
+        "tb.orm.plan": 76438.0,
+        "tb.query.compile": 39078.5,
+        "tb.runtime.execute": 17641937.5,
+        "tb.sdk.entry": 132478.5
+      }
+    },
+    {
+      "id": "pipeline.python.fetch_filtered.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 54.29152636424209
+    },
+    {
+      "id": "pipeline.python.update",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 2130234.0,
+      "n": 30,
+      "samples": [
+        3167575.0,
+        3117543.0,
+        2087772.0,
+        2130169.0,
+        3170452.0,
+        3144724.0,
+        2130299.0,
+        2094401.0,
+        2142172.0,
+        2138191.0,
+        3145836.0,
+        2107246.0,
+        2110610.0,
+        2093783.0,
+        2117002.0,
+        2139018.0,
+        2102097.0,
+        2109981.0,
+        8658152.0,
+        3051750.0,
+        2102598.0,
+        2107185.0,
+        2142410.0,
+        3177345.0,
+        2102288.0,
+        3227678.0,
+        2119235.0,
+        2131471.0,
+        2104401.0,
+        2101396.0
+      ],
+      "p50": 2130234.0,
+      "p90": 3171141.3,
+      "p99": 7083314.540000005,
+      "stages": {
+        "tb.commit": 555773.5,
+        "tb.decode": 7765.0,
+        "tb.orm.plan": 85716.5,
+        "tb.query.compile": 44168.0,
+        "tb.runtime.execute": 1322106.0,
+        "tb.sdk.entry": 21873.5
+      }
+    },
+    {
+      "id": "pipeline.python.update.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 383.26521007149427
+    },
+    {
+      "id": "pipeline.python.delete",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 2123997.5,
+      "n": 30,
+      "samples": [
+        2118876.0,
+        2086958.0,
+        2110632.0,
+        2105323.0,
+        2135649.0,
+        3216421.0,
+        3184739.0,
+        3190359.0,
+        2042975.0,
+        2130227.0,
+        2114739.0,
+        2137673.0,
+        2109362.0,
+        2093197.0,
+        2128206.0,
+        2121623.0,
+        2087592.0,
+        2130049.0,
+        2220349.0,
+        2011928.0,
+        2099118.0,
+        2116774.0,
+        2144817.0,
+        2131091.0,
+        3200027.0,
+        2047955.0,
+        3227872.0,
+        2064606.0,
+        2158682.0,
+        2126372.0
+      ],
+      "p50": 2123997.5,
+      "p90": 3191325.8,
+      "p99": 3224551.21,
+      "stages": {
+        "tb.commit": 616998.5,
+        "tb.decode": 3577.0,
+        "tb.orm.plan": 59621.5,
+        "tb.query.compile": 27722.5,
+        "tb.runtime.execute": 1305665.0,
+        "tb.sdk.entry": 21405.0
+      }
+    },
+    {
+      "id": "pipeline.python.delete.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 436.08333151268545
+    },
+    {
+      "id": "pipeline.python.batch_given_rows_1k",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 208794942.5,
+      "n": 30,
+      "samples": [
+        208216334.0,
+        208318854.0,
+        209142340.0,
+        211384828.0,
+        208192956.0,
+        209997448.0,
+        206636211.0,
+        208753102.0,
+        206350274.0,
+        206460594.0,
+        211917874.0,
+        204735759.0,
+        204643945.0,
+        230100752.0,
+        207210140.0,
+        204998388.0,
+        206918184.0,
+        210881660.0,
+        210668576.0,
+        236408027.0,
+        207761606.0,
+        208896076.0,
+        203469225.0,
+        210722261.0,
+        212001953.0,
+        210750252.0,
+        207901924.0,
+        210281850.0,
+        208836783.0,
+        210272418.0
+      ],
+      "p50": 208794942.5,
+      "p90": 211926281.9,
+      "p99": 234578917.25,
+      "stages": {
+        "tb.commit": 19575377.0,
+        "tb.decode": 6979755.5,
+        "tb.orm.plan": 2085862.5,
+        "tb.query.compile": 211056.0,
+        "tb.runtime.execute": 171977745.0,
+        "tb.sdk.entry": 1937910.5
+      }
+    },
+    {
+      "id": "pipeline.python.batch_given_rows_1k.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 4759.766195930856
+    },
+    {
+      "id": "pipeline.python.staged_mixed",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 20237672.5,
+      "n": 30,
+      "samples": [
+        20271115.0,
+        20194364.0,
+        18959913.0,
+        19270176.0,
+        21612779.0,
+        21530242.0,
+        21230627.0,
+        20141166.0,
+        20207469.0,
+        20127078.0,
+        20239077.0,
+        20312364.0,
+        20212926.0,
+        20136248.0,
+        20230707.0,
+        20115163.0,
+        20206641.0,
+        20072626.0,
+        21631555.0,
+        21987551.0,
+        21345095.0,
+        21309756.0,
+        20274819.0,
+        21240754.0,
+        20204463.0,
+        21311775.0,
+        20158192.0,
+        21192569.0,
+        20266221.0,
+        20236268.0
+      ],
+      "p50": 20237672.5,
+      "p90": 21538495.7,
+      "p99": 21884312.16,
+      "stages": {
+        "tb.commit": 2257778.0,
+        "tb.decode": 470055.5,
+        "tb.orm.plan": 265093.5,
+        "tb.query.compile": 115907.5,
+        "tb.runtime.execute": 16606049.5,
+        "tb.sdk.entry": 122269.5
+      }
+    },
+    {
+      "id": "pipeline.python.staged_mixed.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 48.68314534123095
+    },
+    {
+      "id": "pipeline.node.insert_one",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 3138617.5,
+      "n": 30,
+      "samples": [
+        2830092.0,
+        2349234.0,
+        3125359.0,
+        3101094.0,
+        4335352.0,
+        3006146.0,
+        3223864.0,
+        3125467.0,
+        2157010.0,
+        3160375.0,
+        3222051.0,
+        3055015.0,
+        3074055.0,
+        3126346.0,
+        3140302.0,
+        3156406.0,
+        3200895.0,
+        3142337.0,
+        3184996.0,
+        3322816.0,
+        3036176.0,
+        3154742.0,
+        3190752.0,
+        3136933.0,
+        3168931.0,
+        2192267.0,
+        3079756.0,
+        3174852.0,
+        3095182.0,
+        3170918.0
+      ],
+      "p50": 3138617.5,
+      "p90": 3222232.3,
+      "p99": 4041716.560000001,
+      "stages": {
+        "tb.commit": 1426014.5,
+        "tb.decode": 8285.5,
+        "tb.orm.plan": 59667.5,
+        "tb.query.compile": 19972.5,
+        "tb.runtime.execute": 1291162.5,
+        "tb.sdk.entry": 49748.5
+      }
+    },
+    {
+      "id": "pipeline.node.insert_one.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 324.5358129109888
+    },
+    {
+      "id": "pipeline.node.fetch_by_key",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 2268898.0,
+      "n": 30,
+      "samples": [
+        2192237.0,
+        2162511.0,
+        2133970.0,
+        2067761.0,
+        2313351.0,
+        2378405.0,
+        2476635.0,
+        2335574.0,
+        2215914.0,
+        2209121.0,
+        2122015.0,
+        2533301.0,
+        2434880.0,
+        2268675.0,
+        2408423.0,
+        2442848.0,
+        2339254.0,
+        2168337.0,
+        2431301.0,
+        2345961.0,
+        2303430.0,
+        2479356.0,
+        2498998.0,
+        2269121.0,
+        2246689.0,
+        2084695.0,
+        2095214.0,
+        2018160.0,
+        2153828.0,
+        2098290.0
+      ],
+      "p50": 2268898.0,
+      "p90": 2476907.1,
+      "p99": 2523353.13,
+      "stages": {
+        "tb.decode": 4729.5,
+        "tb.orm.plan": 55664.5,
+        "tb.query.compile": 28704.0,
+        "tb.runtime.execute": 1905122.0,
+        "tb.sdk.entry": 55905.5
+      }
+    },
+    {
+      "id": "pipeline.node.fetch_by_key.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 439.70053169321125
+    },
+    {
+      "id": "pipeline.node.fetch_filtered",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 19689965.0,
+      "n": 30,
+      "samples": [
+        21648132.0,
+        19779135.0,
+        19337583.0,
+        19298606.0,
+        19847253.0,
+        19783164.0,
+        18849237.0,
+        19297985.0,
+        19625516.0,
+        19720214.0,
+        19671017.0,
+        19433964.0,
+        19970739.0,
+        19598494.0,
+        19631908.0,
+        19727979.0,
+        19721457.0,
+        19379444.0,
+        19788411.0,
+        19507973.0,
+        19401468.0,
+        19317685.0,
+        19328521.0,
+        19708913.0,
+        19882589.0,
+        20185147.0,
+        19623783.0,
+        19936276.0,
+        20099496.0,
+        19788416.0
+      ],
+      "p50": 19689965.0,
+      "p90": 19983614.7,
+      "p99": 21223866.35,
+      "stages": {
+        "tb.decode": 695999.0,
+        "tb.orm.plan": 51858.0,
+        "tb.query.compile": 35546.5,
+        "tb.runtime.execute": 18344696.5,
+        "tb.sdk.entry": 214774.5
+      }
+    },
+    {
+      "id": "pipeline.node.fetch_filtered.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 50.77082766797886
+    },
+    {
+      "id": "pipeline.node.update",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 3156123.0,
+      "n": 30,
+      "samples": [
+        4112635.0,
+        4246307.0,
+        3132465.0,
+        3179927.0,
+        3188590.0,
+        3092654.0,
+        3221235.0,
+        3122505.0,
+        3160128.0,
+        3152125.0,
+        3207294.0,
+        3140915.0,
+        3140829.0,
+        3190575.0,
+        3133847.0,
+        7993179.0,
+        3359351.0,
+        2990160.0,
+        4416665.0,
+        2973786.0,
+        3144251.0,
+        3154270.0,
+        3159725.0,
+        3197891.0,
+        3153396.0,
+        3130062.0,
+        3201741.0,
+        3154997.0,
+        3113815.0,
+        3157249.0
+      ],
+      "p50": 3156123.0,
+      "p90": 4126002.2,
+      "p99": 6955989.940000003,
+      "stages": {
+        "tb.commit": 1325642.0,
+        "tb.decode": 9141.5,
+        "tb.orm.plan": 77384.5,
+        "tb.query.compile": 35902.5,
+        "tb.runtime.execute": 1417579.5,
+        "tb.sdk.entry": 51502.5
+      }
+    },
+    {
+      "id": "pipeline.node.update.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 292.0487707039336
+    },
+    {
+      "id": "pipeline.node.delete",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 3135100.5,
+      "n": 30,
+      "samples": [
+        3129423.0,
+        3123662.0,
+        3213188.0,
+        3094763.0,
+        3172061.0,
+        3169700.0,
+        3140778.0,
+        3162677.0,
+        3164274.0,
+        3093536.0,
+        3151161.0,
+        3187266.0,
+        3167560.0,
+        3118161.0,
+        3126936.0,
+        3103722.0,
+        3214285.0,
+        3088309.0,
+        2175121.0,
+        3080870.0,
+        3161941.0,
+        2067628.0,
+        3145350.0,
+        2114349.0,
+        3189769.0,
+        3144976.0,
+        2109848.0,
+        3211678.0,
+        3086320.0,
+        2157985.0
+      ],
+      "p50": 3135100.5,
+      "p90": 3191959.9,
+      "p99": 3213966.87,
+      "stages": {
+        "tb.commit": 1453120.5,
+        "tb.decode": 4588.0,
+        "tb.orm.plan": 56620.0,
+        "tb.query.compile": 23003.0,
+        "tb.runtime.execute": 1329482.0,
+        "tb.sdk.entry": 53032.0
+      }
+    },
+    {
+      "id": "pipeline.node.delete.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 336.06932222894574
+    },
+    {
+      "id": "pipeline.node.batch_given_rows_1k",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 216594890.0,
+      "n": 30,
+      "samples": [
+        213222246.0,
+        219016771.0,
+        215261587.0,
+        214216494.0,
+        221390674.0,
+        215739561.0,
+        215292684.0,
+        212990556.0,
+        212511049.0,
+        215809462.0,
+        219829921.0,
+        219552738.0,
+        218745904.0,
+        225146047.0,
+        218014262.0,
+        83208653.0,
+        216957510.0,
+        215287636.0,
+        219540229.0,
+        282789317.0,
+        219092220.0,
+        218366541.0,
+        221469574.0,
+        215266420.0,
+        216659010.0,
+        220566295.0,
+        213645380.0,
+        213703239.0,
+        216530770.0,
+        215374419.0
+      ],
+      "p50": 216594890.0,
+      "p90": 221398564.0,
+      "p99": 266072768.70000005,
+      "stages": {
+        "tb.commit": 19800369.0,
+        "tb.decode": 7063354.0,
+        "tb.orm.plan": 3271783.0,
+        "tb.query.compile": 266625.0,
+        "tb.runtime.execute": 178466970.5,
+        "tb.sdk.entry": 1777553.0
+      }
+    },
+    {
+      "id": "pipeline.node.batch_given_rows_1k.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 4654.628743445351
+    },
+    {
+      "id": "pipeline.node.staged_mixed",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 21242565.0,
+      "n": 30,
+      "samples": [
+        20180267.0,
+        20208435.0,
+        19079191.0,
+        22492971.0,
+        20244573.0,
+        20142381.0,
+        20149430.0,
+        20299866.0,
+        22352843.0,
+        21161745.0,
+        22389289.0,
+        21318118.0,
+        21238196.0,
+        22241171.0,
+        21263755.0,
+        24519348.0,
+        21177037.0,
+        21322663.0,
+        22745250.0,
+        20946126.0,
+        22542313.0,
+        19897474.0,
+        20190041.0,
+        21299655.0,
+        21220400.0,
+        21246934.0,
+        21382458.0,
+        20220189.0,
+        21339037.0,
+        21434667.0
+      ],
+      "p50": 21242565.0,
+      "p90": 22497905.2,
+      "p99": 24004859.580000002,
+      "stages": {
+        "tb.commit": 2275972.0,
+        "tb.decode": 509763.0,
+        "tb.orm.plan": 375029.0,
+        "tb.query.compile": 155070.0,
+        "tb.runtime.execute": 16641668.5,
+        "tb.sdk.entry": 174001.0
+      }
+    },
+    {
+      "id": "pipeline.node.staged_mixed.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 47.151586565307795
+    },
+    {
+      "id": "pipeline.c.insert_one",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 2127158.5,
+      "n": 30,
+      "samples": [
+        2135623.0,
+        2114520.0,
+        2126297.0,
+        2128721.0,
+        2086616.0,
+        2120328.0,
+        2122527.0,
+        2131148.0,
+        2115116.0,
+        2131786.0,
+        2169047.0,
+        2084549.0,
+        2141244.0,
+        2129290.0,
+        2110346.0,
+        2105728.0,
+        2139982.0,
+        2133393.0,
+        2138407.0,
+        2150785.0,
+        2019988.0,
+        2140113.0,
+        2108694.0,
+        2119353.0,
+        2128020.0,
+        2155294.0,
+        2109252.0,
+        2126197.0,
+        2156817.0,
+        2106176.0
+      ],
+      "p50": 2127158.5,
+      "p90": 2151235.9,
+      "p99": 2165500.3,
+      "stages": {
+        "tb.commit": 695407.5,
+        "tb.decode": 6386.5,
+        "tb.orm.plan": 60393.0,
+        "tb.query.compile": 29650.0,
+        "tb.runtime.execute": 1268078.5,
+        "tb.sdk.entry": 52092.5
+      }
+    },
+    {
+      "id": "pipeline.c.insert_one.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 471.06589981116065
+    },
+    {
+      "id": "pipeline.c.fetch_by_key",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 1851386.0,
+      "n": 30,
+      "samples": [
+        5334517.0,
+        5686692.0,
+        2809264.0,
+        1812195.0,
+        1788104.0,
+        1890880.0,
+        1798865.0,
+        1909965.0,
+        1816987.0,
+        1717343.0,
+        1769392.0,
+        1887574.0,
+        1836478.0,
+        1801578.0,
+        1759452.0,
+        1873249.0,
+        1763110.0,
+        1774110.0,
+        1931717.0,
+        1866294.0,
+        1942637.0,
+        1807884.0,
+        1916087.0,
+        1794659.0,
+        1891086.0,
+        1798952.0,
+        1925703.0,
+        1834635.0,
+        1928100.0,
+        1914013.0
+      ],
+      "p50": 1851386.0,
+      "p90": 2029299.7000000011,
+      "p99": 5584561.25,
+      "stages": {
+        "tb.decode": 3446.5,
+        "tb.orm.plan": 47900.0,
+        "tb.query.compile": 25363.0,
+        "tb.runtime.execute": 1706975.0,
+        "tb.sdk.entry": 33958.0
+      }
+    },
+    {
+      "id": "pipeline.c.fetch_by_key.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 471.8351976538089
+    },
+    {
+      "id": "pipeline.c.fetch_filtered",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 18192939.5,
+      "n": 30,
+      "samples": [
+        18569674.0,
+        17685026.0,
+        17870740.0,
+        17979250.0,
+        18254049.0,
+        19199055.0,
+        18119529.0,
+        17926309.0,
+        18555280.0,
+        17960955.0,
+        17767470.0,
+        18391392.0,
+        18278735.0,
+        17783308.0,
+        18168321.0,
+        17952260.0,
+        18541892.0,
+        18092629.0,
+        18808006.0,
+        18542743.0,
+        19059835.0,
+        18684078.0,
+        18209743.0,
+        18328442.0,
+        17841612.0,
+        18229611.0,
+        17622881.0,
+        18690699.0,
+        17938168.0,
+        18176136.0
+      ],
+      "p50": 18192939.5,
+      "p90": 18702429.7,
+      "p99": 19158681.2,
+      "stages": {
+        "tb.decode": 291512.5,
+        "tb.orm.plan": 68863.0,
+        "tb.query.compile": 32556.5,
+        "tb.runtime.execute": 17651804.5,
+        "tb.sdk.entry": 34009.0
+      }
+    },
+    {
+      "id": "pipeline.c.fetch_filtered.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 54.82177342779432
+    },
+    {
+      "id": "pipeline.c.update",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 2145533.0,
+      "n": 30,
+      "samples": [
+        4265901.0,
+        8515719.0,
+        4189546.0,
+        3186522.0,
+        2297716.0,
+        2985091.0,
+        2141911.0,
+        3157677.0,
+        2133494.0,
+        2119229.0,
+        2130179.0,
+        2132463.0,
+        3204889.0,
+        2109537.0,
+        2167789.0,
+        3164260.0,
+        2132114.0,
+        2125706.0,
+        3170025.0,
+        3159331.0,
+        2104731.0,
+        2085154.0,
+        8492357.0,
+        2125831.0,
+        2151639.0,
+        2115741.0,
+        2116212.0,
+        2102561.0,
+        2134156.0,
+        2149155.0
+      ],
+      "p50": 2145533.0,
+      "p90": 4197181.5,
+      "p99": 8508944.02,
+      "stages": {
+        "tb.commit": 591605.5,
+        "tb.decode": 8230.5,
+        "tb.orm.plan": 83226.0,
+        "tb.query.compile": 49643.5,
+        "tb.runtime.execute": 1374440.5,
+        "tb.sdk.entry": 62673.0
+      }
+    },
+    {
+      "id": "pipeline.c.update.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 340.6511405749619
+    },
+    {
+      "id": "pipeline.c.delete",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 2128091.5,
+      "n": 30,
+      "samples": [
+        2131027.0,
+        2093226.0,
+        3225172.0,
+        3125944.0,
+        2121300.0,
+        2127140.0,
+        2111718.0,
+        2141247.0,
+        2129043.0,
+        2087907.0,
+        2089820.0,
+        2139235.0,
+        2118630.0,
+        2139794.0,
+        2133603.0,
+        4262149.0,
+        2134594.0,
+        2112112.0,
+        2232949.0,
+        2035739.0,
+        2133001.0,
+        2113070.0,
+        2109504.0,
+        2171466.0,
+        3209237.0,
+        2098447.0,
+        2114848.0,
+        2140726.0,
+        2120471.0,
+        2111171.0
+      ],
+      "p50": 2128091.5,
+      "p90": 3134273.3000000003,
+      "p99": 3961425.670000001,
+      "stages": {
+        "tb.commit": 688276.5,
+        "tb.decode": 3472.0,
+        "tb.orm.plan": 59742.5,
+        "tb.query.compile": 25602.5,
+        "tb.runtime.execute": 1282302.5,
+        "tb.sdk.entry": 48547.0
+      }
+    },
+    {
+      "id": "pipeline.c.delete.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 434.69258323167566
+    },
+    {
+      "id": "pipeline.c.batch_given_rows_1k",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 208356873.0,
+      "n": 30,
+      "samples": [
+        200468858.0,
+        205124612.0,
+        203774251.0,
+        205697974.0,
+        204908314.0,
+        205234049.0,
+        208212945.0,
+        214238598.0,
+        209251431.0,
+        204833886.0,
+        212199904.0,
+        214121447.0,
+        208310824.0,
+        205886906.0,
+        203578336.0,
+        208241106.0,
+        209806675.0,
+        208402922.0,
+        213999082.0,
+        236154544.0,
+        209600584.0,
+        208824190.0,
+        207076642.0,
+        207460426.0,
+        210030411.0,
+        207970525.0,
+        215470891.0,
+        213568478.0,
+        210872418.0,
+        211105543.0
+      ],
+      "p50": 208356873.0,
+      "p90": 214133162.1,
+      "p99": 230156284.63000003,
+      "stages": {
+        "tb.commit": 19360963.0,
+        "tb.decode": 7123352.5,
+        "tb.orm.plan": 2073451.0,
+        "tb.query.compile": 212448.5,
+        "tb.runtime.execute": 174965385.0,
+        "tb.sdk.entry": 3535589.0
+      }
+    },
+    {
+      "id": "pipeline.c.batch_given_rows_1k.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 4773.705078984091
+    },
+    {
+      "id": "pipeline.c.staged_mixed",
+      "family": "pipeline",
+      "unit": "ns",
+      "value": 20203029.5,
+      "n": 30,
+      "samples": [
+        20200960.0,
+        19203532.0,
+        19163029.0,
+        21369184.0,
+        19109098.0,
+        19178428.0,
+        20367398.0,
+        19125784.0,
+        22380236.0,
+        20155326.0,
+        20250430.0,
+        20304974.0,
+        20205099.0,
+        20175163.0,
+        19220457.0,
+        20257566.0,
+        24312358.0,
+        20170745.0,
+        21581267.0,
+        19947709.0,
+        20324669.0,
+        21377901.0,
+        20095146.0,
+        20255690.0,
+        22424915.0,
+        20191170.0,
+        21394827.0,
+        20112159.0,
+        20196636.0,
+        21298516.0
+      ],
+      "p50": 20203029.5,
+      "p90": 21661163.900000002,
+      "p99": 23764999.53,
+      "stages": {
+        "tb.commit": 2352434.5,
+        "tb.decode": 474467.5,
+        "tb.orm.plan": 309947.5,
+        "tb.query.compile": 136732.0,
+        "tb.runtime.execute": 16491972.0,
+        "tb.sdk.entry": 269175.0
+      }
+    },
+    {
+      "id": "pipeline.c.staged_mixed.throughput",
+      "family": "pipeline",
+      "unit": "ops_per_s",
+      "value": 48.83206939768891
+    },
+    {
+      "id": "size.c_runtime.bytes",
+      "family": "size",
+      "unit": "bytes",
+      "value": 13430254
+    },
+    {
+      "id": "size.c_runtime_lib.bytes",
+      "family": "size",
+      "unit": "bytes",
+      "value": 36729840
+    },
+    {
+      "id": "size.cli_stripped.bytes",
+      "family": "size",
+      "unit": "bytes",
+      "value": 32397256
+    },
+    {
+      "id": "size.cli_unstripped.bytes",
+      "family": "size",
+      "unit": "bytes",
+      "value": 40738184
+    },
+    {
+      "id": "size.npm.bytes",
+      "family": "size",
+      "unit": "bytes",
+      "value": 16939984
+    },
+    {
+      "id": "size.server.bytes",
+      "family": "size",
+      "unit": "bytes",
+      "value": 28509488
+    },
+    {
+      "id": "size.wheel.bytes",
+      "family": "size",
+      "unit": "bytes",
+      "value": 21824936
+    },
+    {
+      "id": "suite.rust.wall",
+      "family": "suite",
+      "unit": "s",
+      "value": 1330.4013167480002
+    },
+    {
+      "id": "suite.python.wall",
+      "family": "suite",
+      "unit": "s",
+      "value": 72.00644394699998
+    },
+    {
+      "id": "suite.python.slow.tests_unit_compat_test_python_release_artifact_validator_py__test_core_sdist_req_2d4de8cc5a4a",
+      "family": "suite",
+      "unit": "s",
+      "value": 3.16
+    },
+    {
+      "id": "suite.python.slow.tests_unit_compat_test_python_release_artifact_validator_py__test_core_sdist_req_3dc17525c8a8",
+      "family": "suite",
+      "unit": "s",
+      "value": 3.13
+    },
+    {
+      "id": "suite.python.slow.tests_unit_compat_test_python_release_artifact_validator_py__test_release_set_re_f798e9b2d822",
+      "family": "suite",
+      "unit": "s",
+      "value": 2.95
+    },
+    {
+      "id": "suite.python.slow.tests_unit_compat_test_python_release_artifact_validator_py__test_cli_writes_val_95d7b6dde4b5",
+      "family": "suite",
+      "unit": "s",
+      "value": 1.75
+    },
+    {
+      "id": "suite.python.slow.tests_unit_compat_test_python_release_artifact_validator_py__test_exact_release__8a34f6c44c27",
+      "family": "suite",
+      "unit": "s",
+      "value": 1.75
+    },
+    {
+      "id": "suite.python.slow.tests_unit_compat_test_python_release_artifact_validator_py__test_sdist_metadata_7c55895b0030",
+      "family": "suite",
+      "unit": "s",
+      "value": 1.68
+    },
+    {
+      "id": "suite.python.slow.tests_unit_compat_test_python_release_artifact_validator_py__test_sdist_metadata_c13167222e4b",
+      "family": "suite",
+      "unit": "s",
+      "value": 1.68
+    },
+    {
+      "id": "suite.python.slow.tests_unit_compat_test_python_release_artifact_validator_py__test_core_sdist_rej_d46f46f15029",
+      "family": "suite",
+      "unit": "s",
+      "value": 1.62
+    },
+    {
+      "id": "suite.python.slow.tests_unit_compat_test_python_release_artifact_validator_py__test_core_sdist_rej_62ff5e7a1260",
+      "family": "suite",
+      "unit": "s",
+      "value": 1.62
+    },
+    {
+      "id": "suite.python.slow.tests_unit_compat_test_python_release_artifact_validator_py__test_core_sdist_rej_a1f5247374c1",
+      "family": "suite",
+      "unit": "s",
+      "value": 1.61
+    },
+    {
+      "id": "suite.node.wall",
+      "family": "suite",
+      "unit": "s",
+      "value": 6.212093949000064
+    },
+    {
+      "id": "suite.node.slow.documented_node_low_level_example_typechecks_and_executes_verbatim_4ab2d1c55473",
+      "family": "suite",
+      "unit": "s",
+      "value": 2.57265942
+    },
+    {
+      "id": "suite.node.slow.directly_loaded_addon_rejects_sharedarraybuffer_before_rust_borrowing_f1c0268ba59a",
+      "family": "suite",
+      "unit": "s",
+      "value": 0.125196293
+    },
+    {
+      "id": "suite.node.slow.the_typescript_purchase_equals_the_rust_hand_built_purchase_byte_for_byte_14b35cc89350",
+      "family": "suite",
+      "unit": "s",
+      "value": 0.101230794
+    },
+    {
+      "id": "suite.node.slow.plan_v3_canonical_bytes_and_fingerprint__abs_json_fd25f42858cc",
+      "family": "suite",
+      "unit": "s",
+      "value": 0.07725870500000001
+    },
+    {
+      "id": "suite.node.slow.an_unknown_enum_spelling_is_the_golden_sdk_diagnostic_json_6d59bd9833d3",
+      "family": "suite",
+      "unit": "s",
+      "value": 0.055880156
+    },
+    {
+      "id": "suite.node.slow.enum_spelling_corpus__comparison_operator_unknown_db7f23b303ef",
+      "family": "suite",
+      "unit": "s",
+      "value": 0.048551396
+    },
+    {
+      "id": "suite.node.slow.both_transport_default_sets_are_exported_e6fb4a50c034",
+      "family": "suite",
+      "unit": "s",
+      "value": 0.046596419
+    },
+    {
+      "id": "suite.node.slow.public_invocation_rows_are_count_and_aggregate_byte_bounded_before_materializati_b1f168e37098",
+      "family": "suite",
+      "unit": "s",
+      "value": 0.045796027
+    },
+    {
+      "id": "suite.node.slow.public_node_facade_matches_every_fixed_rust_authority_vector_aea03ae32777",
+      "family": "suite",
+      "unit": "s",
+      "value": 0.03354938
+    },
+    {
+      "id": "suite.node.slow.shared_remote_failure_corpus_rejects_unbound_diagnostics_identically_13778a5f10d6",
+      "family": "suite",
+      "unit": "s",
+      "value": 0.02945419
+    }
+  ]
+}
