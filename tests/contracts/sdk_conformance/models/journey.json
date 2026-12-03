@@ -539,7 +539,7 @@
       "http_probe": {
         "authoritative": true,
         "probe_port_source": "connection_policy",
-        "provider_version": "3.13.6",
+        "provider_version": "3.16.0-rc0",
         "caller_version_surface_present": false
       },
       "trust": {
@@ -556,7 +556,7 @@
       "compatibility": {
         "semantic_profile": "typedb-3.13.6/v1",
         "policy_source": "generated_package",
-        "detected_provider_required": "3.13.6"
+        "detected_provider_required": "3.14.0"
       },
       "deadline_clock": "monotonic_absolute",
       "resources_tighten_only": true,

@@ -49,7 +49,7 @@ SOURCE_PATHS = {
 }
 SOURCE_SHA256 = {
     "schema": "74b9161e3d8fd70a1f22c3a8b7fc70a823b18cb07973064e2e10ce0940f76f1f",
-    "journey": "b86473cb411d288103b20f70158c5e558c73036eb30b505d9e24163b8ca471b0",
+    "journey": "1f5e25af31bdfc90982bce60e407c117decdf09b4c5d68640a31c1c363bad5c5",
     "provider": "af61aaece22d666e19d2c1357f8ebc39b8cbcf4bff7b98a19a56daf171a1faba",
 }
 OBSERVATION_REFS = (
