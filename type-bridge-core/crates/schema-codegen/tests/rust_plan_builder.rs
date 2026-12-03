@@ -316,11 +316,10 @@ fn purchase_steps(buyer: &str, staged: bool) -> [Step; 3] {
         |word: &str| Value::literal(CanonicalValue::String(CanonicalString::new(word).unwrap()));
     let number = |n| Value::literal(CanonicalValue::Long(n));
     let get = |model, key, word| {
-        Thing::get_with_subtypes(
+        Thing::get(
             TypeId::new(TypeKind::Entity, model).unwrap(),
             attribute(key),
             text(word),
-            true,
         )
     };
     let relation = |name| TypeId::new(TypeKind::Relation, name).unwrap();
@@ -388,13 +387,12 @@ fn cancels_an_order(buyer: &str) -> Step {
         query_steps::{Thing, Value},
         value::{CanonicalString, CanonicalValue},
     };
-    Thing::get_with_subtypes(
+    Thing::get(
         TypeId::new(TypeKind::Relation, "order-line").unwrap(),
         AttributeId::new("order-id").unwrap(),
         Value::literal(CanonicalValue::String(
             CanonicalString::new(format!("{buyer}s-coke")).unwrap(),
         )),
-        true,
     )
     .delete()
 }
