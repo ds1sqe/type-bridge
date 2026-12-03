@@ -744,7 +744,9 @@ def test_shop_plan_capture_checks_each_attempt_and_keeps_racers_separate(tmp_pat
         return entry
 
     steps = ["pay", "take", "order"]
-    assert len(capture("direct.python.danial", steps * 2)["plans"]) == 3
+    twice = capture("direct.python.danial", steps * 2)
+    assert len(twice["plans"]) == 3
+    assert twice["staged"] == 2
     error = capture("direct.python.iris", steps + ["take", "pay", "order"])["plans"]["error"]
     assert "repeated a different plan" in error
     assert (tmp_path / "direct.python.danial-native.jsonl").read_bytes() != (

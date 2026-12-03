@@ -46,9 +46,6 @@
           {"store": "b-bay", "item": "coke", "stock": 30}
         ],
         "orders": []
-      },
-      "waiting": {
-        "c.plan_bytes": "C’s key lookup matches only the exact type, so its plan differs."
       }
     },
     "danial_and_jack_buy_at_the_same_moment": {
@@ -65,9 +62,6 @@
       "state": {
         "balances": {"each buyer who got a Coke": 81},
         "shelf": [{"store": "b-bay", "item": "coke", "stock": 28}]
-      },
-      "waiting": {
-        "c.plan_bytes": "C’s key lookup matches only the exact type, so its plan differs."
       }
     },
     "the_last_coke": {
@@ -121,9 +115,6 @@
       "state": {
         "balances": {"each buyer who got a Coke": 81, "every other buyer": 100},
         "shelf": [{"store": "b-bay", "item": "coke", "stock": 0}]
-      },
-      "waiting": {
-        "c.plan_bytes": "C’s key lookup matches only the exact type, so its plan differs."
       }
     },
     "a_checkout_that_fails_after_paying": {
@@ -139,9 +130,6 @@
       "state": {
         "balances": {"each buyer who got a Coke": 81, "every other buyer": 100},
         "shelf": [{"store": "b-bay", "item": "coke", "stock": 0}]
-      },
-      "waiting": {
-        "c.plan_bytes": "C’s key lookup matches only the exact type, so its plan differs."
       }
     },
     "b_bay_clears_its_sold_out_shelf": {
@@ -263,18 +251,11 @@
         ],
         "shelf": [{"store": "b-bay", "item": "coke", "stock": 29}],
         "orders": []
-      },
-      "waiting": {
-        "c.plan_bytes": "C’s key lookup matches only the exact type, so its plan differs.",
-        "node.proxy": "Over the proxy, the delete commits and its answer is lost.",
-        "rust.proxy": "Over the proxy, the delete commits and its answer is lost.",
-        "c.proxy": "Over the proxy, the delete commits and its answer is lost."
       }
     },
     "packers_take_the_open_orders": {
       "statement": "takes_the_oldest_open_order",
       "repeat_until_empty": true,
-      "proxy_stop_code": "internal_failure",
       "cast": ["danial", "jack", "mina", "noor", "iris", "owen", "priya", "rosa"],
       "race": true,
       "given": "Twenty open orders have distinct placement times. Eight packers are ready.",
@@ -310,13 +291,7 @@
         ]
       ],
       "answer": {"open_orders": 20},
-      "state": {"orders": []},
-      "waiting": {
-        "python.proxy": "A proxy delete can commit without telling the packer which order it took.",
-        "node.proxy": "A proxy delete can commit without telling the packer which order it took.",
-        "rust.proxy": "A proxy delete can commit without telling the packer which order it took.",
-        "c.proxy": "A proxy delete can commit without telling the packer which order it took."
-      }
+      "state": {"orders": []}
     },
     "what_the_stores_sell": {
       "cast": [],

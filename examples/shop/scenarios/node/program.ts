@@ -67,7 +67,7 @@ try {
   }
 } catch (error) {
   if (error instanceof TypeBridgeError && (!racing || error.code === refusal)) {
-    console.log(JSON.stringify(repeats ? { error: error.code } : ["failure", { code: error.code }]));
+    console.log(JSON.stringify(["failure", { code: error.code }]));
   } else {
     if (!(error instanceof Error && "code" in error)) throw error;
     console.error(error.code, error.message);

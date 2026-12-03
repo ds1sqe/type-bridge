@@ -13,7 +13,6 @@ import argparse
 import hashlib
 import json
 import sys
-from bisect import insort
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -162,12 +161,6 @@ def load_scenarios(*, root: Path = ROOT) -> tuple[dict[str, Any], dict[str, Any]
     return stories, plans
 
 
-def race_refusal(story: dict, route: str) -> str | None:
-    if route == "proxy" and "proxy_stop_code" in story:
-        return story["proxy_stop_code"]
-    return story["answer"].get("refusal")
-
-
 def race_cast(cast: list[str], number: int) -> list[tuple[str, str]]:
     return [
         (BINDINGS[(number - 1 + index) % len(BINDINGS)], buyer) for index, buyer in enumerate(cast)
@@ -300,9 +293,7 @@ def buying_round(story: dict, result: dict) -> str | None:
     return None
 
 
-def packing_round(
-    story: dict, cast: list[tuple[str, str]], result: dict, route: str, gaps: set[str]
-) -> str | None:
+def packing_round(story: dict, result: dict) -> str | None:
     before, after = result["before"], result["after"]
     unchanged = {field: before[field] for field in ("balances", "shelf", "catalog")}
     if after != unchanged | story["state"]:
@@ -313,8 +304,6 @@ def packing_round(
     racers = result["racers"]
 
     owners: dict[str, str] = {}
-    proxy_failure = False
-    allowed_stop = race_refusal(story, route)
     for racer in racers:
         packer = racer["packer"]
         match named_answer(racer["answer"], result["keys"]):
@@ -334,15 +323,9 @@ def packing_round(
             ):
                 return f"{packer}'s answer for {key} differs from the open order"
             owners[key] = packer
-        if route == "proxy" and allowed_stop and racer["stopped"] == {"error": allowed_stop}:
-            proxy_failure = True
-        elif racer["stopped"] != ["models", []]:
+        if racer["stopped"] != ["models", []]:
             return f"{packer} stopped with {racer['stopped']!r}"
-    # A proxy delete can commit and lose its answer. The report cannot identify
-    # who deleted an unanswered order, so every SDK in that round waits.
-    if proxy_failure:
-        gaps.update(sdk for sdk, _ in cast)
-    elif missing := sorted(orders.keys() - owners.keys()):
+    if missing := sorted(orders.keys() - owners.keys()):
         return f"unanswered orders {missing}"
     return None
 
@@ -393,6 +376,14 @@ def check_direct_commits(racer: dict, shapes: list[str], packing: bool) -> None:
         raise ValueError("conflict retries do not match the fresh native executions")
 
 
+def check_proxy_claims(racer: dict, packing: bool) -> None:
+    """Each claim the racer staged and did not lose to a conflict must have its answer."""
+    answers = len(racer["answer"][1]) + 1 if packing else 1
+    claims = racer["staged"] - racer["conflicts"]
+    if claims != answers:
+        raise ValueError(f"made {claims} claims but reported {answers} answers")
+
+
 def check_proxy_exchanges(story: dict, result: dict) -> None:
     exchanges = result["exchanges"]
     refusal = story["answer"].get("refusal")
@@ -405,13 +396,6 @@ def check_proxy_exchanges(story: dict, result: dict) -> None:
     if reported != conflicts:
         raise ValueError(f"racers report {reported} conflicts, the proxy logged {conflicts}")
     open_orders = story["answer"].get("open_orders", 0)
-    allowed_stop = race_refusal(story, "proxy")
-    if (
-        open_orders
-        and allowed_stop
-        and any(r.get("stopped") == {"error": allowed_stop} for r in result["racers"])
-    ):
-        return
     actual = len(exchanges) - conflicts
     expected = len(story["cast"]) + open_orders
     if actual != expected:
@@ -438,9 +422,8 @@ def check_overlap(racers: list[dict], cast: list[tuple[str, str]], actor: str) -
 
 def race_problems(
     name: str, story: dict, recorded: dict, bindings: dict, route: str
-) -> tuple[dict[str, str], set[str]]:
+) -> dict[str, str]:
     problems = {}
-    gaps: set[str] = set()
     rounds = Counter()
     contended = Counter()
     packing = story.get("repeat_until_empty", False)
@@ -463,14 +446,11 @@ def race_problems(
                     if type(r["conflicts"]) is not int or r["conflicts"] < 0:
                         raise ValueError("reported invalid conflict count")
                     built = r.get("plans")
-                    check_shop_plans(
-                        built,
-                        recorded[person],
-                        person,
-                        sdk == "c" and "c.plan_bytes" in story["waiting"],
-                    )
+                    check_shop_plans(built, recorded[person], person)
                     if route == "direct":
                         check_direct_commits(r, [shop_shape(p) for p in built], packing)
+                    else:
+                        check_proxy_claims(r, packing)
                     if r["conflicts"]:
                         contenders.add(sdk)
                 except (ValueError, TypeError, KeyError) as error:
@@ -480,11 +460,7 @@ def race_problems(
             contended.update(sdks if len(cast) == 2 and contenders else contenders)
             check_order_rows(result["before"])
             check_order_rows(result["after"])
-            problem = (
-                packing_round(story, cast, result, route, gaps)
-                if packing
-                else buying_round(story, result)
-            )
+            problem = packing_round(story, result) if packing else buying_round(story, result)
         except KeyError as error:
             problem = f"missing {error.args[0]!r} in the round report"
         except (TypeError, ValueError, AttributeError) as error:
@@ -498,48 +474,15 @@ def race_problems(
             problems.setdefault(
                 sdk, f"{sdk} contended in {contended[sdk]} of {total} rounds, needs {needed}"
             )
-    return problems, gaps
+    return problems
 
 
-def normalize_c_key_lookups(plan: dict) -> None:
-    # C key lookups currently match the exact type. Only those isa flags and
-    # the corresponding capability may differ from the recorded plan.
-    subtype_tag = "query.pattern.isa-subtypes"
-    patterns = plan["pipeline"][0]["patterns"]
-    equal_inputs = {
-        p["left"]["binding"]
-        for p in patterns
-        if p["kind"] == "value"
-        and p["comparator"] == "equal"
-        and p["left"]["kind"] == "binding"
-        and p["right"]["kind"] == "input"
-    }
-    keyed = {
-        p["owner"]
-        for p in patterns
-        if p["kind"] == "has"
-        and p["attribute_id"] in {"account-id", "order-id", "sku", "store-name"}
-        and p["attribute"] in equal_inputs
-    }
-    isa = [p for p in patterns if p["kind"] == "isa"]
-    tags = plan["required_capabilities"]
-    if any(p["include_subtypes"] is True for p in isa) != (subtype_tag in tags):
-        raise ValueError(f"inconsistent {subtype_tag} capability")
-    for p in isa:
-        if p["binding"] in keyed and p["include_subtypes"] is False:
-            p["include_subtypes"] = True
-            if subtype_tag not in tags:
-                insort(tags, subtype_tag)
-
-
-def check_shop_plans(built: Any, recorded: list[str], actor: str, c_key_lookup: bool) -> None:
+def check_shop_plans(built: Any, recorded: list[str], actor: str) -> None:
     if isinstance(built, dict) and "error" in built:
         raise ValueError(f"plan capture failed: {built['error']}")
     if not isinstance(built, list) or not built:
         raise ValueError("plan capture failed: empty or missing capture")
     if built == recorded:
-        if c_key_lookup:
-            raise ValueError("now passes; remove waiting")
         return
     if len(built) != len(recorded):
         raise ValueError(f"expected {len(recorded)} plans, got {len(built)}")
@@ -554,8 +497,6 @@ def check_shop_plans(built: Any, recorded: list[str], actor: str, c_key_lookup: 
                 or canonical_json_bytes(plan).rstrip(b"\n").hex() != encoded
             ):
                 raise ValueError("invalid canonical plan")
-            if c_key_lookup:
-                normalize_c_key_lookups(plan)
         except (ValueError, TypeError, KeyError, IndexError, RecursionError) as error:
             raise ValueError(
                 f"plan {number} has invalid plan bytes or structure: {error}"
@@ -576,7 +517,6 @@ def scenario_cell(
     report: Any,
     route: str,
     race_problem: str | None = None,
-    uncertain_claims: bool = False,
 ) -> str:
     sdk = report["binding"]
     if name not in report["scenarios"]:
@@ -584,7 +524,7 @@ def scenario_cell(
     actual = report["scenarios"][name]
     if not isinstance(actual, dict):
         return "FAIL (invalid scenario report)"
-    waiting = story["waiting"]
+    waiting = story.get("waiting", {})
     if "scenario" in waiting and name not in plans:
         reason = waiting.get(f"{sdk}.statement")
         if reason or route == "offline" or "statement" not in story:
@@ -607,58 +547,27 @@ def scenario_cell(
         return "FAIL (missing core recording)"
     if route == "offline":
         return "live only" if actual == {} else "FAIL (unexpected offline execution evidence)"
-    checks = []
-    plan_wait = waiting.get("c.plan_bytes") if sdk == "c" else None
     if story.get("race"):
-        if race_problem:
-            return f"FAIL ({race_problem})"
-        checks.append(
-            (
-                not uncertain_claims,
-                "proxy packer stopped with internal_failure",
-                waiting.get(f"{sdk}.{route}"),
-            )
-        )
-    else:
-        if route not in actual:
-            return "FAIL (missing answer)"
-        answer = named_answer(actual[route], actual.get("keys", {}).get(route, {}))
+        return f"FAIL ({race_problem})" if race_problem else "pass"
+    if route not in actual:
+        return "FAIL (missing answer)"
+    answer = named_answer(actual[route], actual.get("keys", {}).get(route, {}))
+    if canonical_json_bytes(answer) != canonical_json_bytes(story["answer"]):
         problem = answer.get("error") if isinstance(answer, dict) else None
-        matches = canonical_json_bytes(answer) == canonical_json_bytes(story["answer"])
-        lost_answer = answer == ["failure", {"code": "internal_failure"}] or (
-            "internal_failure" in str(problem)
-        )
-        route_wait = waiting.get(f"{sdk}.{route}") if matches or lost_answer else None
-        checks.append(
-            (matches, problem or f"answer {answer!r}, expected {story['answer']!r}", route_wait)
-        )
-        states = actual.get("state")
-        state = states.get(route) if isinstance(states, dict) else None
-        checks.append(
-            (state == story["state"], f"state {state!r}, expected {story['state']!r}", None)
-        )
-
-        actor = story["cast"][0]
-        try:
-            captures = actual.get("plans")
-            built = captures.get(route) if isinstance(captures, dict) else None
-            check_shop_plans(built, plans[name][actor], actor, bool(plan_wait))
-        except ValueError as error:
-            return f"FAIL ({error})"
-    if plan_wait:
-        checks.append((False, "plan bytes differ from core", plan_wait))
-    whole_story = waiting.get("scenario")
-    awaiting = []
-    for passed, problem, reason in checks:
-        if passed and reason:
-            return "FAIL (now passes; remove waiting)"
-        if not passed:
-            if not (reason or whole_story):
-                return f"FAIL ({problem})"
-            awaiting.append(reason or whole_story)
-    if awaiting:
-        return f"waiting ({' '.join(dict.fromkeys(awaiting))})"
-    return "FAIL (now passes; remove waiting)" if whole_story else "pass"
+        expected = story["answer"]
+        return f"FAIL ({problem or f'answer {answer!r}, expected {expected!r}'})"
+    states = actual.get("state")
+    state = states.get(route) if isinstance(states, dict) else None
+    if state != story["state"]:
+        return f"FAIL (state {state!r}, expected {story['state']!r})"
+    actor = story["cast"][0]
+    try:
+        captures = actual.get("plans")
+        built = captures.get(route) if isinstance(captures, dict) else None
+        check_shop_plans(built, plans[name][actor], actor)
+    except ValueError as error:
+        return f"FAIL ({error})"
+    return "pass"
 
 
 def compare_scenarios(reports: list[LoadedJson], *, live: bool, root: Path) -> dict[str, Any]:
@@ -710,9 +619,8 @@ def compare_scenarios(reports: list[LoadedJson], *, live: bool, root: Path) -> d
         for sdk in BINDINGS:
             cells = []
             for route in routes:
-                errors, gaps = problems.get(route, ({}, set()))
                 status = scenario_cell(
-                    name, story, plans, bindings[sdk], route, errors.get(sdk), sdk in gaps
+                    name, story, plans, bindings[sdk], route, problems.get(route, {}).get(sdk)
                 )
                 cells.append(status)
                 if status.startswith("FAIL"):

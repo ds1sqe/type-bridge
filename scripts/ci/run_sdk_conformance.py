@@ -1306,6 +1306,7 @@ def shop_plan_capture(
                 for i in range(0, len(plans), plans_per_attempt)
             ):
                 raise RunnerError(f"{label} repeated a different plan")
+            result["staged"] = len(plans) // plans_per_attempt
             plans = attempt
         result[key] = plans
     except (OSError, ValueError, KeyError, TypeError, RunnerError) as error:
@@ -1362,7 +1363,7 @@ async def race_buyers(
 ) -> list[dict[str, Any]]:
     repeats = story.get("repeat_until_empty", False)
     mode = ["race-until-empty" if repeats else "race"]
-    if refusal := writes_contract.race_refusal(story, route):
+    if refusal := story["answer"].get("refusal"):
         mode.append(refusal)
     ready = asyncio.Barrier(len(cast))
 
@@ -1555,7 +1556,7 @@ def run_shop_scenarios(
                 case, name, story, programs, settings, outputs, recorded[name]
             )
             continue
-        runnable = [sdk for sdk in programs if f"{sdk}.statement" not in story["waiting"]]
+        runnable = [sdk for sdk in programs if f"{sdk}.statement" not in story.get("waiting", {})]
         with writes_fixture(case, "scenarios", settings) as fixture:
             for sdk in runnable:
                 command, cwd, extra = programs[sdk]

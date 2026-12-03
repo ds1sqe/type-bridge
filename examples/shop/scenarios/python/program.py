@@ -99,8 +99,7 @@ def main() -> None:
     except TypeBridgeError as error:
         if racing and error.code != refusal:
             raise
-        answer = {"error": error.code} if repeats else ["failure", {"code": error.code}]
-        print(json.dumps(answer))
+        print(json.dumps(["failure", {"code": error.code}]))
     finally:
         if racing and route == "direct":
             debug.flush()

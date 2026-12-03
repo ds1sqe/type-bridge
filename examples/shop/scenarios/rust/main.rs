@@ -189,11 +189,7 @@ where
                     {
                         return Err(error);
                     }
-                    break if repeats {
-                        json!({"error": refusal})
-                    } else {
-                        json!(["failure", {"code": refusal}])
-                    };
+                    break json!(["failure", {"code": refusal}]);
                 }
             };
             if !repeats || answer[1].as_array().is_none_or(Vec::is_empty) {

@@ -118,7 +118,9 @@ show a failed commit followed by a fresh execution. The highest retry number
 plus one gives the peak attempts per claim (one with no retries), bounded at 21.
 The proxy logs the outcome of each write transaction it executes. Subtracting
 conflicts from the round total must leave one terminal exchange per buyer,
-or one per open order plus one final empty claim per packer.
+or one per open order plus one final empty claim per packer. Each proxy racer
+must also answer every claim it staged and did not lose to a conflict, so a
+dropped answer names its SDK.
 
 For each race and route, each SDK must contend in at least half the rounds it
 enters, with a conflict from one of its own racers or, in a two-racer round,
@@ -130,12 +132,7 @@ SDK-rounds across 16 healthy runs.
 Eight packers each claim the oldest open order until an empty answer or
 a terminal error. The first claim waits for release. In a valid round each
 returned model matches a distinct raw order, all twenty orders are gone, and
-balances and stock are unchanged. If a proxy packer stops with `internal_failure`,
-the report cannot tell who deleted an unanswered order. Every SDK in that round
-waits on the core proxy fix, and the comparer skips the terminal count check
-for that round. In all other rounds, each deleted order must have an answer.
-Once all its proxy rounds pass, an SDK's waiting cell fails with
-`now passes; remove waiting`.
+balances and stock are unchanged.
 
 Python and TypeScript run B-bay’s shelf delete and Noor’s unstocked Item delete.
 Each checks today’s refusal and the unchanged shelf and catalog, including each
@@ -143,9 +140,7 @@ drink’s volume and each book’s author.
 The Rust and C cells explain why those SDKs cannot spell the statements.
 The ordered, nested store read has no statement yet.
 
-The table reports each SDK and route. Alice’s C lookup currently produces different plan bytes, and her answer
-and state must still match. When the recorded bytes match, the comparison
-fails with `now passes; remove waiting`.
+The table reports each SDK and route.
 
 ### Adding a scenario
 
@@ -155,9 +150,11 @@ it in `fails_if`. Put extra setup queries in `givens`, or use `setup_from` to
 reuse another story's cast and givens. Put expectations in `answer`
 and `state`. Use `race: true` for concurrent actors. The packers set
 `repeat_until_empty` to true so each packer keeps claiming orders until none
-comes back. The checkout’s `answer.refusal` and the packers’ `proxy_stop_code`
-give the error codes their drivers may accept. Use `waiting` to describe a
-current limitation.
+comes back. The checkout’s `answer.refusal` gives the error code its drivers may
+accept. Use `waiting` for a current limitation: `scenario`, with today’s
+`answer` and `state`, for a story the core cannot record yet (it fails with
+`now passes; remove waiting` once it passes), or `<sdk>.statement` for an SDK
+that cannot spell the statement.
 
 Add one function taking the actor’s name in each SDK’s statements file under
 `examples/shop/scenarios/{python,node,rust,c}`. Return one statement or the

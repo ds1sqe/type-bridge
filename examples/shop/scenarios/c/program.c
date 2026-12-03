@@ -133,10 +133,7 @@ static type_bridge_status_t execute(type_bridge_database_t *db,
           error.code.length != strlen(refusal) ||
           memcmp(error.code.data, refusal, error.code.length))
         return status;
-      if (repeats)
-        printf("{\"error\":\"%s\"}\n", refusal);
-      else
-        printf("[\"failure\",{\"code\":\"%s\"}]\n", refusal);
+      printf("[\"failure\",{\"code\":\"%s\"}]\n", refusal);
       type_bridge_execution_diagnostics_close(diagnostics);
       return TYPE_BRIDGE_STATUS_OK;
     }
