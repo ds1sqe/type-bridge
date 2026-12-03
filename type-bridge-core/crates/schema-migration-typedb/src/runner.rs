@@ -1881,14 +1881,12 @@ async fn observe_legacy_cutover_anchor(
     managed_scope: &str,
 ) -> Result<Option<String>, LegacyAnchorObservationError> {
     // Schema-only read, excepted like define/undefine (06.8).
+    // Rows, not a fetch of `label($t)`: that fetch fails type inference on
+    // TypeDB 3.16 when the database has no entity type.
     let schema_query = anchor_typeql_query(|| {
-        Ok(tql::pipeline(vec![
-            tql::match_stage(vec![tql::schema_kind_pattern("$t", "entity")?]),
-            tql::fetch(vec![(
-                "label",
-                tql::fetch_expr(tql::function("label", vec![tql::var("t")?])?),
-            )])?,
-        ]))
+        Ok(tql::pipeline(vec![tql::match_stage(vec![
+            tql::schema_kind_pattern("$t", "entity")?,
+        ])]))
     })
     .map_err(LegacyAnchorObservationError::Infrastructure)?;
     let schema_values = legacy_anchor_query_values(transaction, &schema_query)
@@ -1897,8 +1895,9 @@ async fn observe_legacy_cutover_anchor(
     let mut anchor_type_present = false;
     for document in &schema_values {
         let label = document
-            .get("label")
-            .and_then(|value| value.get("value").unwrap_or(value).as_str())
+            .get("t")
+            .and_then(|concept| concept.get("label"))
+            .and_then(serde_json::Value::as_str)
             .ok_or_else(|| {
                 LegacyAnchorObservationError::Infrastructure(Diagnostic::new(
                     ErrorCode::MIGRATION_LEGACY_IMPORT_ANCHOR_PROVIDER_CONTRACT,
@@ -2595,7 +2594,7 @@ mod tests {
     impl TransactionOps for ReadOnlyInspectTransaction {
         fn query(&mut self, typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
             if typeql.starts_with("# typebridge-internal-legacy-state-schema-probe/v1\n") {
-                return Box::pin(async { Ok(QueryResult::Documents(Vec::new())) });
+                return Box::pin(async { Ok(QueryResult::Rows(Vec::new())) });
             }
             let result = self
                 .responses
@@ -2708,8 +2707,8 @@ mod tests {
             "fingerprint3": scalar(&"a".repeat(64)),
         });
         let (drift_database, _, _) = inspection_database(vec![
-            QueryResult::Documents(vec![serde_json::json!({
-                "label": LEGACY_CUTOVER_ENTITY,
+            QueryResult::Rows(vec![serde_json::json!({
+                "t": {"label": LEGACY_CUTOVER_ENTITY},
             })]),
             QueryResult::Rows(vec![serde_json::json!({"root0": RemoteValue::Thing {
                 iid: "0x00000000000000000000000000000001".to_owned(),

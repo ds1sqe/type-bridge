@@ -366,22 +366,23 @@ fn schema_labels_from_result(result: QueryResult, operation: &str) -> Result<BTr
     };
     let mut labels = BTreeSet::new();
     for value in &values {
-        let label = extract_value(value, "label").ok_or_else(|| LegacyReadError::State {
-            message: format!("{operation} returned a malformed schema label"),
-        })?;
+        let label = value
+            .get("t")
+            .and_then(|concept| extract_value(concept, "label"))
+            .ok_or_else(|| LegacyReadError::State {
+                message: format!("{operation} returned a malformed schema label"),
+            })?;
         labels.insert(label);
     }
     Ok(labels)
 }
 
+/// Rows of `match <kind> $t;`. A fetch of `label($t)` fails type inference
+/// on TypeDB 3.16 when no type of that kind exists; rows answer empty.
 fn schema_kind_query(kind: &str, tagged: bool) -> std::result::Result<String, tql::TqlError> {
-    let query = tql::pipeline(vec![
-        tql::match_stage(vec![tql::schema_kind_pattern("$t", kind)?]),
-        tql::fetch(vec![(
-            "label",
-            tql::fetch_expr(tql::function("label", vec![tql::var("t")?])?),
-        )])?,
-    ]);
+    let query = tql::pipeline(vec![tql::match_stage(vec![tql::schema_kind_pattern(
+        "$t", kind,
+    )?])]);
     if tagged {
         tql::render_commented(&query, LEGACY_STATE_SCHEMA_PROBE_QUERY_TAG)
     } else {
