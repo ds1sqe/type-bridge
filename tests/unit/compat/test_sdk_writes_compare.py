@@ -455,6 +455,21 @@ def test_a_delete_preserves_the_listed_item(
     )
 
 
+def test_models_from_a_statement_without_a_sort_compare_as_a_set() -> None:
+    # Noor's delete through Item does not sort, so the paperback may come back first.
+    name = "the_items_nobody_stocks_are_dropped"
+    report = shop_report("python")
+    report["scenarios"][name]["direct"][1].reverse()
+    assert COMPARE.scenario_cell(name, STORIES[name], SHOP_PLANS, report, "direct") == "pass"
+
+    # The packers' statement sorts by placement time, so the same swap is a different answer.
+    answer = STORIES[name]["answer"]
+    swapped = ["models", answer[1][::-1]]
+    unsorted, sorting = SHOP_PLANS[name]["noor"], SHOP_PLANS[PACKERS]["danial"]
+    assert COMPARE.comparable(swapped, unsorted) == COMPARE.comparable(answer, unsorted)
+    assert COMPARE.comparable(swapped, sorting) != COMPARE.comparable(answer, sorting)
+
+
 def test_a_statement_rust_cannot_spell_requires_an_empty_entry() -> None:
     name = "the_items_nobody_stocks_are_dropped"
     report = shop_report("rust")

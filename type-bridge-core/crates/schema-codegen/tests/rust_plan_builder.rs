@@ -457,6 +457,17 @@ fn takes_the_oldest_open_order() -> Step {
         .delete(&order)
 }
 
+fn drops_unstocked_items() -> Step {
+    use type_bridge_contract::{
+        id::{RoleId, TypeId, TypeKind},
+        query_steps::Thing,
+    };
+    let item = Thing::subtypes(TypeId::new(TypeKind::Entity, "item").unwrap());
+    let listing = Thing::subtypes(TypeId::new(TypeKind::Relation, "listing").unwrap());
+    let listed = listing.links(RoleId::new("listing", "product").unwrap(), &item);
+    item.and(listed.not()).delete()
+}
+
 #[test]
 fn shop_plans_match_each_actors_recording() {
     for story in [
@@ -471,6 +482,9 @@ fn shop_plans_match_each_actors_recording() {
         [takes_the_oldest_open_order()]
     });
     check_shop_plan("jack_cancels_his_order", |buyer| [cancels_an_order(buyer)]);
+    check_shop_plan("the_items_nobody_stocks_are_dropped", |_| {
+        [drops_unstocked_items()]
+    });
 }
 
 #[test]

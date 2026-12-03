@@ -359,24 +359,6 @@
         "orders": []
       },
       "waiting": {
-        "scenario": "Deleting through Item cannot return the Drink and Book with their own fields.",
-        "answer": ["failure", {"code": "plan_returning_models_shape"}],
-        "state": {
-          "catalog": [
-            {"type": "drink", "fields": {"sku": "coke", "price": 19, "volume": 330}},
-            {"type": "drink", "fields": {"sku": "iced-tea", "price": 5, "volume": 500}},
-            {"type": "book", "fields": {"sku": "paperback", "price": 9, "author": "Noor Vale"}}
-          ],
-          "balances": [
-            {"person": "alice", "balance": 10},
-            {"person": "danial", "balance": 100},
-            {"person": "jack", "balance": 100}
-          ],
-          "shelf": [
-            {"store": "b-bay", "item": "coke", "stock": 30}
-          ],
-          "orders": []
-        },
         "rust.statement": "Rust has no accessor for the product of a bound listing.",
         "c.statement": "C requires a concrete product type when matching a listing."
       }

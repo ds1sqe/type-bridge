@@ -514,6 +514,24 @@ def check_shop_plans(built: Any, recorded: list[str], actor: str) -> None:
                 raise ValueError(f"plan {number} differs from {actor}'s recording in {field}")
 
 
+def comparable(answer: Any, recorded: list[str]) -> bytes:
+    """Models from a statement without a sort have no defined order, so they compare as a set."""
+    sorts = any(
+        stage["kind"] == "sort"
+        for encoded in recorded
+        for stage in json.loads(bytes.fromhex(encoded))["pipeline"]
+    )
+    if (
+        not sorts
+        and isinstance(answer, list)
+        and len(answer) == 2
+        and answer[0] == "models"
+        and isinstance(answer[1], list)
+    ):
+        answer = ["models", sorted(answer[1], key=canonical_json_bytes)]
+    return canonical_json_bytes(answer)
+
+
 def scenario_cell(
     name: str,
     story: Any,
@@ -529,11 +547,11 @@ def scenario_cell(
     if not isinstance(actual, dict):
         return "FAIL (invalid scenario report)"
     waiting = story.get("waiting", {})
-    if "scenario" in waiting and name not in plans:
-        reason = waiting.get(f"{sdk}.statement")
-        if reason or route == "offline" or "statement" not in story:
+    unwritten = waiting.get(f"{sdk}.statement")
+    if unwritten or "scenario" in waiting and name not in plans:
+        if unwritten or route == "offline" or "statement" not in story:
             return (
-                f"waiting ({reason or waiting['scenario']})"
+                f"waiting ({unwritten or waiting['scenario']})"
                 if actual == {}
                 else f"FAIL (unexpected evidence: {actual!r})"
             )
@@ -556,7 +574,8 @@ def scenario_cell(
     if route not in actual:
         return "FAIL (missing answer)"
     answer = named_answer(actual[route], actual.get("keys", {}).get(route, {}))
-    if canonical_json_bytes(answer) != canonical_json_bytes(story["answer"]):
+    recorded = plans[name][story["cast"][0]]
+    if comparable(answer, recorded) != comparable(story["answer"], recorded):
         problem = answer.get("error") if isinstance(answer, dict) else None
         expected = story["answer"]
         return f"FAIL ({problem or f'answer {answer!r}, expected {expected!r}'})"

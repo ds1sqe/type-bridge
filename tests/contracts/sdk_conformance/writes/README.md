@@ -136,8 +136,9 @@ a terminal error. The first claim waits for release. In a valid round each
 returned model matches a distinct raw order, all twenty orders are gone, and
 balances and stock are unchanged.
 
-Python and TypeScript run B-bay’s shelf delete and Noor’s unstocked Item delete.
-Each checks today’s refusal and the unchanged shelf and catalog, including each
+Python and TypeScript run B-bay’s shelf delete, which checks today’s refusal
+and the unchanged shelf, and Noor’s unstocked Item delete, which answers each
+Drink and Book with its own fields. Both check the catalog, including each
 drink’s volume and each book’s author.
 The Rust and C cells explain why those SDKs cannot spell the statements.
 The ordered, nested store read has no statement yet.
@@ -150,7 +151,8 @@ In `scenarios/scenarios.json`, name the `statement` and `cast`. Tell the story i
 `given`, `when` and `then`. Say what it proves in `claim` and what would disprove
 it in `fails_if`. Put extra setup queries in `givens`, or use `setup_from` to
 reuse another story's cast and givens. Put expectations in `answer`
-and `state`. Use `race: true` for concurrent actors. The packers set
+and `state`. Models from a statement without a sort have no defined order,
+so they are compared as a set. Use `race: true` for concurrent actors. The packers set
 `repeat_until_empty` to true so each packer keeps claiming orders until none
 comes back. The checkout’s `answer.refusal` gives the error code its drivers may
 accept. Use `waiting` for a current limitation: `scenario`, with today’s
