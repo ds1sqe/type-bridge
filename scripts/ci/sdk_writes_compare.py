@@ -354,8 +354,12 @@ def check_direct_commits(racer: dict, shapes: list[str], packing: bool) -> None:
     commits = racer["commits"]
     conflicts = 0
     attempts = peak = 1
+    refused = racer["answer"][0] == "failure"
     for commit in commits:
-        if commit["writes"] != shapes:
+        writes = commit["writes"]
+        # A refused statement rolls back before the statements after it are sent.
+        sent = shapes[: len(writes)] if refused and "conflict" not in commit else shapes
+        if not writes or writes != sent:
             raise ValueError("provider results do not match the expected statements")
         if "conflict" in commit:
             if commit["conflict"] != "STC2" or commit["outcome"] != "error":
@@ -364,7 +368,7 @@ def check_direct_commits(racer: dict, shapes: list[str], packing: bool) -> None:
             attempts += 1
             peak = max(peak, attempts)
         else:
-            expected = "error" if racer["answer"][0] == "failure" else "ok"
+            expected = "error" if refused else "ok"
             if commit["outcome"] != expected:
                 raise ValueError(f"native commit outcome {commit['outcome']}, expected {expected}")
             attempts = 1

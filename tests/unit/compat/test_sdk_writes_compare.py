@@ -249,8 +249,10 @@ def with_race_evidence(name: str, result: dict) -> dict:
         terminal = len(r["answer"][1]) + 1 if name == PACKERS else 1
         r["staged"] = terminal + r["conflicts"]
         refused = r["answer"][0] == "failure"
+        # A buyer refused at the shelf rolls back before writing the order.
+        sent = writes[:2] if refused else writes
         for _ in range(terminal):
-            r["commits"].append({"writes": writes, "outcome": "error" if refused else "ok"})
+            r["commits"].append({"writes": sent, "outcome": "error" if refused else "ok"})
             exchanges.append("query_model_exactly_one" if refused else "ok")
     result["exchanges"] = exchanges
     return result
@@ -708,6 +710,18 @@ def test_each_racer_must_fire_its_own_plan(route: str, fault: str, message: str)
     assert problems["python"] == f"round 1: iris (python): {message}"
 
 
+def test_a_refused_buyer_cannot_skip_a_statement_before_the_refusal() -> None:
+    reports = {sdk: shop_report(sdk) for sdk in COMPARE.BINDINGS}
+    racers = reports["python"]["scenarios"][CHECKOUT]["direct"]["1"]["racers"]
+    racer = next(r for r in racers if r["sdk"] == "python" and r["answer"][0] == "failure")
+    paid, taken, ordered = (COMPARE.shop_shape(p) for p in racer["plans"])
+    racer["commits"][-1]["writes"] = [paid, ordered]
+    problems = COMPARE.race_problems(
+        CHECKOUT, STORIES[CHECKOUT], SHOP_PLANS[CHECKOUT], reports, "direct"
+    )
+    assert problems["python"].endswith("provider results do not match the expected statements")
+
+
 @pytest.mark.parametrize("name", [TOGETHER, LAST_COKE, CHECKOUT, PACKERS])
 @pytest.mark.parametrize("route", COMPARE.TRANSPORTS)
 @pytest.mark.parametrize("fault", ["serial", "idle"])
@@ -721,7 +735,7 @@ def test_each_race_requires_execution_and_overlap(
         racers[1].update(release_ns=110, first_answer_ns=120)
         message = "jack (node) released after danial (python) answered"
     elif route == "direct":
-        racers[1]["commits"][-1]["writes"].pop()
+        racers[1]["commits"][-1]["writes"] = []
         message = "round 1: jack (node): provider results do not match the expected statements"
     else:
         first_round["exchanges"].pop()
