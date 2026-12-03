@@ -1,4 +1,4 @@
-"""Staged transactions over the proxy against a live TypeDB 3.13.6.
+"""Staged transactions over the proxy against a live TypeDB 3.16.
 
 The server crate's `sdk_staged_fixture_serves_until_stopped` test seeds the
 databases, serves three proxies (purchase, retry, refused) and writes

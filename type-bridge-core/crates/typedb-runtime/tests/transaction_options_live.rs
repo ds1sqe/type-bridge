@@ -1,4 +1,4 @@
-//! Opt-in transaction reuse and server deadline proofs on TypeDB 3.13.6.
+//! Opt-in transaction reuse and server deadline proofs on TypeDB 3.16.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -21,7 +21,7 @@ async fn fixture() -> Option<(TypeDBRuntime, String)> {
             options.tls = false;
             options.server_version = Some(
                 std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_VERSION")
-                    .unwrap_or_else(|_| "3.13.6".into())
+                    .unwrap_or_else(|_| "3.16.0-rc0".into())
                     .parse()
                     .unwrap(),
             );

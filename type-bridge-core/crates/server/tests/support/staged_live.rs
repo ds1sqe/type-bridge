@@ -1,4 +1,4 @@
-//! The live `/v3/staged` proxy fixture over TypeDB 3.13.6 (TYPEDB_ADDRESS /
+//! The live `/v3/staged` proxy fixture over TypeDB 3.16 (TYPEDB_ADDRESS /
 //! TYPEDB_HTTP_PORT): seeded race databases, a recording transport policy
 //! and an in-process proxy router. Shared by the server's staged live tests
 //! and the Rust SDK's live plan-builder tests, so the server's own tests

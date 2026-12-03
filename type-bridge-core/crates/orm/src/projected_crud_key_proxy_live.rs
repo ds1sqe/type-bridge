@@ -13,7 +13,6 @@ async fn live_proxy_key_guards_refuse_atomically_and_measure_added_reads() {
     }
     let address = std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_ADDRESS").unwrap();
     let version = std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_VERSION").unwrap();
-    assert_eq!(version, "3.13.6");
     let name = format!("tb270_f2_proxy_keys_{}_{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
     let db = Database::connect_with_options(&address, &name, "admin", "password", {
 let mut options = ConnectOptions::default();
@@ -170,7 +169,7 @@ async fn required_wide_replacements_are_atomic_direct_and_over_the_real_proxy() 
 let mut options = ConnectOptions::default();
 options.tls = false;
 options.http_port = std::env::var("TYPEDB_HTTP_PORT").unwrap().parse().unwrap();
-options.server_version = Some("3.13.6".parse().unwrap());
+options.server_version = Some(std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_VERSION").unwrap().parse().unwrap());
 options
 }).await.unwrap();
         db.create_database().await.unwrap();
@@ -242,7 +241,7 @@ async fn dynamic_split_and_batch_updates_refuse_changed_keys_on_the_real_provide
 let mut options = crate::ConnectOptions::default();
 options.tls = false;
 options.http_port = std::env::var("TYPEDB_HTTP_PORT").unwrap().parse().unwrap();
-options.server_version = Some("3.13.6".parse().unwrap());
+options.server_version = Some(std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_VERSION").unwrap().parse().unwrap());
 options
 }).await.unwrap();
     db.create_database().await.unwrap();

@@ -4,7 +4,7 @@
 //! share their transition, annotation, and safety rules and differ only in
 //! identity: provider version, semantic profile, lowering profile id, and so
 //! the content fingerprint. The TypeDB 3.13.6 rules are the 3.12.1 rules;
-//! the connected migration live suites verify them against a 3.13.6 server.
+//! the connected migration live suites verify them against a 3.16 server.
 //! The 3.12.1 registry is retired: it only replays recorded history.
 
 use std::collections::BTreeSet;

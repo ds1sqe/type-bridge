@@ -7058,10 +7058,7 @@ int main(void) {
     let detected = administrator
         .server_version()
         .expect("the live administration connection has authoritative version evidence");
-    profile.require_server_version(Some(&format!(
-        "{}.{}.{}",
-        detected.major, detected.minor, detected.patch
-    )));
+    profile.require_server_version(Some(&detected.to_string()));
     assert!(
         !administration_runtime
             .block_on(administrator.database_exists())
@@ -7495,10 +7492,7 @@ int main(void) {
     let detected = administrator
         .server_version()
         .expect("the live administration connection has authoritative version evidence");
-    profile.require_server_version(Some(&format!(
-        "{}.{}.{}",
-        detected.major, detected.minor, detected.patch
-    )));
+    profile.require_server_version(Some(&detected.to_string()));
     assert!(
         !administration_runtime
             .block_on(administrator.database_exists())
@@ -7930,10 +7924,7 @@ int main(void) {{
     let detected = administrator
         .server_version()
         .expect("the live administration connection has authoritative version evidence");
-    profile.require_server_version(Some(&format!(
-        "{}.{}.{}",
-        detected.major, detected.minor, detected.patch
-    )));
+    profile.require_server_version(Some(&detected.to_string()));
     assert!(
         !administration_runtime
             .block_on(administrator.database_exists())

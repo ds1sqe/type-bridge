@@ -51,7 +51,7 @@ async fn main() {
     // The harness selects the exact server from the SDK profile matrix.
     let expected = required("TYPE_BRIDGE_EXPECTED_SERVER_VERSION");
     assert_eq!(
-        format!("{}.{}.{}", version.major, version.minor, version.patch),
+        version.to_string(),
         expected,
         "the generated C entity journey requires the profile's exact TypeDB server",
     );

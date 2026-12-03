@@ -401,7 +401,7 @@ export async function detectServerVersion(address, port, tls = false) {
       document === null ||
       typeof document !== "object" ||
       typeof document.version !== "string" ||
-      !/^\d+\.\d+\.\d+$/.test(document.version)
+      !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(document.version)
     ) {
       throw new ProducerError(
         "server_version_probe_failed",

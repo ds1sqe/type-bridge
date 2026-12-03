@@ -276,7 +276,7 @@ def _source_identity(relative_path: str, raw: bytes) -> dict[str, str]:
 
 
 # Generated live fixtures follow `TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE`; new
-# workspaces and the default TypeDB image use TypeDB 3.13.6.
+# workspaces and the default TypeDB image use TypeDB 3.16.0-rc0.
 DEFAULT_ACCEPTANCE_PROFILE = "typedb-3.13.6/v1"
 
 
@@ -2144,9 +2144,9 @@ def _wait_for_port(port: int, process: subprocess.Popen[bytes], timeout: float) 
 def test_generated_profile_server_gate_reads_the_matrix(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("TYPE_BRIDGE_EXPECTED_SERVER_VERSION", raising=False)
     monkeypatch.delenv("TYPEDB_VERSION", raising=False)
-    for profile, server in (("typedb-3.13.6/v1", "3.13.6"),):
+    for profile, server in (("typedb-3.13.6/v1", "3.16.0-rc0"),):
         assert _require_profile_server_version(profile, server).semantic_profile == profile
-        for detected in (None, "3.12.3", "3.13.5", "3.14.0"):
+        for detected in (None, "3.12.3", "3.13.6", "3.14.0"):
             with pytest.raises(
                 AssertionError, match=f"actual detected TypeDB server version {server}"
             ):
@@ -2158,13 +2158,14 @@ def test_generated_profile_server_gate_reads_the_matrix(monkeypatch: pytest.Monk
         with pytest.raises(AssertionError, match="semantic_profile_mismatch"):
             _require_profile_server_version(retired, server)
 
-    monkeypatch.setenv("TYPE_BRIDGE_EXPECTED_SERVER_VERSION", "3.14.0")
+    monkeypatch.setenv("TYPE_BRIDGE_EXPECTED_SERVER_VERSION", "3.16.0-rc0")
     assert (
-        _require_profile_server_version("typedb-3.13.6/v1", "3.14.0").live_server_version
-        == "3.14.0"
+        _require_profile_server_version("typedb-3.13.6/v1", "3.16.0-rc0").live_server_version
+        == "3.16.0-rc0"
     )
-    with pytest.raises(AssertionError, match="actual detected TypeDB server version 3.14.0"):
-        _require_profile_server_version("typedb-3.13.6/v1", "3.13.6")
+    monkeypatch.setenv("TYPE_BRIDGE_EXPECTED_SERVER_VERSION", "3.14.0")
+    with pytest.raises(AssertionError, match="server_profile_mismatch"):
+        _require_profile_server_version("typedb-3.13.6/v1", "3.14.0")
 
 
 @pytest.mark.parametrize("suite", ["queries", "models", "serialization"])
@@ -2179,15 +2180,15 @@ def test_sdk_reports_declare_the_requested_matrix_profile(suite: str) -> None:
         == catalog_profile
     )
     requested = {"TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE": "typedb-3.13.6/v1"}
-    identity = _requested_sdk_profile(suite, "typedb-3.13.6/v1", "3.13.6", requested)
+    identity = _requested_sdk_profile(suite, "typedb-3.13.6/v1", "3.16.0-rc0", requested)
     assert (identity.semantic_profile, identity.live_server_version) == (
         "typedb-3.13.6/v1",
-        "3.13.6",
+        "3.16.0-rc0",
     )
-    with pytest.raises(AssertionError, match="actual detected TypeDB server version 3.13.6"):
+    with pytest.raises(AssertionError, match="actual detected TypeDB server version 3.16.0-rc0"):
         _requested_sdk_profile(suite, "typedb-3.13.6/v1", "3.12.3", requested)
     with pytest.raises(AssertionError, match="the generated package uses"):
-        _requested_sdk_profile(suite, "typedb-3.12.1/v1", "3.13.6", requested)
+        _requested_sdk_profile(suite, "typedb-3.12.1/v1", "3.16.0-rc0", requested)
     with pytest.raises(AssertionError, match="semantic_profile_mismatch"):
         _requested_sdk_profile(
             suite,

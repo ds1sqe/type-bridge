@@ -1,4 +1,4 @@
-//! The SDK plan builder against a live TypeDB 3.13.6 (TYPEDB_ADDRESS /
+//! The SDK plan builder against a live TypeDB 3.16 (TYPEDB_ADDRESS /
 //! TYPEDB_HTTP_PORT), directly and through an in-process
 //! `type-bridge-server` proxy; run it explicitly with `-- --ignored`.
 //!

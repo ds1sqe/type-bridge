@@ -1,4 +1,4 @@
-//! Opt-in proof of staged atomic execution against TypeDB 3.13.6.
+//! Opt-in proof of staged atomic execution against TypeDB 3.16.
 #![cfg(feature = "typedb")]
 use type_bridge_orm::session::backend::QueryResult;
 use type_bridge_orm::session::staged::{StagedQuery, TransactionOptions};
@@ -31,7 +31,7 @@ async fn staged_atomicity_and_rollback_reuse() {
             options.tls = false;
             options.server_version = Some(
                 std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_VERSION")
-                    .unwrap_or_else(|_| "3.13.6".into())
+                    .unwrap_or_else(|_| "3.16.0-rc0".into())
                     .parse()
                     .unwrap(),
             );

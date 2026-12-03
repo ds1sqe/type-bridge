@@ -1,4 +1,4 @@
-"""Staged plans raced from three processes on a live TypeDB 3.13.6 (#253).
+"""Staged plans raced from three processes on a live TypeDB 3.16 (#253).
 
 Each scenario runs TB_RACE_ROUNDS rounds (default 5) on a fresh database
 per round and reproduces the outcomes in the conditional-write race
@@ -72,8 +72,8 @@ def base(tmp_path_factory: pytest.TempPathFactory, generated_stage: Path) -> Ite
         version = probe.server_version() or ""
     finally:
         probe.close()
-    if PROFILE != "typedb-3.13.6/v1" or not version.startswith("3.13.6"):
-        pytest.skip(f"the race outcomes are pinned to TypeDB 3.13.6, not {version!r}")
+    if PROFILE != "typedb-3.13.6/v1" or not version.startswith("3.16."):
+        pytest.skip(f"the race outcomes are measured on TypeDB 3.16, not {version!r}")
     declared = _export_declared(tmp_path_factory.mktemp("races"))
     with pytest.MonkeyPatch.context() as paths:
         paths.syspath_prepend(str(generated_stage))

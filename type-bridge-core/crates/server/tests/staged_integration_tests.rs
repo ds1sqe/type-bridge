@@ -1,4 +1,4 @@
-//! `/v3/staged` against a live TypeDB 3.13.6 (TYPEDB_ADDRESS /
+//! `/v3/staged` against a live TypeDB 3.16 (TYPEDB_ADDRESS /
 //! TYPEDB_HTTP_PORT); run it explicitly with `-- --ignored`.
 //!
 //! The scenarios are the one-query race programs shared with the ORM's
