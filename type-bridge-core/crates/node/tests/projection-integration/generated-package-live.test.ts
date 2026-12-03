@@ -544,7 +544,7 @@ async function detectTypeDBServerVersion(address: string, httpPort: number): Pro
       || typeof document !== "object"
       || !("version" in document)
       || typeof document.version !== "string"
-      || !/^\d+\.\d+\.\d+$/.test(document.version)
+      || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(document.version)
     ) {
       throw new Error("TypeDB HTTP version probe returned an invalid version field");
     }
