@@ -292,8 +292,8 @@ run_projected_parity() {
 }
 
 run_projected_live() {
-    printf "${BOLD}━━━ Exact-TypeDB-3.13.6 Projected live parity ━━━${RESET}\n\n"
-    run_step "four-binding exact-TypeDB-3.13.6 Projected live fan-in" \
+    printf "${BOLD}━━━ Exact-TypeDB-3.16 Projected live parity ━━━${RESET}\n\n"
+    run_step "four-binding exact-TypeDB-3.16 Projected live fan-in" \
         uv run python scripts/ci/run_generated_live.py projected
 }
 

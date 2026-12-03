@@ -1,5 +1,5 @@
 //! The concurrency guide's races as staged `query-plan/v3` programs, live on
-//! TypeDB 3.13.6.
+//! TypeDB 3.16.
 //!
 //! Each race stages one plan program in each of two transactions and holds
 //! both provider commits until both have run, so the transactions overlap.
@@ -509,7 +509,7 @@ async fn rows(database: &Database, query: &str) -> usize {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires an isolated TypeDB 3.13.6 server (TYPEDB_ADDRESS, TYPEDB_HTTP_PORT)"]
+#[ignore = "requires an isolated TypeDB 3.16 server (TYPEDB_ADDRESS, TYPEDB_HTTP_PORT)"]
 async fn staged_plans_race_like_the_concurrency_guide_on_3_13_6() {
     let address = std::env::var("TYPEDB_ADDRESS").expect("TYPEDB_ADDRESS");
     let backend = RealBackend::connect(
@@ -539,9 +539,9 @@ async fn staged_plans_race_like_the_concurrency_guide_on_3_13_6() {
     assert_eq!(
         Database::with_backend(Box::new(live.backend.clone()), "version-probe")
             .server_version()
-            .map(|version| version.to_string()),
-        Some("3.13.6".to_owned()),
-        "the guide's outcomes are pinned to TypeDB 3.13.6"
+            .map(|version| (version.major, version.minor)),
+        Some((3, 16)),
+        "the guide's outcomes are measured on TypeDB 3.16"
     );
 
     // Purchase: both buyers see the last item; the stock and balance

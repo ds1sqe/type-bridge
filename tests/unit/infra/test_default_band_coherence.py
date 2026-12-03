@@ -151,8 +151,8 @@ def test_gate_matrix_keeps_retired_lines_negative_only() -> None:
     )
 
 
-def test_compose_and_local_harness_default_to_the_band9_server() -> None:
-    expected = "typedb/typedb:3.14.0"
+def test_compose_and_local_harness_default_to_the_tested_server() -> None:
+    expected = "typedb/typedb:3.16.0-rc0"
     for name in ("docker-compose.yml", "docker-compose.proxy.yml"):
         text = (REPO_ROOT / name).read_text(encoding="utf-8")
         match = re.search(r"\$\{TYPEDB_IMAGE:-(typedb/typedb:[\w.\-]+)\}", text)
@@ -160,16 +160,11 @@ def test_compose_and_local_harness_default_to_the_band9_server() -> None:
         assert match.group(1) == expected
 
     harness = (REPO_ROOT / "test.sh").read_text(encoding="utf-8")
-    # The harness lane defaults to the band-9 server unless --typedb or the
-    # requested semantic profile picks another line; the TLS lane shares it.
-    assert harness.count('default_lane="3.14.0"') == 1
+    # The harness has one lane, the tested server; the TLS lane shares it.
+    assert harness.count('default_lane="3.16.0-rc0"') == 1
     assert harness.count("${CALLER_TYPEDB_IMAGE:-typedb/typedb:${lane_server}}") == 1
-    assert "TYPEDB_LANES=(3.13.6 3.14.0)" in harness
-    for server, profile in (
-        ("3.13.6", "typedb-3.13.6/v1"),
-        ("3.14.0", "typedb-3.13.6/v1"),
-    ):
-        assert f"    [{server}]={profile}\n" in harness
+    assert "TYPEDB_LANES=(3.16.0-rc0)" in harness
+    assert "    [3.16.0-rc0]=typedb-3.13.6/v1\n" in harness
     assert re.search(r"typedb/typedb:3\.1[0-9]\.[0-9]", harness) is None
     assert "TYPE_BRIDGE_TLS_EXPECTED_SERVER_VERSION=3." not in harness
 

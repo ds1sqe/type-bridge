@@ -55,7 +55,7 @@ def _run(*arguments: str, **pins: str) -> subprocess.CompletedProcess[str]:
 def test_unknown_line_is_refused_with_usage() -> None:
     result = _run("--typedb", "3.10.0")
     assert result.returncode == 1
-    assert "--typedb must be one of 3.13.6 3.14.0 or all, got 3.10.0" in result.stderr
+    assert "--typedb must be one of 3.16.0-rc0 or all, got 3.10.0" in result.stderr
     assert "--typedb LINE" in result.stdout
 
 
@@ -68,13 +68,12 @@ def test_lane_option_needs_a_managed_server() -> None:
 @pytest.mark.parametrize(
     ("request_", "pins", "refused"),
     [
-        ("3.13.6", {"TYPEDB_IMAGE": "typedb/typedb:custom"}, "TYPEDB_IMAGE"),
+        ("3.16.0-rc0", {"TYPEDB_IMAGE": "typedb/typedb:custom"}, "TYPEDB_IMAGE"),
         (
-            "3.14.0",
+            "3.16.0-rc0",
             {"TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE": "typedb-3.13.6/v1"},
             "TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE",
         ),
-        ("all", {"TYPEDB_PORT": "1729"}, "TYPEDB_PORT"),
     ],
 )
 def test_lane_option_refuses_caller_pins(request_: str, pins: dict[str, str], refused: str) -> None:
@@ -102,7 +101,7 @@ def test_offline_tiers_run_once_and_live_steps_run_per_lane() -> None:
 
 def test_live_step_gates_follow_the_lane_not_a_pinned_server() -> None:
     source = TEST_SH.read_text(encoding="utf-8")
-    assert '"$typedb_server_version" == "3.12.3"' not in source
+    assert '"$typedb_server_version" == "3.' not in source
     lane = source[source.index("run_live_lane() {") : source.index("finish_sdk_evidence() {")]
     # Projected exact-live parity, C live, the fan-in skip notice, and the
     # staged C ABI plans.

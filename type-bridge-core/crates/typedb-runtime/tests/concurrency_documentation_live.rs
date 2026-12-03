@@ -1,4 +1,4 @@
-//! Executable TypeQL examples from the TypeDB 3.13.6 concurrency guide.
+//! Executable TypeQL examples from the concurrency guide, run on TypeDB 3.16.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -104,10 +104,10 @@ fn guide_snippets_are_named_and_typebridge_examples_are_included_files() {
     assert!(!typebridge.contains("```typeql"));
 }
 
-/// Explicit invocation requires an isolated TypeDB 3.13.6 endpoint; it never
+/// Explicit invocation requires an isolated TypeDB 3.16 endpoint; it never
 /// silently succeeds when the endpoint is missing or the server is different.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires an isolated TypeDB 3.13.6 server; run through test.sh or the exact-test runner"]
+#[ignore = "requires an isolated TypeDB 3.16 server; run through test.sh or the exact-test runner"]
 async fn concurrency_guide_snippets_run_on_3_13_6() {
     let address = std::env::var("TYPE_BRIDGE_CONCURRENCY_LIVE_ADDRESS")
         .expect("TYPE_BRIDGE_CONCURRENCY_LIVE_ADDRESS must name the isolated server");
@@ -129,7 +129,7 @@ async fn concurrency_guide_snippets_run_on_3_13_6() {
     .await
     .unwrap();
     let version = runtime.server_version().expect("server version was probed");
-    assert_eq!((version.major, version.minor, version.patch), (3, 13, 6));
+    assert_eq!((version.major, version.minor), (3, 16));
     let snippets = snippets();
     let mut used = BTreeSet::new();
     let mut databases = Vec::new();

@@ -69,7 +69,7 @@ pytest_args=()
 usage() {
     cat <<'EOF'
 Usage: ./test.sh [--no-integration] [--proxy] [--tls] [--no-isolated]
-                 [--typedb <3.13.6|3.14.0|all>] [-- <pytest args>]
+                 [--typedb <3.16.0-rc0|all>] [-- <pytest args>]
 
   --no-integration  Run only the offline tiers (Rust, Python unit, Node unit/dts,
                     and the C SDK and runtime).
@@ -78,7 +78,7 @@ Usage: ./test.sh [--no-integration] [--proxy] [--tls] [--no-isolated]
                     mode this starts a test-only TLS endpoint in front of TypeDB.
   --no-isolated     Use an already-running TypeDB (USE_DOCKER=false) instead of
                     managing a container. Default is isolated: test.sh owns a TypeDB.
-  --typedb LINE     Run the live tier on one supported TypeDB line (default 3.14.0),
+  --typedb LINE     Run the live tier on one supported TypeDB line (default 3.16.0-rc0),
                     or on each line with `all`. The offline tiers run once.
                     Each line runs on its own isolated server and semantic profile.
 
@@ -169,13 +169,12 @@ CALLER_ACCEPTANCE_PROFILE="${TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE:-}"
 
 # ── TypeDB lanes ─────────────────────────────────────────────────────────────
 # Each supported TypeDB line and the semantic profile its live tier runs under.
-# 3.14.0 is the default line; 3.14 shares the 3.13 profile.
-TYPEDB_LANES=(3.13.6 3.14.0)
+# 3.16 is the tested line; it runs the typedb-3.13.6/v1 profile.
+TYPEDB_LANES=(3.16.0-rc0)
 declare -A LANE_PROFILES=(
-    [3.13.6]=typedb-3.13.6/v1
-    [3.14.0]=typedb-3.13.6/v1
+    [3.16.0-rc0]=typedb-3.13.6/v1
 )
-default_lane="3.14.0"
+default_lane="3.16.0-rc0"
 
 # ── Step runner (mirrors scripts/check.sh) ───────────────────────────────────
 pass=0
@@ -920,9 +919,7 @@ run_live_lane() {
                 TYPEDB_PASSWORD="${TYPEDB_PASSWORD-password}" \
             cargo test --manifest-path type-bridge-core/Cargo.toml --locked \
                 -p type-bridge-orm --test plan_execute_live
-        # The concurrency guide's snippets and race outcomes are pinned to 3.13.6.
-        if [[ "$typedb_server_version" == "3.13.6" ]]; then
-        run_step "concurrency guide TypeQL snippets (TypeDB 3.13.6)" \
+        run_step "concurrency guide TypeQL snippets (TypeDB $typedb_server_version)" \
             run_with_timeout 5m \
             env TYPE_BRIDGE_CONCURRENCY_LIVE_ADDRESS="$TYPEDB_ADDRESS" \
                 TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
@@ -932,7 +929,7 @@ run_live_lane() {
                 concurrency_guide_snippets_run_on_3_13_6 \
                 --manifest-path type-bridge-core/Cargo.toml --locked \
                 -p type-bridge-typedb-runtime --test concurrency_documentation_live
-        run_step "concurrency guide races as staged plans (TypeDB 3.13.6)" \
+        run_step "concurrency guide races as staged plans (TypeDB $typedb_server_version)" \
             run_with_timeout 10m \
             env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
                 TYPEDB_USERNAME="${TYPEDB_USERNAME-admin}" \
@@ -941,7 +938,6 @@ run_live_lane() {
                 staged_plans_race_like_the_concurrency_guide_on_3_13_6 \
                 --manifest-path type-bridge-core/Cargo.toml --locked \
                 -p type-bridge-orm --test plan_race_live
-        fi
         if [[ "$lane_in_sdk_matrix" == 1 ]]; then
         run_step "C ABI 3.0 staged contract plans (TypeDB $typedb_server_version)" \
             run_with_timeout 10m \
