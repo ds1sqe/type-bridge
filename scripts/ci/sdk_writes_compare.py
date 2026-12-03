@@ -255,7 +255,7 @@ def buying_round(story: dict, result: dict) -> str | None:
                 winners.add(racer["buyer"])
             case _:
                 return f"{racer['buyer']} expected one order or {losing_answer!r}, got {answer!r}"
-    expected_buyers = story["answer"]["buyers who get a Coke"]
+    expected_buyers = story["answer"]["winners"]
     if len(winners) != expected_buyers:
         return f"{len(winners)} winners {sorted(winners)}, expected {expected_buyers}"
     before, after = result["before"], result["after"]
@@ -271,9 +271,7 @@ def buying_round(story: dict, result: dict) -> str | None:
     balances = {r["person"]: r["balance"] for r in after["balances"]}
     for racer in racers:
         buyer = racer["buyer"]
-        expected_balance = story["state"]["balances"][
-            "each buyer who got a Coke" if buyer in winners else "every other buyer"
-        ]
+        expected_balance = story["state"]["balances"]["winner" if buyer in winners else "loser"]
         if balances.get(buyer) != expected_balance:
             return f"{buyer} has {balances.get(buyer)}, expected {expected_balance}"
         if buyer not in winners:

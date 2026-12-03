@@ -58,9 +58,9 @@
       "claim": "Two buyers can buy the same product without losing a unit or a payment.",
       "fails_if": "The shelf has 29, either buyer pays twice or a purchase is only partly recorded.",
       "givens": [],
-      "answer": {"buyers who get a Coke": 2},
+      "answer": {"winners": 2},
       "state": {
-        "balances": {"each buyer who got a Coke": 81},
+        "balances": {"winner": 81},
         "shelf": [{"store": "b-bay", "item": "coke", "stock": 28}]
       }
     },
@@ -111,9 +111,9 @@
           "(holder: $person, held-account: $account) isa account-holding;"
         ]
       ],
-      "answer": {"buyers who get a Coke": 1},
+      "answer": {"winners": 1},
       "state": {
-        "balances": {"each buyer who got a Coke": 81, "every other buyer": 100},
+        "balances": {"winner": 81, "loser": 100},
         "shelf": [{"store": "b-bay", "item": "coke", "stock": 0}]
       }
     },
@@ -126,9 +126,9 @@
       "then": "One buyer pays 19 and gets the only order. The other seven are refused at the shelf and keep their 100. B-bay has no Coke left.",
       "claim": "When taking the unit finds no Coke, query_model_exactly_one rolls back the payment the buyer already made in that transaction.",
       "fails_if": "A losing buyer’s payment or order remains, two buyers get the Coke, stock goes below zero or a loser receives any other answer.",
-      "answer": {"buyers who get a Coke": 1, "refusal": "query_model_exactly_one"},
+      "answer": {"winners": 1, "refusal": "query_model_exactly_one"},
       "state": {
-        "balances": {"each buyer who got a Coke": 81, "every other buyer": 100},
+        "balances": {"winner": 81, "loser": 100},
         "shelf": [{"store": "b-bay", "item": "coke", "stock": 0}]
       }
     },
@@ -256,38 +256,39 @@
     "packers_take_the_open_orders": {
       "statement": "takes_the_oldest_open_order",
       "repeat_until_empty": true,
-      "cast": ["danial", "jack", "mina", "noor", "iris", "owen", "priya", "rosa"],
+      "cast": ["hana", "leo", "maya", "omar", "sara", "theo", "yuki", "zane"],
       "race": true,
-      "given": "Twenty open orders have distinct placement times. Eight packers are ready.",
+      "given": "Danial and Jack have placed twenty Coke orders between them, one a minute from 09:00. Eight packers, Hana, Leo, Maya, Omar, Sara, Theo, Yuki and Zane, are ready.",
       "when": "Each packer claims the oldest open order until none remains.",
       "then": "Each order goes to one packer, and each packer’s orders get newer with every claim.",
       "claim": "An order can be claimed exactly once, and a packer always takes the oldest open order.",
-      "fails_if": "An order is answered twice, disappears unanswered or remains on the shelf, or a packer takes an order older than one it took before.",
+      "fails_if": "An order is answered twice, disappears unanswered or stays open, or a packer takes an order older than one it took before.",
       "givens": [
         [
-          "match $buyer isa account, has account-id \"danial\";",
+          "match $danial isa account, has account-id \"danial\";",
+          "$jack isa account, has account-id \"jack\";",
           "$store isa store, has store-name \"b-bay\";",
           "$coke isa drink, has sku \"coke\";",
-          "insert (buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"breakfast-coke\", has quantity 1, has placed-at 2026-12-02T09:00:00;",
-          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"lunch-coke\", has quantity 1, has placed-at 2026-12-02T09:01:00;",
-          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"picnic-coke\", has quantity 1, has placed-at 2026-12-02T09:02:00;",
-          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"supper-coke\", has quantity 1, has placed-at 2026-12-02T09:03:00;",
-          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"sunrise-coke\", has quantity 1, has placed-at 2026-12-02T09:04:00;",
-          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"sunset-coke\", has quantity 1, has placed-at 2026-12-02T09:05:00;",
-          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"morning-coke\", has quantity 1, has placed-at 2026-12-02T09:06:00;",
-          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"afternoon-coke\", has quantity 1, has placed-at 2026-12-02T09:07:00;",
-          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"evening-coke\", has quantity 1, has placed-at 2026-12-02T09:08:00;",
-          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"midnight-coke\", has quantity 1, has placed-at 2026-12-02T09:09:00;",
-          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"monday-coke\", has quantity 1, has placed-at 2026-12-02T09:10:00;",
-          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"tuesday-coke\", has quantity 1, has placed-at 2026-12-02T09:11:00;",
-          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"wednesday-coke\", has quantity 1, has placed-at 2026-12-02T09:12:00;",
-          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"thursday-coke\", has quantity 1, has placed-at 2026-12-02T09:13:00;",
-          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"friday-coke\", has quantity 1, has placed-at 2026-12-02T09:14:00;",
-          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"saturday-coke\", has quantity 1, has placed-at 2026-12-02T09:15:00;",
-          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"sunday-coke\", has quantity 1, has placed-at 2026-12-02T09:16:00;",
-          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"tea-coke\", has quantity 1, has placed-at 2026-12-02T09:17:00;",
-          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"brunch-coke\", has quantity 1, has placed-at 2026-12-02T09:18:00;",
-          "(buyer: $buyer, seller: $store, product: $coke) isa order-line, has order-id \"party-coke\", has quantity 1, has placed-at 2026-12-02T09:19:00;"
+          "insert (buyer: $danial, seller: $store, product: $coke) isa order-line, has order-id \"danials-first-coke\", has quantity 1, has placed-at 2026-12-02T09:00:00;",
+          "(buyer: $jack, seller: $store, product: $coke) isa order-line, has order-id \"jacks-first-coke\", has quantity 1, has placed-at 2026-12-02T09:01:00;",
+          "(buyer: $danial, seller: $store, product: $coke) isa order-line, has order-id \"danials-second-coke\", has quantity 1, has placed-at 2026-12-02T09:02:00;",
+          "(buyer: $jack, seller: $store, product: $coke) isa order-line, has order-id \"jacks-second-coke\", has quantity 1, has placed-at 2026-12-02T09:03:00;",
+          "(buyer: $danial, seller: $store, product: $coke) isa order-line, has order-id \"danials-third-coke\", has quantity 1, has placed-at 2026-12-02T09:04:00;",
+          "(buyer: $jack, seller: $store, product: $coke) isa order-line, has order-id \"jacks-third-coke\", has quantity 1, has placed-at 2026-12-02T09:05:00;",
+          "(buyer: $danial, seller: $store, product: $coke) isa order-line, has order-id \"danials-fourth-coke\", has quantity 1, has placed-at 2026-12-02T09:06:00;",
+          "(buyer: $jack, seller: $store, product: $coke) isa order-line, has order-id \"jacks-fourth-coke\", has quantity 1, has placed-at 2026-12-02T09:07:00;",
+          "(buyer: $danial, seller: $store, product: $coke) isa order-line, has order-id \"danials-fifth-coke\", has quantity 1, has placed-at 2026-12-02T09:08:00;",
+          "(buyer: $jack, seller: $store, product: $coke) isa order-line, has order-id \"jacks-fifth-coke\", has quantity 1, has placed-at 2026-12-02T09:09:00;",
+          "(buyer: $danial, seller: $store, product: $coke) isa order-line, has order-id \"danials-sixth-coke\", has quantity 1, has placed-at 2026-12-02T09:10:00;",
+          "(buyer: $jack, seller: $store, product: $coke) isa order-line, has order-id \"jacks-sixth-coke\", has quantity 1, has placed-at 2026-12-02T09:11:00;",
+          "(buyer: $danial, seller: $store, product: $coke) isa order-line, has order-id \"danials-seventh-coke\", has quantity 1, has placed-at 2026-12-02T09:12:00;",
+          "(buyer: $jack, seller: $store, product: $coke) isa order-line, has order-id \"jacks-seventh-coke\", has quantity 1, has placed-at 2026-12-02T09:13:00;",
+          "(buyer: $danial, seller: $store, product: $coke) isa order-line, has order-id \"danials-eighth-coke\", has quantity 1, has placed-at 2026-12-02T09:14:00;",
+          "(buyer: $jack, seller: $store, product: $coke) isa order-line, has order-id \"jacks-eighth-coke\", has quantity 1, has placed-at 2026-12-02T09:15:00;",
+          "(buyer: $danial, seller: $store, product: $coke) isa order-line, has order-id \"danials-ninth-coke\", has quantity 1, has placed-at 2026-12-02T09:16:00;",
+          "(buyer: $jack, seller: $store, product: $coke) isa order-line, has order-id \"jacks-ninth-coke\", has quantity 1, has placed-at 2026-12-02T09:17:00;",
+          "(buyer: $danial, seller: $store, product: $coke) isa order-line, has order-id \"danials-tenth-coke\", has quantity 1, has placed-at 2026-12-02T09:18:00;",
+          "(buyer: $jack, seller: $store, product: $coke) isa order-line, has order-id \"jacks-tenth-coke\", has quantity 1, has placed-at 2026-12-02T09:19:00;"
         ]
       ],
       "answer": {"open_orders": 20},

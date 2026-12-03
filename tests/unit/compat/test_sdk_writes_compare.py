@@ -307,6 +307,20 @@ def purchase_round(
     )
 
 
+ORDINALS = (
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+    "sixth",
+    "seventh",
+    "eighth",
+    "ninth",
+    "tenth",
+)
+
+
 def packer_round(cast: list[tuple[str, str]]) -> dict[str, Any]:
     # Start with the same raw order and SDK model that a purchase returns.
     bought = purchase_round(LAST_COKE, [("python", "danial")], 30, 1)
@@ -325,19 +339,21 @@ def packer_round(cast: list[tuple[str, str]]) -> dict[str, Any]:
         }
         for sdk, packer in cast
     ]
-    index = 0
-    for day in ("monday", "tuesday", "wednesday", "thursday", "friday"):
-        for meal in ("breakfast", "lunch", "supper", "picnic"):
-            key = f"{day}-{meal}"
-            iid = f"iid-of-{key}"
-            keys[iid] = key
-            placed_at = f"2026-12-02T09:{index:02}:00"
-            before["orders"].append(dict(raw, iid=iid, order=key, **{"placed-at": placed_at}))
-            snapshot = copy.deepcopy(model)
-            snapshot.update(iid=iid, deleted=True)
-            snapshot["fields"].update({"order-id": key, "placed-at": placed_at})
-            racers[index % len(racers)]["answer"][1].append(snapshot)
-            index += 1
+    keys["iid-of-jack"] = "jack"
+    # Danial and Jack take turns placing an order each minute, as in the story.
+    for index in range(20):
+        buyer = ("danial", "jack")[index % 2]
+        key = f"{buyer}s-{ORDINALS[index // 2]}-coke"
+        iid = f"iid-of-{key}"
+        keys[iid] = key
+        placed_at = f"2026-12-02T09:{index:02}:00"
+        order = dict(raw, iid=iid, order=key, buyer=buyer, **{"placed-at": placed_at})
+        before["orders"].append(order)
+        snapshot = copy.deepcopy(model)
+        snapshot.update(iid=iid, deleted=True)
+        snapshot["fields"].update({"order-id": key, "placed-at": placed_at})
+        snapshot["roles"]["buyer"] = f"iid-of-{buyer}"
+        racers[index % len(racers)]["answer"][1].append(snapshot)
     return with_race_evidence(
         PACKERS, {"before": before, "after": after, "keys": keys, "racers": racers}
     )
@@ -383,7 +399,7 @@ def shop_report(binding: str) -> dict[str, Any]:
                             name,
                             cast,
                             stock=1 if name in (LAST_COKE, CHECKOUT) else 30,
-                            winners=story["answer"]["buyers who get a Coke"],
+                            winners=story["answer"]["winners"],
                             refusal=story["answer"].get("refusal"),
                         )
             continue
@@ -466,7 +482,7 @@ def test_models_from_a_statement_without_a_sort_compare_as_a_set() -> None:
     # The packers' statement sorts by placement time, so the same swap is a different answer.
     answer = STORIES[name]["answer"]
     swapped = ["models", answer[1][::-1]]
-    unsorted, sorting = SHOP_PLANS[name]["noor"], SHOP_PLANS[PACKERS]["danial"]
+    unsorted, sorting = SHOP_PLANS[name]["noor"], SHOP_PLANS[PACKERS]["hana"]
     assert COMPARE.comparable(swapped, unsorted) == COMPARE.comparable(answer, unsorted)
     assert COMPARE.comparable(swapped, sorting) != COMPARE.comparable(answer, sorting)
 
@@ -520,7 +536,7 @@ def test_a_proxy_packer_that_drops_an_answer_is_named(tmp_path: Path) -> None:
     python["answer"][1].pop()
     with pytest.raises(COMPARE.ContractError) as error:
         COMPARE.compare_reports(write(tmp_path, reports), live=True)
-    message = "round 1: danial (python): made 4 claims but reported 3 answers"
+    message = "round 1: hana (python): made 4 claims but reported 3 answers"
     assert f"{PACKERS} python proxy 3.13.6: FAIL ({message})" in str(error.value)
 
 
@@ -601,7 +617,7 @@ def change_c_order_time(report: dict[str, Any]) -> None:
             PACKERS,
             duplicate_packed_order,
             "direct",
-            "round 4: monday-breakfast answered to both danial and jack",
+            "round 4: danials-first-coke answered to both hana and leo",
         ),
         (
             PACKERS,
@@ -609,13 +625,13 @@ def change_c_order_time(report: dict[str, Any]) -> None:
                 buyer=None
             ),
             "proxy",
-            "round 4: order monday-breakfast is missing buyer",
+            "round 4: order danials-first-coke is missing buyer",
         ),
         (
             PACKERS,
             lose_packed_order,
             "proxy",
-            "round 4: danial (c): made 4 claims but reported 3 answers",
+            "round 4: hana (c): made 4 claims but reported 3 answers",
         ),
         (
             CHECKOUT,
@@ -761,12 +777,13 @@ def test_each_race_requires_execution_and_overlap(
     reports = [shop_report(sdk) for sdk in COMPARE.BINDINGS]
     first_round = reports[0]["scenarios"][name][route]["1"]
     racers = first_round["racers"]
+    first, second = (r["packer" if name == PACKERS else "buyer"] for r in racers[:2])
     if fault == "serial":
         racers[1].update(release_ns=110, first_answer_ns=120)
-        message = "jack (node) released after danial (python) answered"
+        message = f"{second} (node) released after {first} (python) answered"
     elif route == "direct":
         racers[1]["commits"][-1]["writes"] = []
-        message = "round 1: jack (node): provider results do not match the expected statements"
+        message = f"round 1: {second} (node): provider results do not match the expected statements"
     else:
         first_round["exchanges"].pop()
         expected = len(racers) + STORIES[name]["answer"].get("open_orders", 0)
