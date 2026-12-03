@@ -760,7 +760,8 @@ def test_a_refused_buyer_sends_exactly_the_payment_and_the_take(sent: list[str])
     reports = {sdk: shop_report(sdk) for sdk in COMPARE.BINDINGS}
     racers = reports["python"]["scenarios"][CHECKOUT]["direct"]["1"]["racers"]
     racer = next(r for r in racers if r["sdk"] == "python" and r["answer"][0] == "failure")
-    shapes = dict(zip(("pay", "take", "order"), map(COMPARE.shop_shape, racer["plans"])))
+    statements = ("pay", "take", "order")
+    shapes: dict[str, str] = dict(zip(statements, map(COMPARE.shop_shape, racer["plans"])))
     racer["commits"][-1]["writes"] = [shapes[statement] for statement in sent]
     problems = COMPARE.race_problems(
         CHECKOUT, STORIES[CHECKOUT], SHOP_PLANS[CHECKOUT], reports, "direct"
