@@ -31,7 +31,7 @@ def report(binding: str, *, live: bool) -> dict[str, Any]:
         "binding": binding,
         "program": "purchase",
         "semantic_profile": EXPECTED["semantic_profile"],
-        **({"server_version": "3.14.0"} if live else {}),
+        **({"server_version": "3.16.0-rc0"} if live else {}),
         "plans": dict(EXPECTED["plans"]),
         "read_back": (
             {transport: dict(EXPECTED["read_back"]) for transport in COMPARE.TRANSPORTS}
@@ -116,7 +116,7 @@ def test_four_matching_reports_compare_in_any_order(tmp_path: Path, live: bool) 
     summary = COMPARE.compare_reports(list(reversed(paths)), live=live)
     assert summary["bindings"] == list(COMPARE.BINDINGS)
     assert summary["transports"] == (["direct", "proxy"] if live else [])
-    assert summary.get("server_version") == ("3.14.0" if live else None)
+    assert summary.get("server_version") == ("3.16.0-rc0" if live else None)
     assert set(summary["plan_sha256"]) == set(EXPECTED["plans"])
     assert set(summary["report_sha256"]) == set(COMPARE.BINDINGS)
 
@@ -156,7 +156,7 @@ def reject_one_changed_report(
         (_set(("observed", "proxy_state", "orders"), 50), "state_mismatch"),
         (_set(("observed", "proxy_commits"), ["true:ok"] * 2), "proxy_commits_mismatch"),
         (_set(("semantic_profile",), "typedb-3.12.1/v1"), "semantic_profile_mismatch"),
-        (_set(("server_version",), "3.13.6"), "mixed_server_version"),
+        (_set(("server_version",), "3.14.0"), "server_profile_mismatch"),
         (lambda item: item["plans"].pop("touch"), "invalid_object_fields"),
         (_set(("format",), "typebridge.sdk-writes-report/v0"), "invalid_report_format"),
     ],
@@ -422,7 +422,7 @@ def shop_report(binding: str) -> dict[str, Any]:
         "binding": binding,
         "program": "scenarios",
         "semantic_profile": EXPECTED["semantic_profile"],
-        "server_version": "3.13.6",
+        "server_version": "3.16.0-rc0",
         "scenarios": scenarios,
     }
 
@@ -537,7 +537,7 @@ def test_a_proxy_packer_that_drops_an_answer_is_named(tmp_path: Path) -> None:
     with pytest.raises(COMPARE.ContractError) as error:
         COMPARE.compare_reports(write(tmp_path, reports), live=True)
     message = "round 1: hana (python): made 4 claims but reported 3 answers"
-    assert f"{PACKERS} python proxy 3.13.6: FAIL ({message})" in str(error.value)
+    assert f"{PACKERS} python proxy 3.16.0-rc0: FAIL ({message})" in str(error.value)
 
 
 def test_a_packer_must_take_older_orders_first() -> None:
@@ -720,7 +720,7 @@ def test_shop_scenario_names_the_failing_cell(
 ) -> None:
     reports = [shop_report(sdk) for sdk in COMPARE.BINDINGS]
     error = reject_one_changed_report(tmp_path, reports, mutate)
-    assert f"{scenario} c {route} 3.13.6: FAIL ({message}" in str(error)
+    assert f"{scenario} c {route} 3.16.0-rc0: FAIL ({message}" in str(error)
 
 
 @pytest.mark.parametrize("route", COMPARE.TRANSPORTS)
@@ -792,7 +792,7 @@ def test_each_race_requires_execution_and_overlap(
     with pytest.raises(COMPARE.ContractError) as error:
         COMPARE.compare_reports(write(tmp_path, reports), live=True)
     assert any(
-        f"{name} node {route} 3.13.6: FAIL" in line and message in line
+        f"{name} node {route} 3.16.0-rc0: FAIL" in line and message in line
         for line in str(error.value).splitlines()
     )
 
