@@ -3,7 +3,7 @@
   "format": "typebridge.sdk-profile-matrix/v1",
   "profiles": {
     "typedb-3.13.6/v1": {
-      "live_server_version": "3.13.6"
+      "live_server_version": "3.16.0-rc0"
     }
   },
   "suite": "artifacts"

@@ -25,7 +25,7 @@ REPORT_FORMAT = "typebridge.projected-live-report/v1"
 # own entry: the journey's frozen identity and the helpers' default identity.
 PROFILE_MATRIX_RELATIVE = "scripts/ci/sdk_profile_matrix.py"
 SEMANTIC_PROFILE = "typedb-3.13.6/v1"
-LIVE_SERVER_VERSION = "3.13.6"
+LIVE_SERVER_VERSION = "3.16.0-rc0"
 SEMANTIC_SCHEMA_FINGERPRINT = {
     "algorithm": "sha256",
     "canonicalization": "typebridge.schema-canonical-json/v1",

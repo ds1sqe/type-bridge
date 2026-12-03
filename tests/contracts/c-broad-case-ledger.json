@@ -21,14 +21,14 @@
     "admin-migration": {
       "source_commit": "bf07384911bf893dae965e8805a58ce0d67aa5e4",
       "authorities": [
-        {"path": "tests/contracts/sdk_conformance/administration/catalog.json", "sha256": "ad09d0c20f984acdea6b24d67543c48e9961465ecdcd6d51a1034c9a1e420a76"},
-        {"path": "tests/contracts/sdk_conformance/administration/journey.json", "sha256": "f3b885bce8a051b458a0c912591d98426147cb621e27e25b6ae2a9529afd638c"}
+        {"path": "tests/contracts/sdk_conformance/administration/catalog.json", "sha256": "7ec552b831503e5ca83f2a1fcf6bc9c8687469af68e000474dd25af230497388"},
+        {"path": "tests/contracts/sdk_conformance/administration/journey.json", "sha256": "42db057903ce1d3addaced820f4b28b8dede6a9ebb9de936fdd6e7fd4a9750df"}
       ]
     },
     "codec-archive": {
       "source_commit": "6b12bbb43b76fa28d21a8c1eea533e9d3aa390af",
       "authorities": [
-        {"path": "tests/contracts/sdk_conformance/serialization/catalog.json", "sha256": "385464d322a806f7abf5304a1cac8ffc0f7cadd427627d571856305131fe6ccf"},
+        {"path": "tests/contracts/sdk_conformance/serialization/catalog.json", "sha256": "70f70e55c18c5afd9087230dd961e0844d6ddbc91c35b80d0e0dfd25b9136cdf"},
         {"path": "tests/contracts/sdk_conformance/serialization/journey.json", "sha256": "e3b9983f3acbefcff251380e9d15c34e27435a81cf1c5c1553300a7896ba4e20"}
       ]
     },

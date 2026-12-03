@@ -43,7 +43,7 @@ const SDK_MODELS_JOURNEY: &[u8] =
     include_bytes!("../../../../tests/contracts/sdk_conformance/models/journey.json");
 const SDK_QUERIES_CATALOG_RELATIVE: &str = "tests/contracts/sdk_conformance/queries/catalog.json";
 /// The generated live fixture profile when `TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE`
-/// is unset; it pairs with TypeDB 3.13.6, the default server image.
+/// is unset; it pairs with TypeDB 3.16.0-rc0, the tested server.
 const DEFAULT_ACCEPTANCE_PROFILE: &str = "typedb-3.13.6/v1";
 const CONSUMER_TESTS: [&str; 15] = [
     "generated_sdk_report_journeys",

@@ -37,13 +37,13 @@ reports under `reports/<suite>/<binding>.json` when composed by
 example `--predecessor queries=reports/queries/python.json`, and must cover
 queries, models, administration and serialization for the same binding.
 
-`writes` runs independently of the FULL-C fan-in on TypeDB 3.13.6 and 3.14.0.
-Both servers use `typedb-3.13.6/v1`. Live reports record the observed server
-version. See [writes](writes/README.md).
+`writes` runs independently of the FULL-C fan-in on TypeDB 3.16 with
+`typedb-3.13.6/v1`. Live reports record the observed server version. See
+[writes](writes/README.md).
 
 ## TypeDB profiles
 
-Each suite's `profiles.json` lists `typedb-3.13.6/v1` on TypeDB 3.13.6; the
+Each suite's `profiles.json` lists `typedb-3.13.6/v1` on TypeDB 3.16.0-rc0; the
 catalogs use it as their default identity. The matrix keeps its shape so a
 later TypeDB line can add a profile. Producers select
 `TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE` (or the runner's

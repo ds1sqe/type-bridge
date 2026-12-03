@@ -54,7 +54,7 @@ transports.
 # Offline plan checks for the other writes programs; shop scenario captures require a live run
 uv run python scripts/ci/run_sdk_conformance.py writes --offline \
     --semantic-profile typedb-3.13.6/v1 --output <new directory>
-# Plan bytes, answers and state on TypeDB 3.13.6 or 3.14.0
+# Plan bytes, answers and state on a live TypeDB 3.16
 uv run python scripts/ci/run_sdk_conformance.py writes \
     --semantic-profile typedb-3.13.6/v1 --expected-server-version <version> \
     --address <host:port> --http-port <port> \

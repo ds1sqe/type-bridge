@@ -22,7 +22,7 @@ sys.path.insert(0, str(CI))
 # The one measured profile; the retired 3.12.1 profile is outside the matrix.
 NEXT = "typedb-3.13.6/v1"
 RETIRED = "typedb-3.12.1/v1"
-SERVERS = {NEXT: "3.13.6"}
+SERVERS = {NEXT: "3.16.0-rc0"}
 
 
 def _load(name: str) -> ModuleType:
@@ -152,18 +152,18 @@ def test_server_versions_must_be_matrix_servers_and_shared() -> None:
     v5 = _load("sdk_serialization_compare")
     assert v4._matrix_servers() == v5.matrix_servers() == set(SERVERS.values())
     with pytest.raises(v4.ContractError) as rejected:
-        matrix.shared_value(["3.13.6", "3.14.0"], "server version", error=v4.ContractError)
+        matrix.shared_value(["3.16.0-rc0", "3.14.0"], "server version", error=v4.ContractError)
     assert rejected.value.code == "mixed_server_version"
-    assert matrix.select_server("administration", "3.13.6").semantic_profile == NEXT
+    assert matrix.select_server("administration", "3.16.0-rc0").semantic_profile == NEXT
 
 
 def test_runner_selects_the_profile_and_exact_server() -> None:
-    assert runner.lane(None, {}).live_server_version == "3.13.6"
-    assert runner.lane(NEXT, {}).live_server_version == "3.13.6"
+    assert runner.lane(None, {}).live_server_version == "3.16.0-rc0"
+    assert runner.lane(NEXT, {}).live_server_version == "3.16.0-rc0"
     environment = {matrix.SEMANTIC_PROFILE_ENV: NEXT}
     assert runner.lane(None, environment).semantic_profile == NEXT
-    assert runner.typedb_version(environment) == "3.13.6"
-    assert runner.typedb_version({}) == "3.13.6"
+    assert runner.typedb_version(environment) == "3.16.0-rc0"
+    assert runner.typedb_version({}) == "3.16.0-rc0"
     for retired in ["typedb-0.0.0/v1", RETIRED]:
         with pytest.raises(runner.RunnerError):
             runner.lane(retired, {})
@@ -239,26 +239,24 @@ def test_models_live_profile_gate_admits_the_named_suite_before_schema_io(
         live.sdk_models_data_model_runtime_live(database, generated)
 
 
-@pytest.mark.parametrize(("profile", "server"), [(NEXT, "3.13.6"), (NEXT, "3.14.0")])
-def test_explicit_measured_server_selection_is_shared_by_producers_and_runner(
-    profile: str, server: str
-) -> None:
-    environment = {matrix.SEMANTIC_PROFILE_ENV: profile, matrix.EXPECTED_SERVER_ENV: server}
+def test_explicit_measured_server_selection_is_shared_by_producers_and_runner() -> None:
+    server = SERVERS[NEXT]
+    environment = {matrix.SEMANTIC_PROFILE_ENV: NEXT, matrix.EXPECTED_SERVER_ENV: server}
     assert matrix.requested("queries", environment=environment).live_server_version == server
     assert runner.lane(None, environment).live_server_version == server
 
 
 def test_explicit_server_selection_refuses_unmeasured_pairs_and_preserves_default() -> None:
-    assert matrix.requested("queries", NEXT, {}).live_server_version == "3.13.6"
-    for server in ["3.12.3", "3.14.1", ""]:
+    assert matrix.requested("queries", NEXT, {}).live_server_version == "3.16.0-rc0"
+    for server in ["3.13.6", "3.14.0", ""]:
         with pytest.raises(matrix.ProfileMatrixError, match="server_profile_mismatch"):
             matrix.requested("queries", NEXT, {matrix.EXPECTED_SERVER_ENV: server})
     with pytest.raises(matrix.ProfileMatrixError, match="semantic_profile_mismatch"):
         matrix.requested("queries", RETIRED, {matrix.EXPECTED_SERVER_ENV: "3.12.3"})
 
 
-@pytest.mark.parametrize("server", ["3.13.6", "3.14.0"])
-def test_existing_test_sh_and_ci_server_selection_uses_the_same_guard(server: str) -> None:
+def test_existing_test_sh_and_ci_server_selection_uses_the_same_guard() -> None:
+    server = SERVERS[NEXT]
     environment = {matrix.SEMANTIC_PROFILE_ENV: NEXT, "TYPEDB_VERSION": server}
     assert matrix.requested("queries", environment=environment).live_server_version == server
     assert runner.lane(None, environment).live_server_version == server
@@ -272,10 +270,11 @@ def test_node_live_producers_use_the_exact_measured_server_selection(producer: s
             {matrix.SEMANTIC_PROFILE_ENV: profile, matrix.EXPECTED_SERVER_ENV: server}
             for server, profile in matrix.SERVER_PROFILES.items()
         ],
+        {matrix.SEMANTIC_PROFILE_ENV: NEXT, "TYPEDB_VERSION": "3.16.0-rc0"},
         {matrix.SEMANTIC_PROFILE_ENV: NEXT, "TYPEDB_VERSION": "3.14.0"},
         {
             matrix.SEMANTIC_PROFILE_ENV: NEXT,
-            matrix.EXPECTED_SERVER_ENV: "3.14.0",
+            matrix.EXPECTED_SERVER_ENV: "3.16.0-rc0",
             "TYPEDB_VERSION": "3.12.3",
         },
         *[

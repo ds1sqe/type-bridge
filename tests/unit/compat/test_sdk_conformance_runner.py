@@ -415,7 +415,7 @@ def test_administration_owns_provider_and_always_cleans_up(
     def run(command: list[str], **kwargs: Any) -> str:
         commands.append(command)
         if "up" in command:
-            assert kwargs["env"]["TYPEDB_IMAGE"] == "typedb/typedb:3.13.6"
+            assert kwargs["env"]["TYPEDB_IMAGE"] == "typedb/typedb:3.16.0-rc0"
             assert kwargs["env"]["TYPEDB_PORT"] == "0"
             assert kwargs["env"]["TYPEDB_HTTP_PORT"] == "0"
         if command[0] == "cargo":

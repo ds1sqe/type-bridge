@@ -38,7 +38,7 @@ class _FakeDatabase:
         http_port: int,
         events: list[str],
         preexisting: bool = False,
-        version: str | None = "3.13.6",
+        version: str | None = "3.16.0-rc0",
         schema_failure: bool = False,
         delete_failure: bool = False,
     ) -> None:
@@ -88,7 +88,7 @@ def _factory(
     events: list[str],
     *,
     preexisting: bool = False,
-    version: str | None = "3.13.6",
+    version: str | None = "3.16.0-rc0",
     schema_failure: bool = False,
     delete_failure: bool = False,
 ) -> Any:

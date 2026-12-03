@@ -108,7 +108,7 @@ def _valid_report(root: Path, binding: str) -> dict[str, object]:
         "manifest": _identity(root, comparator.MANIFEST_RELATIVE),
         "catalog": _identity(root, comparator.CATALOG_RELATIVE),
         "journey": _identity(root, comparator.JOURNEY_RELATIVE),
-        "server_version": "3.13.6",
+        "server_version": "3.16.0-rc0",
         "results": results,
         "cleanup": {
             "managed_database_absent": True,
