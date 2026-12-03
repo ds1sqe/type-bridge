@@ -2433,6 +2433,22 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   The SDK conformance runners refuse an inherited `ACCEPTANCE_TARGET_DIR`
   and say to set `CARGO_TARGET_DIR` instead.
 
+- The `writes` SDK conformance suite gains shop scenarios: stories
+  with a cast, a claim and a way to fail (Alice cannot afford a Coke;
+  Danial and Jack buy at the same moment; the last Coke; a checkout
+  that fails after paying; Jack cancels his order; packers take the
+  open orders; the items nobody stocks). Each story's statements are
+  written once per SDK in `examples/shop/scenarios/` and run from
+  Python, TypeScript, Rust and C on the direct and the proxy route;
+  every actor's plan must equal the plan recorded from the core, and
+  after every story the books balance: no lost unit, no lost coin, no
+  half purchase, nothing below zero. Races must really overlap and
+  contend, and a racer's conflicts must match what the proxy saw. Two
+  more stories (B-bay clears its sold-out shelf; what the stores
+  sell) and the Rust and C statements of the items story are written
+  down and wait for the typed pipeline. The scenarios run live only;
+  an offline run compares no scenario plan.
+
 - Read plans have one canonical form: the same query gives the same plan
   bytes whatever order its conditions were added in. Plan variables are
   named from labels (`$item`, `$item_sku`), and comparison and function
