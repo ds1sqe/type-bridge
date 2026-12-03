@@ -715,6 +715,7 @@ def test_writes_builds_every_binding_program_from_the_generated_packages(
         ):
             assert (flag in env.get("RUSTFLAGS", "")) == needs_capture
     assert (flag in programs["rust"][2].get("RUSTFLAGS", "")) == needs_capture
+    assert (programs["python"][2].get("UV_NO_SYNC") == "1") == needs_capture
     assert any("develop" in command for command in commands) == needs_capture
     assert set(programs) == set(RUNNER.BINDINGS)
     assert programs["python"][0][-1].endswith(f"examples/{programs_dir}/python/program.py")

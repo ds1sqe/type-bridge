@@ -1069,6 +1069,8 @@ def writes_programs(
         capture_flags["RUSTFLAGS"] = (
             environment.get("RUSTFLAGS", "") + " --cfg type_bridge_test_plan_capture"
         )
+        # A syncing `uv run` would put the plain build back over the capture one.
+        capture_flags["UV_NO_SYNC"] = "1"
         environment = environment | capture_flags
         run(["bash", str(ROOT / "scripts/ci/run_maturin.sh"), "develop"], cwd=CORE, env=environment)
     programs, package = WRITES_PROGRAMS[suite]
@@ -1078,7 +1080,7 @@ def writes_programs(
     python = (
         ["uv", "run", "python", str(programs / "python/program.py")],
         ROOT,
-        {"PYTHONPATH": str(python_path)},
+        {"PYTHONPATH": str(python_path)} | capture_flags,
     )
 
     run(["npm", "run", "build"], cwd=NODE, env=environment)
