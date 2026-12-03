@@ -410,7 +410,7 @@ mod tests {
                 true
             }
             fn server_version(&self) -> Option<type_bridge_core_lib::version::Version> {
-                Some(type_bridge_core_lib::version::Version::new(3, 13, 6))
+                Some(type_bridge_core_lib::version::Version::new(3, 14, 0))
             }
             fn open_transaction(
                 &self,

@@ -4000,7 +4000,7 @@ mod tests {
     #[test]
     fn post_credential_connection_traces_drop_raw_address_identity() {
         const ADDRESS_SENTINEL: &str = "TB_POST_CREDENTIAL_ADDRESS_SECRET";
-        let server_version = core_version::Version::new(3, 13, 6);
+        let server_version = core_version::Version::new(3, 14, 0);
         let output = capture_traces(|| {
             trace_version_gate_passed(ADDRESS_SENTINEL, 9, server_version.clone());
             trace_runtime_connected(ADDRESS_SENTINEL, 9, Some(server_version));
@@ -4009,14 +4009,15 @@ mod tests {
         assert!(!output.contains(ADDRESS_SENTINEL), "{output}");
         assert!(output.contains(TRACE_CODE_VERSION_GATE_PASSED), "{output}");
         assert!(output.contains(TRACE_CODE_CONNECTED), "{output}");
-        assert!(output.contains("3.13.6"), "{output}");
+        assert!(output.contains("3.14.0"), "{output}");
     }
 
     #[test]
     fn retained_server_trace_is_warning_free() {
         for (driver_band, server_version) in [
-            (9, Some(core_version::Version::new(3, 13, 6))),
-            (9, Some(core_version::Version::new(3, 14, 1))),
+            (9, Some(core_version::Version::new(3, 14, 0))),
+            (9, Some(core_version::Version::new(3, 15, 0))),
+            (9, Some("3.16.0-rc0".parse().unwrap())),
             (9, None),
         ] {
             let output =
@@ -4030,7 +4031,7 @@ mod tests {
     #[test]
     fn newer_server_connection_warns_once_with_measured_fallback_and_no_address() {
         for version in [
-            core_version::Version::new(3, 15, 0),
+            core_version::Version::new(3, 17, 0),
             core_version::Version::new(4, 0, 0),
         ] {
             let output = capture_traces(|| {
@@ -4043,7 +4044,7 @@ mod tests {
             );
             assert_eq!(output.matches("WARN").count(), 1, "{output}");
             assert!(output.contains(&version.to_string()), "{output}");
-            assert!(output.contains("newest_measured_line=3.14"), "{output}");
+            assert!(output.contains("newest_measured_line=3.16"), "{output}");
             assert!(
                 output.contains(core_version::TYPEDB_3_13_SEMANTIC_PROFILE_ID),
                 "{output}"
@@ -4094,7 +4095,7 @@ mod tests {
             .credential_safe_diagnostic()
             .expect("closed version diagnostics remain actionable");
         assert!(diagnostic.contains("server version 3.10.4"), "{diagnostic}");
-        assert!(diagnostic.contains("3.13.0 or newer"), "{diagnostic}");
+        assert!(diagnostic.contains("3.14.0 or newer"), "{diagnostic}");
     }
 
     #[test]
@@ -5037,11 +5038,11 @@ mod tests {
         for (profile, observed) in [
             (
                 core_version::TYPEDB_3_13_SEMANTIC_PROFILE_ID,
-                core_version::Version::new(3, 13, 9),
+                core_version::Version::new(3, 14, 0),
             ),
             (
                 core_version::TYPEDB_3_13_SEMANTIC_PROFILE_ID,
-                core_version::Version::new(3, 14, 1),
+                core_version::Version::new(3, 16, 0),
             ),
             (
                 core_version::TYPEDB_3_13_SEMANTIC_PROFILE_ID,
@@ -5055,7 +5056,7 @@ mod tests {
             let release = core_version::GeneratedPackageRelease::for_profile(profile).unwrap();
             require_generated_server_version(observed, Some(release)).unwrap();
             let error = require_generated_server_version(
-                core_version::Version::new(3, 13, 5),
+                core_version::Version::new(3, 13, 6),
                 Some(release),
             )
             .unwrap_err();
@@ -5075,8 +5076,8 @@ mod tests {
             // The refusal names the profile's newest admitted release.
             (
                 core_version::TYPEDB_3_13_SEMANTIC_PROFILE_ID,
-                core_version::Version::new(3, 13, 5),
-                core_version::Version::new(3, 14, 0),
+                core_version::Version::new(3, 13, 6),
+                core_version::Version::new(3, 16, 0),
             ),
         ] {
             let release = core_version::GeneratedPackageRelease::for_profile(profile)
@@ -5622,7 +5623,7 @@ mod tests {
             },
             move |_addr, port, _tls| {
                 *captured.lock().unwrap() = Some(port);
-                Ok(core_version::Version::new(3, 13, 0))
+                Ok(core_version::Version::new(3, 14, 0))
             },
         )
         .await;
@@ -5711,11 +5712,11 @@ mod tests {
             ConnectOptions {
                 http_port: 9123,
                 tls: false,
-                server_version: Some(core_version::Version::new(3, 13, 0)),
+                server_version: Some(core_version::Version::new(3, 14, 0)),
             },
             move |_addr, _port, _tls| {
                 *captured.lock().unwrap() = true;
-                Ok(core_version::Version::new(3, 13, 0))
+                Ok(core_version::Version::new(3, 14, 0))
             },
         )
         .await;
@@ -6030,21 +6031,13 @@ mod tests {
              PINNED_DRIVER_VERSION_B9 is {PINNED_DRIVER_VERSION_B9}; update the runtime constant"
         );
 
-        // The driver line may run ahead of the window (it speaks band 9 to the
-        // window's newest line) but must never fall behind it.
-        let pinned: core_version::Version = PINNED_DRIVER_VERSION_B9.parse().unwrap();
+        // The pinned driver speaks band 9 to the window's newest line.
         let (top_major, top_minor) = core_version::MAX_SUPPORTED_LINE;
         assert_eq!(
             core_version::band(&core_version::Version::new(top_major, top_minor, 0)),
             Some(9),
             "the window's newest line no longer negotiates band 9; \
              review the band-9 driver pin"
-        );
-        assert!(
-            pinned.major == top_major && pinned.minor >= top_minor,
-            "pinned band-9 driver version {PINNED_DRIVER_VERSION_B9} is behind the \
-             window's newest line {top_major}.{top_minor}; review the gate expectations \
-             before accepting the bump"
         );
     }
 

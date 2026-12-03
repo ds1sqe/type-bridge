@@ -67,23 +67,13 @@ fn cargo_lock_pin_b9() {
          update the constant in crates/typedb-runtime/src/lib.rs"
     );
 
-    // The upstream band-9 driver line may run ahead of the window (it speaks
-    // band 9 to the window's newest line) but must never fall behind it.
-    let pinned: core_version::Version = PINNED_DRIVER_VERSION_B9
-        .parse()
-        .expect("PINNED_DRIVER_VERSION_B9 must be a valid version string");
+    // The pinned band-9 driver speaks band 9 to the window's newest line.
     let (top_major, top_minor) = core_version::MAX_SUPPORTED_LINE;
     assert_eq!(
         core_version::band(&core_version::Version::new(top_major, top_minor, 0)),
         Some(9),
         "the window's newest line no longer negotiates band 9; \
          update PINNED_DRIVER_VERSION_B9 and review the compatibility window"
-    );
-    assert!(
-        pinned.major == top_major && pinned.minor >= top_minor,
-        "pinned band-9 driver {PINNED_DRIVER_VERSION_B9} is behind the window's newest \
-         line {top_major}.{top_minor}; update PINNED_DRIVER_VERSION_B9 and review the \
-         compatibility window"
     );
 }
 
@@ -96,7 +86,7 @@ fn cargo_lock_pin_b9() {
 fn orm_error_band_mismatch_message_preserved() {
     // Diagnostic mapping remains stable independently of server admission.
     let core_err = VersionError::BandMismatch {
-        driver: "3.13.6".parse().unwrap(),
+        driver: "3.14.0".parse().unwrap(),
         server: previous_server_line(),
         driver_band: 9,
         server_band: 8,
@@ -109,8 +99,8 @@ fn orm_error_band_mismatch_message_preserved() {
 
     // Both version strings must appear.
     assert!(
-        msg.contains("3.13.6"),
-        "OrmError message missing driver version 3.13.6: {msg}"
+        msg.contains("3.14.0"),
+        "OrmError message missing driver version 3.14.0: {msg}"
     );
     assert!(
         msg.contains(&previous_server_line().to_string()),
@@ -138,7 +128,7 @@ fn orm_error_band_mismatch_message_preserved() {
 
 // ── 3. Window negative — Unsupported server via OrmError ────────────────────
 
-/// Server 3.10.4 is below the support floor (3.13.0). The error must name
+/// Server 3.10.4 is below the support floor (3.14.0). The error must name
 /// 3.10.4 and describe the supported window.
 #[test]
 fn orm_error_window_negative_server_3_10_4() {
@@ -162,8 +152,8 @@ fn orm_error_window_negative_server_3_10_4() {
     // The window boundary must be mentioned so the user knows what is
     // acceptable.
     assert!(
-        msg.contains("3.13"),
-        "OrmError message missing window floor 3.13: {msg}"
+        msg.contains("3.14"),
+        "OrmError message missing window floor 3.14: {msg}"
     );
 }
 

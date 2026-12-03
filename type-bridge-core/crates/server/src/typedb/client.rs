@@ -89,7 +89,7 @@ mod tests {
                 username: USERNAME.to_owned(),
                 password: PASSWORD.to_owned(),
                 http_port: 8000,
-                server_version: Some("3.13.6".to_owned()),
+                server_version: Some("3.14.0".to_owned()),
             },
             OutboundTlsMode::Disabled,
         );

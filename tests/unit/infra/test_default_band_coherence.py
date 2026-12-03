@@ -31,14 +31,25 @@ def test_native_runtime_exposes_exactly_the_retained_driver_pins() -> None:
 
 
 @pytest.mark.parametrize(
-    "server", ["3.8.3", "3.10.4", f"3.{12 - 1}.0", f"3.{12 - 1}.99", "3.12.0", "3.12.3", "3.12.99"]
+    "server",
+    [
+        "3.8.3",
+        "3.10.4",
+        f"3.{12 - 1}.0",
+        f"3.{12 - 1}.99",
+        "3.12.0",
+        "3.12.3",
+        "3.12.99",
+        "3.13.0",
+        "3.13.6",
+    ],
 )
 def test_retired_server_lines_fail_the_native_gate(server: str) -> None:
     with pytest.raises(type_bridge_core.VersionError):
         type_bridge_core.check_server_supported(server)
 
 
-@pytest.mark.parametrize("server", ["3.13.0", "3.13.6", "3.14.0"])
+@pytest.mark.parametrize("server", ["3.14.0", "3.15.0", "3.16.0", "3.16.0-rc0"])
 def test_retained_server_lines_pass_the_native_gate(server: str) -> None:
     type_bridge_core.check_server_supported(server)
 
@@ -169,7 +180,7 @@ def test_optional_python_driver_groups_exclude_retired_lines() -> None:
     ]
     expected = {
         "dev": {"typedb-driver==3.14.0"},
-        "typedb-driver": {"typedb-driver>=3.13.6,<3.15"},
+        "typedb-driver": {"typedb-driver>=3.14.0,<3.15"},
     }
     for group, requirements in expected.items():
         actual = {item for item in groups[group] if item.startswith("typedb-driver")}

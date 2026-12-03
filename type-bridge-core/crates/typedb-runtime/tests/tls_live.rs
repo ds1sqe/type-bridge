@@ -818,7 +818,7 @@ async fn closed_port_reports_unavailable_live() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("reserve a closed test port");
     let address = listener.local_addr().unwrap().to_string();
     drop(listener);
-    let version = "3.13.6";
+    let version = "3.14.0";
     let error = TypeDBRuntime::connect_secure(&address, "admin", "SECRET_SENTINEL", {
         let mut options = SecureConnectOptions::default();
         options.http_port = 1;

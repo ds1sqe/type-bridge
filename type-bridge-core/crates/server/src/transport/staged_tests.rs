@@ -59,7 +59,7 @@ fn configured_staged_fixture(
         allow_unauthenticated_writes,
         timeout,
         ceilings,
-        type_bridge_core_lib::version::Version::new(3, 13, 6),
+        type_bridge_core_lib::version::Version::new(3, 14, 0),
     )
 }
 

@@ -368,7 +368,7 @@ impl TypeBridgeDatabase {
                 runtime,
                 _package: package,
                 database: Arc::new(database),
-                server_version: b"3.13.6".to_vec(),
+                server_version: b"3.14.0".to_vec(),
                 transaction_children: AtomicUsize::new(0),
                 debug_dispatch: std::sync::Mutex::new(None),
                 debug_listener: Arc::new(std::sync::Mutex::new(None)),
@@ -3167,7 +3167,7 @@ entities:
         let mut observations = Vec::new();
         for limits in [ptr::null(), &descriptor] {
             let state = Arc::new(FakeState::default());
-            let mut runtime = runtime(Arc::clone(&state), Version::new(3, 13, 6));
+            let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));
             let mut package = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "defaultpolicy")));
             let (mut database, mut diagnostics, status) =
                 unsafe { open_database(runtime, package, ptr::null()) };
@@ -3266,7 +3266,7 @@ entities:
     fn result_handle_allocation_failures_precede_provider_dispatch() {
         let state = Arc::new(FakeState::default());
         state.lacks_given_rows.store(false, Ordering::Release);
-        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 13, 6));
+        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));
         let mut package = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "allocation")));
         let fixture = DatabaseConfigFixture::plaintext(QueryExecutionResourceLimits::default());
 
@@ -3400,7 +3400,7 @@ entities:
     fn output_preflight_fences_nested_and_live_handle_storage_before_writes() {
         let state = Arc::new(FakeState::default());
         state.lacks_given_rows.store(false, Ordering::Release);
-        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 13, 6));
+        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));
         let mut package = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "alias")));
         let fixture = DatabaseConfigFixture::plaintext(QueryExecutionResourceLimits::default());
         let preserved_address = fixture._address.clone();
@@ -3517,7 +3517,7 @@ entities:
     fn legacy_lifecycle_on_handles_deep_fences_every_retained_input_before_writes() {
         let state = Arc::new(FakeState::default());
         state.lacks_given_rows.store(false, Ordering::Release);
-        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 13, 6));
+        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));
         let mut package = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "legacydeep")));
         let fixture = DatabaseConfigFixture::plaintext(QueryExecutionResourceLimits::default());
         let (mut database, mut diagnostics, status) =
@@ -3738,7 +3738,7 @@ entities:
         use crate::query::TypeBridgeQueryLimitOverrideV1;
         let state = Arc::new(FakeState::default());
         state.lacks_given_rows.store(false, Ordering::Release);
-        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 13, 6));
+        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));
         let mut package = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "querypolicy")));
         let fixture = DatabaseConfigFixture::plaintext(QueryExecutionResourceLimits::default());
         let mut overrides = [
@@ -3880,7 +3880,7 @@ entities:
     fn database_requires_band9_and_transactions_intersect_and_inherit_answer_policy() {
         let state = Arc::new(FakeState::default());
         state.lacks_given_rows.store(true, Ordering::Release);
-        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 13, 6));
+        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));
         let mut package = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "policy")));
         let answer_limits =
             QueryExecutionResourceLimits::tightened(9_000, 11, 101, 13, 17, 19, 23, 2);
@@ -4002,7 +4002,7 @@ entities:
     #[test]
     fn transaction_open_wakes_for_cancellation_and_deadline() {
         let state = Arc::new(FakeState::default());
-        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 13, 6));
+        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));
         let mut package = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "opencontrol")));
         let (mut database, mut diagnostics, status) =
             unsafe { open_database(runtime, package, ptr::null()) };
@@ -4150,7 +4150,7 @@ entities:
     #[test]
     fn migration_borrowed_handle_refuses_every_lifecycle_without_consuming_owner() {
         let state = Arc::new(FakeState::default());
-        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 13, 6));
+        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));
         let mut package = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "migrationborrow")));
         let fixture = DatabaseConfigFixture::plaintext(QueryExecutionResourceLimits::default());
         let (mut database, mut diagnostics, status) =
@@ -4222,7 +4222,7 @@ entities:
     fn rollback_only_commit_is_exact_pre_dispatch_and_retains_legacy_and_owners() {
         let state = Arc::new(FakeState::default());
         state.lacks_given_rows.store(false, Ordering::Release);
-        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 13, 6));
+        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));
         let mut package = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "rollbackonly")));
         let fixture = DatabaseConfigFixture::plaintext(QueryExecutionResourceLimits::default());
         let (mut database, mut diagnostics, status) =
@@ -4336,7 +4336,7 @@ entities:
     #[test]
     fn and_inherited_legacy_commits_reject_before_dispatch_but_actual_outcome_wins() {
         let state = Arc::new(FakeState::default());
-        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 13, 6));
+        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));
         let mut package = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "commitcontrol")));
         let (mut database, mut diagnostics, status) =
             unsafe { open_database(runtime, package, ptr::null()) };
@@ -4529,7 +4529,7 @@ entities:
     #[test]
     fn commit_deadline_awaits_actual_outcome_without_cancelling_reusable_token() {
         let state = Arc::new(FakeState::default());
-        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 13, 6));
+        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));
         let mut package = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "commitdeadline")));
         let (mut database, mut diagnostics, status) =
             unsafe { open_database(runtime, package, ptr::null()) };
@@ -4645,7 +4645,7 @@ entities:
 
     #[test]
     fn database_opens_report_the_actual_admitted_server_version() {
-        for observed in [Version::new(3, 13, 6), Version::new(3, 14, 0)] {
+        for observed in [Version::new(3, 14, 0), Version::new(3, 16, 0)] {
             for config_version in [1, 2] {
                 let state = Arc::new(FakeState::default());
                 state.lacks_given_rows.store(false, Ordering::Release);
@@ -4696,7 +4696,7 @@ entities:
     #[test]
     fn parent_lifecycle_retains_in_use_slots_and_closes_children() {
         let state = Arc::new(FakeState::default());
-        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 13, 6));
+        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));
         let mut package = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "lifecycle")));
         let (mut database, mut diagnostics, status) =
             unsafe { open_database(runtime, package, ptr::null()) };
@@ -4713,7 +4713,7 @@ entities:
         );
         assert_eq!(
             unsafe { std::slice::from_raw_parts(version.data, version.length) },
-            b"3.13.6"
+            b"3.14.0"
         );
 
         let runtime_before = runtime;
@@ -4794,7 +4794,7 @@ entities:
     #[test]
     fn cancellation_and_invalid_layout_reject_before_provider_io() {
         let state = Arc::new(FakeState::default());
-        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 13, 6));
+        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));
         let mut package_a = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "packagea")));
         let (mut database, mut diagnostics, status) =
             unsafe { open_database(runtime, package_a, ptr::null()) };
@@ -4907,7 +4907,7 @@ entities:
     #[test]
     fn database_configuration_is_copied_bounded_and_utf8_checked_before_dispatch() {
         let state = Arc::new(FakeState::default());
-        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 13, 6));
+        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));
         let mut package = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "config")));
         let (address, database_name, username, password, mut config) = database_config();
         let mut database = ptr::null_mut();
@@ -5102,7 +5102,7 @@ entities:
     #[test]
     fn write_terminals_preserve_commit_certainty_and_cancel_before_dispatch() {
         let state = Arc::new(FakeState::default());
-        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 13, 6));
+        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));
         let mut package = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "commit")));
         let (mut database, mut diagnostics, status) =
             unsafe { open_database(runtime, package, ptr::null()) };
@@ -5239,7 +5239,7 @@ entities:
     #[test]
     fn successful_rollback_consumes_the_write_handle() {
         let state = Arc::new(FakeState::default());
-        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 13, 6));
+        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));
         let mut package = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "reuse")));
         let (mut database, mut diagnostics, status) =
             unsafe { open_database(runtime, package, ptr::null()) };
@@ -5287,7 +5287,7 @@ entities:
     #[test]
     fn successful_rollback_keep_reuses_the_write_handle() {
         let state = Arc::new(FakeState::default());
-        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 13, 6));
+        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));
         let mut package = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "reuse")));
         let (mut database, mut diagnostics, status) =
             unsafe { open_database(runtime, package, ptr::null()) };
@@ -5353,7 +5353,7 @@ entities:
     #[test]
     fn panicking_transaction_terminals_consume_slots_and_release_parent_children() {
         let state = Arc::new(FakeState::default());
-        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 13, 6));
+        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));
         let mut package = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "panic")));
         let (mut database, mut diagnostics, status) =
             unsafe { open_database(runtime, package, ptr::null()) };
@@ -5474,7 +5474,7 @@ entities:
     #[test]
     fn patch_floor_profile_and_provider_errors_are_redacted() {
         let state = Arc::new(FakeState::default());
-        let mut runtime_handle = runtime(Arc::clone(&state), Version::new(3, 13, 5));
+        let mut runtime_handle = runtime(Arc::clone(&state), Version::new(3, 13, 6));
         let mut package_handle = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "version")));
         let (database, mut diagnostics, status) =
             unsafe { open_database(runtime_handle, package_handle, ptr::null()) };
@@ -5489,7 +5489,7 @@ entities:
         );
 
         let state = Arc::new(FakeState::default());
-        let mut runtime_handle = runtime(Arc::clone(&state), Version::new(3, 13, 9));
+        let mut runtime_handle = runtime(Arc::clone(&state), Version::new(3, 14, 0));
         let (mut database, mut diagnostics, status) =
             unsafe { open_database(runtime_handle, package_handle, ptr::null()) };
         assert_eq!(status, TypeBridgeStatus::Ok);
@@ -5577,11 +5577,9 @@ entities:
             None
         );
         let release = GeneratedPackageRelease::for_profile("typedb-3.13.6/v1").unwrap();
-        assert_eq!(release.server(), Version::new(3, 14, 0));
-        assert_eq!(
-            release.servers(),
-            &[Version::new(3, 13, 6), Version::new(3, 14, 0)]
-        );
+        assert_eq!(release.server(), Version::new(3, 16, 0));
+        assert!(release.admits(&Version::new(3, 14, 0)));
+        assert!(!release.admits(&Version::new(3, 13, 6)));
         let limits = QueryExecutionResourceLimits::tightened(
             type_bridge_orm::DEFAULT_DIRECT_QUERY_TIMEOUT_MILLISECONDS + 1,
             type_bridge_orm::DEFAULT_DIRECT_QUERY_ITEMS + 1,

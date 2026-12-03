@@ -1286,7 +1286,7 @@ mod tests {
             let mut options = super::super::real_driver::SecureConnectOptions::default();
             options.http_port = 8123;
             options.tls_mode = super::super::real_driver::TlsMode::Disabled;
-            options.server_version = Some(type_bridge_core_lib::version::Version::new(3, 13, 6));
+            options.server_version = Some(type_bridge_core_lib::version::Version::new(3, 14, 0));
             options
         }
         .prepare_transport()
@@ -1331,7 +1331,7 @@ mod tests {
             let mut options = super::super::real_driver::SecureConnectOptions::default();
             options.http_port = 8123;
             options.tls_mode = super::super::real_driver::TlsMode::Disabled;
-            options.server_version = Some(type_bridge_core_lib::version::Version::new(3, 13, 6));
+            options.server_version = Some(type_bridge_core_lib::version::Version::new(3, 14, 0));
             options
         }
         .prepare_transport()

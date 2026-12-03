@@ -8,8 +8,8 @@
 //! | Symbol | Kind | Description |
 //! |--------|------|-------------|
 //! | `VersionError` | exception | Raised for window, band-mismatch, probe, and parse failures |
-//! | `min_supported_version` | function | Returns the floor as `"3.13.0"` |
-//! | `max_supported_line` | function | Returns the newest measured line as `"3.14"` |
+//! | `min_supported_version` | function | Returns the floor as `"3.14.0"` |
+//! | `max_supported_line` | function | Returns the newest measured line as `"3.16"` |
 //! | `band` | function | Protocol-band lookup; `None` for unmapped versions |
 //! | `check_supported` | function | Window + band gate (installed driver); raises `VersionError` on failure |
 //! | `check_server_supported` | function | Embedded-runtime gate (band-set membership); raises `VersionError` on failure |
@@ -92,7 +92,7 @@ impl PyCustomRootCaSnapshot {
 // Window accessors
 // ---------------------------------------------------------------------------
 
-/// Return the minimum supported TypeDB version as a string (`"3.13.0"`).
+/// Return the minimum supported TypeDB version as a string (`"3.14.0"`).
 ///
 /// This value is the floor of the declared compatibility window.
 #[pyfunction]
@@ -100,7 +100,7 @@ pub fn min_supported_version() -> String {
     core_version::MIN_SUPPORTED.to_string()
 }
 
-/// Return the newest measured TypeDB line as `"major.minor"` (e.g. `"3.14"`).
+/// Return the newest measured TypeDB line as `"major.minor"` (e.g. `"3.16"`).
 ///
 /// Newer lines are admitted using this line's assumptions, not refused.
 #[pyfunction]

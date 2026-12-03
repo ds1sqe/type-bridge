@@ -45,11 +45,11 @@ class TestImportSmoke:
 
     def test_min_supported_version(self):
         """min_supported_version() re-export must return the known window floor."""
-        assert version.min_supported_version() == "3.13.0"
+        assert version.min_supported_version() == "3.14.0"
 
     def test_max_supported_line(self):
         """max_supported_line() re-export must return the known window ceiling line."""
-        assert version.max_supported_line() == "3.14"
+        assert version.max_supported_line() == "3.16"
 
 
 # ---------------------------------------------------------------------------
@@ -68,12 +68,12 @@ class TestBandReexport:
         assert version.band(RETIRED_SERVER_VERSION) is None
 
     def test_band_9(self):
-        """3.13.0 belongs to band 9."""
-        assert version.band("3.13.0") == 9
+        """3.14.0 belongs to band 9."""
+        assert version.band("3.14.0") == 9
 
-    def test_band_9_on_3_13(self):
-        """3.13.6 speaks band 9."""
-        assert version.band("3.13.6") == 9
+    def test_3_13_is_unmapped(self):
+        """3.13.6 is below the window and has no band."""
+        assert version.band("3.13.6") is None
 
     def test_band_unmapped_returns_none(self):
         """3.9.0 is not in a known band; core returns None."""
@@ -92,22 +92,28 @@ class TestEnsureSupportedWindowBoundaries:
     # the band check also passes.
 
     def test_below_floor_raises(self):
-        """Server 3.10.4 is below the 3.13.0 floor — must reject."""
+        """Server 3.10.4 is below the 3.14.0 floor — must reject."""
         with pytest.raises(version.UnsupportedVersionError):
             version.ensure_supported("3.14.0", "3.10.4")
 
     def test_floor_exact_accepted(self):
-        """Driver 3.14.0 and server 3.13.0 are accepted at the floor."""
+        """Driver 3.14.0 and server 3.14.0 are accepted at the floor."""
         # Succeeds with no exception.
-        version.ensure_supported("3.14.0", "3.13.0")
+        version.ensure_supported("3.14.0", "3.14.0")
 
     def test_top_line_accepted(self):
-        """Band-9 drivers and servers on 3.13 and 3.14 accept each other."""
-        for driver in ("3.13.6", "3.14.0"):
-            for server in ("3.13.0", "3.13.99", "3.14.0"):
-                version.ensure_supported(driver, server)
+        """The band-9 driver and servers on 3.14 to 3.16 accept each other."""
+        for server in ("3.14.0", "3.14.99", "3.15.0", "3.16.0", "3.16.0-rc0"):
+            version.ensure_supported("3.14.0", server)
 
-    @pytest.mark.parametrize("server", ["3.15.0", "4.0.0"])
+    def test_3_13_server_and_driver_are_refused(self):
+        """3.13 is below the window, as server and as driver."""
+        with pytest.raises(version.UnsupportedVersionError):
+            version.ensure_supported("3.14.0", "3.13.6")
+        with pytest.raises(version.UnsupportedVersionError):
+            version.ensure_supported("3.13.6", "3.14.0")
+
+    @pytest.mark.parametrize("server", ["3.17.0", "4.0.0"])
     def test_newer_server_uses_measured_protocol_assumptions(self, server: str):
         """Newer lines are admitted without claiming measured compatibility."""
         version.ensure_supported("3.14.0", server)
@@ -137,7 +143,7 @@ class TestEnsureSupportedBandBoundaries:
         with pytest.raises(version.UnsupportedVersionError):
             version.ensure_supported("3.10.0", "3.14.0")
 
-    @pytest.mark.parametrize("server", ["3.13.0", "3.13.6", "3.14.0"])
+    @pytest.mark.parametrize("server", ["3.14.0", "3.15.0", "3.16.0"])
     def test_preceding_driver_line_is_refused(self, server):
         with pytest.raises(version.UnsupportedVersionError):
             version.ensure_supported(RETIRED_SERVER_VERSION, server)
@@ -156,7 +162,7 @@ class TestErrorMessageContent:
     """Error messages must contain versions and hints; must not contain band numbers."""
 
     def test_window_message_contains_version_and_floor(self):
-        """Out-of-window message names the rejected version and 3.13 floor."""
+        """Out-of-window message names the rejected version and 3.14 floor."""
         with pytest.raises(version.UnsupportedVersionError, match=r"3\.10\.4"):
             version.ensure_supported("3.14.0", "3.10.4")
 
@@ -164,7 +170,7 @@ class TestErrorMessageContent:
             version.ensure_supported("3.14.0", "3.10.4")
         except version.UnsupportedVersionError as exc:
             msg = str(exc)
-            assert "3.13" in msg, f"Expected '3.13' in: {msg!r}"
+            assert "3.14" in msg, f"Expected '3.14' in: {msg!r}"
             assert "band 7" not in msg, f"Protocol number leaked: {msg!r}"
             assert f"band {8}" not in msg, f"Protocol number leaked: {msg!r}"
             assert "0.0.0" not in msg, f"Placeholder version in message: {msg!r}"
@@ -172,10 +178,10 @@ class TestErrorMessageContent:
     def test_retired_server_message_contains_both_versions_and_install(self):
         """Retired-server message should name both versions and 'install'."""
         try:
-            version.ensure_supported("3.13.6", RETIRED_SERVER_VERSION)
+            version.ensure_supported("3.14.0", RETIRED_SERVER_VERSION)
         except version.UnsupportedVersionError as exc:
             msg = str(exc)
-            assert "3.13" in msg, f"Window floor missing from: {msg!r}"
+            assert "3.14" in msg, f"Window floor missing from: {msg!r}"
             assert RETIRED_SERVER_VERSION in msg, f"Server version missing from: {msg!r}"
             assert "install" in msg.lower(), f"'install' hint missing from: {msg!r}"
             assert "band 7" not in msg, f"Protocol number leaked: {msg!r}"
@@ -388,7 +394,7 @@ class TestCreateDriverOptionsRetained:
 
 
 class TestCreateDriverOptionsBand9:
-    """Band-9 driver (3.13.x) uses DriverOptions(tls_config)."""
+    """Band-9 driver (3.14.x) uses DriverOptions(tls_config)."""
 
     def test_band9_tls_off_calls_disabled(self, monkeypatch: pytest.MonkeyPatch):
         """Band-9, TLS off: DriverTlsConfig.disabled() is used, positionally."""
@@ -398,7 +404,7 @@ class TestCreateDriverOptionsBand9:
         tls_cls.disabled = MagicMock(return_value=disabled_sentinel)
         mock_opts = MagicMock()
 
-        monkeypatch.setattr(_typedb_driver_mod, "driver_version", lambda: "3.13.6")
+        monkeypatch.setattr(_typedb_driver_mod, "driver_version", lambda: "3.14.0")
         monkeypatch.setattr(_typedb_driver_mod, "DriverOptions", mock_opts)
         monkeypatch.setattr(_typedb_driver_mod, "_load_tls_config", lambda: tls_cls)
 
@@ -443,7 +449,7 @@ class TestCreateDriverOptionsBandNone:
         assert "typedb-driver~=3.10" not in msg
         if sys.version_info >= (3, 14):
             assert "band-9 driver line" in msg
-            assert "TypeDB 3.13 or 3.14" in msg
+            assert "TypeDB 3.14 or newer" in msg
 
     def test_python314_rejects_retired_driver_before_native_option_constructors(
         self, monkeypatch: pytest.MonkeyPatch
@@ -631,7 +637,7 @@ class TestPythonDriverVersionGate:
         import type_bridge.typedb_driver as tdm
         from type_bridge.session import Database
 
-        monkeypatch.setattr(tdm, "driver_version", lambda: "3.13.6")
+        monkeypatch.setattr(tdm, "driver_version", lambda: "3.14.0")
         monkeypatch.setattr(
             type_bridge_core, "server_version", lambda *a, **kw: RETIRED_SERVER_VERSION
         )
@@ -643,7 +649,7 @@ class TestPythonDriverVersionGate:
         with pytest.raises(version.UnsupportedVersionError) as exc_info:
             _ = db.driver
         msg = str(exc_info.value)
-        assert "3.13" in msg
+        assert "3.14" in msg
         assert RETIRED_SERVER_VERSION in msg
         assert "install" in msg.lower()
         assert "band 7" not in msg
@@ -656,7 +662,7 @@ class TestPythonDriverVersionGate:
         import type_bridge.typedb_driver as tdm
         from type_bridge.session import Database
 
-        monkeypatch.setattr(tdm, "driver_version", lambda: "3.13.6")
+        monkeypatch.setattr(tdm, "driver_version", lambda: "3.14.0")
         monkeypatch.setattr(
             type_bridge_core, "server_version", lambda *a, **kw: RETIRED_SERVER_VERSION
         )
@@ -799,21 +805,26 @@ class TestEnsureRuntimeSupported:
         msg = str(exc_info.value)
         # Message names the server and the supported window; no band tokens.
         assert "3.10.4" in msg
-        assert "3.13" in msg
+        assert "3.14" in msg
         assert "type-bridge release" in msg
         assert "band 7" not in msg
         assert f"band {8}" not in msg
         assert "0.0.0" not in msg
 
     def test_floor_server_passes(self):
-        """Server 3.13.0 is serviceable; live connections normally negotiate band 9."""
-        version.ensure_runtime_supported("3.13.0")
+        """Server 3.14.0 is serviceable; live connections normally negotiate band 9."""
+        version.ensure_runtime_supported("3.14.0")
 
     def test_top_line_server_passes(self):
-        """Server 3.13.6 is served by the embedded band-9 driver."""
-        version.ensure_runtime_supported("3.13.6")
+        """Server 3.16.0-rc0 is served by the embedded band-9 driver."""
+        version.ensure_runtime_supported("3.16.0-rc0")
 
-    @pytest.mark.parametrize("server", ["3.15.0", "4.0.0"])
+    def test_3_13_server_is_refused(self):
+        """Server 3.13.6 is below the window."""
+        with pytest.raises(version.UnsupportedVersionError):
+            version.ensure_runtime_supported("3.13.6")
+
+    @pytest.mark.parametrize("server", ["3.17.0", "4.0.0"])
     def test_newer_server_is_admitted(self, server: str):
         """The Rust runtime owns warning emission on an actual connection."""
         version.ensure_runtime_supported(server)

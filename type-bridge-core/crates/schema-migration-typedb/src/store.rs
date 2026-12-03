@@ -3762,7 +3762,7 @@ pub(crate) mod tests {
         }
 
         fn server_version(&self) -> Option<Version> {
-            Some(Version::new(3, 13, 6))
+            Some(Version::new(3, 14, 0))
         }
 
         fn close_connection(&self) -> Result<(), OrmError> {
@@ -3827,7 +3827,7 @@ pub(crate) mod tests {
         }
 
         fn server_version(&self) -> Option<Version> {
-            Some(Version::new(3, 13, 6))
+            Some(Version::new(3, 14, 0))
         }
 
         fn close_connection(&self) -> Result<(), OrmError> {
@@ -4178,7 +4178,7 @@ pub(crate) mod tests {
                 true
             }
             fn server_version(&self) -> Option<Version> {
-                Some(Version::new(3, 13, 6))
+                Some(Version::new(3, 14, 0))
             }
             fn database_exists(&self, name: &str) -> BoxFuture<'_, Result<bool, OrmError>> {
                 let exists = self.0.lock().unwrap().names.contains(name);
@@ -4476,7 +4476,7 @@ pub(crate) mod tests {
             Some(authority_a),
         );
         let binding_a = TypeDbExecutionBinding::new(managed_a, journal_a, context.clone())
-            .expect("first exact 3.13.6 pair");
+            .expect("first exact 3.14.0 pair");
 
         let authority_b = DatabaseConnectionAuthority::isolated();
         let managed_b = no_io_database(
@@ -4490,7 +4490,7 @@ pub(crate) mod tests {
             Some(authority_b),
         );
         let binding_b = TypeDbExecutionBinding::new(managed_b, journal_b, context.clone())
-            .expect("second exact 3.13.6 pair");
+            .expect("second exact 3.14.0 pair");
 
         let catalog_a =
             VerifiedMigrationCatalog::new(std::iter::empty::<&VerifiedSchemaMigrationManifest>())
@@ -5032,7 +5032,7 @@ mod lease_tests {
         }
 
         fn server_version(&self) -> Option<Version> {
-            Some(Version::new(3, 13, 6))
+            Some(Version::new(3, 14, 0))
         }
 
         fn supports_given_rows(&self) -> bool {

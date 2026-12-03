@@ -9,11 +9,11 @@
 //!
 //! | Item | Role |
 //! |------|------|
-//! | [`MIN_SUPPORTED`](crate::version::MIN_SUPPORTED) | Floor of the support window (`3.13.0`) |
-//! | [`MAX_SUPPORTED_LINE`](crate::version::MAX_SUPPORTED_LINE) | Newest measured line as `(major, minor)` (`3.14`) |
-//! | [`window_contains`](crate::version::window_contains) | Admission predicate: at least `3.13.0` |
+//! | [`MIN_SUPPORTED`](crate::version::MIN_SUPPORTED) | Floor of the support window (`3.14.0`) |
+//! | [`MAX_SUPPORTED_LINE`](crate::version::MAX_SUPPORTED_LINE) | Newest measured line as `(major, minor)` (`3.16`) |
+//! | [`window_contains`](crate::version::window_contains) | Admission predicate: at least `3.14.0` |
 //! | [`semantic_profile_id`](crate::version::semantic_profile_id) | Map any supported patch release to its frozen schema semantic profile |
-//! | [`GeneratedPackageRelease`](crate::version::GeneratedPackageRelease) | TypeDB patch floors a generated package's profile connects to |
+//! | [`GeneratedPackageRelease`](crate::version::GeneratedPackageRelease) | Semantic profiles a generated package connects with |
 //! | [`band`](crate::version::band) | Band a driver natively speaks (data; measured against live servers) |
 //! | [`server_accepted_bands`](crate::version::server_accepted_bands) | Bands a server accepts connections from (data; measured) |
 //! | [`negotiate_server_band`](crate::version::negotiate_server_band) | Pick the embedded band to connect a server with |
@@ -184,21 +184,24 @@ const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 // Window constants (SSOT — declared exactly once, here)
 // ---------------------------------------------------------------------------
 
-/// Floor of the TypeDB support window (`3.13.0`, inclusive).
+/// Floor of the TypeDB support window (`3.14.0`, inclusive).
 ///
 /// Anything below this version is unsupported and must fail fast at connect.
-pub const MIN_SUPPORTED: Version = Version::new(3, 13, 0);
+pub const MIN_SUPPORTED: Version = Version::new(3, 14, 0);
 
 /// Newest measured TypeDB line as `(major, minor)`, inclusive.
+///
+/// Measured: 3.14.0, and 3.16.0-rc0 with the pinned 3.14.0 driver. The 3.15
+/// line is admitted and unmeasured.
 ///
 /// Since 2.3.2 this is not an admission ceiling. Newer lines are admitted
 /// using this line's protocol and semantic assumptions, with a warning that
 /// they are not tested or supported by this TypeBridge release.
-pub const MAX_SUPPORTED_LINE: (u32, u32) = (3, 14);
+pub const MAX_SUPPORTED_LINE: (u32, u32) = (3, 16);
 
-/// Frozen schema semantic profile for every supported TypeDB 3.13 and 3.14
-/// patch. TypeDB 3.14 changed no schema syntax, default or lowering, so it
-/// shares the 3.13 profile.
+/// Frozen schema semantic profile for every TypeDB 3.14 to 3.16 patch. The
+/// identifier keeps the 3.13.6 release it was first measured on; those lines
+/// changed no schema syntax, default or lowering.
 pub const TYPEDB_3_13_SEMANTIC_PROFILE_ID: &str = "typedb-3.13.6/v1";
 
 // ---------------------------------------------------------------------------
@@ -228,56 +231,40 @@ pub fn semantic_profile_id(v: &Version) -> Option<&'static str> {
         return None;
     }
     match (v.major, v.minor).min(MAX_SUPPORTED_LINE) {
-        (3, 13 | 14) => Some(TYPEDB_3_13_SEMANTIC_PROFILE_ID),
+        (3, 14..=16) => Some(TYPEDB_3_13_SEMANTIC_PROFILE_ID),
         _ => None,
     }
 }
 
-/// TypeDB patch floors a generated package connects to, selected by the
-/// package's semantic profile.
+/// The servers a generated package connects to, selected by the package's
+/// semantic profile.
 ///
-/// Generated packages admit each measured release and later patches on the
-/// same minor line. The newest profile also admits newer lines, which are
-/// not tested or supported by this TypeBridge release. Older profiles keep
-/// their own lines. Only the profiles listed here can connect directly.
+/// A package on a listed profile admits what the support window admits
+/// ([`window_contains`]); newer lines are not tested or supported by this
+/// TypeBridge release. Only the profiles listed here can connect directly.
 ///
 /// | Package profile | Admitted servers |
 /// |-----------------|------------------|
-/// | `typedb-3.13.6/v1` | `3.13.6+`, `3.14.0+`, and newer lines |
+/// | `typedb-3.13.6/v1` | 3.14.0 or newer |
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GeneratedPackageRelease {
-    servers: &'static [Version],
-    admitted: &'static str,
+    _profile: (),
 }
 
 const GENERATED_PACKAGE_FEATURE: &str = "generated-package provider compatibility";
 
 impl GeneratedPackageRelease {
-    /// Return the patch floors for a generated package's semantic profile,
-    /// or `None` when generated packages on that profile cannot connect.
+    /// Return the release for a generated package's semantic profile, or
+    /// `None` when generated packages on that profile cannot connect.
     #[must_use]
     pub fn for_profile(profile: &str) -> Option<Self> {
-        const TYPEDB_3_13: &[Version] = &[Version::new(3, 13, 6), Version::new(3, 14, 0)];
-        let (servers, admitted) = match profile {
-            TYPEDB_3_13_SEMANTIC_PROFILE_ID => (TYPEDB_3_13, "3.13.6+, 3.14.0+, and newer lines"),
-            _ => return None,
-        };
-        Some(Self { servers, admitted })
+        (profile == TYPEDB_3_13_SEMANTIC_PROFILE_ID).then_some(Self { _profile: () })
     }
 
     /// The newest measured server release, the one a fresh lane runs.
     #[must_use]
     pub fn server(self) -> Version {
-        self.servers
-            .last()
-            .expect("every profile admits a server")
-            .clone()
-    }
-
-    /// Every measured patch floor, oldest first.
-    #[must_use]
-    pub const fn servers(self) -> &'static [Version] {
-        self.servers
+        Version::new(MAX_SUPPORTED_LINE.0, MAX_SUPPORTED_LINE.1, 0)
     }
 
     /// Describe an unsupported generated-package server using the admitted set.
@@ -287,26 +274,21 @@ impl GeneratedPackageRelease {
             feature: GENERATED_PACKAGE_FEATURE,
             server: observed,
             required: self.server(),
-            remediation: self.admitted,
+            remediation: WINDOW_HUMAN,
         }
     }
 
-    /// Whether `observed` meets a patch floor or is newer than the newest profile.
+    /// Whether `observed` is admitted: the support window's answer.
     #[must_use]
     pub fn admits(self, observed: &Version) -> bool {
-        self.servers.iter().any(|floor| {
-            (newer_than_measured(observed) && (floor.major, floor.minor) == MAX_SUPPORTED_LINE)
-                || (observed.major == floor.major
-                    && observed.minor == floor.minor
-                    && observed.patch >= floor.patch)
-        })
+        window_contains(observed)
     }
 }
 
-/// The admitted patch floors, followed by newer lines for the newest profile.
+/// The admitted servers, as the window states them.
 impl fmt::Display for GeneratedPackageRelease {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.admitted)
+        f.write_str(WINDOW_HUMAN)
     }
 }
 
@@ -324,31 +306,32 @@ impl fmt::Display for GeneratedPackageRelease {
 ///
 /// | Minor line | Band |
 /// |-----------|------|
-/// | 3.13 | `9` (protocol 3.13.4, measured live) |
-/// | 3.14 | `9` (protocol 3.14.0; drivers 3.13.6 and 3.14.0 measured live) |
+/// | 3.14 | `9` (protocol 3.14.0, measured live) |
+/// | 3.15 | `9` (admitted, unmeasured) |
+/// | 3.16 | `9` (3.16.0-rc0 measured live with the pinned 3.14.0 driver) |
 /// | newer lines | newest measured line's band (unmeasured assumption) |
-/// | below 3.13 | `None` |
+/// | below 3.14 | `None` |
 ///
 /// When TypeDB ships a new minor line, measure it live and extend **both**
 /// this map and [`server_accepted_bands`] — together they are the only data
 /// the gate needs to cover the new version.
 pub fn band(v: &Version) -> Option<u8> {
     match (v.major, v.minor).min(MAX_SUPPORTED_LINE) {
-        (3, 13..=14) => Some(9),
+        (3, 14..=16) => Some(9),
         _ => None,
     }
 }
 
 /// Return the supported protocol bands for a server, native band first.
 ///
-/// Measured 3.13-3.14 servers use the native protocol band `9`. Newer lines
+/// 3.14-3.16 servers use the native protocol band `9` (3.15 unmeasured). Newer lines
 /// reuse that measured assumption; below-floor versions return an empty set.
 /// Discover the version through HTTP or an exact caller declaration before
 /// constructing a driver: probing an unknown version with a newer protocol
 /// can crash a retired server.
 pub fn server_accepted_bands(v: &Version) -> &'static [u8] {
     match (v.major, v.minor).min(MAX_SUPPORTED_LINE) {
-        (3, 13..=14) => &[9],
+        (3, 14..=16) => &[9],
         _ => &[],
     }
 }
@@ -1869,7 +1852,7 @@ pub enum VersionError {
 
 /// Human-readable admission range used consistently in error messages.
 /// Kept in step with [`MIN_SUPPORTED`] by a test; there is no upper refusal.
-const WINDOW_HUMAN: &str = "3.13.0 or newer";
+const WINDOW_HUMAN: &str = "3.14.0 or newer";
 
 impl VersionError {
     /// Retain fixed HTTP probe diagnoses and locally authored version evidence.
@@ -2223,7 +2206,7 @@ mod tests {
         let rc: Version = "3.16.0-rc0".parse().unwrap();
         let release = Version::new(3, 16, 0);
         assert!(window_contains(&rc));
-        assert!(newer_than_measured(&rc));
+        assert!(!newer_than_measured(&rc));
         assert_eq!(semantic_profile_id(&rc), semantic_profile_id(&release));
         assert_eq!(band(&rc), band(&release));
         assert_eq!(server_accepted_bands(&rc), server_accepted_bands(&release));
@@ -2276,24 +2259,34 @@ mod tests {
     fn window_rejects_retired_lines_first_patch() {
         assert!(!window_contains(&Version::new(3, 11, 0)));
         assert!(!window_contains(&Version::new(3, 12, 0)));
+        assert!(!window_contains(&Version::new(3, 13, 0)));
     }
 
     #[test]
     fn window_rejects_retired_lines_last_patch() {
         assert!(!window_contains(&Version::new(3, 11, 99)));
         assert!(!window_contains(&Version::new(3, 12, 99)));
+        assert!(!window_contains(&Version::new(3, 13, 6)));
+        assert!(!window_contains(&Version::new(3, 13, 99)));
     }
 
     #[test]
-    fn window_accepts_3_13_0() {
-        assert!(window_contains(&Version::new(3, 13, 0)));
+    fn window_accepts_3_14_0() {
+        assert!(window_contains(&Version::new(3, 14, 0)));
     }
 
     #[test]
-    fn window_accepts_3_13_line() {
-        assert!(window_contains(&Version::new(3, 13, 0)));
-        assert!(window_contains(&Version::new(3, 13, 6)));
-        assert!(window_contains(&Version::new(3, 13, 99)));
+    fn window_accepts_the_3_14_to_3_16_lines() {
+        for version in [
+            Version::new(3, 14, 0),
+            Version::new(3, 14, 99),
+            Version::new(3, 15, 0),
+            Version::new(3, 16, 0),
+            "3.16.0-rc0".parse().unwrap(),
+        ] {
+            assert!(window_contains(&version), "{version}");
+            assert!(!newer_than_measured(&version), "{version}");
+        }
     }
 
     #[test]
@@ -2313,8 +2306,8 @@ mod tests {
     #[test]
     fn newer_lines_use_the_newest_measured_profile_and_protocol() {
         let measured = Version::new(MAX_SUPPORTED_LINE.0, MAX_SUPPORTED_LINE.1, 0);
-        assert!(!newer_than_measured(&Version::new(3, 14, 999)));
-        for version in [Version::new(3, 15, 0), Version::new(4, 0, 0)] {
+        assert!(!newer_than_measured(&Version::new(3, 16, 999)));
+        for version in [Version::new(3, 17, 0), Version::new(4, 0, 0)] {
             assert!(window_contains(&version));
             assert!(newer_than_measured(&version));
             assert_eq!(
@@ -2346,10 +2339,13 @@ mod tests {
         for patch in [0, 1, 4, 5, 99] {
             assert_eq!(semantic_profile_id(&Version::new(3, 11, patch)), None);
             assert_eq!(semantic_profile_id(&Version::new(3, 12, patch)), None);
-            assert_eq!(
-                semantic_profile_id(&Version::new(3, 13, patch)),
-                Some(TYPEDB_3_13_SEMANTIC_PROFILE_ID)
-            );
+            assert_eq!(semantic_profile_id(&Version::new(3, 13, patch)), None);
+            for minor in 14..=16 {
+                assert_eq!(
+                    semantic_profile_id(&Version::new(3, minor, patch)),
+                    Some(TYPEDB_3_13_SEMANTIC_PROFILE_ID)
+                );
+            }
         }
     }
 
@@ -2361,44 +2357,42 @@ mod tests {
     }
 
     #[test]
-    fn generated_packages_admit_patch_floors_per_profile() {
-        let servers = |profile: &str| {
-            GeneratedPackageRelease::for_profile(profile).map(|r| r.servers().to_vec())
-        };
-        assert_eq!(
-            servers(TYPEDB_3_13_SEMANTIC_PROFILE_ID),
-            Some(vec![Version::new(3, 13, 6), Version::new(3, 14, 0)])
-        );
+    fn generated_packages_admit_what_the_window_admits() {
         for retired in [Version::new(3, 11, 5), Version::new(3, 12, 1)] {
-            assert_eq!(servers(&format!("typedb-{retired}/v1")), None);
+            assert_eq!(
+                GeneratedPackageRelease::for_profile(&format!("typedb-{retired}/v1")),
+                None
+            );
         }
-        assert_eq!(servers("typedb-3.14.0/v1"), None);
+        assert_eq!(
+            GeneratedPackageRelease::for_profile("typedb-3.14.0/v1"),
+            None
+        );
 
         let r313 = GeneratedPackageRelease::for_profile(TYPEDB_3_13_SEMANTIC_PROFILE_ID).unwrap();
-        assert_eq!(r313.server(), Version::new(3, 14, 0));
-        let measured_floors = r313
-            .servers()
-            .iter()
-            .map(|floor| format!("{floor}+"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let admitted = format!("{measured_floors}, and newer lines");
-        assert_eq!(r313.to_string(), admitted);
+        assert_eq!(r313.server(), Version::new(3, 16, 0));
+        assert_eq!(r313.to_string(), "3.14.0 or newer");
         assert!(
-            r313.unsupported_version(Version::new(3, 10, 0))
+            r313.unsupported_version(Version::new(3, 13, 6))
                 .to_string()
-                .contains(&admitted)
+                .contains("3.14.0 or newer")
         );
-        assert!(r313.admits(&Version::new(3, 13, 6)));
-        assert!(r313.admits(&Version::new(3, 14, 0)));
-        assert!(!r313.admits(&Version::new(3, 13, 5)));
-        assert!(r313.admits(&Version::new(3, 14, 1)));
-        assert!(r313.admits(&Version::new(3, 13, 9)));
-        assert!(r313.admits(&Version::new(3, 15, 0)));
-        assert!(r313.admits(&Version::new(4, 0, 0)));
-        assert!(!r313.admits(&Version::new(3, 11, 99)));
-        assert!(!r313.admits(&Version::new(3, 12, 3)));
-        assert_eq!(r313.to_string(), "3.13.6+, 3.14.0+, and newer lines");
+        for admitted in [
+            Version::new(3, 14, 0),
+            Version::new(3, 15, 0),
+            Version::new(3, 16, 0),
+            "3.16.0-rc0".parse().unwrap(),
+            Version::new(3, 17, 0),
+        ] {
+            assert!(r313.admits(&admitted), "{admitted}");
+        }
+        for refused in [
+            Version::new(3, 11, 99),
+            Version::new(3, 12, 3),
+            Version::new(3, 13, 6),
+        ] {
+            assert!(!r313.admits(&refused), "{refused}");
+        }
     }
 
     // -- band ----------------------------------------------------------------
@@ -2414,6 +2408,7 @@ mod tests {
     fn retired_previous_lines_have_no_band() {
         assert_eq!(band(&Version::new(3, 11, 5)), None);
         assert_eq!(band(&Version::new(3, 12, 3)), None);
+        assert_eq!(band(&Version::new(3, 13, 6)), None);
     }
 
     #[test]
@@ -2423,15 +2418,15 @@ mod tests {
     }
 
     #[test]
-    fn band_3_13_is_9() {
-        assert_eq!(band(&Version::new(3, 13, 0)), Some(9));
-        assert_eq!(band(&Version::new(3, 13, 6)), Some(9));
+    fn band_3_14_to_3_16_is_9() {
+        assert_eq!(band(&Version::new(3, 14, 0)), Some(9));
+        assert_eq!(band(&Version::new(3, 15, 0)), Some(9));
+        assert_eq!(band(&Version::new(3, 16, 0)), Some(9));
     }
 
     #[test]
-    fn band_3_14_and_newer_use_9() {
-        assert_eq!(band(&Version::new(3, 14, 0)), Some(9));
-        assert_eq!(band(&Version::new(3, 15, 0)), Some(9));
+    fn band_of_newer_lines_is_9() {
+        assert_eq!(band(&Version::new(3, 17, 0)), Some(9));
     }
 
     #[test]
@@ -2451,17 +2446,20 @@ mod tests {
     fn retired_previous_servers_have_no_active_band() {
         assert!(server_accepted_bands(&Version::new(3, 11, 5)).is_empty());
         assert!(server_accepted_bands(&Version::new(3, 12, 3)).is_empty());
+        assert!(server_accepted_bands(&Version::new(3, 13, 6)).is_empty());
     }
 
     #[test]
-    fn server_3_13_accepts_band9_only() {
-        // Measured: drivers 3.13.6 and 3.14.0 round-trip against 3.13.6.
-        assert_eq!(server_accepted_bands(&Version::new(3, 13, 6)), &[9]);
+    fn servers_3_14_to_3_16_accept_band9_only() {
+        // Measured: driver 3.14.0 round-trips against 3.14.0 and 3.16.0-rc0.
+        for minor in 14..=16 {
+            assert_eq!(server_accepted_bands(&Version::new(3, minor, 0)), &[9]);
+        }
     }
 
     #[test]
     fn newer_server_uses_the_measured_set_and_retired_servers_remain_unmapped() {
-        assert_eq!(server_accepted_bands(&Version::new(3, 15, 0)), &[9]);
+        assert_eq!(server_accepted_bands(&Version::new(3, 17, 0)), &[9]);
         assert!(server_accepted_bands(&Version::new(2, 28, 0)).is_empty());
     }
 
@@ -2469,33 +2467,34 @@ mod tests {
 
     #[test]
     fn negotiate_prefers_native_band_when_embedded() {
-        // A build embedding band 9 connects to a 3.13 server natively.
+        // A build embedding band 9 connects to a 3.14 server natively.
         assert_eq!(
-            negotiate_server_band(&Version::new(3, 13, 0), &[9]),
+            negotiate_server_band(&Version::new(3, 14, 0), &[9]),
             Some(9)
         );
     }
 
     #[test]
-    fn negotiate_3_13_requires_band9() {
+    fn negotiate_3_14_requires_band9() {
         assert_eq!(
-            negotiate_server_band(&Version::new(3, 13, 6), &[9]),
+            negotiate_server_band(&Version::new(3, 14, 0), &[9]),
             Some(9)
         );
-        assert_eq!(negotiate_server_band(&Version::new(3, 13, 6), &[1]), None);
+        assert_eq!(negotiate_server_band(&Version::new(3, 14, 0), &[1]), None);
     }
 
     #[test]
     fn negotiate_none_when_no_overlap() {
         assert_eq!(negotiate_server_band(&Version::new(3, 11, 5), &[9]), None);
         assert_eq!(negotiate_server_band(&Version::new(3, 12, 3), &[9]), None);
+        assert_eq!(negotiate_server_band(&Version::new(3, 13, 6), &[9]), None);
     }
 
     // -- check_supported -----------------------------------------------------
 
     #[test]
     fn check_retired_server_rejects_as_unsupported() {
-        let err = check_supported(&Version::new(3, 13, 0), &Version::new(3, 10, 4)).unwrap_err();
+        let err = check_supported(&Version::new(3, 14, 0), &Version::new(3, 10, 4)).unwrap_err();
         assert!(
             matches!(
                 err,
@@ -2510,7 +2509,7 @@ mod tests {
 
     #[test]
     fn check_retired_driver_rejects_as_unsupported() {
-        let err = check_supported(&Version::new(3, 10, 0), &Version::new(3, 13, 0)).unwrap_err();
+        let err = check_supported(&Version::new(3, 10, 0), &Version::new(3, 14, 0)).unwrap_err();
         assert!(
             matches!(
                 err,
@@ -2526,11 +2525,15 @@ mod tests {
     #[test]
     fn retired_driver_refuses_against_supported_servers() {
         for server in [
-            Version::new(3, 13, 0),
-            Version::new(3, 13, 6),
             Version::new(3, 14, 0),
+            Version::new(3, 15, 0),
+            Version::new(3, 16, 0),
         ] {
-            for driver in [Version::new(3, 11, 5), Version::new(3, 12, 3)] {
+            for driver in [
+                Version::new(3, 11, 5),
+                Version::new(3, 12, 3),
+                Version::new(3, 13, 6),
+            ] {
                 let error = check_supported(&driver, &server).unwrap_err();
                 assert!(matches!(
                     error,
@@ -2544,21 +2547,24 @@ mod tests {
     }
 
     #[test]
-    fn check_driver_3130_server_3130_accept() {
-        assert!(check_supported(&Version::new(3, 13, 0), &Version::new(3, 13, 0)).is_ok());
+    fn check_driver_3140_server_3140_accept() {
+        assert!(check_supported(&Version::new(3, 14, 0), &Version::new(3, 14, 0)).is_ok());
     }
 
     #[test]
     fn retired_servers_refuse_before_band_negotiation() {
         for driver in [
-            Version::new(3, 13, 0),
-            Version::new(3, 13, 6),
             Version::new(3, 14, 0),
+            Version::new(3, 15, 0),
+            Version::new(3, 16, 0),
         ] {
-            for server in [0, 5, 99]
-                .into_iter()
-                .flat_map(|patch| [Version::new(3, 11, patch), Version::new(3, 12, patch)])
-            {
+            for server in [0, 5, 99].into_iter().flat_map(|patch| {
+                [
+                    Version::new(3, 11, patch),
+                    Version::new(3, 12, patch),
+                    Version::new(3, 13, patch),
+                ]
+            }) {
                 let error = check_supported(&driver, &server).unwrap_err();
                 assert!(
                     matches!(error, VersionError::Unsupported { component: "server", found } if found == server)
@@ -2568,10 +2574,18 @@ mod tests {
     }
 
     #[test]
-    fn check_band9_drivers_and_3_13_3_14_servers_accept_each_other() {
-        // Measured: drivers 3.13.6 and 3.14.0 against servers 3.13.6 and 3.14.0.
-        for driver in [Version::new(3, 13, 6), Version::new(3, 14, 0)] {
-            for server in [Version::new(3, 13, 6), Version::new(3, 14, 0)] {
+    fn check_band9_drivers_and_3_14_to_3_16_servers_accept_each_other() {
+        // Measured: driver 3.14.0 against servers 3.14.0 and 3.16.0-rc0.
+        let window = || {
+            [
+                Version::new(3, 14, 0),
+                Version::new(3, 15, 0),
+                Version::new(3, 16, 0),
+                "3.16.0-rc0".parse::<Version>().unwrap(),
+            ]
+        };
+        for driver in window() {
+            for server in window() {
                 assert!(
                     check_supported(&driver, &server).is_ok(),
                     "{driver} x {server}"
@@ -2582,8 +2596,8 @@ mod tests {
 
     #[test]
     fn newer_driver_uses_the_newest_measured_band() {
-        check_supported(&Version::new(3, 15, 0), &Version::new(3, 13, 6)).unwrap();
-        check_supported(&Version::new(4, 0, 0), &Version::new(3, 13, 6)).unwrap();
+        check_supported(&Version::new(3, 17, 0), &Version::new(3, 14, 0)).unwrap();
+        check_supported(&Version::new(4, 0, 0), &Version::new(3, 14, 0)).unwrap();
     }
 
     #[test]
@@ -2604,7 +2618,7 @@ mod tests {
 
     #[test]
     fn check_server_2_28_reject_window() {
-        let err = check_supported(&Version::new(3, 13, 0), &Version::new(2, 28, 0)).unwrap_err();
+        let err = check_supported(&Version::new(3, 14, 0), &Version::new(2, 28, 0)).unwrap_err();
         assert!(
             matches!(
                 err,
@@ -2621,8 +2635,10 @@ mod tests {
 
     #[test]
     fn retired_servers_refuse_with_any_embedded_driver() {
-        for patch in [0, 5, 99] {
-            let server = Version::new(3, 11, patch);
+        for server in [0, 5, 99]
+            .into_iter()
+            .flat_map(|patch| [Version::new(3, 11, patch), Version::new(3, 13, patch)])
+        {
             for embedded in [&[9][..], &[1][..], &[][..]] {
                 let error = check_server_supported(&server, embedded).unwrap_err();
                 assert!(
@@ -2665,18 +2681,19 @@ mod tests {
             ),
             "expected Unsupported(server), got {err:?}"
         );
-        assert!(err.to_string().contains("3.13.0 or newer"), "{err}");
+        assert!(err.to_string().contains("3.14.0 or newer"), "{err}");
     }
 
     #[test]
-    fn server_3136_band9_accepts() {
-        assert!(check_server_supported(&Version::new(3, 13, 0), &[9]).is_ok());
-        assert!(check_server_supported(&Version::new(3, 13, 6), &[9]).is_ok());
+    fn servers_3_14_to_3_16_band9_accept() {
+        assert!(check_server_supported(&Version::new(3, 14, 0), &[9]).is_ok());
+        assert!(check_server_supported(&Version::new(3, 15, 0), &[9]).is_ok());
+        assert!(check_server_supported(&"3.16.0-rc0".parse().unwrap(), &[9]).is_ok());
     }
 
     #[test]
-    fn server_3136_without_native_driver_is_unavailable() {
-        let err = check_server_supported(&Version::new(3, 13, 6), &[1]).unwrap_err();
+    fn server_3140_without_native_driver_is_unavailable() {
+        let err = check_server_supported(&Version::new(3, 14, 0), &[1]).unwrap_err();
         assert!(
             matches!(err, VersionError::EmbeddedUnavailable { .. }),
             "expected EmbeddedUnavailable, got {err:?}"
@@ -2685,7 +2702,7 @@ mod tests {
 
     #[test]
     fn newer_servers_are_admitted_with_measured_protocol_assumptions() {
-        check_server_supported(&Version::new(3, 15, 0), &[9]).unwrap();
+        check_server_supported(&Version::new(3, 17, 0), &[9]).unwrap();
         check_server_supported(&Version::new(4, 0, 0), &[9]).unwrap();
     }
 
@@ -2746,7 +2763,7 @@ mod tests {
         };
         let msg = err.to_string();
         assert!(msg.contains("2.28.0"), "missing detected version: {msg}");
-        assert!(msg.contains("3.13.0"), "missing window floor: {msg}");
+        assert!(msg.contains("3.14.0"), "missing window floor: {msg}");
         assert!(
             msg.contains("or newer"),
             "unexpected admission ceiling: {msg}"
@@ -2762,19 +2779,19 @@ mod tests {
     fn band_mismatch_message_contains_versions_and_remediation() {
         let err = VersionError::BandMismatch {
             driver: Version::new(4, 0, 0),
-            server: Version::new(3, 13, 0),
+            server: Version::new(3, 14, 0),
             driver_band: 10,
             server_band: 9,
         };
         let msg = err.to_string();
         assert!(msg.contains("4.0.0"), "missing driver version: {msg}");
         assert!(
-            msg.contains(&Version::new(3, 13, 0).to_string()),
+            msg.contains(&Version::new(3, 14, 0).to_string()),
             "missing server version: {msg}"
         );
         // Remediation must mention the server line.
         assert!(
-            msg.contains("3.13"),
+            msg.contains("3.14"),
             "missing server line in remediation: {msg}"
         );
         // Must not expose bare band numbers as the primary explanation.
@@ -2788,13 +2805,13 @@ mod tests {
     fn future_mismatch_does_not_prescribe_an_unavailable_driver() {
         let err = VersionError::BandMismatch {
             driver: Version::new(4, 0, 0),
-            server: Version::new(3, 13, 0),
+            server: Version::new(3, 14, 0),
             driver_band: 10,
             server_band: 9,
         };
         let msg = err.to_string();
-        assert!(msg.contains("4.0.0") && msg.contains("3.13.0"));
-        assert!(!msg.contains("~3.13"), "unsafe driver prescription: {msg}");
+        assert!(msg.contains("4.0.0") && msg.contains("3.14.0"));
+        assert!(!msg.contains("~3.14"), "unsafe driver prescription: {msg}");
         assert!(msg.contains("interpreter") && msg.contains("server"));
     }
 

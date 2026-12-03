@@ -94,7 +94,7 @@ def _ensure_driver_interpreter_supported(installed: str) -> int | None:
         raise _version.UnsupportedVersionError(
             f"Installed typedb-driver {installed!r} has no compatible native wheel "
             "for CPython 3.14. Install `type-bridge[typedb-driver]` "
-            "(a band-9 driver line) and target TypeDB 3.13 or 3.14."
+            "(a band-9 driver line) and target TypeDB 3.14 or newer."
         )
     return driver_band
 
@@ -119,7 +119,7 @@ def create_driver_options(
     """Create TypeDB driver options for the retained driver lines.
 
     The same band map that drives the version gate drives option construction.
-    Supported 3.13 and 3.14 drivers both use the positional
+    Supported 3.14 drivers use the positional
     ``DriverOptions(tls_config)`` form.
 
     Args:
@@ -159,7 +159,7 @@ def create_driver_options(
     if sys.version_info >= (3, 14):
         remediation = (
             "Install `type-bridge[typedb-driver]` (a band-9 driver line on "
-            "CPython 3.14) and target TypeDB 3.13 or 3.14."
+            "CPython 3.14) and target TypeDB 3.14 or newer."
         )
     else:
         remediation = (

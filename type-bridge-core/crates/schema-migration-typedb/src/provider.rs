@@ -795,9 +795,9 @@ async fn finish_provider_data_guard<T>(
 /// The pairing is the generated-package release map, so a workspace's
 /// migrations and its generated packages always target the same server:
 ///
-/// | Semantic profile | Measured floors (newest returned) |
-/// |------------------|------------------------------------|
-/// | `typedb-3.13.6/v1` | `3.13.6`, `3.14.0` |
+/// | Semantic profile | Admitted servers (newest measured returned) |
+/// |------------------|---------------------------------------------|
+/// | `typedb-3.13.6/v1` | 3.14.0 or newer (`3.16.0` returned) |
 #[must_use]
 pub fn migration_server_for_profile(semantic_profile: &SemanticProfileId) -> Option<Version> {
     GeneratedPackageRelease::for_profile(semantic_profile.as_str())
@@ -1136,7 +1136,7 @@ mod tests {
     fn migration_profiles_pair_with_their_newest_server() {
         assert_eq!(
             migration_server_for_profile(&profile("typedb-3.13.6/v1")),
-            Some(Version::new(3, 14, 0))
+            Some(Version::new(3, 16, 0))
         );
         for unsupported in [
             "typedb-0.0.0/v1",
@@ -1164,13 +1164,12 @@ mod tests {
     }
 
     #[test]
-    fn migration_server_gate_accepts_the_profile_patch_floors() {
+    fn migration_server_gate_accepts_the_window() {
         let accepted = [
-            ("typedb-3.13.6/v1", (3, 13, 6)),
             ("typedb-3.13.6/v1", (3, 14, 0)),
-            ("typedb-3.13.6/v1", (3, 13, 9)),
-            ("typedb-3.13.6/v1", (3, 14, 1)),
             ("typedb-3.13.6/v1", (3, 15, 0)),
+            ("typedb-3.13.6/v1", (3, 16, 0)),
+            ("typedb-3.13.6/v1", (3, 17, 0)),
             ("typedb-3.13.6/v1", (4, 0, 0)),
         ];
         for (id, (major, minor, patch)) in accepted {
@@ -1181,7 +1180,7 @@ mod tests {
                 expected,
                 version(major, minor, patch),
             )
-            .expect("the profile patch floor is accepted");
+            .expect("a server in the window is accepted");
 
             let unknown = require_supported_server_version(&semantic_profile, expected, None)
                 .expect_err("unknown must reject");
@@ -1194,7 +1193,7 @@ mod tests {
         let refused = [
             ("typedb-3.13.6/v1", (3, 12, 3)),
             ("typedb-3.13.6/v1", (3, 11, 5)),
-            ("typedb-3.13.6/v1", (3, 13, 5)),
+            ("typedb-3.13.6/v1", (3, 13, 6)),
         ];
         for (id, (major, minor, patch)) in refused {
             let semantic_profile = profile(id);
@@ -1227,7 +1226,7 @@ mod tests {
             &semantic_profile,
             expected,
             None,
-            version(3, 13, 6),
+            version(3, 14, 0),
         )
         .expect_err("managed identity is checked first");
         assert_eq!(
@@ -1241,7 +1240,7 @@ mod tests {
         let journal = require_supported_pair_server_versions(
             &semantic_profile,
             expected,
-            version(3, 13, 6),
+            version(3, 14, 0),
             version(3, 12, 3),
         )
         .expect_err("journal identity is checked after the managed identity");
@@ -1256,8 +1255,8 @@ mod tests {
         require_supported_pair_server_versions(
             &semantic_profile,
             expected,
-            version(3, 13, 6),
-            version(3, 13, 6),
+            version(3, 14, 0),
+            version(3, 14, 0),
         )
         .expect("both pair members carry the exact negotiated version");
     }

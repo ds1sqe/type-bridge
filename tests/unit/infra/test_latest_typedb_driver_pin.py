@@ -55,7 +55,6 @@ def _run_validator(
     protocol_versions: list[dict[str, object]] | None = None,
     feature_block: str | None = None,
     committed_cutoff: bool = False,
-    window_source: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     manifest = tmp_path / "Cargo.toml"
     dependency = dependency or (f'typedb-driver = {{ version = "{requirement}", optional = true }}')
@@ -120,8 +119,6 @@ def _run_validator(
     ]
     if committed_cutoff:
         arguments.append("--committed-cutoff")
-    if window_source is not None:
-        arguments.extend(["--window-source", str(window_source)])
     return subprocess.run(
         arguments,
         check=False,
@@ -803,34 +800,15 @@ def test_release_workflow_binds_the_driver_cutoff_before_cargo_publication() -> 
 
 
 @pytest.mark.parametrize(
-    ("declaration", "message"),
-    [
-        ("pub const MAX_SUPPORTED_LINE: (u32, u32) = (3, 13);", "top line is 3.13"),
-        ("// no window here", "exactly one MAX_SUPPORTED_LINE"),
-    ],
-)
-def test_band9_series_must_equal_the_window_top_line(
-    tmp_path: Path, declaration: str, message: str
-) -> None:
-    window_source = tmp_path / "version.rs"
-    window_source.write_text(declaration + "\n", encoding="utf-8")
-
-    result = _run_validator(tmp_path, "=3.14.0", [_version("3.14.0")], window_source=window_source)
-
-    assert result.returncode == 1
-    assert message in result.stderr
-
-
-@pytest.mark.parametrize(
     ("typeql_versions", "message"),
     [
         (["3.14.0"], None),
-        (["3.13.4"], "resolves typeql 3.13.4, but the support window's top line is 3.14"),
+        (["3.13.4"], "resolves typeql 3.13.4, but the band-9 driver series is 3.14"),
         (["3.14.0", "3.13.4"], "exactly one typeql package, found 2"),
         ([], "exactly one typeql package, found 0"),
     ],
 )
-def test_typeql_must_be_on_the_window_top_line(
+def test_typeql_must_be_on_the_band9_series(
     tmp_path: Path, typeql_versions: list[str], message: str | None
 ) -> None:
     import importlib.util

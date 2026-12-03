@@ -159,11 +159,11 @@ def plan_authority_from_schema_authority(
 
 # Version gate — SSOT in crates/core/src/version.rs, re-exported here.
 def min_supported_version() -> str:
-    """Return the minimum supported TypeDB version as ``"3.13.0"``."""
+    """Return the minimum supported TypeDB version as ``"3.14.0"``."""
     ...
 
 def max_supported_line() -> str:
-    """Return the maximum supported TypeDB line as ``"major.minor"`` (e.g. ``"3.14"``)."""
+    """Return the maximum supported TypeDB line as ``"major.minor"`` (e.g. ``"3.16"``)."""
     ...
 
 def band(version: str) -> int | None:
