@@ -250,7 +250,7 @@ def with_race_evidence(name: str, result: dict) -> dict:
         r["staged"] = terminal + r["conflicts"]
         refused = r["answer"][0] == "failure"
         # A buyer refused at the shelf rolls back before writing the order.
-        sent = writes[:2] if refused else writes
+        sent = writes[:-1] if refused else writes
         for _ in range(terminal):
             r["commits"].append({"writes": sent, "outcome": "error" if refused else "ok"})
             exchanges.append("query_model_exactly_one" if refused else "ok")
@@ -739,12 +739,13 @@ def test_each_racer_must_fire_its_own_plan(route: str, fault: str, message: str)
     assert problems["python"] == f"round 1: iris (python): {message}"
 
 
-def test_a_refused_buyer_cannot_skip_a_statement_before_the_refusal() -> None:
+@pytest.mark.parametrize("sent", [["pay"], ["pay", "order"], ["pay", "take", "order"]])
+def test_a_refused_buyer_sends_exactly_the_payment_and_the_take(sent: list[str]) -> None:
     reports = {sdk: shop_report(sdk) for sdk in COMPARE.BINDINGS}
     racers = reports["python"]["scenarios"][CHECKOUT]["direct"]["1"]["racers"]
     racer = next(r for r in racers if r["sdk"] == "python" and r["answer"][0] == "failure")
-    paid, taken, ordered = (COMPARE.shop_shape(p) for p in racer["plans"])
-    racer["commits"][-1]["writes"] = [paid, ordered]
+    shapes = dict(zip(("pay", "take", "order"), map(COMPARE.shop_shape, racer["plans"])))
+    racer["commits"][-1]["writes"] = [shapes[statement] for statement in sent]
     problems = COMPARE.race_problems(
         CHECKOUT, STORIES[CHECKOUT], SHOP_PLANS[CHECKOUT], reports, "direct"
     )

@@ -362,8 +362,8 @@ def check_direct_commits(racer: dict, shapes: list[str], packing: bool) -> None:
     refused = racer["answer"][0] == "failure"
     for commit in commits:
         writes = commit["writes"]
-        # A refused statement rolls back before the statements after it are sent.
-        sent = shapes[: len(writes)] if refused and "conflict" not in commit else shapes
+        # A refused checkout pays, finds no unit to take and never writes the order.
+        sent = shapes[:-1] if refused and "conflict" not in commit else shapes
         if not writes or writes != sent:
             raise ValueError("provider results do not match the expected statements")
         if "conflict" in commit:

@@ -113,8 +113,8 @@ reconciles orders, stock and charges against the fixture’s raw reads.
 On the direct route, the comparer reads participation from each racer’s own
 process trace and takes the binding’s word for the conflict code. No server
 attests to either. Each provider result, including a zero-row write, must
-carry the expected statement’s fingerprint. A refused attempt ends at the
-statement that refused: it rolls back before the statements after it are sent.
+carry the expected statement’s fingerprint. A refused checkout attempt sends
+exactly the payment and the take: it rolls back before the order is written.
 On each retry the direct trace must
 show a failed commit followed by a fresh execution. The highest retry number
 plus one gives the peak attempts per claim (one with no retries), bounded at 21.
