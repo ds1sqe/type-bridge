@@ -260,9 +260,9 @@
       "race": true,
       "given": "Twenty open orders have distinct placement times. Eight packers are ready.",
       "when": "Each packer claims the oldest open order until none remains.",
-      "then": "Each order goes to one packer.",
-      "claim": "An order can be claimed exactly once.",
-      "fails_if": "An order is answered twice, disappears unanswered or remains on the shelf.",
+      "then": "Each order goes to one packer, and each packer’s orders get newer with every claim.",
+      "claim": "An order can be claimed exactly once, and a packer always takes the oldest open order.",
+      "fails_if": "An order is answered twice, disappears unanswered or remains on the shelf, or a packer takes an order older than one it took before.",
       "givens": [
         [
           "match $buyer isa account, has account-id \"danial\";",

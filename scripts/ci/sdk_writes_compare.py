@@ -311,6 +311,7 @@ def packing_round(story: dict, result: dict) -> str | None:
                 pass
             case invalid:
                 return f"{packer} returned an invalid model answer: {invalid!r}"
+        previous = None
         for raw, model in zip(racer["answer"][1], models, strict=True):
             key = model["key"]
             if key in owners:
@@ -322,7 +323,11 @@ def packing_round(story: dict, result: dict) -> str | None:
                 != canonical_json_bytes(order_model(orders[key], deleted=True))
             ):
                 return f"{packer}'s answer for {key} differs from the open order"
+            # Every order older than a claimed one was already gone, so the next is newer.
+            if previous and orders[key]["placed-at"] <= orders[previous]["placed-at"]:
+                return f"{packer} ({racer['sdk']}) took {key} after the newer {previous}"
             owners[key] = packer
+            previous = key
         if racer["stopped"] != ["models", []]:
             return f"{packer} stopped with {racer['stopped']!r}"
     if missing := sorted(orders.keys() - owners.keys()):

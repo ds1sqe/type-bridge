@@ -331,10 +331,11 @@ def packer_round(cast: list[tuple[str, str]]) -> dict[str, Any]:
             key = f"{day}-{meal}"
             iid = f"iid-of-{key}"
             keys[iid] = key
-            before["orders"].append(dict(raw, iid=iid, order=key))
+            placed_at = f"2026-12-02T09:{index:02}:00"
+            before["orders"].append(dict(raw, iid=iid, order=key, **{"placed-at": placed_at}))
             snapshot = copy.deepcopy(model)
             snapshot.update(iid=iid, deleted=True)
-            snapshot["fields"]["order-id"] = key
+            snapshot["fields"].update({"order-id": key, "placed-at": placed_at})
             racers[index % len(racers)]["answer"][1].append(snapshot)
             index += 1
     return with_race_evidence(
@@ -521,6 +522,19 @@ def test_a_proxy_packer_that_drops_an_answer_is_named(tmp_path: Path) -> None:
         COMPARE.compare_reports(write(tmp_path, reports), live=True)
     message = "round 1: danial (python): made 4 claims but reported 3 answers"
     assert f"{PACKERS} python proxy 3.13.6: FAIL ({message})" in str(error.value)
+
+
+def test_a_packer_must_take_older_orders_first() -> None:
+    reports = {sdk: shop_report(sdk) for sdk in COMPARE.BINDINGS}
+    packer = reports["python"]["scenarios"][PACKERS]["direct"]["1"]["racers"][0]
+    claims = packer["answer"][1]
+    claims.reverse()
+    newest, older = (claim["fields"]["order-id"] for claim in claims[:2])
+    problems = COMPARE.race_problems(
+        PACKERS, STORIES[PACKERS], SHOP_PLANS[PACKERS], reports, "direct"
+    )
+    took = f"{packer['packer']} (python) took {older} after the newer {newest}"
+    assert problems["python"] == f"round 1: {took}"
 
 
 def match_c_key_lookup_exactly(report: dict[str, Any]) -> None:

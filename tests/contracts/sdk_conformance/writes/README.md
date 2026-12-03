@@ -133,8 +133,9 @@ SDK-rounds across 16 healthy runs.
 
 Eight packers each claim the oldest open order until an empty answer or
 a terminal error. The first claim waits for release. In a valid round each
-returned model matches a distinct raw order, all twenty orders are gone, and
-balances and stock are unchanged.
+returned model matches a distinct raw order, each packer’s orders rise in
+placement time, all twenty orders are gone, and balances and stock are
+unchanged.
 
 Python and TypeScript run B-bay’s shelf delete, which checks today’s refusal
 and the unchanged shelf, and Noor’s unstocked Item delete, which answers each
