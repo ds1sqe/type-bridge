@@ -129,10 +129,11 @@ enters, with a conflict from one of its own racers or, in a two-racer round,
 from either racer. In every proxy round the racers’ conflict counts must add
 up to the proxy log’s `STC2` count. Requiring every round would fail healthy runs because an SDK’s racers
 can all win or be refused without a conflict, as happened in about 1 in 6,000
-SDK-rounds across 16 healthy runs.
+SDK-rounds across 16 healthy runs. When an SDK has two racers in a round, the
+rule is per SDK, so one of the two may not conflict in that round.
 
-Eight packers each claim the oldest open order until an empty answer or
-a terminal error. The first claim waits for release. In a valid round each
+Eight packers each claim the oldest open order until an empty answer.
+The first claim waits for release. In a valid round each
 returned model matches a distinct raw order, each packer’s orders rise in
 placement time, all twenty orders are gone, and balances and stock are
 unchanged.
