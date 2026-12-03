@@ -2019,9 +2019,15 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         );
-        type_bridge_orm::ensure_database_exists(&address, &name, &username, &password, options)
-            .await
-            .unwrap();
+        type_bridge_orm::ensure_database_exists(
+            &address,
+            &name,
+            &username,
+            &password,
+            options.clone(),
+        )
+        .await
+        .unwrap();
         let database = std::sync::Arc::new(
             Database::connect_with_options(&address, &name, &username, &password, options)
                 .await

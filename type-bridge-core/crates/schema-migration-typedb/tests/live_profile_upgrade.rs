@@ -79,7 +79,7 @@ async fn connect(name: &str) -> Arc<Database> {
     if let Ok(port) = env::var("TYPEDB_HTTP_PORT") {
         options.http_port = port.parse().expect("TYPEDB_HTTP_PORT must be a u16");
     }
-    type_bridge_orm::ensure_database_exists(&address, name, &username, &password, options)
+    type_bridge_orm::ensure_database_exists(&address, name, &username, &password, options.clone())
         .await
         .expect("create isolated database");
     let database = Database::connect_with_options(&address, name, &username, &password, options)

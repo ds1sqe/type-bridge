@@ -22,7 +22,7 @@ impl MatchProgram {
         let mut steps = self
             .probes
             .iter()
-            .map(|plan| ExplainedStep::bound_for(plan.local(), inspector))
+            .map(|plan| ExplainedStep::bound_for(plan.local(), inspector.clone()))
             .collect::<Result<Vec<_>, _>>()?;
         if let Some(selected) = &self.selected {
             steps.extend(selected.explain_steps(inspector)?);
@@ -33,7 +33,7 @@ impl MatchProgram {
             steps.push(ExplainedStep::Conditional {
                 condition: serde_json::json!({"kind":"candidate_intersection_empty", "source_steps":sources}),
                 known: None,
-                when_true: vec![ExplainedStep::Scope { steps: on_miss.explain_steps(inspector)? }],
+                when_true: vec![ExplainedStep::Scope { steps: on_miss.explain_steps(inspector.clone())? }],
                 when_false: vec![ExplainedStep::native_template(on_hit.local(), self.authority.declared(), serde_json::json!({"kind":"candidate_intersection_iids","source_steps":sources,"input":on_hit.local().inputs().first().map(|input|input.public_name().as_str())}), inspector)?],
             });
         }

@@ -2526,7 +2526,7 @@ impl Transaction {
                         let mut owned = OwnedTransaction::from_eager(EagerTransaction::new(
                             ops,
                             kind.into(),
-                            server_version,
+                            server_version.clone(),
                         ));
                         // The program's own budget reports precise limits; this
                         // race keeps the commit's cancellation and deadline

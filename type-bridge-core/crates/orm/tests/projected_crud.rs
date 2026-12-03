@@ -3099,7 +3099,8 @@ fn native_manager_future_sizes_stay_bounded() {
         (
             "entity-count",
             size(|| crud.count_entities(&db, &person)),
-            5744,
+            // The server version now carries its pre-release suffix.
+            5784,
         ),
         (
             "entity-insert",

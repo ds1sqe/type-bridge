@@ -799,7 +799,7 @@ pub fn embedded_driver_versions() -> &'static [(u8, &'static str)] {
 /// use type_bridge_typedb_runtime::ConnectOptions;
 /// let _ = ConnectOptions { http_port: 8000, tls: false, server_version: None };
 /// ```
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ConnectOptions {
     /// Port of the TypeDB HTTP API used for the connect-time version probe.
@@ -900,7 +900,7 @@ impl SecureConnectOptions {
     pub fn prepare_transport(&self) -> SecureResult<PreparedSecureConnectOptions> {
         Ok(PreparedSecureConnectOptions {
             http_port: self.http_port,
-            server_version: self.server_version,
+            server_version: self.server_version.clone(),
             required_server_version: None,
             resolved_tls: ResolvedTlsMode::from_configured_path(self.tls_mode.clone())?,
             connection_control: None,
@@ -919,7 +919,7 @@ impl SecureConnectOptions {
     ) -> SecureResult<PreparedSecureConnectOptions> {
         Ok(PreparedSecureConnectOptions {
             http_port: self.http_port,
-            server_version: self.server_version,
+            server_version: self.server_version.clone(),
             required_server_version: None,
             resolved_tls: ResolvedTlsMode::from_validated_physical_path(self.tls_mode.clone())?,
             connection_control: None,
@@ -939,7 +939,7 @@ impl SecureConnectOptions {
     ) -> SecureResult<PreparedSecureConnectOptions> {
         Ok(PreparedSecureConnectOptions {
             http_port: self.http_port,
-            server_version: self.server_version,
+            server_version: self.server_version.clone(),
             required_server_version: None,
             resolved_tls: ResolvedTlsMode::from_captured_custom_root(self.tls_mode.clone(), bytes)?,
             connection_control: None,
@@ -1823,7 +1823,7 @@ where
                 address,
                 username,
                 password,
-                server_version,
+                server_version.clone(),
                 &resolved_tls,
                 &mut meter,
             )
@@ -1846,13 +1846,16 @@ where
 
             match probe_result {
                 Ok(server_version) => {
-                    meter.charge_version_evidence(server_version)?;
-                    require_generated_server_version(server_version, required_server_version)?;
+                    meter.charge_version_evidence(server_version.clone())?;
+                    require_generated_server_version(
+                        server_version.clone(),
+                        required_server_version,
+                    )?;
                     let driver = driver_for_server_version(
                         address,
                         username,
                         password,
-                        server_version,
+                        server_version.clone(),
                         &resolved_tls,
                         &mut meter,
                     )
@@ -2043,7 +2046,7 @@ impl TypeDBRuntime {
         options: ConnectOptions,
     ) -> Result<Self> {
         let (driver, server_version) = gated_driver(address, username, password, options).await?;
-        trace_runtime_connected(address, driver.band(), server_version);
+        trace_runtime_connected(address, driver.band(), server_version.clone());
         Ok(Self {
             driver: Arc::new(driver),
             server_version,
@@ -2063,7 +2066,7 @@ impl TypeDBRuntime {
     ) -> SecureResult<Self> {
         let (driver, server_version) =
             gated_driver_secure(address, username, password, options).await?;
-        trace_runtime_connected(address, driver.band(), server_version);
+        trace_runtime_connected(address, driver.band(), server_version.clone());
         Ok(Self {
             driver: Arc::new(driver),
             server_version,
@@ -2083,7 +2086,7 @@ impl TypeDBRuntime {
     ) -> SecureResult<Self> {
         let (driver, server_version) =
             gated_driver_prepared_secure(address, username, password, options).await?;
-        trace_runtime_connected(address, driver.band(), server_version);
+        trace_runtime_connected(address, driver.band(), server_version.clone());
         Ok(Self {
             driver: Arc::new(driver),
             server_version,
@@ -2095,7 +2098,7 @@ impl TypeDBRuntime {
     /// When this is `None`, callers must use the negotiated driver band rather
     /// than inferring a server version from a failed HTTP probe.
     pub fn server_version(&self) -> Option<core_version::Version> {
-        self.server_version
+        self.server_version.clone()
     }
 
     /// Return whether the connection actually negotiated a driver that can
@@ -3999,7 +4002,7 @@ mod tests {
         const ADDRESS_SENTINEL: &str = "TB_POST_CREDENTIAL_ADDRESS_SECRET";
         let server_version = core_version::Version::new(3, 13, 6);
         let output = capture_traces(|| {
-            trace_version_gate_passed(ADDRESS_SENTINEL, 9, server_version);
+            trace_version_gate_passed(ADDRESS_SENTINEL, 9, server_version.clone());
             trace_runtime_connected(ADDRESS_SENTINEL, 9, Some(server_version));
         });
 
@@ -4030,8 +4033,9 @@ mod tests {
             core_version::Version::new(3, 15, 0),
             core_version::Version::new(4, 0, 0),
         ] {
-            let output =
-                capture_traces(|| trace_runtime_connected("PRIVATE_ENDPOINT", 9, Some(version)));
+            let output = capture_traces(|| {
+                trace_runtime_connected("PRIVATE_ENDPOINT", 9, Some(version.clone()))
+            });
             assert_eq!(
                 output.matches(TRACE_CODE_UNMEASURED_SERVER).count(),
                 1,
@@ -4894,7 +4898,7 @@ mod tests {
             RuntimeAnswerCancellation::default(),
         ));
         direct.charge_statement().unwrap(); // HTTP version probe
-        direct.charge_version_evidence(version).unwrap();
+        direct.charge_version_evidence(version.clone()).unwrap();
         direct.charge_statement().unwrap(); // authoritative band-9 constructor
         direct.admit_connection().unwrap();
         assert_eq!(direct.statements, 2);
@@ -4918,7 +4922,7 @@ mod tests {
             3,
             RuntimeAnswerCancellation::default(),
         ));
-        bytes.charge_version_evidence(version).unwrap();
+        bytes.charge_version_evidence(version.clone()).unwrap();
         assert!(matches!(
             bytes.charge_version_evidence(version),
             Err(RuntimeError::AnswerLimit {
@@ -5079,6 +5083,7 @@ mod tests {
                 .expect("generated profiles map to measured releases");
             let probe_calls = Arc::new(AtomicUsize::new(0));
             let observed_calls = Arc::clone(&probe_calls);
+            let probed = observed.clone();
             let result = gated_driver_prepared_with_probe(
                 "not a provider endpoint and must not reach address parsing",
                 "credential must not be used",
@@ -5092,7 +5097,7 @@ mod tests {
                 .with_generated_package_requirement(release),
                 move |_address, _port, _mode| {
                     observed_calls.fetch_add(1, Ordering::AcqRel);
-                    Ok(observed)
+                    Ok(probed.clone())
                 },
             )
             .await;
@@ -5638,6 +5643,7 @@ mod tests {
         for patch in [0, 5, 99] {
             let version = core_version::Version::new(3, 11, patch);
             for declared in [false, true] {
+                let probed = version.clone();
                 let result = gated_driver_with_probe(
                     "invalid grpc address",
                     "admin",
@@ -5645,11 +5651,11 @@ mod tests {
                     ConnectOptions {
                         http_port: 9123,
                         tls: false,
-                        server_version: declared.then_some(version),
+                        server_version: declared.then_some(version.clone()),
                     },
                     move |_address, _port, _tls| {
                         assert!(!declared, "exact declarations skip HTTP discovery");
-                        Ok(version)
+                        Ok(probed.clone())
                     },
                 )
                 .await;

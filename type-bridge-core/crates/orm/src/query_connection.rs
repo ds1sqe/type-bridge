@@ -945,6 +945,8 @@ impl ProxyQueryConnection {
 /// Retained connection target for generated native manager handles.
 /// Cloning shares the connection or transaction owner without copying schema state.
 #[doc(hidden)]
+// One short-lived handle per call; boxing the context buys nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone)]
 pub enum OwnedQueryTarget {
     /// An owned direct connection handle.

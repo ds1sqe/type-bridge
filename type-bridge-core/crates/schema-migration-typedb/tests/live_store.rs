@@ -66,16 +66,34 @@ async fn databases() -> (Arc<Database>, Arc<Database>) {
         .as_nanos();
     let managed_name = format!("{database}_{}_{unique:x}", std::process::id());
     let journal_name = derived_journal_database_name(&managed_name);
-    type_bridge_orm::ensure_database_exists(&address, &managed_name, &username, &password, options)
-        .await
-        .expect("create isolated managed database");
-    type_bridge_orm::ensure_database_exists(&address, &journal_name, &username, &password, options)
-        .await
-        .expect("create isolated journal database");
+    type_bridge_orm::ensure_database_exists(
+        &address,
+        &managed_name,
+        &username,
+        &password,
+        options.clone(),
+    )
+    .await
+    .expect("create isolated managed database");
+    type_bridge_orm::ensure_database_exists(
+        &address,
+        &journal_name,
+        &username,
+        &password,
+        options.clone(),
+    )
+    .await
+    .expect("create isolated journal database");
     let managed = Arc::new(
-        Database::connect_with_options(&address, &managed_name, &username, &password, options)
-            .await
-            .expect("connect isolated managed database"),
+        Database::connect_with_options(
+            &address,
+            &managed_name,
+            &username,
+            &password,
+            options.clone(),
+        )
+        .await
+        .expect("connect isolated managed database"),
     );
     let journal = Arc::new(
         Database::connect_with_options(&address, &journal_name, &username, &password, options)

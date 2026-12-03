@@ -2149,7 +2149,7 @@ mod tests {
         }
 
         fn server_version(&self) -> Option<Version> {
-            self.server
+            self.server.clone()
         }
 
         fn close_connection(&self) -> Result<(), OrmError> {
@@ -2232,7 +2232,7 @@ mod tests {
         let managed = Arc::new(Database::with_backend_authority(
             Box::new(NoIoRunnerBackend {
                 calls: Arc::clone(&calls),
-                server,
+                server: server.clone(),
             }),
             "managed",
             managed_authority,

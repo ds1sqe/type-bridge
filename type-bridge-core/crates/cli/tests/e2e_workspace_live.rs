@@ -840,12 +840,18 @@ async fn completed_legacy_history_then_evolve_live() {
     let journal_name = type_bridge_schema_migration_typedb::derived_journal_database_name(&primary);
     let options = connect_options(&http_port);
     for name in [&primary, &journal_name] {
-        type_bridge_orm::ensure_database_exists(&address, name, &username, &password, options)
-            .await
-            .unwrap();
+        type_bridge_orm::ensure_database_exists(
+            &address,
+            name,
+            &username,
+            &password,
+            options.clone(),
+        )
+        .await
+        .unwrap();
     }
     let managed = std::sync::Arc::new(
-        Database::connect_with_options(&address, &primary, &username, &password, options)
+        Database::connect_with_options(&address, &primary, &username, &password, options.clone())
             .await
             .unwrap(),
     );

@@ -252,7 +252,7 @@ impl DriverBackend for VersionedBackend {
     }
 
     fn server_version(&self) -> Option<Version> {
-        self.server_version
+        self.server_version.clone()
     }
 
     fn supports_given_rows(&self) -> bool {

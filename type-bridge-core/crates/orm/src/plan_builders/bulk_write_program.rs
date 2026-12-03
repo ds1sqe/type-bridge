@@ -62,11 +62,11 @@ impl WriteProgram {
         match self {
             Self::Compact(plans) => plans
                 .iter()
-                .map(|plan| ExplainedStep::bound_for(plan.local(), inspector))
+                .map(|plan| ExplainedStep::bound_for(plan.local(), inspector.clone()))
                 .collect(),
             Self::Sequential(plans) => plans
                 .iter()
-                .map(|(plan, _)| ExplainedStep::bound_for(plan.local(), inspector))
+                .map(|(plan, _)| ExplainedStep::bound_for(plan.local(), inspector.clone()))
                 .collect(),
             Self::Static(program) => program.explain_steps(inspector),
             Self::Split(program) => program.explain_steps(inspector),
@@ -76,7 +76,7 @@ impl WriteProgram {
                 .iter()
                 .map(|program| {
                     Ok(ExplainedStep::Scope {
-                        steps: program.explain_steps(inspector)?,
+                        steps: program.explain_steps(inspector.clone())?,
                     })
                 })
                 .collect(),
@@ -586,7 +586,8 @@ impl SplitProgram {
             match step {
                 Step::Ready(step) => {
                     let index = steps.len();
-                    let explanation = ExplainedStep::bound_for(step.plan.local(), inspector)?;
+                    let explanation =
+                        ExplainedStep::bound_for(step.plan.local(), inspector.clone())?;
                     steps.push(if step.reference_guard || step.reference_resolution.is_some() {
                         ExplainedStep::Guard {
                             condition: serde_json::json!({"kind":"reference_identity_evidence", "on_failure":"refuse_before_next_step"}),
@@ -606,7 +607,7 @@ impl SplitProgram {
                         plan.local(),
                         self.authority.declared(),
                         serde_json::json!({"kind":"target_identity", "source_step":source,"input":"target_iid"}),
-                        inspector,
+                        inspector.clone(),
                     )?;
                     steps.push(if optional { ExplainedStep::Conditional {
                         condition: serde_json::json!({"kind":"target_identity_present", "source_step":source}),

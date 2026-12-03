@@ -354,7 +354,7 @@ impl ReferenceProgram {
         let mut steps = self
             .lookups
             .iter()
-            .map(|(plan, _)| ExplainedStep::bound_for(plan.local(), inspector))
+            .map(|(plan, _)| ExplainedStep::bound_for(plan.local(), inspector.clone()))
             .collect::<Result<Vec<_>, _>>()?;
         if let Some(body) = &self.body {
             steps.push(ExplainedStep::Scope {

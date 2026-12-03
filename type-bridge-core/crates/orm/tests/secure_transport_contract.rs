@@ -13,7 +13,7 @@ fn boolean_options_adapt_with_extensible_public_struct() {
     let mut released = ConnectOptions::default();
     released.http_port = 8443;
     released.tls = true;
-    let copied = released;
+    let copied = released.clone();
     let secure = SecureConnectOptions::from(released);
     let ConnectOptions {
         http_port,

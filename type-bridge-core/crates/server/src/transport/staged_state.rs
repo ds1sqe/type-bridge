@@ -818,7 +818,7 @@ mod tests {
         }
 
         fn server_version(&self) -> Option<type_bridge_core_lib::version::Version> {
-            Some(self.server_version)
+            Some(self.server_version.clone())
         }
 
         // A regression that exports fails loudly as well as by count.

@@ -47,7 +47,7 @@ async fn grpc_only_requires_an_exact_version_declaration_live() {
             let mut options = ConnectOptions::default();
             options.http_port = http_port;
             options.tls = false;
-            options.server_version = Some(expected_version);
+            options.server_version = Some(expected_version.clone());
             options
         }),
     )

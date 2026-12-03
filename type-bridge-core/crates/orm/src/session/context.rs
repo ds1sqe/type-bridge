@@ -150,7 +150,7 @@ impl TransactionContextMutationLease {
     pub(crate) fn plan_inspector(&self) -> crate::execution_program::PlanInspector {
         crate::execution_program::PlanInspector::Native {
             supports_given: self.given_stage,
-            version: self.server_version,
+            version: self.server_version.clone(),
         }
     }
 
@@ -167,7 +167,7 @@ impl TransactionContextMutationLease {
         &self,
         plan: &type_bridge_contract::query_plan::QueryPlan,
     ) -> Result<()> {
-        crate::query_plan_exec::check_provider(plan, self.server_version)
+        crate::query_plan_exec::check_provider(plan, self.server_version.clone())
             .map_err(crate::query_plan_exec::plan_diagnostic_error)
     }
 
@@ -213,7 +213,7 @@ impl TransactionContextMutationLease {
             ));
         }
         for plan in program.plans() {
-            crate::query_plan_exec::check_provider(plan, self.server_version)
+            crate::query_plan_exec::check_provider(plan, self.server_version.clone())
                 .map_err(crate::query_plan_exec::plan_diagnostic_error)?;
         }
         let supports_given = self.transaction()?.supports_given_rows();
@@ -386,7 +386,8 @@ impl TransactionContext {
         let given_transport = inner
             .provider_ref()
             .is_ok_and(|provider| provider.supports_given_rows());
-        let given_stage = super::database::given_stage_supported(server_version, given_transport);
+        let given_stage =
+            super::database::given_stage_supported(server_version.clone(), given_transport);
         Self {
             owns_lifecycle: true,
             migration_controls: None,
@@ -483,7 +484,7 @@ impl TransactionContext {
             inner,
             phase: MutationLeasePhase::PreDispatch,
             exact_failure: None,
-            server_version: self.server_version,
+            server_version: self.server_version.clone(),
             given_stage: self.given_stage,
         })
     }
@@ -594,7 +595,7 @@ impl TransactionContext {
         &self,
         plan: &type_bridge_contract::query_plan::QueryPlan,
     ) -> Result<crate::session::staged::StagedQuery> {
-        crate::query_plan_exec::check_provider(plan, self.server_version)
+        crate::query_plan_exec::check_provider(plan, self.server_version.clone())
             .map_err(plan_diagnostic_error)?;
         let supports_given = self.supports_given_stage().await?;
         let query = crate::query_plan_exec::prepare_statement(plan, supports_given, true)
@@ -799,7 +800,7 @@ impl TransactionContext {
     }
 
     pub(crate) fn server_version(&self) -> Option<Version> {
-        self.server_version
+        self.server_version.clone()
     }
 
     /// The transaction type.
@@ -811,7 +812,7 @@ impl TransactionContext {
         if self.tx_type == TxType::Schema {
             crate::_schema::annotations::check_schema_annotation_support(
                 typeql,
-                self.server_version,
+                self.server_version.clone(),
             )?;
         }
         Ok(())
@@ -915,7 +916,7 @@ impl TransactionContext {
                 .into());
             }
             for plan in stack.plans() {
-                crate::query_plan_exec::check_provider(plan, self.server_version)
+                crate::query_plan_exec::check_provider(plan, self.server_version.clone())
                     .map_err(plan_diagnostic_error)?;
             }
             limits
@@ -941,7 +942,7 @@ impl TransactionContext {
                         inner,
                         phase: MutationLeasePhase::PreDispatch,
                         exact_failure: None,
-                        server_version: self.server_version,
+                        server_version: self.server_version.clone(),
                         given_stage: self.given_stage,
                     };
                     let given = lease.transaction()?.supports_given_rows();
@@ -1151,7 +1152,7 @@ impl Clone for TransactionContext {
             inner: Arc::clone(&self.inner),
             tx_type: self.tx_type,
             match_capabilities: self.match_capabilities.clone(),
-            server_version: self.server_version,
+            server_version: self.server_version.clone(),
             given_stage: self.given_stage,
             given_transport: self.given_transport,
             execution_identity: self.execution_identity.clone(),

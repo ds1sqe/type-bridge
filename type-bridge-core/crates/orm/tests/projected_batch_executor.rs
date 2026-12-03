@@ -160,7 +160,7 @@ impl DriverBackend for RecordingBackend {
     }
 
     fn server_version(&self) -> Option<Version> {
-        self.version
+        self.version.clone()
     }
 
     fn supports_given_rows(&self) -> bool {
@@ -4220,7 +4220,8 @@ async fn manager_read_inspection_keeps_owned_and_borrowed_provider_transport() {
             .into_iter()
             .flat_map(|version| {
                 [false, true].into_iter().flat_map(move |given| {
-                    [false, true].map(move |borrowed| (version, given, borrowed))
+                    let version = version.clone();
+                    [false, true].map(move |borrowed| (version.clone(), given, borrowed))
                 })
             })
     {
@@ -4232,7 +4233,7 @@ async fn manager_read_inspection_keeps_owned_and_borrowed_provider_transport() {
         let database = Database::with_backend(
             Box::new(RecordingBackend {
                 state: Arc::clone(&state),
-                version,
+                version: version.clone(),
                 given,
                 commit: CommitBehavior::Success,
             }),
@@ -4455,7 +4456,7 @@ async fn native_filtered_inspection_matches_request_byte_admission() {
                 Default::default(),
             )
         };
-        let (database, state) = fixture(vec![], version, true, CommitBehavior::Success);
+        let (database, state) = fixture(vec![], version.clone(), true, CommitBehavior::Success);
         let target = QueryTarget::Database(&database);
         let executor = ProjectedManagerFilterExecutor::new(&installed);
         let (inspected, executed) = if update {
@@ -4673,7 +4674,7 @@ async fn execution_diagnostic_matrix() {
                     }
                     let (database, state) = fixture(
                         vec![Response::Error("matrix refusal")],
-                        version,
+                        version.clone(),
                         given,
                         CommitBehavior::Success,
                     );
@@ -4725,7 +4726,7 @@ async fn execution_diagnostic_matrix() {
             }
             let (database, state) = fixture(
                 vec![Response::Error("matrix refusal")],
-                version,
+                version.clone(),
                 given,
                 CommitBehavior::Success,
             );
@@ -4793,7 +4794,7 @@ async fn execution_diagnostic_matrix_additional_paths() {
                     let database = Database::with_backend(
                         Box::new(RecordingBackend {
                             state: Arc::clone(&state),
-                            version,
+                            version: version.clone(),
                             given,
                             commit: CommitBehavior::Success,
                         }),
@@ -5010,7 +5011,7 @@ async fn execution_diagnostic_matrix_native_budgets() {
                 let database = Database::with_backend(
                     Box::new(RecordingBackend {
                         state: Arc::clone(&state),
-                        version,
+                        version: version.clone(),
                         given,
                         commit: CommitBehavior::Success,
                     }),

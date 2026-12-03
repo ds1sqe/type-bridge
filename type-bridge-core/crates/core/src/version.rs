@@ -62,12 +62,16 @@ use serde::{Deserialize, Serialize};
 // Version struct
 // ---------------------------------------------------------------------------
 
-/// A three-component TypeDB version number (`major.minor.patch`).
+/// A TypeDB version number (`major.minor.patch`, with an optional
+/// pre-release suffix such as `-rc0`).
 ///
-/// Supports both two-component (`"3.13"` → `patch = 0`) and three-component
-/// (`"3.13.6"`) string representations.  Pre-release / build suffixes are
-/// **not** accepted — `FromStr` is intentionally strict.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+/// Supports the two-component shorthand (`"3.13"` → `patch = 0`), the
+/// three-component form (`"3.13.6"`) and a three-component form with a
+/// SemVer pre-release suffix (`"3.16.0-rc0"`).  The suffix is kept so the
+/// version prints as the server reported it; a pre-release belongs to its
+/// line, and the window, profile and band lookups read only the numbers.
+/// Ordering compares the numbers first, so `3.16.0-rc0 >= 3.16.0`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Version {
     /// Major version component.
     pub major: u32,
@@ -75,22 +79,30 @@ pub struct Version {
     pub minor: u32,
     /// Patch version component.
     pub patch: u32,
+    /// Pre-release suffix without its leading `-` (`rc0` in `3.16.0-rc0`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre: Option<Box<str>>,
 }
 
 impl Version {
-    /// Construct a `Version` from its three components.
+    /// Construct a release `Version` from its three components.
     pub const fn new(major: u32, minor: u32, patch: u32) -> Self {
         Self {
             major,
             minor,
             patch,
+            pre: None,
         }
     }
 }
 
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
+        match &self.pre {
+            Some(pre) => write!(f, "-{pre}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -99,10 +111,29 @@ impl FromStr for Version {
 
     /// Parse a version string.
     ///
-    /// Accepts `"major.minor.patch"` and the two-component shorthand
-    /// `"major.minor"` (patch defaults to `0`).  Any other form — including
-    /// pre-release or build suffixes — is rejected.
+    /// Accepts `"major.minor.patch"`, the two-component shorthand
+    /// `"major.minor"` (patch defaults to `0`), and `"major.minor.patch-pre"`
+    /// where `pre` is a SemVer pre-release: dot-separated, non-empty
+    /// identifiers of ASCII letters, digits and `-`.  Any other form —
+    /// including build metadata (`+...`) — is rejected.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if let Some((release, pre)) = s.split_once('-') {
+            let valid_pre = pre.split('.').all(|identifier| {
+                !identifier.is_empty()
+                    && identifier
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            });
+            return match release.parse::<Version>() {
+                Ok(version) if valid_pre && release.split('.').count() == 3 => Ok(Version {
+                    pre: Some(pre.into()),
+                    ..version
+                }),
+                _ => Err(VersionError::Parse(format!(
+                    "invalid version string: {s:?}"
+                ))),
+            };
+        }
         let parts: Vec<&str> = s.split('.').collect();
         match parts.as_slice() {
             [maj, min] => {
@@ -237,7 +268,10 @@ impl GeneratedPackageRelease {
     /// The newest measured server release, the one a fresh lane runs.
     #[must_use]
     pub fn server(self) -> Version {
-        *self.servers.last().expect("every profile admits a server")
+        self.servers
+            .last()
+            .expect("every profile admits a server")
+            .clone()
     }
 
     /// Every measured patch floor, oldest first.
@@ -355,13 +389,13 @@ pub fn check_supported(driver: &Version, server: &Version) -> Result<(), Version
     if !window_contains(driver) {
         return Err(VersionError::Unsupported {
             component: "driver",
-            found: *driver,
+            found: driver.clone(),
         });
     }
     if !window_contains(server) {
         return Err(VersionError::Unsupported {
             component: "server",
-            found: *server,
+            found: server.clone(),
         });
     }
 
@@ -372,8 +406,8 @@ pub fn check_supported(driver: &Version, server: &Version) -> Result<(), Version
         // In-window but rejected (or unmapped — should not occur for any
         // currently-published TypeDB version; fail safe as a mismatch).
         _ => Err(VersionError::BandMismatch {
-            driver: *driver,
-            server: *server,
+            driver: driver.clone(),
+            server: server.clone(),
             driver_band: driver_band.unwrap_or(0),
             server_band: band(server).unwrap_or(0),
         }),
@@ -404,7 +438,7 @@ pub fn check_server_supported(server: &Version, embedded_bands: &[u8]) -> Result
     if !window_contains(server) {
         return Err(VersionError::Unsupported {
             component: "server",
-            found: *server,
+            found: server.clone(),
         });
     }
 
@@ -413,7 +447,7 @@ pub fn check_server_supported(server: &Version, embedded_bands: &[u8]) -> Result
         // Defensive: every admitted version maps to a measured band set.
         return Err(VersionError::Unsupported {
             component: "server",
-            found: *server,
+            found: server.clone(),
         });
     }
 
@@ -421,7 +455,9 @@ pub fn check_server_supported(server: &Version, embedded_bands: &[u8]) -> Result
         Ok(())
     } else {
         // In-window, mapped, but this build embeds no driver the server accepts.
-        Err(VersionError::EmbeddedUnavailable { server: *server })
+        Err(VersionError::EmbeddedUnavailable {
+            server: server.clone(),
+        })
     }
 }
 
@@ -478,7 +514,7 @@ pub fn check_feature_supported(feature: Feature, server: &Version) -> Result<(),
     if (server.major, server.minor) < (required.major, required.minor) {
         return Err(VersionError::FeatureUnsupported {
             feature: feature.name(),
-            server: *server,
+            server: server.clone(),
             required,
             remediation: feature.remediation(),
         });
@@ -2144,9 +2180,75 @@ mod tests {
     }
 
     #[test]
-    fn parse_error_on_prerelease() {
-        // Strict — pre-release suffix is not accepted.
-        assert!("3.13.6-alpha".parse::<Version>().is_err());
+    fn parse_prerelease_keeps_suffix_and_line() {
+        for (text, minor, pre) in [
+            ("3.16.0-rc0", 16, "rc0"),
+            ("3.16.0-rc1", 16, "rc1"),
+            ("3.0.0-alpha-9", 0, "alpha-9"),
+            ("3.16.0-rc.1", 16, "rc.1"),
+        ] {
+            let v: Version = text.parse().unwrap();
+            assert_eq!((v.major, v.minor, v.patch), (3, minor, 0));
+            assert_eq!(v.pre.as_deref(), Some(pre));
+            assert_eq!(v.to_string(), text);
+        }
+        assert!("3.16.0-rc0".parse::<Version>().unwrap() >= Version::new(3, 16, 0));
+        assert_ne!(
+            "3.16.0-rc0".parse::<Version>().unwrap(),
+            Version::new(3, 16, 0)
+        );
+    }
+
+    #[test]
+    fn parse_error_on_malformed_prerelease() {
+        for text in [
+            "3.16.x",
+            "3.16.0-",
+            "3.16.0-rc0.",
+            "3.16.0-rc..1",
+            "3.16.0-rc_0",
+            "3.16.0-rc 0",
+            "3.16.0-rc0+build",
+            "3.16.0+build",
+            "3.16-rc0",
+            "-rc0",
+            "3.16.0-rc0\n",
+        ] {
+            assert!(text.parse::<Version>().is_err(), "{text:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn prerelease_is_admitted_as_its_line() {
+        let rc: Version = "3.16.0-rc0".parse().unwrap();
+        let release = Version::new(3, 16, 0);
+        assert!(window_contains(&rc));
+        assert!(newer_than_measured(&rc));
+        assert_eq!(semantic_profile_id(&rc), semantic_profile_id(&release));
+        assert_eq!(band(&rc), band(&release));
+        assert_eq!(server_accepted_bands(&rc), server_accepted_bands(&release));
+        assert_eq!(check_server_supported(&rc, &[9]), Ok(()));
+        let release_floor =
+            GeneratedPackageRelease::for_profile(TYPEDB_3_13_SEMANTIC_PROFILE_ID).unwrap();
+        assert!(release_floor.admits(&rc));
+        // A pre-release of the floor release belongs to the floor's line.
+        let floor_rc = Version {
+            pre: Some("rc0".into()),
+            ..MIN_SUPPORTED
+        };
+        assert!(window_contains(&floor_rc));
+    }
+
+    #[test]
+    fn serde_keeps_release_shape_and_round_trips_prerelease() {
+        let release = serde_json::to_value(Version::new(3, 14, 0)).unwrap();
+        assert_eq!(
+            release,
+            serde_json::json!({"major": 3, "minor": 14, "patch": 0})
+        );
+        let rc: Version = "3.16.0-rc0".parse().unwrap();
+        let encoded = serde_json::to_string(&rc).unwrap();
+        assert_eq!(serde_json::from_str::<Version>(&encoded).unwrap(), rc);
     }
 
     #[test]
@@ -3403,6 +3505,13 @@ mod tests {
     fn parse_response_bad_version_string() {
         let json = r#"{"version":"latest"}"#;
         assert!(parse_version_response(json).is_err());
+    }
+
+    #[test]
+    fn parse_response_prerelease() {
+        let json = r#"{"distribution":"TypeDB CE","version":"3.16.0-rc0"}"#;
+        let v = parse_version_response(json).unwrap();
+        assert_eq!(v.to_string(), "3.16.0-rc0");
     }
 
     // -- feature gate ----------------------------------------------------------

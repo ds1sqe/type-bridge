@@ -31,7 +31,7 @@ pub enum ExecutionProgram<'a> {
     },
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum PlanInspector {
     Transport {
         supports_given: bool,
@@ -47,22 +47,22 @@ impl PlanInspector {
         supports_given: true,
     };
 
-    pub(crate) fn check(self, plan: &QueryPlan) -> Result<(), Diagnostic> {
+    pub(crate) fn check(&self, plan: &QueryPlan) -> Result<(), Diagnostic> {
         if let Self::Native { version, .. } = self {
-            crate::query_plan_exec::check_provider(plan, version)?;
+            crate::query_plan_exec::check_provider(plan, version.clone())?;
         }
         Ok(())
     }
 
     pub(crate) fn query(
-        self,
+        &self,
         plan: &QueryPlan,
     ) -> Result<crate::session::staged::StagedQuery, Diagnostic> {
         self.prepare_query(plan, false)
     }
 
     pub(crate) fn prepare_query(
-        self,
+        &self,
         plan: &QueryPlan,
         record_lowering: bool,
     ) -> Result<crate::session::staged::StagedQuery, Diagnostic> {
@@ -71,12 +71,12 @@ impl PlanInspector {
     }
 
     pub(crate) fn render_query(
-        self,
+        &self,
         plan: &QueryPlan,
         record_lowering: bool,
     ) -> Result<crate::session::staged::StagedQuery, Diagnostic> {
         let (Self::Transport { supports_given } | Self::Native { supports_given, .. }) = self;
-        crate::query_plan_exec::prepare_statement(plan, supports_given, record_lowering)
+        crate::query_plan_exec::prepare_statement(plan, *supports_given, record_lowering)
     }
 }
 
@@ -937,7 +937,7 @@ mod tests {
             let result = ExecutionProgram::Bound(std::slice::from_ref(&plan)).explain_for(
                 PlanInspector::Native {
                     supports_given: true,
-                    version,
+                    version: version.clone(),
                 },
             );
             if version == Some(Version::new(3, 14, 0)) {

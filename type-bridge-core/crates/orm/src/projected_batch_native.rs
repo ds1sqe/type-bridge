@@ -616,7 +616,7 @@ impl ProjectedBatchExecutor<'_> {
             .into_iter()
             .map(|rows| {
                 let deletion = plan.native_delete(rows)?;
-                ExplainedStep::bound_for(deletion.local(), inspector).map_err(diagnostic)
+                ExplainedStep::bound_for(deletion.local(), inspector.clone()).map_err(diagnostic)
             })
             .collect::<std::result::Result<Vec<_>, _>>()?;
         ExecutionProgramExplanation::from_steps(steps).map_err(diagnostic)

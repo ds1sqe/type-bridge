@@ -2055,6 +2055,8 @@ enum DynamicWriteOperation {
     Put,
 }
 
+// One short-lived handle per call; boxing the context buys nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone)]
 enum DynamicExecutionTarget<'db> {
     Database(&'db Database),
@@ -2229,7 +2231,7 @@ impl DynamicExecutionTarget<'_> {
             let describe = || {
                 use crate::execution_program::{ExecutionProgramExplanation, ExplainedStep};
                 let inspector = crate::QueryTarget::Transaction(&tx).captured_plan_inspector();
-                let mut explanation = program.explain_for(inspector)?;
+                let mut explanation = program.explain_for(inspector.clone())?;
                 if !checks.is_empty() {
                     let mut steps = vec![ExplainedStep::Scope {
                         steps: explanation.steps,
@@ -2242,7 +2244,10 @@ impl DynamicExecutionTarget<'_> {
                                 "source_step": 0,
                             }),
                             known: None,
-                            when_true: vec![ExplainedStep::bound_for(check.local(), inspector)?],
+                            when_true: vec![ExplainedStep::bound_for(
+                                check.local(),
+                                inspector.clone(),
+                            )?],
                             when_false: vec![],
                         });
                     }

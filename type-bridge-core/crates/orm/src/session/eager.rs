@@ -40,7 +40,7 @@ impl EagerTransaction {
         Self {
             inner: self.inner.take(),
             tx_type: self.tx_type,
-            server_version: self.server_version,
+            server_version: self.server_version.clone(),
             never_commit: self.never_commit,
             plan_rollback_only: self.plan_rollback_only,
         }
@@ -127,7 +127,7 @@ impl EagerTransaction {
         let given = provider.supports_given_rows();
         let mut queries = Vec::with_capacity(plans.len());
         for plan in plans {
-            crate::query_plan_exec::check_provider(plan, self.server_version)
+            crate::query_plan_exec::check_provider(plan, self.server_version.clone())
                 .map_err(crate::query_plan_exec::plan_diagnostic_error)?;
             queries.push(
                 crate::query_plan_exec::prepare_statement(plan, given, true)
@@ -273,7 +273,7 @@ impl EagerTransaction {
         if self.tx_type == TxType::Schema {
             crate::_schema::annotations::check_schema_annotation_support(
                 typeql,
-                self.server_version,
+                self.server_version.clone(),
             )?;
         }
         Ok(())

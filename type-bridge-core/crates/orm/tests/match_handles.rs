@@ -412,7 +412,7 @@ impl DriverBackend for FunctionBackend {
     }
 
     fn server_version(&self) -> Option<type_bridge_core_lib::version::Version> {
-        Some(self.server_version)
+        Some(self.server_version.clone())
     }
 
     fn supports_given_rows(&self) -> bool {

@@ -1958,6 +1958,7 @@ pub struct NodeValidatedMatchResultHandle {
 
 /// Immutable materialization metadata retained while a remote reply is decoded.
 /// A direct target a Promise-returning terminal owns while it runs.
+#[allow(clippy::large_enum_variant)] // One per running call; boxing buys nothing.
 enum DirectTarget {
     Database(Arc<type_bridge_orm::Database>),
     Transaction(type_bridge_orm::TransactionContext),

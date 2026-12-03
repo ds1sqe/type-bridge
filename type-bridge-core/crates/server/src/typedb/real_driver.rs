@@ -175,7 +175,7 @@ mod tests {
             runtime::RuntimeError::UnsupportedVersion(
                 type_bridge_core_lib::version::VersionError::Unsupported {
                     component: "server",
-                    found: version,
+                    found: version.clone(),
                 },
             ),
         ));

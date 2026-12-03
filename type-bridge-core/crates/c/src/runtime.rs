@@ -2531,7 +2531,7 @@ entities:
     impl DatabaseConnector for FakeConnector {
         fn connect(&self, input: DatabaseConnectInput) -> ControlledConnectFuture {
             let state = Arc::clone(&self.state);
-            let version = self.version;
+            let version = self.version.clone();
             Box::pin(async move {
                 check_control(input.deadline, &input.cancellation)?;
                 if input.limits.effective().statement_limit() == 0 {
@@ -2601,7 +2601,7 @@ entities:
         }
 
         fn server_version(&self) -> Option<Version> {
-            Some(self.version)
+            Some(self.version.clone())
         }
 
         fn supports_given_rows(&self) -> bool {
@@ -4636,7 +4636,7 @@ entities:
     fn admitted_version_reporting_does_not_assume_the_current_newest_release() {
         let future = Version::new(3, 15, 0);
         assert_eq!(
-            admitted_server_version(Some(future), |version| *version == future),
+            admitted_server_version(Some(future.clone()), |version| *version == future),
             Some(b"3.15.0".to_vec())
         );
         assert_eq!(admitted_server_version(Some(future), |_| false), None);
@@ -4649,7 +4649,7 @@ entities:
             for config_version in [1, 2] {
                 let state = Arc::new(FakeState::default());
                 state.lacks_given_rows.store(false, Ordering::Release);
-                let mut runtime = runtime(state, observed);
+                let mut runtime = runtime(state, observed.clone());
                 let mut package = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "observed")));
                 let fixture =
                     DatabaseConfigFixture::plaintext(QueryExecutionResourceLimits::default());
