@@ -1491,6 +1491,13 @@ mod tests {
         fn is_open(&self) -> bool {
             true
         }
+        fn schema_text(&self, _: &str) -> BoxFuture<'_, Result<String>> {
+            Box::pin(async {
+                tokio::time::sleep(Duration::from_secs(61)).await;
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok("define entity person;".into())
+            })
+        }
     }
     impl super::super::backend::TransactionOps for SlowRawBackend {
         fn query(&mut self, _: &str) -> BoxFuture<'_, Result<QueryResult>> {
@@ -1524,7 +1531,7 @@ mod tests {
             .introspect()
             .await
             .unwrap();
-        assert_eq!(completed.load(Ordering::SeqCst), 4);
+        assert_eq!(completed.load(Ordering::SeqCst), 2);
 
         let mut tx = db.transaction(
             super::super::staged::TransactionOptions::default()
@@ -1537,6 +1544,6 @@ mod tests {
             "transaction_deadline_exceeded"
         );
         // The legacy mock completes its read; the configured deadline still refuses publication.
-        assert_eq!(completed.load(Ordering::SeqCst), 5);
+        assert_eq!(completed.load(Ordering::SeqCst), 3);
     }
 }

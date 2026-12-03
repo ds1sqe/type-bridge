@@ -1,75 +1,40 @@
 //! Integration tests for the schema IR, diff and read-only introspection.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
 
 use type_bridge_orm::_schema::info::*;
-use type_bridge_orm::session::backend::{BoxFuture, DriverBackend, QueryResult, TransactionOps};
+use type_bridge_orm::session::backend::{BoxFuture, DriverBackend, TransactionOps};
 use type_bridge_orm::*;
 
 #[path = "support/internal.rs"]
 mod internal;
 use internal::*;
 
-// ── Mock backend ────────────────────────────────────────────────────
+// ── Export backend ──────────────────────────────────────────────────
 
-struct MockBackend {
-    responses: Arc<Mutex<Vec<QueryResult>>>,
-}
+/// Answers a schema export and nothing else.
+struct ExportBackend(Option<&'static str>);
 
-impl MockBackend {
-    fn new(responses: Vec<QueryResult>) -> Self {
-        Self {
-            responses: Arc::new(Mutex::new(responses)),
-        }
-    }
-}
-
-impl DriverBackend for MockBackend {
+impl DriverBackend for ExportBackend {
     fn open_transaction(
         &self,
         _database: &str,
         _tx_type: TxType,
     ) -> BoxFuture<'_, std::result::Result<Box<dyn TransactionOps>, OrmError>> {
-        let responses = Arc::clone(&self.responses);
-        Box::pin(
-            async move { Ok(Box::new(MockTransaction { responses }) as Box<dyn TransactionOps>) },
-        )
+        Box::pin(async { Err(OrmError::Connection("no transactions".into())) })
     }
 
     fn is_open(&self) -> bool {
         true
     }
-}
 
-struct MockTransaction {
-    responses: Arc<Mutex<Vec<QueryResult>>>,
-}
-
-impl TransactionOps for MockTransaction {
-    fn query(
-        &mut self,
-        _typeql: &str,
-    ) -> BoxFuture<'_, std::result::Result<QueryResult, OrmError>> {
-        let result = self
-            .responses
-            .lock()
-            .unwrap()
-            .pop()
-            .unwrap_or(QueryResult::Ok);
-        Box::pin(async move { Ok(result) })
-    }
-
-    fn commit(&mut self) -> BoxFuture<'_, std::result::Result<(), OrmError>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn rollback(&mut self) -> BoxFuture<'_, std::result::Result<(), OrmError>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn close(&mut self) -> BoxFuture<'_, std::result::Result<(), OrmError>> {
-        Box::pin(async { Ok(()) })
+    fn schema_text(&self, _database: &str) -> BoxFuture<'_, std::result::Result<String, OrmError>> {
+        let schema = self.0;
+        Box::pin(async move {
+            schema
+                .map(str::to_owned)
+                .ok_or_else(|| OrmError::Connection("schema export failed".into()))
+        })
     }
 }
 
@@ -175,59 +140,21 @@ fn schema_diff_summary_readable() {
 // ── Schema introspection tests ─────────────────────────────────────
 
 #[tokio::test]
-async fn introspect_builds_schema_info() {
-    // Responses are popped LIFO. The introspect method issues queries in order:
-    // 1. attribute types, 2. entity types, 3. per-entity owned attrs,
-    // 4. relation types, 5. per-relation owned attrs, 6. per-relation roles
-    let backend = MockBackend::new(vec![
-        // 6. employment roles (popped last)
-        QueryResult::Documents(vec![
-            serde_json::json!({"role": "employment:employee"}),
-            serde_json::json!({"role": "employer"}),
-        ]),
-        // 5. employment owned attributes
-        QueryResult::Documents(vec![serde_json::json!({"attr": "position"})]),
-        // 4. relation types
-        QueryResult::Documents(vec![serde_json::json!({"name": "employment"})]),
-        // 3. person owned attributes
-        QueryResult::Documents(vec![
-            serde_json::json!({"attr": "name"}),
-            serde_json::json!({"attr": "age"}),
-        ]),
-        // 2. entity types
-        QueryResult::Documents(vec![serde_json::json!({"name": "person"})]),
-        // 1. attribute types (popped first)
-        QueryResult::Documents(vec![
-            serde_json::json!({"name": "name", "value_type": "string"}),
-            serde_json::json!({"name": "age", "value_type": "long"}),
-            serde_json::json!({"name": "position", "value_type": "string"}),
-        ]),
-    ]);
-    let db = Database::with_backend(Box::new(backend), "testdb");
-    let schema = SchemaManager::new(&db);
+async fn introspect_parses_the_schema_export() {
+    let db = Database::with_backend(
+        Box::new(ExportBackend(Some(
+            "define\nattribute name, value string;\n\
+             entity person, owns name, plays employment:employee;\n\
+             relation employment, relates employee;\n",
+        ))),
+        "testdb",
+    );
 
-    let info = schema.introspect().await.unwrap();
+    let info = SchemaManager::new(&db).introspect().await.unwrap();
 
-    // Attribute types
-    assert_eq!(info.attributes.len(), 3);
     assert_eq!(info.attributes["name"].value_type, ValueType::String);
-    assert_eq!(info.attributes["age"].value_type, ValueType::Long);
-    assert_eq!(info.attributes["position"].value_type, ValueType::String);
-
-    // Entity types
-    assert_eq!(info.entities.len(), 1);
-    let person = &info.entities["person"];
-    assert_eq!(person.type_name, "person");
-    assert_eq!(person.owned_attributes.len(), 2);
-
-    // Relation types
-    assert_eq!(info.relations.len(), 1);
-    let employment = &info.relations["employment"];
-    assert_eq!(employment.type_name, "employment");
-    assert_eq!(employment.owned_attributes.len(), 1);
-    assert_eq!(employment.roles.len(), 2);
-    assert_eq!(employment.roles[0].role_name, "employee");
-    assert_eq!(employment.roles[1].role_name, "employer");
+    assert_eq!(info.entities["person"].owned_attributes.len(), 1);
+    assert_eq!(info.relations["employment"].roles[0].role_name, "employee");
 }
 
 #[test]
@@ -271,39 +198,13 @@ relation employment,
 }
 
 #[tokio::test]
-async fn introspect_empty_database() {
-    // All introspection queries return empty results
-    let backend = MockBackend::new(vec![
-        QueryResult::Documents(vec![]), // relation types
-        QueryResult::Documents(vec![]), // entity types
-        QueryResult::Documents(vec![]), // attribute types
-    ]);
-    let db = Database::with_backend(Box::new(backend), "testdb");
-    let schema = SchemaManager::new(&db);
+async fn introspect_returns_the_export_error() {
+    let db = Database::with_backend(Box::new(ExportBackend(None)), "testdb");
 
-    let info = schema.introspect().await.unwrap();
-    assert!(info.attributes.is_empty());
-    assert!(info.entities.is_empty());
-    assert!(info.relations.is_empty());
-}
+    let error = SchemaManager::new(&db).introspect().await.unwrap_err();
 
-#[tokio::test]
-async fn introspect_with_wrapped_values() {
-    // TypeDB may return values wrapped in {"value": "..."}
-    let backend = MockBackend::new(vec![
-        QueryResult::Documents(vec![]), // relation types
-        QueryResult::Documents(vec![serde_json::json!({"attr": {"value": "email"}})]),
-        QueryResult::Documents(vec![serde_json::json!({"name": {"value": "user"}})]),
-        QueryResult::Documents(vec![
-            serde_json::json!({"name": {"value": "email"}, "value_type": {"value": "string"}}),
-        ]),
-    ]);
-    let db = Database::with_backend(Box::new(backend), "testdb");
-    let schema = SchemaManager::new(&db);
-
-    let info = schema.introspect().await.unwrap();
-    assert!(info.attributes.contains_key("email"));
-    assert!(info.entities.contains_key("user"));
-    assert_eq!(info.entities["user"].owned_attributes.len(), 1);
-    assert_eq!(info.entities["user"].owned_attributes[0].attr_name, "email");
+    assert!(
+        error.to_string().contains("schema export failed"),
+        "{error}"
+    );
 }

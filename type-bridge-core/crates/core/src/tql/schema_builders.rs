@@ -477,41 +477,6 @@ pub fn render_schema_document(
     Ok(source)
 }
 
-pub fn schema_type_pattern(
-    variable: &str,
-    kind: &str,
-    target: &str,
-) -> Result<super::Pattern, TqlError> {
-    use typeql::{
-        pattern::Pattern as OfficialPattern,
-        statement::{
-            Statement,
-            type_::{
-                Constraint, ConstraintBase, LabelConstraint, Owns, Relates, Sub, SubKind, Type,
-            },
-        },
-    };
-    let base = match kind {
-        "sub!" => ConstraintBase::Sub(Sub::new(None, SubKind::Direct, type_ref(target)?)),
-        "label" => ConstraintBase::Label(LabelConstraint::Name(label(target)?)),
-        "owns" => ConstraintBase::Owns(Owns::new(None, TypeRefAny::Type(type_ref(target)?))),
-        "relates" => ConstraintBase::Relates(Relates::new(
-            None,
-            TypeRefAny::Type(type_ref(target)?),
-            None,
-        )),
-        _ => return Err(TqlError::InvalidSchemaShape),
-    };
-    Ok(super::Pattern {
-        inner: OfficialPattern::Statement(Statement::Type(Type::new(
-            None,
-            None,
-            type_ref(variable)?,
-            vec![Constraint::new(None, base, vec![])],
-        ))),
-    })
-}
-
 #[derive(Debug)]
 pub struct SchemaUndefinition {
     inner: typeql::schema::undefinable::Undefinable,
