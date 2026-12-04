@@ -94,7 +94,7 @@ codes! {
     C_DATABASE_GIVEN_ROWS_UNSUPPORTED = "c_database_given_rows_unsupported", UnsupportedCapability, "C database configuration version 2 requires the active band-9 GivenRows provider capability";
     C_DATABASE_MULTI_ENDPOINT_UNSUPPORTED = "c_database_multi_endpoint_unsupported", UnsupportedCapability, "C database configuration version 2 supports exactly one provider endpoint";
     C_DATABASE_SEMANTIC_PROFILE_UNSUPPORTED = "c_database_semantic_profile_unsupported", UnsupportedCapability, "The verified schema package targets a semantic profile unsupported by C database configuration version 2";
-    C_DATABASE_SERVER_VERSION_NOT_EXACT = "c_database_server_version_not_exact", UnsupportedCapability, "The C database ABI requires a detected TypeDB version admitted by the package semantic profile";
+    C_DATABASE_SERVER_VERSION_NOT_EXACT = "c_database_server_version_not_exact", UnsupportedCapability, "The C database ABI could not detect the TypeDB server version";
     C_DIAGNOSTIC_ENCODING_FAILED = "c_diagnostic_encoding_failed", Internal, "structured C diagnostic encoding failed";
     C_EMITTER_ATTRIBUTE_DOMAIN_MISSING = "c_emitter_attribute_domain_missing", InvalidContract, "projected C attribute model has no scalar domain";
     C_EMITTER_COMPLETE_FIELD_MISSING = "c_emitter_complete_field_missing", InvalidContract, "projected C complete field is absent from query fields";
@@ -1275,7 +1275,6 @@ codes! {
     MIGRATION_TYPEDB_SEMANTIC_PROFILE_UNSUPPORTED = "migration_typedb_semantic_profile_unsupported", InvalidContract, "semantic profile cannot run connected TypeDB migrations; expected one of";
     MIGRATION_TYPEDB_SEQUENCE_OVERFLOW = "migration_typedb_sequence_overflow", ResourceLimit, "migration journal sequence exhausted the u64 domain";
     MIGRATION_TYPEDB_SERVER_VERSION_UNKNOWN = "migration_typedb_server_version_unknown", InvalidContract, "migration execution requires a negotiated TypeDB server version";
-    MIGRATION_TYPEDB_SERVER_VERSION_UNSUPPORTED = "migration_typedb_server_version_unsupported", InvalidContract, "migration execution on semantic profile requires TypeDB";
     MIGRATION_TYPEDB_STATE_SCOPE_MISMATCH = "migration_typedb_state_scope_mismatch", InvalidContract, "managed migration state differs from the provider execution scope";
     MIGRATION_TYPEDB_STATE_SEMANTIC_PROFILE_MISMATCH = "migration_typedb_state_semantic_profile_mismatch", InvalidContract, "managed migration state differs from the provider semantic profile";
     MIGRATION_TYPEDB_TRANSACTION_GROUP_MISSING_DELTA = "migration_typedb_transaction_group_missing_delta", Integrity, "verified transaction group does not end in schema-delta evidence";

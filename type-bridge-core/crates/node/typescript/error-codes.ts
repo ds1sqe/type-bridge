@@ -1135,7 +1135,6 @@ export type ErrorCode =
   | "migration_typedb_semantic_profile_unsupported"
   | "migration_typedb_sequence_overflow"
   | "migration_typedb_server_version_unknown"
-  | "migration_typedb_server_version_unsupported"
   | "migration_typedb_state_scope_mismatch"
   | "migration_typedb_state_semantic_profile_mismatch"
   | "migration_typedb_transaction_group_missing_delta"

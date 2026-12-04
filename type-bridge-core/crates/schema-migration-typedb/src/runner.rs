@@ -898,8 +898,8 @@ impl TypeDbMigrationRunner {
     /// The caller publishes the bridge manifest into `directory` first (see
     /// [`type_bridge_schema_migration::discover_history_for_profile_upgrade_in`]);
     /// this method only records what the canonical history already carries.
-    /// The runner's context is the newer profile the bridge moves to, and its
-    /// execution binding must be the server paired with that profile.
+    /// The runner's context is the newer profile the bridge moves to; its
+    /// execution binding is any server the connection admitted.
     ///
     /// The ledger must stand exactly at the bridge's parent, the last
     /// older-profile migration, and the live managed schema must equal that

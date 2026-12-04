@@ -423,7 +423,7 @@
     {
       "category": "unsupported_capability",
       "code": "c_database_server_version_not_exact",
-      "message": "The C database ABI requires a detected TypeDB version admitted by the package semantic profile"
+      "message": "The C database ABI could not detect the TypeDB server version"
     },
     {
       "category": "internal",
@@ -5604,11 +5604,6 @@
       "category": "invalid_contract",
       "code": "migration_typedb_server_version_unknown",
       "message": "migration execution requires a negotiated TypeDB server version"
-    },
-    {
-      "category": "invalid_contract",
-      "code": "migration_typedb_server_version_unsupported",
-      "message": "migration execution on semantic profile requires TypeDB"
     },
     {
       "category": "invalid_contract",

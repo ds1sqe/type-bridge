@@ -1600,9 +1600,7 @@ unsafe fn database_open_with_query_limits(
             return return_execution_error(
                 SdkExecutionDiagnostic::new(
                     ErrorCode::C_DATABASE_SERVER_VERSION_NOT_EXACT,
-                    message(
-                        "The C database ABI requires a detected TypeDB version admitted by the package semantic profile",
-                    ),
+                    message("The C database ABI could not detect the TypeDB server version"),
                 ),
                 out_diagnostics,
             );
