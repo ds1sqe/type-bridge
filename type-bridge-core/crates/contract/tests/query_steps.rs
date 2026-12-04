@@ -2577,3 +2577,46 @@ fn branch_local_arithmetic_suggests_a_separate_read() {
         assert!(error.message().contains("separate read"), "{error}");
     }
 }
+
+#[test]
+fn a_clear_of_a_thing_an_optional_column_selects_matches_it_required() {
+    // The item is selected optionally, through a purchase of the buyer; a
+    // step that clears its price writes it, so the plan matches it outside
+    // any `try` and the clear needs no optional delete item.
+    use type_bridge_contract::query_plan::{DeleteItem, Pattern};
+    let buyer = Thing::get(
+        entity("account"),
+        attribute("id"),
+        Value::literal(text("buyer-1")),
+    );
+    let item = Thing::get(
+        entity("item"),
+        attribute("item-id"),
+        Value::literal(text("item-1")),
+    );
+    let order = Thing::exact(purchase_type());
+    let order = order.and(order.links(buyer_role(), &buyer));
+    let item = item.and(order.links(item_role(), &item));
+    let built = build(&plan(&[
+        buyer.set(vec![(field("balance"), long(1))]),
+        item.unset(vec![owns(entity("item"), "price")]),
+        select(vec![Column::Model(buyer), Column::Optional(item)]),
+    ]));
+    for stage in built.pipeline() {
+        match stage {
+            Stage::Match { patterns } => assert!(
+                !patterns
+                    .iter()
+                    .any(|p| matches!(p, Pattern::Read(QueryPattern::Try { .. })))
+            ),
+            Stage::Delete { items } => assert!(matches!(
+                items.as_slice(),
+                [DeleteItem::Has {
+                    optional: false,
+                    ..
+                }]
+            )),
+            _ => {}
+        }
+    }
+}
