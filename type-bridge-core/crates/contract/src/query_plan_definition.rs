@@ -1937,8 +1937,7 @@ fn validate_stages(
                             player,
                             optional: allow_absent,
                         } => {
-                            bound_item(*relation, *allow_absent, &mandatory, &optional)?;
-                            bound_item(*player, *allow_absent, &mandatory, &optional)?;
+                            links_item(*relation, *player, *allow_absent, &mandatory, &optional)?;
                             index.role(*relation, role, *player, &types)?;
                         }
                     }
@@ -2047,8 +2046,7 @@ fn validate_stages(
                             role,
                             player,
                         } => {
-                            bound_item(*relation, *allow_absent, &mandatory, &optional)?;
-                            bound_item(*player, *allow_absent, &mandatory, &optional)?;
+                            links_item(*relation, *player, *allow_absent, &mandatory, &optional)?;
                             index.role(*relation, role, *player, &types)?;
                         }
                         DeleteItem::Players { relation, role } => {
@@ -2457,6 +2455,30 @@ fn bound_item(
     } else {
         bound(binding, mandatory)
     }
+}
+
+/// A links item's relation and player, each as [`bound_item`]. TypeDB
+/// 3.16.0-rc0 panics (`VariableValue is not a Thing: None`, measured
+/// 2026-12-04) on an optional links item, attach or delete, whose relation
+/// and player are both optional bindings, when the rows differ in whether
+/// the relation is present while the player is absent. Until TypeDB fixes
+/// it, one of the two may be optional, not both.
+fn links_item(
+    relation: BindingId,
+    player: BindingId,
+    optional_item: bool,
+    mandatory: &BTreeSet<BindingId>,
+    optional: &BTreeSet<BindingId>,
+) -> Result<(), Diagnostic> {
+    bound_item(relation, optional_item, mandatory, optional)?;
+    bound_item(player, optional_item, mandatory, optional)?;
+    if optional_item && optional.contains(&relation) && optional.contains(&player) {
+        return Err(invalid(
+            ErrorCode::QUERY_PLAN_OPTIONAL_LINKS_RESERVED,
+            "TypeDB 3.16 crashes on an optional links item whose relation and player are both optional; bind one of the two outside the try",
+        ));
+    }
+    Ok(())
 }
 
 /// A written value: its operand is visible and has the ownership's scalar

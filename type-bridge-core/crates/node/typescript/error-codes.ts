@@ -1624,6 +1624,7 @@ export type ErrorCode =
   | "query_plan_negated_given_iid_unsupported"
   | "query_plan_negation_term_limit"
   | "query_plan_operation_write_mismatch"
+  | "query_plan_optional_links_reserved"
   | "query_plan_ordered_collection_unsupported"
   | "query_plan_output_limit"
   | "query_plan_output_not_visible"

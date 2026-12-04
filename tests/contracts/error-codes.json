@@ -8051,6 +8051,11 @@
       "message": "read operations require read stages; write requires a write stage"
     },
     {
+      "category": "invalid_plan",
+      "code": "query_plan_optional_links_reserved",
+      "message": "TypeDB 3.16 crashes on an optional links item whose relation and player are both optional; bind one of the two outside the try"
+    },
+    {
       "category": "unsupported_capability",
       "code": "query_plan_ordered_collection_unsupported",
       "message": "Supported TypeDB providers do not implement ordered list DML"

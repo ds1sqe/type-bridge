@@ -1827,6 +1827,7 @@ codes! {
     QUERY_PLAN_NEGATED_GIVEN_IID_UNSUPPORTED = "query_plan_negated_given_iid_unsupported", InvalidPlan, "This provider cannot safely execute nonliteral IID predicates under negation";
     QUERY_PLAN_NEGATION_TERM_LIMIT = "query_plan_negation_term_limit", ResourceLimit, "negation is empty or exceeds the boolean-term ceiling";
     QUERY_PLAN_OPERATION_WRITE_MISMATCH = "query_plan_operation_write_mismatch", InvalidPlan, "read operations require read stages; write requires a write stage";
+    QUERY_PLAN_OPTIONAL_LINKS_RESERVED = "query_plan_optional_links_reserved", InvalidPlan, "TypeDB 3.16 crashes on an optional links item whose relation and player are both optional; bind one of the two outside the try";
     QUERY_PLAN_ORDERED_COLLECTION_UNSUPPORTED = "query_plan_ordered_collection_unsupported", UnsupportedCapability, "Supported TypeDB providers do not implement ordered list DML";
     QUERY_PLAN_OUTPUT_LIMIT = "query_plan_output_limit", ResourceLimit, "output column count is empty or exceeds the structural ceiling";
     // Several sites use this code with different texts.
