@@ -2589,10 +2589,10 @@ enum Declared<'a> {
 /// name a `select` or `reduce` dropped bound again. Its kind never changes,
 /// and a thing or attribute keeps one type set, since the lowering reads
 /// [`QueryPlan::binding_types`] plan-wide (a thing fetches as `iid($x)`, a
-/// value as `$x`): a thing or attribute bound again declares the same
-/// types, and one declared with none cannot be shown to be the same
-/// binding. A value bound again as a value is free: no plan-wide table
-/// holds value types.
+/// value as `$x`): a thing or attribute bound again that states types
+/// states the same ones, and one that states none keeps the types it had.
+/// A value bound again as a value is free: no plan-wide table holds value
+/// types.
 fn declare(
     binding: BindingId,
     declared: Declared<'_>,
@@ -2608,7 +2608,7 @@ fn declare(
             !value && earlier_types.is_none_or(|earlier| earlier == *domains)
         }
         Declared::Value => earlier_types.is_none(),
-        Declared::Untyped => earlier_types.is_none() && !value,
+        Declared::Untyped => !value,
     };
     if !same {
         return Err(invalid(

@@ -567,6 +567,21 @@ fn a_dropped_name_keeps_its_kind_and_type() {
         reduce_again(5, 7.into(), "max").unwrap_err(),
         "query_plan_reduce_assigned_bound"
     );
+    // P3: `select $listing, $listing_stock_2` drops the cheapest price, a
+    // reduce's value; a match binds its name again as the seller, a thing.
+    let refusal = shelf_edited(|json| {
+        let pipeline = json["pipeline"].as_array_mut().unwrap();
+        pipeline.insert(3, serde_json::json!({"kind": "select", "bindings": [0, 7]}));
+        pipeline.insert(
+            4,
+            serde_json::json!({"kind": "match", "patterns": [sold_by(6)]}),
+        );
+        let capabilities = json["required_capabilities"].as_array_mut().unwrap();
+        capabilities.push("query.stage.select".into());
+        capabilities.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+    })
+    .unwrap_err();
+    assert_eq!(refusal, "query_plan_reduce_assigned_bound");
     // S2: the item's price bound again as an item.
     let refusal = shelf_edited(|json| {
         json["pipeline"][2]["patterns"]
@@ -666,63 +681,43 @@ fn sold_by(player: u64) -> serde_json::Value {
 }
 
 #[test]
-fn a_dropped_name_bound_again_without_its_types_is_refused() {
-    // P2: after the reduce, `$listing links (seller: $item)` binds the item's
-    // name again with no `isa`; nothing shows it is still an item, so a later
-    // `$item isa! store` cannot widen it to `{item, store}` either (P2b).
-    let refusal = shelf_edited(|json| {
-        json["pipeline"][2]["patterns"]
-            .as_array_mut()
-            .unwrap()
-            .push(sold_by(2));
-    })
-    .unwrap_err();
-    assert_eq!(refusal, "query_plan_reduce_assigned_bound");
-    // P3: `select $listing, $listing_stock_2` drops the cheapest price, a
-    // reduce's value; a match binds its name again as the seller.
-    let refusal = shelf_edited(|json| {
-        let pipeline = json["pipeline"].as_array_mut().unwrap();
-        pipeline.insert(3, serde_json::json!({"kind": "select", "bindings": [0, 7]}));
-        pipeline.insert(
-            4,
-            serde_json::json!({"kind": "match", "patterns": [sold_by(6)]}),
+fn a_dropped_item_bound_again_without_its_types_keeps_them() {
+    // TypeDB takes `$item` in a later stage for what that stage says of it;
+    // a stage that states no type for it leaves it the item it was.
+    let item = BindingId::new(2).unwrap();
+    let still_an_item = |plan: &QueryPlan| {
+        assert_eq!(
+            plan.binding_types(item)
+                .unwrap()
+                .iter()
+                .map(|t| t.label().as_str())
+                .collect::<Vec<_>>(),
+            ["item"]
         );
-        let capabilities = json["required_capabilities"].as_array_mut().unwrap();
-        capabilities.push("query.stage.select".into());
-        capabilities.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
-    })
-    .unwrap_err();
-    assert_eq!(refusal, "query_plan_reduce_assigned_bound");
-    // B1: after the reduce, `$item has name $nm` binds the item's name
-    // again as an owner with no `isa`.
-    let refusal = shelf_edited(|json| {
-        add_binding(json, 8, "nm");
-        json["pipeline"][2]["patterns"]
-            .as_array_mut()
-            .unwrap()
-            .push(has(2, 8, "name"));
-    })
-    .unwrap_err();
-    assert_eq!(refusal, "query_plan_reduce_assigned_bound");
-    // Inside a negation the item's name is local to it, not bound again:
-    // `not { $item isa! item; $listing links (product: $item); }`.
-    let plan = shelf_edited(|json| {
-        json["pipeline"][2]["patterns"]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::json!({"kind": "not", "patterns": an_item(2)}));
-        let capabilities = json["required_capabilities"].as_array_mut().unwrap();
-        capabilities.push("query.pattern.negation".into());
-        capabilities.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
-    })
-    .unwrap();
-    let statement = explain(&plan).unwrap().statements.remove(0);
-    assert!(
-        statement.contains(
-            "match $listing has stock $listing_stock_2; not { $item isa! item; \n \
-             $listing isa! listing, links (product: $item); \n}; sort"
-        ),
-        "{statement}"
+        round_trips(plan);
+    };
+    // P2: after the reduce, `$listing links (seller: $item)` binds the item's
+    // name again as a seller with no `isa`.
+    still_an_item(
+        &shelf_edited(|json| {
+            json["pipeline"][2]["patterns"]
+                .as_array_mut()
+                .unwrap()
+                .push(sold_by(2));
+        })
+        .unwrap(),
+    );
+    // B1: after the reduce, `$item has name $nm` binds the item's name again
+    // as an owner with no `isa`.
+    still_an_item(
+        &shelf_edited(|json| {
+            add_binding(json, 8, "nm");
+            json["pipeline"][2]["patterns"]
+                .as_array_mut()
+                .unwrap()
+                .push(has(2, 8, "name"));
+        })
+        .unwrap(),
     );
 }
 
@@ -802,11 +797,13 @@ fn a_dropped_name_inside_a_negation_is_not_bound_again() {
     // After the reduce, a negation that names the item or its price makes a
     // name local to it, whatever it says of it: `not { $listing has stock
     // $item_price; }` (A6), `not { $listing links (seller: $item); }` (A6b),
-    // `not { $item has price $item_price; }` (A6c).
+    // `not { $item has price $item_price; }` (A6c), `not { $item isa! item;
+    // $listing links (product: $item); }`.
     for patterns in [
         serde_json::json!([has(0, 5, "stock")]),
         serde_json::json!([sold_by(2)]),
         serde_json::json!([has(2, 5, "price")]),
+        serde_json::json!(an_item(2)),
     ] {
         let plan = shelf_edited(|json| negate(json, 2, patterns.clone()))
             .unwrap_or_else(|refusal| panic!("{patterns}: {refusal}"));
