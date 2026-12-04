@@ -1925,7 +1925,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    #[ignore = "requires an isolated TypeDB 3.13.6 server"]
+    #[ignore = "requires an isolated TypeDB 3.16 server"]
     async fn native_ordered_formatter_exports_and_removes_schema_live() {
         use type_bridge_contract::schema::DocumentId;
         use type_bridge_orm::{ConnectOptions, Database};

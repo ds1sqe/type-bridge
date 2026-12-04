@@ -7129,7 +7129,7 @@ int main(void) {
 /// ```
 #[cfg(unix)]
 #[test]
-#[ignore = "requires an isolated TypeDB 3.13 server and the C shared library"]
+#[ignore = "requires an isolated TypeDB 3.16 server and the C shared library"]
 fn live_c17_consumer_stages_and_commits_contract_plans() {
     let profile = sdk_profile_matrix::requested("queries");
     let native_library = native_library().unwrap_or_else(|| {
@@ -7595,7 +7595,7 @@ const PURCHASE_RACE_ROUNDS: usize = 40;
 /// ```
 #[cfg(unix)]
 #[test]
-#[ignore = "requires an isolated TypeDB 3.13 server and the C shared library"]
+#[ignore = "requires an isolated TypeDB 3.16 server and the C shared library"]
 fn live_c17_consumer_builds_stages_and_races_the_purchase() {
     let profile = sdk_profile_matrix::requested("queries");
     let native_library = native_library().unwrap_or_else(|| {

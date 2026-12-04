@@ -535,8 +535,9 @@ impl RuntimeConnectionControl {
 /// Answers the server may stream ahead of a bounded consumer per batch.
 ///
 /// Keep this at two or more. When a transaction closes while a query stream
-/// is paused, TypeDB 3.13 interrupts the query worker, re-arms one batch
-/// of `prefetch_size` messages, then waits for the worker to exit. The
+/// is paused, the server (seen on TypeDB 3.13) interrupts the query worker,
+/// re-arms one batch of `prefetch_size` messages, then waits for the worker
+/// to exit. The
 /// worker's queue to that batch holds `prefetch_size` messages, and after
 /// the interrupt it may still owe one in-flight answer plus a final status
 /// message. With a prefetch of one, the second of those blocks forever
