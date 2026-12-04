@@ -561,7 +561,8 @@ fn a_dropped_name_keeps_its_kind_and_type() {
         reduce_again(2, serde_json::Value::Null, "count").unwrap_err(),
         "query_plan_reduce_assigned_bound"
     );
-    // F35b: the item's price (an attribute) bound again as the top stock.
+    // F35b: the item's price (an attribute) bound again as the top stock (a
+    // value): the kind changes.
     assert_eq!(
         reduce_again(5, 7.into(), "max").unwrap_err(),
         "query_plan_reduce_assigned_bound"
@@ -620,6 +621,36 @@ fn a_name_the_select_dropped_keeps_its_kind_and_type() {
     assert!(
         statement.contains(
             "select $listing, $min_item_price; match $listing has stock $listing_stock_2; sort"
+        ),
+        "{statement}"
+    );
+}
+
+#[test]
+fn a_dropped_value_is_free_to_come_back_as_another_value() {
+    // `select $listing, $listing_stock_2` drops the cheapest price (an
+    // integer); a second reduce assigns its name the mean stock (a double),
+    // as TypeDB allows.
+    let plan = shelf_edited(|json| {
+        let pipeline = json["pipeline"].as_array_mut().unwrap();
+        pipeline.insert(3, serde_json::json!({"kind": "select", "bindings": [0, 7]}));
+        pipeline.insert(
+            4,
+            serde_json::json!({
+                "kind": "reduce", "groups": [0],
+                "assignments": [{"assigned": 6, "input": 7, "reducer": "mean"}],
+            }),
+        );
+        let capabilities = json["required_capabilities"].as_array_mut().unwrap();
+        capabilities.push("query.stage.select".into());
+        capabilities.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+    })
+    .unwrap();
+    let statement = explain(&plan).unwrap().statements.remove(0);
+    assert!(
+        statement.contains(
+            "select $listing, $listing_stock_2; \
+             reduce $min_item_price = mean($listing_stock_2) groupby $listing; sort"
         ),
         "{statement}"
     );

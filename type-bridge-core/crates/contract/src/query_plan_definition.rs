@@ -1456,7 +1456,7 @@ fn validate_stages(
     let mut read_tail = Vec::new();
     let mut reading = false;
     let mut reduced_dropped = BTreeSet::new();
-    let mut value_types = BTreeMap::new();
+    let mut values = BTreeSet::new();
     let mut fetched: Option<&ThingDocument> = None;
     let mut captured_environment = None;
     let mut deleted_ownership_values = BTreeSet::new();
@@ -1539,7 +1539,7 @@ fn validate_stages(
                     &mut types,
                     &mut scalar_types,
                     binding_types,
-                    &mut value_types,
+                    &mut values,
                 )?;
             }
             read_tail.clear();
@@ -1764,12 +1764,10 @@ fn validate_stages(
                         .filter(|domains| !domains.is_empty())
                     {
                         Some(domains) => Declared::Types(domains),
-                        None => match scalar_types.get(binding) {
-                            Some(domain) => Declared::Value(Some(*domain)),
-                            None => Declared::Untyped,
-                        },
+                        None if scalar_types.contains_key(binding) => Declared::Value,
+                        None => Declared::Untyped,
                     };
-                    declare(*binding, declared, binding_types, &mut value_types)?;
+                    declare(*binding, declared, binding_types, &mut values)?;
                 }
             }
             Stage::Insert { things } | Stage::Put { things, .. } => {
@@ -1841,7 +1839,7 @@ fn validate_stages(
                         thing.binding,
                         Declared::Types(&candidates),
                         binding_types,
-                        &mut value_types,
+                        &mut values,
                     )?;
                     types.insert(thing.binding, candidates);
                     referenced.insert(thing.binding);
@@ -2178,7 +2176,7 @@ fn validate_stages(
         &mut types,
         &mut scalar_types,
         binding_types,
-        &mut value_types,
+        &mut values,
     )?;
     for (binding, domains) in &types {
         binding_types
@@ -2544,7 +2542,7 @@ fn reduced_scalar_types(
     types: &mut BTreeMap<BindingId, BTreeSet<TypeId>>,
     scalar_types: &mut BTreeMap<BindingId, ValueTypeTag>,
     binding_types: &mut BTreeMap<BindingId, BTreeSet<TypeId>>,
-    value_types: &mut BTreeMap<BindingId, Option<ValueTypeTag>>,
+    values: &mut BTreeSet<BindingId>,
 ) -> Result<(), Diagnostic> {
     for stage in read_tail {
         let ReadStage::Reduce { assignments, .. } = stage else {
@@ -2569,9 +2567,9 @@ fn reduced_scalar_types(
             // A reduce output is a value; its name was dropped, if bound before.
             declare(
                 assignment.assigned(),
-                Declared::Value(domain),
+                Declared::Value,
                 binding_types,
-                value_types,
+                values,
             )?;
             types.remove(&assignment.assigned());
             scalar_types.remove(&assignment.assigned());
@@ -2584,39 +2582,38 @@ fn reduced_scalar_types(
 }
 
 /// How a stage declares a binding: a thing or attribute of these types, a
-/// value of this type, or a thing no type set follows from (a role player
-/// or a function result with no `isa`).
+/// value, or a thing no type set follows from (a role player or a function
+/// result with no `isa`).
 enum Declared<'a> {
     Types(&'a BTreeSet<TypeId>),
-    Value(Option<ValueTypeTag>),
+    Value,
     Untyped,
 }
 
 /// Record a binding a stage declares while it is not visible: new, or a
-/// name a `select` or `reduce` dropped bound again. A binding has one kind
-/// for the whole plan, and a thing or attribute one type set, since the
-/// lowering reads [`QueryPlan::binding_types`] plan-wide (a thing fetches
-/// as `iid($x)`, a value as `$x`): a thing or attribute bound again
-/// declares the same types as before, and one declared with none cannot be
-/// shown to be the same binding.
+/// name a `select` or `reduce` dropped bound again. Its kind never changes,
+/// and a thing or attribute keeps one type set, since the lowering reads
+/// [`QueryPlan::binding_types`] plan-wide (a thing fetches as `iid($x)`, a
+/// value as `$x`): a thing or attribute bound again declares the same
+/// types, and one declared with none cannot be shown to be the same
+/// binding. A value bound again as a value is free: no plan-wide table
+/// holds value types.
 fn declare(
     binding: BindingId,
     declared: Declared<'_>,
     binding_types: &mut BTreeMap<BindingId, BTreeSet<TypeId>>,
-    value_types: &mut BTreeMap<BindingId, Option<ValueTypeTag>>,
+    values: &mut BTreeSet<BindingId>,
 ) -> Result<(), Diagnostic> {
     let earlier_types = binding_types
         .get(&binding)
         .filter(|domains| !domains.is_empty());
-    let value = value_types.get(&binding);
+    let value = values.contains(&binding);
     let same = match &declared {
         Declared::Types(domains) => {
-            value.is_none() && earlier_types.is_none_or(|earlier| earlier == *domains)
+            !value && earlier_types.is_none_or(|earlier| earlier == *domains)
         }
-        Declared::Value(domain) => {
-            earlier_types.is_none() && value.is_none_or(|earlier| earlier == domain)
-        }
-        Declared::Untyped => earlier_types.is_none() && value.is_none(),
+        Declared::Value => earlier_types.is_none(),
+        Declared::Untyped => earlier_types.is_none() && !value,
     };
     if !same {
         return Err(invalid(
@@ -2628,8 +2625,8 @@ fn declare(
         Declared::Types(domains) => {
             binding_types.insert(binding, domains.clone());
         }
-        Declared::Value(domain) => {
-            value_types.insert(binding, domain);
+        Declared::Value => {
+            values.insert(binding);
         }
         Declared::Untyped => {}
     }
