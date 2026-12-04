@@ -1731,6 +1731,37 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Added
 
+- The query-plan format accepts stages in any order TypeQL accepts: a
+  write after a `reduce`, a match after any stage, `limit` before
+  `sort`, repeated sorts, `distinct` without `select`, and grouping by
+  an optional binding. The library's own stage-order rules and the
+  error code `query_plan_stage_order` are gone; what stays refused
+  mirrors a TypeDB refusal, and the reference lists each with its
+  reason. An authored `sort` is kept across a `select` before a
+  window.
+- Reduce outputs follow TypeDB: `min`, `max`, `mean`, `median` and
+  `std` may be absent in every reduce, also per group; `sum` and
+  `count` never are. At a write, `count` is an integer, `sum`, `min`
+  and `max` take their input's type, `mean` and `median` are a double
+  (a decimal for a decimal input) and `std` is a double. A write
+  reading an output that may be absent outside an optional item fails
+  with `query_plan_write_optional_operand`.
+- Plan write items may be optional: an update field, an attached
+  `has` or `links`, and a deleted `has`, `has` value or `links` take
+  `"optional": true` and run only in the rows where the optional
+  bindings they read are present. Only an optional item may read an
+  optional binding; one that reads none is valid and runs in every
+  row.
+- Scope after a `reduce` follows TypeDB: a plan input is not readable
+  after a reduce (`query_plan_input_after_select`; group by a binding
+  and read that); a reduce cannot assign a visible binding, and a
+  match cannot declare a visible value as a thing
+  (`query_plan_reduce_assigned_bound`), nor assign one by a function
+  call (`query_plan_let_binding_not_fresh`). A name keeps one category
+  for the whole plan: an entity or relation, an attribute, or a value.
+  Bound again after it was dropped, an entity or relation may state
+  other types and an attribute states the types it had. A name bound
+  only inside a negation is local to it.
 - Step reads take collected columns (`collect(thing)`): each row carries
   the distinct models of `thing` that match it, in IID order, or an
   empty list, so the window, `first`, `one` and `count` count the other
@@ -1890,10 +1921,6 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   for all matches through the shared native mutation path. These terminals run
   no instance CRUD hooks;
   use an explicit read followed by instance operations when hooks are needed.
-
-- Read-only query plans may match after a validated reduction, retaining typed
-  group bindings and Long count outputs. Bindings dropped by the reduction
-  cannot be reused; write plans retain their existing stage restrictions.
 
 - The staged contract carries typed IID result references. Singleton
   answers broadcast; one fixed template row inherits every row from its single
@@ -2084,6 +2111,15 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   --typedb all` is removed. The performance comparison against released
   2.3.x versions runs on 3.14.0 until then, because 2.3.x cannot parse a
   pre-release version.
+- Optional writes are spelled for the connected server: TypeDB 3.15
+  and newer get `if { isset $a; ... } then { ... }` over the optional
+  bindings the item reads, and TypeDB 3.14 keeps `try { ... }`, which
+  3.16 warns it will stop accepting. Without a known server version
+  the library writes `if`. An item that reads no optional binding is
+  the plain statement. This covers optional plan items, optional
+  input columns, clears and player deletions. `typeql` is pinned to
+  `=3.15.0`, the first line that parses `if`; the driver stays on
+  3.14.0.
 - Migration schema probes read type labels from rows. TypeDB 3.16
   refuses the earlier fetch form on a database with no type of the probed
   kind (`INF6`).
@@ -2503,6 +2539,10 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Fixed
 
+- `update_many`, `put_many` and other writes that clear or set an
+  optional field no longer crash TypeDB 3.16.0-rc0. That server panics
+  on a write `try` block whose two variables are both optional; the
+  library now sends `if` blocks to it.
 - Migration callbacks report what happened: `transaction_rollback_only`
   after a caught failed write, `raw_transaction_failed` after a raw
   query that made TypeDB abort the transaction,
