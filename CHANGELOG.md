@@ -1378,27 +1378,46 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `VerifiedLegacyHead::{source_migration, schema_typeql}`. Adopt with 2.3.x
   first, then use canonical workspace histories.
 
-- TypeDB admission now requires 3.13.0 or newer; 3.11 and 3.12 servers are
-  refused with the existing version diagnostic. The semantic profiles
-  `typedb-3.11.5/v1` and `typedb-3.12.1/v1` and the Rust constants
-  `TYPEDB_3_11_SEMANTIC_PROFILE_ID` and `TYPEDB_3_12_SEMANTIC_PROFILE_ID` are
-  removed; `typedb-3.13.6/v1` (`TYPEDB_3_13_SEMANTIC_PROFILE_ID`) is the only
-  profile, and a workspace or generated package that names another is
-  refused. Plan authorities (Python `PlanAuthority`, Node, Rust
-  `RemoteBuilder::authority`, C) refuse such a profile with
+- The supported window is TypeDB 3.14 to 3.16. 3.16 is the tested server;
+  3.14 and 3.15 are admitted and not tested. 3.11, 3.12 and 3.13 servers,
+  and a pre-release of 3.14.0, are refused at connect with
+  `provider_version_unsupported` ("3.14.0 or newer"). Lines newer than 3.16
+  are admitted with the existing warning; there is no upper ceiling. The
+  semantic profiles `typedb-3.11.5/v1` and `typedb-3.12.1/v1` and the Rust
+  constants `TYPEDB_3_11_SEMANTIC_PROFILE_ID` and
+  `TYPEDB_3_12_SEMANTIC_PROFILE_ID` are removed; `typedb-3.13.6/v1`
+  (`TYPEDB_3_13_SEMANTIC_PROFILE_ID`) is the only profile, and a workspace
+  or generated package that names another is refused. The profile id is an
+  identifier, not a server requirement: it runs on every admitted server.
+  Plan authorities (Python `PlanAuthority`, Node, Rust
+  `RemoteBuilder::authority`, C) refuse another profile with
   `unsupported_semantic_profile`; an unknown profile used to give
-  `query_prepared_schema_rejected`. Generated packages keep their measured
-  profile patch floors (3.13.6+, 3.14.0+). Newer lines retain the existing
-  warning without an upper admission ceiling.
+  `query_prepared_schema_rejected`.
+- The connection is the only server version check. Generated packages, the
+  C runtime and connected migrations no longer check the server a second
+  time against per-line patch floors. Removed Rust items:
+  `GeneratedPackageRelease::{servers, server, admits, unsupported_version}`
+  and its `Display`, and `migration_server_for_profile`;
+  `require_supported_migration_profile` returns `()`. The error code
+  `migration_typedb_server_version_unsupported` is retired, and
+  `c_database_server_version_not_exact` now only means that no server
+  version was detected. A caller-supplied `DriverBackend` makes no
+  connection, so the version it reports is not checked against the window.
+- A TypeDB version may carry a pre-release suffix (`3.16.0-rc0`). It is
+  accepted wherever a version is declared or reported and printed as
+  written. Versions order by SemVer precedence: a pre-release sorts below
+  its release. For Rust callers, `Version` gains the public field `pre`,
+  no longer implements `Copy` or `Deserialize`, and `ConnectOptions` no
+  longer implements `Copy`.
 - A deployment on the 3.12.1 profile upgrades in 2.3.x first: move the
-  database and its journal to TypeDB 3.13.6 or newer, set
+  database and its journal to TypeDB 3.14, set
   `compatibility.semantic-profile: typedb-3.13.6/v1`, and run the latest
   2.3.x `migration upgrade-profile --environment <env> --to
   typedb-3.13.6/v1` once per environment; then install 3.0. 3.0 verifies,
   replays and records bridges that 2.3.x authored, but refuses to author
   one with `migration_upgrade_profile_retired_history`. Refusals of a
   3.12.1 history or workspace carry a hint with that command.
-- The Python `typedb-driver` extra now requires `>=3.13.6,<3.15`;
+- The Python `typedb-driver` extra now requires `>=3.14.0,<3.15`;
   upgrade older driver installations before using the extra.
 - Removed Rust names: `typedb_3_12_1_profile`, `canonical_profile_bytes`,
   `profile_fingerprint` and `schema_lowering_profile_binding` (use
@@ -1407,7 +1426,8 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   (use `SemanticProfileBinding::resolve`) and
   `SchemaLoweringProfileId::typedb_3_12_1` (use
   `SchemaLoweringProfileId::typedb_3_13_6`). `MIN_SUPPORTED` and
-  `min_supported_version()` are now 3.13.0, and
+  `min_supported_version()` are now 3.14.0, `MAX_SUPPORTED_LINE` is
+  `(3, 16)`, and
   `TYPEBRIDGE_WORKSPACE_SEMANTIC_PROFILE_IDS` lists `typedb-3.13.6/v1` only.
   Added: `MigrationProfile::is_retired`,
   `MigrationProfile::retired_upgrade_hint` and `WorkspaceConfigError::hint`.
@@ -2055,6 +2075,18 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Changed
 
+- Rust `SchemaManager::introspect` reads the schema only from TypeDB's
+  schema export and returns the export's error. The fallback that scanned
+  type queries is removed: it failed on TypeDB 3.14 and newer and could
+  only turn a failed export into a partial schema.
+- CI and the local test harness run on one TypeDB server, 3.16
+  (`typedb/typedb:3.16.0-rc0` until TypeDB releases 3.16.0); `test.sh
+  --typedb all` is removed. The performance comparison against released
+  2.3.x versions runs on 3.14.0 until then, because 2.3.x cannot parse a
+  pre-release version.
+- Migration schema probes read type labels from rows. TypeDB 3.16
+  refuses the earlier fetch form on a database with no type of the probed
+  kind (`INF6`).
 - Migration names ending in `-arm-` and digits are reserved for the arms
   `migration merge` generates; generating a migration with such a name is
   refused (`migration_generation_reserved_name`). An existing migration
