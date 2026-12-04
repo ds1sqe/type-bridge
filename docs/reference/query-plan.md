@@ -195,15 +195,36 @@ and bytes; given operands lower to `iid($thing) == $input`, including inside
 
 ## Stages and output
 
-The first stage is match, insert or put. A read-only selected window may rematch
-under `query.pipeline.rematch`. Writes may follow in any order before the read
-tail. A read segment (`select`, `require`, `distinct`, `sort`, `offset`, `limit`,
-in their one order) may also come before a write stage: it shapes the rows the
-write runs over, and a `select` keeps only the selected bindings and their type
-scope. Any read stage directly before a write requires
-`query.pipeline.write-projection`, so an executor without it refuses the plan
-before running it. A `reduce` before a write is refused. A match after a write
-follows the [re-match rules](#selected-window-re-matching). Write stage payloads are nonempty.
+The stages lower in order to one TypeQL pipeline and take any order TypeQL
+takes. The first stage is match, insert or put (`query_plan_match_not_first`:
+a TypeQL data pipeline starts with one of them). After it, matches, writes
+and read stages follow in any order and number: a write after a `reduce`, a
+match after a `select`, `sort`, `limit`, `reduce`, write or another match,
+`limit` before `sort`, two sorts. A read stage before a write shapes the rows
+the write runs over. A later match sees the bindings the stages before it
+leave and may bind new ones. Write stage payloads are nonempty.
+
+A stage sees only the bindings the stages before it leave: `select` and
+`reduce` drop the others, and naming a dropped binding later fails with
+`query_plan_stage_unknown_binding` or `query_plan_reduce_dropped_binding`
+(TypeDB's `REP18` / `REP40`). These refusals hold in every order, each for
+TypeDB's reason:
+
+| Code | Reason |
+| --- | --- |
+| `query_plan_empty_stage_set` | an empty `select` is a TypeQL syntax error |
+| `query_plan_require_optional_reserved` | `require` of a `try` binding gets no answer from TypeDB 3.12 to 3.16 |
+| `query_plan_write_unbound_target`, `query_plan_write_optional_operand` | a write reads an optional binding outside an optional item (below): TypeDB `REP252` (`WCP14` on 3.14) |
+| `query_plan_write_binding_not_fresh` | insert or put names a bound binding (`WCP1`) |
+| `query_plan_fetch_not_last` | `fetch` ends a TypeQL pipeline; a deletion snapshot (below) is the one exception |
+
+One order rule is the format's own: `offset` and `limit` need a `sort` since
+the last match or reduce (`query_plan_unordered_truncation`). TypeDB accepts
+an unsorted window.
+
+A match after the first stage requires `query.pipeline.rematch`. A `select`,
+`require`, `distinct`, `sort`, `offset` or `limit` directly before a write
+requires `query.pipeline.write-projection`.
 
 | `kind` | Additional members |
 | --- | --- |
@@ -230,8 +251,9 @@ A Set is `{"kind":"field","owner":B,"field":ownership,"operand":O}` or
 be updated, including keys declared on any descendant of a subtype-inclusive
 match (`query_plan_key_update`). Field updates require an ownership whose
 maximum cardinality is one (`query_plan_update_cardinality`). Descendants are enumerated from the declared subtype facts. A Delete is `{"kind":"thing","binding":B}`,
-`{"kind":"has","owner":B,"field":ownership}`, or
-`{"kind":"links","relation":B,"role":R,"player":B}`, or
+`{"kind":"has","owner":B,"field":ownership}`,
+`{"kind":"has_value","owner":B,"field":ownership,"value":B}` (one bound
+value), `{"kind":"links","relation":B,"role":R,"player":B}`, or
 `{"kind":"players","relation":B,"role":R}`. A players deletion removes every
 player of one declared role, as an ownership deletion removes every value;
 every possible type of the relation binding must descend from the role's
@@ -257,11 +279,43 @@ thing must preserve its stored key value. Targets, scalar domains and roles
 are checked against the declared ownership and plays facts. An attach adds
 `query.write.attach`.
 
-Each attach item may carry `optional:true`, requiring
-`query.write.optional-attach`. An absent scalar operand or absent role player
-skips that item through a native `try` insert. False is the default and is
-omitted from canonical bytes. Required targets remain mandatory. Optional
-`given` columns retain their `?` in the provider header.
+An update `field` set, an attach `has` or `links` item and a delete `has`,
+`has_value` or `links` item may carry `optional:true`. An optional item lowers
+inside TypeQL's write block (`try { ... }`) and runs only in the rows where
+the optional bindings it reads are present; in the other rows it writes
+nothing and the row goes on. Only an optional item may read an optional
+binding or input column, as owner, relation, player, value or operand;
+elsewhere a target fails with `query_plan_write_unbound_target` and an operand
+with `query_plan_write_optional_operand`. An optional item that reads no
+optional binding is valid and runs in every row, as in TypeDB. False is the
+default and is omitted from canonical bytes. An optional attach requires
+`query.write.optional-attach`; an optional update or delete needs only its
+stage's capability. Insert has no optional field: insert the thing, then
+attach the field in an optional item. Optional `given` columns retain their
+`?` in the provider header.
+
+For example, B-bay restocks each listing to its item's price where the item
+has one (the price is bound in a `try`, so the reduce's `min` may be absent;
+binding 0 is the listing, 6 the `min`):
+
+```json
+{"kind":"update","sets":[{"field":{"attribute":"stock","owner":{"kind":"relation","label":"listing"}},"kind":"field","operand":{"binding":6,"kind":"binding"},"optional":true,"owner":0}]}
+```
+
+```text
+given $stock: integer, $name: string; match $store isa! store; $item isa! item;
+$listing has stock $listing_stock; $store has name $store_name;
+$listing isa! listing, links (product: $item, seller: $store);
+$listing_stock == $stock; $store_name == $name;
+try { $item has price $item_price; };
+reduce $min_item_price = min($item_price) groupby $listing;
+update try { $listing has stock == $min_item_price; };
+reduce $PlanCount = count;
+```
+
+Coke's listing gets its price; the gift card's listing has no price and keeps
+its stock. Without `optional` the plan fails with
+`query_plan_write_optional_operand`.
 
 A fetch is `{"kind":"fetch","thing":B,"roles":[{"required":true,"role":R},...]}`
 and is normally the last stage. It answers one hydration document per row for a
@@ -304,7 +358,7 @@ write, a `delete`, with `write` returning `rows` and empty output columns
 capabilities. Its answer is validated against the environment before deletion;
 the deleted binding remains unavailable afterward. The delete must remove
 exactly the fetched thing (`query_plan_fetch_delete_target` otherwise).
-Only `sort`, `offset` and `limit` may follow this delete, in that order.
+Only `sort`, `offset` and `limit` may follow this delete.
 An offset or limit requires a preceding sort (`query_plan_unordered_truncation`).
 A sort before the delete already orders the snapshots.
 These stages shape the snapshots returned. The delete still removes every
@@ -320,7 +374,7 @@ schema-validated document evidence. The fixtures `attach.json`,
 and `fetch_relation.json` in `tests/contracts/plan` show their canonical
 bytes.
 
-The read tail is an ordered subsequence of this list, each stage at most once:
+The read stages are:
 
 | `kind` | Additional members |
 | --- | --- |
@@ -330,15 +384,26 @@ The read tail is an ordered subsequence of this list, each stage at most once:
 | sort | `terms:[{"binding":B,"direction":"ascending"},...]` |
 | offset, limit | `rows:unsigned_integer` |
 
-Sort directions are `ascending`/`descending`. Select restricts scope; require
-names bindings that must be present and is reserved to mandatory ones (an
-optional binding fails with `query_plan_require_optional_reserved`). Reduce exposes grouping bindings
-and fresh reduction results. A reduce without groups answers one row even
-over no rows. Bare `count` counts rows, and reducers with an input skip its
-absent values. With no present inputs, `count($x)` and `sum` return zero, and
-`max`, `min`, `mean`, `median` and `std` return null, including within a group. Output and ordering must respect the resulting
-scope. Duplicate selected/output bindings and sort terms fail. Offset and limit require
-an explicit preceding sort. A sort term on a duration binding fails
+Sort directions are `ascending`/`descending`; an absent value sorts first
+ascending. Select restricts scope; require names bindings that must be
+present, mandatory ones only (above). Reduce exposes its groups and fresh
+outputs. A group may be an optional binding: rows without it form one group
+with an absent key. A reduce without groups answers one row even over no
+rows. Bare `count` counts rows, and reducers with an input skip its absent
+values. Duplicate selected/output bindings and sort terms fail.
+
+Reduce outputs take TypeDB's types, at a later write, match or output:
+
+| Reducer | May be absent | Type |
+| --- | --- | --- |
+| `count` | never (zero over no rows) | integer |
+| `sum` | never (zero over no rows) | its input's |
+| `min`, `max` | in every reduce, grouped or not | its input's |
+| `mean`, `median` | in every reduce | double; decimal for a decimal input |
+| `std` | in every reduce | double |
+
+A sort may name an output that may be absent. A write may read one only in
+an optional item. A sort term on a duration binding fails
 (`query_plan_sort_unordered_value`), and a `value` pattern that orders a
 duration operand with `less`, `less_or_equal`, `greater` or
 `greater_or_equal` fails with `query_plan_duration_range` before execution on every profile.
@@ -507,8 +572,7 @@ the same program gives the same canonical bytes in every language:
 - `exact`, `subtypes`, `field`, `links`, `compare` and `let_` add to the
   plan's single leading `match`, in call order. A plan with no such call has
   no match stage. After `rematch()` they add to a match stage after the
-  stages so far instead, in call order (a read re-matches after its
-  window: see selected-window re-matching).
+  stages so far instead, in call order.
 - `not`, `optional` (TypeQL `try`) and `or`/`or_branch` open a nested
   conjunction that later patterns join until `end`; `isa`, `links_as`,
   `reachable` and `function_call` add the remaining patterns. Inside
@@ -860,6 +924,17 @@ cell. A scalar function cell and an expression over a nullable input report
 `optional: true`. A bare multi-valued field as a selected column or reducer
 input is refused with `non_scalar_order_field`.
 
+A read or a sort before the first write binds its sort keys in the leading
+match. A sort after the last write binds them in a match before that sort.
+The answer's values and collection members share the trailing re-match.
+
+The window and re-match run in one TypeQL pipeline and consume one provider
+statement. Its complete answer is metered normally. In a step selection
+such as `select(p, p.score).sort(p.code).limit(2)`, the selected rows
+supply the value cells and the IIDs used to hydrate the models in the same
+transaction. The response preserves window order and a missing score gives
+a null cell.
+
 Group keys are required in the trailing match. A missing key contributes
 no group. A reduce may group by one multi-valued field alongside any
 number of single-valued keys. A second multi-valued field is refused with
@@ -948,27 +1023,6 @@ Assign it with `let` and compare the scalar inside ordinary boolean scopes.
 Caller IID values stay in `given` rows; the expression adds no inlined value.
 It lowers through the shared AST's `iid($thing)` builtin.
 
-## Selected-window re-matching
-
-A read plan admits one further `match` after `select; distinct` and an
-optional window, or after a read-only reduce. The match sees the retained
-bindings and can introduce others under them. A write plan may match again
-immediately after `select; distinct`, directly after its last mutation, or
-after the final window. Consecutive matches and a write's re-match after
-a reduce are refused with `query_plan_stage_order`. Re-matching requires
-`query.pipeline.rematch`.
-
-A read or a sort before the first write binds its sort keys in the leading
-match. A sort after the last write binds them in a match before that sort.
-The answer's values and collection members share the trailing re-match.
-
-The window and re-match run in one TypeQL pipeline and consume one provider
-statement. Its complete answer is metered normally. In a step selection
-such as `select(p, p.score).sort(p.code).limit(2)`, the selected rows
-supply the value cells and the IIDs used to hydrate the models in the same
-transaction. The response preserves window order and a missing score gives
-a null cell.
-
 ## TypeQL lowering
 
 An optional calculation lowers in its lexical scope, for example
@@ -1044,8 +1098,9 @@ Legacy plans cannot be lifted into staged. The decoder rejects a `compatibility`
 member, including `null`. Bind invocation rows and choose count/exists on a
 native template explicitly as needed.
 
-New constructs may extend `query-plan/v3` in place when each is fenced by a
-required capability. Plans that do not use an added construct retain their
+`query-plan/v3` is the one format of the 3.0 release. After it, new constructs
+may extend `query-plan/v3` in place when each is fenced by a required
+capability. Plans that do not use an added construct retain their
 canonical bytes and fingerprints. A receiver lacking that capability refuses
 admission; unknown syntax is rejected during decoding. Changes to existing
 construct semantics, canonical encoding or numeric promotion still require a
