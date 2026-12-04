@@ -336,35 +336,16 @@ calls above select their exact type; they do not implicitly delete subtypes.
 
 #### 3. TypeQL
 
-The batch entity path transports the ordinal and IID as given rows. Its capture
-statement has this shape, followed by deletion on the same transaction:
+The batch entity path matches the requested IIDs in the statement. For three
+IIDs, its capture statement and then its deletion, sent on the same
+transaction:
 
 ```typeql
-given $ordinal: integer, $target-iid: string;
-match
-$thing isa! person;
-let $actual-iid = iid($thing);
-$actual-iid == $target-iid;
-$thing isa! $thing-type;
-fetch {
-  "ordinal": $ordinal,
-  "_iid": iid($thing),
-  "_type": label($thing-type),
-  "attributes": { $thing.* }
-};
+match $root0 isa! person; { $root0 iid 0x20; } or { $root0 iid 0x21; } or { $root0 iid 0x22; }; match $root0 isa! $PlanFetchType; fetch { "_iid": iid($root0), "_type": label($PlanFetchType), "attributes": {  $root0.*}};
 ```
 
 ```typeql
-given $ordinal: integer, $target-iid: string;
-match
-try {
-  $thing isa! person;
-  let $actual-iid = iid($thing);
-  $actual-iid == $target-iid;
-};
-delete try { $thing; };
-select $ordinal;
-fetch { "ordinal": $ordinal };
+match $root0 isa! person; { $root0 iid 0x20; } or { $root0 iid 0x21; } or { $root0 iid 0x22; }; delete $root0;
 ```
 
 #### 4. Result and cost
