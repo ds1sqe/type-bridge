@@ -388,14 +388,10 @@ fn validate_pipeline_inner(
         )?;
     }
 
-    // Keep every pattern reference for freshness checks, but derive the row
-    // environment only from bindings positively established in the root
-    // conjunction. Negation-local witnesses never become row columns merely
-    // because their binding IDs are referenced in a nested scope.
-    let mut pattern_bound = BTreeSet::new();
-    for pattern in patterns {
-        collect_pattern_bindings(pattern, &mut pattern_bound);
-    }
+    // Derive the row environment only from bindings positively established
+    // in the root conjunction. Negation-local witnesses never become row
+    // columns merely because their binding IDs are referenced in a nested
+    // scope.
     // Bindings established only inside a try body are optional: rows carry
     // them or an explicit absence. Each optional binding belongs to exactly
     // one try body; sharing one across bodies has no single presence source.
@@ -413,21 +409,13 @@ fn validate_pipeline_inner(
             "an optional binding cannot also be a negation-local witness",
         ));
     }
-    validate_read_stages(
-        rest,
-        root_mandatory,
-        optional,
-        &pattern_bound,
-        binding_count,
-        limits,
-    )
+    validate_read_stages(rest, root_mandatory, optional, binding_count, limits)
 }
 
 fn validate_read_stages(
     rest: &[ReadStage],
     mut mandatory: BTreeSet<BindingId>,
     mut optional: BTreeSet<BindingId>,
-    pattern_bound: &BTreeSet<BindingId>,
     binding_count: usize,
     limits: StructuralLimits,
 ) -> Result<(BTreeSet<BindingId>, BTreeSet<BindingId>), Diagnostic> {
@@ -497,12 +485,16 @@ fn validate_read_stages(
                 }
                 for assignment in assignments {
                     check_binding(assignment.assigned(), binding_count)?;
-                    if pattern_bound.contains(&assignment.assigned())
+                    // TypeDB `REP48`: a reduce assigns no visible binding, an
+                    // earlier reduce's output or group key included. A name
+                    // dropped before, or local to a negation, is free.
+                    if mandatory.contains(&assignment.assigned())
+                        || optional.contains(&assignment.assigned())
                         || !next_visible.insert(assignment.assigned())
                     {
                         return Err(Diagnostic::new(
                             crate::error_code::ErrorCode::QUERY_PLAN_REDUCE_ASSIGNED_BOUND,
-                            "reduce must assign a fresh binding free of patterns and groups",
+                            "reduce must assign a binding that is not visible",
                         ));
                     }
                     match assignment.input() {

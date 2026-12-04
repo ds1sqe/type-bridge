@@ -205,12 +205,16 @@ the write runs over. A later match sees the bindings the stages before it
 leave and may bind new ones. Write stage payloads are nonempty.
 
 A stage sees only the bindings the stages before it leave: `select` and
-`reduce` drop the others, and naming a dropped binding later fails with
-`query_plan_stage_unknown_binding` or `query_plan_reduce_dropped_binding`
-(TypeDB's `REP18` / `REP40`). A plan input is not readable after a reduce
-(`REP40`). A reduce may not assign a binding that is still visible (`REP48`),
-and a later match may not re-declare a visible value binding as an attribute
-(`REP35`). These refusals hold in every order, each for TypeDB's reason:
+`reduce` drop the others. Reading a dropped binding later fails with
+`query_plan_stage_unknown_binding`, or in a match after a reduce with
+`query_plan_reduce_dropped_binding` (TypeDB's `REP18` / `REP40` / `REP44`); a
+later match or reduce may bind a dropped name again. A plan input read after a
+reduce fails with `query_plan_input_after_select` (`REP40` / `REP44`). A reduce
+may not assign a binding that is still visible, an earlier reduce's output or
+group key included (`REP48`), and a later match may not declare a visible value
+binding as a thing or an attribute (`REP35`); both fail with
+`query_plan_reduce_assigned_bound`. These refusals hold in every order, each
+for TypeDB's reason:
 
 | Code | Reason |
 | --- | --- |

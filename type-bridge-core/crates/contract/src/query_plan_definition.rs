@@ -1336,14 +1336,16 @@ fn inputs_read(stage: &Stage) -> BTreeSet<InputColumnId> {
     read
 }
 
-/// The inputs stages after a `select` read with no forward the plan keeps
-/// for them, with the first stage that reads each.
+/// The inputs stages after a `select` or `reduce` read with no forward the
+/// plan keeps for them, with the first stage that reads each. Both drop the
+/// inputs with every other variable they do not keep (TypeDB `REP40`,
+/// `REP44`).
 fn unforwarded_after_select(pipeline: &[Stage]) -> Vec<(usize, InputColumnId)> {
     let mut found: Vec<(usize, InputColumnId)> = Vec::new();
     for (index, stage) in pipeline.iter().enumerate() {
         if !pipeline[..index]
             .iter()
-            .any(|stage| matches!(stage, Stage::Select { .. }))
+            .any(|stage| matches!(stage, Stage::Select { .. } | Stage::Reduce { .. }))
         {
             continue;
         }
@@ -1359,8 +1361,8 @@ fn unforwarded_after_select(pipeline: &[Stage]) -> Vec<(usize, InputColumnId)> {
 }
 
 /// Whether every `select` before `stage` keeps a forward of `column`
-/// (`let $alias = $input;` in the leading match), through which the
-/// lowering reads the input there.
+/// (`let $alias = $input;` in the leading match), and every `reduce`
+/// groups by it, through which the lowering reads the input there.
 fn input_forwarded(pipeline: &[Stage], stage: usize, column: InputColumnId) -> bool {
     let Some(Stage::Match { patterns }) = pipeline.first() else {
         return false;
@@ -1378,6 +1380,7 @@ fn input_forwarded(pipeline: &[Stage], stage: usize, column: InputColumnId) -> b
     forwards.iter().any(|forward| {
         pipeline[..stage].iter().all(|earlier| match earlier {
             Stage::Select { bindings } => bindings.contains(forward),
+            Stage::Reduce { groups, .. } => groups.contains(forward),
             _ => true,
         })
     })
@@ -1474,8 +1477,8 @@ fn validate_stages(
     }
     // The lowering forwards an input a stage after a `select` reads through
     // a `let` in the leading match, kept by every `select`; it cannot when a
-    // reduce comes between, no match leads the plan, or the input may be
-    // absent.
+    // reduce comes between (it drops the input, TypeDB `REP40` / `REP44`),
+    // no match leads the plan, or the input may be absent.
     for (stage_index, column) in unforwarded_after_select(&spec.pipeline) {
         let optional = spec
             .inputs
@@ -1489,7 +1492,7 @@ fn validate_stages(
         {
             return Err(invalid(
                 ErrorCode::QUERY_PLAN_INPUT_AFTER_SELECT,
-                "a stage after a select reads a plan input the select dropped, and no forward can keep it",
+                "a stage after a select or reduce reads a plan input it dropped, and no forward can keep it",
             ));
         }
     }
@@ -1513,7 +1516,6 @@ fn validate_stages(
                 &read_tail,
                 std::mem::take(&mut mandatory),
                 std::mem::take(&mut optional),
-                &referenced,
                 spec.bindings.len(),
                 limits.structural,
                 &scalar_types,
@@ -1528,7 +1530,7 @@ fn validate_stages(
                         })
                         .copied(),
                 );
-                reduced_scalar_types(&read_tail, &index, &types, &mut scalar_types);
+                reduced_scalar_types(&read_tail, &index, &mut types, &mut scalar_types);
             }
             read_tail.clear();
             types.retain(|binding, _| visible.0.contains(binding) || visible.1.contains(binding));
@@ -1554,29 +1556,51 @@ fn validate_stages(
                         _ => None,
                     })
                     .collect();
+                let mut declared = BTreeSet::new();
+                for pattern in &reads {
+                    collect_produced_bindings(pattern, &mut declared);
+                }
                 if !reduced_dropped.is_empty() {
+                    // A match binds a name a reduce dropped afresh, as TypeDB
+                    // does; reading one without binding it is `REP44`.
                     let mut used = BTreeSet::new();
                     for pattern in &reads {
                         collect_pattern_bindings(pattern, &mut used);
                     }
+                    let mut bound_here = declared.clone();
                     for pattern in patterns {
                         if let Pattern::Iid { binding, .. } | Pattern::Let { binding, .. } = pattern
                         {
-                            used.insert(*binding);
+                            bound_here.insert(*binding);
                         }
                     }
-                    if !used.is_disjoint(&reduced_dropped) {
+                    if used.iter().any(|binding| {
+                        reduced_dropped.contains(binding) && !bound_here.contains(binding)
+                    }) {
                         return Err(invalid(
                             ErrorCode::QUERY_PLAN_REDUCE_DROPPED_BINDING,
-                            "match cannot reuse a binding dropped by reduce",
+                            "match reads a binding a reduce dropped without binding it again",
                         ));
                     }
+                    reduced_dropped.retain(|binding| !bound_here.contains(binding));
                 }
                 *nodes -= reads.len();
                 let carried: BTreeSet<_> = retained
                     .as_ref()
                     .map(|(required, optional)| required.union(optional).copied().collect())
                     .unwrap_or_default();
+                // TypeDB `REP35`: a visible value binding (a reduce output or a
+                // let) is not declared again as a thing or an attribute.
+                if declared.iter().any(|binding| {
+                    carried.contains(binding)
+                        && !types.contains_key(binding)
+                        && scalar_types.contains_key(binding)
+                }) {
+                    return Err(invalid(
+                        ErrorCode::QUERY_PLAN_REDUCE_ASSIGNED_BOUND,
+                        "match declares a visible value binding as a thing or attribute",
+                    ));
+                }
                 if !reads.is_empty() {
                     (mandatory, optional) = validate_native_pipeline(
                         &[ReadStage::Match {
@@ -2102,13 +2126,12 @@ fn validate_stages(
         &read_tail,
         mandatory,
         optional,
-        &referenced,
         spec.bindings.len(),
         limits.structural,
         &scalar_types,
         spec.operation == Operation::Rows,
     )?;
-    reduced_scalar_types(&read_tail, &index, &types, &mut scalar_types);
+    reduced_scalar_types(&read_tail, &index, &mut types, &mut scalar_types);
     for (binding, domains) in &types {
         binding_types
             .entry(*binding)
@@ -2184,20 +2207,13 @@ fn validate_read_tail(
     read_tail: &[ReadStage],
     mandatory: BTreeSet<BindingId>,
     optional: BTreeSet<BindingId>,
-    referenced: &BTreeSet<BindingId>,
     binding_count: usize,
     limits: StructuralLimits,
     scalar_types: &BTreeMap<BindingId, ValueTypeTag>,
     allow_single_witness: bool,
 ) -> Result<(BTreeSet<BindingId>, BTreeSet<BindingId>), Diagnostic> {
-    let (mandatory, optional) = validate_read_stages(
-        read_tail,
-        mandatory,
-        optional,
-        referenced,
-        binding_count,
-        limits,
-    )?;
+    let (mandatory, optional) =
+        validate_read_stages(read_tail, mandatory, optional, binding_count, limits)?;
     for stage in read_tail {
         if let ReadStage::Sort { terms } = stage
             && terms
@@ -2453,7 +2469,7 @@ fn write_value(
 fn reduced_scalar_types(
     read_tail: &[ReadStage],
     index: &SchemaIndex<'_>,
-    types: &BTreeMap<BindingId, BTreeSet<TypeId>>,
+    types: &mut BTreeMap<BindingId, BTreeSet<TypeId>>,
     scalar_types: &mut BTreeMap<BindingId, ValueTypeTag>,
 ) {
     for stage in read_tail {
@@ -2476,6 +2492,9 @@ fn reduced_scalar_types(
                 }),
                 Reducer::Std => input.map(|_| ValueTypeTag::Double),
             };
+            // A reduce output is a value, whatever its name held before.
+            types.remove(&assignment.assigned());
+            scalar_types.remove(&assignment.assigned());
             if let Some(domain) = domain {
                 scalar_types.insert(assignment.assigned(), domain);
             }

@@ -307,3 +307,116 @@ fn restocking_from_the_mean_price_is_refused_because_a_mean_is_a_double() {
     let refusal = plan.build(&declared, semantics(&declared)).unwrap_err();
     assert_eq!(refusal.code().as_str(), "query_plan_write_value_type");
 }
+
+/// The shelf plan with `edit` applied to its JSON, decoded again: the
+/// refusal code, or the plan. Its pipeline is `match; reduce $min_item_price
+/// = min($item_price) groupby $listing; match $listing has stock
+/// $listing_stock_2; sort; limit 2; delete $listing;`, with the bindings
+/// 0 listing, 3 listing_stock, 5 item_price, 6 min_item_price and 7
+/// listing_stock_2, and the input 0 `$stock`.
+fn shelf_edited(edit: impl FnOnce(&mut serde_json::Value)) -> Result<QueryPlan, String> {
+    let declared = declared();
+    let plan = shop::shelf(&declared, semantics(&declared));
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&plan.canonical_bytes().unwrap()).unwrap();
+    edit(&mut json);
+    decode_query_plan(&serde_json::to_vec(&json).unwrap(), &declared)
+        .map_err(|refusal| refusal.code().as_str().to_owned())
+}
+
+/// Drop the shelf's last binding, `$listing_stock_2`, once an edit stops
+/// using it.
+fn without_listing_stock_2(json: &mut serde_json::Value) {
+    json["bindings"].as_array_mut().unwrap().pop();
+}
+
+#[test]
+fn the_stock_asked_for_is_gone_after_the_reduce() {
+    // TypeDB REP44: a reduce drops the plan's inputs with every binding it
+    // does not keep, so the second match cannot compare with `$stock`.
+    let refusal = shelf_edited(|json| {
+        json["pipeline"][2]["patterns"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "kind": "value", "comparator": "equal",
+                "left": {"kind": "binding", "binding": 7},
+                "right": {"kind": "input", "column": 0},
+            }));
+    })
+    .unwrap_err();
+    assert_eq!(refusal, "query_plan_input_after_select");
+}
+
+#[test]
+fn a_second_reduce_cannot_reassign_the_cheapest_price_or_the_listing() {
+    // TypeDB REP48 (F33, F33b): the cheapest price and the listing are still
+    // visible after the first reduce.
+    for (assigned, groups) in [(6, serde_json::json!([0])), (0, serde_json::json!([]))] {
+        let refusal = shelf_edited(|json| {
+            json["pipeline"].as_array_mut().unwrap().insert(
+                3,
+                serde_json::json!({
+                    "kind": "reduce", "groups": groups,
+                    "assignments": [{"assigned": assigned, "input": 7, "reducer": "max"}],
+                }),
+            );
+        })
+        .unwrap_err();
+        assert_eq!(
+            refusal, "query_plan_reduce_assigned_bound",
+            "assigned {assigned}"
+        );
+    }
+}
+
+#[test]
+fn the_cheapest_price_is_a_value_not_a_stock() {
+    // TypeDB REP35 (F34): `match $listing has stock $min_item_price;` declares
+    // the reduce's value as an attribute.
+    let refusal = shelf_edited(|json| {
+        json["pipeline"][2]["patterns"][0]["attribute"] = 6.into();
+        without_listing_stock_2(json);
+    })
+    .unwrap_err();
+    assert_eq!(refusal, "query_plan_reduce_assigned_bound");
+}
+
+#[test]
+fn names_the_reduce_dropped_are_free_to_bind_again_but_not_to_read() {
+    // F35: the second match binds `$listing_stock` afresh.
+    let plan = shelf_edited(|json| {
+        json["pipeline"][2]["patterns"][0]["attribute"] = 3.into();
+        without_listing_stock_2(json);
+    })
+    .unwrap();
+    let statement = explain(&plan).unwrap().statements.remove(0);
+    assert!(
+        statement.contains("groupby $listing; match $listing has stock $listing_stock; sort"),
+        "{statement}"
+    );
+    // F35b: a second reduce assigns `$item_price` afresh.
+    shelf_edited(|json| {
+        json["pipeline"].as_array_mut().unwrap().insert(
+            3,
+            serde_json::json!({
+                "kind": "reduce", "groups": [0, 6],
+                "assignments": [{"assigned": 5, "input": 7, "reducer": "max"}],
+            }),
+        );
+    })
+    .unwrap();
+    // F35c: comparing `$item_price` without binding it is TypeDB's REP44.
+    let refusal = shelf_edited(|json| {
+        json["pipeline"][2]["patterns"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "kind": "value", "comparator": "equal",
+                "left": {"kind": "binding", "binding": 5},
+                "right": {"kind": "literal", "value": {"kind": "long", "value": "12"}},
+            }));
+    })
+    .unwrap_err();
+    assert_eq!(refusal, "query_plan_reduce_dropped_binding");
+}
