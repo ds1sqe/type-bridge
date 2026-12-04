@@ -1,0 +1,113 @@
+//! Plans take stages in any order TypeQL accepts and lower them stage for
+//! stage. Each shape here was run as raw TypeQL on TypeDB 3.16 first (the
+//! shape it lowers to is the one TypeDB accepted); the live shelf test runs
+//! the shelf plan itself on both routes.
+
+#[path = "support/plan_shop.rs"]
+mod shop;
+
+use shop::{Shelf, attribute, bay_listings, declared, semantics};
+use type_bridge_contract::query_plan::{
+    OrderDirection, OrderTerm, QueryPlan, Reducer, decode_query_plan,
+};
+use type_bridge_orm::plan_explain::explain;
+
+/// The plan survives its own bytes and lowers to `statement`.
+fn lowers_to(plan: &QueryPlan, statement: &str) {
+    let declared = declared();
+    let bytes = plan.canonical_bytes().unwrap();
+    let decoded = decode_query_plan(&bytes, &declared).unwrap();
+    assert_eq!(decoded.canonical_bytes().unwrap(), bytes);
+    assert_eq!(explain(&decoded).unwrap().statements, vec![statement]);
+}
+
+#[test]
+fn shelf_deletes_after_a_reduce_and_a_match_on_its_group() {
+    let declared = declared();
+    let plan = shop::shelf(&declared, semantics(&declared));
+    lowers_to(
+        &plan,
+        concat!(
+            "given $stock: integer, $name: string; match $store isa! store; $item isa! item; ",
+            "$listing has stock $listing_stock; $store has name $store_name; $item has price $item_price; ",
+            "$listing isa! listing, links (product: $item, seller: $store); $listing_stock == $stock; ",
+            "$store_name == $name; reduce $min_item_price = min($item_price) groupby $listing; ",
+            "match $listing has stock $listing_stock_2; sort $min_item_price asc; limit 2; ",
+            "delete $listing; reduce $PlanCount = count;",
+        ),
+    );
+}
+
+#[test]
+fn a_read_sorts_windows_and_matches_again_in_its_own_order() {
+    // The three last items by name, then cheapest first, each name once:
+    // distinct with and without a select before it.
+    let declared = declared();
+    let Shelf { mut plan, item, .. } = bay_listings(false, false);
+    let name = plan.field(item, attribute("name"));
+    plan.sort(vec![OrderTerm::new(name, OrderDirection::Descending)])
+        .limit(3)
+        .distinct();
+    plan.rematch();
+    let price = plan.field(item, attribute("price"));
+    plan.sort(vec![OrderTerm::new(price, OrderDirection::Ascending)])
+        .select(vec![name])
+        .distinct()
+        .returning(vec![name]);
+    let plan = plan.build(&declared, semantics(&declared)).unwrap();
+    lowers_to(
+        &plan,
+        concat!(
+            "given $name: string; match $store isa! store; $item isa! item; $store has name $store_name; ",
+            "$item has name $item_name; $item has price $item_price; ",
+            "$listing isa! listing, links (product: $item, seller: $store); $store_name == $name; ",
+            "sort $item_name desc; limit 3; distinct; match $item has price $item_price_2; ",
+            "sort $item_price_2 asc; select $item_name; distinct;",
+        ),
+    );
+}
+
+#[test]
+fn cheapest_per_listing_may_be_absent_and_still_orders_rows() {
+    let declared = declared();
+    let Shelf {
+        mut plan,
+        listing,
+        price,
+        ..
+    } = bay_listings(false, true);
+    let cheapest = plan.reduce(vec![listing], &[(Reducer::Min, Some(price))])[0];
+    plan.sort(vec![OrderTerm::new(cheapest, OrderDirection::Ascending)])
+        .returning(vec![listing, cheapest]);
+    let plan = plan.build(&declared, semantics(&declared)).unwrap();
+    lowers_to(
+        &plan,
+        concat!(
+            "given $name: string; match $store isa! store; $item isa! item; $store has name $store_name; ",
+            "$listing isa! listing, links (product: $item, seller: $store); $store_name == $name; ",
+            "try { $item has price $item_price; \n}; ",
+            "reduce $min_item_price = min($item_price) groupby $listing; sort $min_item_price asc; ",
+            "select $listing, $min_item_price;",
+        ),
+    );
+}
+
+#[test]
+fn listings_group_by_a_price_that_may_be_absent() {
+    let declared = declared();
+    let Shelf {
+        mut plan, price, ..
+    } = bay_listings(false, true);
+    let listings = plan.reduce(vec![price], &[(Reducer::Count, None)])[0];
+    plan.returning(vec![price, listings]);
+    let plan = plan.build(&declared, semantics(&declared)).unwrap();
+    lowers_to(
+        &plan,
+        concat!(
+            "given $name: string; match $store isa! store; $item isa! item; $store has name $store_name; ",
+            "$listing isa! listing, links (product: $item, seller: $store); $store_name == $name; ",
+            "try { $item has price $item_price; \n}; ",
+            "reduce $count = count groupby $item_price; select $item_price, $count;",
+        ),
+    );
+}

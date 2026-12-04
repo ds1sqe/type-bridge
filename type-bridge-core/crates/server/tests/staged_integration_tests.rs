@@ -15,6 +15,9 @@ mod deadline_live;
 #[path = "../../rust/tests/support/purchase_plan.rs"]
 mod purchase_plan;
 
+#[path = "../../orm/tests/support/plan_shop.rs"]
+mod shop;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -2975,6 +2978,86 @@ async fn step_missing_database_refuses_reads_and_writes_on_both_routes() {
         }
     }
     db.close().unwrap();
+}
+
+/// The shelf story, on the direct route and over the proxy: the cheapest
+/// price per B-bay listing is absent for the gift card, and the shelf
+/// statement (a delete after a reduce, a match on its group, a sort by the
+/// reduced price and a limit) deletes the iced-tea and Paperback listings.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn shelf_deletes_the_two_cheapest_sold_out_listings_on_both_routes() {
+    use type_bridge_orm::session::staged::TransactionKind;
+    let declared = shop::declared();
+    for proxied in [false, true] {
+        let name = staged_live::database_name("shelf");
+        let db = staged_live::connect(&name).await;
+        db.create_database().await.unwrap();
+        db.execute_raw(shop::SCHEMA_TYPEQL, TxType::Schema)
+            .await
+            .unwrap();
+        db.execute_raw(shop::SEED, TxType::Write).await.unwrap();
+        let proxy = staged_live::proxy_with(
+            &name,
+            LivePolicy::default(),
+            true,
+            declared.clone(),
+            &format!("server-live-{name}"),
+        )
+        .await;
+        let route = |kind| {
+            let options = TransactionOptions::default().with_kind(kind);
+            if proxied {
+                proxy.transaction(options)
+            } else {
+                db.transaction(options)
+            }
+        };
+
+        let cheapest = shop::cheapest_per_listing(&declared, proxy.semantics.clone());
+        let mut read = route(TransactionKind::Read);
+        let answer = read.stage_plan(&cheapest).unwrap();
+        read.commit().await.unwrap();
+        let mut prices = answer
+            .get()
+            .unwrap()
+            .optional_scalar_rows(&cheapest)
+            .unwrap();
+        prices.sort();
+        assert_eq!(
+            prices,
+            [None, Some(12), Some(15), Some(19), Some(25)]
+                .map(|price| vec![price.map(CanonicalValue::Long)]),
+            "proxied: {proxied}"
+        );
+
+        let mut write = route(TransactionKind::Write);
+        write
+            .stage_plan(&shop::shelf(&declared, proxy.semantics.clone()))
+            .unwrap();
+        write.commit().await.unwrap();
+        let listed = |store: &str, item: &str| {
+            format!(
+                r#"match $l isa listing, links (seller: $s, product: $i); $s has name "{store}"; $i has name "{item}"; select $l;"#
+            )
+        };
+        for (store, item, left) in [
+            ("B-bay", "Iced tea", 0),
+            ("B-bay", "Paperback", 0),
+            ("B-bay", "Coke", 1),
+            ("B-bay", "Chips", 1),
+            ("B-bay", "Gift card", 1),
+            ("A-mart", "Paperback", 1),
+        ] {
+            assert_eq!(
+                staged_live::row_count(&db, &listed(store, item)).await,
+                left,
+                "{store} {item}, proxied: {proxied}"
+            );
+        }
+        drop(proxy);
+        drop_database(db).await;
+    }
 }
 
 /// The managed scope a projection's own plan authority carries.
