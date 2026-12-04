@@ -1070,22 +1070,9 @@ fn a_binding_outside_a_negation_takes_no_type_from_it() {
 }
 
 #[test]
-fn bay_cannot_take_over_listings_when_both_the_listing_and_the_store_may_be_absent() {
-    // TypeDB 3.16.0-rc0 panics (`VariableValue is not a Thing: None`) when
-    // Coke has a listing, Pen has none and no store matched: the rows
-    // differ in the listing with the store absent. Measured 2026-12-04.
-    for write in [bay_sells(), bay_stops_selling()] {
-        let refusal = bay_takes_over(true, true, write).unwrap_err();
-        assert_eq!(
-            refusal.code().as_str(),
-            "query_plan_optional_links_reserved"
-        );
-    }
-}
-
-#[test]
-fn bay_takes_over_listings_when_only_one_of_the_listing_and_the_store_may_be_absent() {
-    for (optional_listing, optional_store) in [(true, false), (false, true)] {
+fn bay_takes_over_listings_whichever_of_the_listing_and_the_store_may_be_absent() {
+    // TypeDB runs the optional item only in the rows where both are set.
+    for (optional_listing, optional_store) in [(true, false), (false, true), (true, true)] {
         for write in [bay_sells(), bay_stops_selling()] {
             bay_takes_over(optional_listing, optional_store, write).unwrap();
         }

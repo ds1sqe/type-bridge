@@ -72,6 +72,22 @@ fn bay_may_be_absent_when_it_sells_a_listing() {
 }
 
 #[test]
+fn bay_sells_and_stops_selling_when_both_the_listing_and_bay_may_be_absent() {
+    // Coke has a listing and Pen none, B-bay unmatched: the `try` form
+    // panics TypeDB 3.16.0-rc0, the `if` form writes nothing.
+    spelled(
+        &bay(true, true, bay_sells()),
+        "insert try { $listing links (seller: $store); \n};",
+        "insert if { isset $listing; isset $store; } then { $listing links (seller: $store); };",
+    );
+    spelled(
+        &bay(true, true, bay_stops_selling()),
+        "delete try { links (seller: $store) of $listing; };",
+        "delete if { isset $listing; isset $store; } then { links (seller: $store) of $listing; };",
+    );
+}
+
+#[test]
 fn a_listing_takes_its_stock_from_a_price_both_may_be_absent() {
     let attach = Stage::Attach {
         items: vec![AttachItem::Has {

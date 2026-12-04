@@ -255,7 +255,6 @@ These refusals hold in every order, each for TypeDB's reason:
 | `query_plan_require_optional_reserved` | `require` of a `try` binding gets no answer from TypeDB 3.12 to 3.16 |
 | `query_plan_write_unbound_target`, `query_plan_write_optional_operand` | a write reads an optional binding outside an optional item (below): TypeDB `REP252` (`WCP14` on 3.14) |
 | `query_plan_write_binding_not_fresh` | insert or put names a bound binding (`WCP1`) |
-| `query_plan_optional_links_reserved` | an optional `links` item (attach or delete) whose relation and player are both optional panics TypeDB 3.16.0-rc0 (measured 2026-12-04); one of the two may be optional |
 | `query_plan_fetch_not_last` | `fetch` ends a TypeQL pipeline; a deletion snapshot (below) is the one exception |
 
 One order rule is the format's own: `offset` and `limit` need a `sort` since
@@ -331,9 +330,7 @@ nothing and the row goes on. Only an optional item may read an optional
 binding or input column, as owner, relation, player, value or operand;
 elsewhere a target fails with `query_plan_write_unbound_target` and an operand
 with `query_plan_write_optional_operand`. An optional item that reads no
-optional binding is valid and runs in every row, as in TypeDB. An optional
-`links` item may read an optional relation or an optional player, not both
-(`query_plan_optional_links_reserved`, above). False is the
+optional binding is valid and runs in every row, as in TypeDB. False is the
 default and is omitted from canonical bytes. An optional attach requires
 `query.write.optional-attach`; an optional update or delete needs only its
 stage's capability. Insert has no optional field: insert the thing, then
