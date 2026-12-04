@@ -191,11 +191,17 @@ logger = logging.getLogger("type_bridge.plan")
 logger.setLevel(logging.DEBUG)
 logger.addHandler(Stuck(logging.DEBUG))
 ns["build_plans"](1)
+# A process started with SIGINT ignored (a background job) would never see
+# the interrupt; this process takes Python's handler while it waits.
+previous = signal.signal(signal.SIGINT, signal.default_int_handler)
 threading.Timer(0.5, os.kill, (os.getpid(), signal.SIGINT)).start()
 try:
     debug.flush()
+    interrupted = False
 except KeyboardInterrupt:
-    os._exit(0)
-os._exit(1)
+    interrupted = True
+finally:
+    signal.signal(signal.SIGINT, previous)
+os._exit(0 if interrupted else 1)
 """
     subprocess.run([sys.executable, "-c", code], check=True, timeout=30)
