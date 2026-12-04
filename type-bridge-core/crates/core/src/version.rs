@@ -39,6 +39,7 @@
 //! default build embeds them all), so it tests whether the server's accepted
 //! band set intersects the embedded set.
 
+use std::cmp::Ordering;
 use std::ffi::OsString;
 use std::fmt;
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
@@ -56,7 +57,7 @@ use cap_std::ambient_authority;
 #[cfg(windows)]
 use cap_std::fs::OpenOptionsExt as _;
 use cap_std::fs::{Dir, OpenOptions};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 // ---------------------------------------------------------------------------
 // Version struct
@@ -70,8 +71,9 @@ use serde::{Deserialize, Serialize};
 /// SemVer pre-release suffix (`"3.16.0-rc0"`).  The suffix is kept so the
 /// version prints as the server reported it; a pre-release belongs to its
 /// line, and the window, profile and band lookups read only the numbers.
-/// Ordering compares the numbers first, so `3.16.0-rc0 >= 3.16.0`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+/// Ordering is SemVer precedence, so `3.16.0-rc0 < 3.16.0`; equality is
+/// structural.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Version {
     /// Major version component.
     pub major: u32,
@@ -80,8 +82,46 @@ pub struct Version {
     /// Patch version component.
     pub patch: u32,
     /// Pre-release suffix without its leading `-` (`rc0` in `3.16.0-rc0`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub pre: Option<Box<str>>,
+}
+
+impl Ord for Version {
+    /// SemVer precedence: the numbers first; a pre-release sorts below the
+    /// same numbers without one; pre-release identifiers compare in order,
+    /// numeric ones as numbers and below alphanumeric ones, alphanumeric
+    /// ones as ASCII, and a longer list wins when all earlier ones are equal.
+    fn cmp(&self, other: &Self) -> Ordering {
+        // A numeric identifier's key is its digits without leading zeros,
+        // shorter first, so numbers of any length compare as numbers.
+        fn identifier(id: &str) -> (bool, usize, &str) {
+            if id.bytes().all(|byte| byte.is_ascii_digit()) {
+                let digits = id.trim_start_matches('0');
+                (false, digits.len(), digits)
+            } else {
+                (true, 0, id)
+            }
+        }
+        (self.major, self.minor, self.patch)
+            .cmp(&(other.major, other.minor, other.patch))
+            .then_with(|| match (&self.pre, &other.pre) {
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Greater,
+                (Some(_), None) => Ordering::Less,
+                (Some(a), Some(b)) => a
+                    .split('.')
+                    .map(identifier)
+                    .cmp(b.split('.').map(identifier)),
+            })
+            // `rc.01` and `rc.1` have equal precedence but are not equal.
+            .then_with(|| self.pre.cmp(&other.pre))
+    }
+}
+
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl Version {
@@ -2175,7 +2215,7 @@ mod tests {
             assert_eq!(v.pre.as_deref(), Some(pre));
             assert_eq!(v.to_string(), text);
         }
-        assert!("3.16.0-rc0".parse::<Version>().unwrap() >= Version::new(3, 16, 0));
+        assert!("3.16.0-rc0".parse::<Version>().unwrap() < Version::new(3, 16, 0));
         assert_ne!(
             "3.16.0-rc0".parse::<Version>().unwrap(),
             Version::new(3, 16, 0)
@@ -2214,24 +2254,72 @@ mod tests {
         let release_floor =
             GeneratedPackageRelease::for_profile(TYPEDB_3_13_SEMANTIC_PROFILE_ID).unwrap();
         assert!(release_floor.admits(&rc));
-        // A pre-release of the floor release belongs to the floor's line.
-        let floor_rc = Version {
-            pre: Some("rc0".into()),
-            ..MIN_SUPPORTED
-        };
-        assert!(window_contains(&floor_rc));
     }
 
     #[test]
-    fn serde_keeps_release_shape_and_round_trips_prerelease() {
+    fn versions_order_by_semver_precedence() {
+        let ascending = [
+            "3.14.0-rc1",
+            "3.14.0",
+            "3.16.0-alpha",
+            "3.16.0-rc.1",
+            "3.16.0-rc.10",
+            "3.16.0-rc.10.1",
+            "3.16.0-rc0",
+            "3.16.0-rc1",
+            "3.16.0-rc10",
+            "3.16.0",
+            "3.16.1",
+            "3.17.0",
+        ];
+        let versions: Vec<Version> = ascending.iter().map(|v| v.parse().unwrap()).collect();
+        for pair in versions.windows(2) {
+            assert!(pair[0] < pair[1], "{} < {}", pair[0], pair[1]);
+            assert_eq!(
+                pair[0].partial_cmp(&pair[1]),
+                Some(std::cmp::Ordering::Less)
+            );
+        }
+        // Numeric identifiers sort below alphanumeric ones.
+        assert!("3.16.0-1".parse::<Version>().unwrap() < "3.16.0-a".parse().unwrap());
+    }
+
+    #[test]
+    fn prerelease_of_the_floor_is_below_the_floor() {
+        let floor_rc: Version = "3.14.0-rc1".parse().unwrap();
+        assert!(floor_rc < MIN_SUPPORTED);
+        assert!(!window_contains(&floor_rc));
+        assert_eq!(
+            check_server_supported(&floor_rc, &[9]),
+            Err(VersionError::Unsupported {
+                component: "server",
+                found: floor_rc.clone(),
+            })
+        );
+        assert!(window_contains(&"3.14.1-rc0".parse().unwrap()));
+    }
+
+    #[test]
+    fn version_round_trips_through_display_and_parse() {
+        for text in ["3.14.0", "3.16.0-rc0", "3.16.0-rc.10", "3.0.0-alpha-9"] {
+            let version: Version = text.parse().unwrap();
+            assert_eq!(version.to_string(), text);
+            assert_eq!(version.to_string().parse::<Version>().unwrap(), version);
+        }
+    }
+
+    #[test]
+    fn serde_keeps_release_shape_and_writes_prerelease() {
         let release = serde_json::to_value(Version::new(3, 14, 0)).unwrap();
         assert_eq!(
             release,
             serde_json::json!({"major": 3, "minor": 14, "patch": 0})
         );
         let rc: Version = "3.16.0-rc0".parse().unwrap();
-        let encoded = serde_json::to_string(&rc).unwrap();
-        assert_eq!(serde_json::from_str::<Version>(&encoded).unwrap(), rc);
+        assert_eq!(
+            serde_json::to_value(&rc).unwrap(),
+            serde_json::json!({"major": 3, "minor": 16, "patch": 0, "pre": "rc0"})
+        );
     }
 
     #[test]
