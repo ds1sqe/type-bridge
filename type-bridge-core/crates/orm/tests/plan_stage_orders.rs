@@ -413,6 +413,56 @@ fn after_the_reduce_the_stock_asked_is_read_through_its_group() {
 }
 
 #[test]
+fn the_stock_asked_for_read_before_the_reduce_is_still_gone_after_it() {
+    // `match; select $listing, $listing_stock, $item_price; match
+    // $listing_stock == $stock; reduce ..; match $listing has stock
+    // $listing_stock_2; ..`: the stock asked for crosses the select through
+    // its forward, then the reduce drops it with the forward (TypeDB REP44).
+    let selected_then_reduced = |read_after_reduce: bool| {
+        shelf_edited(|json| {
+            let equal_to_stock = |binding: u64| {
+                serde_json::json!({
+                    "kind": "value", "comparator": "equal",
+                    "left": {"kind": "binding", "binding": binding},
+                    "right": {"kind": "input", "column": 0},
+                })
+            };
+            let pipeline = json["pipeline"].as_array_mut().unwrap();
+            pipeline.insert(
+                1,
+                serde_json::json!({"kind": "select", "bindings": [0, 3, 5]}),
+            );
+            pipeline.insert(
+                2,
+                serde_json::json!({"kind": "match", "patterns": [equal_to_stock(3)]}),
+            );
+            if read_after_reduce {
+                pipeline[4]["patterns"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(equal_to_stock(7));
+            }
+            let capabilities = json["required_capabilities"].as_array_mut().unwrap();
+            capabilities.push("query.stage.select".into());
+            capabilities.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+        })
+    };
+    assert_eq!(
+        selected_then_reduced(true).unwrap_err(),
+        "query_plan_input_after_select"
+    );
+    let plan = selected_then_reduced(false).unwrap();
+    let statement = explain(&plan).unwrap().statements.remove(0);
+    assert!(
+        statement.contains(
+            "select $listing, $listing_stock, $item_price, $stock_forward; \
+             match $listing_stock == $stock_forward; reduce"
+        ),
+        "{statement}"
+    );
+}
+
+#[test]
 fn a_second_reduce_cannot_reassign_the_cheapest_price_or_the_listing() {
     // TypeDB REP48 (F33, F33b): the cheapest price and the listing are still
     // visible after the first reduce.
