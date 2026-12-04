@@ -346,7 +346,9 @@ plain statement, which TypeDB runs in every row. TypeDB 3.14 has no `if`
 and gets `try { ... }`; 3.15 deprecates `try` in write stages, and
 3.16.0-rc0 crashes on a write `try` that reads two optional things, the
 first present and the second absent. Lowering without a server (`lower`,
-`explain`) prints the `if` form. The plan is the same for both.
+`explain`) prints the `if` form. So does `explain` over a remote proxy, whose
+advertisement names no TypeDB version, even when the proxy's server is 3.14
+and runs the `try` form. The plan is the same for both.
 
 For example, B-bay restocks each listing to its item's price where the item
 has one (the price is bound in a `try`, so the reduce's `min` may be absent;
