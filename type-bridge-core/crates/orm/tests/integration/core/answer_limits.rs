@@ -227,7 +227,7 @@ async fn default_answer_limits_follow_the_transport_live() {
         counted.result()
     );
 
-    // staged reduces CountBy in the provider, so both transports read one row.
+    // staged reduces CountBy in the provider, so both transports read one count.
     let advertisement = advertisement();
     let authority = Arc::new(authority(&define));
     let proxy_defaults = QueryExecutionResourceLimits::default_for(AnswerTransport::Proxy);
@@ -268,9 +268,11 @@ async fn default_answer_limits_follow_the_transport_live() {
         )
         .unwrap_or_else(|error| panic!("proxy request prepares: {error}"));
     let (response, answers) = execute_staged(&db, &pending, &authority, &advertisement).await;
+    // The provider answers one count, not the matched rows, so the full
+    // count passes a proxy whose item limit is below it.
     assert!(
-        matches!(answers.as_slice(), [StagedAnswer::Rows { rows }] if rows.len() == 1),
-        "staged CountBy reads one provider aggregate row"
+        matches!(answers.as_slice(), [StagedAnswer::Count { value }] if *value == ENTITIES),
+        "staged CountBy answers one provider count of every entity: {answers:?}"
     );
     let (_, counted) = ProxyQueryConnection::finish(&pending, &response, &cancellation, deadline)
         .expect("the proxy counts every entity without scanning its answers");
