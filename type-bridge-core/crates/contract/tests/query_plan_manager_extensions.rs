@@ -480,7 +480,7 @@ fn reduced_read_rematch_preserves_typed_thing_scalar_groups_and_count() {
 }
 
 #[test]
-fn reduced_rematch_does_not_admit_write_plans_even_through_projection() {
+fn reduced_rematch_feeds_a_write_with_or_without_projection() {
     use type_bridge_contract::query_plan::Set;
     for projected in [false, true] {
         let mut pipeline = reduced_accounts(vec![id(0)]);
@@ -511,12 +511,12 @@ fn reduced_rematch_does_not_admit_write_plans_even_through_projection() {
                 operand: literal(1),
             }],
         });
+        // TypeQL runs a write after a reduce and its re-match, so the format
+        // takes it.
+        let plan = QueryPlan::new(spec(pipeline, vec![0]), &schema()).unwrap();
         assert_eq!(
-            QueryPlan::new(spec(pipeline, vec![0]), &schema())
-                .unwrap_err()
-                .code()
-                .as_str(),
-            "query_plan_stage_order"
+            decode_query_plan(&plan.canonical_bytes().unwrap(), &schema()).unwrap(),
+            plan
         );
     }
 }
@@ -568,12 +568,11 @@ fn reduced_rematch_refuses_dropped_binding_and_keeps_count_type_checks() {
     pipeline.push(Stage::Match {
         patterns: vec![isa(0, entity("account")).into()],
     });
+    // A select before the reduce leaves the group key for the re-match.
+    let plan = QueryPlan::new(spec(pipeline, vec![0]), &schema()).unwrap();
     assert_eq!(
-        QueryPlan::new(spec(pipeline, vec![0]), &schema())
-            .unwrap_err()
-            .code()
-            .as_str(),
-        "query_plan_stage_order"
+        decode_query_plan(&plan.canonical_bytes().unwrap(), &schema()).unwrap(),
+        plan
     );
 }
 
@@ -638,17 +637,17 @@ fn sorted_bounded_attach_and_delete_keep_the_matching_binding_types() {
         );
         assert_eq!(plan.statement_counts(), (0, 1));
     }
-    // A read segment may shape a write's rows, in its one stage order;
-    // offset and limit still need a sort.
+    // A read segment shapes a write's rows in any stage order; offset and
+    // limit still need a sort before them.
     for (middle, expected) in [
         (vec![limit()], Some("query_plan_unordered_truncation")),
         (vec![sort()], None),
-        (vec![limit(), sort()], Some("query_plan_stage_order")),
-        (vec![sort(), Stage::Offset { rows: 1 }, limit()], None),
         (
-            vec![sort(), limit(), Stage::Distinct],
-            Some("query_plan_stage_order"),
+            vec![limit(), sort()],
+            Some("query_plan_unordered_truncation"),
         ),
+        (vec![sort(), Stage::Offset { rows: 1 }, limit()], None),
+        (vec![sort(), limit(), Stage::Distinct], None),
     ] {
         let mut pipeline = vec![prefix()];
         pipeline.extend(middle);
@@ -718,12 +717,8 @@ fn unordered_single_witness_requires_terminal_select_limit_one_and_read_only_row
             "query_plan_unordered_truncation",
         ),
         (
-            vec![Stage::Limit { rows: 1 }],
-            "query_plan_unordered_truncation",
-        ),
-        (
             vec![Stage::Limit { rows: 1 }, selected()],
-            "query_plan_stage_order",
+            "query_plan_unordered_truncation",
         ),
     ] {
         let mut pipeline = vec![matched()];

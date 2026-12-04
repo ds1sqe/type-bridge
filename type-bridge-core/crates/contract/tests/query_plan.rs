@@ -584,28 +584,6 @@ fn write_validation_rejects_unbound_abstract_wrong_schema_key_and_deleted_target
             ],
             "query_plan_write_unbound_target",
         ),
-        (
-            // A reduce hands a write aggregates, not things.
-            vec![
-                matched(),
-                Stage::Reduce {
-                    assignments: vec![type_bridge_contract::query_plan::ReduceAssignment::new(
-                        id(2),
-                        type_bridge_contract::query_plan::Reducer::Count,
-                        None,
-                    )],
-                    groups: vec![id(0)],
-                },
-                Stage::Update {
-                    sets: vec![Set::Field {
-                        owner: id(0),
-                        field: field("score"),
-                        operand: literal(1),
-                    }],
-                },
-            ],
-            "query_plan_stage_order",
-        ),
     ] {
         let error = QueryPlan::new(spec(pipeline, vec![]), &schema).unwrap_err();
         assert_eq!(error.code().as_str(), code);
@@ -2018,7 +1996,7 @@ fn string_comparisons_validate_branch_local_attribute_domains() {
 }
 
 #[test]
-fn rematch_retains_only_the_selected_scope_and_preserves_other_order_refusals() {
+fn rematch_retains_only_the_selected_scope_and_admits_any_stage_order() {
     let plan = examples::rematch_window();
     assert!(
         plan.required_capabilities()
@@ -2042,19 +2020,28 @@ fn rematch_retains_only_the_selected_scope_and_preserves_other_order_refusals() 
             .as_str(),
         "query_plan_fetch_untyped_thing"
     );
-    for case in 0..4 {
-        let mut invalid = original.clone();
-        let stages = invalid["pipeline"].as_array_mut().unwrap();
+    // TypeQL takes these orders, so the format does: a match right after a
+    // match, distinct after sort, and a write after the window's re-match.
+    for case in 0..3 {
+        let mut reordered = original.clone();
+        let stages = reordered["pipeline"].as_array_mut().unwrap();
         match case {
-            0 => stages.insert(7, stages[6].clone()),
-            1 => {
+            0 => {
                 stages.drain(1..6);
+                reordered["required_capabilities"] = json!([
+                    "query.fetch.thing",
+                    "query.output.rows",
+                    "query.pattern.has",
+                    "query.pattern.isa",
+                    "query.pipeline.rematch",
+                    "query.plan",
+                    "query.plan.v3"
+                ]);
             }
-            2 => {
+            1 => {
                 stages.swap(2, 3);
             }
             _ => {
-                // A window re-match may form the answer, but cannot feed another write.
                 stages.insert(
                     7,
                     json!({"kind":"update", "sets":[{
@@ -2063,16 +2050,16 @@ fn rematch_retains_only_the_selected_scope_and_preserves_other_order_refusals() 
                         "operand":{"kind":"literal","value":{"kind":"long","value":"1"}}
                     }]}),
                 );
-                invalid["operation"] = json!({"kind":"write", "returns":"rows"});
+                reordered["operation"] = json!({"kind":"write", "returns":"rows"});
+                let capabilities = reordered["required_capabilities"].as_array_mut().unwrap();
+                capabilities.push(json!("query.write.update"));
+                capabilities.push(json!("query.input.given-rows"));
+                capabilities.sort_by_key(|capability| capability.as_str().unwrap().to_owned());
             }
         }
-        assert_eq!(
-            decode_query_plan(&to_canonical_json(&invalid).unwrap(), &schema())
-                .unwrap_err()
-                .code()
-                .as_str(),
-            "query_plan_stage_order"
-        );
+        let bytes = to_canonical_json(&reordered).unwrap();
+        let decoded = decode_query_plan(&bytes, &schema()).unwrap();
+        assert_eq!(decoded.canonical_bytes().unwrap(), bytes);
     }
 }
 
@@ -2426,15 +2413,9 @@ fn write_rematches_keep_selected_bindings_and_admit_fresh_bindings() {
             .as_str(),
         "query_plan_write_binding_not_fresh"
     );
+    // A match may follow a match, and a read may re-match more than once.
     let mut unselected = request;
     unselected.pipeline.drain(1..3);
-    assert_eq!(
-        QueryPlan::new(unselected, &schema())
-            .unwrap_err()
-            .code()
-            .as_str(),
-        "query_plan_stage_order"
-    );
     let mut read = spec(
         vec![
             matched(),
@@ -2456,10 +2437,13 @@ fn write_rematches_keep_selected_bindings_and_admit_fresh_bindings() {
         vec![0],
     );
     read.operation = Operation::Rows;
-    assert_eq!(
-        QueryPlan::new(read, &schema()).unwrap_err().code().as_str(),
-        "query_plan_stage_order"
-    );
+    for request in [unselected, read] {
+        let plan = QueryPlan::new(request, &schema()).unwrap();
+        assert_eq!(
+            decode_query_plan(&plan.canonical_bytes().unwrap(), &schema()).unwrap(),
+            plan
+        );
+    }
 }
 
 #[test]

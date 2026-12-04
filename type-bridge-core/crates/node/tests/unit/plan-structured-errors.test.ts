@@ -5,7 +5,7 @@ type NativeCall = (...args: unknown[]) => unknown;
 
 const validError = Object.freeze({
   category: "invalid_plan",
-  code: "query_plan_stage_order",
+  code: "query_plan_match_not_first",
   message: "fixture diagnostic",
   path: [
     { kind: "field", value: "patterns" },

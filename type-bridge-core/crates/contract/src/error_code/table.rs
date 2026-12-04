@@ -1873,8 +1873,6 @@ codes! {
     QUERY_PLAN_SORT_TERM_LIMIT = "query_plan_sort_term_limit", ResourceLimit, "sort has no terms or exceeds the term ceiling";
     QUERY_PLAN_SORT_UNORDERED_VALUE = "query_plan_sort_unordered_value", InvalidPlan, "sort requires an ordered value type; durations have no total order";
     QUERY_PLAN_STAGE_LIMIT = "query_plan_stage_limit", ResourceLimit, "plan stages exceed the structural ceiling";
-    // Several sites use this code with different texts.
-    QUERY_PLAN_STAGE_ORDER = "query_plan_stage_order", InvalidPlan, "Query plan stage order";
     QUERY_PLAN_STAGE_SET_NOT_CANONICAL = "query_plan_stage_set_not_canonical", InvalidPlan, "stage binding sets must be strictly ascending";
     // Several sites use this code with different texts.
     QUERY_PLAN_STAGE_UNKNOWN_BINDING = "query_plan_stage_unknown_binding", InvalidPlan, "Query plan stage unknown binding";

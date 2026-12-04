@@ -8222,11 +8222,6 @@
     },
     {
       "category": "invalid_plan",
-      "code": "query_plan_stage_order",
-      "message": "Query plan stage order"
-    },
-    {
-      "category": "invalid_plan",
       "code": "query_plan_stage_set_not_canonical",
       "message": "stage binding sets must be strictly ascending"
     },

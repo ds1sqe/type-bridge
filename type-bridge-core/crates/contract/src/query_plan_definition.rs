@@ -395,7 +395,7 @@ impl ThingDocument {
     }
 }
 
-/// Ordered staged pipeline vocabulary. Read tails keep the canonical order.
+/// Ordered staged pipeline vocabulary, in any order TypeQL accepts.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -1447,7 +1447,6 @@ fn validate_stages(
     let mut scalar_types = BTreeMap::new();
     let mut read_tail = Vec::new();
     let mut reading = false;
-    let mut after_write = false;
     let mut reduced_dropped = BTreeSet::new();
     let mut fetched: Option<&ThingDocument> = None;
     let mut captured_environment = None;
@@ -1490,150 +1489,58 @@ fn validate_stages(
                 "plan stages exceed the structural ceiling",
             ));
         }
-        // A sorted window following a write can retain columns used only
-        // for ordering. Its result projection starts a new read segment.
-        let reproject = after_write
-            && matches!(stage, Stage::Select { .. })
-            && matches!(spec.pipeline.get(stage_index + 1), Some(Stage::Distinct))
-            && read_tail
+        // Each write and each later match closes the read tail before it:
+        // the stages in it shape the rows the next stage runs over, in the
+        // order written, as TypeQL runs them.
+        if reading && stage.is_write() || stage_index > 0 && matches!(stage, Stage::Match { .. }) {
+            let reduced = read_tail
                 .iter()
-                .any(|s| matches!(s, ReadStage::Sort { .. }));
-        if stage.is_write() {
-            after_write = true;
-        }
-        // An answer reducer consumes the completed window, including its
-        // offset and limit, rather than aggregating the pre-window rows.
-        let reduce_window = matches!(stage, Stage::Reduce { .. })
-            && read_tail.iter().any(|s| {
-                matches!(
-                    s,
-                    ReadStage::Sort { .. } | ReadStage::Offset { .. } | ReadStage::Limit { .. }
-                )
-            });
-        if reading && (stage.is_write() || reproject || reduce_window) {
-            // A read segment shapes the rows a write runs over (select,
-            // require, distinct, sort, offset, limit, in their one order);
-            // a reduce would hand the write aggregates instead of things.
-            if read_tail
-                .iter()
-                .any(|stage| matches!(stage, ReadStage::Reduce { .. }))
-                || (!reduce_window && !matches!(spec.operation, Operation::Write { .. }))
-            {
-                return Err(invalid(
-                    ErrorCode::QUERY_PLAN_STAGE_ORDER,
-                    "a write stage may follow select, require, distinct, sort, offset and limit, not reduce",
-                ));
-            }
-            (mandatory, optional) = validate_read_tail(
+                .any(|stage| matches!(stage, ReadStage::Reduce { .. }));
+            let visible = validate_read_tail(
                 &spec.pipeline[..stage_index],
                 &read_tail,
-                mandatory,
-                optional,
+                std::mem::take(&mut mandatory),
+                std::mem::take(&mut optional),
                 &referenced,
                 spec.bindings.len(),
                 limits.structural,
                 &scalar_types,
                 false,
             )?;
-            types.retain(|binding, _| mandatory.contains(binding) || optional.contains(binding));
-            scalar_types
-                .retain(|binding, _| mandatory.contains(binding) || optional.contains(binding));
+            if reduced {
+                reduced_dropped.extend(
+                    referenced
+                        .iter()
+                        .filter(|binding| {
+                            !visible.0.contains(binding) && !visible.1.contains(binding)
+                        })
+                        .copied(),
+                );
+                for stage in &read_tail {
+                    if let ReadStage::Reduce { assignments, .. } = stage {
+                        for assignment in assignments {
+                            if assignment.reducer() == Reducer::Count {
+                                scalar_types.insert(assignment.assigned(), ValueTypeTag::Long);
+                            }
+                        }
+                    }
+                }
+            }
             read_tail.clear();
+            types.retain(|binding, _| visible.0.contains(binding) || visible.1.contains(binding));
+            scalar_types
+                .retain(|binding, _| visible.0.contains(binding) || visible.1.contains(binding));
+            (mandatory, optional) = visible;
             reading = false;
         }
         match stage {
             Stage::Match { patterns } => {
-                let retained = if stage_index == 0 {
-                    None
-                } else {
-                    let writing = matches!(spec.operation, Operation::Write { .. });
-                    let reduced = read_tail
-                        .iter()
-                        .any(|stage| matches!(stage, ReadStage::Reduce { .. }));
-                    let selected_window =
-                        matches!(read_tail.first(), Some(ReadStage::Select { .. }))
-                            && read_tail
-                                .iter()
-                                .any(|stage| matches!(stage, ReadStage::Distinct))
-                            && read_tail.iter().all(|stage| {
-                                matches!(
-                                    stage,
-                                    ReadStage::Select { .. }
-                                        | ReadStage::Distinct
-                                        | ReadStage::Sort { .. }
-                                        | ReadStage::Offset { .. }
-                                        | ReadStage::Limit { .. }
-                                )
-                            });
-                    let allowed = if writing {
-                        matches!(
-                            read_tail.as_slice(),
-                            [ReadStage::Select { .. }, ReadStage::Distinct]
-                        ) || after_write
-                            && !spec.pipeline[stage_index + 1..].iter().any(Stage::is_write)
-                            && (selected_window
-                                || spec.pipeline[stage_index - 1].is_write()
-                                || !read_tail.is_empty()
-                                    && read_tail.iter().all(|s| {
-                                        matches!(
-                                            s,
-                                            ReadStage::Sort { .. }
-                                                | ReadStage::Offset { .. }
-                                                | ReadStage::Limit { .. }
-                                        )
-                                    }))
-                    } else {
-                        (selected_window || reduced)
-                            && !spec.pipeline[1..stage_index]
-                                .iter()
-                                .any(|s| matches!(s, Stage::Match { .. }))
-                    };
-                    if !allowed {
-                        return Err(invalid(
-                            ErrorCode::QUERY_PLAN_STAGE_ORDER,
-                            "match must start the plan, re-match a selected window or read-only reduce, or form the answer after the last write",
-                        ));
-                    }
-                    let visible = validate_read_tail(
-                        &spec.pipeline[..stage_index],
-                        &read_tail,
+                let retained = (stage_index > 0).then(|| {
+                    (
                         std::mem::take(&mut mandatory),
                         std::mem::take(&mut optional),
-                        &referenced,
-                        spec.bindings.len(),
-                        limits.structural,
-                        &scalar_types,
-                        false,
-                    )?;
-                    if reduced {
-                        reduced_dropped.extend(
-                            referenced
-                                .iter()
-                                .filter(|binding| {
-                                    !visible.0.contains(binding) && !visible.1.contains(binding)
-                                })
-                                .copied(),
-                        );
-                        for stage in &read_tail {
-                            if let ReadStage::Reduce { assignments, .. } = stage {
-                                for assignment in assignments {
-                                    if assignment.reducer() == Reducer::Count {
-                                        scalar_types
-                                            .insert(assignment.assigned(), ValueTypeTag::Long);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    read_tail.clear();
-                    types.retain(|binding, _| {
-                        visible.0.contains(binding) || visible.1.contains(binding)
-                    });
-                    scalar_types.retain(|binding, _| {
-                        visible.0.contains(binding) || visible.1.contains(binding)
-                    });
-                    Some(visible)
-                };
+                    )
+                });
                 reading = false;
                 nonempty(patterns.len(), limits, nodes)?;
                 let reads: Vec<_> = patterns
@@ -1803,12 +1710,6 @@ fn validate_stages(
                 }
             }
             Stage::Insert { things } | Stage::Put { things, .. } => {
-                if reading {
-                    return Err(invalid(
-                        ErrorCode::QUERY_PLAN_STAGE_ORDER,
-                        "write stages precede the read tail",
-                    ));
-                }
                 nonempty(things.len(), limits, nodes)?;
                 for thing in things {
                     check_binding(thing.binding, spec.bindings.len())?;
@@ -1888,12 +1789,6 @@ fn validate_stages(
                 }
             }
             Stage::Update { sets } => {
-                if reading {
-                    return Err(invalid(
-                        ErrorCode::QUERY_PLAN_STAGE_ORDER,
-                        "write stages precede the read tail",
-                    ));
-                }
                 nonempty(sets.len(), limits, nodes)?;
                 for set in sets {
                     match set {
@@ -1930,12 +1825,6 @@ fn validate_stages(
                 }
             }
             Stage::Attach { items } => {
-                if reading {
-                    return Err(invalid(
-                        ErrorCode::QUERY_PLAN_STAGE_ORDER,
-                        "write stages precede the read tail",
-                    ));
-                }
                 nonempty(items.len(), limits, nodes)?;
                 for item in items {
                     match item {
@@ -2008,12 +1897,6 @@ fn validate_stages(
                 }
             }
             Stage::Delete { items } => {
-                if reading {
-                    return Err(invalid(
-                        ErrorCode::QUERY_PLAN_STAGE_ORDER,
-                        "write stages precede the read tail",
-                    ));
-                }
                 nonempty(items.len(), limits, nodes)?;
                 // Every deletion reads the incoming environment. Lifetimes end
                 // together at this stage's boundary, not by item list order.
@@ -2342,11 +2225,14 @@ fn validate_read_tail(
             read_tail,
             [ReadStage::Select { .. }, ReadStage::Limit { rows: 1 }]
         );
+    // The tail is the read stages ending `pipeline`, before a closing fetch;
+    // each offset and limit in it needs a sort since the last match or reduce.
+    let end = pipeline.len() - usize::from(matches!(pipeline.last(), Some(Stage::Fetch(_))));
     if !single_witness
-        && read_tail
-            .iter()
-            .any(|stage| matches!(stage, ReadStage::Offset { .. } | ReadStage::Limit { .. }))
-        && !Stage::stream_is_sorted(pipeline)
+        && (end - read_tail.len()..end).any(|index| {
+            matches!(pipeline[index], Stage::Offset { .. } | Stage::Limit { .. })
+                && !Stage::stream_is_sorted(&pipeline[..index])
+        })
     {
         return Err(invalid(
             ErrorCode::QUERY_PLAN_UNORDERED_TRUNCATION,

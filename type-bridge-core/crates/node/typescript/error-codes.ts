@@ -1658,7 +1658,6 @@ export type ErrorCode =
   | "query_plan_sort_term_limit"
   | "query_plan_sort_unordered_value"
   | "query_plan_stage_limit"
-  | "query_plan_stage_order"
   | "query_plan_stage_set_not_canonical"
   | "query_plan_stage_unknown_binding"
   | "query_plan_stage_unsupported"

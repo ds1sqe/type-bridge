@@ -431,20 +431,12 @@ fn validate_read_stages(
     binding_count: usize,
     limits: StructuralLimits,
 ) -> Result<(BTreeSet<BindingId>, BTreeSet<BindingId>), Diagnostic> {
-    let mut previous_ordinal = 0u8;
-    // Possibly absent reduction results cannot order rows.
-    let mut reduced_absent = BTreeSet::new();
+    // Read stages come in any order and number, as TypeQL takes them; each
+    // narrows or reshapes the rows the next one sees.
     for stage in rest {
-        let ordinal = stage.ordinal();
-        if ordinal <= previous_ordinal {
-            return Err(Diagnostic::new(
-                crate::error_code::ErrorCode::QUERY_PLAN_STAGE_ORDER,
-                "pipeline stages must follow the canonical order exactly once each",
-            ));
-        }
-        previous_ordinal = ordinal;
         match stage {
-            ReadStage::Match { .. } => unreachable!("ordinal zero cannot follow"),
+            // A later match closes the read tail before it; no tail holds one.
+            ReadStage::Match { .. } => unreachable!("a read tail ends at each match"),
             ReadStage::Select { bindings } => {
                 let union: BTreeSet<BindingId> = mandatory.union(&optional).copied().collect();
                 let selected = canonical_stage_set(bindings, &union, "select")?;
@@ -452,9 +444,9 @@ fn validate_read_stages(
                 optional.retain(|id| selected.contains(id));
             }
             ReadStage::Require { bindings } => {
-                // The provider contract for requiring an optional binding is
-                // unproven (TypeDB 3.12.1 stalls on it); the first optional
-                // vocabulary reserves require to mandatory bindings.
+                // TypeDB 3.12 to 3.16 never answer a `require` of a binding
+                // bound inside `try` (measured on 3.16.0-rc0), so require
+                // stays reserved to mandatory bindings.
                 let union: BTreeSet<BindingId> = mandatory.union(&optional).copied().collect();
                 let required = canonical_stage_set(bindings, &union, "require")?;
                 if required.iter().any(|id| optional.contains(id)) {
@@ -480,6 +472,13 @@ fn validate_read_stages(
                 }
                 let mut previous = None;
                 let mut next_visible = BTreeSet::new();
+                // A group keyed on an optional binding keeps it optional: TypeDB
+                // groups the rows without it under an absent key.
+                let optional_groups: BTreeSet<BindingId> = groups
+                    .iter()
+                    .filter(|group| optional.contains(group))
+                    .copied()
+                    .collect();
                 for group in groups {
                     if previous.is_some_and(|previous: BindingId| previous >= *group) {
                         return Err(Diagnostic::new(
@@ -488,12 +487,10 @@ fn validate_read_stages(
                         ));
                     }
                     previous = Some(*group);
-                    // Grouping by an optional binding would key groups on
-                    // absence; group keys stay mandatory.
-                    if !mandatory.contains(group) {
+                    if !mandatory.contains(group) && !optional.contains(group) {
                         return Err(Diagnostic::new(
                             crate::error_code::ErrorCode::QUERY_PLAN_STAGE_UNKNOWN_BINDING,
-                            "reduce groups a binding outside the mandatory row environment",
+                            "reduce groups a binding outside the visible row environment",
                         ));
                     }
                     next_visible.insert(*group);
@@ -536,8 +533,8 @@ fn validate_read_stages(
                                 || a.input().is_some_and(|input| optional.contains(&input)))
                     })
                     .map(ReduceAssignment::assigned)
+                    .chain(optional_groups)
                     .collect();
-                reduced_absent.clone_from(&optional);
                 mandatory = next_visible
                     .into_iter()
                     .filter(|binding| !optional.contains(binding))
@@ -552,12 +549,9 @@ fn validate_read_stages(
                 }
                 let mut sorted = BTreeSet::new();
                 for term in terms {
-                    // A `try` binding sorts as TypeDB orders absence: first
-                    // ascending, last descending.
-                    if !mandatory.contains(&term.binding())
-                        && (!optional.contains(&term.binding())
-                            || reduced_absent.contains(&term.binding()))
-                    {
+                    // An optional binding sorts as TypeDB orders absence:
+                    // first ascending, last descending.
+                    if !mandatory.contains(&term.binding()) && !optional.contains(&term.binding()) {
                         return Err(Diagnostic::new(
                             crate::error_code::ErrorCode::QUERY_PLAN_STAGE_UNKNOWN_BINDING,
                             "sort references a binding outside the row environment",

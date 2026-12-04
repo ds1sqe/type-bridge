@@ -449,21 +449,6 @@ pub enum ReadStage {
     },
 }
 
-impl ReadStage {
-    pub(super) const fn ordinal(&self) -> u8 {
-        match self {
-            Self::Match { .. } => 0,
-            Self::Select { .. } => 1,
-            Self::Require { .. } => 2,
-            Self::Distinct => 3,
-            Self::Reduce { .. } => 4,
-            Self::Sort { .. } => 5,
-            Self::Offset { .. } => 6,
-            Self::Limit { .. } => 7,
-        }
-    }
-}
-
 /// The declared scalar return of one plan-local function.
 ///
 /// The first local vocabulary admits only reducers that stay total on an

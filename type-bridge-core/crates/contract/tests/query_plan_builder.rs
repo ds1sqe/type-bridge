@@ -1988,8 +1988,8 @@ fn read_terminals_project_their_selection_and_windows_are_ordered() {
 }
 
 #[test]
-fn partial_statistics_can_be_absent_globally_or_within_a_group() {
-    use type_bridge_contract::query_plan::{OrderDirection, OrderTerm, Reducer};
+fn partial_statistics_can_be_absent_and_still_order_rows() {
+    use type_bridge_contract::query_plan::{OrderDirection, OrderTerm, Reducer, decode_query_plan};
     let reduce = |groups: bool, optional: bool, sorted: bool| {
         let mut plan = PlanBuilder::new();
         let account = plan.exact(entity("account"));
@@ -2011,15 +2011,14 @@ fn partial_statistics_can_be_absent_globally_or_within_a_group() {
     reduce(false, false, false).unwrap();
     reduce(true, false, true).unwrap();
     reduce(true, true, false).unwrap();
-    assert_eq!(
-        reduce(true, true, true).unwrap_err().code().as_str(),
-        "query_plan_stage_unknown_binding"
-    );
-    // Over no rows a global max has no value, so it cannot order rows.
-    assert_eq!(
-        reduce(false, false, true).unwrap_err().code().as_str(),
-        "query_plan_stage_unknown_binding"
-    );
+    // A max that may be absent (an optional input per group, or no rows for
+    // a global reduce) still orders rows: TypeDB sorts absence first
+    // ascending.
+    for plan in [reduce(true, true, true), reduce(false, false, true)] {
+        let bytes = plan.unwrap().canonical_bytes().unwrap();
+        let decoded = decode_query_plan(&bytes, &schema()).unwrap();
+        assert_eq!(decoded.canonical_bytes().unwrap(), bytes);
+    }
 }
 
 #[test]
