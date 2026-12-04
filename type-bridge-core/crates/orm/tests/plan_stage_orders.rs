@@ -12,9 +12,11 @@ use type_bridge_contract::migration_assertion::{
     AssertionBinding, AssertionRolePlayer, BindingId, QueryVariable, ValueComparator,
 };
 use type_bridge_contract::query_plan::{
-    AttachItem, DeleteItem, Operation, OrderDirection, OrderTerm, Pattern, PlanSpec, QueryOperand,
-    QueryOutput, QueryPattern, QueryPlan, Reducer, Stage, WriteReturns, decode_query_plan,
+    AttachItem, DeleteItem, Operation, OrderDirection, OrderTerm, Pattern, PlanBuilder, PlanSpec,
+    QueryOperand, QueryOutput, QueryPattern, QueryPlan, Reducer, Site, Stage, WriteReturns,
+    decode_query_plan,
 };
+use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
 use type_bridge_orm::plan_explain::explain;
 
@@ -745,4 +747,54 @@ fn an_optional_stock_from_an_optional_price_still_builds() {
         },
     );
     plan.unwrap();
+}
+
+#[test]
+fn a_name_an_insert_bound_keeps_its_type_after_a_select_drops_it() {
+    // B-bay lists a new Pen: `match $store isa! store, has name $store_name;
+    // $store_name == "B-bay"; insert $item isa item, has name "Pen"; select
+    // $store;`, then a match binds `$item` again.
+    let declared = declared();
+    let mut builder = PlanBuilder::new();
+    let store = builder.exact(shop::entity("store"));
+    let store_name = builder.field(store, shop::attribute("name"));
+    let bay = builder.bind_value(
+        Site::new(store, "name"),
+        CanonicalValue::String(CanonicalString::new("B-bay").unwrap()),
+    );
+    builder.compare(shop::value(store_name), ValueComparator::Equal, bay);
+    let pen = builder.insert(shop::entity("item"));
+    builder.thing_field(
+        pen,
+        OwnsFactId::new(shop::entity("item"), shop::attribute("name")).unwrap(),
+        QueryOperand::Literal {
+            value: CanonicalValue::String(CanonicalString::new("Pen").unwrap()),
+        },
+    );
+    builder.select(vec![store]);
+    let plan = builder.build(&declared, semantics(&declared)).unwrap();
+    let rematched = |type_label: &str, kind: &str| {
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&plan.canonical_bytes().unwrap()).unwrap();
+        json["pipeline"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "kind": "match",
+                "patterns": [{
+                    "kind": "isa", "binding": pen.get(), "include_subtypes": false,
+                    "type_id": {"kind": kind, "label": type_label},
+                }],
+            }));
+        let capabilities = json["required_capabilities"].as_array_mut().unwrap();
+        capabilities.push("query.pipeline.rematch".into());
+        capabilities.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+        decode_query_plan(&serde_json::to_vec(&json).unwrap(), &declared)
+            .map_err(|refusal| refusal.code().as_str().to_owned())
+    };
+    assert_eq!(
+        rematched("store", "entity").unwrap_err(),
+        "query_plan_reduce_assigned_bound"
+    );
+    rematched("item", "entity").unwrap();
 }

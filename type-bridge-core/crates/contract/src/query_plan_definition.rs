@@ -1830,6 +1830,14 @@ fn validate_stages(
                     } else {
                         index.concrete(&thing.type_id)?;
                     }
+                    // A name an insert or put binds has its types for the
+                    // whole plan, as a match-bound one.
+                    declare(
+                        thing.binding,
+                        Declared::Types(&candidates),
+                        binding_types,
+                        &mut value_types,
+                    )?;
                     types.insert(thing.binding, candidates);
                     referenced.insert(thing.binding);
                 }
