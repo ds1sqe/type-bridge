@@ -15,6 +15,7 @@ use typeql::{
         delete::DeletableKind,
         fetch::{FetchObjectBody, FetchSingle, FetchSome, FetchStream},
         modifier::Operator,
+        write_pattern::{WriteCondition, WritePattern},
     },
     schema::definable::function::{FunctionBlock, ReturnStatement},
     statement::{
@@ -186,9 +187,9 @@ impl Collector {
                 }
             }
             Stage::Match(match_) => self.visit_patterns(&match_.patterns),
-            Stage::Insert(insert) => self.visit_patterns(&insert.patterns),
-            Stage::Put(put) => self.visit_patterns(&put.patterns),
-            Stage::Update(update) => self.visit_patterns(&update.patterns),
+            Stage::Insert(insert) => self.visit_write_patterns(&insert.patterns),
+            Stage::Put(put) => self.visit_write_patterns(&put.patterns),
+            Stage::Update(update) => self.visit_write_patterns(&update.patterns),
             Stage::Fetch(fetch) => self.visit_fetch_object_body(&fetch.object.body),
             Stage::Delete(delete) => self.visit_deletables(&delete.deletables),
             Stage::Operator(operator) => self.visit_operator(operator),
@@ -215,9 +216,35 @@ impl Collector {
         }
     }
 
+    fn visit_write_patterns(&mut self, patterns: &[WritePattern]) {
+        for pattern in patterns {
+            match pattern {
+                WritePattern::Statement(statement) => self.visit_statement(statement),
+                WritePattern::Optional(optional) => self.visit_patterns(&optional.patterns),
+                WritePattern::If(block) => {
+                    self.visit_write_conditions(&block.conditions);
+                    self.visit_write_patterns(&block.then);
+                }
+            }
+        }
+    }
+
+    fn visit_write_conditions(&mut self, conditions: &[WriteCondition]) {
+        for condition in conditions {
+            match condition {
+                WriteCondition::IsSet(_) => {}
+                WriteCondition::Comparison(comparison) => {
+                    self.visit_expression(&comparison.lhs);
+                    self.visit_expression(&comparison.comparison.rhs);
+                }
+                WriteCondition::Isa { isa, .. } => self.visit_type_ref(&isa.type_),
+            }
+        }
+    }
+
     fn visit_statement(&mut self, statement: &Statement) {
         match statement {
-            Statement::Is(_) => {}
+            Statement::Is(_) | Statement::IsSet(_) => {}
             Statement::InIterable(iterable) => self.visit_expression(&iterable.rhs),
             Statement::Comparison(comparison) => {
                 self.visit_expression(&comparison.lhs);
@@ -386,6 +413,13 @@ impl Collector {
                 DeletableKind::Has { .. } | DeletableKind::Concept { .. } => {}
                 DeletableKind::Links { players, .. } => self.visit_relation(players),
                 DeletableKind::Optional { deletables } => self.visit_deletables(deletables),
+                DeletableKind::If {
+                    conditions,
+                    deletables,
+                } => {
+                    self.visit_write_conditions(conditions);
+                    self.visit_deletables(deletables);
+                }
             }
         }
     }

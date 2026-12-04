@@ -7,13 +7,18 @@ use typeql::{
         schema::SchemaQuery,
         stage::{
             Stage,
+            delete::{Deletable, DeletableKind},
             fetch::{FetchObjectBody, FetchSingle, FetchSome, FetchStream},
+            write_pattern::{WriteCondition, WritePattern},
         },
     },
     schema::definable::Definable,
     statement::{
         AssignmentPattern, Statement,
-        thing::{Constraint, HasValue, isa::IsaInstanceConstraint},
+        thing::{
+            Constraint, HasValue,
+            isa::{Isa, IsaInstanceConstraint},
+        },
     },
     value::{DateTimeTZLiteral, Literal, TimeZone, ValueLiteral},
 };
@@ -104,11 +109,12 @@ impl Prepare {
         for stage in items {
             match stage {
                 Stage::Match(value) => self.patterns(&mut value.patterns),
-                Stage::Insert(value) => self.patterns(&mut value.patterns),
-                Stage::Update(value) => self.patterns(&mut value.patterns),
-                Stage::Put(value) => self.patterns(&mut value.patterns),
+                Stage::Insert(value) => self.write_patterns(&mut value.patterns),
+                Stage::Update(value) => self.write_patterns(&mut value.patterns),
+                Stage::Put(value) => self.write_patterns(&mut value.patterns),
+                Stage::Delete(value) => self.deletables(&mut value.deletables),
                 Stage::Fetch(value) => self.object(&mut value.object.body),
-                Stage::Given(_) | Stage::Delete(_) | Stage::Operator(_) => {}
+                Stage::Given(_) | Stage::Operator(_) => {}
             }
         }
     }
@@ -130,6 +136,66 @@ impl Prepare {
         }
     }
 
+    fn write_patterns(&mut self, items: &mut [WritePattern]) {
+        self.pattern_nodes += items.len();
+        for pattern in items {
+            match pattern {
+                WritePattern::Statement(statement) => self.statement(statement),
+                WritePattern::Optional(value) => self.patterns(&mut value.patterns),
+                WritePattern::If(value) => {
+                    self.conditions(&mut value.conditions);
+                    self.write_patterns(&mut value.then);
+                }
+            }
+        }
+    }
+
+    /// Deleted items name only variables; a write block's conditions are
+    /// the one place a delete stage can hold a literal.
+    fn deletables(&mut self, items: &mut [Deletable]) {
+        for item in items {
+            match &mut item.kind {
+                DeletableKind::Optional { deletables } => self.deletables(deletables),
+                DeletableKind::If {
+                    conditions,
+                    deletables,
+                } => {
+                    self.conditions(conditions);
+                    self.deletables(deletables);
+                }
+                DeletableKind::Has { .. }
+                | DeletableKind::Links { .. }
+                | DeletableKind::Concept { .. } => {}
+            }
+        }
+    }
+
+    /// A block's conditions are not pattern nodes: an `if` block counts as
+    /// the `try` block it replaces.
+    fn conditions(&mut self, items: &mut [WriteCondition]) {
+        for condition in items {
+            match condition {
+                WriteCondition::Comparison(value) => {
+                    self.expression(&mut value.lhs);
+                    self.expression(&mut value.comparison.rhs);
+                }
+                WriteCondition::Isa { isa, .. } => self.isa(isa),
+                WriteCondition::IsSet(_) => {}
+            }
+        }
+    }
+
+    fn isa(&mut self, value: &mut Isa) {
+        match &mut value.constraint {
+            Some(IsaInstanceConstraint::Value(value) | IsaInstanceConstraint::Struct(value)) => {
+                self.literal(value)
+            }
+            Some(IsaInstanceConstraint::Expression(value)) => self.expression(value),
+            Some(IsaInstanceConstraint::Comparison(value)) => self.expression(&mut value.rhs),
+            Some(IsaInstanceConstraint::Relation(_)) | None => {}
+        }
+    }
+
     fn statement(&mut self, statement: &mut Statement) {
         match statement {
             Statement::Assignment(value) => {
@@ -148,19 +214,7 @@ impl Prepare {
             Statement::Thing(value) => {
                 for constraint in &mut value.constraints {
                     match constraint {
-                        Constraint::Isa(value) => match &mut value.constraint {
-                            Some(
-                                IsaInstanceConstraint::Value(value)
-                                | IsaInstanceConstraint::Struct(value),
-                            ) => self.literal(value),
-                            Some(IsaInstanceConstraint::Expression(value)) => {
-                                self.expression(value)
-                            }
-                            Some(IsaInstanceConstraint::Comparison(value)) => {
-                                self.expression(&mut value.rhs)
-                            }
-                            Some(IsaInstanceConstraint::Relation(_)) | None => {}
-                        },
+                        Constraint::Isa(value) => self.isa(value),
                         Constraint::Has(value) => match &mut value.value {
                             HasValue::Expression(value) => self.expression(value),
                             HasValue::Comparison(value) => self.expression(&mut value.rhs),
@@ -182,7 +236,7 @@ impl Prepare {
                     self.annotations(&mut constraint.annotations);
                 }
             }
-            Statement::Is(_) => {}
+            Statement::Is(_) | Statement::IsSet(_) => {}
         }
     }
 

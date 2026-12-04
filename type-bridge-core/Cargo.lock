@@ -3590,9 +3590,9 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "typeql"
-version = "3.14.0"
+version = "3.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce4686e09b33b1720ae6302ff98b85bf217e885b30c9402ca72138d7e24abff3"
+checksum = "c9411e58b8e28feef434fd3f961bf98a55cd729dca8575de86902b812a8bedad"
 dependencies = [
  "chrono",
  "itertools 0.14.0",

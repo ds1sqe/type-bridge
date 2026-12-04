@@ -135,7 +135,8 @@ fn typed_builders_cover_the_core_pipeline_and_exact_literals() {
                 vec![tql::has("name", tql::literal(&string).unwrap()).unwrap()],
             )
             .unwrap(),
-        ]),
+        ])
+        .unwrap(),
         tql::select(&["x"]).unwrap(),
         tql::sort(&[("x", false)]).unwrap(),
         tql::offset(0),
@@ -265,8 +266,8 @@ fn write_pattern_and_reduce_builders_produce_official_queries() {
     )
     .unwrap();
     for stages in [
-        vec![tql::insert(vec![thing(), relation])],
-        vec![tql::put(vec![thing()])],
+        vec![tql::insert(vec![thing(), relation]).unwrap()],
+        vec![tql::put(vec![thing()]).unwrap()],
         vec![
             tql::match_stage(vec![thing()]),
             tql::delete(vec![tql::delete_thing("x").unwrap()]),
@@ -515,6 +516,31 @@ fn remote_inspection_masks_nested_values_and_identity_constraints() {
         "{first}"
     );
     assert!(!first.contains("private-key") && !first.contains("0x1234"));
+}
+
+#[test]
+fn an_if_write_block_is_walked_like_the_try_block_it_replaces() {
+    // TypeDB 3.15 spells a write block `if { conditions } then { .. }`; a
+    // raw query may carry it, and its conditions may hold literals.
+    let if_form = "match $p isa person; try { $n isa name; }; \
+        insert if { isset $n; $n == \"secret-a\"; } then { $p has nickname \"secret-b\"; }; \
+        delete if { isset $n; $n == \"secret-c\"; } then { has $n of $p; };";
+    let try_form = "match $p isa person; try { $n isa name; }; \
+        insert try { $p has nickname \"secret-b\"; }; delete try { has $n of $p; };";
+    assert_eq!(
+        tql::parse(if_form).unwrap().pattern_nodes(),
+        tql::parse(try_form).unwrap().pattern_nodes()
+    );
+    let wire = tql::render(&tql::parse(if_form).unwrap()).unwrap();
+    assert!(tql::equivalent(if_form, &wire).unwrap(), "{wire}");
+    let inspected = tql::render_remote_inspection(tql::parse(if_form).unwrap()).unwrap();
+    assert!(!inspected.contains("secret"), "{inspected}");
+    assert!(
+        ["{value_0}", "{value_1}", "{value_2}"]
+            .iter()
+            .all(|value| inspected.contains(value)),
+        "{inspected}"
+    );
 }
 
 #[test]

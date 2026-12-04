@@ -7,7 +7,7 @@ use typeql::{
     pattern,
     query::{
         self, QueryStructure,
-        stage::{self, delete, fetch, modifier, reduce},
+        stage::{self, delete, fetch, modifier, reduce, write_pattern::WritePattern},
     },
     schema::definable::function::Argument,
     statement::{self, comparison, thing},
@@ -372,29 +372,43 @@ pub fn match_stage(patterns: Vec<Pattern>) -> Stage {
         }),
     }
 }
-pub fn insert(patterns: Vec<Pattern>) -> Stage {
-    Stage {
+/// A write stage holds statements and write blocks only; any other pattern
+/// (a negation, a disjunction, a bare conjunction) has no write meaning.
+fn write_patterns(patterns: Vec<Pattern>) -> Result<Vec<WritePattern>, TqlError> {
+    patterns
+        .into_iter()
+        .map(|value| match value.inner {
+            pattern::Pattern::Statement(inner) => Ok(WritePattern::Statement(inner)),
+            pattern::Pattern::Optional(inner) => Ok(WritePattern::Optional(inner)),
+            pattern::Pattern::Conjunction(_)
+            | pattern::Pattern::Negation(_)
+            | pattern::Pattern::Disjunction(_) => Err(TqlError::InvalidShape),
+        })
+        .collect()
+}
+pub fn insert(patterns: Vec<Pattern>) -> Result<Stage, TqlError> {
+    Ok(Stage {
         inner: stage::Stage::Insert(stage::Insert {
             span: None,
-            patterns: patterns.into_iter().map(|v| v.inner).collect(),
+            patterns: write_patterns(patterns)?,
         }),
-    }
+    })
 }
-pub fn put(patterns: Vec<Pattern>) -> Stage {
-    Stage {
+pub fn put(patterns: Vec<Pattern>) -> Result<Stage, TqlError> {
+    Ok(Stage {
         inner: stage::Stage::Put(stage::Put {
             span: None,
-            patterns: patterns.into_iter().map(|v| v.inner).collect(),
+            patterns: write_patterns(patterns)?,
         }),
-    }
+    })
 }
-pub fn update(patterns: Vec<Pattern>) -> Stage {
-    Stage {
+pub fn update(patterns: Vec<Pattern>) -> Result<Stage, TqlError> {
+    Ok(Stage {
         inner: stage::Stage::Update(stage::Update {
             span: None,
-            patterns: patterns.into_iter().map(|v| v.inner).collect(),
+            patterns: write_patterns(patterns)?,
         }),
-    }
+    })
 }
 pub fn delete_thing(name: &str) -> Result<Deletable, TqlError> {
     Ok(Deletable {
@@ -928,7 +942,7 @@ pub fn backfill_count_views(source: &str) -> Result<(Query, Query), TqlError> {
     let stage::Stage::Match(matched) = pipeline.stages.pop().unwrap() else {
         return Err(TqlError::InvalidShape);
     };
-    let [pattern::Pattern::Statement(statement::Statement::Thing(destination))] =
+    let [WritePattern::Statement(statement::Statement::Thing(destination))] =
         insert.patterns.as_slice()
     else {
         return Err(TqlError::InvalidShape);

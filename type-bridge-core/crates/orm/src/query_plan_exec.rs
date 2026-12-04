@@ -1301,7 +1301,7 @@ fn lower_inner(
                 }
             }
             Stage::Insert { things } => {
-                stages.push(tql::insert(scope.things(index, things, false)?));
+                stages.push(ast(tql::insert(scope.things(index, things, false)?))?);
                 scope
                     .visible
                     .extend(things.iter().map(|thing| thing.binding));
@@ -1312,17 +1312,21 @@ fn lower_inner(
                 things,
                 include_subtypes,
             } => {
-                stages.push(tql::put(scope.things(index, things, !include_subtypes)?));
+                stages.push(ast(tql::put(scope.things(
+                    index,
+                    things,
+                    !include_subtypes,
+                )?))?);
                 scope
                     .visible
                     .extend(things.iter().map(|thing| thing.binding));
             }
-            Stage::Update { sets } => stages.push(tql::update(
+            Stage::Update { sets } => stages.push(ast(tql::update(
                 sets.iter()
                     .enumerate()
                     .map(|(field, set)| scope.set(index, field, set))
                     .collect::<Result<_, _>>()?,
-            )),
+            ))?),
             Stage::Delete { items } => scope.delete(index, items, &mut stages)?,
             Stage::Select { bindings } => {
                 let bindings = bindings
@@ -1398,13 +1402,13 @@ fn lower_inner(
             }
             // Additions to bound things are an insert stage over existing
             // variables; nothing fresh is created.
-            Stage::Attach { items } => stages.push(tql::insert(
+            Stage::Attach { items } => stages.push(ast(tql::insert(
                 items
                     .iter()
                     .enumerate()
                     .map(|(field, item)| scope.attach(index, field, item))
                     .collect::<Result<_, _>>()?,
-            )),
+            ))?),
             _ => {
                 return Err(Diagnostic::new(
                     ErrorCode::QUERY_PLAN_STAGE_UNSUPPORTED,
