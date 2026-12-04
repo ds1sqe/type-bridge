@@ -1598,16 +1598,23 @@ fn validate_stages(
                     .as_ref()
                     .map(|(required, optional)| required.union(optional).copied().collect())
                     .unwrap_or_default();
-                // TypeDB `REP35`: a visible value binding (a reduce output or a
-                // let) is not declared again as a thing or an attribute.
+                // TypeDB `REP35`: a visible value binding (a reduce output, a
+                // let or a call that returns a value) is not declared again as
+                // a thing or an attribute, here or inside a negation.
                 if declared.iter().any(|binding| {
-                    carried.contains(binding)
-                        && !types.contains_key(binding)
-                        && scalar_types.contains_key(binding)
+                    carried.contains(binding) && categories.get(binding) == Some(&Category::Value)
                 }) {
                     return Err(invalid(
                         ErrorCode::QUERY_PLAN_REDUCE_ASSIGNED_BOUND,
                         "match declares a visible value binding as a thing or attribute",
+                    ));
+                }
+                // As a `let` (below) and a call in a `try` body: a call
+                // assigns a fresh binding, not a visible one.
+                if reads.iter().any(|pattern| assigns_any(pattern, &carried)) {
+                    return Err(invalid(
+                        ErrorCode::QUERY_PLAN_LET_BINDING_NOT_FRESH,
+                        "an assignment requires a fresh binding",
                     ));
                 }
                 if !reads.is_empty() {
@@ -1753,22 +1760,27 @@ fn validate_stages(
                             index.declarations(pattern, &spec.functions, &mut declarations);
                         }
                         Pattern::Let { binding, .. } => {
-                            declarations.push((*binding, Category::Value));
+                            declarations.push((*binding, Category::Value, None));
                         }
                         Pattern::Iid { .. } => {}
                     }
                 }
-                for (binding, category) in &declarations {
-                    categorize(*binding, *category, &mut categories)?;
+                let mut rebound = BTreeMap::new();
+                for (binding, category, returned) in declarations {
+                    categorize(binding, category, &mut categories)?;
+                    if !carried.contains(&binding) {
+                        rebound
+                            .entry(binding)
+                            .or_insert_with(|| types.get(&binding).cloned().unwrap_or_default())
+                            .extend(returned);
+                    }
                 }
-                let rebound: BTreeSet<_> = declarations
-                    .iter()
-                    .map(|(binding, _)| *binding)
-                    .filter(|binding| !carried.contains(binding))
-                    .collect();
-                for binding in rebound {
-                    let stated = types.get(&binding).filter(|domains| !domains.is_empty());
-                    declare(binding, stated, binding_types)?;
+                for (binding, stated) in &rebound {
+                    declare(
+                        *binding,
+                        Some(stated).filter(|s| !s.is_empty()),
+                        binding_types,
+                    )?;
                 }
             }
             Stage::Insert { things } | Stage::Put { things, .. } => {
@@ -4069,44 +4081,55 @@ impl SchemaIndex<'_> {
 
     /// Each binding `pattern` declares, at any depth outside a negation,
     /// with the category the declaration gives it: the schema kind of its
-    /// stated type, or, where it states none, its position (a role player
-    /// or an owner is an entity or relation).
+    /// stated type, or, where it states none, its position (a role player,
+    /// a relation or an owner is an entity or relation). A call to a schema
+    /// function that returns a schema type also states that type, which
+    /// `pattern_types` does not record.
     fn declarations(
         &self,
         pattern: &QueryPattern,
         functions: &[LocalFunction],
-        declarations: &mut Vec<(BindingId, Category)>,
+        declarations: &mut Vec<(BindingId, Category, Option<TypeId>)>,
     ) {
         match pattern {
             QueryPattern::Isa {
                 binding, type_id, ..
-            } => declarations.push((*binding, Category::of(type_id.kind()))),
+            } => declarations.push((*binding, Category::of(type_id.kind()), None)),
             QueryPattern::Has {
                 owner, attribute, ..
             }
             | QueryPattern::HasType {
                 owner, attribute, ..
             } => declarations.extend([
-                (*owner, Category::Object),
-                (*attribute, Category::Attribute),
+                (*owner, Category::Object, None),
+                (*attribute, Category::Attribute, None),
             ]),
             QueryPattern::Links {
                 relation, players, ..
             } => {
-                declarations.push((*relation, Category::Object));
+                declarations.push((*relation, Category::Object, None));
                 declarations.extend(
                     players
                         .iter()
-                        .map(|player| (player.player(), Category::Object)),
+                        .map(|player| (player.player(), Category::Object, None)),
                 );
             }
-            QueryPattern::Reachable { source, target, .. } => {
-                declarations.extend([(*source, Category::Object), (*target, Category::Object)]);
+            QueryPattern::Reachable { source, target, .. } => declarations.extend([
+                (*source, Category::Object, None),
+                (*target, Category::Object, None),
+            ]),
+            QueryPattern::Let { binding, .. } => {
+                declarations.push((*binding, Category::Value, None));
             }
-            QueryPattern::Let { binding, .. } => declarations.push((*binding, Category::Value)),
             QueryPattern::FunctionCall {
                 assigned, function, ..
-            } => declarations.push((*assigned, self.function_category(function, functions))),
+            } => {
+                let returned = self.function_return(function, functions);
+                let category = returned
+                    .as_ref()
+                    .map_or(Category::Value, |id| Category::of(id.kind()));
+                declarations.push((*assigned, category, returned));
+            }
             QueryPattern::Or { branches } => {
                 for pattern in branches.iter().flatten() {
                     self.declarations(pattern, functions, declarations);
@@ -4121,33 +4144,32 @@ impl SchemaIndex<'_> {
         }
     }
 
-    /// The category of what a call assigns: a local function returns a
-    /// value; a schema function what its return type is.
-    fn function_category(
+    /// The schema type a call returns: `None` for a local function and for
+    /// a schema function that returns a value type, whose result is a value.
+    fn function_return(
         &self,
         function: &crate::id::FunctionId,
         functions: &[LocalFunction],
-    ) -> Category {
+    ) -> Option<TypeId> {
         use crate::schema::{FunctionReturnMode, TypeReference};
         if functions.iter().any(|local| local.name() == function) {
-            return Category::Value;
+            return None;
         }
         let Some(SchemaFact::Function(function)) =
             self.schema.fact(&SchemaFactId::Function(function.clone()))
         else {
-            return Category::Value;
+            return None;
         };
         let FunctionReturnMode::Scalar(element) = function.signature().returns() else {
-            return Category::Value;
+            return None;
         };
         let TypeReference::Schema(label) = element.type_ref() else {
-            return Category::Value;
+            return None;
         };
         [TypeKind::Entity, TypeKind::Relation, TypeKind::Attribute]
             .into_iter()
             .filter_map(|kind| TypeId::new(kind, label.as_str()).ok())
             .find(|id| self.schema.fact(&SchemaFactId::Type(id.clone())).is_some())
-            .map_or(Category::Value, |id| Category::of(id.kind()))
     }
 
     fn function_values(
@@ -4213,6 +4235,25 @@ fn collect_produced_bindings(
             }
         }
         _ => collect_direct_positive_bindings(pattern, bindings),
+    }
+}
+
+/// Whether `pattern` assigns one of `bound` by a call or a `let`, at any
+/// depth.
+fn assigns_any(pattern: &QueryPattern, bound: &BTreeSet<BindingId>) -> bool {
+    match pattern {
+        QueryPattern::Let { binding, .. }
+        | QueryPattern::FunctionCall {
+            assigned: binding, ..
+        } => bound.contains(binding),
+        QueryPattern::Or { branches } => branches
+            .iter()
+            .flatten()
+            .any(|pattern| assigns_any(pattern, bound)),
+        QueryPattern::Not { patterns } | QueryPattern::Try { patterns } => {
+            patterns.iter().any(|pattern| assigns_any(pattern, bound))
+        }
+        _ => false,
     }
 }
 

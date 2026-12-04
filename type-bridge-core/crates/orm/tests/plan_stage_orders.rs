@@ -16,9 +16,10 @@ use type_bridge_contract::query_plan::{
     QueryOperand, QueryOutput, QueryPattern, QueryPlan, Reducer, Site, Stage, WriteReturns,
     decode_query_plan,
 };
-use type_bridge_contract::schema::OwnsFactId;
+use type_bridge_contract::schema::{DeclaredSchema, DocumentId, OwnsFactId};
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
 use type_bridge_orm::plan_explain::explain;
+use type_bridge_schema::{SchemaDocumentSet, normalize_documents};
 
 /// The plan survives its own bytes and lowers to `statement`, whose stages
 /// stand in the order the plan's author wrote them (`authored`).
@@ -323,12 +324,19 @@ fn restocking_from_the_mean_price_is_refused_because_a_mean_is_a_double() {
 /// 0 listing, 3 listing_stock, 5 item_price, 6 min_item_price and 7
 /// listing_stock_2, and the input 0 `$stock`.
 fn shelf_edited(edit: impl FnOnce(&mut serde_json::Value)) -> Result<QueryPlan, String> {
-    let declared = declared();
-    let plan = shop::shelf(&declared, semantics(&declared));
+    shelf_in(&declared(), edit)
+}
+
+/// `shelf_edited` over the schema `declared`.
+fn shelf_in(
+    declared: &DeclaredSchema,
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> Result<QueryPlan, String> {
+    let plan = shop::shelf(declared, semantics(declared));
     let mut json: serde_json::Value =
         serde_json::from_slice(&plan.canonical_bytes().unwrap()).unwrap();
     edit(&mut json);
-    decode_query_plan(&serde_json::to_vec(&json).unwrap(), &declared)
+    decode_query_plan(&serde_json::to_vec(&json).unwrap(), declared)
         .map_err(|refusal| refusal.code().as_str().to_owned())
 }
 
@@ -794,6 +802,135 @@ fn a_visible_name_keeps_its_kind() {
     );
     assert_eq!(
         matched_again(isa(0, "attribute", "price")).unwrap_err(),
+        "query_plan_reduce_assigned_bound"
+    );
+}
+
+/// The shop with one schema function, `item-label($item: item) -> name`:
+/// the item's name, an attribute and not a value.
+fn labelled() -> DeclaredSchema {
+    let source = format!(
+        "{}functions:
+  item-label:
+    parameters:
+      - {{ name: item, type: item }}
+    returns: {{ scalar: name }}
+    body:
+      typeql: |-
+        match
+          $item has name $n;
+        return first $n;
+",
+        shop::SOURCE
+    );
+    let documents =
+        SchemaDocumentSet::parse([(DocumentId::new("shop.yaml").unwrap(), source.as_str())])
+            .unwrap();
+    normalize_documents(&documents).unwrap()
+}
+
+/// `let $assigned = item-label($item);`
+fn label_of_item(assigned: u64) -> serde_json::Value {
+    serde_json::json!({
+        "kind": "function_call", "assigned": assigned, "function": "item-label",
+        "arguments": [{"kind": "binding", "binding": 2}],
+    })
+}
+
+/// The shelf over `labelled()`, its second match binding the item again
+/// and then `patterns`.
+fn labelled_shelf(
+    edit: impl FnOnce(&mut serde_json::Value),
+    patterns: Vec<serde_json::Value>,
+) -> Result<QueryPlan, String> {
+    shelf_in(&labelled(), |json| {
+        edit(json);
+        let second = json["pipeline"][2]["patterns"].as_array_mut().unwrap();
+        second.extend(an_item(2));
+        second.extend(patterns);
+        let capabilities = json["required_capabilities"].as_array_mut().unwrap();
+        capabilities.push("query.pattern.function-call".into());
+        capabilities.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+    })
+}
+
+#[test]
+fn a_name_a_call_binds_keeps_the_attribute_type_the_function_returns() {
+    // `item-label` returns a `name`; the reduce drops the item's price
+    // and the store's name. F1: `let $item_price = item-label($item);`
+    // after the reduce makes a price a name.
+    assert_eq!(
+        labelled_shelf(|_| {}, vec![label_of_item(5)]).unwrap_err(),
+        "query_plan_reduce_assigned_bound"
+    );
+    // F6, the other order: the first match labels the item as `$label`,
+    // the reduce drops it, the second match makes the name a price.
+    assert_eq!(
+        labelled_shelf(
+            |json| {
+                add_binding(json, 8, "label");
+                json["pipeline"][0]["patterns"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(label_of_item(8));
+            },
+            vec![has(2, 8, "price")],
+        )
+        .unwrap_err(),
+        "query_plan_reduce_assigned_bound"
+    );
+    // The store's name bound again as the item's name stays a name.
+    let plan = labelled_shelf(|_| {}, vec![label_of_item(4)]).unwrap();
+    assert_eq!(
+        plan.binding_types(BindingId::new(4).unwrap())
+            .unwrap()
+            .iter()
+            .map(|t| t.label().as_str())
+            .collect::<Vec<_>>(),
+        ["name"]
+    );
+    let statement = explain(&plan).unwrap().statements.remove(0);
+    assert!(
+        statement.contains("let $store_name = item-label($item); sort"),
+        "{statement}"
+    );
+}
+
+#[test]
+fn a_visible_label_is_an_attribute_and_a_visible_reduce_value_is_not() {
+    // The second match labels the item as `$label`; a third match reads it
+    // as the item's name (F8), which TypeDB 3.16 answers.
+    let third_match = |patterns: Vec<serde_json::Value>| {
+        labelled_shelf(
+            |json| {
+                add_binding(json, 8, "label");
+                json["pipeline"].as_array_mut().unwrap().insert(
+                    3,
+                    serde_json::json!({"kind": "match", "patterns": patterns}),
+                );
+            },
+            vec![label_of_item(8)],
+        )
+    };
+    let plan = third_match(vec![has(2, 8, "name")]).unwrap();
+    let statement = explain(&plan).unwrap().statements.remove(0);
+    assert!(
+        statement.contains("let $label = item-label($item); match $item has name $label; sort"),
+        "{statement}"
+    );
+    // F7: a call assigns a fresh name, as a `let` does, not a visible one.
+    assert_eq!(
+        third_match(vec![label_of_item(8)]).unwrap_err(),
+        "query_plan_let_binding_not_fresh"
+    );
+    // TypeDB REP35: the cheapest price, the reduce's value, assigned again
+    // by the call, or named as a stock inside a negation (F9).
+    assert_eq!(
+        labelled_shelf(|_| {}, vec![label_of_item(6)]).unwrap_err(),
+        "query_plan_reduce_assigned_bound"
+    );
+    assert_eq!(
+        shelf_edited(|json| negate(json, 2, serde_json::json!([has(0, 6, "stock")]))).unwrap_err(),
         "query_plan_reduce_assigned_bound"
     );
 }
