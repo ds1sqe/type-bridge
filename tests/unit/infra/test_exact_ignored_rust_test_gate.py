@@ -120,8 +120,8 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
         "a_moved_environment_at_the_bridge_parent_records_the_bridge_once",
     }
 
-    # The typedb-3.13.6/v1 lanes' own selectors: CI runs each once, in live-3-13-6.
-    lane_3_13_6_tests = {
+    # The typedb-3.13.6/v1 lane's own selectors: CI runs each once, in staged-live.
+    lane_tests = {
         "concurrency_guide_snippets_run_on_3_13_6",
         "staged_plans_race_like_the_concurrency_guide_on_3_13_6",
         "live_c17_consumer_stages_and_commits_contract_plans",
@@ -133,13 +133,13 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
 
     # Two V1 commit probes are replaced by exact staged binary and raw gates.
     # CI also gates generated Rust, generated C, C runtime, TLS, the step differential, and
-    # the 3.13.6 lane's selectors exactly.
+    # the lane's selectors exactly.
     assert workflow.count(gate_call) == (
         len(positive_tests)
         + len(migration_recovery_tests)
         + 8
         + len(profile_upgrade_tests)
-        + len(lane_3_13_6_tests)
+        + len(lane_tests)
     )
     for selector in (
         "production_binary_serves_staged_and_removed_routes",
@@ -149,7 +149,7 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
     # The retired-server migration probe left with its local server branch.
     assert local.count(gate_call) == 19
     assert 'run_exact_ignored_rust_test.sh "$upgrade_live_test"' in local
-    for selector in lane_3_13_6_tests:
+    for selector in lane_tests:
         assert _name_count(workflow, selector) == 1, selector
         assert _name_count(local, selector) == 1, selector
     assert local.count("fetch_write_commit_failure_reaches_driver_and_v1_query") == 0
@@ -178,10 +178,10 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
         assert _name_count(local, test_name) == expected, test_name
 
 
-def test_raw_parity_uses_exact_selection_on_both_profile_servers() -> None:
+def test_raw_parity_uses_exact_selection_on_the_tested_server() -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    job = workflow["jobs"]["live-3-13-6"]
-    assert job["strategy"]["matrix"] == {"typedb": ["3.13.6", "3.14.0"]}
+    job = workflow["jobs"]["staged-live"]
+    assert job["strategy"]["matrix"] == {"typedb": ["3.16.0-rc0"]}
     steps = {step["name"]: step for step in job["steps"]}
     step = steps["Run raw TypeQL HTTP parity and host policy"]
     assert "if" not in step
@@ -248,7 +248,7 @@ def test_migration_live_lanes_are_bound_to_the_exact_server_leg() -> None:
         ),
     }.items():
         step = steps[name]
-        assert step["if"] == "matrix.typedb-server == 'typedb/typedb:3.13.6'"
+        assert "if" not in step
         assert test_name in step["run"]
 
     rollback = steps["Run connected migration rollback and reapply lifecycle"]
@@ -273,26 +273,15 @@ def test_migration_live_lanes_are_bound_to_the_exact_server_leg() -> None:
 
 def test_profile_lane_steps_run_on_their_own_profile_job() -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    job = workflow["jobs"]["live-3-13-6"]
-    # One leg per server of the typedb-3.13.6/v1 profile.
-    assert job["strategy"]["matrix"] == {"typedb": ["3.13.6", "3.14.0"]}
+    job = workflow["jobs"]["staged-live"]
+    # One leg: the tested server, on the typedb-3.13.6/v1 profile.
+    assert job["strategy"]["matrix"] == {"typedb": ["3.16.0-rc0"]}
     assert job["services"]["typedb"]["image"] == "typedb/typedb:${{ matrix.typedb }}"
     assert job["services"]["typedb"]["options"] == "--tmpfs /var/lib/typedb/data:rw"
     assert job["env"] == {"TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE": "typedb-3.13.6/v1"}
     steps: dict[str, dict[str, Any]] = {step["name"]: step for step in job["steps"]}
-    # The concurrency guide's outcomes, the C staged plans and administration
-    # are pinned to 3.13.6.
-    assert {step["name"]: step["if"] for step in job["steps"] if "if" in step} == {
-        name: "matrix.typedb == '3.13.6'"
-        for name in (
-            "Run concurrency guide TypeQL snippets",
-            "Run concurrency guide races as staged plans",
-            "Run C ABI 3.0 staged contract plans",
-            "Run C ABI 3.0 builder purchase race",
-            "Run SDK administration in four languages",
-            "Upload SDK administration reports",
-        )
-    }
+    # With one server every step runs on it; none is gated.
+    assert [step["name"] for step in job["steps"] if "if" in step] == []
     wait = steps["Wait for TypeDB ${{ matrix.typedb }}"]["run"]
     assert 'test "$version" = "${{ matrix.typedb }}"' in wait
 
@@ -438,7 +427,7 @@ def test_specialized_manager_roles_run_through_the_exact_live_gate() -> None:
         "plan_builders::manager::tests::"
         "specialized_role_manager_callers_preserve_exact_and_inclusive_mutations"
     )
-    assert step["if"] == "matrix.typedb-server == 'typedb/typedb:3.13.6'"
+    assert "if" not in step
     assert step["env"]["TYPE_BRIDGE_TRANSACTION_LIVE_ADDRESS"] == "localhost:1729"
     assert step["env"]["TYPEDB_HTTP_PORT"] == "8000"
     assert "scripts/ci/run_exact_ignored_rust_test.sh" in step["run"]

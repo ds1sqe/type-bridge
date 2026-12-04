@@ -65,42 +65,30 @@ def test_selected_policy_matches_every_current_ci_step_and_workflow() -> None:
     assert frozen == selected
     # V1/V2 server probes are replaced by the staged binary and raw gates.
     assert (
-        selected["ci_jobs"]["Rust integration (typedb/typedb:3.13.6)"][
+        selected["ci_jobs"]["Rust integration (typedb/typedb:3.16.0-rc0)"][
             "Run production staged server live smoke"
         ]
         == "success"
     )
-    for server in ("3.13.6", "3.14.0"):
-        assert (
-            selected["ci_jobs"][f"Staged plans live (typedb/typedb:{server})"][
-                "Run raw TypeQL HTTP parity and host policy"
-            ]
-            == "success"
-        )
-    assert len(selected["ci_jobs"]) == 54
-    for server in ("3.13.6", "3.14.0"):
-        assert (
-            selected["ci_jobs"][f"Four-SDK walkthrough (TypeDB {server})"][
-                "Compare all SDKs, page blocks and captured statements"
-            ]
-            == "success"
-        )
-    for server in ("3.13.6", "3.14.0"):
-        assert (
-            selected["ci_jobs"][f"Staged plans live (typedb/typedb:{server})"][
-                "Run staged writes races across processes"
-            ]
-            == "success"
-        )
+    assert len(selected["ci_jobs"]) == 52
+    assert (
+        selected["ci_jobs"]["Four-SDK walkthrough (TypeDB 3.16.0-rc0)"][
+            "Compare all SDKs, page blocks and captured statements"
+        ]
+        == "success"
+    )
+    # One server: every staged-live step runs on it.
+    staged = selected["ci_jobs"]["Staged plans live (typedb/typedb:3.16.0-rc0)"]
+    assert set(staged.values()) == {"success"}
     for step in (
+        "Run raw TypeQL HTTP parity and host policy",
+        "Run staged writes races across processes",
         "Run concurrency guide races as staged plans",
         "Run C ABI 3.0 staged contract plans",
+        "Run SDK writes in four languages",
+        "Upload SDK writes reports",
     ):
-        assert selected["ci_jobs"]["Staged plans live (typedb/typedb:3.14.0)"][step] == "skipped"
-    for server in ("3.13.6", "3.14.0"):
-        staged = selected["ci_jobs"][f"Staged plans live (typedb/typedb:{server})"]
-        assert staged["Run SDK writes in four languages"] == "success"
-        assert staged["Upload SDK writes reports"] == "success"
+        assert step in staged
     assert selected["ci_jobs"]["Rust MSRV 1.88"]["Check C foundation on MSRV 1.88"] == "success"
     # The accepted run is a master push, so master-only cache saves run.
     assert selected["ci_jobs"]["Rust windows-2022"]["Save cargo build cache"] == "success"
@@ -124,7 +112,7 @@ def test_selected_policy_matches_every_current_ci_step_and_workflow() -> None:
         == "skipped"
     )
     assert (
-        selected["ci_jobs"]["Python Integration (schema, typedb/typedb:3.13.6)"][
+        selected["ci_jobs"]["Python Integration (schema, typedb/typedb:3.16.0-rc0)"][
             "Upload Python queries report"
         ]
         == "success"

@@ -383,7 +383,7 @@ jobs:
           path: perf-out/suite.json
           if-no-files-found: error
 
-  # Live pipelines through every SDK against a TypeDB 3.13.6 service on
+  # Live pipelines through every SDK against the tested TypeDB server on
   # tmpfs. The bindings are built with perf-stages for their private stage
   # recorders (perf/drivers/build.py); shipped builds never enable it. Pull
   # requests skip them: a base-versus-head comparison needs two release
@@ -397,7 +397,7 @@ jobs:
     timeout-minutes: 60
     services:
       typedb:
-        image: typedb/typedb:3.13.6
+        image: typedb/typedb:3.16.0-rc0
         ports:
           - 1729:1729
           - 8000:8000
@@ -663,9 +663,10 @@ jobs:
         version: ${{ fromJSON(needs.versions.outputs.versions) }}
     services:
       typedb:
-        # Every compared version (2.3 on) accepts semantic profile
-        # typedb-3.13.6/v1 on TypeDB 3.13.6.
-        image: typedb/typedb:3.13.6
+        # Every compared version (2.3 on) and head admit 3.14.0 on profile
+        # typedb-3.13.6/v1; released lines cannot parse 3.16.0-rc0, so this
+        # job moves to 3.16.0 once TypeDB releases it.
+        image: typedb/typedb:3.14.0
         ports:
           - 1729:1729
           - 8000:8000

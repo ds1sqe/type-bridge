@@ -1007,12 +1007,12 @@ def test_live_cli_workspace_state_machine_is_required_locally_and_in_ci() -> Non
         "unpublished_branch_rebase_then_apply_and_verify_live",
     )
     rust_integration = job_block(ci, "rust-integration")
-    # The documented examples pin typedb-3.13.6/v1, so CI runs them on the
-    # 3.13.6 job; test.sh skips them on every other profile.
+    # The documented examples pin typedb-3.13.6/v1, so CI runs them in the
+    # profile's staged-live job; test.sh skips them on every other profile.
     documented = "documented_examples_initial_constraints_apply_and_verify_live"
-    live_3_13_6 = job_block(ci, "live-3-13-6")
+    staged_live = job_block(ci, "staged-live")
     for test in tests:
-        block = live_3_13_6 if test == documented else rust_integration
+        block = staged_live if test == documented else rust_integration
         assert f"          {test}\n          --manifest-path" in block
     assert documented not in rust_integration
     # The same live job gates two recovery probes, the joined-history probe,
@@ -1086,7 +1086,7 @@ def test_live_release_parity_consumes_exact_artifacts_before_every_publish() -> 
     assert needs_line(acceptance) == (
         "    needs: [build-core-wheels, build-python, pack-node-package, build-staged-smoke-server]"
     )
-    assert "image: typedb/typedb:3.13.6@sha256:" in acceptance
+    assert "image: typedb/typedb:3.16.0-rc0@sha256:" in acceptance
     assert 'python-version: "3.13.5"' in acceptance
     assert "- 1729:1729" in acceptance
     assert "- 8000:8000" in acceptance

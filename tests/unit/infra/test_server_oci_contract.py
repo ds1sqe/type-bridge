@@ -36,7 +36,7 @@ BINFMT_IMAGE = (
     "sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0"
 )
 TYPEDB_SERVICE_IMAGE = (
-    "typedb/typedb:3.13.6@sha256:b8fc01d4fd97db5a963f7d19774880019e6813c27bcf5d556d751b57390a6677"
+    "typedb/typedb:3.16.0-rc0@sha256:7e4235b8e2669351b8cef1689a1579d04a5c50f982b5445baec1e317080ec4ff"
 )
 
 
@@ -690,7 +690,7 @@ def test_release_builds_accepts_and_publishes_only_exact_oci_bytes() -> None:
     assert workflow.count(f"image={BUILDKIT_IMAGE}") == 2
     assert workflow.count(f"image: {TYPEDB_SERVICE_IMAGE}") == 2
     assert (
-        workflow.count("sha256:88eb3b9e0fda0cbd07f6a45d28d60763be57196b90b37f5a6471f685bfa614af")
+        workflow.count("sha256:76ad341f260fee644c145b818cc6c267856af93fb60345c0e879fc446ce052eb")
         == 2
     )
     assert workflow.count('source_date_epoch="$(git show --no-patch --format=%ct') == 1

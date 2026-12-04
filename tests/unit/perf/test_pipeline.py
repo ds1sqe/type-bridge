@@ -210,7 +210,7 @@ def test_workflow_runs_the_pipelines_on_a_tmpfs_typedb_outside_pull_requests() -
 
     assert job["if"] == "github.event_name != 'pull_request'"
     service = job["services"]["typedb"]
-    assert service["image"] == "typedb/typedb:3.13.6"
+    assert service["image"] == "typedb/typedb:3.16.0-rc0"
     assert service["options"] == "--tmpfs /var/lib/typedb/data:rw"
     commands = "\n".join(step.get("run", "") for step in job["steps"])
     assert "python -m perf.drivers.build" in commands

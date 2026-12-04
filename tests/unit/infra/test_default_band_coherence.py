@@ -17,7 +17,7 @@ WORKSPACE_MANIFEST = REPO_ROOT / "type-bridge-core/Cargo.toml"
 CI_WORKFLOW = REPO_ROOT / ".github/workflows/ci.yml"
 
 EXPECTED_DRIVERS = {9: "3.14.0"}
-EXPECTED_SERVERS = {"typedb/typedb:3.13.6"}
+EXPECTED_SERVERS = {"typedb/typedb:3.16.0-rc0"}
 
 
 def _ci_jobs() -> dict[str, Any]:
@@ -101,8 +101,8 @@ def test_python_live_matrix_pairs_each_server_with_its_driver() -> None:
     include = job["strategy"]["matrix"]["include"]
     assert include == [
         {
-            "typedb-server": "typedb/typedb:3.13.6",
-            "python-driver": "3.13.6",
+            "typedb-server": "typedb/typedb:3.16.0-rc0",
+            "python-driver": "3.14.0",
             "semantic-profile": "typedb-3.13.6/v1",
         },
     ]
@@ -116,8 +116,8 @@ def test_tls_matrix_covers_exactly_the_retained_topologies() -> None:
     assert include == [
         {
             "lane": "band9-upstream",
-            "typedb-server": "typedb/typedb:3.13.6",
-            "server-version": "3.13.6",
+            "typedb-server": "typedb/typedb:3.16.0-rc0",
+            "server-version": "3.16.0-rc0",
             "semantic-profile": "typedb-3.13.6/v1",
             "driver-band": "9",
             "driver-version": "3.14.0",

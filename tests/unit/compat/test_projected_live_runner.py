@@ -498,6 +498,6 @@ def test_check_local_integration_and_ci_persist_the_same_exact_live_gate() -> No
         "  # I6 single-band V2 legs", maxsplit=1
     )[0]
     assert "runs-on: ubuntu-24.04" in live_job
-    assert "image: typedb/typedb:3.13.6" in live_job
+    assert "image: typedb/typedb:3.16.0-rc0" in live_job
     assert "./scripts/check.sh projected-live" in live_job
     assert "docker logs ${{ job.services.typedb.id }}" in live_job

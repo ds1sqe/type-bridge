@@ -306,7 +306,7 @@ def test_the_released_job_runs_every_sdk_and_version_into_the_store() -> None:
     gate = workflow["jobs"]["metadata"]["if"]
     assert "github.event.workflow_run.event == 'push'" in gate
     service = job["services"]["typedb"]
-    assert service["image"] == "typedb/typedb:3.13.6"
+    assert service["image"] == "typedb/typedb:3.14.0"
     assert service["options"] == "--tmpfs /var/lib/typedb/data:rw"
     commands = "\n".join(step.get("run", "") for step in job["steps"])
     assert "maturin build --release" in commands

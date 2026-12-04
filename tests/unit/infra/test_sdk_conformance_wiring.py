@@ -92,9 +92,7 @@ def test_exact_producer_bound_fragments_precede_each_live_report() -> None:
     contracts = {
         "python": {
             "job": "test-integration",
-            "condition": (
-                "matrix.test-group == 'schema' && matrix.typedb-server == 'typedb/typedb:3.13.6'"
-            ),
+            "condition": "matrix.test-group == 'schema'",
             "prepare": "Prepare Python queries evidence outputs",
             "prepare_id": "prepare-python-queries",
             "emitters": {
@@ -113,7 +111,7 @@ def test_exact_producer_bound_fragments_precede_each_live_report() -> None:
         },
         "rust": {
             "job": "rust-integration",
-            "condition": "matrix.typedb-server == 'typedb/typedb:3.13.6'",
+            "condition": None,
             "prepare": "Prepare Rust queries evidence outputs",
             "prepare_id": "prepare-rust-queries",
             "emitters": {
@@ -127,7 +125,7 @@ def test_exact_producer_bound_fragments_precede_each_live_report() -> None:
         },
         "c": {
             "job": "rust-integration",
-            "condition": "matrix.typedb-server == 'typedb/typedb:3.13.6'",
+            "condition": None,
             "prepare": "Prepare C queries evidence outputs",
             "prepare_id": "prepare-c-queries",
             "emitters": {
@@ -141,7 +139,7 @@ def test_exact_producer_bound_fragments_precede_each_live_report() -> None:
         },
         "node": {
             "job": "node-integration",
-            "condition": "matrix.typedb-server == 'typedb/typedb:3.13.6'",
+            "condition": None,
             "prepare": "Prepare Node queries evidence outputs",
             "prepare_id": "prepare-node-queries",
             "emitters": {
@@ -170,7 +168,7 @@ def test_exact_producer_bound_fragments_precede_each_live_report() -> None:
         upload = steps[contract["upload"]]
 
         assert prepare["id"] == prepare_id
-        assert prepare["if"] == condition
+        assert prepare.get("if") == condition
         assert prepare["run"].count("secrets.token_hex(32)") == 1
         assert "^[0-9a-f]{64}$" in prepare["run"]
         assert f'"$evidence_dir/{binding}.json"' in prepare["run"]
@@ -179,7 +177,7 @@ def test_exact_producer_bound_fragments_precede_each_live_report() -> None:
 
         for emitter_name, (fragment_output, command_fragment) in contract["emitters"].items():
             emitter = steps[emitter_name]
-            assert emitter["if"] == condition
+            assert emitter.get("if") == condition
             assert emitter["env"] == {
                 "TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENT": (
                     f"${{{{ steps.{prepare_id}.outputs.{fragment_output} }}}}"
@@ -210,7 +208,7 @@ def test_exact_producer_bound_fragments_precede_each_live_report() -> None:
             assert "TYPE_BRIDGE_SDK_QUERIES_PROOF_RUN_NONCE=" in producer["run"]
 
         assert upload["uses"] == UPLOAD
-        assert upload["if"] == condition
+        assert upload.get("if") == condition
         assert upload["with"] == {
             "name": f"sdk-queries-{binding}",
             "path": f"${{{{ runner.temp }}}}/typebridge-sdk-queries/{binding}.json",
@@ -230,7 +228,7 @@ def test_node_validator_is_absolute_and_visible_only_to_the_live_producer() -> N
     producer = steps["Run generated projection live smoke"]
 
     assert setup["uses"] == SETUP_PYTHON
-    assert setup["if"] == "matrix.typedb-server == 'typedb/typedb:3.13.6'"
+    assert "if" not in setup
     assert "os.path.realpath(sys.executable)" in prepare["run"]
     assert '[[ "$validator_python" == /* ]]' in prepare["run"]
     assert 'test -x "$validator_python"' in prepare["run"]
@@ -450,7 +448,7 @@ def test_local_profile_lanes_run_the_writes_program_live_in_four_languages() -> 
 
 
 def test_hosted_profile_job_runs_the_writes_program_live_in_four_languages() -> None:
-    job = _jobs()["live-3-13-6"]
+    job = _jobs()["staged-live"]
     steps = _steps(job)
     command = " ".join(steps["Run SDK writes in four languages"]["run"].split())
     assert command.startswith("uv run python scripts/ci/run_sdk_conformance.py writes ")
@@ -480,14 +478,14 @@ def test_hosted_profile_job_runs_the_writes_program_live_in_four_languages() -> 
 
 
 def test_hosted_profile_job_runs_serialization_and_administration_in_four_languages() -> None:
-    job = _jobs()["live-3-13-6"]
+    job = _jobs()["staged-live"]
     steps = _steps(job)
     serialization = steps["Run SDK serialization in four languages"]
     administration = steps["Run SDK administration in four languages"]
-    # Serialization runs on each server of the profile against the job's
-    # service; administration admits only 3.13.6 and owns its own container.
+    # Serialization runs against the job's service; administration owns its
+    # own container of the same server.
     assert "if" not in serialization
-    assert administration["if"] == "matrix.typedb == '3.13.6'"
+    assert "if" not in administration
     assert " ".join(serialization["run"].split()) == (
         "uv run python scripts/ci/run_sdk_conformance.py serialization"
         " --semantic-profile typedb-3.13.6/v1"
@@ -498,7 +496,7 @@ def test_hosted_profile_job_runs_serialization_and_administration_in_four_langua
     assert " ".join(administration["run"].split()) == (
         "uv run python scripts/ci/run_sdk_conformance.py administration"
         " --semantic-profile typedb-3.13.6/v1"
-        " --expected-server-version 3.13.6"
+        " --expected-server-version ${{ matrix.typedb }}"
         ' --output "$RUNNER_TEMP/typebridge-sdk-administration"'
     )
     # Both runners build the Node package and compile C17 and Rust producers.
