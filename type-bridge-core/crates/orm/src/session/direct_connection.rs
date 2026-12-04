@@ -137,7 +137,7 @@ pub(super) fn prepare_direct_connection(
     let answer_limits = policy.answer_limits.effective();
     let deadline = QueryExecutionDeadline::for_limits(connection_limits);
 
-    let release = require_exact_package_profile(installed)?;
+    require_exact_package_profile(installed)?;
     check_control(deadline, cancellation)?;
 
     validate_noncredential_text(
@@ -188,8 +188,7 @@ pub(super) fn prepare_direct_connection(
         options
     }
     .prepare_transport()
-    .map_err(lower_tls_configuration)?
-    .with_generated_package_requirement(release);
+    .map_err(lower_tls_configuration)?;
     check_control(deadline, cancellation)?;
 
     validate_credential(
@@ -243,16 +242,17 @@ pub fn lower_secure_connect_error(error: SecureConnectError) -> SdkExecutionDiag
     lower_execution_error(error, SdkProviderOperation::Connect)
 }
 
-/// Resolve the provider patch floors the package's semantic profile binds.
+/// Require a package semantic profile that generated packages connect with.
 fn require_exact_package_profile(
     installed: &InstalledRuntimeProjection,
-) -> Result<GeneratedPackageRelease, SdkExecutionDiagnostic> {
+) -> Result<(), SdkExecutionDiagnostic> {
     installed
         .projection()
         .semantic_fingerprint()
         .as_fingerprint()
         .semantic_profile()
         .and_then(|profile| GeneratedPackageRelease::for_profile(profile.as_str()))
+        .map(|_| ())
         .ok_or_else(|| {
             SdkExecutionDiagnostic::new(
                 ErrorCode::DIRECT_CONNECTION_SEMANTIC_PROFILE_UNSUPPORTED,

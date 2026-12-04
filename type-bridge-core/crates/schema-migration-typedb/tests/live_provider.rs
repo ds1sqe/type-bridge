@@ -94,8 +94,6 @@ async fn databases() -> (Arc<Database>, Arc<Database>) {
             .await
             .expect("connect isolated journal database"),
     );
-    support::assert_live_server(&managed);
-    support::assert_live_server(&journal);
     (managed, journal)
 }
 

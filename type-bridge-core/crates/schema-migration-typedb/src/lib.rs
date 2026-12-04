@@ -48,8 +48,8 @@ pub use observation::{
 };
 pub use provider::{
     TypeDbExecutionBinding, TypeDbMigrationProvider, execution_capability_vocabulary,
-    migration_server_for_profile, require_supported_migration_execution_binding,
-    require_supported_migration_profile, require_supported_migration_server_for_profile,
+    require_supported_migration_execution_binding, require_supported_migration_profile,
+    require_supported_migration_server_for_profile,
 };
 pub use runner::{
     MigrationDirectoryApplyError, MigrationDirectoryApplyOutcome,

@@ -1950,8 +1950,7 @@ async fn run_connected_async(
             application; set `migrate: true` in the manifest to allow it"
         ));
     }
-    // Only the profiles paired with an exact server run connected migrations;
-    // the provider rechecks the negotiated server against this pair.
+    // Only the listed profile runs connected migrations.
     type_bridge_schema_migration_typedb::require_supported_migration_profile(
         config.semantic_profile(),
     )

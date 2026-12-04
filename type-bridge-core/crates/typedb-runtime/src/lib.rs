@@ -901,7 +901,6 @@ impl SecureConnectOptions {
         Ok(PreparedSecureConnectOptions {
             http_port: self.http_port,
             server_version: self.server_version.clone(),
-            required_server_version: None,
             resolved_tls: ResolvedTlsMode::from_configured_path(self.tls_mode.clone())?,
             connection_control: None,
         })
@@ -920,7 +919,6 @@ impl SecureConnectOptions {
         Ok(PreparedSecureConnectOptions {
             http_port: self.http_port,
             server_version: self.server_version.clone(),
-            required_server_version: None,
             resolved_tls: ResolvedTlsMode::from_validated_physical_path(self.tls_mode.clone())?,
             connection_control: None,
         })
@@ -940,7 +938,6 @@ impl SecureConnectOptions {
         Ok(PreparedSecureConnectOptions {
             http_port: self.http_port,
             server_version: self.server_version.clone(),
-            required_server_version: None,
             resolved_tls: ResolvedTlsMode::from_captured_custom_root(self.tls_mode.clone(), bytes)?,
             connection_control: None,
         })
@@ -1161,7 +1158,6 @@ enum ResolvedTlsProbeMode {
 pub struct PreparedSecureConnectOptions {
     http_port: u16,
     server_version: Option<core_version::Version>,
-    required_server_version: Option<core_version::GeneratedPackageRelease>,
     resolved_tls: ResolvedTlsMode,
     connection_control: Option<RuntimeConnectionControl>,
 }
@@ -1175,25 +1171,6 @@ impl PreparedSecureConnectOptions {
     #[must_use]
     pub fn with_connection_control(mut self, control: RuntimeConnectionControl) -> Self {
         self.connection_control = Some(control);
-        self
-    }
-
-    /// Require a patch floor on one of the minor lines owned by a generated
-    /// package's semantic profile.
-    ///
-    /// This is deliberately not an arbitrary version-taking lane: the release
-    /// comes only from the closed [`core_version::GeneratedPackageRelease`]
-    /// map. It clears the released caller-version shortcut so the
-    /// authoritative HTTP probe always runs before any driver or credential
-    /// construction.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn with_generated_package_requirement(
-        mut self,
-        release: core_version::GeneratedPackageRelease,
-    ) -> Self {
-        self.server_version = None;
-        self.required_server_version = Some(release);
         self
     }
 }
@@ -1806,7 +1783,6 @@ where
         let PreparedSecureConnectOptions {
             http_port,
             server_version,
-            required_server_version,
             resolved_tls,
             connection_control,
         } = options;
@@ -1847,10 +1823,6 @@ where
             match probe_result {
                 Ok(server_version) => {
                     meter.charge_version_evidence(server_version.clone())?;
-                    require_generated_server_version(
-                        server_version.clone(),
-                        required_server_version,
-                    )?;
                     let driver = driver_for_server_version(
                         address,
                         username,
@@ -1885,21 +1857,6 @@ where
     } else {
         result
     }
-}
-
-fn require_generated_server_version(
-    observed: core_version::Version,
-    required: Option<core_version::GeneratedPackageRelease>,
-) -> Result<()> {
-    let Some(release) = required else {
-        return Ok(());
-    };
-    if release.admits(&observed) {
-        return Ok(());
-    }
-    Err(RuntimeError::UnsupportedVersion(
-        release.unsupported_version(observed),
-    ))
 }
 
 fn validate_server_band(server_version: &core_version::Version) -> Result<u8> {
@@ -5031,94 +4988,6 @@ mod tests {
                 ..
             })
         ));
-    }
-
-    #[test]
-    fn generated_patch_floor_gate_uses_core_admission_and_diagnostics() {
-        for (profile, observed) in [
-            (
-                core_version::TYPEDB_3_13_SEMANTIC_PROFILE_ID,
-                core_version::Version::new(3, 14, 0),
-            ),
-            (
-                core_version::TYPEDB_3_13_SEMANTIC_PROFILE_ID,
-                core_version::Version::new(3, 16, 0),
-            ),
-            (
-                core_version::TYPEDB_3_13_SEMANTIC_PROFILE_ID,
-                core_version::Version::new(3, 15, 0),
-            ),
-            (
-                core_version::TYPEDB_3_13_SEMANTIC_PROFILE_ID,
-                core_version::Version::new(4, 0, 0),
-            ),
-        ] {
-            let release = core_version::GeneratedPackageRelease::for_profile(profile).unwrap();
-            require_generated_server_version(observed, Some(release)).unwrap();
-            let error = require_generated_server_version(
-                core_version::Version::new(3, 13, 6),
-                Some(release),
-            )
-            .unwrap_err();
-            assert!(error.to_string().contains(&release.to_string()));
-            assert!(
-                SecureConnectError::Runtime(error)
-                    .credential_safe_diagnostic()
-                    .unwrap()
-                    .contains(&release.to_string())
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn generated_patch_floor_rejects_after_one_probe_before_driver_construction() {
-        for (profile, observed, expected) in [
-            // The refusal names the profile's newest admitted release.
-            (
-                core_version::TYPEDB_3_13_SEMANTIC_PROFILE_ID,
-                core_version::Version::new(3, 13, 6),
-                core_version::Version::new(3, 16, 0),
-            ),
-        ] {
-            let release = core_version::GeneratedPackageRelease::for_profile(profile)
-                .expect("generated profiles map to measured releases");
-            let probe_calls = Arc::new(AtomicUsize::new(0));
-            let observed_calls = Arc::clone(&probe_calls);
-            let probed = observed.clone();
-            let result = gated_driver_prepared_with_probe(
-                "not a provider endpoint and must not reach address parsing",
-                "credential must not be used",
-                "credential must not be used",
-                prepared_controlled_probe(test_connection_control(
-                    1,
-                    32,
-                    2,
-                    RuntimeAnswerCancellation::default(),
-                ))
-                .with_generated_package_requirement(release),
-                move |_address, _port, _mode| {
-                    observed_calls.fetch_add(1, Ordering::AcqRel);
-                    Ok(probed.clone())
-                },
-            )
-            .await;
-            let error = match result {
-                Ok(_) => panic!("a generated {profile} package requires TypeDB {release}"),
-                Err(error) => error,
-            };
-
-            assert_eq!(probe_calls.load(Ordering::Acquire), 1);
-            assert!(matches!(
-                error,
-                SecureConnectError::Runtime(RuntimeError::UnsupportedVersion(
-                    core_version::VersionError::FeatureUnsupported {
-                        server,
-                        required,
-                        ..
-                    }
-                )) if server == observed && required == expected
-            ));
-        }
     }
 
     #[tokio::test]

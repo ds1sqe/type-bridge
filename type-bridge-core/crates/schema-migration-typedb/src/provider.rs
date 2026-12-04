@@ -70,8 +70,8 @@ pub struct TypeDbExecutionBinding {
 }
 
 impl TypeDbExecutionBinding {
-    /// Validate and bind one database pair on a TypeDB minor line and patch floor the
-    /// context's semantic profile requires (see [`migration_server_for_profile`]).
+    /// Validate and bind one database pair for a context whose semantic profile
+    /// runs connected migrations (see [`require_supported_migration_profile`]).
     ///
     /// Reuse this value (or a clone) for every provider and store that must
     /// participate in one execution. Each successful call creates a fresh
@@ -789,60 +789,41 @@ async fn finish_provider_data_guard<T>(
     finish_provider_schema_guard(transaction, primary, operation).await
 }
 
-/// Return the newest measured TypeDB release connected migrations use for a
-/// workspace semantic profile, or `None` when the profile cannot run them.
+/// Require a semantic profile that connected migrations support.
 ///
-/// The pairing is the generated-package release map, so a workspace's
-/// migrations and its generated packages always target the same server:
-///
-/// | Semantic profile | Admitted servers (newest measured returned) |
-/// |------------------|---------------------------------------------|
-/// | `typedb-3.13.6/v1` | 3.14.0 or newer (`3.16.0` returned) |
-#[must_use]
-pub fn migration_server_for_profile(semantic_profile: &SemanticProfileId) -> Option<Version> {
-    GeneratedPackageRelease::for_profile(semantic_profile.as_str())
-        .map(GeneratedPackageRelease::server)
-}
-
-/// Require a semantic profile that connected migrations support and return
-/// the newest measured server release it pairs with.
-///
-/// This check is pure: it performs no credential, filesystem, or database work.
+/// The servers it runs on are the support window's, which the connection
+/// gate enforces. This check is pure: it performs no credential, filesystem,
+/// or database work.
 pub fn require_supported_migration_profile(
     semantic_profile: &SemanticProfileId,
-) -> Result<Version, Diagnostic> {
-    migration_release(semantic_profile).map(GeneratedPackageRelease::server)
-}
-
-/// The patch floors a semantic profile's migrations run on.
-fn migration_release(
-    semantic_profile: &SemanticProfileId,
-) -> Result<GeneratedPackageRelease, Diagnostic> {
-    GeneratedPackageRelease::for_profile(semantic_profile.as_str()).ok_or_else(|| {
-        let supported = supported_migration_profiles().join(", ");
-        Diagnostic::new(
-            ErrorCode::MIGRATION_TYPEDB_SEMANTIC_PROFILE_UNSUPPORTED,
-            format!(
-                "semantic profile {} cannot run connected TypeDB migrations; expected one of \
-                 {supported}",
-                semantic_profile.as_str()
-            ),
-        )
-        .with_detail("semantic_profile", semantic_profile.as_str().to_owned())
-        .with_detail("expected_semantic_profiles", supported)
-    })
+) -> Result<(), Diagnostic> {
+    if GeneratedPackageRelease::for_profile(semantic_profile.as_str()).is_some() {
+        return Ok(());
+    }
+    let supported = supported_migration_profiles().join(", ");
+    Err(Diagnostic::new(
+        ErrorCode::MIGRATION_TYPEDB_SEMANTIC_PROFILE_UNSUPPORTED,
+        format!(
+            "semantic profile {} cannot run connected TypeDB migrations; expected one of \
+             {supported}",
+            semantic_profile.as_str()
+        ),
+    )
+    .with_detail("semantic_profile", semantic_profile.as_str().to_owned())
+    .with_detail("expected_semantic_profiles", supported))
 }
 
 fn supported_migration_profiles() -> Vec<String> {
     MigrationProfile::ALL
         .into_iter()
         .map(MigrationProfile::semantic_profile_id)
-        .filter(|profile| migration_server_for_profile(profile).is_some())
+        .filter(|profile| GeneratedPackageRelease::for_profile(profile.as_str()).is_some())
         .map(|profile| profile.as_str().to_owned())
         .collect()
 }
 
-/// Require a TypeDB server meeting a semantic profile's patch floors.
+/// Require a semantic profile that runs connected migrations and a connection
+/// that negotiated its server version.
 ///
 /// The profile is checked first. This check reads only the version
 /// negotiated by the existing connection; it performs no database lookup,
@@ -851,16 +832,12 @@ pub fn require_supported_migration_server_for_profile(
     database: &Database,
     semantic_profile: &SemanticProfileId,
 ) -> Result<(), Diagnostic> {
-    let expected = migration_release(semantic_profile)?;
-    require_supported_server_version(
-        semantic_profile,
-        expected,
-        negotiated_server_version(database),
-    )
+    require_supported_migration_profile(semantic_profile)?;
+    require_negotiated_server_version(negotiated_server_version(database))
 }
 
 /// Require a supported semantic profile and, on both members of one
-/// managed/journal pair, a server meeting that profile's patch floors.
+/// managed/journal pair, a connection that negotiated its server version.
 ///
 /// The profile gate runs first, followed by pair identity, managed-server
 /// identity, and journal-server identity. Every check consumes only
@@ -871,11 +848,9 @@ pub fn require_supported_migration_execution_binding(
     journal_database: &Database,
     context: &ManagedDeltaContext,
 ) -> Result<(), Diagnostic> {
-    let expected = migration_release(context.semantic_profile())?;
+    require_supported_migration_profile(context.semantic_profile())?;
     require_migration_database_pair_identity(managed_database, journal_database)?;
-    require_supported_pair_server_versions(
-        context.semantic_profile(),
-        expected,
+    require_negotiated_pair_server_versions(
         negotiated_server_version(managed_database),
         negotiated_server_version(journal_database),
     )?;
@@ -955,43 +930,24 @@ fn negotiated_server_version(database: &Database) -> Option<Version> {
     database.server_version()
 }
 
-fn require_supported_pair_server_versions(
-    semantic_profile: &SemanticProfileId,
-    expected: GeneratedPackageRelease,
+fn require_negotiated_pair_server_versions(
     managed_version: Option<Version>,
     journal_version: Option<Version>,
 ) -> Result<(), Diagnostic> {
-    require_supported_server_version(semantic_profile, expected, managed_version)
+    require_negotiated_server_version(managed_version)
         .map_err(|error| error.with_detail("database_role", "managed"))?;
-    require_supported_server_version(semantic_profile, expected, journal_version)
+    require_negotiated_server_version(journal_version)
         .map_err(|error| error.with_detail("database_role", "journal"))
 }
 
-fn require_supported_server_version(
-    semantic_profile: &SemanticProfileId,
-    expected: GeneratedPackageRelease,
-    version: Option<Version>,
-) -> Result<(), Diagnostic> {
-    let version = version.ok_or_else(|| {
-        Diagnostic::new(
+fn require_negotiated_server_version(version: Option<Version>) -> Result<(), Diagnostic> {
+    match version {
+        Some(_) => Ok(()),
+        None => Err(Diagnostic::new(
             ErrorCode::MIGRATION_TYPEDB_SERVER_VERSION_UNKNOWN,
             "migration execution requires a negotiated TypeDB server version",
-        )
-    })?;
-    if !expected.admits(&version) {
-        let admitted = expected.to_string();
-        return Err(Diagnostic::new(
-            ErrorCode::MIGRATION_TYPEDB_SERVER_VERSION_UNSUPPORTED,
-            format!(
-                "migration execution on semantic profile {} requires TypeDB {admitted}",
-                semantic_profile.as_str()
-            ),
-        )
-        .with_detail("server_version", version.to_string())
-        .with_detail("expected_server_version", admitted)
-        .with_detail("semantic_profile", semantic_profile.as_str().to_owned()));
+        )),
     }
-    Ok(())
 }
 
 fn observation_document() -> Result<DocumentId, Diagnostic> {
@@ -1133,18 +1089,15 @@ mod tests {
     }
 
     #[test]
-    fn migration_profiles_pair_with_their_newest_server() {
-        assert_eq!(
-            migration_server_for_profile(&profile("typedb-3.13.6/v1")),
-            Some(Version::new(3, 16, 0))
-        );
+    fn only_the_listed_profile_runs_connected_migrations() {
+        require_supported_migration_profile(&profile("typedb-3.13.6/v1"))
+            .expect("the listed profile runs connected migrations");
         for unsupported in [
             "typedb-0.0.0/v1",
             "typedb-3.12.1/v1",
             "typedb-3.12.3/v1",
             "typedb-3.14.0/v1",
         ] {
-            assert_eq!(migration_server_for_profile(&profile(unsupported)), None);
             let error = require_supported_migration_profile(&profile(unsupported))
                 .expect_err("only paired profiles run connected migrations");
             assert_eq!(
@@ -1152,11 +1105,12 @@ mod tests {
                 "migration_typedb_semantic_profile_unsupported"
             );
         }
-        // Every active schema-transition registry has a connected server; a
+        // Every active schema-transition registry runs connected migrations; a
         // retired registry only replays history.
         for migration_profile in MigrationProfile::ALL {
             assert_eq!(
-                migration_server_for_profile(&migration_profile.semantic_profile_id()).is_some(),
+                require_supported_migration_profile(&migration_profile.semantic_profile_id())
+                    .is_ok(),
                 !migration_profile.is_retired()
             );
         }
@@ -1164,71 +1118,17 @@ mod tests {
     }
 
     #[test]
-    fn migration_server_gate_accepts_the_window() {
-        let accepted = [
-            ("typedb-3.13.6/v1", (3, 14, 0)),
-            ("typedb-3.13.6/v1", (3, 15, 0)),
-            ("typedb-3.13.6/v1", (3, 16, 0)),
-            ("typedb-3.13.6/v1", (3, 17, 0)),
-            ("typedb-3.13.6/v1", (4, 0, 0)),
-        ];
-        for (id, (major, minor, patch)) in accepted {
-            let semantic_profile = profile(id);
-            let expected = migration_release(&semantic_profile).expect("paired profile");
-            require_supported_server_version(
-                &semantic_profile,
-                expected,
-                version(major, minor, patch),
-            )
-            .expect("a server in the window is accepted");
+    fn migration_server_gate_requires_a_negotiated_version() {
+        require_negotiated_server_version(version(3, 14, 0))
+            .expect("a negotiated version is accepted");
+        let unknown = require_negotiated_server_version(None).expect_err("unknown must reject");
+        assert_eq!(
+            unknown.code().as_str(),
+            "migration_typedb_server_version_unknown"
+        );
 
-            let unknown = require_supported_server_version(&semantic_profile, expected, None)
-                .expect_err("unknown must reject");
-            assert_eq!(
-                unknown.code().as_str(),
-                "migration_typedb_server_version_unknown"
-            );
-        }
-
-        let refused = [
-            ("typedb-3.13.6/v1", (3, 12, 3)),
-            ("typedb-3.13.6/v1", (3, 11, 5)),
-            ("typedb-3.13.6/v1", (3, 13, 6)),
-        ];
-        for (id, (major, minor, patch)) in refused {
-            let semantic_profile = profile(id);
-            let expected = migration_release(&semantic_profile).expect("paired profile");
-            let admitted = expected.to_string();
-            let error = require_supported_server_version(
-                &semantic_profile,
-                expected,
-                version(major, minor, patch),
-            )
-            .expect_err("every other server must reject");
-            assert_eq!(
-                error.code().as_str(),
-                "migration_typedb_server_version_unsupported"
-            );
-            assert!(
-                error.message().contains(&admitted),
-                "the refusal names the profile's servers: {}",
-                error.message()
-            );
-            assert_eq!(
-                error.details().get("expected_server_version"),
-                Some(&type_bridge_contract::diagnostic::DiagnosticDetailValue::Text(admitted))
-            );
-        }
-
-        let semantic_profile = profile("typedb-3.13.6/v1");
-        let expected = migration_release(&semantic_profile).expect("paired profile");
-        let managed = require_supported_pair_server_versions(
-            &semantic_profile,
-            expected,
-            None,
-            version(3, 14, 0),
-        )
-        .expect_err("managed identity is checked first");
+        let managed = require_negotiated_pair_server_versions(None, None)
+            .expect_err("managed identity is checked first");
         assert_eq!(
             managed.details().get("database_role"),
             Some(
@@ -1237,13 +1137,8 @@ mod tests {
                 )
             )
         );
-        let journal = require_supported_pair_server_versions(
-            &semantic_profile,
-            expected,
-            version(3, 14, 0),
-            version(3, 12, 3),
-        )
-        .expect_err("journal identity is checked after the managed identity");
+        let journal = require_negotiated_pair_server_versions(version(3, 14, 0), None)
+            .expect_err("journal identity is checked after the managed identity");
         assert_eq!(
             journal.details().get("database_role"),
             Some(
@@ -1252,13 +1147,8 @@ mod tests {
                 )
             )
         );
-        require_supported_pair_server_versions(
-            &semantic_profile,
-            expected,
-            version(3, 14, 0),
-            version(3, 14, 0),
-        )
-        .expect("both pair members carry the exact negotiated version");
+        require_negotiated_pair_server_versions(version(3, 14, 0), version(3, 14, 0))
+            .expect("both pair members carry the exact negotiated version");
     }
 
     #[test]

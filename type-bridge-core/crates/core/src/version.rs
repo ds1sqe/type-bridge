@@ -276,22 +276,15 @@ pub fn semantic_profile_id(v: &Version) -> Option<&'static str> {
     }
 }
 
-/// The servers a generated package connects to, selected by the package's
-/// semantic profile.
+/// A semantic profile whose generated packages and connected migrations can
+/// run against a TypeDB server.
 ///
-/// A package on a listed profile admits what the support window admits
-/// ([`window_contains`]); newer lines are not tested or supported by this
-/// TypeBridge release. Only the profiles listed here can connect directly.
-///
-/// | Package profile | Admitted servers |
-/// |-----------------|------------------|
-/// | `typedb-3.13.6/v1` | 3.14.0 or newer |
+/// Only `typedb-3.13.6/v1` is listed. The servers they run on are the support
+/// window's ([`window_contains`]); the connection gate refuses any other.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GeneratedPackageRelease {
     _profile: (),
 }
-
-const GENERATED_PACKAGE_FEATURE: &str = "generated-package provider compatibility";
 
 impl GeneratedPackageRelease {
     /// Return the release for a generated package's semantic profile, or
@@ -299,36 +292,6 @@ impl GeneratedPackageRelease {
     #[must_use]
     pub fn for_profile(profile: &str) -> Option<Self> {
         (profile == TYPEDB_3_13_SEMANTIC_PROFILE_ID).then_some(Self { _profile: () })
-    }
-
-    /// The newest measured server release, the one a fresh lane runs.
-    #[must_use]
-    pub fn server(self) -> Version {
-        Version::new(MAX_SUPPORTED_LINE.0, MAX_SUPPORTED_LINE.1, 0)
-    }
-
-    /// Describe an unsupported generated-package server using the admitted set.
-    #[must_use]
-    pub fn unsupported_version(self, observed: Version) -> VersionError {
-        VersionError::FeatureUnsupported {
-            feature: GENERATED_PACKAGE_FEATURE,
-            server: observed,
-            required: self.server(),
-            remediation: WINDOW_HUMAN,
-        }
-    }
-
-    /// Whether `observed` is admitted: the support window's answer.
-    #[must_use]
-    pub fn admits(self, observed: &Version) -> bool {
-        window_contains(observed)
-    }
-}
-
-/// The admitted servers, as the window states them.
-impl fmt::Display for GeneratedPackageRelease {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(WINDOW_HUMAN)
     }
 }
 
@@ -1969,15 +1932,6 @@ impl fmt::Display for VersionError {
             VersionError::Probe(msg) => write!(f, "version probe failed: {msg}"),
             VersionError::Parse(msg) => write!(f, "version parse error: {msg}"),
             VersionError::FeatureUnsupported {
-                feature: GENERATED_PACKAGE_FEATURE,
-                server,
-                remediation,
-                ..
-            } => write!(
-                f,
-                "generated package requires TypeDB {remediation}; detected server {server}"
-            ),
-            VersionError::FeatureUnsupported {
                 feature,
                 server,
                 required,
@@ -2251,9 +2205,6 @@ mod tests {
         assert_eq!(band(&rc), band(&release));
         assert_eq!(server_accepted_bands(&rc), server_accepted_bands(&release));
         assert_eq!(check_server_supported(&rc, &[9]), Ok(()));
-        let release_floor =
-            GeneratedPackageRelease::for_profile(TYPEDB_3_13_SEMANTIC_PROFILE_ID).unwrap();
-        assert!(release_floor.admits(&rc));
     }
 
     #[test]
@@ -2445,7 +2396,7 @@ mod tests {
     }
 
     #[test]
-    fn generated_packages_admit_what_the_window_admits() {
+    fn generated_packages_connect_only_on_the_listed_profile() {
         for retired in [Version::new(3, 11, 5), Version::new(3, 12, 1)] {
             assert_eq!(
                 GeneratedPackageRelease::for_profile(&format!("typedb-{retired}/v1")),
@@ -2456,31 +2407,7 @@ mod tests {
             GeneratedPackageRelease::for_profile("typedb-3.14.0/v1"),
             None
         );
-
-        let r313 = GeneratedPackageRelease::for_profile(TYPEDB_3_13_SEMANTIC_PROFILE_ID).unwrap();
-        assert_eq!(r313.server(), Version::new(3, 16, 0));
-        assert_eq!(r313.to_string(), "3.14.0 or newer");
-        assert!(
-            r313.unsupported_version(Version::new(3, 13, 6))
-                .to_string()
-                .contains("3.14.0 or newer")
-        );
-        for admitted in [
-            Version::new(3, 14, 0),
-            Version::new(3, 15, 0),
-            Version::new(3, 16, 0),
-            "3.16.0-rc0".parse().unwrap(),
-            Version::new(3, 17, 0),
-        ] {
-            assert!(r313.admits(&admitted), "{admitted}");
-        }
-        for refused in [
-            Version::new(3, 11, 99),
-            Version::new(3, 12, 3),
-            Version::new(3, 13, 6),
-        ] {
-            assert!(!r313.admits(&refused), "{refused}");
-        }
+        assert!(GeneratedPackageRelease::for_profile(TYPEDB_3_13_SEMANTIC_PROFILE_ID).is_some());
     }
 
     // -- band ----------------------------------------------------------------

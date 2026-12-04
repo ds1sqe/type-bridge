@@ -43,7 +43,7 @@ fn live_profile() -> String {
     let id = type_bridge_contract::fingerprint::SemanticProfileId::new(&profile)
         .unwrap_or_else(|error| panic!("{PROFILE_ENV}={profile:?} is invalid: {error}"));
     assert!(
-        type_bridge_schema_migration_typedb::migration_server_for_profile(&id).is_some(),
+        type_bridge_schema_migration_typedb::require_supported_migration_profile(&id).is_ok(),
         "{PROFILE_ENV}={profile} cannot run connected migrations"
     );
     profile

@@ -104,8 +104,6 @@ async fn databases() -> (Arc<Database>, Arc<Database>) {
         journal.database_name(),
         derived_journal_database_name(managed.database_name())
     );
-    support::assert_live_server(&managed);
-    support::assert_live_server(&journal);
     (managed, journal)
 }
 

@@ -12,7 +12,7 @@ use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::sdk_diagnostic::{
     SdkCommitFailureOutcome, SdkDiagnosticMessage, SdkExecutionDiagnostic, SdkProviderOperation,
 };
-use type_bridge_core_lib::version::{GeneratedPackageRelease, Version};
+use type_bridge_core_lib::version::GeneratedPackageRelease;
 use type_bridge_orm::{
     AnswerCancellation, Database, OrmError, PreparedSecureConnectOptions, QueryExecutionDeadline,
     QueryExecutionResourceLimits, SecureConnectOptions, TlsMode, TransactionContext,
@@ -1155,20 +1155,12 @@ fn increment_child(counter: &AtomicUsize) -> Result<(), SdkExecutionDiagnostic> 
         })
 }
 
-/// Exact provider release bound by the package's semantic profile, if any.
-fn package_release_for_database(package: &SchemaPackageState) -> Option<GeneratedPackageRelease> {
+/// Whether generated packages on the package's semantic profile connect.
+fn package_profile_connects(package: &SchemaPackageState) -> bool {
     std::str::from_utf8(&package.semantic_profile)
         .ok()
         .and_then(GeneratedPackageRelease::for_profile)
-}
-
-fn admitted_server_version(
-    observed: Option<Version>,
-    admits: impl FnOnce(&Version) -> bool,
-) -> Option<Vec<u8>> {
-    observed
-        .filter(admits)
-        .map(|version| version.to_string().into_bytes())
+        .is_some()
 }
 
 fn open_runtime(
@@ -1539,7 +1531,7 @@ unsafe fn database_open_with_query_limits(
         // SAFETY: caller retains both immutable parent handles during the call.
         let runtime = unsafe { &*runtime };
         let package = unsafe { &*package };
-        let Some(release) = package_release_for_database(package.state()) else {
+        if !package_profile_connects(package.state()) {
             return return_execution_error(
                 SdkExecutionDiagnostic::new(
                     ErrorCode::C_DATABASE_SEMANTIC_PROFILE_UNSUPPORTED,
@@ -1549,7 +1541,7 @@ unsafe fn database_open_with_query_limits(
                 ),
                 out_diagnostics,
             );
-        };
+        }
         let cancellation = invocation_cancellation(cancellation);
         // SAFETY: preparation copies all caller-owned views before provider dispatch.
         let prepared = match unsafe { prepare_database_config(preflight, Some(&cancellation)) } {
@@ -1600,8 +1592,9 @@ unsafe fn database_open_with_query_limits(
             },
             None => database,
         };
-        let Some(server_version) =
-            admitted_server_version(database.server_version(), |version| release.admits(version))
+        let Some(server_version) = database
+            .server_version()
+            .map(|version| version.to_string().into_bytes())
         else {
             let _ = database.close();
             return return_execution_error(
@@ -4633,17 +4626,6 @@ entities:
     }
 
     #[test]
-    fn admitted_version_reporting_does_not_assume_the_current_newest_release() {
-        let future = Version::new(3, 15, 0);
-        assert_eq!(
-            admitted_server_version(Some(future.clone()), |version| *version == future),
-            Some(b"3.15.0".to_vec())
-        );
-        assert_eq!(admitted_server_version(Some(future), |_| false), None);
-        assert_eq!(admitted_server_version(None, |_| true), None);
-    }
-
-    #[test]
     fn database_opens_report_the_actual_admitted_server_version() {
         for observed in [Version::new(3, 14, 0), Version::new(3, 16, 0)] {
             for config_version in [1, 2] {
@@ -5474,22 +5456,8 @@ entities:
     #[test]
     fn patch_floor_profile_and_provider_errors_are_redacted() {
         let state = Arc::new(FakeState::default());
-        let mut runtime_handle = runtime(Arc::clone(&state), Version::new(3, 13, 6));
-        let mut package_handle = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "version")));
-        let (database, mut diagnostics, status) =
-            unsafe { open_database(runtime_handle, package_handle, ptr::null()) };
-        assert_eq!(status, TypeBridgeStatus::Unsupported);
-        assert!(database.is_null());
-        assert_eq!(state.connects.load(Ordering::Acquire), 1);
-        assert_eq!(state.database_closes.load(Ordering::Acquire), 1);
-        unsafe { close_diagnostics(&mut diagnostics) };
-        assert_eq!(
-            unsafe { type_bridge_runtime_close(&mut runtime_handle, &mut diagnostics) },
-            TypeBridgeStatus::Ok
-        );
-
-        let state = Arc::new(FakeState::default());
         let mut runtime_handle = runtime(Arc::clone(&state), Version::new(3, 14, 0));
+        let mut package_handle = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "version")));
         let (mut database, mut diagnostics, status) =
             unsafe { open_database(runtime_handle, package_handle, ptr::null()) };
         assert_eq!(status, TypeBridgeStatus::Ok);
@@ -5576,10 +5544,7 @@ entities:
             GeneratedPackageRelease::for_profile(&format!("typedb-3.{}.1/v1", 13 - 1)),
             None
         );
-        let release = GeneratedPackageRelease::for_profile("typedb-3.13.6/v1").unwrap();
-        assert_eq!(release.server(), Version::new(3, 16, 0));
-        assert!(release.admits(&Version::new(3, 14, 0)));
-        assert!(!release.admits(&Version::new(3, 13, 6)));
+        assert!(GeneratedPackageRelease::for_profile("typedb-3.13.6/v1").is_some());
         let limits = QueryExecutionResourceLimits::tightened(
             type_bridge_orm::DEFAULT_DIRECT_QUERY_TIMEOUT_MILLISECONDS + 1,
             type_bridge_orm::DEFAULT_DIRECT_QUERY_ITEMS + 1,

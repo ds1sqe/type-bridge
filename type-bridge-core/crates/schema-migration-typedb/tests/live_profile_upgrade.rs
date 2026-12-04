@@ -27,7 +27,6 @@ use type_bridge_contract::migration::{
 use type_bridge_contract::schema::{
     DeclaredSchema, DocumentId, SchemaFact, SourceSpan, SourcedSchemaFact, TypeFact,
 };
-use type_bridge_core_lib::version::GeneratedPackageRelease;
 use type_bridge_orm::{ConnectOptions, Database};
 use type_bridge_schema::{ManagedDeltaContext, diff_managed, inverse_delta};
 use type_bridge_schema_migration::{
@@ -85,16 +84,6 @@ async fn connect(name: &str) -> Arc<Database> {
     let database = Database::connect_with_options(&address, name, &username, &password, options)
         .await
         .expect("connect isolated database");
-    let release = GeneratedPackageRelease::for_profile(NEW.semantic_profile_id().as_str())
-        .expect("the current profile runs connected migrations");
-    let server = database
-        .server_version()
-        .expect("negotiated server version");
-    assert!(
-        release.admits(&server),
-        "{address} must run a TypeDB server paired with {} ({release}), got {server}",
-        NEW.semantic_profile_id().as_str()
-    );
     Arc::new(database)
 }
 

@@ -2119,7 +2119,6 @@ mod tests {
     use type_bridge_contract::codec::FormatVersion;
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::managed_scope::ManagedScopeId;
-    use type_bridge_core_lib::version::Version;
     use type_bridge_orm::DatabaseConnectionAuthority;
     use type_bridge_orm::session::backend::{
         BoxFuture, DriverBackend, QueryResult, TransactionOps, TxType,
@@ -2129,7 +2128,6 @@ mod tests {
 
     struct NoIoRunnerBackend {
         calls: Arc<AtomicUsize>,
-        server: Option<Version>,
     }
 
     impl DriverBackend for NoIoRunnerBackend {
@@ -2145,10 +2143,6 @@ mod tests {
         fn is_open(&self) -> bool {
             self.calls.fetch_add(1, Ordering::SeqCst);
             true
-        }
-
-        fn server_version(&self) -> Option<Version> {
-            self.server.clone()
         }
 
         fn close_connection(&self) -> Result<(), OrmError> {
@@ -2212,15 +2206,6 @@ mod tests {
         journal_name: &str,
         shared_authority: bool,
     ) -> (TypeDbMigrationRunner, Arc<AtomicUsize>) {
-        no_io_runner_with_server(profile, journal_name, shared_authority, None)
-    }
-
-    fn no_io_runner_with_server(
-        profile: &str,
-        journal_name: &str,
-        shared_authority: bool,
-        server: Option<Version>,
-    ) -> (TypeDbMigrationRunner, Arc<AtomicUsize>) {
         let calls = Arc::new(AtomicUsize::new(0));
         let managed_authority = DatabaseConnectionAuthority::isolated();
         let journal_authority = if shared_authority {
@@ -2231,7 +2216,6 @@ mod tests {
         let managed = Arc::new(Database::with_backend_authority(
             Box::new(NoIoRunnerBackend {
                 calls: Arc::clone(&calls),
-                server: server.clone(),
             }),
             "managed",
             managed_authority,
@@ -2239,7 +2223,6 @@ mod tests {
         let journal = Arc::new(Database::with_backend_authority(
             Box::new(NoIoRunnerBackend {
                 calls: Arc::clone(&calls),
-                server,
             }),
             journal_name,
             journal_authority,
@@ -2367,21 +2350,6 @@ mod tests {
             &server_runner,
             &server_calls,
             "migration_typedb_server_version_unknown",
-        )
-        .await;
-
-        // A profile upgrade to 3.13.6 runs only on the server paired with it,
-        // never on the 3.12.x server the history was applied on.
-        let (old_server_runner, old_server_calls) = no_io_runner_with_server(
-            "typedb-3.13.6/v1",
-            "managed__tb_journal",
-            true,
-            Some(Version::new(3, 12, 3)),
-        );
-        assert_every_connected_runner_path_rejects_without_database_io(
-            &old_server_runner,
-            &old_server_calls,
-            "migration_typedb_server_version_unsupported",
         )
         .await;
     }
