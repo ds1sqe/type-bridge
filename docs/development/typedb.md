@@ -2,71 +2,58 @@
 
 ## Server and driver compatibility
 
-TypeBridge supports the measured TypeDB lines 3.13.x–3.14.x, subject to the
-profile patch floors below. General version admission accepts any version
-at or above 3.13.0; only versions below that floor are refused by the general
-version gate. Each connection to a newer line emits one warning naming the
-server, newest measured line and fallback profile. Newer lines are
-"not tested or supported by this TypeBridge release". Admission does not
-guarantee compatibility.
+TypeBridge supports TypeDB 3.14 up to 3.16. Only 3.16 is tested (today
+`3.16.0-rc0`, container `typedb/typedb:3.16.0-rc0`, moving to `3.16.0` when
+TypeDB releases it). 3.14 and 3.15 are admitted but untested: their support is
+unofficial. Pre-release versions are accepted and order by SemVer, so
+`3.16.0-rc0` is below `3.16.0` and `3.14.0-rc1` is below the window.
 
-The live release matrix uses 3.13.6 and 3.14.0; 3.14.0 remains
-the recommended server and 3.13.6 the conformance baseline. Newer lines,
-including 3.15 and 4.x, reuse `typedb-3.13.6/v1`, protocol band 9 and the newest
-measured accepted-band set `[9]`. These are assumptions, not new support
-claims. Generated Python, TypeScript/Node, Rust and C use the same Rust rule.
+The connection is the one version check. A server older than 3.14.0 is refused
+at connect with `provider_version_unsupported` ("3.14.0 or newer"), before
+TypeBridge opens an application data transaction. A server newer than 3.16 is
+admitted with one warning per connection, `typedb_runtime_unmeasured_server`:
+"not tested or supported by this TypeBridge release". It reuses
+`typedb-3.13.6/v1`, protocol band 9 and the accepted-band set `[9]`; admission
+does not guarantee compatibility. Generated packages, the C runtime and
+migrations have no second version gate: they run on whatever the connection
+admits. Generated Python, TypeScript/Node, Rust and C use the same Rust rule.
 Earlier releases' windows are listed in
 [TypeDB versions](../getting-started/installation.md#typedb-versions).
 
-Generated live acceptance executes the same application operation set on every
-verified tag.
-
 | Dimension | Supported value |
 | --- | --- |
-| Supported TypeDB lines | Measured 3.13.x–3.14.x with profile patch floors |
-| General version admission | >=3.13.0; newer lines warn and are not tested or supported |
-| Verified tags | 3.13.6, 3.14.0 |
-| Recommended server | 3.14.0 |
-| Generated CRUD/query acceptance | 3.13.6 and 3.14.0 |
-| Connected migration execution | Profile floors below; newest profile also admits newer lines |
+| Supported TypeDB window | 3.14 up to 3.16 |
+| Tested server | 3.16 (`3.16.0-rc0` until `3.16.0` is released) |
+| Admitted, untested | 3.14, 3.15; newer than 3.16 with a warning |
+| Refused at connect | below 3.14.0 |
+| Semantic profile | `typedb-3.13.6/v1` (identifier, not a server requirement) |
 | Protocol providers | band 9 |
-| Conformance baseline | 3.13.6 |
 | CPython | 3.12–3.14 |
 | Node | 18+; primary lane 20 |
 | Public Rust SDK | Rust 1.88+ |
 
-Here, `+` admits later patches on the same minor line; it does not admit a new minor line.
+CI and the local harness run on one server, 3.16. The one exception is the
+performance `released` comparison job, which runs on 3.14.0 until TypeDB
+3.16.0 is released: the released 2.3.x library it compares against cannot
+parse `3.16.0-rc0`. See [Performance](performance.md).
 
-Versions below 3.13.0, including TypeDB 3.12, fail before TypeBridge opens an application data
-transaction.
-
-General admission applies to application operations and query execution. `migration apply`, `migration verify`,
-`migration rollback --execute`, and `migration upgrade-profile` have a
-narrower authority contract. They run only on this pair of workspace
-semantic profile and negotiated server:
-
-| Semantic profile | TypeDB server |
-| --- | --- |
-| `typedb-3.13.6/v1` | 3.13.6+, 3.14.0+, and newer lines (unmeasured) |
-
-A profile name identifies frozen schema semantics, not the selected compatible
-server patch. TypeDB 3.14 changed no schema syntax, default or lowering, so it
-shares `typedb-3.13.6/v1`; generated packages on that profile connect to 3.13.6
-and 3.14.0 and later patches on those minor lines. That newest profile also
-admits newer lines with the warning above. Connected commands reject
-mismatched pairs before database creation or migration state work. The retired
-`typedb-3.12.1/v1` is no longer selectable or generated; migration histories
-recorded on it still replay once TypeBridge 2.3.x has bridged them, see
+`migration apply`, `migration verify`, `migration rollback --execute`, and
+`migration upgrade-profile` run on the workspace semantic profile
+`typedb-3.13.6/v1`, the only selectable profile. A profile name identifies
+frozen schema semantics, not a server; every admitted server uses
+`typedb-3.13.6/v1`. The retired `typedb-3.12.1/v1` is no longer
+selectable or generated; migration histories recorded on it still replay once
+TypeBridge 2.3.x has bridged them, see
 [Move a history to a new TypeDB line](../guide/migrations.md#move-a-history-to-a-new-typedb-line).
 
 ### Protocol providers
 
 The native runtime uses the official `typedb-driver` 3.14.0 provider for
-protocol band 9 on TypeDB 3.13 and 3.14. No application-side provider
+protocol band 9 on every admitted server. No application-side provider
 selection is required.
 
 The Python `typedb-driver` extra is independent of generated ORM execution. It
-exists for direct driver calls and accepts `typedb-driver>=3.13.6,<3.15` on all
+exists for direct driver calls and accepts `typedb-driver>=3.14.0,<3.15` on all
 supported interpreters. The embedded TypeBridge runtime admits newer servers
 using the measured driver, with the warning above and without a compatibility
 guarantee.
@@ -114,7 +101,7 @@ import { Database } from "@type-bridge/node";
 
 const pinned = Database.connect("localhost:1729", "application", {
   httpPort: 9000,
-  serverVersion: "3.14.0",
+  serverVersion: "3.16.0",
 });
 ```
 
@@ -163,11 +150,10 @@ operations. Repeated `close()` calls are safe.
 
 ### Feature gates
 
-The admission floor and profile constraints determine whether TypeBridge can
-attempt a connection; individual features may have a higher minimum. The
-current gated features, `@doc` / `@meta` schema annotations and `given` rows,
-exist from TypeDB 3.12, below the 3.13.0 admission floor, so every admitted
-server passes them.
+The connection check determines whether TypeBridge can attempt a connection;
+individual features may have a higher minimum. The current gated features,
+`@doc` / `@meta` schema annotations and `given` rows, exist from TypeDB 3.12,
+below the 3.14.0 window floor, so every admitted server passes them.
 
 Feature gates live in the Rust version authority and are consumed by all
 bindings. A too-old server produces the same actionable TypeBridge diagnostic
@@ -266,13 +252,11 @@ Node, Rust, CLI, and server paths.
 
 ## Testing provider behavior
 
-The full suite manages an isolated 3.14.0 server by default; `--typedb` picks
-the line (see
+The full suite manages an isolated 3.16 server (see
 [Testing](testing.md#live-integration)):
 
 ```bash
 ./test.sh
-./test.sh --typedb 3.16.0-rc0
 ```
 
 Use a retained existing server deliberately:
@@ -283,8 +267,8 @@ USE_DOCKER=false TYPEDB_HTTP_PORT=9000 ./test.sh --no-isolated
 
 Focused version/provider tests live in `crates/core`, `crates/typedb-runtime`,
 binding session tests, generated live acceptance, and the release identity
-validators. Positive live support covers only 3.13–3.14; older versions appear
-only as rejection evidence.
+validators. Positive live tests run on 3.16 only; older versions appear only
+as rejection evidence.
 
 ## Maintainer checklist
 

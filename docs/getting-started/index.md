@@ -15,17 +15,12 @@ remote server later without changing semantic systems.
 
 ## Before connecting
 
-TypeBridge admits TypeDB versions >=3.13.0 for database operations. Supported
-lines remain the measured 3.13–3.14 lines; 3.14.0 is recommended. Newer lines
-are admitted with a warning that they are
+TypeBridge supports TypeDB 3.14 up to 3.16 and is tested on 3.16; run 3.16.
+3.14 and 3.15 are admitted but untested. Servers older than 3.14.0 are refused
+at connect. Newer servers are admitted with a warning that they are
 "not tested or supported by this TypeBridge release" and no compatibility
-guarantee. They reuse the newest measured profile and protocol assumptions.
-Connected migrations enforce the workspace profile floor: 3.13.6+/3.14.0+
-and newer lines on `typedb-3.13.6/v1`. The
-selected C release matrix is verified against TypeDB 3.13.6. The exact
-interpreter, native-target, provider-band, and server matrix is maintained in [TypeDB compatibility](../development/typedb.md#server-and-driver-compatibility).
-
-Here, `+` admits later patches on the same minor line; it does not admit a new minor line.
+guarantee. The exact interpreter, native-target, provider-band, and server
+matrix is maintained in [TypeDB compatibility](../development/typedb.md#server-and-driver-compatibility).
 
 Schema parsing, validation, comparison, migration planning, and code generation
 can run offline.

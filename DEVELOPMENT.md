@@ -30,7 +30,7 @@ generate their own schema packages. See the [C SDK guide](docs/guide/c.md).
 - Node 18+ for the Node package; the primary development matrix uses Node 20
 - CMake 3.20+ plus C17 and C++17 compilers when changing the C
   schema package or native runtime; Unix checks also require `pkg-config`
-- TypeDB 3.13–3.14 for supported integration tests (profile floors below)
+- TypeDB 3.16 for integration tests (the supported window is 3.14 to 3.16)
 - Podman or Docker for the default isolated live suite
 
 ## Set up the source tree
@@ -92,15 +92,15 @@ duplicated directory snapshot here.
 - Split-YAML is the only active schema/model authoring authority. Python,
   TypeScript/Node, Rust, and C applications consume generated projections.
 - Rust releases resolve a complete, version-locked crates.io graph.
-- General TypeDB version admission requires at least 3.13.0 and has no upper
-  ceiling. Measured, supported lines remain 3.13–3.14. Newer lines reuse the
-  newest measured profile and protocol assumptions, with one warning per
-  connection: "not tested or supported by this TypeBridge release".
-  Admission does not guarantee compatibility.
-- Generated packages, the C runtime, and connected migrations enforce profile
-  floors: `3.13.6+`, `3.14.0+`, and newer lines for `typedb-3.13.6/v1`, the
-  only selectable profile. The retired `typedb-3.12.1/v1` only replays recorded
-  migration history. Test lanes and migration targets retain measured pins.
+- TypeBridge supports TypeDB 3.14 up to 3.16 and tests only 3.16; 3.14 and
+  3.15 are admitted but untested. The connection is the one version check:
+  servers below 3.14.0 are refused with `provider_version_unsupported`, and
+  servers newer than 3.16 are admitted with one warning per connection.
+  Generated packages, the C runtime and migrations add no second gate. See
+  [TypeDB integration](docs/development/typedb.md#server-and-driver-compatibility).
+- `typedb-3.13.6/v1` is the only selectable semantic profile; its name is a
+  frozen identifier, not a server requirement. The retired `typedb-3.12.1/v1`
+  only replays recorded migration history.
 - Release-specific compatibility, trust, resource-limit, and security
   boundaries are contracts, not illustrative prose.
 
@@ -138,7 +138,7 @@ checkout:
 
 ```bash
 uv run python scripts/ci/run_sdk_conformance.py models \
-  --semantic-profile typedb-3.13.6/v1 --expected-server-version 3.14.0 \
+  --semantic-profile typedb-3.13.6/v1 --expected-server-version 3.16.0-rc0 \
   --address localhost:1729 --http-port 8000 \
   --record-plan-candidates --output "$HOME/.cache/typebridge-model-plan-candidates"
 ```
@@ -149,7 +149,7 @@ It refuses candidates when bindings disagree and never updates committed twins.
 Review each changed candidate and its cause before copying it to the suite's
 `tests/contracts/sdk_conformance/<suite>/plans/` profile directory; rerun without
 `--record-plan-candidates` to check the committed bytes. The profile name describes
-shared semantics: TypeDB 3.14.0 uses `typedb-3.13.6/v1`, while the reports retain
+shared semantics: TypeDB 3.16 uses `typedb-3.13.6/v1`, while the reports retain
 the actual server version separately.
 
 Facade builds validate metadata in the exact digest-verified PyPI publisher

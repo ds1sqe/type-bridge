@@ -11,10 +11,11 @@ pkg-config package names together.
 
 ## Runtime and server migration
 
-- General TypeDB admission starts at 3.13.0. Supported lines are 3.13–3.14;
-  generated packages and migrations additionally require 3.13.6/3.14.0 on
-  `typedb-3.13.6/v1`. TypeDB 3.11 and 3.12, band 8 and their semantic
-  profiles are removed; see [Drop TypeDB 3.12](#drop-typedb-312).
+- TypeBridge 3.0 supports TypeDB 3.14 up to 3.16 and is tested on 3.16.
+  Servers older than 3.14.0 are refused at connect; generated packages and
+  migrations add no second version check. TypeDB 3.11 to 3.13, band 8 and
+  the 3.12 semantic profile are removed; see
+  [Drop TypeDB 3.12](#drop-typedb-312).
 - C moves to ABI 3.0.0, a breaking line: regenerate every C package and
   rebuild every consumer against the ABI 3.0 runtime; see
   [C ABI 3.0](#c-abi-30-package-and-database-names).
@@ -36,11 +37,12 @@ at the end includes every 3.0 Breaking entry and its replacement.
 
 ## Drop TypeDB 3.12
 
-3.0 refuses TypeDB 3.12.x at admission with the ordinary version diagnostic
-(`3.13.0 or newer`). `typedb-3.13.6/v1` is the only selectable and generated
-semantic profile; a workspace naming `typedb-3.12.1/v1` is refused with
+3.0 refuses TypeDB 3.13.x and older at connect with
+`provider_version_unsupported` (`3.14.0 or newer`). `typedb-3.13.6/v1` is the
+only selectable and generated semantic profile; its name is an identifier, not
+a server requirement. A workspace naming `typedb-3.12.1/v1` is refused with
 "workspace requires the frozen TypeDB 3.13.6 semantic profile". The Python
-`typedb-driver` extra requires `>=3.13.6,<3.15`.
+`typedb-driver` extra requires `>=3.14.0,<3.15`.
 
 Before (2.3.x, TypeDB 3.12.3):
 
@@ -49,7 +51,7 @@ compatibility:
   semantic-profile: typedb-3.12.1/v1
 ```
 
-After (3.0, TypeDB 3.13.6+; 3.14.0 recommended):
+After (3.0, TypeDB 3.14 up to 3.16; 3.16 recommended):
 
 ```yaml
 compatibility:
@@ -59,7 +61,7 @@ compatibility:
 Move in this order, still on the latest 2.3.x (2.3.1 or newer admits TypeDB
 3.14; 2.3.0 stops at 3.13):
 
-1. Move the managed database and its migration journal to TypeDB 3.13.6+.
+1. Move the managed database and its migration journal to TypeDB 3.14.
 2. Set the workspace profile as above.
 3. Run 2.3.x `migration upgrade-profile --environment <env> --to
    typedb-3.13.6/v1` against each moved environment and commit the bridge

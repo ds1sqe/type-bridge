@@ -65,7 +65,7 @@ subscriber at `INFO` sees them as ordinary spans.
 ## Live pipelines
 
 The `pipeline` job times the major pipelines through the Rust, Python, Node
-and C SDKs against a TypeDB 3.13.6 service container whose data lives on
+and C SDKs against a TypeDB 3.16 service container whose data lives on
 tmpfs, and the `binding` job times the offline binding ops of every SDK
 (see [Binding overhead](#binding-overhead)). Both build their drivers with
 `python -m perf.drivers.build --out DIR` (Linux), which builds each binding
@@ -112,14 +112,14 @@ the latest run's stages as one bar per pipeline.
 
 ```bash
 docker run -d --name perf-typedb --tmpfs /var/lib/typedb/data:rw \
-  -p 1729:1729 -p 8000:8000 typedb/typedb:3.13.6
+  -p 1729:1729 -p 8000:8000 typedb/typedb:3.16.0-rc0
 cargo build --release --manifest-path type-bridge-core/Cargo.toml \
   -p type-bridge-perf --bin type-bridge-perf-pipelines
 TYPEDB_USERNAME=admin TYPEDB_PASSWORD=password \
   type-bridge-core/target/release/type-bridge-perf-pipelines \
   --out tmp/perf/pipelines-report.json --work-dir tmp/perf/pipelines
 uv run python -m perf.harness.pipeline --report tmp/perf/pipelines-report.json \
-  --typedb 3.13.6 --out tmp/perf/pipeline.json
+  --typedb 3.16.0-rc0 --out tmp/perf/pipeline.json
 docker rm -f -v perf-typedb
 ```
 
@@ -224,8 +224,11 @@ six CRUD ops as every other compared version: `insert_one`, `fetch_by_key`
 (one of 1,000 seeded items), `fetch_filtered` (stock of at least 900, 100
 items), `update`, `delete` and `batch_insert_1k`. The compared versions are
 the newest patch of every line from 2.3 that PyPI and npm both serve (today
-2.3.3) and `head`, on one TypeDB 3.13.6 at semantic profile
-`typedb-3.13.6/v1`, which all of them accept. Lines before 2.3 need the
+2.3.3) and `head`, on one TypeDB 3.14.0 at semantic profile
+`typedb-3.13.6/v1`, which all of them accept. This comparison is the one
+job not on the tested server 3.16: the released 2.3.x library cannot parse
+`3.16.0-rc0`, so it moves to 3.16.0 once TypeDB releases it. Lines before 2.3
+need the
 TypeDB 3.12 server that `head` refuses, so they share no server with it; the
 harness still runs them on such a server when named explicitly.
 `python -m perf.harness.versions` prints that list. A release is installed from
@@ -255,12 +258,12 @@ version calls, not of one internal code path.
 
 ```bash
 docker run -d --name perf-typedb --tmpfs /var/lib/typedb/data:rw \
-  -p 1729:1729 -p 8000:8000 typedb/typedb:3.13.6
+  -p 1729:1729 -p 8000:8000 typedb/typedb:3.14.0
 (cd type-bridge-core && uvx --from maturin==1.14.1 maturin build --release \
   -o ../tmp/perf/core-wheel)
 for version in 2.3.3 head; do
   TYPEDB_USERNAME=admin TYPEDB_PASSWORD=password uv run python -m perf.harness.released \
-    --version $version --typedb 3.13.6 --core-wheel tmp/perf/core-wheel/type_bridge_core-*.whl \
+    --version $version --typedb 3.14.0 --core-wheel tmp/perf/core-wheel/type_bridge_core-*.whl \
     --out tmp/perf/release-python-$version.json
 done
 docker rm -f -v perf-typedb
@@ -278,7 +281,7 @@ version has no call for get no metric.
 
 The workflow's `versions` job picks the compared versions from the
 registries and the `released` job runs each with both SDKs, against a TypeDB
-3.13.6 service on tmpfs, nightly, on manual runs and when a GitHub release is
+3.14.0 service on tmpfs, nightly, on manual runs and when a GitHub release is
 published. A release run passes its tag to `--require`, which polls PyPI and
 npm until both serve that version, so the new release joins the comparison
 with no edit. The `store` job appends the results, and the docs site

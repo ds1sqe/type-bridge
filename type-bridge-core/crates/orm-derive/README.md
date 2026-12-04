@@ -19,7 +19,7 @@ are not a TypeBridge schema-authoring path.
 
 This crate has no optional features. It is released in lockstep with TypeBridge
 3.0.0 and requires Rust 1.88+. Generated clients target TypeDB
-3.13.x–3.14.x.
+3.14 up to 3.16.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
 [API documentation](https://docs.rs/type-bridge-orm-derive/3.0.0) ·

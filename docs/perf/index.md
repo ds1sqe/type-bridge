@@ -21,14 +21,12 @@ signal, and wall times carry runner noise.
 </div>
 
 **Released versions** compares the newest patch of every `type-bridge` and
-`@type-bridge/node` line from 2.0 (2.0.2, 2.1.0, 2.2.6, and each later line
-once it is published), installed from PyPI and npm, with the head built from
-the commit, on the same six CRUD ops against TypeDB 3.12.3. A published
-release adds itself: its run waits until both registries serve it. The
-comparison also runs nightly and on manual runs. Each bar is the newest run
-of one version. A gap means the version has no call for the op: the
-generated Node manager of 2.0 has only `insert`, `getByIid` and `all`, so
-Node 2.0.2 shows only `insert_one`.
+`@type-bridge/node` line from 2.3 (2.3.3, and each later line once it is
+published), installed from PyPI and npm, with the head built from the commit,
+on the same six CRUD ops against TypeDB 3.14.0 (3.16.0 once TypeDB releases
+it). A published release adds itself: its run waits until both registries
+serve it. The comparison also runs nightly and on manual runs. Each bar is the
+newest run of one version. A gap means the version has no call for the op.
 
 See [Performance tracking](../development/performance.md) for how the data is
 produced and how to add a metric.

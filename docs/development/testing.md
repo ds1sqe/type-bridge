@@ -106,7 +106,7 @@ adding C runtime exports.
 
 The full integration suite runs the ordinary generated C17 CRUD and typed-query
 consumer and strict generated C17/C++17 ABI 3.0 consumers on the
-3.13.6 and 3.14.0 lanes. A focused four-binding lane compares the same generated
+3.16 lane. A focused four-binding lane compares the same generated
 Python, Node, Rust, and C manager-filter observation. The successor lane leaves
 ordered attributes and ordered role-player lists empty and therefore does not
 claim live list-instance evidence. These checks do not make C a supported SDK
@@ -121,33 +121,27 @@ uv run python scripts/ci/run_generated_live.py manager
 ### Live integration
 
 ```bash
-./test.sh                          # live tier on TypeDB 3.14.0 (default line)
-./test.sh --typedb 3.13.6          # live tier on one supported line
-./test.sh --typedb 3.16.0-rc0 --tls # the tested line, with the TLS lane
+./test.sh         # live tier on TypeDB 3.16, the tested server
+./test.sh --tls   # the same, with the TLS lane
 ```
 
-Each live lane creates and removes its own isolated TypeDB and runs under that
-line's semantic profile: 3.13.6 and 3.14.0 both use `typedb-3.13.6/v1`. The offline tiers run
-once.
+The live tier creates and removes its own isolated TypeDB 3.16 (today
+`3.16.0-rc0`) and runs under the semantic profile `typedb-3.13.6/v1`; see
+[TypeDB integration](typedb.md#server-and-driver-compatibility) for the
+supported window. The offline tiers run once.
 `--no-integration` runs offline Rust, Python, Node, and C SDK and runtime
 tiers. `--no-isolated` uses an existing server; its version picks the lane.
 
-| Live step | 3.13.6 | 3.14.0 |
-| --- | --- | --- |
-| Rust ORM, production staged server, generated Rust | yes | yes |
-| Python and Node integration, generated projections | yes | yes |
-| SDK report fan-in, projected exact-live parity | yes | — |
-| C runtime and generated C CRUD live | yes | — |
-| CLI workspace and migration recovery lifecycles | yes | yes |
-| TLS lane (`--tls`) | yes | — |
+The live tier runs the Rust ORM, production staged server and generated Rust;
+Python and Node integration and generated projections; SDK report fan-in and
+projected exact-live parity; the C runtime and generated C CRUD; the staged C
+ABI plans and the four-language writes suites; and the CLI workspace and
+migration recovery lifecycles. Steps bound to the SDK conformance contracts
+run because the SDK version matrix pairs `typedb-3.13.6/v1` with the lane's
+server. TLS steps (`--tls`) assert the band-9 driver and apply a workspace
+migration.
 
-Steps bound to the SDK conformance contracts run where the lane's profile is in
-the SDK version matrix and pairs with the lane's server; the matrix pairs
-`typedb-3.13.6/v1` with 3.13.6, so the 3.14.0 lane skips them, as well as
-the staged C ABI plans and the four-language writes suites. TLS steps assert
-the band-9 driver and apply a workspace migration.
-
-On the 3.13.6 and 3.14.0 lanes, a compiled generated C17 consumer independently
+A compiled generated C17 consumer independently
 verifies the detected server version and exercises read close, write commit,
 rollback, active-write close, and parent-in-use behavior. A separate generated
 C17 consumer exercises the exact Person and Membership database/read/write
@@ -160,8 +154,6 @@ and relation batches, unkeyed IID lifecycles, and later-row rollback, then
 removes its isolated database before evaluating process assertions. These
 remain internal foundation evidence, not a public C support or distribution
 claim.
-
-All retained server lines run the same generated application assertions.
 
 The generated live journeys cover, where advertised by each binding:
 

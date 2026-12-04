@@ -98,9 +98,9 @@ operations atomically. Native database, transaction, prepared-request, and
 reply handles are one-shot/lease-aware and reject use after close or consume.
 
 Provider selection first obtains or accepts an exact server version, admits
-3.13.0 or newer, and then uses band 9. Lines newer than the measured 3.13–3.14
-window reuse the newest measured profile with one warning per connection;
-older versions fail before application data work. See
+3.14.0 or newer, and then uses band 9. Lines newer than the 3.14 to 3.16
+window reuse the same profile with one warning per connection; older versions
+fail at connect, before application data work. See
 [TypeDB integration](typedb.md).
 
 ## Migration and archive separation

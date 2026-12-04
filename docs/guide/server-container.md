@@ -12,7 +12,7 @@ The image always serves `GET /health`. `[staged].enabled` adds
 V1 and V2 route answers HTTP 404 with
 `{"error":"route_removed","use":"/v3/staged"}`.
 
-The generated Rust SDK is source code, and `typedb/typedb:3.14.0` is an
+The generated Rust SDK is source code, and `typedb/typedb:3.16.0-rc0` is an
 upstream integration dependency. Neither is republished as another
 TypeBridge image.
 

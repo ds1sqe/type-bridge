@@ -326,7 +326,7 @@
       el("h2", { text: "Released versions" }),
       el("p", {
         text:
-          "The same CRUD ops through each released package and the head, built from the commit, on one TypeDB 3.12.3. Each bar is the median call of the newest run of that version; shorter is faster. A gap means that version has no call for the op.",
+          "The same CRUD ops through each released package and the head, built from the commit, on one TypeDB 3.14.0. Each bar is the median call of the newest run of that version; shorter is faster. A gap means that version has no call for the op.",
       }),
       sdkSelector(groups, "python"),
       ...groups.values(),

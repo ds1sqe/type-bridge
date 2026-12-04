@@ -28,7 +28,7 @@ Ubuntu 24.04 x86_64 shared-runtime release archives.
 
 This crate has no optional features. It is released in lockstep with TypeBridge
 3.0.0 and requires Rust 1.88+. Generated runtime packages follow the TypeBridge
-support matrix: TypeDB 3.13.x–3.14.x and a 3.13.6 semantic baseline.
+support matrix: TypeDB 3.14 up to 3.16 on the `typedb-3.13.6/v1` profile.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
 [API documentation](https://docs.rs/type-bridge-schema-codegen/3.0.0) ·

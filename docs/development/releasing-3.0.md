@@ -80,10 +80,10 @@ release notes; `3.0`, `3`, and `latest` alias that accepted manifest.
 
 Candidate workflow downloads are not public-registry evidence. The
 `accept-live-artifact-parity` job in `release.yml` supplies the Python/Node
-consumer tests, but runs candidate bytes on 3.13.6 only. The commands below
-reuse those tests with public PyPI/npm bytes across both measured servers.
-They require the tagged checkout, its documented developer tools, two
-already-running servers, and assigned database names and proxy ports.
+consumer tests on candidate bytes. The commands below reuse those tests with
+public PyPI/npm bytes on the tested server, TypeDB 3.16.
+They require the tagged checkout, its documented developer tools, an
+already-running server, and assigned database names and proxy ports.
 
 Use a new disk-backed evidence directory outside the checkout. Set
 `PUBLIC_CHECK_ROOT` to that directory, `RELEASE_RUN_ID` to the successful stable
@@ -132,8 +132,7 @@ export TYPEDB_DATABASE=release_300_python
 export TYPE_BRIDGE_NODE_INTG_DATABASE=release_300_node
 export TB_STAGED_PROXY_PORT_RANGE=41550-41599
 for entry in \
-  '3.13.6 43127 43129 typedb-3.13.6/v1' \
-  '3.14.0 43130 43131 typedb-3.13.6/v1'; do
+  '3.16.0-rc0 43127 43129 typedb-3.13.6/v1'; do
   read -r version grpc http profile <<< "$entry"
   export TYPEDB_VERSION="$version" TYPEDB_ADDRESS="127.0.0.1:$grpc" TYPEDB_HTTP_PORT="$http"
   export TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE="$profile"
@@ -158,7 +157,7 @@ steps = [s for s in workflow['jobs']['accept-live-artifact-parity']['steps']
          if s.get('name') in selected]
 assert len(steps) == len(selected)
 for step in steps:
-    # Keep the matrix environment above; the workflow step defaults are 3.13.6.
+    # Keep the environment above over the workflow step defaults.
     subprocess.run(['bash', '-euo', 'pipefail', '-c', step['run']],
                    cwd=root / step.get('working-directory', '.'), check=True)
 PY
@@ -166,7 +165,7 @@ PY
 ```
 
 Require both Python cases with zero skips and successful Node application
-journeys on each server. Check exact-name database cleanup after each run;
+journeys on the server. Check exact-name database cleanup after each run;
 remove only databases created by that run. Keep stdout, JUnit and package hashes.
 
 For Rust, independently download the public crate versions using the release
@@ -192,10 +191,10 @@ python scripts/ci/validate_cargo_external_consumers.py \
 ```
 
 This compile/consumer check does not substitute for the four-binding live
-conformance record. Retain the same-source queries/models reports on 3.13.6
-and 3.14.0 alongside these independent public-distribution checks.
+conformance record. Retain the same-source queries/models reports on 3.16
+alongside these independent public-distribution checks.
 For C, run `c_artifact_journey.py provider-free` with the downloaded CLI,
-runtime and generated archives, and `connected` on each measured server:
+runtime and generated archives, and `connected` on the tested server:
 
 ```bash
 # Validators use the manifest's original candidate basename. Copy public bytes
@@ -218,8 +217,7 @@ test "${#runtimes[@]}" -eq 1 && test "${#generated[@]}" -eq 1 && test "${#cli[@]
 python scripts/ci/c_artifact_journey.py provider-free \
   "${cli[0]}" "${runtimes[0]}" "${generated[0]}" > "$PUBLIC_CHECK_ROOT/c-provider-free.json"
 for entry in \
-  '3.13.6 43127 43129 typedb-3.13.6/v1' \
-  '3.14.0 43130 43131 typedb-3.13.6/v1'; do
+  '3.16.0-rc0 43127 43129 typedb-3.13.6/v1'; do
   read -r version grpc http profile <<< "$entry"
   TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE="$profile" \
   TYPE_BRIDGE_EXPECTED_SERVER_VERSION="$version" \
@@ -232,7 +230,7 @@ done
 
 Complete the TLS, migration, relocation, C17/C++17 and full application
 journeys required by [C release procedure](c-release.md) using the same public
-archives. Connected migrations require exactly TypeDB 3.13.6 and apply the
+archives. Connected migrations run on the tested server and apply the
 committed `administration/native-workspace/` fixture.
 Do not claim FULL C support from the shorter connected probe alone.
 

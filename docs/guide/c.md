@@ -6,8 +6,9 @@ through CMake or pkg-config. Release
 publication and platform claims follow the [C release procedure](../development/c-release.md).
 
 The SDK shares Rust-owned schema, statement, migration, serialization,
-cancellation, diagnostics and resource policies with the other SDKs. Supported
-TypeDB lines are 3.13–3.14, subject to each generated package's profile floor.
+cancellation, diagnostics and resource policies with the other SDKs. It
+supports TypeDB 3.14 up to 3.16 and is tested on 3.16; see
+[TypeDB integration](../development/typedb.md#server-and-driver-compatibility).
 The selected distribution does not cover static linking or other platforms.
 
 ## Install the runtime

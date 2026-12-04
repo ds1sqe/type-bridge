@@ -6,17 +6,16 @@ semantic engine.
 
 ## TypeDB versions
 
-Run the newest supported TypeDB, currently 3.14.0. Supported lines are the
-measured 3.13–3.14 lines with profile patch floors. General version admission
-accepts >=3.13.0. Newer lines are admitted with one warning per connection:
-"not tested or supported by this TypeBridge release". They reuse the newest
-measured profile and protocol assumptions without a compatibility guarantee.
-Verified tags, protocol bands, and migration pairs are in
+Run TypeDB 3.16, the tested server. TypeBridge supports 3.14 up to 3.16; 3.14
+and 3.15 are admitted but untested. Servers older than 3.14.0 are refused at
+connect. Newer servers are admitted with one warning per connection:
+"not tested or supported by this TypeBridge release", without a compatibility
+guarantee. The tested tag and protocol band are in
 [TypeDB integration](../development/typedb.md#server-and-driver-compatibility).
 
 | TypeBridge | TypeDB servers | Protocol bands |
 | --- | --- | --- |
-| 3.0.0 | Admits >=3.13.0; supported lines 3.13–3.14; newer lines warn | 9 |
+| 3.0.0 | 3.14–3.16, tested on 3.16; newer lines warn | 9 |
 | 2.3.3 | Admits >=3.11.0; supported lines 3.11–3.14; newer lines warn | 8, 9 (newer lines reuse measured assumptions) |
 | 2.3.2 | Admits >=3.11.0; supported lines 3.11–3.14; newer lines warn | 8, 9 (newer lines reuse measured assumptions) |
 | 2.3.1 | 3.11–3.14 | 8, 9 (3.14 shares profile `typedb-3.13.6/v1`) |
@@ -32,11 +31,7 @@ Verified tags, protocol bands, and migration pairs are in
 Requirements:
 
 - CPython 3.12–3.14
-- TypeDB >=3.13.0 is admitted; supported lines are the measured 3.13–3.14
-  lines. Connected migrations also enforce the workspace profile floor:
-  3.13.6+/3.14.0+ and newer lines on `typedb-3.13.6/v1`.
-
-Here, `+` admits later patches on the same minor line; it does not admit a new minor line.
+- TypeDB 3.14 up to 3.16, tested on 3.16
 
 ```bash
 pip install type-bridge

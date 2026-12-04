@@ -1,11 +1,11 @@
 # Concurrency and conditional writes
 
-TypeDB CE 3.13.6 uses snapshot isolation with optimistic conflict checks at
+TypeDB CE uses snapshot isolation with optimistic conflict checks at
 commit. A condition and its writes belong in the same transaction, but that
 alone does not protect data the transaction only reads. Use the schema's
 constraints or a deliberate write to the shared record that guards the rule.
 
-The TypeQL examples below run on 3.13.6. They describe server behavior;
+The TypeQL examples below run on TypeDB 3.16. They describe server behavior;
 transaction and query errors still need handling in your chosen driver.
 
 To run these recipes from TypeBridge in Python, TypeScript, Rust or C, see

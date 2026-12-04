@@ -162,7 +162,7 @@ outcomes, including the unknown outcome a proxy can report.
 
 The programs are `examples/shop/{python,ts,rust,c}`, and their schema is the
 workspace in `tests/contracts/sdk_conformance/writes/shop`. Against a TypeDB
-3.13.6 server:
+3.16 server:
 
 ```bash
 uv run python scripts/ci/run_sdk_conformance.py writes \
