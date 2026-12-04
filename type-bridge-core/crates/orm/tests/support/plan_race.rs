@@ -66,7 +66,8 @@ pub const TOUCH_TYPEQL: &str = "match
 update
   $doctor has on-call == $on_call;";
 
-/// Remove one ownership without deleting the owner.
+/// Remove one ownership without deleting the owner (the delete block as
+/// TypeDB 3.15 and newer spell it).
 pub const DROP_PRICE_TYPEQL: &str = "match
   $item isa! item;
   $item has item-id $item_key;
@@ -74,7 +75,7 @@ pub const DROP_PRICE_TYPEQL: &str = "match
 match
   try { $item has price $PlanHas1x0; $PlanHas1x0 isa! price; };
 delete
-  try { has $PlanHas1x0 of $item; };";
+  if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $item; };";
 
 /// The stock read used for count and exists.
 pub const STOCK_READ_TYPEQL: &str = "match

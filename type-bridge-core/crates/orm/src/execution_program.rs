@@ -31,10 +31,40 @@ pub enum ExecutionProgram<'a> {
     },
 }
 
+/// What a lowering may spell for its server: whether inputs travel as
+/// `given` rows, and the form of a write block. Built where the server
+/// version is known; [`Self::offline`] when none is at hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LowerOptions {
+    pub(crate) given: bool,
+    pub(crate) write_block: type_bridge_core_lib::__internal::WriteBlock,
+}
+
+impl LowerOptions {
+    pub(crate) fn for_server(
+        given: bool,
+        server: Option<&type_bridge_core_lib::version::Version>,
+    ) -> Self {
+        Self {
+            given,
+            write_block: type_bridge_core_lib::__internal::WriteBlock::for_server(server),
+        }
+    }
+
+    /// No server at hand (offline lowering, explanation, documentation):
+    /// the newest line's spelling.
+    pub(crate) const fn offline(given: bool) -> Self {
+        Self {
+            given,
+            write_block: type_bridge_core_lib::__internal::WriteBlock::If,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) enum PlanInspector {
     Transport {
-        supports_given: bool,
+        options: LowerOptions,
     },
     Native {
         supports_given: bool,
@@ -44,7 +74,7 @@ pub(crate) enum PlanInspector {
 
 impl PlanInspector {
     pub(crate) const GIVEN: Self = Self::Transport {
-        supports_given: true,
+        options: LowerOptions::offline(true),
     };
 
     pub(crate) fn check(&self, plan: &QueryPlan) -> Result<(), Diagnostic> {
@@ -75,8 +105,17 @@ impl PlanInspector {
         plan: &QueryPlan,
         record_lowering: bool,
     ) -> Result<crate::session::staged::StagedQuery, Diagnostic> {
-        let (Self::Transport { supports_given } | Self::Native { supports_given, .. }) = self;
-        crate::query_plan_exec::prepare_statement(plan, *supports_given, record_lowering)
+        crate::query_plan_exec::prepare_statement(plan, self.options(), record_lowering)
+    }
+
+    pub(crate) fn options(&self) -> LowerOptions {
+        match self {
+            Self::Transport { options } => *options,
+            Self::Native {
+                supports_given,
+                version,
+            } => LowerOptions::for_server(*supports_given, version.as_ref()),
+        }
     }
 }
 
@@ -84,7 +123,7 @@ impl PlanInspector {
 // the shared plan AST renderer. Inspection skips dispatch tracing/capture only.
 pub(crate) fn lower_statement(
     plan: &QueryPlan,
-    supports_given_rows: bool,
+    options: LowerOptions,
     source: Option<&crate::session::staged::PlanSource>,
     inline_inputs: bool,
 ) -> Result<crate::session::staged::StagedQuery, Diagnostic> {
@@ -102,7 +141,7 @@ pub(crate) fn lower_statement(
     let _entered = span.enter();
     let result = crate::query_plan_exec::staged_query_inner(
         plan,
-        supports_given_rows,
+        options,
         fingerprint,
         source,
         inline_inputs,
@@ -978,8 +1017,12 @@ mod tests {
             )
             .unwrap();
             for given in [true, false] {
-                let mut mutation =
-                    crate::query_plan_exec::prepare_statement(&plan, given, false).unwrap();
+                let mut mutation = crate::query_plan_exec::prepare_statement(
+                    &plan,
+                    LowerOptions::offline(given),
+                    false,
+                )
+                .unwrap();
                 let mut expected = Vec::new();
                 if !given {
                     expected.push("wanted_iid".to_owned());
@@ -1032,7 +1075,9 @@ mod tests {
     #[test]
     fn inlined_input_names_preserve_redaction_without_entering_the_shape_fingerprint() {
         let plan = race::scoped_given_iid("0x10", false, false);
-        let query = crate::query_plan_exec::prepare_statement(&plan, true, false).unwrap();
+        let query =
+            crate::query_plan_exec::prepare_statement(&plan, LowerOptions::offline(true), false)
+                .unwrap();
         let program = ExecutionProgram::Bound(std::slice::from_ref(&plan))
             .explain()
             .unwrap();
@@ -1265,7 +1310,7 @@ mod tests {
                 });
             crate::query_plan_exec::execute_plan_stack_counted::<false>(
                 &mut provider,
-                true,
+                LowerOptions::offline(true),
                 program,
                 policy,
                 &crate::session::backend::AnswerCancellation::default(),
@@ -1617,7 +1662,7 @@ mod tests {
         let policy = crate::QueryExecutionResourceLimits::default();
         crate::query_plan_exec::execute_plan_stack_counted::<false>(
             &mut provider,
-            true,
+            LowerOptions::offline(true),
             ExecutionProgram::Staged {
                 entries: &entries,
                 schema: &schema,
@@ -1656,7 +1701,7 @@ mod tests {
         };
         let empty_result = crate::query_plan_exec::execute_plan_stack_counted::<false>(
             &mut empty_provider,
-            true,
+            LowerOptions::offline(true),
             ExecutionProgram::Staged {
                 entries: &entries,
                 schema: &schema,

@@ -1225,7 +1225,11 @@ impl Item {
                 .as_ref()
                 .is_some_and(|entry| entry.plan().writes())
     }
-    fn bind_source(&mut self, answers: &[Resolved], supports_given: bool) -> Result<(), OrmError> {
+    fn bind_source(
+        &mut self,
+        answers: &[Resolved],
+        options: crate::execution_program::LowerOptions,
+    ) -> Result<(), OrmError> {
         let Some(deferred) = &self.deferred else {
             return Ok(());
         };
@@ -1242,9 +1246,9 @@ impl Item {
         let source = PlanSource::Owned(Arc::new(bound));
         let query = crate::query_plan_exec::prepare_statement_with_source(
             source.plan().map_err(result_ref_error)?,
-            supports_given,
+            options,
             true,
-            supports_given.then_some(&source),
+            options.given.then_some(&source),
         )
         .map_err(result_ref_error)?;
         let Slot::Plan { plan, .. } = &mut self.slot else {
@@ -1890,13 +1894,13 @@ impl Transaction {
             Backend::Local(db) => {
                 crate::query_plan_exec::check_provider(plan, db.server_version())
                     .map_err(invalid)?;
-                let supports_given = db.supports_given_stage();
+                let options = db.lower_options();
                 // Local staged plans retain their explicit source even when
                 // the provider cannot send rows. Remote entries may inline.
-                let query = if remote_entry.is_some() && !supports_given {
-                    crate::query_plan_exec::prepare_statement(plan, false, true)
+                let query = if remote_entry.is_some() && !options.given {
+                    crate::query_plan_exec::prepare_statement(plan, options, true)
                 } else {
-                    crate::query_plan_exec::staged_query_with_source(&source, supports_given)
+                    crate::query_plan_exec::staged_query_with_source(&source, options)
                 };
                 (Some(query.map_err(invalid)?), None)
             }
@@ -2464,7 +2468,7 @@ impl Transaction {
             crate::execution_phases::record(type_bridge_contract::execution_timeline::ExecutionPhase::ExecutionStarted);
             let mut provider = Some(opened);
             let server_version = database.server_version();
-            let supports_given = database.supports_given_stage();
+            let options = database.lower_options();
             let mut answers = Vec::with_capacity(execution.0.len());
 
             let mut plan_meter = crate::answer_meter::PlanMeter::new(&self.options.answer_limits);
@@ -2495,7 +2499,7 @@ impl Transaction {
                         item.slot.resolve(answer).map_err(plan_answer_error)
                     })
                 } else {
-                let prepared = item.bind_source(&answers, supports_given);
+                let prepared = item.bind_source(&answers, options);
                 match prepared { Err(error) => Err(error), Ok(()) => match (&item.query, provider.as_mut()) {
                     (_, None) => Err(provider_consumed()),
                     (Some(query), Some(ops)) => {

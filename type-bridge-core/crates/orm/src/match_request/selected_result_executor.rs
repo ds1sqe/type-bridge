@@ -629,8 +629,8 @@ impl<'a> SelectedResultExecutor<'a> {
         let deadline = deadline
             .map(QueryExecutionDeadline::from_instant)
             .unwrap_or_else(|| QueryExecutionDeadline::for_limits(policy));
+        let options = transaction.lower_options()?;
         let provider = transaction.provider_mut()?;
-        let supports_given = provider.supports_given_rows();
         let hydration = adapted
             .prepare_hydration(self.registry, policy.bytes)
             .map_err(adapter_diagnostic)?;
@@ -640,7 +640,7 @@ impl<'a> SelectedResultExecutor<'a> {
         );
         let answers = crate::query_plan_exec::execute_plan_stack_counted::<false>(
             provider,
-            supports_given,
+            options,
             program,
             policy,
             &self.limits.cancellation,

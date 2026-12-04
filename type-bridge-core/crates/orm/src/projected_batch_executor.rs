@@ -3860,7 +3860,12 @@ plays:
                 let queries = plans
                     .iter()
                     .map(|plan| {
-                        crate::query_plan_exec::prepare_statement(plan, true, false).unwrap()
+                        crate::query_plan_exec::prepare_statement(
+                            plan,
+                            database.lower_options(),
+                            false,
+                        )
+                        .unwrap()
                     })
                     .collect::<Vec<_>>();
                 let wire = queries
@@ -3998,9 +4003,12 @@ plays:
                     .prepare_controlled_write(&batch, &database.execution_identity(), None)
                     .unwrap()
                     .unwrap();
-                let query =
-                    crate::query_plan_exec::prepare_statement(single.plan.local(), true, false)
-                        .unwrap();
+                let query = crate::query_plan_exec::prepare_statement(
+                    single.plan.local(),
+                    database.lower_options(),
+                    false,
+                )
+                .unwrap();
                 let wire = vec![query.typeql.clone()];
                 let redacted = vec![query.redacted_typeql.expect("prepared statement display")];
                 assert_eq!(expected, redacted);

@@ -2482,7 +2482,9 @@ fn c_step_rows_and_unset_build_and_explain_as_text() {
         );
         assert_eq!(cleared.split("\n\n").count(), 1);
         assert!(cleared.starts_with("match $item isa! item;"));
-        assert!(cleared.contains("delete try { has $PlanHas3x0 of $item; }"));
+        assert!(
+            cleared.contains("delete if { isset $PlanHas3x0; } then { has $PlanHas3x0 of $item; }")
+        );
         assert!(cleared.ends_with(fetch));
         let mixed_fields = [fields[1], owns("stock")];
         let mixed = p.step(|b, out| {

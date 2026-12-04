@@ -462,6 +462,9 @@ pub enum Feature {
     SchemaAnnotations,
     /// `given` stage: parameterized multi-row query input (TypeDB 3.12+).
     GivenStage,
+    /// `if { isset $x; } then { .. }` write blocks (TypeDB 3.15+), which
+    /// replace the write-stage `try { .. }` block.
+    WriteIf,
 }
 
 impl Feature {
@@ -470,6 +473,7 @@ impl Feature {
         match self {
             Feature::SchemaAnnotations => "schema annotations (@doc/@meta)",
             Feature::GivenStage => "given-stage parameterized queries",
+            Feature::WriteIf => "if write blocks",
         }
     }
 
@@ -478,6 +482,7 @@ impl Feature {
         match self {
             Feature::SchemaAnnotations => Version::new(3, 12, 0),
             Feature::GivenStage => Version::new(3, 12, 0),
+            Feature::WriteIf => Version::new(3, 15, 0),
         }
     }
 
@@ -486,6 +491,7 @@ impl Feature {
         match self {
             Feature::SchemaAnnotations => "remove the annotations from the schema",
             Feature::GivenStage => "use per-row queries instead",
+            Feature::WriteIf => "write the block as try { .. }",
         }
     }
 }
@@ -3599,5 +3605,16 @@ mod tests {
         assert!(
             check_feature_supported(Feature::SchemaAnnotations, &Version::new(4, 0, 0)).is_ok()
         );
+    }
+
+    #[test]
+    fn write_if_starts_at_the_315_line() {
+        let supported = |version: &str| {
+            check_feature_supported(Feature::WriteIf, &version.parse::<Version>().unwrap()).is_ok()
+        };
+        assert!(!supported("3.14.0"));
+        assert!(supported("3.15.0-rc0"));
+        assert!(supported("3.15.0"));
+        assert!(supported("3.16.0-rc0"));
     }
 }

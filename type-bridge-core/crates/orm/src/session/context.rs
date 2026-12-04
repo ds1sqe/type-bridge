@@ -216,10 +216,13 @@ impl TransactionContextMutationLease {
             crate::query_plan_exec::check_provider(plan, self.server_version.clone())
                 .map_err(crate::query_plan_exec::plan_diagnostic_error)?;
         }
-        let supports_given = self.transaction()?.supports_given_rows();
+        let options = crate::execution_program::LowerOptions::for_server(
+            self.transaction()?.supports_given_rows(),
+            self.server_version.as_ref(),
+        );
         crate::query_plan_exec::execute_plan_stack_counted::<false>(
             self.transaction()?,
-            supports_given,
+            options,
             program,
             policy,
             cancellation,
@@ -597,9 +600,9 @@ impl TransactionContext {
     ) -> Result<crate::session::staged::StagedQuery> {
         crate::query_plan_exec::check_provider(plan, self.server_version.clone())
             .map_err(plan_diagnostic_error)?;
-        let supports_given = self.supports_given_stage().await?;
-        let query = crate::query_plan_exec::prepare_statement(plan, supports_given, true)
-            .map_err(plan_diagnostic_error)?;
+        let query =
+            crate::query_plan_exec::prepare_statement(plan, self.lower_options().await?, true)
+                .map_err(plan_diagnostic_error)?;
         self.check_schema_annotation_support(&query.typeql)?;
         Ok(query)
     }
@@ -678,6 +681,14 @@ impl TransactionContext {
         let guard = self.inner.lock().await;
         active_transaction_ref(&guard)?;
         Ok(self.given_stage)
+    }
+
+    /// How a plan lowers for this transaction's server and provider.
+    pub(crate) async fn lower_options(&self) -> Result<crate::execution_program::LowerOptions> {
+        Ok(crate::execution_program::LowerOptions::for_server(
+            self.supports_given_stage().await?,
+            self.server_version.as_ref(),
+        ))
     }
 
     pub(crate) const fn captured_given_transport(&self) -> bool {
@@ -945,8 +956,11 @@ impl TransactionContext {
                         server_version: self.server_version.clone(),
                         given_stage: self.given_stage,
                     };
-                    let given = lease.transaction()?.supports_given_rows();
-                    let prepared = stack.prepare(given, || {
+                    let options = crate::execution_program::LowerOptions::for_server(
+                        lease.transaction()?.supports_given_rows(),
+                        lease.server_version.as_ref(),
+                    );
+                    let prepared = stack.prepare(options, || {
                         super::backend::BoundedAnswerReader::new(limits.answer.clone())
                             .check_before_read()
                     })?;
@@ -958,7 +972,7 @@ impl TransactionContext {
                     );
                     let result = crate::query_plan_exec::execute_plan_stack_counted::<true>(
                         lease.transaction()?,
-                        given,
+                        options,
                         stack,
                         policy,
                         cancellation,
@@ -996,10 +1010,13 @@ impl TransactionContext {
             crate::execution_phases::record(
                 type_bridge_contract::execution_timeline::ExecutionPhase::ExecutionStarted,
             );
-            let supports_given = tx.supports_given_rows();
+            let options = crate::execution_program::LowerOptions::for_server(
+                tx.supports_given_rows(),
+                self.server_version.as_ref(),
+            );
             let result = crate::query_plan_exec::execute_plan_stack_counted::<false>(
                 tx,
-                supports_given,
+                options,
                 stack,
                 policy,
                 cancellation,

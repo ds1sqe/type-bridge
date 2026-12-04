@@ -6,14 +6,13 @@
 #[path = "support/plan_shop.rs"]
 mod shop;
 
-use shop::{Shelf, attribute, bay_listings, declared, semantics};
-use type_bridge_contract::id::TypeId;
-use type_bridge_contract::migration_assertion::{
-    AssertionBinding, AssertionRolePlayer, BindingId, QueryVariable, ValueComparator,
+use shop::{
+    Shelf, attribute, bay_listings, bay_sells, bay_stops_selling, bay_takes_over, declared,
+    semantics,
 };
+use type_bridge_contract::migration_assertion::{BindingId, ValueComparator};
 use type_bridge_contract::query_plan::{
-    AttachItem, DeleteItem, Operation, OrderDirection, OrderTerm, Pattern, PlanBuilder, PlanSpec,
-    QueryOperand, QueryOutput, QueryPattern, QueryPlan, Reducer, Site, Stage, WriteReturns,
+    OrderDirection, OrderTerm, PlanBuilder, QueryOperand, QueryPlan, Reducer, Site,
     decode_query_plan,
 };
 use type_bridge_contract::schema::{DeclaredSchema, DocumentId, OwnsFactId};
@@ -262,8 +261,9 @@ fn restocking_from_the_total_price_writes_a_present_value() {
 
 #[test]
 fn restocking_from_the_cheapest_price_writes_only_inside_an_optional_update() {
-    // F31: TypeDB runs `update try { .. }` only where the cheapest price is
-    // present; the gift card's listing keeps its stock.
+    // F31: TypeDB runs the optional update only where the cheapest price is
+    // present; the gift card's listing keeps its stock. Offline lowering
+    // spells the block for TypeDB 3.15 and newer.
     let declared = declared();
     let plan = shop::restock_with_cheapest(&declared, semantics(&declared));
     lowers_to(
@@ -275,7 +275,8 @@ fn restocking_from_the_cheapest_price_writes_only_inside_an_optional_update() {
             "$listing isa! listing, links (product: $item, seller: $store); $listing_stock == $stock; ",
             "$store_name == $name; try { $item has price $item_price; \n}; ",
             "reduce $min_item_price = min($item_price) groupby $listing; ",
-            "update try { $listing has stock == $min_item_price; \n}; reduce $PlanCount = count;",
+            "update if { isset $min_item_price; } then { $listing has stock == $min_item_price; }; ",
+            "reduce $PlanCount = count;",
         ),
     );
 }
@@ -283,7 +284,8 @@ fn restocking_from_the_cheapest_price_writes_only_inside_an_optional_update() {
 #[test]
 fn an_optional_update_that_reads_no_optional_binding_builds() {
     // F17: TypeDB admits `update try { $l has stock == 1; };` and writes
-    // every row.
+    // every row; with nothing optional to guard, the `if` form is the plain
+    // update.
     let declared = declared();
     let plan = shop::restock_every_listing(&declared, semantics(&declared));
     lowers_to(
@@ -294,7 +296,7 @@ fn an_optional_update_that_reads_no_optional_binding_builds() {
             "$item isa! item; $listing has stock $listing_stock; $store has name $store_name; ",
             "$listing isa! listing, links (product: $item, seller: $store); $listing_stock == $stock; ",
             "$store_name == $name; try { $item has price $item_price; \n}; ",
-            "update try { $listing has stock == $stock_2; \n}; ",
+            "update $listing has stock == $stock_2; ",
             "reduce $PlanCount = count;",
         ),
     );
@@ -1067,131 +1069,6 @@ fn a_binding_outside_a_negation_takes_no_type_from_it() {
     round_trips(&plan);
 }
 
-/// Coke or Pen, each with its listing where it has one and B-bay, the
-/// listing and the store each matched in a `try` or not, then `write`:
-/// `match $item isa! item, has name $item_name; { $item_name == "Coke"; }
-/// or { $item_name == "Pen"; }; try { $listing isa! listing, links
-/// (product: $item); }; try { $store isa! store, has name $store_name;
-/// $store_name == "B-bay"; }; try { $item has price $item_price; };
-/// <write>`. Bindings: 0 item, 1 item_name, 2 listing, 3 store, 4
-/// store_name, 5 item_price.
-fn bay_takes_over(
-    optional_listing: bool,
-    optional_store: bool,
-    write: Stage,
-) -> Result<QueryPlan, type_bridge_contract::diagnostic::Diagnostic> {
-    let id = |n: u16| BindingId::new(n).unwrap();
-    let named = |binding: u16, name: &str| QueryPattern::Value {
-        comparator: ValueComparator::Equal,
-        left: shop::value(id(binding)),
-        right: QueryOperand::Literal {
-            value: CanonicalValue::String(CanonicalString::new(name).unwrap()),
-        },
-    };
-    let isa = |binding: u16, type_id: TypeId| QueryPattern::Isa {
-        binding: id(binding),
-        include_subtypes: false,
-        type_id,
-    };
-    let has = |owner: u16, attribute: u16, name: &str| QueryPattern::Has {
-        owner: id(owner),
-        attribute: id(attribute),
-        attribute_id: shop::attribute(name),
-    };
-    let scoped = |optional: bool, patterns: Vec<QueryPattern>| -> Vec<Pattern> {
-        if optional {
-            vec![QueryPattern::Try { patterns }.into()]
-        } else {
-            patterns.into_iter().map(Into::into).collect()
-        }
-    };
-    let mut patterns: Vec<Pattern> = vec![
-        isa(0, shop::entity("item")).into(),
-        has(0, 1, "name").into(),
-        QueryPattern::Or {
-            branches: vec![vec![named(1, "Coke")], vec![named(1, "Pen")]],
-        }
-        .into(),
-    ];
-    patterns.extend(scoped(
-        optional_listing,
-        vec![
-            isa(2, shop::listing_type()),
-            QueryPattern::Links {
-                relation: id(2),
-                relation_id: shop::listing_type(),
-                include_subtypes: false,
-                players: vec![AssertionRolePlayer::new(shop::role("product"), id(0))],
-            },
-        ],
-    ));
-    patterns.extend(scoped(
-        optional_store,
-        vec![
-            isa(3, shop::entity("store")),
-            has(3, 4, "name"),
-            named(4, "B-bay"),
-        ],
-    ));
-    patterns.extend(scoped(true, vec![has(0, 5, "price")]));
-    let declared = declared();
-    let spec = PlanSpec {
-        bindings: [
-            "item",
-            "item_name",
-            "listing",
-            "store",
-            "store_name",
-            "item_price",
-        ]
-        .iter()
-        .enumerate()
-        .map(|(n, name)| {
-            AssertionBinding::new(
-                id(u16::try_from(n).unwrap()),
-                QueryVariable::new(*name).unwrap(),
-            )
-        })
-        .collect(),
-        inputs: vec![],
-        given_rows: None,
-        operation: Operation::Write {
-            returns: WriteReturns::Matched,
-        },
-        pipeline: vec![Stage::Match { patterns }, write],
-        output: QueryOutput::Rows { columns: vec![] },
-        managed_semantics: semantics(&declared),
-        functions: vec![],
-    };
-    QueryPlan::new(spec, &declared)
-}
-
-/// B-bay becomes the seller of each listing: `insert try { $listing links
-/// (seller: $store); };`.
-fn bay_sells() -> Stage {
-    Stage::Attach {
-        items: vec![AttachItem::Links {
-            optional: true,
-            relation: BindingId::new(2).unwrap(),
-            role: shop::role("seller"),
-            player: BindingId::new(3).unwrap(),
-        }],
-    }
-}
-
-/// B-bay stops selling each listing: `delete try { links (seller: $store)
-/// of $listing; };`.
-fn bay_stops_selling() -> Stage {
-    Stage::Delete {
-        items: vec![DeleteItem::Links {
-            optional: true,
-            relation: BindingId::new(2).unwrap(),
-            role: shop::role("seller"),
-            player: BindingId::new(3).unwrap(),
-        }],
-    }
-}
-
 #[test]
 fn bay_cannot_take_over_listings_when_both_the_listing_and_the_store_may_be_absent() {
     // TypeDB 3.16.0-rc0 panics (`VariableValue is not a Thing: None`) when
@@ -1208,37 +1085,11 @@ fn bay_cannot_take_over_listings_when_both_the_listing_and_the_store_may_be_abse
 
 #[test]
 fn bay_takes_over_listings_when_only_one_of_the_listing_and_the_store_may_be_absent() {
-    // Measured safe on 3.16.0-rc0 on mixed rows, insert and delete.
     for (optional_listing, optional_store) in [(true, false), (false, true)] {
         for write in [bay_sells(), bay_stops_selling()] {
             bay_takes_over(optional_listing, optional_store, write).unwrap();
         }
     }
-    let plan = bay_takes_over(true, false, bay_sells()).unwrap();
-    let statement = explain(&plan).unwrap().statements.remove(0);
-    assert!(
-        statement.contains("insert try { $listing links (seller: $store); \n};"),
-        "{statement}"
-    );
-}
-
-#[test]
-fn an_optional_stock_from_an_optional_price_still_builds() {
-    // `insert try { $listing has stock == $item_price; };` with the listing
-    // and the price both optional runs on mixed rows on 3.16.0-rc0.
-    let plan = bay_takes_over(
-        true,
-        false,
-        Stage::Attach {
-            items: vec![AttachItem::Has {
-                optional: true,
-                owner: BindingId::new(2).unwrap(),
-                field: shop::stock(),
-                operand: shop::value(BindingId::new(5).unwrap()),
-            }],
-        },
-    );
-    plan.unwrap();
 }
 
 #[test]

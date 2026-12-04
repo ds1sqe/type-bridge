@@ -6,9 +6,12 @@ use type_bridge_contract::capability::CapabilitySet;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::managed_scope::ManagedScopeId;
-use type_bridge_contract::migration_assertion::{BindingId, ValueComparator};
+use type_bridge_contract::migration_assertion::{
+    AssertionBinding, AssertionRolePlayer, BindingId, QueryVariable, ValueComparator,
+};
 use type_bridge_contract::query_plan::{
-    OrderDirection, OrderTerm, PlanBuilder, QueryOperand, QueryPlan, Reducer, Site,
+    AttachItem, DeleteItem, Operation, OrderDirection, OrderTerm, Pattern, PlanBuilder, PlanSpec,
+    QueryOperand, QueryOutput, QueryPattern, QueryPlan, Reducer, Site, Stage, WriteReturns,
 };
 use type_bridge_contract::schema::{DeclaredSchema, DocumentId, OwnsFactId};
 use type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint;
@@ -226,8 +229,9 @@ pub fn restock_with_total(
 
 /// B-bay restocks each sold-out listing with its item's price where the item
 /// has one: `match ...; try { $item has price $price; }; reduce $cheapest =
-/// min($price) groupby $listing; update try { $listing has stock ==
-/// $cheapest; };`. The gift card has no price, so its listing keeps stock 0.
+/// min($price) groupby $listing; update if { isset $cheapest; } then {
+/// $listing has stock == $cheapest; };` (`update try { .. }` on TypeDB
+/// 3.14). The gift card has no price, so its listing keeps stock 0.
 pub fn restock_with_cheapest(
     declared: &DeclaredSchema,
     semantics: ManagedSemanticSchemaFingerprint,
@@ -244,9 +248,10 @@ pub fn restock_with_cheapest(
 }
 
 /// B-bay restocks every sold-out listing with 5 inside an optional update
-/// that reads no optional binding: `update try { $listing has stock == 5;
-/// };`, which TypeDB runs in every row, the gift card's listing included
-/// (its price is matched optionally and not read).
+/// that reads no optional binding (`update $listing has stock == 5;`, or
+/// `update try { .. }` on TypeDB 3.14), which TypeDB runs in every row, the
+/// gift card's listing included (its price is matched optionally and not
+/// read).
 pub fn restock_every_listing(
     declared: &DeclaredSchema,
     semantics: ManagedSemanticSchemaFingerprint,
@@ -266,4 +271,129 @@ pub fn restock_every_listing(
 
 pub fn stock() -> OwnsFactId {
     OwnsFactId::new(listing_type(), attribute("stock")).unwrap()
+}
+
+/// Coke or Pen, each with its listing where it has one and B-bay, the
+/// listing and the store each matched in a `try` or not, then `write`:
+/// `match $item isa! item, has name $item_name; { $item_name == "Coke"; }
+/// or { $item_name == "Pen"; }; try { $listing isa! listing, links
+/// (product: $item); }; try { $store isa! store, has name $store_name;
+/// $store_name == "B-bay"; }; try { $item has price $item_price; };
+/// <write>`. Bindings: 0 item, 1 item_name, 2 listing, 3 store, 4
+/// store_name, 5 item_price.
+pub fn bay_takes_over(
+    optional_listing: bool,
+    optional_store: bool,
+    write: Stage,
+) -> Result<QueryPlan, type_bridge_contract::diagnostic::Diagnostic> {
+    let id = |n: u16| BindingId::new(n).unwrap();
+    let named = |binding: u16, name: &str| QueryPattern::Value {
+        comparator: ValueComparator::Equal,
+        left: value(id(binding)),
+        right: QueryOperand::Literal {
+            value: CanonicalValue::String(CanonicalString::new(name).unwrap()),
+        },
+    };
+    let isa = |binding: u16, type_id: TypeId| QueryPattern::Isa {
+        binding: id(binding),
+        include_subtypes: false,
+        type_id,
+    };
+    let has = |owner: u16, value: u16, name: &str| QueryPattern::Has {
+        owner: id(owner),
+        attribute: id(value),
+        attribute_id: attribute(name),
+    };
+    let scoped = |optional: bool, patterns: Vec<QueryPattern>| -> Vec<Pattern> {
+        if optional {
+            vec![QueryPattern::Try { patterns }.into()]
+        } else {
+            patterns.into_iter().map(Into::into).collect()
+        }
+    };
+    let mut patterns: Vec<Pattern> = vec![
+        isa(0, entity("item")).into(),
+        has(0, 1, "name").into(),
+        QueryPattern::Or {
+            branches: vec![vec![named(1, "Coke")], vec![named(1, "Pen")]],
+        }
+        .into(),
+    ];
+    patterns.extend(scoped(
+        optional_listing,
+        vec![
+            isa(2, listing_type()),
+            QueryPattern::Links {
+                relation: id(2),
+                relation_id: listing_type(),
+                include_subtypes: false,
+                players: vec![AssertionRolePlayer::new(role("product"), id(0))],
+            },
+        ],
+    ));
+    patterns.extend(scoped(
+        optional_store,
+        vec![
+            isa(3, entity("store")),
+            has(3, 4, "name"),
+            named(4, "B-bay"),
+        ],
+    ));
+    patterns.extend(scoped(true, vec![has(0, 5, "price")]));
+    let declared = declared();
+    let spec = PlanSpec {
+        bindings: [
+            "item",
+            "item_name",
+            "listing",
+            "store",
+            "store_name",
+            "item_price",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(n, name)| {
+            AssertionBinding::new(
+                id(u16::try_from(n).unwrap()),
+                QueryVariable::new(*name).unwrap(),
+            )
+        })
+        .collect(),
+        inputs: vec![],
+        given_rows: None,
+        operation: Operation::Write {
+            returns: WriteReturns::Matched,
+        },
+        pipeline: vec![Stage::Match { patterns }, write],
+        output: QueryOutput::Rows { columns: vec![] },
+        managed_semantics: semantics(&declared),
+        functions: vec![],
+    };
+    QueryPlan::new(spec, &declared)
+}
+
+/// B-bay becomes the seller of each listing where both are matched: an
+/// optional `insert $listing links (seller: $store);`.
+pub fn bay_sells() -> Stage {
+    Stage::Attach {
+        items: vec![AttachItem::Links {
+            optional: true,
+            relation: BindingId::new(2).unwrap(),
+            role: role("seller"),
+            player: BindingId::new(3).unwrap(),
+        }],
+    }
+}
+
+/// B-bay stops selling each listing where both are matched: an optional
+/// `delete links (seller: $store) of $listing;`.
+pub fn bay_stops_selling() -> Stage {
+    Stage::Delete {
+        items: vec![DeleteItem::Links {
+            optional: true,
+            relation: BindingId::new(2).unwrap(),
+            role: role("seller"),
+            player: BindingId::new(3).unwrap(),
+        }],
+    }
 }

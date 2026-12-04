@@ -1910,7 +1910,7 @@ fetch { \"_iid\": iid($thing0), \"_type\": label($PlanFetchType), \"attributes\"
         let expected = "given $in0: string;
 put $thing0 isa! doctor, has name == $in0;
 match try { $thing0 has on-call $PlanHas1x0; $PlanHas1x0 isa! on-call; };
-delete try { has $PlanHas1x0 of $thing0; };
+delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $thing0; };
 select $thing0; distinct;
 match $thing0 isa! $PlanFetchType;
 fetch { \"_iid\": iid($thing0), \"_type\": label($PlanFetchType), \"attributes\": { $thing0.* } };";

@@ -181,15 +181,19 @@ impl ProjectedCrudExecutor<'_> {
                 transaction.shared_query_limits(),
             ),
         };
+        let options = crate::execution_program::LowerOptions::for_server(given, version.as_ref());
         crate::projected_batch_executor::require_native_provider(version)?;
         let Some(single) =
             self.prepare_controlled_write(invocation.batch(), identity, query_limits)?
         else {
             return Ok(None);
         };
-        let query =
-            crate::query_plan_exec::prepare_statement(single.plan.local(), given, record_lowering)
-                .map_err(|error| plan_build_failure(&error, invocation.batch().model()))?;
+        let query = crate::query_plan_exec::prepare_statement(
+            single.plan.local(),
+            options,
+            record_lowering,
+        )
+        .map_err(|error| plan_build_failure(&error, invocation.batch().model()))?;
         let ledger = native_single_query_ledger(invocation, &query)?;
         invocation.check_control()?;
         Ok(Some((single, query, ledger)))
@@ -1078,14 +1082,17 @@ impl ProjectedCrudExecutor<'_> {
                 batch.model(),
             ));
         }
-        crate::projected_batch_executor::require_native_provider(match target {
+        let version = match target {
             WriteTarget::Database(database) => database.server_version(),
             WriteTarget::Transaction(transaction) => transaction.server_version(),
-        })?;
+        };
+        let options = crate::execution_program::LowerOptions::for_server(true, version.as_ref());
+        crate::projected_batch_executor::require_native_provider(version)?;
         prepared.check_control()?;
         let plan = self.prepare_controlled_delete_plan(batch)?;
-        let query = crate::query_plan_exec::prepare_statement(plan.local(), true, record_lowering)
-            .map_err(|error| plan_build_failure(&error, batch.model()))?;
+        let query =
+            crate::query_plan_exec::prepare_statement(plan.local(), options, record_lowering)
+                .map_err(|error| plan_build_failure(&error, batch.model()))?;
         let ledger = native_single_query_ledger(&prepared, &query)?;
         prepared.check_control()?;
         Ok((prepared, plan, query, ledger))

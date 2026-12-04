@@ -32,6 +32,18 @@ impl EagerTransaction {
         }
     }
 
+    /// How a plan lowers for this transaction's server and provider.
+    pub(crate) fn lower_options(&self) -> Result<crate::execution_program::LowerOptions> {
+        let provider = self
+            .inner
+            .as_ref()
+            .ok_or_else(|| OrmError::Transaction("Transaction already consumed".into()))?;
+        Ok(crate::execution_program::LowerOptions::for_server(
+            provider.supports_given_rows(),
+            self.server_version.as_ref(),
+        ))
+    }
+
     pub(crate) fn latch_rollback_only(&mut self) {
         self.plan_rollback_only = true;
     }
@@ -120,17 +132,17 @@ impl EagerTransaction {
             .into());
         }
         let limits = crate::query_plan_exec::plan_answer_limits(*policy, cancellation, deadline)?;
+        let options = self.lower_options()?;
         let provider = self
             .inner
             .as_mut()
             .ok_or_else(|| OrmError::Transaction("Transaction already consumed".into()))?;
-        let given = provider.supports_given_rows();
         let mut queries = Vec::with_capacity(plans.len());
         for plan in plans {
             crate::query_plan_exec::check_provider(plan, self.server_version.clone())
                 .map_err(crate::query_plan_exec::plan_diagnostic_error)?;
             queries.push(
-                crate::query_plan_exec::prepare_statement(plan, given, true)
+                crate::query_plan_exec::prepare_statement(plan, options, true)
                     .map_err(crate::query_plan_exec::plan_diagnostic_error)?,
             );
         }
@@ -140,7 +152,7 @@ impl EagerTransaction {
             &limits.answer,
             crate::query_plan_exec::execute_plans_counted::<true>(
                 provider.as_mut(),
-                given,
+                options,
                 plans,
                 *policy,
                 cancellation,

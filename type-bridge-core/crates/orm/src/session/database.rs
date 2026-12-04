@@ -738,7 +738,7 @@ impl Database {
             let result = catch_execution_unwind(
                 crate::query_plan_exec::execute_plan_stack_counted::<false>(
                     transaction.provider_mut()?,
-                    self.supports_given_stage(),
+                    self.lower_options(),
                     program,
                     policy,
                     cancellation,
@@ -892,6 +892,14 @@ impl Database {
 
     pub(crate) fn captured_given_transport(&self) -> bool {
         self.backend.supports_given_rows()
+    }
+
+    /// How a plan lowers for this connection's server and provider.
+    pub(crate) fn lower_options(&self) -> crate::execution_program::LowerOptions {
+        crate::execution_program::LowerOptions::for_server(
+            self.supports_given_stage(),
+            self.server_version().as_ref(),
+        )
     }
 
     /// Version-gate a `given`-stage query.

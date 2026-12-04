@@ -7,7 +7,10 @@ use typeql::{
     pattern,
     query::{
         self, QueryStructure,
-        stage::{self, delete, fetch, modifier, reduce, write_pattern::WritePattern},
+        stage::{
+            self, delete, fetch, modifier, reduce,
+            write_pattern::{WriteCondition, WritePattern, WritePatternIf},
+        },
     },
     schema::definable::function::Argument,
     statement::{self, comparison, thing},
@@ -337,12 +340,92 @@ pub fn optional(patterns: Vec<Pattern>) -> Pattern {
         }),
     }
 }
-/// The write block of an insert or update: its statements run only in the
-/// rows where the optional variables they read are present. This is the one
-/// place that spells it (`try { .. }`, which TypeDB 3.14 to 3.16 accept);
-/// [`delete_optional`] is its delete form.
-pub fn write_optional(patterns: Vec<Pattern>) -> Pattern {
-    optional(patterns)
+/// How a write stage spells a block that runs only in the rows where its
+/// optional variables are set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WriteBlock {
+    /// `try { .. }`: the only form before TypeDB 3.15.
+    Try,
+    /// `if { isset $a; .. } then { .. }`: TypeDB 3.15 and newer, which warn
+    /// on a write `try`. The form without a server at hand.
+    #[default]
+    If,
+}
+
+impl WriteBlock {
+    /// The form `server` accepts; the newest line's form when no server
+    /// version is known.
+    pub fn for_server(server: Option<&crate::version::Version>) -> Self {
+        use crate::version::{Feature, check_feature_supported};
+        match server {
+            Some(server) if check_feature_supported(Feature::WriteIf, server).is_err() => Self::Try,
+            _ => Self::If,
+        }
+    }
+
+    /// `isset $v;` for each guarded variable; `None` when nothing is guarded.
+    fn conditions(guarded: &[&str]) -> Result<Option<Vec<WriteCondition>>, TqlError> {
+        if guarded.is_empty() {
+            return Ok(None);
+        }
+        guarded
+            .iter()
+            .map(|name| {
+                Ok(WriteCondition::IsSet(statement::IsSet::new(
+                    None,
+                    vec![variable(name)?],
+                )))
+            })
+            .collect::<Result<_, _>>()
+            .map(Some)
+    }
+}
+
+/// One item of an insert, put or update stage: a statement or a write block.
+#[derive(Clone, Debug)]
+pub struct WriteItem {
+    inner: WritePattern,
+}
+
+/// A statement of a write stage. A write stage holds statements and write
+/// blocks only; any other pattern (a match `try`, a negation, a disjunction,
+/// a bare conjunction) has no write meaning.
+pub fn write(pattern: Pattern) -> Result<WriteItem, TqlError> {
+    match pattern.inner {
+        pattern::Pattern::Statement(inner) => Ok(WriteItem {
+            inner: WritePattern::Statement(inner),
+        }),
+        _ => Err(TqlError::InvalidShape),
+    }
+}
+
+/// The write block of an insert or update: `pattern` runs only in the rows
+/// where every `guarded` variable (each optional variable it reads) is set.
+/// This is the one place that spells it; [`delete_optional`] is its delete
+/// form. With nothing guarded, the `if` form is the statement itself.
+pub fn write_optional(
+    block: WriteBlock,
+    guarded: &[&str],
+    pattern: Pattern,
+) -> Result<WriteItem, TqlError> {
+    let pattern::Pattern::Statement(statement) = pattern.inner else {
+        return Err(TqlError::InvalidShape);
+    };
+    let inner = match block {
+        WriteBlock::Try => WritePattern::Optional(pattern::Optional {
+            span: None,
+            patterns: vec![pattern::Pattern::Statement(statement)],
+        }),
+        WriteBlock::If => match WriteBlock::conditions(guarded)? {
+            Some(conditions) => WritePattern::If(WritePatternIf::new(
+                None,
+                conditions,
+                vec![WritePattern::Statement(statement)],
+            )),
+            None => WritePattern::Statement(statement),
+        },
+    };
+    Ok(WriteItem { inner })
 }
 pub fn not(patterns: Vec<Pattern>) -> Pattern {
     Pattern {
@@ -372,43 +455,32 @@ pub fn match_stage(patterns: Vec<Pattern>) -> Stage {
         }),
     }
 }
-/// A write stage holds statements and write blocks only; any other pattern
-/// (a negation, a disjunction, a bare conjunction) has no write meaning.
-fn write_patterns(patterns: Vec<Pattern>) -> Result<Vec<WritePattern>, TqlError> {
-    patterns
-        .into_iter()
-        .map(|value| match value.inner {
-            pattern::Pattern::Statement(inner) => Ok(WritePattern::Statement(inner)),
-            pattern::Pattern::Optional(inner) => Ok(WritePattern::Optional(inner)),
-            pattern::Pattern::Conjunction(_)
-            | pattern::Pattern::Negation(_)
-            | pattern::Pattern::Disjunction(_) => Err(TqlError::InvalidShape),
-        })
-        .collect()
+fn write_patterns(items: Vec<WriteItem>) -> Vec<WritePattern> {
+    items.into_iter().map(|item| item.inner).collect()
 }
-pub fn insert(patterns: Vec<Pattern>) -> Result<Stage, TqlError> {
-    Ok(Stage {
+pub fn insert(items: Vec<WriteItem>) -> Stage {
+    Stage {
         inner: stage::Stage::Insert(stage::Insert {
             span: None,
-            patterns: write_patterns(patterns)?,
+            patterns: write_patterns(items),
         }),
-    })
+    }
 }
-pub fn put(patterns: Vec<Pattern>) -> Result<Stage, TqlError> {
-    Ok(Stage {
+pub fn put(items: Vec<WriteItem>) -> Stage {
+    Stage {
         inner: stage::Stage::Put(stage::Put {
             span: None,
-            patterns: write_patterns(patterns)?,
+            patterns: write_patterns(items),
         }),
-    })
+    }
 }
-pub fn update(patterns: Vec<Pattern>) -> Result<Stage, TqlError> {
-    Ok(Stage {
+pub fn update(items: Vec<WriteItem>) -> Stage {
+    Stage {
         inner: stage::Stage::Update(stage::Update {
             span: None,
-            patterns: write_patterns(patterns)?,
+            patterns: write_patterns(items),
         }),
-    })
+    }
 }
 pub fn delete_thing(name: &str) -> Result<Deletable, TqlError> {
     Ok(Deletable {
@@ -448,16 +520,27 @@ pub fn delete_links(relation: &str, players: Vec<(&str, &str)>) -> Result<Deleta
     })
 }
 
-/// The write block of a delete (`try { .. }`): see [`write_optional`].
-pub fn delete_optional(items: Vec<Deletable>) -> Deletable {
-    Deletable {
-        inner: delete::Deletable::new(
-            None,
-            delete::DeletableKind::Optional {
-                deletables: items.into_iter().map(|value| value.inner).collect(),
+/// The write block of a delete: see [`write_optional`].
+pub fn delete_optional(
+    block: WriteBlock,
+    guarded: &[&str],
+    item: Deletable,
+) -> Result<Deletable, TqlError> {
+    let kind = match block {
+        WriteBlock::Try => delete::DeletableKind::Optional {
+            deletables: vec![item.inner],
+        },
+        WriteBlock::If => match WriteBlock::conditions(guarded)? {
+            Some(conditions) => delete::DeletableKind::If {
+                conditions,
+                deletables: vec![item.inner],
             },
-        ),
-    }
+            None => return Ok(item),
+        },
+    };
+    Ok(Deletable {
+        inner: delete::Deletable::new(None, kind),
+    })
 }
 
 pub fn delete(items: Vec<Deletable>) -> Stage {

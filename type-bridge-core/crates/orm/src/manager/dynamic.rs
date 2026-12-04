@@ -2210,7 +2210,7 @@ impl DynamicExecutionTarget<'_> {
             .for_adapter_statements(statement_count.saturating_add(checks.len()));
         let cancellation = AnswerCancellation::default();
         let deadline = QueryExecutionDeadline::for_limits(policy);
-        let given = tx.supports_given_stage().await?;
+        let options = tx.lower_options().await?;
 
         let mut lease = tx.acquire_mutation_lease().await?;
         let result = async {
@@ -2282,7 +2282,7 @@ impl DynamicExecutionTarget<'_> {
                 let records_answers = program.records_answers();
                 let plan = &step.plan;
                 lease.check_plan_provider(plan.local())?;
-                let query = crate::query_plan_exec::prepare_statement(plan.local(), given, true)
+                let query = crate::query_plan_exec::prepare_statement(plan.local(), options, true)
                     .map_err(crate::query_plan_exec::plan_diagnostic_error)?;
                 let request_bytes = (query.typeql.len() as u64).saturating_add(
                     query
@@ -2378,7 +2378,7 @@ impl DynamicExecutionTarget<'_> {
                     .into());
                 }
                 lease.check_plan_provider(plan.local())?;
-                let query = crate::query_plan_exec::prepare_statement(plan.local(), given, true)
+                let query = crate::query_plan_exec::prepare_statement(plan.local(), options, true)
                     .map_err(crate::query_plan_exec::plan_diagnostic_error)?;
                 let bytes = (query.typeql.len() as u64).saturating_add(
                     query

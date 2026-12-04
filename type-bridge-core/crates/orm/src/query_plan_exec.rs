@@ -9,6 +9,7 @@
 //! Opt-in deletion snapshots first run a read-only capture pipeline with the
 //! same prefix and inputs, then delete within that same transaction.
 
+use crate::execution_program::LowerOptions;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::query_remote::StagedReplyBudget;
 use type_bridge_core_lib::__internal as tql;
@@ -277,11 +278,11 @@ impl<'a> ExecutionProgram<'a> {
 
     pub(crate) fn prepare(
         self,
-        supports_given: bool,
+        options: LowerOptions,
         check: impl Fn() -> crate::error::Result<()>,
     ) -> crate::error::Result<PreparedPlanStack<'a>> {
         self.prepare_with(
-            crate::execution_program::PlanInspector::Transport { supports_given },
+            crate::execution_program::PlanInspector::Transport { options },
             true,
             check,
             plan_diagnostic_error,
@@ -409,7 +410,7 @@ impl<'a> PreparedPlanStack<'a> {
     fn next(
         &mut self,
         answers: &[StagedAnswer],
-        supports_given: bool,
+        options: LowerOptions,
     ) -> crate::error::Result<Option<(ExecutionPlan<'a>, StagedQuery)>> {
         match self {
             Self::Bound { plans, queries } => Ok(plans
@@ -433,7 +434,7 @@ impl<'a> PreparedPlanStack<'a> {
                     let plan = entry
                         .bind_source_result(&answers[source], schema)
                         .map_err(plan_diagnostic_error)?;
-                    let query = prepare_query(&plan, supports_given)?;
+                    let query = prepare_query(&plan, options)?;
                     (plan, query)
                 };
                 Ok(Some((ExecutionPlan::Bound(Box::new(plan)), query)))
@@ -442,30 +443,30 @@ impl<'a> PreparedPlanStack<'a> {
     }
 }
 
-fn prepare_query(plan: &QueryPlan, supports_given: bool) -> crate::error::Result<StagedQuery> {
-    prepare_statement(plan, supports_given, true).map_err(plan_diagnostic_error)
+fn prepare_query(plan: &QueryPlan, options: LowerOptions) -> crate::error::Result<StagedQuery> {
+    prepare_statement(plan, options, true).map_err(plan_diagnostic_error)
 }
 
 /// The transport choice for a prepared statement, shared with inspection.
 /// Inspection suppresses lower-span capture so it cannot duplicate dispatched plans.
 pub(crate) fn prepare_statement(
     plan: &QueryPlan,
-    supports_given: bool,
+    options: LowerOptions,
     record_lowering: bool,
 ) -> Result<StagedQuery, Diagnostic> {
-    prepare_statement_with_source(plan, supports_given, record_lowering, None)
+    prepare_statement_with_source(plan, options, record_lowering, None)
 }
 
 pub(crate) fn prepare_statement_with_source(
     plan: &QueryPlan,
-    supports_given: bool,
+    options: LowerOptions,
     record_lowering: bool,
     source: Option<&PlanSource>,
 ) -> Result<StagedQuery, Diagnostic> {
     if record_lowering {
-        crate::execution_program::lower_statement(plan, supports_given, source, !supports_given)
+        crate::execution_program::lower_statement(plan, options, source, !options.given)
     } else {
-        staged_query_inner(plan, supports_given, None, source, !supports_given)
+        staged_query_inner(plan, options, None, source, !options.given)
     }
 }
 
@@ -473,7 +474,7 @@ pub(crate) fn prepare_statement_with_source(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_plans_counted<'a, const ALLOW_WRITES: bool>(
     provider: &'a mut dyn crate::session::backend::TransactionOps,
-    supports_given: bool,
+    options: LowerOptions,
     plans: &'a [QueryPlan],
     policy: crate::QueryExecutionResourceLimits,
     cancellation: &'a crate::session::backend::AnswerCancellation,
@@ -484,7 +485,7 @@ pub(crate) fn execute_plans_counted<'a, const ALLOW_WRITES: bool>(
 > + 'a {
     execute_plan_stack_counted::<ALLOW_WRITES>(
         provider,
-        supports_given,
+        options,
         ExecutionProgram::Bound(plans),
         policy,
         cancellation,
@@ -532,7 +533,7 @@ pub(crate) fn check_fixed_statements(
 )]
 pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
     provider: &mut dyn crate::session::backend::TransactionOps,
-    supports_given: bool,
+    options: LowerOptions,
     stack: ExecutionProgram<'_>,
     policy: crate::QueryExecutionResourceLimits,
     cancellation: &crate::session::backend::AnswerCancellation,
@@ -557,7 +558,7 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
         let mut prepared = if let Some(prepared) = prepared {
             prepared
         } else {
-            stack.prepare(supports_given, check)?
+            stack.prepare(options, check)?
         };
         if let PreparedPlanStack::Bound { plans, queries } = &prepared
             && (plans.len() != queries.len()
@@ -610,7 +611,7 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
                         .await?;
                 (ExecutionPlan::Borrowed(entry.plan()), result)
             } else {
-                let Some((plan, query)) = prepared.next(&wire_answers, supports_given)? else {
+                let Some((plan, query)) = prepared.next(&wire_answers, options)? else {
                     break;
                 };
                 let result = crate::session::staged::bounded(
@@ -925,12 +926,13 @@ pub(crate) struct LoweredPlan {
     pub(crate) snapshot_value_bearing_inputs: BTreeSet<String>,
 }
 
+/// Lower with no server at hand: the newest line's write block.
 pub(crate) fn lower(plan: &QueryPlan) -> Result<LoweredPlan, Diagnostic> {
-    lower_inner(plan, false, false)
+    lower_inner(plan, false, false, tql::WriteBlock::If)
 }
 
 pub(crate) fn lower_redacted(plan: &QueryPlan) -> Result<LoweredPlan, Diagnostic> {
-    lower_inner(plan, true, false)
+    lower_inner(plan, true, false, tql::WriteBlock::If)
 }
 
 /// A unique, canonical IID per input row gives the same match multiplicity
@@ -1028,6 +1030,7 @@ fn lower_inner(
     plan: &QueryPlan,
     redact_inputs: bool,
     inline_inputs: bool,
+    write_block: tql::WriteBlock,
 ) -> Result<LoweredPlan, Diagnostic> {
     let mut stages = Vec::new();
     let bindings = plan.bindings();
@@ -1219,6 +1222,8 @@ fn lower_inner(
         snapshot_iids: snapshot_iids.iter(),
         rows: plan.given_rows().unwrap_or(&[]),
         literal_policy: &literal_policy,
+        optional: BTreeSet::new(),
+        write_block,
     };
     let mut snapshot = None;
     let mut snapshot_value_bearing_inputs = BTreeSet::new();
@@ -1287,24 +1292,42 @@ fn lower_inner(
                     }
                 }
                 stages.push(tql::match_stage(lowered));
+                // A binding established only inside a `try` is optional
+                // until a later match establishes it outright.
+                let mut mandatory = BTreeSet::new();
+                let mut in_try = BTreeSet::new();
                 for (position, pattern) in patterns.iter().enumerate() {
                     if omitted.contains(&position) {
                         continue;
                     }
                     match pattern {
-                        Pattern::Read(pattern) => produced_bindings(pattern, &mut scope.visible),
+                        Pattern::Read(pattern @ QueryPattern::Try { .. }) => {
+                            produced_bindings(pattern, &mut in_try);
+                        }
+                        Pattern::Read(pattern) => produced_bindings(pattern, &mut mandatory),
                         Pattern::Let { binding, .. } => {
-                            scope.visible.insert(*binding);
+                            mandatory.insert(*binding);
                         }
                         Pattern::Iid { .. } => {}
                     }
                 }
+                scope
+                    .optional
+                    .retain(|binding| !mandatory.contains(binding));
+                scope.optional.extend(
+                    in_try
+                        .iter()
+                        .filter(|binding| {
+                            !mandatory.contains(binding) && !scope.visible.contains(binding)
+                        })
+                        .copied(),
+                );
+                scope.visible.extend(mandatory);
+                scope.visible.extend(in_try);
             }
             Stage::Insert { things } => {
-                stages.push(ast(tql::insert(scope.things(index, things, false)?))?);
-                scope
-                    .visible
-                    .extend(things.iter().map(|thing| thing.binding));
+                stages.push(tql::insert(scope.things(index, things, false)?));
+                scope.establish(things);
             }
             // A put matches before it inserts: `isa!` keeps the match to the
             // declared concrete type, so a subtype instance is never taken.
@@ -1312,21 +1335,15 @@ fn lower_inner(
                 things,
                 include_subtypes,
             } => {
-                stages.push(ast(tql::put(scope.things(
-                    index,
-                    things,
-                    !include_subtypes,
-                )?))?);
-                scope
-                    .visible
-                    .extend(things.iter().map(|thing| thing.binding));
+                stages.push(tql::put(scope.things(index, things, !include_subtypes)?));
+                scope.establish(things);
             }
-            Stage::Update { sets } => stages.push(ast(tql::update(
+            Stage::Update { sets } => stages.push(tql::update(
                 sets.iter()
                     .enumerate()
                     .map(|(field, set)| scope.set(index, field, set))
                     .collect::<Result<_, _>>()?,
-            ))?),
+            )),
             Stage::Delete { items } => scope.delete(index, items, &mut stages)?,
             Stage::Select { bindings } => {
                 let bindings = bindings
@@ -1339,6 +1356,9 @@ fn lower_inner(
                 stages.push(ast(tql::select(&names))?);
                 scope.retain_input_names(&bindings, &forwards)?;
                 scope.visible = bindings.iter().copied().collect();
+                scope
+                    .optional
+                    .retain(|binding| scope.visible.contains(binding));
                 scope.input_names.clear();
             }
             Stage::Require { bindings } => {
@@ -1353,6 +1373,19 @@ fn lower_inner(
                     .iter()
                     .copied()
                     .chain(assignments.iter().map(|assignment| assignment.assigned()))
+                    .collect();
+                // TypeDB leaves a partial reducer's output unset on an empty
+                // group, and keeps a group key on an optional binding optional.
+                let optional = assignments
+                    .iter()
+                    .filter(|assignment| !assignment.reducer().total_without_groups())
+                    .map(|assignment| assignment.assigned())
+                    .chain(
+                        groups
+                            .iter()
+                            .copied()
+                            .filter(|group| scope.optional.contains(group)),
+                    )
                     .collect();
                 let assignments = assignments
                     .iter()
@@ -1371,6 +1404,7 @@ fn lower_inner(
                     .collect::<Result<Vec<_>, Diagnostic>>()?;
                 stages.push(ast(tql::reduce_stage(assignments, &scope.names(groups)?))?);
                 scope.visible = retained;
+                scope.optional = optional;
                 scope.input_names.clear();
             }
             Stage::Sort { .. } | Stage::Offset { .. } | Stage::Limit { .. } => {
@@ -1402,13 +1436,13 @@ fn lower_inner(
             }
             // Additions to bound things are an insert stage over existing
             // variables; nothing fresh is created.
-            Stage::Attach { items } => stages.push(ast(tql::insert(
+            Stage::Attach { items } => stages.push(tql::insert(
                 items
                     .iter()
                     .enumerate()
                     .map(|(field, item)| scope.attach(index, field, item))
                     .collect::<Result<_, _>>()?,
-            ))?),
+            )),
             _ => {
                 return Err(Diagnostic::new(
                     ErrorCode::QUERY_PLAN_STAGE_UNSUPPORTED,
@@ -1501,32 +1535,34 @@ fn inline_placeholder(domain: ValueTypeTag) -> Result<CanonicalValue, Diagnostic
     })
 }
 
+/// A read lowered with literal inputs and no server at hand.
 pub(crate) fn staged_literal_query(plan: &QueryPlan) -> Result<StagedQuery, Diagnostic> {
-    crate::execution_program::lower_statement(plan, false, None, true)
+    crate::execution_program::lower_statement(plan, LowerOptions::offline(false), None, true)
 }
 
+/// A statement lowered with no server at hand (explanation, tests).
 pub(crate) fn staged_query(
     plan: &QueryPlan,
     supports_given_rows: bool,
 ) -> Result<StagedQuery, Diagnostic> {
-    crate::execution_program::lower_statement(plan, supports_given_rows, None, false)
-}
-
-pub(crate) fn staged_query_with_source(
-    source: &PlanSource,
-    supports_given_rows: bool,
-) -> Result<StagedQuery, Diagnostic> {
     crate::execution_program::lower_statement(
-        source.plan()?,
-        supports_given_rows,
-        Some(source),
+        plan,
+        LowerOptions::offline(supports_given_rows),
+        None,
         false,
     )
 }
 
+pub(crate) fn staged_query_with_source(
+    source: &PlanSource,
+    options: LowerOptions,
+) -> Result<StagedQuery, Diagnostic> {
+    crate::execution_program::lower_statement(source.plan()?, options, Some(source), false)
+}
+
 pub(crate) fn staged_query_inner(
     plan: &QueryPlan,
-    supports_given_rows: bool,
+    options: LowerOptions,
     fingerprint: Option<String>,
     source: Option<&PlanSource>,
     inline_inputs: bool,
@@ -1537,12 +1573,8 @@ pub(crate) fn staged_query_inner(
         given,
         value_bearing_inputs,
         snapshot_value_bearing_inputs,
-    } = if inline_inputs {
-        lower_inner(plan, false, true)?
-    } else {
-        lower(plan)?
-    };
-    if given.is_some() && !supports_given_rows {
+    } = lower_inner(plan, false, inline_inputs, options.write_block)?;
+    if given.is_some() && !options.given {
         return Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_GIVEN_TRANSPORT_UNSUPPORTED,
             "this plan requires the native given transport capability",
@@ -1572,11 +1604,7 @@ pub(crate) fn staged_query_inner(
         && !value_bearing_inputs.is_empty()
         && (plan.known_inspection() || !plan.has_literal_parameters())
     {
-        if inline_inputs {
-            Some(lower_inner(plan, true, true)?)
-        } else {
-            Some(lower_redacted(plan)?)
-        }
+        Some(lower_inner(plan, true, inline_inputs, options.write_block)?)
     } else {
         None
     };
@@ -2230,15 +2258,6 @@ pub(crate) fn expr_bindings(expr: &Expr, bindings: &mut BTreeSet<BindingId>) {
     });
 }
 
-/// An optional delete item runs in TypeQL's write block.
-fn delete_item(optional: bool, deletion: tql::Deletable) -> tql::Deletable {
-    if optional {
-        tql::delete_optional(vec![deletion])
-    } else {
-        deletion
-    }
-}
-
 /// Positions of `try { has ... }` blocks in match stage `stage` that nothing
 /// reads: the next stages are `select; distinct;`, the select keeps none of
 /// the block's own bindings and no other pattern of the stage mentions them.
@@ -2498,6 +2517,9 @@ struct Scope<'a> {
     snapshot_iids: std::slice::Iter<'a, SnapshotIidInput<'a>>,
     rows: &'a [type_bridge_contract::query_plan::InputRow],
     literal_policy: &'a LiteralComparisonPolicy<'a>,
+    /// The visible bindings established only inside a match `try`.
+    optional: BTreeSet<BindingId>,
+    write_block: tql::WriteBlock,
 }
 
 impl Scope<'_> {
@@ -2555,6 +2577,46 @@ impl Scope<'_> {
 
     fn name(&self, binding: BindingId) -> Result<&str, Diagnostic> {
         local_variable(self.bindings, binding)
+    }
+
+    /// Inserted and put things are bound in every row that reaches them.
+    fn establish(&mut self, things: &[InsertThing]) {
+        for thing in things {
+            self.visible.insert(thing.binding);
+            self.optional.remove(&thing.binding);
+        }
+    }
+
+    /// The variables a write block guards: of the bindings and the operand
+    /// an item reads, those that may be absent in a row, i.e. the bindings
+    /// optional at this stage and the optional inputs.
+    fn guarded(
+        &self,
+        bindings: &[BindingId],
+        operand: Option<&QueryOperand>,
+    ) -> Result<Vec<&str>, Diagnostic> {
+        let mut guarded = Vec::new();
+        for binding in bindings {
+            if self.optional.contains(binding) {
+                guarded.push(self.name(*binding)?);
+            }
+        }
+        match operand {
+            Some(QueryOperand::Binding { binding }) if self.optional.contains(binding) => {
+                guarded.push(self.name(*binding)?);
+            }
+            Some(QueryOperand::Input { column }) => {
+                if let Some(input) = self
+                    .inputs
+                    .get(usize::from(column.get()))
+                    .filter(|input| input.optional())
+                {
+                    guarded.push(input.public_name().as_str());
+                }
+            }
+            _ => {}
+        }
+        Ok(guarded)
     }
 
     fn names(&self, bindings: &[BindingId]) -> Result<Vec<&str>, Diagnostic> {
@@ -2685,7 +2747,7 @@ impl Scope<'_> {
         stage: usize,
         things: &[InsertThing],
         exact: bool,
-    ) -> Result<Vec<tql::Pattern>, Diagnostic> {
+    ) -> Result<Vec<tql::WriteItem>, Diagnostic> {
         things
             .iter()
             .enumerate()
@@ -2707,9 +2769,27 @@ impl Scope<'_> {
                         operand,
                     )?);
                 }
-                ast(tql::thing(self.name(thing.binding)?, constraints))
+                ast(tql::write(ast(tql::thing(
+                    self.name(thing.binding)?,
+                    constraints,
+                ))?))
             })
             .collect()
+    }
+
+    /// A write item; an optional one runs in a write block that guards
+    /// the optional variables it reads.
+    fn write_item(
+        &self,
+        optional: bool,
+        pattern: tql::Pattern,
+        guarded: &[&str],
+    ) -> Result<tql::WriteItem, Diagnostic> {
+        if optional {
+            ast(tql::write_optional(self.write_block, guarded, pattern))
+        } else {
+            ast(tql::write(pattern))
+        }
     }
 
     fn attach(
@@ -2717,26 +2797,28 @@ impl Scope<'_> {
         stage: usize,
         field_index: usize,
         item: &AttachItem,
-    ) -> Result<tql::Pattern, Diagnostic> {
-        let (pattern, optional) = match item {
+    ) -> Result<tql::WriteItem, Diagnostic> {
+        match item {
             AttachItem::Has {
                 owner,
                 field,
                 operand,
                 optional,
-            } => (
+            } => self.write_item(
+                *optional,
                 ast(tql::thing(
                     self.name(*owner)?,
                     vec![self.has((stage, 0, field_index), field.attribute(), operand)?],
                 ))?,
-                *optional,
+                &self.guarded(&[*owner], Some(operand))?,
             ),
             AttachItem::Links {
                 relation,
                 role,
                 player,
                 optional,
-            } => (
+            } => self.write_item(
+                *optional,
                 ast(tql::thing(
                     self.name(*relation)?,
                     vec![ast(tql::links(vec![(
@@ -2744,51 +2826,46 @@ impl Scope<'_> {
                         self.name(*player)?,
                     )]))?],
                 ))?,
-                *optional,
+                &self.guarded(&[*relation, *player], None)?,
             ),
-            _ => {
-                return Err(Diagnostic::new(
-                    ErrorCode::QUERY_PLAN_STAGE_UNSUPPORTED,
-                    "this executor cannot lower the attach item",
-                ));
-            }
-        };
-        Ok(if optional {
-            tql::write_optional(vec![pattern])
-        } else {
-            pattern
-        })
+            _ => Err(Diagnostic::new(
+                ErrorCode::QUERY_PLAN_STAGE_UNSUPPORTED,
+                "this executor cannot lower the attach item",
+            )),
+        }
     }
 
-    fn set(&self, stage: usize, field_index: usize, set: &Set) -> Result<tql::Pattern, Diagnostic> {
+    fn set(
+        &self,
+        stage: usize,
+        field_index: usize,
+        set: &Set,
+    ) -> Result<tql::WriteItem, Diagnostic> {
         match set {
             Set::Field {
                 optional,
                 owner,
                 field,
                 operand,
-            } => {
-                let pattern = ast(tql::thing(
+            } => self.write_item(
+                *optional,
+                ast(tql::thing(
                     self.name(*owner)?,
                     vec![self.has((stage, 0, field_index), field.attribute(), operand)?],
-                ))?;
-                Ok(if *optional {
-                    tql::write_optional(vec![pattern])
-                } else {
-                    pattern
-                })
-            }
+                ))?,
+                &self.guarded(&[*owner], Some(operand))?,
+            ),
             Set::Link {
                 relation,
                 role,
                 player,
-            } => ast(tql::thing(
+            } => ast(tql::write(ast(tql::thing(
                 self.name(*relation)?,
                 vec![ast(tql::links(vec![(
                     role.label().as_str(),
                     self.name(*player)?,
                 )]))?],
-            )),
+            ))?)),
         }
     }
 
@@ -2952,27 +3029,41 @@ impl Scope<'_> {
                     relation,
                     role,
                     player,
-                } => delete_item(
-                    *optional,
-                    ast(tql::delete_links(
+                } => {
+                    let deletion = ast(tql::delete_links(
                         self.name(*relation)?,
                         vec![(role.label().as_str(), self.name(*player)?)],
-                    ))?,
-                ),
+                    ))?;
+                    if *optional {
+                        let guarded = self.guarded(&[*relation, *player], None)?;
+                        ast(tql::delete_optional(self.write_block, &guarded, deletion))?
+                    } else {
+                        deletion
+                    }
+                }
                 DeleteItem::HasValue {
                     optional,
                     owner,
                     value,
                     ..
-                } => delete_item(
-                    *optional,
-                    ast(tql::delete_has(self.name(*owner)?, self.name(*value)?))?,
-                ),
+                } => {
+                    let deletion = ast(tql::delete_has(self.name(*owner)?, self.name(*value)?))?;
+                    if *optional {
+                        let guarded = self.guarded(&[*owner, *value], None)?;
+                        ast(tql::delete_optional(self.write_block, &guarded, deletion))?
+                    } else {
+                        deletion
+                    }
+                }
                 // Always a write block: the cleared values are bound optionally.
-                DeleteItem::Has { owner, field, .. } => {
+                DeleteItem::Has {
+                    owner: owner_binding,
+                    field,
+                    ..
+                } => {
                     // Uppercase cannot collide with validated lowercase plan variables.
                     let value = format!("PlanHas{stage}x{index}");
-                    let owner = self.name(*owner)?;
+                    let owner = self.name(*owner_binding)?;
                     let label = field.attribute().label().as_str();
                     optional.push(tql::optional(vec![
                         ast(tql::thing(
@@ -2981,22 +3072,34 @@ impl Scope<'_> {
                         ))?,
                         ast(tql::thing(&value, vec![ast(tql::isa(label, true))?]))?,
                     ]));
-                    tql::delete_optional(vec![ast(tql::delete_has(owner, &value))?])
+                    let mut guarded = self.guarded(&[*owner_binding], None)?;
+                    guarded.push(&value);
+                    ast(tql::delete_optional(
+                        self.write_block,
+                        &guarded,
+                        ast(tql::delete_has(owner, &value))?,
+                    ))?
                 }
-                DeleteItem::Players { relation, role } => {
+                DeleteItem::Players {
+                    relation: relation_binding,
+                    role,
+                } => {
                     // Like an ownership deletion: bind every player of the
                     // role optionally, then delete those links.
                     let player = format!("PlanPlayers{stage}x{index}");
-                    let relation = self.name(*relation)?;
+                    let relation = self.name(*relation_binding)?;
                     let role = role.label().as_str();
                     optional.push(tql::optional(vec![ast(tql::thing(
                         relation,
                         vec![ast(tql::links(vec![(role, player.as_str())]))?],
                     ))?]));
-                    tql::delete_optional(vec![ast(tql::delete_links(
-                        relation,
-                        vec![(role, player.as_str())],
-                    ))?])
+                    let mut guarded = self.guarded(&[*relation_binding], None)?;
+                    guarded.push(&player);
+                    ast(tql::delete_optional(
+                        self.write_block,
+                        &guarded,
+                        ast(tql::delete_links(relation, vec![(role, player.as_str())]))?,
+                    ))?
                 }
                 _ => {
                     return Err(Diagnostic::new(
@@ -3053,6 +3156,10 @@ impl Scope<'_> {
 #[cfg(test)]
 #[path = "../tests/support/plan_race.rs"]
 pub(crate) mod race;
+
+#[cfg(test)]
+#[path = "query_plan_write_blocks.rs"]
+mod write_blocks;
 
 #[cfg(test)]
 mod tests {
@@ -3213,6 +3320,16 @@ mod tests {
     fn typeql(plan: &QueryPlan) -> (String, Option<GivenRowsSpec>) {
         let lowered = lower(plan).unwrap();
         (tql::render(&lowered.query).unwrap(), lowered.given)
+    }
+
+    /// The statement with its write block spelled for TypeDB 3.14.
+    fn typeql_314(plan: &QueryPlan) -> String {
+        tql::render(
+            &lower_inner(plan, false, false, tql::WriteBlock::Try)
+                .unwrap()
+                .query,
+        )
+        .unwrap()
     }
 
     fn assert_same_ast(actual: &str, expected: &str) {
@@ -3827,6 +3944,13 @@ mod tests {
             &typeql(&race::drop_price()).0,
             &counted(race::DROP_PRICE_TYPEQL),
         );
+        assert_same_ast(
+            &typeql_314(&race::drop_price()),
+            &counted(&race::DROP_PRICE_TYPEQL.replace(
+                "if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $item; }",
+                "try { has $PlanHas1x0 of $item; }",
+            )),
+        );
     }
 
     #[test]
@@ -3847,38 +3971,56 @@ mod tests {
 
     #[test]
     fn removing_role_players_lowers_like_an_ownership_deletion() {
+        let statement = |block: &str| {
+            format!(
+                "match $purchase isa! purchase;
+                 match try {{ $purchase links (buyer: $PlanPlayers1x0); }};
+                 delete {block} {{ links (buyer: $PlanPlayers1x0) of $purchase; }};
+                 reduce $PlanCount = count;"
+            )
+        };
+        let plan = race::drop_buyers();
         assert_same_ast(
-            &typeql(&race::drop_buyers()).0,
-            "match $purchase isa! purchase;
-             match try { $purchase links (buyer: $PlanPlayers1x0); };
-             delete try { links (buyer: $PlanPlayers1x0) of $purchase; };
-             reduce $PlanCount = count;",
+            &typeql(&plan).0,
+            &statement("if { isset $PlanPlayers1x0; } then"),
         );
+        assert_same_ast(&typeql_314(&plan), &statement("try"));
     }
 
     #[test]
     fn optional_delete_items_lower_to_the_delete_write_block() {
+        let statement = |price: &str, buyer: &str| {
+            format!(
+                "match $item isa! item; $purchase isa! purchase, links (item: $item);
+                 try {{ $buyer isa! account; $purchase isa! purchase, links (buyer: $buyer); }};
+                 try {{ $item has price $price; }};
+                 delete {price} {{ has $price of $item; }}; {buyer} {{ links (buyer: $buyer) of $purchase; }};
+                 reduce $PlanCount = count;"
+            )
+        };
+        let plan = race::void_purchases(true).unwrap();
         assert_same_ast(
-            &typeql(&race::void_purchases(true).unwrap()).0,
-            "match $item isa! item; $purchase isa! purchase, links (item: $item);
-             try { $buyer isa! account; $purchase isa! purchase, links (buyer: $buyer); };
-             try { $item has price $price; };
-             delete try { has $price of $item; }; try { links (buyer: $buyer) of $purchase; };
-             reduce $PlanCount = count;",
+            &typeql(&plan).0,
+            &statement("if { isset $price; } then", "if { isset $buyer; } then"),
         );
+        assert_same_ast(&typeql_314(&plan), &statement("try", "try"));
         let refusal = race::void_purchases(false).unwrap_err();
         assert_eq!(refusal.code().as_str(), "query_plan_write_unbound_target");
     }
 
     #[test]
     fn attaching_a_player_to_an_optional_relation_lowers_to_the_insert_write_block() {
-        assert_same_ast(
-            &typeql(&race::name_the_buyer(true).unwrap()).0,
-            "match $item isa! item; $buyer isa! account;
-             try { $purchase isa! purchase, links (item: $item); };
-             insert try { $purchase links (buyer: $buyer); };
-             reduce $PlanCount = count;",
-        );
+        let statement = |block: &str| {
+            format!(
+                "match $item isa! item; $buyer isa! account;
+                 try {{ $purchase isa! purchase, links (item: $item); }};
+                 insert {block} {{ $purchase links (buyer: $buyer); }};
+                 reduce $PlanCount = count;"
+            )
+        };
+        let plan = race::name_the_buyer(true).unwrap();
+        assert_same_ast(&typeql(&plan).0, &statement("if { isset $purchase; } then"));
+        assert_same_ast(&typeql_314(&plan), &statement("try"));
         let refusal = race::name_the_buyer(false).unwrap_err();
         assert_eq!(refusal.code().as_str(), "query_plan_write_unbound_target");
     }

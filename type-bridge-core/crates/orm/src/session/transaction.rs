@@ -95,6 +95,11 @@ impl OwnedTransaction {
         self.inner.provider_mut()
     }
 
+    /// How a plan lowers for this transaction's server and provider.
+    pub(crate) fn lower_options(&self) -> Result<crate::execution_program::LowerOptions> {
+        self.inner.lower_options()
+    }
+
     /// Execute a TypeQL query with `given`-stage input rows.
     ///
     /// Requires a band-9 (TypeDB 3.12+) connection; see

@@ -130,13 +130,15 @@ fn typed_builders_cover_the_core_pipeline_and_exact_literals() {
             tql::let_value(&["precise"], tql::literal(&decimal).unwrap(), false).unwrap(),
         ]),
         tql::update(vec![
-            tql::thing(
-                "x",
-                vec![tql::has("name", tql::literal(&string).unwrap()).unwrap()],
+            tql::write(
+                tql::thing(
+                    "x",
+                    vec![tql::has("name", tql::literal(&string).unwrap()).unwrap()],
+                )
+                .unwrap(),
             )
             .unwrap(),
-        ])
-        .unwrap(),
+        ]),
         tql::select(&["x"]).unwrap(),
         tql::sort(&[("x", false)]).unwrap(),
         tql::offset(0),
@@ -266,8 +268,11 @@ fn write_pattern_and_reduce_builders_produce_official_queries() {
     )
     .unwrap();
     for stages in [
-        vec![tql::insert(vec![thing(), relation]).unwrap()],
-        vec![tql::put(vec![thing()]).unwrap()],
+        vec![tql::insert(vec![
+            tql::write(thing()).unwrap(),
+            tql::write(relation).unwrap(),
+        ])],
+        vec![tql::put(vec![tql::write(thing()).unwrap()])],
         vec![
             tql::match_stage(vec![thing()]),
             tql::delete(vec![tql::delete_thing("x").unwrap()]),
@@ -541,6 +546,74 @@ fn an_if_write_block_is_walked_like_the_try_block_it_replaces() {
             .all(|value| inspected.contains(value)),
         "{inspected}"
     );
+}
+
+#[test]
+fn a_write_block_is_spelled_try_or_if_with_one_isset_per_guarded_variable() {
+    use tql::WriteBlock::{If, Try};
+    let link = || tql::thing("e", vec![tql::links(vec![("employer", "c")]).unwrap()]).unwrap();
+    let unlink = || tql::delete_links("e", vec![("employer", "c")]).unwrap();
+    let render = |insert: tql::WriteItem, delete: tql::Deletable| {
+        let query = tql::pipeline(vec![
+            tql::match_stage(vec![
+                tql::optional(vec![
+                    tql::thing("e", vec![tql::isa("employment", false).unwrap()]).unwrap(),
+                ]),
+                tql::optional(vec![
+                    tql::thing("c", vec![tql::isa("company", false).unwrap()]).unwrap(),
+                ]),
+            ]),
+            tql::insert(vec![insert]),
+            tql::delete(vec![delete]),
+        ]);
+        let source = tql::render(&query).unwrap();
+        tql::parse(&source).unwrap();
+        source
+    };
+    let guarded = ["e", "c"];
+    let spelled = |block| {
+        render(
+            tql::write_optional(block, &guarded, link()).unwrap(),
+            tql::delete_optional(block, &guarded, unlink()).unwrap(),
+        )
+    };
+    let head = "match try { $e isa employment; \n}; try { $c isa company; \n}; ";
+    assert_eq!(
+        spelled(Try),
+        format!(
+            "{head}insert try {{ $e links (employer: $c); \n}}; \
+             delete try {{ links (employer: $c) of $e; }};"
+        )
+    );
+    assert_eq!(
+        spelled(If),
+        format!(
+            "{head}insert if {{ isset $e; isset $c; }} then {{ $e links (employer: $c); }}; \
+             delete if {{ isset $e; isset $c; }} then {{ links (employer: $c) of $e; }};"
+        )
+    );
+    // Nothing optional to guard: the `if` form is the plain item.
+    let plain = render(
+        tql::write_optional(If, &[], link()).unwrap(),
+        tql::delete_optional(If, &[], unlink()).unwrap(),
+    );
+    assert!(
+        !plain.contains("if {") && !plain.contains("try { $e links"),
+        "{plain}"
+    );
+    // A match `try` is not a write item.
+    assert!(tql::write(tql::optional(vec![link()])).is_err());
+}
+
+#[test]
+fn write_block_follows_the_server_line() {
+    use type_bridge_core_lib::version::Version;
+    let block =
+        |version: &str| tql::WriteBlock::for_server(Some(&version.parse::<Version>().unwrap()));
+    assert_eq!(block("3.14.0"), tql::WriteBlock::Try);
+    assert_eq!(block("3.15.0"), tql::WriteBlock::If);
+    assert_eq!(block("3.16.0-rc0"), tql::WriteBlock::If);
+    assert_eq!(tql::WriteBlock::for_server(None), tql::WriteBlock::If);
 }
 
 #[test]
