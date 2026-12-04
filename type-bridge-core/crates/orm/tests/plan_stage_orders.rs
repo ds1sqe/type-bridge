@@ -451,17 +451,6 @@ fn names_the_reduce_dropped_are_free_to_bind_again_but_not_to_read() {
         statement.contains("groupby $listing; match $listing has stock $listing_stock; sort"),
         "{statement}"
     );
-    // F35b: a second reduce assigns `$item_price` afresh.
-    shelf_edited(|json| {
-        json["pipeline"].as_array_mut().unwrap().insert(
-            3,
-            serde_json::json!({
-                "kind": "reduce", "groups": [0, 6],
-                "assignments": [{"assigned": 5, "input": 7, "reducer": "max"}],
-            }),
-        );
-    })
-    .unwrap();
     // F35c: comparing `$item_price` without binding it is TypeDB's REP44.
     let refusal = shelf_edited(|json| {
         json["pipeline"][2]["patterns"]
@@ -475,4 +464,105 @@ fn names_the_reduce_dropped_are_free_to_bind_again_but_not_to_read() {
     })
     .unwrap_err();
     assert_eq!(refusal, "query_plan_reduce_dropped_binding");
+}
+
+/// Patterns binding `binding` as an item the listing sells.
+fn an_item(binding: u64) -> [serde_json::Value; 2] {
+    [
+        serde_json::json!({
+            "kind": "isa", "binding": binding, "include_subtypes": false,
+            "type_id": {"kind": "entity", "label": "item"},
+        }),
+        serde_json::json!({
+            "kind": "links", "relation": 0,
+            "relation_id": {"kind": "relation", "label": "listing"},
+            "players": [{"player": binding, "role": {"declaring_relation": "listing", "label": "product"}}],
+        }),
+    ]
+}
+
+#[test]
+fn a_dropped_name_keeps_its_kind_and_type() {
+    // The lowering reads one set of types per binding for the whole plan: a
+    // thing fetches as `iid($item)`, a value as `$item`. So a name bound
+    // again takes the kind and type it had, though TypeDB would take another.
+    let reduce_again = |assigned: u64, input: serde_json::Value, reducer: &str| {
+        let reducer = reducer.to_owned();
+        shelf_edited(move |json| {
+            json["pipeline"].as_array_mut().unwrap().insert(
+                3,
+                serde_json::json!({
+                    "kind": "reduce", "groups": [0, 6],
+                    "assignments": [{"assigned": assigned, "input": input, "reducer": reducer}],
+                }),
+            );
+        })
+    };
+    // S1: the item (a thing) bound again as a count.
+    assert_eq!(
+        reduce_again(2, serde_json::Value::Null, "count").unwrap_err(),
+        "query_plan_reduce_assigned_bound"
+    );
+    // F35b: the item's price (an attribute) bound again as the top stock.
+    assert_eq!(
+        reduce_again(5, 7.into(), "max").unwrap_err(),
+        "query_plan_reduce_assigned_bound"
+    );
+    // S2: the item's price bound again as an item.
+    let refusal = shelf_edited(|json| {
+        json["pipeline"][2]["patterns"]
+            .as_array_mut()
+            .unwrap()
+            .extend(an_item(5));
+    })
+    .unwrap_err();
+    assert_eq!(refusal, "query_plan_reduce_assigned_bound");
+    // The item bound again as an item is the same binding as before.
+    let plan = shelf_edited(|json| {
+        json["pipeline"][2]["patterns"]
+            .as_array_mut()
+            .unwrap()
+            .extend(an_item(2));
+    })
+    .unwrap();
+    let statement = explain(&plan).unwrap().statements.remove(0);
+    assert!(
+        statement.contains(
+            "match $listing has stock $listing_stock_2; $item isa! item; \
+             $listing isa! listing, links (product: $item); sort"
+        ),
+        "{statement}"
+    );
+}
+
+#[test]
+fn a_name_the_select_dropped_keeps_its_kind_and_type() {
+    // `select $listing, $min_item_price` after the second match drops the
+    // second stock; a third match binds it again.
+    let rematched = |patterns: Vec<serde_json::Value>| {
+        shelf_edited(move |json| {
+            let pipeline = json["pipeline"].as_array_mut().unwrap();
+            pipeline.insert(3, serde_json::json!({"kind": "select", "bindings": [0, 6]}));
+            pipeline.insert(
+                4,
+                serde_json::json!({"kind": "match", "patterns": patterns}),
+            );
+            let capabilities = json["required_capabilities"].as_array_mut().unwrap();
+            capabilities.push("query.stage.select".into());
+            capabilities.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+        })
+    };
+    let refusal = rematched(an_item(7).to_vec()).unwrap_err();
+    assert_eq!(refusal, "query_plan_reduce_assigned_bound");
+    let plan = rematched(vec![serde_json::json!({
+        "kind": "has", "owner": 0, "attribute": 7, "attribute_id": "stock",
+    })])
+    .unwrap();
+    let statement = explain(&plan).unwrap().statements.remove(0);
+    assert!(
+        statement.contains(
+            "select $listing, $min_item_price; match $listing has stock $listing_stock_2; sort"
+        ),
+        "{statement}"
+    );
 }

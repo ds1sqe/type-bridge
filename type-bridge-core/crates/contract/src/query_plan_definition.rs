@@ -1464,6 +1464,7 @@ fn validate_stages(
     let mut read_tail = Vec::new();
     let mut reading = false;
     let mut reduced_dropped = BTreeSet::new();
+    let mut value_types = BTreeMap::new();
     let mut fetched: Option<&ThingDocument> = None;
     let mut captured_environment = None;
     let mut deleted_ownership_values = BTreeSet::new();
@@ -1531,7 +1532,14 @@ fn validate_stages(
                         })
                         .copied(),
                 );
-                reduced_scalar_types(&read_tail, &index, &mut types, &mut scalar_types);
+                reduced_scalar_types(
+                    &read_tail,
+                    &index,
+                    &mut types,
+                    &mut scalar_types,
+                    binding_types,
+                    &mut value_types,
+                )?;
             }
             read_tail.clear();
             types.retain(|binding, _| visible.0.contains(binding) || visible.1.contains(binding));
@@ -1630,12 +1638,6 @@ fn validate_stages(
                         scalar_types.insert(*binding, domain);
                     }
                 }
-                for (binding, domains) in &types {
-                    binding_types
-                        .entry(*binding)
-                        .or_default()
-                        .extend(domains.iter().cloned());
-                }
                 index.function_values(&reads, &spec.functions, &mandatory, &mut scalar_types)?;
                 let mut produced = BTreeSet::new();
                 for pattern in &reads {
@@ -1668,7 +1670,7 @@ fn validate_stages(
                     }
                 }
                 let mut outside = mandatory.clone();
-                outside.extend(carried);
+                outside.extend(carried.iter().copied());
                 for pattern in &reads {
                     if let QueryPattern::Try { patterns } = pattern {
                         index.optional_assignments(
@@ -1735,6 +1737,33 @@ fn validate_stages(
                                 "IID patterns require a positively typed thing binding",
                             ));
                         }
+                    }
+                }
+                for (binding, domains) in &types {
+                    if carried.contains(binding) || domains.is_empty() {
+                        binding_types
+                            .entry(*binding)
+                            .or_default()
+                            .extend(domains.iter().cloned());
+                    } else {
+                        declare(
+                            *binding,
+                            Declared::Types(domains),
+                            binding_types,
+                            &mut value_types,
+                        )?;
+                    }
+                }
+                for (binding, domain) in &scalar_types {
+                    if !carried.contains(binding)
+                        && types.get(binding).is_none_or(BTreeSet::is_empty)
+                    {
+                        declare(
+                            *binding,
+                            Declared::Value(Some(*domain)),
+                            binding_types,
+                            &mut value_types,
+                        )?;
                     }
                 }
             }
@@ -2132,7 +2161,14 @@ fn validate_stages(
         &scalar_types,
         spec.operation == Operation::Rows,
     )?;
-    reduced_scalar_types(&read_tail, &index, &mut types, &mut scalar_types);
+    reduced_scalar_types(
+        &read_tail,
+        &index,
+        &mut types,
+        &mut scalar_types,
+        binding_types,
+        &mut value_types,
+    )?;
     for (binding, domains) in &types {
         binding_types
             .entry(*binding)
@@ -2472,7 +2508,9 @@ fn reduced_scalar_types(
     index: &SchemaIndex<'_>,
     types: &mut BTreeMap<BindingId, BTreeSet<TypeId>>,
     scalar_types: &mut BTreeMap<BindingId, ValueTypeTag>,
-) {
+    binding_types: &mut BTreeMap<BindingId, BTreeSet<TypeId>>,
+    value_types: &mut BTreeMap<BindingId, Option<ValueTypeTag>>,
+) -> Result<(), Diagnostic> {
     for stage in read_tail {
         let ReadStage::Reduce { assignments, .. } = stage else {
             continue;
@@ -2493,7 +2531,13 @@ fn reduced_scalar_types(
                 }),
                 Reducer::Std => input.map(|_| ValueTypeTag::Double),
             };
-            // A reduce output is a value, whatever its name held before.
+            // A reduce output is a value; its name was dropped, if bound before.
+            declare(
+                assignment.assigned(),
+                Declared::Value(domain),
+                binding_types,
+                value_types,
+            )?;
             types.remove(&assignment.assigned());
             scalar_types.remove(&assignment.assigned());
             if let Some(domain) = domain {
@@ -2501,6 +2545,58 @@ fn reduced_scalar_types(
             }
         }
     }
+    Ok(())
+}
+
+/// How a stage declares a binding: a thing or attribute of these types, or
+/// a value of this type.
+enum Declared<'a> {
+    Types(&'a BTreeSet<TypeId>),
+    Value(Option<ValueTypeTag>),
+}
+
+/// Record a binding a stage declares while it is not visible: new, or a
+/// name a `select` or `reduce` dropped bound again. A binding has one kind
+/// and one type for the whole plan, since the lowering reads
+/// [`QueryPlan::binding_types`] plan-wide (a thing fetches as `iid($x)`, a
+/// value as `$x`): a name bound again takes the same thing or attribute
+/// types, or the same value type, as before.
+fn declare(
+    binding: BindingId,
+    declared: Declared<'_>,
+    binding_types: &mut BTreeMap<BindingId, BTreeSet<TypeId>>,
+    value_types: &mut BTreeMap<BindingId, Option<ValueTypeTag>>,
+) -> Result<(), Diagnostic> {
+    let earlier_types = binding_types
+        .get(&binding)
+        .filter(|domains| !domains.is_empty());
+    let same = match &declared {
+        Declared::Types(domains) => {
+            !value_types.contains_key(&binding)
+                && earlier_types.is_none_or(|earlier| earlier == *domains)
+        }
+        Declared::Value(domain) => {
+            earlier_types.is_none()
+                && value_types
+                    .get(&binding)
+                    .is_none_or(|earlier| earlier == domain)
+        }
+    };
+    if !same {
+        return Err(invalid(
+            ErrorCode::QUERY_PLAN_REDUCE_ASSIGNED_BOUND,
+            "a binding bound again takes another kind or type than before",
+        ));
+    }
+    match declared {
+        Declared::Types(domains) => {
+            binding_types.insert(binding, domains.clone());
+        }
+        Declared::Value(domain) => {
+            value_types.insert(binding, domain);
+        }
+    }
+    Ok(())
 }
 
 fn validate_operand(
