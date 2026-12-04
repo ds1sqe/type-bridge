@@ -1427,9 +1427,9 @@ type_bridge_database_manager_update(database, selected, (const type_bridge_proje
 ```typeql
 given $in0: string, $in1: integer, $in2: integer; match $thing0 isa! item; $thing0 has sku $key_guard1; $key_guard1 == $in0; $thing0 iid {root_iid_0}; match try { $thing0 has price $PlanHas1x0; 
  $PlanHas1x0 isa! price; 
-}; delete try { has $PlanHas1x0 of $thing0; }; select $thing0, $key_guard1, $in0, $in1, $in2; distinct; match try { $thing0 has stock $PlanHas1x1; 
+}; delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $thing0; }; select $thing0, $key_guard1, $in0, $in1, $in2; distinct; match try { $thing0 has stock $PlanHas1x1; 
  $PlanHas1x1 isa! stock; 
-}; delete try { has $PlanHas1x1 of $thing0; }; select $thing0, $key_guard1, $in0, $in1, $in2; distinct; insert $thing0 has price == $in1; $thing0 has stock == $in2; select $thing0; distinct; match $thing0 isa! $PlanFetchType; fetch { "_iid": iid($thing0), "_type": label($PlanFetchType), "attributes": {  $thing0.*}};
+}; delete if { isset $PlanHas1x1; } then { has $PlanHas1x1 of $thing0; }; select $thing0, $key_guard1, $in0, $in1, $in2; distinct; insert $thing0 has price == $in1; $thing0 has stock == $in2; select $thing0; distinct; match $thing0 isa! $PlanFetchType; fetch { "_iid": iid($thing0), "_type": label($PlanFetchType), "attributes": {  $thing0.*}};
 ```
 
 ### Raw answer
@@ -1543,9 +1543,7 @@ OK(type_bridge_database_projected_batch_execute_v1(
 
 <!-- walkthrough:insert_many:typeql -->
 ```typeql
-given $ordinal_input: integer, $field_0_0: string?, $field_1_0: integer?, $player_0_0: string, $player_1_0: string; match { $player2 isa! account; { $player_0_0 == "{player_0_0_iid_0}"; $player2 iid {player_0_0_iid_0}; }; }; { $player3 isa! item; { $player_1_0 == "{player_1_0_iid_0}"; $player3 iid {player_1_0_iid_0}; }; }; let $ordinal1 = $ordinal_input; insert $root0 isa order-line; insert try { $root0 has order-id == $field_0_0; 
-}; try { $root0 has quantity == $field_1_0; 
-}; $root0 links (buyer: $player2); $root0 links (item: $player3); select $root0, $ordinal1; distinct; match $root0 isa! $PlanFetchType; fetch { "_iid": iid($root0), "_type": label($PlanFetchType), "attributes": {  $root0.*}, "ordinal": $ordinal1, "_role_0_players": [ match $root0 links (buyer: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type;fetch { "_iid": iid($PlanFetchRole0), "_type": label($PlanFetchRole0Type), "attributes": {  $PlanFetchRole0.*}};], "_role_1_players": [ match $root0 links (item: $PlanFetchRole1); $PlanFetchRole1 isa! $PlanFetchRole1Type;fetch { "_iid": iid($PlanFetchRole1), "_type": label($PlanFetchRole1Type), "attributes": {  $PlanFetchRole1.*}};]};
+given $ordinal_input: integer, $field_0_0: string?, $field_1_0: integer?, $player_0_0: string, $player_1_0: string; match { $player2 isa! account; { $player_0_0 == "{player_0_0_iid_0}"; $player2 iid {player_0_0_iid_0}; }; }; { $player3 isa! item; { $player_1_0 == "{player_1_0_iid_0}"; $player3 iid {player_1_0_iid_0}; }; }; let $ordinal1 = $ordinal_input; insert $root0 isa order-line; insert if { isset $field_0_0; } then { $root0 has order-id == $field_0_0; }; if { isset $field_1_0; } then { $root0 has quantity == $field_1_0; }; $root0 links (buyer: $player2); $root0 links (item: $player3); select $root0, $ordinal1; distinct; match $root0 isa! $PlanFetchType; fetch { "_iid": iid($root0), "_type": label($PlanFetchType), "attributes": {  $root0.*}, "ordinal": $ordinal1, "_role_0_players": [ match $root0 links (buyer: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type;fetch { "_iid": iid($PlanFetchRole0), "_type": label($PlanFetchRole0Type), "attributes": {  $PlanFetchRole0.*}};], "_role_1_players": [ match $root0 links (item: $PlanFetchRole1); $PlanFetchRole1 isa! $PlanFetchRole1Type;fetch { "_iid": iid($PlanFetchRole1), "_type": label($PlanFetchRole1Type), "attributes": {  $PlanFetchRole1.*}};]};
 ```
 
 ### Input counts and columns
