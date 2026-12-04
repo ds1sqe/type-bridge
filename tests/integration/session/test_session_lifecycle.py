@@ -63,9 +63,9 @@ class TestDatabaseLifecycle:
 
     def test_close_destroys_rust_handle(self, test_database):
         """close() should terminate and clear the Rust database handle."""
-        from tests.integration.conftest import TEST_DB_ADDRESS
+        from tests.integration.conftest import TEST_DB_ADDRESS, TEST_DB_HTTP_PORT
 
-        db = Database(address=TEST_DB_ADDRESS, database=test_database)
+        db = Database(address=TEST_DB_ADDRESS, database=test_database, http_port=TEST_DB_HTTP_PORT)
         db.connect()
         rust_database = getattr(db, "_native_database", None)
         assert rust_database is not None
@@ -79,9 +79,11 @@ class TestDatabaseLifecycle:
 
     def test_context_manager_connect_close(self, test_database):
         """Database as context manager should connect and close."""
-        from tests.integration.conftest import TEST_DB_ADDRESS
+        from tests.integration.conftest import TEST_DB_ADDRESS, TEST_DB_HTTP_PORT
 
-        with Database(address=TEST_DB_ADDRESS, database=test_database) as db:
+        with Database(
+            address=TEST_DB_ADDRESS, database=test_database, http_port=TEST_DB_HTTP_PORT
+        ) as db:
             assert getattr(db, "_native_database", None) is not None
         assert getattr(db, "_native_database", None) is None
 
@@ -91,9 +93,11 @@ class TestDatabaseLifecycle:
 
     def test_database_exists_false(self):
         """database_exists() should return False for non-existing database."""
-        from tests.integration.conftest import TEST_DB_ADDRESS
+        from tests.integration.conftest import TEST_DB_ADDRESS, TEST_DB_HTTP_PORT
 
-        db = Database(address=TEST_DB_ADDRESS, database="nonexistent_db_xyz")
+        db = Database(
+            address=TEST_DB_ADDRESS, database="nonexistent_db_xyz", http_port=TEST_DB_HTTP_PORT
+        )
         db.connect()
         try:
             assert db.database_exists() is False
@@ -108,11 +112,11 @@ class TestDatabaseOperations:
 
     def test_create_database_when_not_exists(self):
         """create_database() should create a new database."""
-        from tests.integration.conftest import TEST_DB_ADDRESS
+        from tests.integration.conftest import TEST_DB_ADDRESS, TEST_DB_HTTP_PORT
 
         db_name = "test_create_new_db"
 
-        db = Database(address=TEST_DB_ADDRESS, database=db_name)
+        db = Database(address=TEST_DB_ADDRESS, database=db_name, http_port=TEST_DB_HTTP_PORT)
         db.connect()
         try:
             if db.database_exists():
@@ -134,11 +138,11 @@ class TestDatabaseOperations:
 
     def test_delete_database_when_exists(self):
         """delete_database() should delete an existing database."""
-        from tests.integration.conftest import TEST_DB_ADDRESS
+        from tests.integration.conftest import TEST_DB_ADDRESS, TEST_DB_HTTP_PORT
 
         db_name = "test_delete_db"
 
-        db = Database(address=TEST_DB_ADDRESS, database=db_name)
+        db = Database(address=TEST_DB_ADDRESS, database=db_name, http_port=TEST_DB_HTTP_PORT)
         db.connect()
         try:
             db.create_database()
@@ -150,11 +154,11 @@ class TestDatabaseOperations:
 
     def test_delete_database_idempotent(self):
         """delete_database() should be idempotent (not error on non-existing)."""
-        from tests.integration.conftest import TEST_DB_ADDRESS
+        from tests.integration.conftest import TEST_DB_ADDRESS, TEST_DB_HTTP_PORT
 
         db_name = "test_delete_nonexistent"
 
-        db = Database(address=TEST_DB_ADDRESS, database=db_name)
+        db = Database(address=TEST_DB_ADDRESS, database=db_name, http_port=TEST_DB_HTTP_PORT)
         db.connect()
         try:
             if db.database_exists():

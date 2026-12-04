@@ -159,8 +159,13 @@ class TestVersionGateExplicitHttpPort:
 
     def test_database_gate_explicit_default_http_port(self, test_database):
         """Explicit http_port=8000 is accepted by the gate and a live connection succeeds."""
-        from tests.integration.conftest import TEST_DB_ADDRESS
+        from tests.integration.conftest import TEST_DB_ADDRESS, TEST_DB_HTTP_PORT
 
+        if TEST_DB_HTTP_PORT != 8000:
+            pytest.skip(
+                f"the server's HTTP port is {TEST_DB_HTTP_PORT}; "
+                "the explicit default port 8000 can only be shown on a server listening there"
+            )
         db = Database(
             address=TEST_DB_ADDRESS,
             database=test_database,
