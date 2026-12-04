@@ -185,11 +185,13 @@ pub fn hand_built_purchase(
             Stage::Update {
                 sets: vec![
                     Set::Field {
+                        optional: false,
                         owner: id(0),
                         field: owns(entity("item"), "stock"),
                         operand: binding(8),
                     },
                     Set::Field {
+                        optional: false,
                         owner: id(1),
                         field: owns(entity("account"), "balance"),
                         operand: binding(7),

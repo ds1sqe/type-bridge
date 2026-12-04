@@ -143,6 +143,7 @@ impl NativeBackfill {
         let mutation = if reverse {
             Stage::Delete {
                 items: vec![DeleteItem::HasValue {
+                    optional: false,
                     owner: id(0),
                     field: field.clone(),
                     value: id(2),

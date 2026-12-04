@@ -194,6 +194,7 @@ impl LeasePlans {
         });
         plan.stages.push(Stage::Delete {
             items: vec![DeleteItem::Has {
+                optional: false,
                 owner: binding(CONTROL),
                 field: self.owns(LEASE_HOLDER)?,
             }],
@@ -232,6 +233,7 @@ impl LeasePlans {
 
     fn set(&self, operand: QueryOperand, attribute: &str) -> Result<Set, Diagnostic> {
         Ok(Set::Field {
+            optional: false,
             owner: binding(CONTROL),
             field: self.owns(attribute)?,
             operand,

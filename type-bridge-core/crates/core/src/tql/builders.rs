@@ -327,7 +327,21 @@ pub fn let_value(names: &[&str], value: Expr, stream: bool) -> Result<Pattern, T
     })
 }
 
+/// An optional conjunction in a match (`try { .. }`). A write's block is
+/// [`write_optional`].
 pub fn optional(patterns: Vec<Pattern>) -> Pattern {
+    Pattern {
+        inner: pattern::Pattern::Optional(pattern::Optional {
+            span: None,
+            patterns: patterns.into_iter().map(|v| v.inner).collect(),
+        }),
+    }
+}
+/// The write block of an insert or update: its statements run only in the
+/// rows where the optional variables they read are present. This is the one
+/// place that spells it (`try { .. }`, which TypeDB 3.14 to 3.16 accept);
+/// [`delete_optional`] is its delete form.
+pub fn write_optional(patterns: Vec<Pattern>) -> Pattern {
     Pattern {
         inner: pattern::Pattern::Optional(pattern::Optional {
             span: None,
@@ -425,6 +439,7 @@ pub fn delete_links(relation: &str, players: Vec<(&str, &str)>) -> Result<Deleta
     })
 }
 
+/// The write block of a delete (`try { .. }`): see [`write_optional`].
 pub fn delete_optional(items: Vec<Deletable>) -> Deletable {
     Deletable {
         inner: delete::Deletable::new(

@@ -3082,6 +3082,104 @@ async fn shelf_deletes_the_two_cheapest_sold_out_listings_on_both_routes() {
     }
 }
 
+/// The optional update, on the direct route and over the proxy: B-bay
+/// restocks each sold-out listing from its item's cheapest price inside
+/// `update try { .. }`, which writes Coke, iced tea and Paperback and leaves
+/// the gift card (no price) at 0; an optional update reading only a literal
+/// then writes every sold-out listing, the gift card included.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn optional_restock_writes_only_the_listings_with_a_price_on_both_routes() {
+    use type_bridge_orm::session::staged::TransactionKind;
+    let declared = shop::declared();
+    for proxied in [false, true] {
+        let name = staged_live::database_name("restock");
+        let db = staged_live::connect(&name).await;
+        db.create_database().await.unwrap();
+        db.execute_raw(shop::SCHEMA_TYPEQL, TxType::Schema)
+            .await
+            .unwrap();
+        db.execute_raw(shop::SEED, TxType::Write).await.unwrap();
+        let proxy = staged_live::proxy_with(
+            &name,
+            LivePolicy::default(),
+            true,
+            declared.clone(),
+            &format!("server-live-{name}"),
+        )
+        .await;
+        let options = TransactionOptions::default().with_kind(TransactionKind::Write);
+        let write = |plan: QueryPlan| {
+            let mut tx = if proxied {
+                proxy.transaction(options.clone())
+            } else {
+                db.transaction(options.clone())
+            };
+            tx.stage_plan(&plan).unwrap();
+            tx
+        };
+        let stocks = || async {
+            let mut stocks = Vec::new();
+            for (item, stock) in [
+                ("Coke", 19),
+                ("Iced tea", 15),
+                ("Paperback", 12),
+                ("Gift card", 0),
+                ("Gift card", 5),
+                ("Chips", 3),
+            ] {
+                let stocked = format!(
+                    r#"match $l isa listing, links (seller: $s, product: $i), has stock {stock}; $s has name "B-bay"; $i has name "{item}"; select $l;"#
+                );
+                if staged_live::row_count(&db, &stocked).await == 1 {
+                    stocks.push((item, stock));
+                }
+            }
+            stocks
+        };
+
+        write(shop::restock_with_cheapest(
+            &declared,
+            proxy.semantics.clone(),
+        ))
+        .commit()
+        .await
+        .unwrap();
+        assert_eq!(
+            stocks().await,
+            [
+                ("Coke", 19),
+                ("Iced tea", 15),
+                ("Paperback", 12),
+                ("Gift card", 0),
+                ("Chips", 3)
+            ],
+            "proxied: {proxied}"
+        );
+
+        write(shop::restock_every_listing(
+            &declared,
+            proxy.semantics.clone(),
+        ))
+        .commit()
+        .await
+        .unwrap();
+        assert_eq!(
+            stocks().await,
+            [
+                ("Coke", 19),
+                ("Iced tea", 15),
+                ("Paperback", 12),
+                ("Gift card", 5),
+                ("Chips", 3)
+            ],
+            "proxied: {proxied}"
+        );
+        drop(proxy);
+        drop_database(db).await;
+    }
+}
+
 /// The managed scope a projection's own plan authority carries.
 const STEP_SCOPE: &str = "typebridge-projection-plan-authority";
 

@@ -1295,7 +1295,11 @@ impl ManagerPlans {
         }
         let mut deleted: Vec<_> = cleared
             .into_iter()
-            .map(|field| DeleteItem::Has { owner: root, field })
+            .map(|field| DeleteItem::Has {
+                optional: false,
+                owner: root,
+                field,
+            })
             .collect();
         let player_start = retained.len();
         if !players.is_empty() {

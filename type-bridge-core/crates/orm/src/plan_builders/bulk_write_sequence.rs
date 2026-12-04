@@ -398,6 +398,7 @@ fn one(
                     .iter()
                     .filter(|field| !shape.keys.contains(field))
                     .map(|field| DeleteItem::Has {
+                        optional: false,
                         owner: root,
                         field: field.clone(),
                     })
@@ -469,7 +470,11 @@ fn one(
                     pipeline.push(Stage::Delete {
                         items: cleared
                             .into_iter()
-                            .map(|field| DeleteItem::Has { owner: root, field })
+                            .map(|field| DeleteItem::Has {
+                                optional: kind == WriteKind::PartialUpdate,
+                                owner: root,
+                                field,
+                            })
                             .collect(),
                     });
                 }

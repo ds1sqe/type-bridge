@@ -121,6 +121,7 @@ impl Plan {
 
     fn set(&self, owner: &str, owner_type: &str, attribute: &str, operand: QueryOperand) -> Set {
         Set::Field {
+            optional: false,
             owner: self.at(owner),
             field: owns(owner_type, attribute),
             operand,

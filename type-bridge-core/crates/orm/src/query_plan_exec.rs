@@ -2232,6 +2232,15 @@ pub(crate) fn expr_bindings(expr: &Expr, bindings: &mut BTreeSet<BindingId>) {
 /// An optional block never removes a row and `distinct` erases the rows it
 /// adds, so omitting it leaves the answer unchanged. A later rematch that
 /// selects the witness keeps its own copy.
+/// An optional delete item runs in TypeQL's write block.
+fn delete_item(optional: bool, deletion: tql::Deletable) -> tql::Deletable {
+    if optional {
+        tql::delete_optional(vec![deletion])
+    } else {
+        deletion
+    }
+}
+
 fn dead_optional_attributes(pipeline: &[Stage], stage: usize) -> BTreeSet<usize> {
     let mut dead = BTreeSet::new();
     let (
@@ -2741,7 +2750,7 @@ impl Scope<'_> {
             }
         };
         Ok(if optional {
-            tql::optional(vec![pattern])
+            tql::write_optional(vec![pattern])
         } else {
             pattern
         })
@@ -2750,13 +2759,21 @@ impl Scope<'_> {
     fn set(&self, stage: usize, field_index: usize, set: &Set) -> Result<tql::Pattern, Diagnostic> {
         match set {
             Set::Field {
+                optional,
                 owner,
                 field,
                 operand,
-            } => ast(tql::thing(
-                self.name(*owner)?,
-                vec![self.has((stage, 0, field_index), field.attribute(), operand)?],
-            )),
+            } => {
+                let pattern = ast(tql::thing(
+                    self.name(*owner)?,
+                    vec![self.has((stage, 0, field_index), field.attribute(), operand)?],
+                ))?;
+                Ok(if *optional {
+                    tql::write_optional(vec![pattern])
+                } else {
+                    pattern
+                })
+            }
             Set::Link {
                 relation,
                 role,
@@ -2927,17 +2944,28 @@ impl Scope<'_> {
             let deletion = match item {
                 DeleteItem::Thing { binding } => ast(tql::delete_thing(self.name(*binding)?))?,
                 DeleteItem::Links {
+                    optional,
                     relation,
                     role,
                     player,
-                } => ast(tql::delete_links(
-                    self.name(*relation)?,
-                    vec![(role.label().as_str(), self.name(*player)?)],
-                ))?,
-                DeleteItem::HasValue { owner, value, .. } => {
-                    ast(tql::delete_has(self.name(*owner)?, self.name(*value)?))?
-                }
-                DeleteItem::Has { owner, field } => {
+                } => delete_item(
+                    *optional,
+                    ast(tql::delete_links(
+                        self.name(*relation)?,
+                        vec![(role.label().as_str(), self.name(*player)?)],
+                    ))?,
+                ),
+                DeleteItem::HasValue {
+                    optional,
+                    owner,
+                    value,
+                    ..
+                } => delete_item(
+                    *optional,
+                    ast(tql::delete_has(self.name(*owner)?, self.name(*value)?))?,
+                ),
+                // Always a write block: the cleared values are bound optionally.
+                DeleteItem::Has { owner, field, .. } => {
                     // Uppercase cannot collide with validated lowercase plan variables.
                     let value = format!("PlanHas{stage}x{index}");
                     let owner = self.name(*owner)?;
@@ -3822,6 +3850,20 @@ mod tests {
              delete try { links (buyer: $PlanPlayers1x0) of $purchase; };
              reduce $PlanCount = count;",
         );
+    }
+
+    #[test]
+    fn optional_delete_items_lower_to_the_delete_write_block() {
+        assert_same_ast(
+            &typeql(&race::void_purchases(true).unwrap()).0,
+            "match $item isa! item; $purchase isa! purchase, links (item: $item);
+             try { $buyer isa! account; $purchase isa! purchase, links (buyer: $buyer); };
+             try { $item has price $price; };
+             delete try { has $price of $item; }; try { links (buyer: $buyer) of $purchase; };
+             reduce $PlanCount = count;",
+        );
+        let refusal = race::void_purchases(false).unwrap_err();
+        assert_eq!(refusal.code().as_str(), "query_plan_write_unbound_target");
     }
 
     #[test]

@@ -203,6 +203,46 @@ pub fn restock_with_total(
     plan.build(declared, semantics).unwrap()
 }
 
+/// B-bay restocks each sold-out listing with its item's price where the item
+/// has one: `match ...; try { $item has price $price; }; reduce $cheapest =
+/// min($price) groupby $listing; update try { $listing has stock ==
+/// $cheapest; };`. The gift card has no price, so its listing keeps stock 0.
+pub fn restock_with_cheapest(
+    declared: &DeclaredSchema,
+    semantics: ManagedSemanticSchemaFingerprint,
+) -> QueryPlan {
+    let Shelf {
+        mut plan,
+        listing,
+        price,
+        ..
+    } = bay_listings(true, true);
+    let cheapest = plan.reduce(vec![listing], &[(Reducer::Min, Some(price))])[0];
+    plan.update_optional(listing, stock(), value(cheapest));
+    plan.build(declared, semantics).unwrap()
+}
+
+/// B-bay restocks every sold-out listing with 5 inside an optional update
+/// that reads no optional binding: `update try { $listing has stock == 5;
+/// };`, which TypeDB runs in every row, the gift card's listing included
+/// (its price is matched optionally and not read).
+pub fn restock_every_listing(
+    declared: &DeclaredSchema,
+    semantics: ManagedSemanticSchemaFingerprint,
+) -> QueryPlan {
+    let Shelf {
+        mut plan, listing, ..
+    } = bay_listings(true, true);
+    plan.update_optional(
+        listing,
+        stock(),
+        QueryOperand::Literal {
+            value: CanonicalValue::Long(5),
+        },
+    );
+    plan.build(declared, semantics).unwrap()
+}
+
 pub fn stock() -> OwnsFactId {
     OwnsFactId::new(listing_type(), attribute("stock")).unwrap()
 }

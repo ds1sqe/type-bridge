@@ -110,11 +110,13 @@ pub fn purchase() -> QueryPlan {
             Stage::Update {
                 sets: vec![
                     Set::Field {
+                        optional: false,
                         owner: id(0),
                         field: owns("item", "stock"),
                         operand: operand(5),
                     },
                     Set::Field {
+                        optional: false,
                         owner: id(1),
                         field: owns("account", "balance"),
                         operand: operand(6),
@@ -173,6 +175,7 @@ pub fn touch() -> QueryPlan {
                 },
                 Stage::Update {
                     sets: vec![Set::Field {
+                        optional: false,
                         owner: id(0),
                         field: owns("doctor", "on-call"),
                         operand: operand(1),
@@ -199,6 +202,7 @@ pub fn relation_assign() -> QueryPlan {
                 },
                 Stage::Delete {
                     items: vec![DeleteItem::Links {
+                        optional: false,
                         relation: id(1),
                         role: role(),
                         player: id(0),

@@ -195,6 +195,7 @@ pub(crate) fn update(
         .cleared_fields
         .iter()
         .map(|field| DeleteItem::Has {
+            optional: false,
             owner: thing,
             field: field.clone(),
         })

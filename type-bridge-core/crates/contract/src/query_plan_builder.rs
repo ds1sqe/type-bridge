@@ -1127,6 +1127,23 @@ impl PlanBuilder {
         operand: QueryOperand,
     ) -> &mut Self {
         self.push_set(Set::Field {
+            optional: false,
+            owner,
+            field,
+            operand,
+        })
+    }
+
+    /// Replace `owner`'s `field` value with `operand` in the rows where the
+    /// optional bindings it reads are present; the other rows keep theirs.
+    pub fn update_optional(
+        &mut self,
+        owner: BindingId,
+        field: OwnsFactId,
+        operand: QueryOperand,
+    ) -> &mut Self {
+        self.push_set(Set::Field {
+            optional: true,
             owner,
             field,
             operand,
@@ -1274,7 +1291,11 @@ impl PlanBuilder {
 
     /// Delete `owner`'s `field` ownership, keeping the owner.
     pub fn delete_field(&mut self, owner: BindingId, field: OwnsFactId) -> &mut Self {
-        self.push_delete(DeleteItem::Has { owner, field })
+        self.push_delete(DeleteItem::Has {
+            optional: false,
+            owner,
+            field,
+        })
     }
 
     /// Remove only the ownership of a bound attribute, keeping both things.
@@ -1285,6 +1306,7 @@ impl PlanBuilder {
         value: BindingId,
     ) -> &mut Self {
         self.push_delete(DeleteItem::HasValue {
+            optional: false,
             owner,
             field,
             value,
@@ -1299,6 +1321,7 @@ impl PlanBuilder {
         player: BindingId,
     ) -> &mut Self {
         self.push_delete(DeleteItem::Links {
+            optional: false,
             relation,
             role,
             player,

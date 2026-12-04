@@ -504,8 +504,13 @@ fn build_many_shape(
         }
     }
     let mut deleted_fields = Vec::new();
+    // A forced partial-update seed binds its root optionally (absent target).
+    let optional_root = target.is_some()
+        && kind == WriteKind::PartialUpdate
+        && !complete
+        && player_widths.is_empty();
     if let Some(target) = &target {
-        if kind == WriteKind::PartialUpdate && !complete && player_widths.is_empty() {
+        if optional_root {
             // Forced seeds contain one row, so their lookup needs no nullable
             // route disjunction. Keep the ordinal even when the target is absent.
             let mut lookup = vec![QueryPattern::Isa {
@@ -549,6 +554,7 @@ fn build_many_shape(
                 .all(|(fields, _)| fields.get(field).is_some_and(|values| !values.is_empty()))
             {
                 deleted_fields.push(DeleteItem::Has {
+                    optional: false,
                     owner: root,
                     field: field.clone(),
                 });
@@ -599,7 +605,9 @@ fn build_many_shape(
                     }
                 }
                 patterns.push(QueryPattern::Try { patterns: alias }.into());
+                // The owner alias is bound only for rows that clear the field.
                 deleted_fields.push(DeleteItem::Has {
+                    optional: true,
                     owner,
                     field: field.clone(),
                 });
@@ -612,7 +620,11 @@ fn build_many_shape(
                 .iter()
                 .all(|(fields, _)| fields.get(&field).is_some_and(|values| !values.is_empty()))
             {
-                deleted_fields.push(DeleteItem::Has { owner: root, field });
+                deleted_fields.push(DeleteItem::Has {
+                    optional: false,
+                    owner: root,
+                    field,
+                });
                 continue;
             }
             let owner = draft.bind("field_owner")?;
@@ -640,7 +652,12 @@ fn build_many_shape(
                 ]);
             }
             patterns.push(QueryPattern::Try { patterns: alias }.into());
-            deleted_fields.push(DeleteItem::Has { owner, field });
+            // The owner alias is bound only for rows that clear the field.
+            deleted_fields.push(DeleteItem::Has {
+                optional: true,
+                owner,
+                field,
+            });
         }
     }
     if kind == WriteKind::Update {
@@ -872,6 +889,7 @@ fn build_many_shape(
                 !matches!(kind, WriteKind::Put | WriteKind::Update) || !shape.keys.contains(field)
             })
             .map(|field| DeleteItem::Has {
+                optional: optional_root,
                 owner: root,
                 field: field.clone(),
             })

@@ -414,6 +414,7 @@ fn keyed_put(
                 .cleared
                 .iter()
                 .map(|field| DeleteItem::Has {
+                    optional: false,
                     owner: thing,
                     field: field.clone(),
                 })
@@ -426,6 +427,7 @@ fn keyed_put(
             .iter()
             .map(|(field, value)| {
                 Ok(Set::Field {
+                    optional: false,
                     owner: thing,
                     field: field.clone(),
                     operand: draft.value(value.clone())?,

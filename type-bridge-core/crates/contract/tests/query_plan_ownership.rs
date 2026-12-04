@@ -8,6 +8,7 @@ use type_bridge_contract::query_plan::{DeleteItem, QueryPlan, Stage, decode_quer
 
 fn selective_unlink() -> DeleteItem {
     DeleteItem::HasValue {
+        optional: false,
         owner: id(0),
         field: field("score"),
         value: id(1),

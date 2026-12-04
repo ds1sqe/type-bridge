@@ -148,6 +148,7 @@ fn subtype_inclusive_updates_check_keys_declared_on_descendants() {
                     },
                     Stage::Update {
                         sets: vec![Set::Field {
+                            optional: false,
                             owner: id(0),
                             field: field("score"),
                             operand: literal(1),
@@ -200,6 +201,7 @@ fn update_rejects_multi_valued_ownerships_before_dispatch() {
                 },
                 Stage::Update {
                     sets: vec![Set::Field {
+                        optional: false,
                         owner: id(0),
                         field: field("score"),
                         operand: literal(1),
@@ -251,6 +253,7 @@ fn delete_field_rejects_keys_and_required_ownerships_but_allows_replacement() {
             },
             Stage::Delete {
                 items: vec![DeleteItem::Has {
+                    optional: false,
                     owner: id(0),
                     field: field(name),
                 }],
@@ -362,6 +365,7 @@ fn update_uses_effective_cardinality_of_each_possible_owner_type() {
                     },
                     Stage::Update {
                         sets: vec![Set::Field {
+                            optional: false,
                             owner: id(0),
                             field: field("score"),
                             operand: literal(1),
@@ -395,6 +399,7 @@ fn selective_key_ownership_deletion_is_also_refused_before_dispatch() {
                 },
                 Stage::Delete {
                     items: vec![DeleteItem::HasValue {
+                        optional: false,
                         owner: id(0),
                         field: field("id"),
                         value: id(1),

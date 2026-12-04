@@ -1094,7 +1094,7 @@ async fn inputs_after_a_select_are_read_through_a_forward() {
                         },
                         Stage::Distinct,
                         Stage::Update {
-                            sets: vec![Set::Field {
+                            sets: vec![Set::Field { optional: false,
                                 owner: id(0),
                                 field: OwnsFactId::new(item.clone(), AttributeId::new("stock").unwrap())
                                     .unwrap(),

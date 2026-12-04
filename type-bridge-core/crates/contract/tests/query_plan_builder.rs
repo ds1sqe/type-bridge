@@ -215,11 +215,13 @@ fn hand_built_purchase() -> QueryPlan {
             Stage::Update {
                 sets: vec![
                     Set::Field {
+                        optional: false,
                         owner: id(0),
                         field: owns(entity("item"), "stock"),
                         operand: binding_operand(8),
                     },
                     Set::Field {
+                        optional: false,
                         owner: id(1),
                         field: owns(entity("account"), "balance"),
                         operand: binding_operand(7),
@@ -697,10 +699,12 @@ fn builder_write_returning_rows_and_coalesced_stages() {
         Stage::Delete {
             items: vec![
                 DeleteItem::Has {
+                    optional: false,
                     owner: id(0),
                     field: field("score"),
                 },
                 DeleteItem::Has {
+                    optional: false,
                     owner: id(1),
                     field: field("score"),
                 },

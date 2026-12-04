@@ -506,6 +506,7 @@ fn reduced_rematch_feeds_a_write_with_or_without_projection() {
         }
         pipeline.push(Stage::Update {
             sets: vec![Set::Field {
+                optional: false,
                 owner: id(0),
                 field: field("score"),
                 operand: literal(1),
@@ -617,6 +618,7 @@ fn sorted_bounded_attach_and_delete_keep_the_matching_binding_types() {
     };
     let delete = || Stage::Delete {
         items: vec![DeleteItem::Has {
+            optional: false,
             owner: id(0),
             field: field("score"),
         }],
@@ -670,6 +672,7 @@ fn sorted_bounded_attach_and_delete_keep_the_matching_binding_types() {
             limit(),
             Stage::Update {
                 sets: vec![type_bridge_contract::query_plan::Set::Field {
+                    optional: false,
                     owner: id(0),
                     field: field("score"),
                     operand: literal(1),

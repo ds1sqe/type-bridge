@@ -4091,6 +4091,7 @@ mod tests {
         );
         spec.pipeline.push(Stage::Update {
             sets: vec![Set::Field {
+                optional: false,
                 owner: root,
                 field: type_bridge_contract::schema::OwnsFactId::new(
                     account.clone(),

@@ -329,11 +329,13 @@ fn purchase_spec() -> PlanSpec {
             Stage::Update {
                 sets: vec![
                     Set::Field {
+                        optional: false,
                         owner: id(0),
                         field: owns(entity("item"), "stock"),
                         operand: binding(5),
                     },
                     Set::Field {
+                        optional: false,
                         owner: id(1),
                         field: owns(entity("account"), "balance"),
                         operand: binding(6),
@@ -444,6 +446,7 @@ fn touch_spec(output: Vec<u16>, operation: Operation) -> PlanSpec {
             },
             Stage::Update {
                 sets: vec![Set::Field {
+                    optional: false,
                     owner: id(0),
                     field: owns(entity("doctor"), "on-call"),
                     operand: binding(1),
@@ -598,6 +601,7 @@ pub fn drop_price() -> QueryPlan {
                 },
                 Stage::Delete {
                     items: vec![DeleteItem::Has {
+                        optional: false,
                         owner: id(0),
                         field: owns(entity("item"), "price"),
                     }],
@@ -609,6 +613,73 @@ pub fn drop_price() -> QueryPlan {
         &schema(),
     )
     .unwrap()
+}
+
+/// Void every purchase: drop its item's price where one is set and unlink
+/// its buyer where one is known. Both deletions read optional bindings, so
+/// they are `optional` items; the plan without the flag is refused.
+pub fn void_purchases(
+    optional: bool,
+) -> Result<QueryPlan, type_bridge_contract::diagnostic::Diagnostic> {
+    use type_bridge_contract::migration_assertion::AssertionRolePlayer;
+    let links = |player: u16, name: &str| QueryPattern::Links {
+        relation: id(0),
+        relation_id: purchase_type(),
+        include_subtypes: false,
+        players: vec![AssertionRolePlayer::new(role(name), id(player))],
+    };
+    QueryPlan::new(
+        spec(
+            &["purchase", "item", "buyer", "price"],
+            vec![
+                Stage::Match {
+                    patterns: vec![
+                        isa(0, purchase_type()),
+                        isa(1, entity("item")),
+                        links(1, "item").into(),
+                        QueryPattern::Try {
+                            patterns: vec![
+                                QueryPattern::Isa {
+                                    binding: id(2),
+                                    include_subtypes: false,
+                                    type_id: entity("account"),
+                                },
+                                links(2, "buyer"),
+                            ],
+                        }
+                        .into(),
+                        QueryPattern::Try {
+                            patterns: vec![QueryPattern::Has {
+                                owner: id(1),
+                                attribute: id(3),
+                                attribute_id: AttributeId::new("price").unwrap(),
+                            }],
+                        }
+                        .into(),
+                    ],
+                },
+                Stage::Delete {
+                    items: vec![
+                        DeleteItem::HasValue {
+                            optional,
+                            owner: id(1),
+                            field: owns(entity("item"), "price"),
+                            value: id(3),
+                        },
+                        DeleteItem::Links {
+                            optional,
+                            relation: id(0),
+                            role: role("buyer"),
+                            player: id(2),
+                        },
+                    ],
+                },
+            ],
+            MATCHED,
+            vec![],
+        ),
+        &schema(),
+    )
 }
 
 /// Read item stock with one read operation.

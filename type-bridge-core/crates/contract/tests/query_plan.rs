@@ -351,6 +351,7 @@ fn stage_plans() -> BTreeMap<&'static str, QueryPlan> {
             "update",
             Stage::Update {
                 sets: vec![Set::Field {
+                    optional: false,
                     owner: id(0),
                     field: field("score"),
                     operand: literal(2),
@@ -361,6 +362,7 @@ fn stage_plans() -> BTreeMap<&'static str, QueryPlan> {
             "delete_has",
             Stage::Delete {
                 items: vec![DeleteItem::Has {
+                    optional: false,
                     owner: id(0),
                     field: field("score"),
                 }],
@@ -400,6 +402,7 @@ fn stage_plans() -> BTreeMap<&'static str, QueryPlan> {
             "delete_links",
             Stage::Delete {
                 items: vec![DeleteItem::Links {
+                    optional: false,
                     relation: id(1),
                     role: role(),
                     player: id(0),
@@ -525,6 +528,7 @@ fn write_validation_rejects_unbound_abstract_wrong_schema_key_and_deleted_target
                 matched(),
                 Stage::Update {
                     sets: vec![Set::Field {
+                        optional: false,
                         owner: id(1),
                         field: field("score"),
                         operand: literal(1),
@@ -547,6 +551,7 @@ fn write_validation_rejects_unbound_abstract_wrong_schema_key_and_deleted_target
                 matched(),
                 Stage::Update {
                     sets: vec![Set::Field {
+                        optional: false,
                         owner: id(0),
                         field: bad_owns,
                         operand: literal(1),
@@ -560,6 +565,7 @@ fn write_validation_rejects_unbound_abstract_wrong_schema_key_and_deleted_target
                 matched(),
                 Stage::Update {
                     sets: vec![Set::Field {
+                        optional: false,
                         owner: id(0),
                         field: field("id"),
                         operand: string("private-key"),
@@ -576,6 +582,7 @@ fn write_validation_rejects_unbound_abstract_wrong_schema_key_and_deleted_target
                 },
                 Stage::Update {
                     sets: vec![Set::Field {
+                        optional: false,
                         owner: id(0),
                         field: field("score"),
                         operand: literal(1),
@@ -709,6 +716,7 @@ fn inherited_owns_and_plays_are_valid_but_inherited_keys_are_immutable() {
     let update = Stage::Update {
         sets: vec![
             Set::Field {
+                optional: false,
                 owner: id(0),
                 field: field("score"),
                 operand: literal(2),
@@ -723,6 +731,7 @@ fn inherited_owns_and_plays_are_valid_but_inherited_keys_are_immutable() {
     QueryPlan::new(spec(vec![matched.clone(), update], vec![0]), &schema()).unwrap();
     let update_key = Stage::Update {
         sets: vec![Set::Field {
+            optional: false,
             owner: id(0),
             field: field("id"),
             operand: string("private-key"),
@@ -1114,6 +1123,7 @@ fn let_values_must_match_the_written_field_and_stay_bounded() {
             },
             Stage::Update {
                 sets: vec![Set::Field {
+                    optional: false,
                     owner: id(0),
                     field: field("score"),
                     operand: QueryOperand::Binding { binding: id(1) },
@@ -1802,6 +1812,7 @@ fn deletion_snapshot_keeps_pre_delete_authority_and_requires_write_rows() {
     let mut wrong_target = pipeline;
     wrong_target[2] = Stage::Delete {
         items: vec![DeleteItem::Has {
+            optional: false,
             owner: id(0),
             field: field("score"),
         }],
@@ -2289,19 +2300,26 @@ fn native_write_stages_refuse_ordered_collections_without_a_scalar_escape() {
 }
 
 #[test]
-fn ownership_delete_accepts_only_bound_schema_typed_optional_owners() {
+fn ownership_delete_accepts_an_optional_owner_only_in_an_optional_item() {
     use type_bridge_contract::query_plan::{Expr, Pattern};
-    for (patterns, owner, expected) in [
+    let optional_owner = || {
+        vec![
+            isa(0, entity("account")).into(),
+            QueryPattern::Try {
+                patterns: vec![isa(1, entity("account"))],
+            }
+            .into(),
+        ]
+    };
+    // (match patterns, owner, optional item, expected refusal)
+    for (patterns, owner, optional, expected) in [
+        (optional_owner(), id(1), true, None),
+        // TypeDB's REP252: an optional variable outside a write block.
         (
-            vec![
-                isa(0, entity("account")).into(),
-                QueryPattern::Try {
-                    patterns: vec![isa(1, entity("account"))],
-                }
-                .into(),
-            ],
+            optional_owner(),
             id(1),
-            None,
+            false,
+            Some("query_plan_write_unbound_target"),
         ),
         (
             vec![
@@ -2312,16 +2330,13 @@ fn ownership_delete_accepts_only_bound_schema_typed_optional_owners() {
                 },
             ],
             id(1),
+            true,
             Some("query_plan_write_untyped_target"),
         ),
         (
             vec![isa(0, entity("account")).into()],
             id(9),
-            Some("query_plan_write_unbound_target"),
-        ),
-        (
-            vec![isa(0, entity("account")).into()],
-            id(1),
+            true,
             Some("query_plan_write_unbound_target"),
         ),
     ] {
@@ -2331,6 +2346,7 @@ fn ownership_delete_accepts_only_bound_schema_typed_optional_owners() {
                     Stage::Match { patterns },
                     Stage::Delete {
                         items: vec![DeleteItem::Has {
+                            optional,
                             owner,
                             field: field("score"),
                         }],

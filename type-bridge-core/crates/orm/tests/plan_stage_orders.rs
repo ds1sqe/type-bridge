@@ -145,7 +145,8 @@ fn per_listing_the_cheapest_price_may_be_absent_but_the_total_and_count_may_not(
 fn restocking_from_the_cheapest_price_needs_an_optional_write() {
     // TypeDB refuses `reduce $low = min($price) groupby $listing; update
     // $listing has stock $low;` (REP252: the optional `$low` outside an
-    // optional block), though every listing here has a price.
+    // optional block), though every listing here has a price. The optional
+    // item below is the write TypeDB accepts.
     let declared = declared();
     let Shelf {
         mut plan,
@@ -175,4 +176,59 @@ fn restocking_from_the_total_price_writes_a_present_value() {
             "update $listing has stock == $sum_item_price; reduce $PlanCount = count;",
         ),
     );
+}
+
+#[test]
+fn restocking_from_the_cheapest_price_writes_only_inside_an_optional_update() {
+    // F31: TypeDB runs `update try { .. }` only where the cheapest price is
+    // present; the gift card's listing keeps its stock.
+    let declared = declared();
+    let plan = shop::restock_with_cheapest(&declared, semantics(&declared));
+    lowers_to(
+        &plan,
+        concat!(
+            "given $stock: integer, $name: string; match $store isa! store; $item isa! item; ",
+            "$listing has stock $listing_stock; $store has name $store_name; ",
+            "$listing isa! listing, links (product: $item, seller: $store); $listing_stock == $stock; ",
+            "$store_name == $name; try { $item has price $item_price; \n}; ",
+            "reduce $min_item_price = min($item_price) groupby $listing; ",
+            "update try { $listing has stock == $min_item_price; \n}; reduce $PlanCount = count;",
+        ),
+    );
+}
+
+#[test]
+fn an_optional_update_that_reads_no_optional_binding_builds() {
+    // F17: TypeDB admits `update try { $l has stock == 1; };` and writes
+    // every row.
+    let declared = declared();
+    let plan = shop::restock_every_listing(&declared, semantics(&declared));
+    lowers_to(
+        &plan,
+        concat!(
+            "given $stock: integer, $name: string, $stock_2: integer; match $store isa! store; ",
+            "$item isa! item; $listing has stock $listing_stock; $store has name $store_name; ",
+            "$listing isa! listing, links (product: $item, seller: $store); $listing_stock == $stock; ",
+            "$store_name == $name; try { $item has price $item_price; \n}; ",
+            "update try { $listing has stock == $stock_2; \n}; ",
+            "reduce $PlanCount = count;",
+        ),
+    );
+}
+
+#[test]
+fn restocking_from_the_mean_price_is_refused_because_a_mean_is_a_double() {
+    // F30, F31b: TypeDB types a mean of integers as a double and fails the
+    // integer stock write (DVL15); the plan answers the same type at build.
+    let declared = declared();
+    let Shelf {
+        mut plan,
+        listing,
+        price,
+        ..
+    } = bay_listings(true, true);
+    let mean = plan.reduce(vec![listing], &[(Reducer::Mean, Some(price))])[0];
+    plan.update_optional(listing, shop::stock(), shop::value(mean));
+    let refusal = plan.build(&declared, semantics(&declared)).unwrap_err();
+    assert_eq!(refusal.code().as_str(), "query_plan_write_value_type");
 }

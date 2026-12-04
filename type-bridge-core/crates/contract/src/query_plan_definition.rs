@@ -225,6 +225,9 @@ pub struct InsertThing {
 pub enum Set {
     /// Replace an ownership value.
     Field {
+        /// Run only in the rows where the item's optional bindings are present.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        optional: bool,
         /// Bound owner.
         owner: BindingId,
         /// Declared ownership; key fields cannot be replaced.
@@ -255,6 +258,9 @@ pub enum DeleteItem {
     },
     /// Delete an ownership without deleting the owner.
     Has {
+        /// Run only in the rows where the item's optional bindings are present.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        optional: bool,
         /// Bound owner.
         owner: BindingId,
         /// Declared ownership.
@@ -262,6 +268,9 @@ pub enum DeleteItem {
     },
     /// Remove only the ownership of an earlier bound attribute.
     HasValue {
+        /// Run only in the rows where the item's optional bindings are present.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        optional: bool,
         /// Bound owner.
         owner: BindingId,
         /// Declared ownership.
@@ -271,6 +280,9 @@ pub enum DeleteItem {
     },
     /// Remove one role player.
     Links {
+        /// Run only in the rows where the item's optional bindings are present.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        optional: bool,
         /// Bound relation.
         relation: BindingId,
         /// Declared role.
@@ -1785,11 +1797,12 @@ fn validate_stages(
                 for set in sets {
                     match set {
                         Set::Field {
+                            optional: allow_absent,
                             owner,
                             field,
                             operand,
                         } => {
-                            bound(*owner, &mandatory)?;
+                            bound_item(*owner, *allow_absent, &mandatory, &optional)?;
                             index.ownership(*owner, field, &types, true)?;
                             if index
                                 .ownership_bounds(*owner, field, &types, &profile)
@@ -1801,8 +1814,15 @@ fn validate_stages(
                                     "update requires a single-valued ownership; clear and attach collection values instead",
                                 ));
                             }
-                            validate_operand(operand, &mandatory, &optional, spec.inputs.len())?;
-                            index.field_value(field, operand, &scalar_types, &spec.inputs)?;
+                            write_value(
+                                &index,
+                                field,
+                                operand,
+                                *allow_absent,
+                                (&mandatory, &optional),
+                                (&types, &scalar_types),
+                                &spec.inputs,
+                            )?;
                         }
                         Set::Link {
                             relation,
@@ -1826,9 +1846,7 @@ fn validate_stages(
                             operand,
                             optional: allow_absent,
                         } => {
-                            if !(*allow_absent && optional.contains(owner)) {
-                                bound(*owner, &mandatory)?;
-                            }
+                            bound_item(*owner, *allow_absent, &mandatory, &optional)?;
                             index.ownership(*owner, field, &types, false)?;
                             if let QueryOperand::Input { column } = operand
                                 && *allow_absent
@@ -1847,30 +1865,16 @@ fn validate_stages(
                                         "write operand differs from the ownership scalar domain",
                                     ));
                                 }
-                            } else if let QueryOperand::Binding { binding } = operand
-                                && *allow_absent
-                                && optional.contains(binding)
-                            {
-                                let domain = types
-                                    .get(binding)
-                                    .and_then(|types| index.scalar_domain(types))
-                                    .ok_or_else(|| {
-                                        invalid(
-                                            ErrorCode::QUERY_PLAN_ATTACH_OPERAND_TYPE,
-                                            "optional attachment requires a typed scalar",
-                                        )
-                                    })?;
-                                let mut local = scalar_types.clone();
-                                local.insert(*binding, domain);
-                                index.field_value(field, operand, &local, &spec.inputs)?;
                             } else {
-                                validate_operand(
+                                write_value(
+                                    &index,
+                                    field,
                                     operand,
-                                    &mandatory,
-                                    &optional,
-                                    spec.inputs.len(),
+                                    *allow_absent,
+                                    (&mandatory, &optional),
+                                    (&types, &scalar_types),
+                                    &spec.inputs,
                                 )?;
-                                index.field_value(field, operand, &scalar_types, &spec.inputs)?;
                             }
                         }
                         AttachItem::Links {
@@ -1880,9 +1884,7 @@ fn validate_stages(
                             optional: allow_absent,
                         } => {
                             bound(*relation, &mandatory)?;
-                            if !(*allow_absent && optional.contains(player)) {
-                                bound(*player, &mandatory)?;
-                            }
+                            bound_item(*player, *allow_absent, &mandatory, &optional)?;
                             index.role(*relation, role, *player, &types)?;
                         }
                     }
@@ -1903,10 +1905,12 @@ fn validate_stages(
                                 ));
                             }
                         }
-                        DeleteItem::Has { owner, field } => {
-                            if !mandatory.contains(owner) {
-                                bound(*owner, &optional)?;
-                            }
+                        DeleteItem::Has {
+                            optional: allow_absent,
+                            owner,
+                            field,
+                        } => {
+                            bound_item(*owner, *allow_absent, &mandatory, &optional)?;
                             index.ownership(*owner, field, &types, false)?;
                             if index.ownership_is_key(*owner, field, &types) {
                                 return Err(invalid(
@@ -1946,12 +1950,13 @@ fn validate_stages(
                             }
                         }
                         DeleteItem::HasValue {
+                            optional: allow_absent,
                             owner,
                             field,
                             value,
                         } => {
-                            bound(*owner, &mandatory)?;
-                            bound(*value, &mandatory)?;
+                            bound_item(*owner, *allow_absent, &mandatory, &optional)?;
+                            bound_item(*value, *allow_absent, &mandatory, &optional)?;
                             index.ownership(*owner, field, &types, false)?;
                             if index.ownership_is_key(*owner, field, &types) {
                                 return Err(invalid(
@@ -1983,12 +1988,13 @@ fn validate_stages(
                             }
                         }
                         DeleteItem::Links {
+                            optional: allow_absent,
                             relation,
                             role,
                             player,
                         } => {
-                            bound(*relation, &mandatory)?;
-                            bound(*player, &mandatory)?;
+                            bound_item(*relation, *allow_absent, &mandatory, &optional)?;
+                            bound_item(*player, *allow_absent, &mandatory, &optional)?;
                             index.role(*relation, role, *player, &types)?;
                         }
                         DeleteItem::Players { relation, role } => {
@@ -2385,8 +2391,65 @@ fn bound(binding: BindingId, visible: &BTreeSet<BindingId>) -> Result<(), Diagno
     }
 }
 
+/// A write item's binding: mandatory, or optional in an optional item
+/// (TypeDB runs the item only in the rows where the binding is present).
+fn bound_item(
+    binding: BindingId,
+    optional_item: bool,
+    mandatory: &BTreeSet<BindingId>,
+    optional: &BTreeSet<BindingId>,
+) -> Result<(), Diagnostic> {
+    if optional_item && optional.contains(&binding) {
+        Ok(())
+    } else {
+        bound(binding, mandatory)
+    }
+}
+
+/// A written value: its operand is visible and has the ownership's scalar
+/// type. Only an optional item may read an optional binding (TypeDB's
+/// REP252 outside the block).
+fn write_value(
+    index: &SchemaIndex<'_>,
+    field: &OwnsFactId,
+    operand: &QueryOperand,
+    optional_item: bool,
+    (mandatory, optional): (&BTreeSet<BindingId>, &BTreeSet<BindingId>),
+    (types, scalar_types): (
+        &BTreeMap<BindingId, BTreeSet<TypeId>>,
+        &BTreeMap<BindingId, ValueTypeTag>,
+    ),
+    inputs: &[InputColumn],
+) -> Result<(), Diagnostic> {
+    match operand {
+        QueryOperand::Binding { binding } if optional_item && optional.contains(binding) => {
+            let domain = scalar_types
+                .get(binding)
+                .copied()
+                .or_else(|| types.get(binding).and_then(|ts| index.scalar_domain(ts)))
+                .ok_or_else(|| {
+                    invalid(
+                        ErrorCode::QUERY_PLAN_ATTACH_OPERAND_TYPE,
+                        "an optional write requires a typed scalar",
+                    )
+                })?;
+            index.field_value(
+                field,
+                operand,
+                &BTreeMap::from([(*binding, domain)]),
+                inputs,
+            )
+        }
+        _ => {
+            validate_operand(operand, mandatory, optional, inputs.len())?;
+            index.field_value(field, operand, scalar_types, inputs)
+        }
+    }
+}
+
 /// The scalar types TypeDB gives the reduce outputs of `read_tail`: `count`
-/// an integer, `sum` its input's type. The other reducers stay untyped.
+/// an integer; `sum`, `min` and `max` their input's type; `mean` and
+/// `median` a double, or a decimal for a decimal input; `std` a double.
 fn reduced_scalar_types(
     read_tail: &[ReadStage],
     index: &SchemaIndex<'_>,
@@ -2398,13 +2461,20 @@ fn reduced_scalar_types(
             continue;
         };
         for assignment in assignments {
-            let domain = match (assignment.reducer(), assignment.input()) {
-                (Reducer::Count, _) => Some(ValueTypeTag::Long),
-                (Reducer::Sum, Some(input)) => scalar_types
+            let input = assignment.input().and_then(|input| {
+                scalar_types
                     .get(&input)
                     .copied()
-                    .or_else(|| types.get(&input).and_then(|ts| index.scalar_domain(ts))),
-                _ => None,
+                    .or_else(|| types.get(&input).and_then(|ts| index.scalar_domain(ts)))
+            });
+            let domain = match assignment.reducer() {
+                Reducer::Count => Some(ValueTypeTag::Long),
+                Reducer::Sum | Reducer::Min | Reducer::Max => input,
+                Reducer::Mean | Reducer::Median => input.map(|input| match input {
+                    ValueTypeTag::Decimal => ValueTypeTag::Decimal,
+                    _ => ValueTypeTag::Double,
+                }),
+                Reducer::Std => input.map(|_| ValueTypeTag::Double),
             };
             if let Some(domain) = domain {
                 scalar_types.insert(assignment.assigned(), domain);
@@ -3141,6 +3211,8 @@ impl ThingWire {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum SetWire {
     Field {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        optional: bool,
         owner: u16,
         field: OwnsWire,
         operand: QueryOperandWire,
@@ -3155,10 +3227,12 @@ impl SetWire {
     fn rebuild(self, limits: crate::limits::CodecLimits) -> Result<Set, Diagnostic> {
         Ok(match self {
             Self::Field {
+                optional,
                 owner,
                 field,
                 operand,
             } => Set::Field {
+                optional,
                 owner: BindingId::new(owner)?,
                 field: field.rebuild()?,
                 operand: operand.rebuild_with_limits(limits)?,
@@ -3182,15 +3256,21 @@ enum DeleteWire {
         binding: u16,
     },
     Has {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        optional: bool,
         owner: u16,
         field: OwnsWire,
     },
     HasValue {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        optional: bool,
         owner: u16,
         field: OwnsWire,
         value: u16,
     },
     Links {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        optional: bool,
         relation: u16,
         role: RoleIdWire,
         player: u16,
@@ -3206,24 +3286,33 @@ impl DeleteWire {
             Self::Thing { binding } => DeleteItem::Thing {
                 binding: BindingId::new(binding)?,
             },
-            Self::Has { owner, field } => DeleteItem::Has {
+            Self::Has {
+                optional,
+                owner,
+                field,
+            } => DeleteItem::Has {
+                optional,
                 owner: BindingId::new(owner)?,
                 field: field.rebuild()?,
             },
             Self::HasValue {
+                optional,
                 owner,
                 field,
                 value,
             } => DeleteItem::HasValue {
+                optional,
                 owner: BindingId::new(owner)?,
                 field: field.rebuild()?,
                 value: BindingId::new(value)?,
             },
             Self::Links {
+                optional,
                 relation,
                 role,
                 player,
             } => DeleteItem::Links {
+                optional,
                 relation: BindingId::new(relation)?,
                 role: role.rebuild()?,
                 player: BindingId::new(player)?,

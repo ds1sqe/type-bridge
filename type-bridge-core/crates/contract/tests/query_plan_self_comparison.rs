@@ -95,6 +95,7 @@ fn update_filter_refuses_attribute_self_comparison() {
         },
         vec![Stage::Update {
             sets: vec![Set::Field {
+                optional: false,
                 owner: id(0),
                 field: field("balance"),
                 operand: literal(1),
