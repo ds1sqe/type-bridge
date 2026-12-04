@@ -1456,7 +1456,7 @@ fn validate_stages(
     let mut read_tail = Vec::new();
     let mut reading = false;
     let mut reduced_dropped = BTreeSet::new();
-    let mut values = BTreeSet::new();
+    let mut categories = BTreeMap::new();
     let mut fetched: Option<&ThingDocument> = None;
     let mut captured_environment = None;
     let mut deleted_ownership_values = BTreeSet::new();
@@ -1538,8 +1538,7 @@ fn validate_stages(
                     &index,
                     &mut types,
                     &mut scalar_types,
-                    binding_types,
-                    &mut values,
+                    &mut categories,
                 )?;
             }
             read_tail.clear();
@@ -1744,25 +1743,32 @@ fn validate_stages(
                             .extend(domains.iter().cloned());
                     }
                 }
-                // Every binding the match declares while it is not visible,
-                // at any depth. A name bound only inside a negation is local
-                // to it, as in TypeDB: not a declaration.
-                let mut declarations = BTreeSet::new();
-                for pattern in &reads {
-                    collect_produced_bindings(pattern, false, &mut declarations);
-                }
+                // Every binding the match declares, at any depth, visible or
+                // not. A name bound only inside a negation is local to it, as
+                // in TypeDB: not a declaration.
+                let mut declarations = Vec::new();
                 for pattern in patterns {
-                    if let Pattern::Let { binding, .. } = pattern {
-                        declarations.insert(*binding);
+                    match pattern {
+                        Pattern::Read(pattern) => {
+                            index.declarations(pattern, &spec.functions, &mut declarations);
+                        }
+                        Pattern::Let { binding, .. } => {
+                            declarations.push((*binding, Category::Value));
+                        }
+                        Pattern::Iid { .. } => {}
                     }
                 }
-                for binding in declarations.difference(&carried) {
-                    let declared = match types.get(binding).filter(|domains| !domains.is_empty()) {
-                        Some(domains) => Declared::Types(domains),
-                        None if scalar_types.contains_key(binding) => Declared::Value,
-                        None => Declared::Untyped,
-                    };
-                    declare(*binding, declared, binding_types, &mut values)?;
+                for (binding, category) in &declarations {
+                    categorize(*binding, *category, &mut categories)?;
+                }
+                let rebound: BTreeSet<_> = declarations
+                    .iter()
+                    .map(|(binding, _)| *binding)
+                    .filter(|binding| !carried.contains(binding))
+                    .collect();
+                for binding in rebound {
+                    let stated = types.get(&binding).filter(|domains| !domains.is_empty());
+                    declare(binding, stated, binding_types)?;
                 }
             }
             Stage::Insert { things } | Stage::Put { things, .. } => {
@@ -1830,12 +1836,8 @@ fn validate_stages(
                     }
                     // A name an insert or put binds has its types for the
                     // whole plan, as a match-bound one.
-                    declare(
-                        thing.binding,
-                        Declared::Types(&candidates),
-                        binding_types,
-                        &mut values,
-                    )?;
+                    categorize(thing.binding, Category::Object, &mut categories)?;
+                    declare(thing.binding, Some(&candidates), binding_types)?;
                     types.insert(thing.binding, candidates);
                     referenced.insert(thing.binding);
                 }
@@ -2170,8 +2172,7 @@ fn validate_stages(
         &index,
         &mut types,
         &mut scalar_types,
-        binding_types,
-        &mut values,
+        &mut categories,
     )?;
     for (binding, domains) in &types {
         binding_types
@@ -2536,8 +2537,7 @@ fn reduced_scalar_types(
     index: &SchemaIndex<'_>,
     types: &mut BTreeMap<BindingId, BTreeSet<TypeId>>,
     scalar_types: &mut BTreeMap<BindingId, ValueTypeTag>,
-    binding_types: &mut BTreeMap<BindingId, BTreeSet<TypeId>>,
-    values: &mut BTreeSet<BindingId>,
+    categories: &mut BTreeMap<BindingId, Category>,
 ) -> Result<(), Diagnostic> {
     for stage in read_tail {
         let ReadStage::Reduce { assignments, .. } = stage else {
@@ -2560,12 +2560,7 @@ fn reduced_scalar_types(
                 Reducer::Std => input.map(|_| ValueTypeTag::Double),
             };
             // A reduce output is a value; its name was dropped, if bound before.
-            declare(
-                assignment.assigned(),
-                Declared::Value,
-                binding_types,
-                values,
-            )?;
+            categorize(assignment.assigned(), Category::Value, categories)?;
             types.remove(&assignment.assigned());
             scalar_types.remove(&assignment.assigned());
             if let Some(domain) = domain {
@@ -2576,65 +2571,66 @@ fn reduced_scalar_types(
     Ok(())
 }
 
-/// How a stage declares a binding: a thing or attribute of these types, a
-/// value, or a thing no type set follows from (a role player or a function
-/// result with no `isa`).
-enum Declared<'a> {
-    Types(&'a BTreeSet<TypeId>),
+/// What a binding is for the whole plan, TypeDB's variable category: an
+/// entity or relation, an attribute, or a value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Category {
+    Object,
+    Attribute,
     Value,
-    Untyped,
 }
 
-/// Record a binding a stage declares while it is not visible: new, or a
-/// name a `select` or `reduce` dropped bound again. Its category (object
-/// thing, attribute or value) never changes, since the lowering reads
-/// [`QueryPlan::binding_types`] plan-wide (an object fetches as `iid($x)`,
-/// an attribute or value as `$x`). An entity or relation bound again may
-/// state other types; the record becomes the union. An attribute bound
-/// again states the same type set, since its value type decodes the
-/// answer. A declaration that states no types keeps the record. A value
-/// bound again as a value is free: no plan-wide table holds value types.
-fn declare(
-    binding: BindingId,
-    declared: Declared<'_>,
-    binding_types: &mut BTreeMap<BindingId, BTreeSet<TypeId>>,
-    values: &mut BTreeSet<BindingId>,
-) -> Result<(), Diagnostic> {
-    let earlier_types = binding_types
-        .get(&binding)
-        .filter(|domains| !domains.is_empty());
-    let value = values.contains(&binding);
-    let same = match &declared {
-        // Only an attribute set must match: its value type decodes the
-        // answer. Object sets never equal attribute sets, so this also
-        // keeps the category.
-        Declared::Types(domains) => {
-            !value
-                && earlier_types.is_none_or(|earlier| {
-                    !(has_attribute(earlier) || has_attribute(domains)) || earlier == *domains
-                })
+impl Category {
+    fn of(kind: TypeKind) -> Self {
+        match kind {
+            TypeKind::Entity | TypeKind::Relation => Self::Object,
+            TypeKind::Attribute => Self::Attribute,
+            TypeKind::Struct => Self::Value,
         }
-        Declared::Value => earlier_types.is_none(),
-        Declared::Untyped => !value,
-    };
-    if !same {
+    }
+}
+
+/// Record the category a declaration gives `binding`; refuse a later
+/// declaration, visible or not, of another one. The lowering reads one per
+/// name for the whole plan (an object fetches as `iid($x)`, an attribute or
+/// value as `$x`), and TypeDB refuses a visible name declared as another
+/// (`REP1`, `INF11`). The one place a category is checked.
+fn categorize(
+    binding: BindingId,
+    category: Category,
+    categories: &mut BTreeMap<BindingId, Category>,
+) -> Result<(), Diagnostic> {
+    if *categories.entry(binding).or_insert(category) != category {
         return Err(invalid(
             ErrorCode::QUERY_PLAN_REDUCE_ASSIGNED_BOUND,
-            "a binding bound again takes another kind or type than before",
+            "a binding declared again takes another category than before",
         ));
     }
-    match declared {
-        Declared::Types(domains) => {
-            binding_types
-                .entry(binding)
-                .or_default()
-                .extend(domains.iter().cloned());
-        }
-        Declared::Value => {
-            values.insert(binding);
-        }
-        Declared::Untyped => {}
+    Ok(())
+}
+
+/// Record the types a stage states for a binding it declares while it is
+/// not visible: new, or a name a `select` or `reduce` dropped bound again,
+/// its category already checked. An entity or relation may state other
+/// types; the record becomes the union. An attribute states the same type
+/// set, since its value type decodes the answer. A declaration that states
+/// no types, and a value, keep the record.
+fn declare(
+    binding: BindingId,
+    stated: Option<&BTreeSet<TypeId>>,
+    binding_types: &mut BTreeMap<BindingId, BTreeSet<TypeId>>,
+) -> Result<(), Diagnostic> {
+    let Some(stated) = stated else {
+        return Ok(());
+    };
+    let earlier = binding_types.entry(binding).or_default();
+    if has_attribute(earlier) && earlier != stated {
+        return Err(invalid(
+            ErrorCode::QUERY_PLAN_REDUCE_ASSIGNED_BOUND,
+            "an attribute bound again takes another type than before",
+        ));
     }
+    earlier.extend(stated.iter().cloned());
     Ok(())
 }
 
@@ -4069,6 +4065,89 @@ impl SchemaIndex<'_> {
             ));
         };
         Ok(domain)
+    }
+
+    /// Each binding `pattern` declares, at any depth outside a negation,
+    /// with the category the declaration gives it: the schema kind of its
+    /// stated type, or, where it states none, its position (a role player
+    /// or an owner is an entity or relation).
+    fn declarations(
+        &self,
+        pattern: &QueryPattern,
+        functions: &[LocalFunction],
+        declarations: &mut Vec<(BindingId, Category)>,
+    ) {
+        match pattern {
+            QueryPattern::Isa {
+                binding, type_id, ..
+            } => declarations.push((*binding, Category::of(type_id.kind()))),
+            QueryPattern::Has {
+                owner, attribute, ..
+            }
+            | QueryPattern::HasType {
+                owner, attribute, ..
+            } => declarations.extend([
+                (*owner, Category::Object),
+                (*attribute, Category::Attribute),
+            ]),
+            QueryPattern::Links {
+                relation, players, ..
+            } => {
+                declarations.push((*relation, Category::Object));
+                declarations.extend(
+                    players
+                        .iter()
+                        .map(|player| (player.player(), Category::Object)),
+                );
+            }
+            QueryPattern::Reachable { source, target, .. } => {
+                declarations.extend([(*source, Category::Object), (*target, Category::Object)]);
+            }
+            QueryPattern::Let { binding, .. } => declarations.push((*binding, Category::Value)),
+            QueryPattern::FunctionCall {
+                assigned, function, ..
+            } => declarations.push((*assigned, self.function_category(function, functions))),
+            QueryPattern::Or { branches } => {
+                for pattern in branches.iter().flatten() {
+                    self.declarations(pattern, functions, declarations);
+                }
+            }
+            QueryPattern::Try { patterns } => {
+                for pattern in patterns {
+                    self.declarations(pattern, functions, declarations);
+                }
+            }
+            QueryPattern::Not { .. } | QueryPattern::Iid { .. } | QueryPattern::Value { .. } => {}
+        }
+    }
+
+    /// The category of what a call assigns: a local function returns a
+    /// value; a schema function what its return type is.
+    fn function_category(
+        &self,
+        function: &crate::id::FunctionId,
+        functions: &[LocalFunction],
+    ) -> Category {
+        use crate::schema::{FunctionReturnMode, TypeReference};
+        if functions.iter().any(|local| local.name() == function) {
+            return Category::Value;
+        }
+        let Some(SchemaFact::Function(function)) =
+            self.schema.fact(&SchemaFactId::Function(function.clone()))
+        else {
+            return Category::Value;
+        };
+        let FunctionReturnMode::Scalar(element) = function.signature().returns() else {
+            return Category::Value;
+        };
+        let TypeReference::Schema(label) = element.type_ref() else {
+            return Category::Value;
+        };
+        [TypeKind::Entity, TypeKind::Relation, TypeKind::Attribute]
+            .into_iter()
+            .filter_map(|kind| TypeId::new(kind, label.as_str()).ok())
+            .find(|id| self.schema.fact(&SchemaFactId::Type(id.clone())).is_some())
+            .map_or(Category::Value, |id| Category::of(id.kind()))
     }
 
     fn function_values(

@@ -591,6 +591,28 @@ fn a_dropped_name_keeps_its_kind_and_type() {
     })
     .unwrap_err();
     assert_eq!(refusal, "query_plan_reduce_assigned_bound");
+    // X1: the item's price bound again as a seller with no `isa`; a role
+    // player is an entity or relation, so the category changes. Admitted,
+    // a later `$item_price isa! store` would make it a store and a price at
+    // once, and its fetch would lower without `iid()` (TypeDB `FEX5`).
+    let refusal = shelf_edited(|json| {
+        json["pipeline"][2]["patterns"]
+            .as_array_mut()
+            .unwrap()
+            .push(sold_by(5));
+    })
+    .unwrap_err();
+    assert_eq!(refusal, "query_plan_reduce_assigned_bound");
+    // X2: the store's name bound again as the owner of a name.
+    let refusal = shelf_edited(|json| {
+        add_binding(json, 8, "n2");
+        json["pipeline"][2]["patterns"]
+            .as_array_mut()
+            .unwrap()
+            .push(has(4, 8, "name"));
+    })
+    .unwrap_err();
+    assert_eq!(refusal, "query_plan_reduce_assigned_bound");
     // The item bound again as an item is the same binding as before.
     let plan = shelf_edited(|json| {
         json["pipeline"][2]["patterns"]
@@ -718,6 +740,61 @@ fn a_dropped_item_bound_again_without_its_types_keeps_them() {
                 .push(has(2, 8, "name"));
         })
         .unwrap(),
+    );
+}
+
+#[test]
+fn a_dropped_price_bound_again_as_a_price_keeps_it() {
+    // After the reduce, `$item has price $item_price` binds both names
+    // again: the item as an owner with no `isa`, the price in the value
+    // position, which always names its attribute type. TypeDB 3.16 answers
+    // it; both keep what they were.
+    let plan = shelf_edited(|json| {
+        json["pipeline"][2]["patterns"]
+            .as_array_mut()
+            .unwrap()
+            .push(has(2, 5, "price"));
+    })
+    .unwrap();
+    let labels = |binding: u16| {
+        plan.binding_types(BindingId::new(binding).unwrap())
+            .unwrap()
+            .iter()
+            .map(|t| t.label().as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(labels(2), ["item"]);
+    assert_eq!(labels(5), ["price"]);
+    round_trips(&plan);
+}
+
+#[test]
+fn a_visible_name_keeps_its_kind() {
+    // A third match states another category for a name the second match
+    // bound and nothing dropped. TypeDB 3.16 refuses both with `INF11`:
+    // `match $listing has stock $listing_stock_2; match $listing_stock_2
+    // isa! store;`, and `match $listing isa! price;`.
+    let matched_again = |pattern: serde_json::Value| {
+        shelf_edited(move |json| {
+            json["pipeline"].as_array_mut().unwrap().insert(
+                3,
+                serde_json::json!({"kind": "match", "patterns": [pattern]}),
+            );
+        })
+    };
+    let isa = |binding: u64, kind: &str, label: &str| {
+        serde_json::json!({
+            "kind": "isa", "binding": binding, "include_subtypes": false,
+            "type_id": {"kind": kind, "label": label},
+        })
+    };
+    assert_eq!(
+        matched_again(isa(7, "entity", "store")).unwrap_err(),
+        "query_plan_reduce_assigned_bound"
+    );
+    assert_eq!(
+        matched_again(isa(0, "attribute", "price")).unwrap_err(),
+        "query_plan_reduce_assigned_bound"
     );
 }
 
