@@ -1845,7 +1845,7 @@ codes! {
     QUERY_PLAN_REACHABLE_NOT_ROOT = "query_plan_reachable_not_root", InvalidPlan, "bounded reachability is admitted only in the root conjunction";
     // Several sites use this code with different texts.
     QUERY_PLAN_READ_ONLY = "query_plan_read_only", InvalidPlan, "Query plan read only";
-    QUERY_PLAN_REDUCE_ASSIGNED_BOUND = "query_plan_reduce_assigned_bound", InvalidPlan, "a binding is declared as another kind or type than it has: a reduce assigns a visible binding, a match declares a visible value as a thing or attribute, or a dropped name comes back as another kind, or as a thing or attribute without the same types";
+    QUERY_PLAN_REDUCE_ASSIGNED_BOUND = "query_plan_reduce_assigned_bound", InvalidPlan, "a binding is declared as another kind or type than it has: a reduce assigns a visible binding, a match declares a visible value as a thing or attribute, or a dropped name comes back as another kind, or as a thing or attribute that states other types";
     QUERY_PLAN_REDUCE_DROPPED_BINDING = "query_plan_reduce_dropped_binding", InvalidPlan, "match cannot reuse a binding dropped by reduce";
     QUERY_PLAN_REDUCE_MISSING_INPUT = "query_plan_reduce_missing_input", InvalidPlan, "this reducer consumes an input binding";
     QUERY_PLAN_REDUCE_REQUIRES_GROUPS = "query_plan_reduce_requires_groups", InvalidPlan, "reducers undefined on empty streams require group bindings";

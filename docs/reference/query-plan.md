@@ -216,12 +216,12 @@ is still visible, an earlier reduce's output or group key included (`REP48`),
 and a later match may not declare a visible value binding as a thing or an
 attribute (`REP35`); both fail with `query_plan_reduce_assigned_bound`. A
 name bound again after it was dropped keeps its kind for the whole plan. A
-thing or attribute bound again states the types it had: a role player, a
-`has` owner or a function result bound again without `isa` is refused, since
-a name bound again must show its types. A value bound again is free in its
-value type. Anything else fails with `query_plan_reduce_assigned_bound`.
-TypeDB would accept another kind or other types there; the lowering reads one
-set of types per binding. A name bound only inside a negation (visible
+thing or attribute bound again that states types states the types it had;
+one bound again without stating types (a role player, a relation or a `has`
+owner without `isa`, a function result without a domain) keeps the types it
+had. A value bound again is free in its value type. Anything else fails with
+`query_plan_reduce_assigned_bound`. TypeDB would accept another kind or other
+types there; the lowering reads one set of types per binding. A name bound only inside a negation (visible
 neither before the match nor outside the `not`) is not a declaration:
 nothing is recorded or checked for it, and a binding outside the negation
 takes no type from it. The format does not model TypeDB's scope rules for
