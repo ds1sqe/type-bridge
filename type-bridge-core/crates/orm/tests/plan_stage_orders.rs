@@ -1028,10 +1028,11 @@ fn an_optional_stock_from_an_optional_price_still_builds() {
 }
 
 #[test]
-fn a_name_an_insert_bound_keeps_its_type_after_a_select_drops_it() {
+fn a_name_an_insert_bound_may_come_back_as_another_object_type() {
     // B-bay lists a new Pen: `match $store isa! store, has name $store_name;
     // $store_name == "B-bay"; insert $item isa item, has name "Pen"; select
-    // $store;`, then a match binds `$item` again.
+    // $store;`, then a match binds `$item` again. An entity stays an entity
+    // (fetched by `iid`), so TypeDB's other type is admitted and recorded.
     let declared = declared();
     let mut builder = PlanBuilder::new();
     let store = builder.exact(shop::entity("store"));
@@ -1070,9 +1071,16 @@ fn a_name_an_insert_bound_keeps_its_type_after_a_select_drops_it() {
         decode_query_plan(&serde_json::to_vec(&json).unwrap(), &declared)
             .map_err(|refusal| refusal.code().as_str().to_owned())
     };
+    let types = |plan: QueryPlan| {
+        plan.binding_types(pen)
+            .unwrap()
+            .iter()
+            .map(|t| t.label().as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
-        rematched("store", "entity").unwrap_err(),
-        "query_plan_reduce_assigned_bound"
+        types(rematched("store", "entity").unwrap()),
+        ["item", "store"]
     );
-    rematched("item", "entity").unwrap();
+    assert_eq!(types(rematched("item", "entity").unwrap()), ["item"]);
 }

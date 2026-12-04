@@ -2187,3 +2187,106 @@ fn collected_members_resolve_beside_each_row_only_when_named() {
         .collect();
     assert_eq!(selected, [3, 2]);
 }
+
+/// A page of friendships, each with the parties it links. `party` is
+/// abstract with `person` and `employee` below it: the parties' hydration
+/// plan matches them again after the window dropped them, narrowed to the
+/// concrete types it fetches, which the plan admits for an entity.
+#[test]
+fn a_page_of_friendships_collects_their_parties_of_every_subtype() {
+    use crate::match_request::SessionHandle;
+    let registry = Arc::new(DescriptorRegistry::new());
+    let identifier = OwnedAttributeDescriptor {
+        field_name: "identifier".to_owned(),
+        attr_name: "identifier".to_owned(),
+        value_type: ValueType::String,
+        annotations: vec![Annotation::Key],
+        is_optional: false,
+        is_ordered: false,
+        doc: None,
+        meta: Default::default(),
+    };
+    for (name, is_abstract, parent) in [
+        ("party", true, None),
+        ("person", false, Some("party")),
+        ("employee", false, Some("person")),
+    ] {
+        registry
+            .register_entity(EntityDescriptor {
+                type_name: name.into(),
+                is_abstract,
+                parent_type: parent.map(Into::into),
+                owned_attributes: vec![identifier.clone()],
+                doc: None,
+                meta: Default::default(),
+            })
+            .unwrap();
+    }
+    for (name, is_abstract, parent) in [
+        ("association", true, None),
+        ("friendship", false, Some("association")),
+    ] {
+        registry
+            .register_relation(RelationDescriptor {
+                type_name: name.into(),
+                is_abstract,
+                parent_type: parent.map(Into::into),
+                owned_attributes: vec![identifier.clone()],
+                roles: ["participant", "peer"]
+                    .into_iter()
+                    .map(|role| RoleDescriptor {
+                        role_name: role.into(),
+                        player_type_names: vec!["party".into()],
+                        ..Default::default()
+                    })
+                    .collect(),
+                doc: None,
+                meta: Default::default(),
+            })
+            .unwrap();
+    }
+    let session = SessionHandle::new(Arc::clone(&registry));
+    let friendship = session.exact("friendship").unwrap();
+    let party = session.subtypes("party").unwrap();
+    let request = session
+        .query(
+            session
+                .positional([friendship.one(), party.collect()])
+                .unwrap(),
+        )
+        .unwrap()
+        .where_predicate(
+            friendship
+                .role("participant")
+                .unwrap()
+                .connects(&party)
+                .unwrap(),
+        )
+        .unwrap()
+        .validate_page_by(
+            &friendship,
+            &[],
+            Window {
+                offset: 0,
+                limit: 16,
+            },
+            true,
+        )
+        .unwrap();
+    let stack =
+        crate::match_request::plan_adapter::adapt_match_request(&registry, &request).unwrap();
+    let statements = stack
+        .plans
+        .iter()
+        .map(|plan| {
+            let lowered = crate::query_plan_exec::lower(plan).unwrap();
+            type_bridge_core_lib::__internal::render(&lowered.query).unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        statements
+            .iter()
+            .any(|typeql| typeql.contains("isa! employee") && typeql.contains("isa! person")),
+        "{statements:?}"
+    );
+}

@@ -2586,13 +2586,14 @@ enum Declared<'a> {
 }
 
 /// Record a binding a stage declares while it is not visible: new, or a
-/// name a `select` or `reduce` dropped bound again. Its kind never changes,
-/// and a thing or attribute keeps one type set, since the lowering reads
-/// [`QueryPlan::binding_types`] plan-wide (a thing fetches as `iid($x)`, a
-/// value as `$x`): a thing or attribute bound again that states types
-/// states the same ones, and one that states none keeps the types it had.
-/// A value bound again as a value is free: no plan-wide table holds value
-/// types.
+/// name a `select` or `reduce` dropped bound again. Its category (object
+/// thing, attribute or value) never changes, since the lowering reads
+/// [`QueryPlan::binding_types`] plan-wide (an object fetches as `iid($x)`,
+/// an attribute or value as `$x`). An entity or relation bound again may
+/// state other types; the record becomes the union. An attribute bound
+/// again states the same type set, since its value type decodes the
+/// answer. A declaration that states no types keeps the record. A value
+/// bound again as a value is free: no plan-wide table holds value types.
 fn declare(
     binding: BindingId,
     declared: Declared<'_>,
@@ -2604,8 +2605,14 @@ fn declare(
         .filter(|domains| !domains.is_empty());
     let value = values.contains(&binding);
     let same = match &declared {
+        // Only an attribute set must match: its value type decodes the
+        // answer. Object sets never equal attribute sets, so this also
+        // keeps the category.
         Declared::Types(domains) => {
-            !value && earlier_types.is_none_or(|earlier| earlier == *domains)
+            !value
+                && earlier_types.is_none_or(|earlier| {
+                    !(has_attribute(earlier) || has_attribute(domains)) || earlier == *domains
+                })
         }
         Declared::Value => earlier_types.is_none(),
         Declared::Untyped => !value,
@@ -2618,7 +2625,10 @@ fn declare(
     }
     match declared {
         Declared::Types(domains) => {
-            binding_types.insert(binding, domains.clone());
+            binding_types
+                .entry(binding)
+                .or_default()
+                .extend(domains.iter().cloned());
         }
         Declared::Value => {
             values.insert(binding);
@@ -2626,6 +2636,10 @@ fn declare(
         Declared::Untyped => {}
     }
     Ok(())
+}
+
+fn has_attribute(types: &BTreeSet<TypeId>) -> bool {
+    types.iter().any(|id| id.kind() == TypeKind::Attribute)
 }
 
 fn validate_operand(
