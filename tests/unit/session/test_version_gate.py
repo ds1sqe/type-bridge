@@ -163,39 +163,33 @@ class TestErrorMessageContent:
 
     def test_window_message_contains_version_and_floor(self):
         """Out-of-window message names the rejected version and 3.14 floor."""
-        with pytest.raises(version.UnsupportedVersionError, match=r"3\.10\.4"):
+        with pytest.raises(version.UnsupportedVersionError, match=r"3\.10\.4") as caught:
             version.ensure_supported("3.14.0", "3.10.4")
-
-        try:
-            version.ensure_supported("3.14.0", "3.10.4")
-        except version.UnsupportedVersionError as exc:
-            msg = str(exc)
-            assert "3.14.0 or newer" in msg, f"Window missing from: {msg!r}"
-            assert "band 7" not in msg, f"Protocol number leaked: {msg!r}"
-            assert f"band {8}" not in msg, f"Protocol number leaked: {msg!r}"
-            assert "0.0.0" not in msg, f"Placeholder version in message: {msg!r}"
+        msg = str(caught.value)
+        assert "3.14.0 or newer" in msg, f"Window missing from: {msg!r}"
+        assert "band 7" not in msg, f"Protocol number leaked: {msg!r}"
+        assert f"band {8}" not in msg, f"Protocol number leaked: {msg!r}"
+        assert "0.0.0" not in msg, f"Placeholder version in message: {msg!r}"
 
     def test_retired_server_message_contains_both_versions_and_install(self):
         """Retired-server message should name both versions and 'install'."""
-        try:
+        with pytest.raises(version.UnsupportedVersionError) as caught:
             version.ensure_supported("3.14.0", RETIRED_SERVER_VERSION)
-        except version.UnsupportedVersionError as exc:
-            msg = str(exc)
-            assert "3.14.0 or newer" in msg, f"Window missing from: {msg!r}"
-            assert RETIRED_SERVER_VERSION in msg, f"Server version missing from: {msg!r}"
-            assert "install" in msg.lower(), f"'install' hint missing from: {msg!r}"
-            assert "band 7" not in msg, f"Protocol number leaked: {msg!r}"
-            assert f"band {8}" not in msg, f"Protocol number leaked: {msg!r}"
-            assert "0.0.0" not in msg, f"Placeholder version in message: {msg!r}"
+        msg = str(caught.value)
+        assert "3.14.0 or newer" in msg, f"Window missing from: {msg!r}"
+        assert RETIRED_SERVER_VERSION in msg, f"Server version missing from: {msg!r}"
+        assert "install" in msg.lower(), f"'install' hint missing from: {msg!r}"
+        assert "band 7" not in msg, f"Protocol number leaked: {msg!r}"
+        assert f"band {8}" not in msg, f"Protocol number leaked: {msg!r}"
+        assert "0.0.0" not in msg, f"Placeholder version in message: {msg!r}"
 
     def test_window_message_no_protocol_numbers(self):
         """Ancient-version message must not expose raw band numbers."""
-        try:
+        with pytest.raises(version.UnsupportedVersionError) as caught:
             version.ensure_supported("3.14.0", "2.9.0")
-        except version.UnsupportedVersionError as exc:
-            msg = str(exc)
-            assert "band 7" not in msg
-            assert f"band {8}" not in msg
+        msg = str(caught.value)
+        assert "band 7" not in msg
+        assert f"band {8}" not in msg
 
 
 # ---------------------------------------------------------------------------
