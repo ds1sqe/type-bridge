@@ -625,6 +625,66 @@ fn a_name_the_select_dropped_keeps_its_kind_and_type() {
     );
 }
 
+/// `$listing links (seller: $player)`: no type set follows for `$player`.
+fn sold_by(player: u64) -> serde_json::Value {
+    serde_json::json!({
+        "kind": "links", "relation": 0,
+        "relation_id": {"kind": "relation", "label": "listing"},
+        "players": [{"player": player, "role": {"declaring_relation": "listing", "label": "seller"}}],
+    })
+}
+
+#[test]
+fn a_dropped_name_bound_again_without_its_types_is_refused() {
+    // P2: after the reduce, `$listing links (seller: $item)` binds the item's
+    // name again with no `isa`; nothing shows it is still an item, so a later
+    // `$item isa! store` cannot widen it to `{item, store}` either (P2b).
+    let refusal = shelf_edited(|json| {
+        json["pipeline"][2]["patterns"]
+            .as_array_mut()
+            .unwrap()
+            .push(sold_by(2));
+    })
+    .unwrap_err();
+    assert_eq!(refusal, "query_plan_reduce_assigned_bound");
+    // P3: `select $listing, $listing_stock_2` drops the cheapest price, a
+    // reduce's value; a match binds its name again as the seller.
+    let refusal = shelf_edited(|json| {
+        let pipeline = json["pipeline"].as_array_mut().unwrap();
+        pipeline.insert(3, serde_json::json!({"kind": "select", "bindings": [0, 7]}));
+        pipeline.insert(
+            4,
+            serde_json::json!({"kind": "match", "patterns": [sold_by(6)]}),
+        );
+        let capabilities = json["required_capabilities"].as_array_mut().unwrap();
+        capabilities.push("query.stage.select".into());
+        capabilities.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+    })
+    .unwrap_err();
+    assert_eq!(refusal, "query_plan_reduce_assigned_bound");
+    // In a negation the item's name bound again as an item is still the
+    // same binding: `not { $item isa! item; $listing links (product:
+    // $item); }`.
+    let plan = shelf_edited(|json| {
+        json["pipeline"][2]["patterns"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"kind": "not", "patterns": an_item(2)}));
+        let capabilities = json["required_capabilities"].as_array_mut().unwrap();
+        capabilities.push("query.pattern.negation".into());
+        capabilities.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+    })
+    .unwrap();
+    let statement = explain(&plan).unwrap().statements.remove(0);
+    assert!(
+        statement.contains(
+            "match $listing has stock $listing_stock_2; not { $item isa! item; \n \
+             $listing isa! listing, links (product: $item); \n}; sort"
+        ),
+        "{statement}"
+    );
+}
+
 /// Coke or Pen, each with its listing where it has one and B-bay, the
 /// listing and the store each matched in a `try` or not, then `write`:
 /// `match $item isa! item, has name $item_name; { $item_name == "Coke"; }

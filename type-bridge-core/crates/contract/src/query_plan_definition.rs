@@ -1746,26 +1746,30 @@ fn validate_stages(
                             .entry(*binding)
                             .or_default()
                             .extend(domains.iter().cloned());
-                    } else {
-                        declare(
-                            *binding,
-                            Declared::Types(domains),
-                            binding_types,
-                            &mut value_types,
-                        )?;
                     }
                 }
-                for (binding, domain) in &scalar_types {
-                    if !carried.contains(binding)
-                        && types.get(binding).is_none_or(BTreeSet::is_empty)
-                    {
-                        declare(
-                            *binding,
-                            Declared::Value(Some(*domain)),
-                            binding_types,
-                            &mut value_types,
-                        )?;
+                // Every binding the match declares while it is not visible,
+                // at any depth, a negation's own included.
+                let mut negated = BTreeMap::new();
+                negated_types(&index, &reads, &types, &mut negated)?;
+                for pattern in patterns {
+                    if let Pattern::Let { binding, .. } = pattern {
+                        produced.insert(*binding);
                     }
+                }
+                for binding in produced.difference(&carried) {
+                    let declared = match types
+                        .get(binding)
+                        .or_else(|| negated.get(binding))
+                        .filter(|domains| !domains.is_empty())
+                    {
+                        Some(domains) => Declared::Types(domains),
+                        None => match scalar_types.get(binding) {
+                            Some(domain) => Declared::Value(Some(*domain)),
+                            None => Declared::Untyped,
+                        },
+                    };
+                    declare(*binding, declared, binding_types, &mut value_types)?;
                 }
             }
             Stage::Insert { things } | Stage::Put { things, .. } => {
@@ -2579,19 +2583,22 @@ fn reduced_scalar_types(
     Ok(())
 }
 
-/// How a stage declares a binding: a thing or attribute of these types, or
-/// a value of this type.
+/// How a stage declares a binding: a thing or attribute of these types, a
+/// value of this type, or a thing no type set follows from (a role player
+/// or a function result with no `isa`).
 enum Declared<'a> {
     Types(&'a BTreeSet<TypeId>),
     Value(Option<ValueTypeTag>),
+    Untyped,
 }
 
 /// Record a binding a stage declares while it is not visible: new, or a
 /// name a `select` or `reduce` dropped bound again. A binding has one kind
-/// and one type for the whole plan, since the lowering reads
-/// [`QueryPlan::binding_types`] plan-wide (a thing fetches as `iid($x)`, a
-/// value as `$x`): a name bound again takes the same thing or attribute
-/// types, or the same value type, as before.
+/// for the whole plan, and a thing or attribute one type set, since the
+/// lowering reads [`QueryPlan::binding_types`] plan-wide (a thing fetches
+/// as `iid($x)`, a value as `$x`): a thing or attribute bound again
+/// declares the same types as before, and one declared with none cannot be
+/// shown to be the same binding.
 fn declare(
     binding: BindingId,
     declared: Declared<'_>,
@@ -2601,17 +2608,15 @@ fn declare(
     let earlier_types = binding_types
         .get(&binding)
         .filter(|domains| !domains.is_empty());
+    let value = value_types.get(&binding);
     let same = match &declared {
         Declared::Types(domains) => {
-            !value_types.contains_key(&binding)
-                && earlier_types.is_none_or(|earlier| earlier == *domains)
+            value.is_none() && earlier_types.is_none_or(|earlier| earlier == *domains)
         }
         Declared::Value(domain) => {
-            earlier_types.is_none()
-                && value_types
-                    .get(&binding)
-                    .is_none_or(|earlier| earlier == domain)
+            earlier_types.is_none() && value.is_none_or(|earlier| earlier == domain)
         }
+        Declared::Untyped => earlier_types.is_none() && value.is_none(),
     };
     if !same {
         return Err(invalid(
@@ -2625,6 +2630,39 @@ fn declare(
         }
         Declared::Value(domain) => {
             value_types.insert(binding, domain);
+        }
+        Declared::Untyped => {}
+    }
+    Ok(())
+}
+
+/// The types a binding local to a negation in `patterns` takes, at any
+/// depth, as `pattern_types` gives a visible one.
+fn negated_types(
+    index: &SchemaIndex<'_>,
+    patterns: &[QueryPattern],
+    outer: &BTreeMap<BindingId, BTreeSet<TypeId>>,
+    negated: &mut BTreeMap<BindingId, BTreeSet<TypeId>>,
+) -> Result<(), Diagnostic> {
+    for pattern in patterns {
+        match pattern {
+            QueryPattern::Not { patterns } => {
+                let mut local = outer.clone();
+                for pattern in patterns {
+                    index.pattern_types(pattern, &mut local)?;
+                }
+                negated_types(index, patterns, &local, negated)?;
+                for (binding, domains) in local {
+                    negated.entry(binding).or_insert(domains);
+                }
+            }
+            QueryPattern::Try { patterns } => negated_types(index, patterns, outer, negated)?,
+            QueryPattern::Or { branches } => {
+                for branch in branches {
+                    negated_types(index, branch, outer, negated)?;
+                }
+            }
+            _ => {}
         }
     }
     Ok(())
