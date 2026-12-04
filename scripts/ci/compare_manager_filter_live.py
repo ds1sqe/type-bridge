@@ -29,7 +29,9 @@ SCHEMA_RELATIVE = "tests/contracts/sdk_conformance/models/schema.yaml"
 JOURNEY_RELATIVE = "tests/contracts/sdk_conformance/models/journey.json"
 PROVIDER_RELATIVE = "tests/contracts/sdk_conformance/models/provider.tql"
 # Filter-terminal explanations carry plan-shape fingerprints, which cover the
-# profile's managed semantics, so they are pinned per semantic profile.
+# profile's managed semantics, so they are pinned per semantic profile. Their
+# statements spell optional write blocks for the connected server; they are
+# recorded on the tested server, TypeDB 3.16 (see the models suite README).
 EXPLANATIONS_RELATIVE = "tests/contracts/sdk_conformance/models/manager-filter-explanations.json"
 EXPLANATIONS_FORMAT = "typebridge.manager-filter-explanations/v1"
 EXPLAINED_TERMINALS = frozenset({"all", "count", "delete", "exists", "first", "update"})

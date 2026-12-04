@@ -87,6 +87,17 @@ borrowed transaction lifecycle. One public four-target CLI transaction owns
 `field_name_identity` artifact, including compatibility lookup spellings that
 are intentionally not a Rust-only generated API.
 
+## Manager-filter explanations
+
+`manager-filter-explanations.json` pins, per semantic profile, the explain
+output of the six filter terminals that every binding's Manager-filter report
+must match byte for byte. Explain spells an optional write block for the
+connected server (`try { .. }` on TypeDB 3.14, `if { isset .. } then { .. }`
+on 3.15 and newer), so these explanations are recorded on the tested server,
+TypeDB 3.16; a models run against 3.14 fails this one comparison. Refresh
+them from the reports of a models run against 3.16 when an explanation
+changes on purpose.
+
 ## Deterministic proof fragments
 
 Each binding has exactly two fragment producers. Its generated-package
