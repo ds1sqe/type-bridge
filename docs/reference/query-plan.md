@@ -215,11 +215,12 @@ binding and read that binding instead. A reduce may not assign a binding that
 is still visible, an earlier reduce's output or group key included (`REP48`),
 and a later match may not declare a visible value binding as a thing or an
 attribute (`REP35`); both fail with `query_plan_reduce_assigned_bound`. A
-binding has one kind and one type for the whole plan: a dropped name bound
-again takes the same thing or attribute types, or the same value type, as
-before, or the plan fails with `query_plan_reduce_assigned_bound`. TypeDB
-would accept another kind there; the lowering reads one set of types per
-binding. These refusals hold in every order, each for TypeDB's reason:
+dropped name bound again keeps its kind for the whole plan: a thing or
+attribute bound again declares the same types as before (a role player or a
+function result with no `isa` declares none and is refused), and a value
+bound again is a value of any type. Anything else fails with
+`query_plan_reduce_assigned_bound`. TypeDB would accept another kind or other
+types there; the lowering reads one set of types per binding. These refusals hold in every order, each for TypeDB's reason:
 
 | Code | Reason |
 | --- | --- |
