@@ -805,8 +805,8 @@ async fn projected_batch_all_operations_domains_roles_and_mixed_players_live() {
 
 /// Provider calls one counted connection observed.
 #[derive(Debug, Default)]
-struct DispatchLog {
-    statements: Vec<String>,
+pub(super) struct DispatchLog {
+    pub(super) statements: Vec<String>,
     /// `(query source, given rows)` per `given` query, in order.
     given_queries: Vec<(String, usize)>,
     opened: Vec<TxType>,
@@ -1120,7 +1120,7 @@ async fn counted_fixture(
     Some((database, counted, installed, ids, log))
 }
 
-async fn counted_connection(
+pub(super) async fn counted_connection(
     database: &Database,
     literal: bool,
 ) -> (Database, Arc<Mutex<DispatchLog>>) {

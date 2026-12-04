@@ -1,5 +1,6 @@
 //! The shop: stores list items, each listing with its stock. Shared by the
-//! plan stage-order lowering tests and the live shelf test.
+//! plan stage-order and write-block lowering tests, the live shelf test and
+//! the live optional write block stories.
 #![allow(dead_code)]
 
 use type_bridge_contract::capability::CapabilitySet;

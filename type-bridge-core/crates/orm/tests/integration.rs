@@ -6,3 +6,5 @@ mod common;
 mod core;
 #[path = "support/internal.rs"]
 mod internal;
+#[path = "support/plan_shop.rs"]
+mod plan_shop;

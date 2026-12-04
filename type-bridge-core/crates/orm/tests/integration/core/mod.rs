@@ -5,6 +5,7 @@ mod filters;
 mod migration_assertion_v2;
 mod multivalue_attributes;
 mod mutations;
+mod optional_write_blocks;
 mod projected_batch_executor;
 mod relation_roles;
 mod relations;

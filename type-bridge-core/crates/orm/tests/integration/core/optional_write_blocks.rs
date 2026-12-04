@@ -1,0 +1,435 @@
+//! The shop's optional writes on a live server, the rows that took TypeDB
+//! 3.16.0-rc0 down while the library spelled every optional write block
+//! `try`: an optional block whose two thing variables are both optional,
+//! the first bound and the second empty in some row. The library spells it
+//! `try { .. }` for TypeDB 3.14 and `if { isset .. } then { .. }` for 3.15
+//! and newer; each story runs on either line (`TYPEDB_ADDRESS` /
+//! `TYPEDB_HTTP_PORT`) and asserts the same stored data.
+
+use type_bridge_contract::fingerprint::SemanticProfileId;
+use type_bridge_contract::migration_assertion::{
+    AssertionBinding, AssertionRolePlayer, BindingId, QueryVariable, ValueComparator,
+};
+use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
+use type_bridge_contract::query_plan::{
+    DeleteItem, Operation, Pattern, PlanSpec, QueryOperand, QueryOutput, QueryPattern, QueryPlan,
+    Stage, WriteReturns,
+};
+use type_bridge_contract::schema::DocumentId;
+use type_bridge_contract::value::{CanonicalString, CanonicalValue};
+use type_bridge_orm::_dynamic::DynamicAttributeMap;
+use type_bridge_orm::_entity::{OwnedAttributeInfo, TypeBridgeEntity};
+use type_bridge_orm::_manager::{DynamicEntityManager, EntityManager};
+use type_bridge_orm::session::backend::QueryResult;
+use type_bridge_orm::session::staged::{PlanAnswer, TransactionOptions};
+use type_bridge_orm::{AttributeValue, Database, InstalledRuntimeProjection, TxType};
+use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
+
+use super::projected_batch_executor::counted_connection;
+use crate::common::rust_binding::setup_db;
+use crate::plan_shop as shop;
+
+/// A fresh shop database with `seed` written.
+async fn shop_with(seed: &str) -> Database {
+    let database = setup_db().await;
+    database.delete_database().await.unwrap();
+    database.create_database().await.unwrap();
+    database
+        .execute_raw(shop::SCHEMA_TYPEQL, TxType::Schema)
+        .await
+        .unwrap();
+    database.execute_raw(seed, TxType::Write).await.unwrap();
+    database
+}
+
+/// True when the server takes `if { isset .. }` write blocks (3.15+).
+fn spells_if(database: &Database) -> bool {
+    let version = database
+        .server_version()
+        .expect("the live server reports its version");
+    version.major > 3 || (version.major == 3 && version.minor >= 15)
+}
+
+/// The optional write blocks of `statement` are spelled for the server.
+fn spelled_for_server(database: &Database, statement: &str) {
+    let write_try = ["insert try", "delete try", "update try", "put try"]
+        .iter()
+        .any(|stage| statement.contains(stage));
+    if spells_if(database) {
+        assert!(statement.contains("if { isset "), "{statement}");
+        assert!(!write_try, "{statement}");
+    } else {
+        assert!(write_try, "{statement}");
+        assert!(!statement.contains("isset"), "{statement}");
+    }
+}
+
+async fn count(database: &Database, query: &str) -> usize {
+    match database.execute_raw(query, TxType::Read).await.unwrap() {
+        QueryResult::Rows(rows) => rows.len(),
+        other => panic!("expected rows, got {other:?}"),
+    }
+}
+
+fn shop_projection() -> InstalledRuntimeProjection {
+    let documents =
+        SchemaDocumentSet::parse([(DocumentId::new("shop.yaml").unwrap(), shop::SOURCE)]).unwrap();
+    let resolved = resolve(
+        &normalize_documents(&documents).unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+    )
+    .unwrap();
+    InstalledRuntimeProjection::try_new(
+        project(
+            &resolved,
+            BindingTarget::Rust,
+            &ProjectionConfig::rust(),
+            &[ProjectionHandler::rust_v1()],
+            &[],
+        )
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+/// An item whose update names only the fields it sets.
+struct Item {
+    iid: Option<String>,
+    fields: Vec<(&'static str, AttributeValue)>,
+}
+
+impl TypeBridgeEntity for Item {
+    const TYPE_NAME: &'static str = "item";
+    fn owned_attributes() -> &'static [OwnedAttributeInfo] {
+        &[]
+    }
+    fn iid(&self) -> Option<&str> {
+        self.iid.as_deref()
+    }
+    fn set_iid(&mut self, iid: String) {
+        self.iid = Some(iid);
+    }
+    fn to_attribute_values(&self) -> Vec<(&'static str, AttributeValue)> {
+        self.fields.clone()
+    }
+    fn from_document(
+        document: &serde_json::Map<String, serde_json::Value>,
+    ) -> type_bridge_orm::Result<Self> {
+        let mut fields = Vec::new();
+        if let Some(serde_json::Value::String(name)) = document.get("name") {
+            fields.push(("name", AttributeValue::String(name.clone())));
+        }
+        if let Some(price) = document.get("price").and_then(serde_json::Value::as_i64) {
+            fields.push(("price", AttributeValue::Long(price)));
+        }
+        Ok(Self { iid: None, fields })
+    }
+}
+
+const COKE_AND_GIFT_CARD: &str = r#"insert
+$coke isa item, has name "Coke", has price 19;
+$gift isa item, has name "Gift card";"#;
+
+fn priced(name: &str, price: i64) -> String {
+    format!(r#"match $i isa item, has name "{name}", has price {price}; select $i;"#)
+}
+
+fn unpriced(name: &str) -> String {
+    format!(r#"match $i isa item, has name "{name}"; not {{ $i has price $p; }}; select $i;"#)
+}
+
+/// The gift card gets its first price in the same `update_many` as a Coke
+/// row that sets nothing: the gift card's old price, which the update
+/// clears, is absent on a present owner, and Coke's row has no owner.
+#[tokio::test]
+#[ignore = "requires a live TypeDB server"]
+async fn the_gift_card_gets_a_price_while_coke_keeps_its_own_live() {
+    let _guard = crate::common::integration_test_guard().await;
+    let database = shop_with("insert $bay isa store, has name \"B-bay\";").await;
+    let installed = shop_projection();
+    let registry = installed.manager_registry().unwrap();
+    let items = DynamicEntityManager::from_registry(
+        &database,
+        registry.clone(),
+        registry.entity("item").unwrap(),
+    );
+    let seeded = items
+        .insert_many(&[
+            vec![
+                ("name".into(), AttributeValue::String("Coke".into())),
+                ("price".into(), AttributeValue::Long(19)),
+            ],
+            vec![("name".into(), AttributeValue::String("Gift card".into()))],
+        ])
+        .await
+        .unwrap();
+    let (coke, gift) = (seeded[0].clone(), seeded[1].clone());
+    let (counted, log) = counted_connection(&database, false).await;
+    let typed = EntityManager::<Item>::from_registry(&counted, registry.clone()).unwrap();
+
+    typed
+        .update_many(&[
+            Item {
+                iid: Some(gift),
+                fields: vec![("price", AttributeValue::Long(5))],
+            },
+            Item {
+                iid: Some(coke),
+                fields: vec![],
+            },
+        ])
+        .await
+        .unwrap();
+
+    let statements = log.lock().unwrap().statements.clone();
+    assert_eq!(statements.len(), 1, "{statements:?}");
+    spelled_for_server(&database, &statements[0]);
+    assert_eq!(count(&database, &priced("Gift card", 5)).await, 1);
+    assert_eq!(count(&database, &priced("Coke", 19)).await, 1);
+    assert_eq!(count(&database, "match $p isa price; select $p;").await, 2);
+    database.delete_database().await.unwrap();
+}
+
+/// Coke's price changes and a new Pen with no price is put in the same
+/// `put_many`.
+#[tokio::test]
+#[ignore = "requires a live TypeDB server"]
+async fn coke_is_repriced_and_a_pen_without_a_price_is_put_live() {
+    let _guard = crate::common::integration_test_guard().await;
+    let database = shop_with(COKE_AND_GIFT_CARD).await;
+    let installed = shop_projection();
+    let registry = installed.manager_registry().unwrap();
+    let (counted, log) = counted_connection(&database, false).await;
+    let items = DynamicEntityManager::from_registry(
+        &counted,
+        registry.clone(),
+        registry.entity("item").unwrap(),
+    );
+    let rows: Vec<DynamicAttributeMap> = vec![
+        vec![
+            ("name".into(), AttributeValue::String("Coke".into())),
+            ("price".into(), AttributeValue::Long(21)),
+        ],
+        vec![("name".into(), AttributeValue::String("Pen".into()))],
+    ];
+
+    let iids = items.put_many(&rows).await.unwrap();
+
+    assert_eq!(iids.len(), 2);
+    let statements = log.lock().unwrap().statements.clone();
+    assert_eq!(statements.len(), 1, "{statements:?}");
+    spelled_for_server(&database, &statements[0]);
+    assert_eq!(count(&database, &priced("Coke", 21)).await, 1);
+    assert_eq!(count(&database, &unpriced("Pen")).await, 1);
+    assert_eq!(count(&database, &unpriced("Gift card")).await, 1);
+    assert_eq!(count(&database, "match $p isa price; select $p;").await, 1);
+    database.delete_database().await.unwrap();
+}
+
+/// Runs `plan` in one write transaction; answers the rows it matched.
+async fn write(database: &Database, plan: &QueryPlan) -> u64 {
+    let mut tx = database.transaction(TransactionOptions::default());
+    let answer = tx.stage_plan(plan).unwrap();
+    tx.commit().await.unwrap();
+    match *answer.get().unwrap() {
+        PlanAnswer::Matched(rows) => rows,
+        ref other => panic!("expected a matched count, got {other:?}"),
+    }
+}
+
+const SELLERS: &str = "match $l isa listing, links (seller: $s); select $l;";
+const BAY_SELLS_COKE: &str = r#"match $l isa listing, links (seller: $s, product: $i);
+$s has name "B-bay"; $i has name "Coke"; select $l;"#;
+
+/// B-bay takes over Coke's listing, which has no seller yet, while Pen has
+/// no listing: the listing and B-bay are both matched in a `try`. Without
+/// B-bay, Coke's row has the listing and no store and Pen's row neither;
+/// nothing is written. Once B-bay opens, Coke's listing is B-bay's, then
+/// B-bay stops selling it.
+#[tokio::test]
+#[ignore = "requires a live TypeDB server"]
+async fn bay_takes_over_coke_only_once_it_opens_live() {
+    let _guard = crate::common::integration_test_guard().await;
+    let database = shop_with(
+        r#"insert
+$coke isa item, has name "Coke", has price 19; $pen isa item, has name "Pen";
+$l isa listing, links (product: $coke);"#,
+    )
+    .await;
+    let sells = shop::bay_takes_over(true, true, shop::bay_sells()).unwrap();
+    let stops = shop::bay_takes_over(true, true, shop::bay_stops_selling()).unwrap();
+
+    assert_eq!(write(&database, &sells).await, 2);
+    assert_eq!(write(&database, &stops).await, 2);
+    assert_eq!(count(&database, SELLERS).await, 0);
+
+    database
+        .execute_raw(r#"insert $bay isa store, has name "B-bay";"#, TxType::Write)
+        .await
+        .unwrap();
+    assert_eq!(write(&database, &sells).await, 2);
+    assert_eq!(count(&database, SELLERS).await, 1);
+    assert_eq!(count(&database, BAY_SELLS_COKE).await, 1);
+    assert_eq!(write(&database, &stops).await, 2);
+    assert_eq!(count(&database, SELLERS).await, 0);
+    assert_eq!(
+        count(
+            &database,
+            "match $l isa listing, links (product: $i); select $l;"
+        )
+        .await,
+        1
+    );
+    database.delete_database().await.unwrap();
+}
+
+/// Coke or Pen, its listing where it has one, then that listing's stock
+/// where it has one, then `delete`: `match $item isa! item, has name
+/// $item_name; { $item_name == "Coke"; } or { $item_name == "Pen"; }; try
+/// { $listing isa! listing, links (product: $item); }; match try {
+/// $listing has stock $listing_stock; }; delete ..;`.
+fn listing_stock_deleted(delete: DeleteItem) -> QueryPlan {
+    let id = |n: u16| BindingId::new(n).unwrap();
+    let (item, item_name, listing, listing_stock) = (id(0), id(1), id(2), id(3));
+    let named = |name: &str| QueryPattern::Value {
+        comparator: ValueComparator::Equal,
+        left: shop::value(item_name),
+        right: QueryOperand::Literal {
+            value: CanonicalValue::String(CanonicalString::new(name).unwrap()),
+        },
+    };
+    let first: Vec<Pattern> = vec![
+        QueryPattern::Isa {
+            binding: item,
+            include_subtypes: false,
+            type_id: shop::entity("item"),
+        }
+        .into(),
+        QueryPattern::Has {
+            owner: item,
+            attribute: item_name,
+            attribute_id: shop::attribute("name"),
+        }
+        .into(),
+        QueryPattern::Or {
+            branches: vec![vec![named("Coke")], vec![named("Pen")]],
+        }
+        .into(),
+        QueryPattern::Try {
+            patterns: vec![
+                QueryPattern::Isa {
+                    binding: listing,
+                    include_subtypes: false,
+                    type_id: shop::listing_type(),
+                },
+                QueryPattern::Links {
+                    relation: listing,
+                    relation_id: shop::listing_type(),
+                    include_subtypes: false,
+                    players: vec![AssertionRolePlayer::new(shop::role("product"), item)],
+                },
+            ],
+        }
+        .into(),
+    ];
+    let second: Vec<Pattern> = vec![
+        QueryPattern::Try {
+            patterns: vec![QueryPattern::Has {
+                owner: listing,
+                attribute: listing_stock,
+                attribute_id: shop::attribute("stock"),
+            }],
+        }
+        .into(),
+    ];
+    let declared = shop::declared();
+    let spec = PlanSpec {
+        bindings: ["item", "item_name", "listing", "listing_stock"]
+            .iter()
+            .enumerate()
+            .map(|(n, name)| {
+                AssertionBinding::new(
+                    id(u16::try_from(n).unwrap()),
+                    QueryVariable::new(*name).unwrap(),
+                )
+            })
+            .collect(),
+        inputs: vec![],
+        given_rows: None,
+        operation: Operation::Write {
+            returns: WriteReturns::Matched,
+        },
+        pipeline: vec![
+            Stage::Match { patterns: first },
+            Stage::Match { patterns: second },
+            Stage::Delete {
+                items: vec![delete],
+            },
+        ],
+        output: QueryOutput::Rows { columns: vec![] },
+        managed_semantics: shop::semantics(&declared),
+        functions: vec![],
+    };
+    QueryPlan::new(spec, &declared).unwrap()
+}
+
+const STOCKED: &str = "match $l isa listing, has stock $k; select $l;";
+
+/// Coke's listing has no stock and Pen has no listing: deleting the
+/// listing's stock value, or clearing its stock, finds nothing to delete.
+/// Once Pen is listed with stock 4, each removes that stock and leaves the
+/// unrelated Chips listing's stock.
+#[tokio::test]
+#[ignore = "requires a live TypeDB server"]
+async fn a_listing_without_stock_loses_nothing_and_pens_stock_goes_live() {
+    let _guard = crate::common::integration_test_guard().await;
+    let listing = BindingId::new(2).unwrap();
+    let deletes = [
+        DeleteItem::HasValue {
+            optional: true,
+            owner: listing,
+            field: shop::stock(),
+            value: BindingId::new(3).unwrap(),
+        },
+        DeleteItem::Has {
+            optional: true,
+            owner: listing,
+            field: shop::stock(),
+        },
+    ];
+    for delete in deletes {
+        let database = shop_with(
+            r#"insert
+$coke isa item, has name "Coke", has price 19; $pen isa item, has name "Pen";
+$chips isa item, has name "Chips", has price 25;
+$l1 isa listing, links (product: $coke); $l2 isa listing, links (product: $chips), has stock 3;"#,
+        )
+        .await;
+        let plan = listing_stock_deleted(delete.clone());
+
+        assert_eq!(write(&database, &plan).await, 2, "{delete:?}");
+        assert_eq!(count(&database, STOCKED).await, 1, "{delete:?}");
+        assert_eq!(
+            count(&database, "match $l isa listing; select $l;").await,
+            2
+        );
+
+        database
+            .execute_raw(
+                r#"match $pen isa item, has name "Pen";
+insert $l isa listing, links (product: $pen), has stock 4;"#,
+                TxType::Write,
+            )
+            .await
+            .unwrap();
+        assert_eq!(count(&database, STOCKED).await, 2);
+        assert_eq!(write(&database, &plan).await, 2, "{delete:?}");
+        assert_eq!(count(&database, STOCKED).await, 1, "{delete:?}");
+        assert_eq!(
+            count(&database, "match $l isa listing, has stock 3; select $l;").await,
+            1,
+            "{delete:?}"
+        );
+        database.delete_database().await.unwrap();
+    }
+}
