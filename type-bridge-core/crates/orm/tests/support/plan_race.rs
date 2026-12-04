@@ -682,6 +682,55 @@ pub fn void_purchases(
     )
 }
 
+/// Name the one account as buyer on each item's purchase, where the item
+/// has one. The purchase is optional, so the attach is an `optional` item;
+/// the plan without the flag is refused.
+pub fn name_the_buyer(
+    optional: bool,
+) -> Result<QueryPlan, type_bridge_contract::diagnostic::Diagnostic> {
+    use type_bridge_contract::migration_assertion::AssertionRolePlayer;
+    QueryPlan::new(
+        spec(
+            &["purchase", "item", "buyer"],
+            vec![
+                Stage::Match {
+                    patterns: vec![
+                        isa(1, entity("item")),
+                        isa(2, entity("account")),
+                        QueryPattern::Try {
+                            patterns: vec![
+                                QueryPattern::Isa {
+                                    binding: id(0),
+                                    include_subtypes: false,
+                                    type_id: purchase_type(),
+                                },
+                                QueryPattern::Links {
+                                    relation: id(0),
+                                    relation_id: purchase_type(),
+                                    include_subtypes: false,
+                                    players: vec![AssertionRolePlayer::new(role("item"), id(1))],
+                                },
+                            ],
+                        }
+                        .into(),
+                    ],
+                },
+                Stage::Attach {
+                    items: vec![AttachItem::Links {
+                        optional,
+                        relation: id(0),
+                        role: role("buyer"),
+                        player: id(2),
+                    }],
+                },
+            ],
+            MATCHED,
+            vec![],
+        ),
+        &schema(),
+    )
+}
+
 /// Read item stock with one read operation.
 pub fn stock_read(operation: Operation) -> QueryPlan {
     QueryPlan::new(

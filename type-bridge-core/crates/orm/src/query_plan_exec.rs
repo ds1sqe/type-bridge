@@ -3867,6 +3867,19 @@ mod tests {
     }
 
     #[test]
+    fn attaching_a_player_to_an_optional_relation_lowers_to_the_insert_write_block() {
+        assert_same_ast(
+            &typeql(&race::name_the_buyer(true).unwrap()).0,
+            "match $item isa! item; $buyer isa! account;
+             try { $purchase isa! purchase, links (item: $item); };
+             insert try { $purchase links (buyer: $buyer); };
+             reduce $PlanCount = count;",
+        );
+        let refusal = race::name_the_buyer(false).unwrap_err();
+        assert_eq!(refusal.code().as_str(), "query_plan_write_unbound_target");
+    }
+
+    #[test]
     fn attach_lowers_to_an_insert_over_bound_variables() {
         assert_same_ast(
             &typeql(&race::attach_on_call()).0,

@@ -1883,7 +1883,7 @@ fn validate_stages(
                             player,
                             optional: allow_absent,
                         } => {
-                            bound(*relation, &mandatory)?;
+                            bound_item(*relation, *allow_absent, &mandatory, &optional)?;
                             bound_item(*player, *allow_absent, &mandatory, &optional)?;
                             index.role(*relation, role, *player, &types)?;
                         }
