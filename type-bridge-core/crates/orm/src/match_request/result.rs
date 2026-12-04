@@ -305,9 +305,11 @@ impl MatchRow {
 pub enum ReducedValue {
     /// A lossless count; zero on an empty ungrouped stream.
     Count(u64),
-    /// An integer-domain result; absent only on an empty ungrouped stream.
+    /// An integer-domain result; `None` from min, max, mean,
+    /// median or std when no input value reaches it, never from sum.
     Long(Option<i64>),
-    /// A double-domain result; absent only on an empty ungrouped stream.
+    /// A double-domain result; `None` from min, max, mean,
+    /// median or std when no input value reaches it, never from sum.
     Double(Option<f64>),
 }
 

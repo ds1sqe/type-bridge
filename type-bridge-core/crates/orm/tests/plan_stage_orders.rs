@@ -111,3 +111,50 @@ fn listings_group_by_a_price_that_may_be_absent() {
         ),
     );
 }
+
+#[test]
+fn per_listing_the_cheapest_price_may_be_absent_but_the_total_and_count_may_not() {
+    // Only items with a price are matched, so every listing has one; TypeDB
+    // still types min optional per group, and sum and count present.
+    let declared = declared();
+    let Shelf {
+        mut plan,
+        listing,
+        price,
+        ..
+    } = bay_listings(false, false);
+    let outputs = plan.reduce(
+        vec![listing],
+        &[
+            (Reducer::Min, Some(price)),
+            (Reducer::Sum, Some(price)),
+            (Reducer::Count, None),
+        ],
+    );
+    let [cheapest, total, items] = outputs[..] else {
+        panic!("three outputs")
+    };
+    plan.returning(vec![listing, cheapest, total, items]);
+    let plan = plan.build(&declared, semantics(&declared)).unwrap();
+    assert!(plan.output_is_optional(cheapest));
+    assert!(!plan.output_is_optional(total));
+    assert!(!plan.output_is_optional(items));
+}
+
+#[test]
+fn restocking_from_the_cheapest_price_needs_an_optional_write() {
+    // TypeDB refuses `reduce $low = min($price) groupby $listing; update
+    // $listing has stock $low;` (REP252: the optional `$low` outside an
+    // optional block), though every listing here has a price.
+    let declared = declared();
+    let Shelf {
+        mut plan,
+        listing,
+        price,
+        ..
+    } = bay_listings(true, false);
+    let cheapest = plan.reduce(vec![listing], &[(Reducer::Min, Some(price))])[0];
+    plan.update(listing, shop::stock(), shop::value(cheapest));
+    let refusal = plan.build(&declared, semantics(&declared)).unwrap_err();
+    assert_eq!(refusal.code().as_str(), "query_plan_write_optional_operand");
+}

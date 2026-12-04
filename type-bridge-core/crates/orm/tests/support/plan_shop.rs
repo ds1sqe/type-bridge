@@ -10,7 +10,7 @@ use type_bridge_contract::migration_assertion::{BindingId, ValueComparator};
 use type_bridge_contract::query_plan::{
     OrderDirection, OrderTerm, PlanBuilder, QueryOperand, QueryPlan, Reducer, Site,
 };
-use type_bridge_contract::schema::{DeclaredSchema, DocumentId};
+use type_bridge_contract::schema::{DeclaredSchema, DocumentId, OwnsFactId};
 use type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint;
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
 use type_bridge_schema::{
@@ -182,4 +182,8 @@ pub fn cheapest_per_listing(
     let cheapest = plan.reduce(vec![listing], &[(Reducer::Min, Some(price))])[0];
     plan.returning(vec![cheapest]);
     plan.build(declared, semantics).unwrap()
+}
+
+pub fn stock() -> OwnsFactId {
+    OwnsFactId::new(listing_type(), attribute("stock")).unwrap()
 }

@@ -524,14 +524,11 @@ fn validate_read_stages(
                         }
                     }
                 }
-                // Even a nonempty group can lack every value of an optional input.
+                // TypeDB types these outputs optional in every reduce, per
+                // group too, whatever the input.
                 optional = assignments
                     .iter()
-                    .filter(|a| {
-                        !a.reducer().total_without_groups()
-                            && (groups.is_empty()
-                                || a.input().is_some_and(|input| optional.contains(&input)))
-                    })
+                    .filter(|a| !a.reducer().total_without_groups())
                     .map(ReduceAssignment::assigned)
                     .chain(optional_groups)
                     .collect();

@@ -2408,15 +2408,14 @@ fn validate_operand(
     inputs: usize,
 ) -> Result<(), Diagnostic> {
     match operand {
-        QueryOperand::Binding { binding } => {
-            bound(*binding, mandatory)?;
-            if optional.contains(binding) {
-                return Err(invalid(
-                    ErrorCode::QUERY_PLAN_WRITE_OPTIONAL_OPERAND,
-                    "write operands require present values",
-                ));
-            }
+        // TypeDB's REP252: an optional variable outside an optional block.
+        QueryOperand::Binding { binding } if optional.contains(binding) => {
+            return Err(invalid(
+                ErrorCode::QUERY_PLAN_WRITE_OPTIONAL_OPERAND,
+                "write operands require present values",
+            ));
         }
+        QueryOperand::Binding { binding } => bound(*binding, mandatory)?,
         QueryOperand::Input { column } if usize::from(column.get()) >= inputs => {
             return Err(invalid(
                 ErrorCode::QUERY_PLAN_UNKNOWN_INPUT,
