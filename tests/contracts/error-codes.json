@@ -8113,7 +8113,7 @@
     {
       "category": "invalid_plan",
       "code": "query_plan_reduce_assigned_bound",
-      "message": "reduce must assign a fresh binding free of patterns and groups"
+      "message": "a binding is declared as another kind or type than it has: a reduce assigns a visible binding, a match declares a visible value as a thing or attribute, or a dropped name is bound again with another kind or type"
     },
     {
       "category": "invalid_plan",

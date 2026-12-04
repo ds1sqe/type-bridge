@@ -208,13 +208,18 @@ A stage sees only the bindings the stages before it leave: `select` and
 `reduce` drop the others. Reading a dropped binding later fails with
 `query_plan_stage_unknown_binding`, or in a match after a reduce with
 `query_plan_reduce_dropped_binding` (TypeDB's `REP18` / `REP40` / `REP44`); a
-later match or reduce may bind a dropped name again. A plan input read after a
-reduce fails with `query_plan_input_after_select` (`REP40` / `REP44`). A reduce
-may not assign a binding that is still visible, an earlier reduce's output or
-group key included (`REP48`), and a later match may not declare a visible value
-binding as a thing or an attribute (`REP35`); both fail with
-`query_plan_reduce_assigned_bound`. These refusals hold in every order, each
-for TypeDB's reason:
+later match or reduce may bind a dropped name again. A reduce drops every plan
+input, also one whose forward it groups by: a plan input read after a reduce
+fails with `query_plan_input_after_select` (`REP40` / `REP44`); group by a
+binding and read that binding instead. A reduce may not assign a binding that
+is still visible, an earlier reduce's output or group key included (`REP48`),
+and a later match may not declare a visible value binding as a thing or an
+attribute (`REP35`); both fail with `query_plan_reduce_assigned_bound`. A
+binding has one kind and one type for the whole plan: a dropped name bound
+again takes the same thing or attribute types, or the same value type, as
+before, or the plan fails with `query_plan_reduce_assigned_bound`. TypeDB
+would accept another kind there; the lowering reads one set of types per
+binding. These refusals hold in every order, each for TypeDB's reason:
 
 | Code | Reason |
 | --- | --- |
@@ -226,7 +231,9 @@ for TypeDB's reason:
 
 One order rule is the format's own: `offset` and `limit` need a `sort` since
 the last match or reduce (`query_plan_unordered_truncation`). TypeDB accepts
-an unsorted window.
+an unsorted window. A rows plan whose read stages after its last match or
+write are exactly `select; limit 1` needs no sort: it asks for any one witness
+row.
 
 A match after the first stage requires `query.pipeline.rematch`. A `select`,
 `require`, `distinct`, `sort`, `offset` or `limit` directly before a write
