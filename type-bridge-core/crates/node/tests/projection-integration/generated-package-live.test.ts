@@ -5029,9 +5029,11 @@ def normalize(value):
     if isinstance(value, dict): return {key: normalize(item) for key, item in value.items()}
     return value
 print(json.dumps(normalize(docs)))`;
-    // The oracle needs a Python with the official TypeDB driver: the source-tree
-    // venv locally, or the interpreter CI names in TYPE_BRIDGE_RAW_ORACLE_PYTHON.
-    const python = process.env["TYPE_BRIDGE_RAW_ORACLE_PYTHON"] ?? resolve(ROOT, ".venv/bin/python");
+    // The oracle needs a Python with the official TypeDB driver: the interpreter
+    // CI names in TYPE_BRIDGE_RAW_ORACLE_PYTHON, else UV_PROJECT_ENVIRONMENT (the
+    // environment `uv run` uses), an active VIRTUAL_ENV, then the source-tree .venv.
+    const environment = process.env["UV_PROJECT_ENVIRONMENT"] ?? process.env["VIRTUAL_ENV"] ?? ".venv";
+    const python = process.env["TYPE_BRIDGE_RAW_ORACLE_PYTHON"] ?? resolve(ROOT, environment, "bin/python");
     const result = spawnSync(python, ["-c", script], {
       encoding: "utf8", env: { ...process.env, RAW_ADDRESS: TYPEDB_ADDRESS, RAW_USER: TYPEDB_USERNAME,
         RAW_PASSWORD: TYPEDB_PASSWORD, RAW_DATABASE: INTG_DATABASE, RAW_KIND: kind, RAW_QUERY: query },

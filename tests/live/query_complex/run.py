@@ -61,20 +61,29 @@ def run(
 def prepare_sdk(sdk: str, stage: Path, env: dict[str, str], source: Path = HERE) -> list[str]:
     target = Path(env["CARGO_TARGET_DIR"])
     if sdk == "python":
+        # Type-check against the environment running this script, wherever it
+        # lives: its prefix is the virtual environment and pyright sits beside
+        # its interpreter.
+        environment = Path(sys.prefix)
         config = stage / "pyrightconfig.json"
         config.write_text(
             json.dumps(
                 {
                     "pythonVersion": "3.12",
                     "typeCheckingMode": "standard",
-                    "venvPath": str(ROOT),
-                    "venv": ".venv",
+                    "venvPath": str(environment.parent),
+                    "venv": environment.name,
                     "extraPaths": [str(stage / "generated/python"), str(source.resolve())],
                 }
             )
         )
         run(
-            [str(ROOT / ".venv/bin/pyright"), "--project", str(config), str(source / "python.py")],
+            [
+                str(Path(sys.executable).parent / "pyright"),
+                "--project",
+                str(config),
+                str(source / "python.py"),
+            ],
             ROOT,
             env,
             stage / "python-typecheck.log",
