@@ -267,12 +267,12 @@ Node, Rust, CLI, and server paths.
 ## Testing provider behavior
 
 The full suite manages an isolated 3.14.0 server by default; `--typedb` picks
-another supported line or runs each of them (see
+the line (see
 [Testing](testing.md#live-integration)):
 
 ```bash
 ./test.sh
-./test.sh --typedb all
+./test.sh --typedb 3.16.0-rc0
 ```
 
 Use a retained existing server deliberately:

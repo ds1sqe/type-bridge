@@ -123,14 +123,12 @@ uv run python scripts/ci/run_generated_live.py manager
 ```bash
 ./test.sh                          # live tier on TypeDB 3.14.0 (default line)
 ./test.sh --typedb 3.13.6          # live tier on one supported line
-./test.sh --typedb all             # every supported line
-./test.sh --typedb all --tls       # the same, with the TLS lane on each line
+./test.sh --typedb 3.16.0-rc0 --tls # the tested line, with the TLS lane
 ```
 
 Each live lane creates and removes its own isolated TypeDB and runs under that
 line's semantic profile: 3.13.6 and 3.14.0 both use `typedb-3.13.6/v1`. The offline tiers run
-once. With `--typedb all`, each line is its own compose project
-(`tb-<worktree>-typedb-<line>`), and the summary lists every lane.
+once.
 `--no-integration` runs offline Rust, Python, Node, and C SDK and runtime
 tiers. `--no-isolated` uses an existing server; its version picks the lane.
 

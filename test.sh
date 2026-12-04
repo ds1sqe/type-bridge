@@ -12,7 +12,6 @@
 #   ./test.sh --proxy          additionally run the -m proxy suite (proxy stack)
 #   ./test.sh --tls            additionally run the isolated TLS transport lane
 #   ./test.sh --no-isolated    use an already-running TypeDB instead of managing one
-#   ./test.sh --typedb all     run the live tier on every supported TypeDB line
 #
 # Flags compose, e.g. `./test.sh --tls --no-isolated`. Args after `--` are forwarded to the
 # pytest invocations (e.g. `./test.sh -- -k some_test`).
@@ -69,7 +68,7 @@ pytest_args=()
 usage() {
     cat <<'EOF'
 Usage: ./test.sh [--no-integration] [--proxy] [--tls] [--no-isolated]
-                 [--typedb <3.16.0-rc0|all>] [-- <pytest args>]
+                 [--typedb 3.16.0-rc0] [-- <pytest args>]
 
   --no-integration  Run only the offline tiers (Rust, Python unit, Node unit/dts,
                     and the C SDK and runtime).
@@ -78,9 +77,8 @@ Usage: ./test.sh [--no-integration] [--proxy] [--tls] [--no-isolated]
                     mode this starts a test-only TLS endpoint in front of TypeDB.
   --no-isolated     Use an already-running TypeDB (USE_DOCKER=false) instead of
                     managing a container. Default is isolated: test.sh owns a TypeDB.
-  --typedb LINE     Run the live tier on one supported TypeDB line (default 3.16.0-rc0),
-                    or on each line with `all`. The offline tiers run once.
-                    Each line runs on its own isolated server and semantic profile.
+  --typedb LINE     Run the live tier on this supported TypeDB line (default 3.16.0-rc0),
+                    on its own isolated server and semantic profile.
 
 Override assigned ports with TYPEDB_PORT / TYPEDB_HTTP_PORT.  By default, isolated
 mode lets the engine pick free ports per worktree; the derived project name is
@@ -104,7 +102,7 @@ while [[ $# -gt 0 ]]; do
         --no-isolated)    isolated=0 ;;
         --typedb)
             if [[ $# -lt 2 ]]; then
-                printf "${RED}--typedb needs a TypeDB line or 'all'${RESET}\n\n" >&2
+                printf "${RED}--typedb needs a TypeDB line${RESET}\n\n" >&2
                 usage
                 exit 1
             fi
@@ -332,17 +330,6 @@ lane_for_profile() {
     profile_server_version "$1"
 }
 
-# The compose project of one managed server. A single lane keeps the worktree
-# project; multi-server runs suffix it so each server is its own project.
-lane_compose_project() {
-    local suffix="$1"
-    if [[ -z "$suffix" ]]; then
-        compose_project
-    else
-        printf '%s-%s' "$(compose_project)" "${suffix//./-}"
-    fi
-}
-
 # Discover an engine-assigned host port. 'compose port' can return empty
 # immediately after 'up -d' while the port mapping propagates, so we retry up
 # to 3 times with a 1-second gap. Docker may print one line per address family
@@ -485,15 +472,13 @@ stop_all_typedb() {
 }
 trap stop_all_typedb EXIT
 
-# Resolve the lanes this run covers.
-typedb_lanes=()
+# Resolve the lane this run covers.
+typedb_lane=""
 if [[ -n "$typedb_request" ]]; then
-    if [[ "$typedb_request" == all ]]; then
-        typedb_lanes=("${TYPEDB_LANES[@]}")
-    elif [[ ${LANE_PROFILES[$typedb_request]+x} == x ]]; then
-        typedb_lanes=("$typedb_request")
+    if [[ ${LANE_PROFILES[$typedb_request]+x} == x ]]; then
+        typedb_lane="$typedb_request"
     else
-        printf "${RED}--typedb must be one of %s or all, got %s${RESET}\n\n" \
+        printf "${RED}--typedb must be one of %s, got %s${RESET}\n\n" \
             "${TYPEDB_LANES[*]}" "$typedb_request" >&2
         usage
         exit 1
@@ -503,19 +488,10 @@ if [[ -n "$typedb_request" ]]; then
         exit 2
     fi
     # The lane fixes its image and profile; a caller pin would contradict it.
-    # Under `all`, pinned ports or addresses would also be shared by servers.
     lane_pins=()
     [[ -n "$CALLER_TYPEDB_IMAGE" ]] && lane_pins+=(TYPEDB_IMAGE)
     [[ -n "$CALLER_ACCEPTANCE_PROFILE" ]] && lane_pins+=(TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE)
     [[ -n "${TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE:-}" ]] && lane_pins+=(TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE)
-    if ((${#typedb_lanes[@]} > 1)); then
-        [[ -n "$CALLER_TYPEDB_PORT" ]] && lane_pins+=(TYPEDB_PORT)
-        [[ -n "$CALLER_TYPEDB_HTTP_PORT" ]] && lane_pins+=(TYPEDB_HTTP_PORT)
-        [[ -n "$CALLER_TYPEDB_ADDRESS" ]] && lane_pins+=(TYPEDB_ADDRESS)
-        [[ -n "$CALLER_TYPEDB_TLS_PORT" ]] && lane_pins+=(TYPEDB_TLS_PORT)
-        [[ -n "$CALLER_TYPEDB_TLS_HTTP_PORT" ]] && lane_pins+=(TYPEDB_TLS_HTTP_PORT)
-        [[ -n "$CALLER_TYPEDB_TLS_ADDRESS" ]] && lane_pins+=(TYPEDB_TLS_ADDRESS)
-    fi
     if ((${#lane_pins[@]} > 0)); then
         printf "${RED}%s pin one server or profile; unset them with --typedb %s.${RESET}\n" \
             "${lane_pins[*]}" "$typedb_request" >&2
@@ -524,15 +500,11 @@ if [[ -n "$typedb_request" ]]; then
     unset lane_pins
 elif [[ "$isolated" == 1 && -n "$CALLER_ACCEPTANCE_PROFILE" ]]; then
     # Without --typedb, a requested semantic profile still picks its line.
-    profile_lane="$(lane_for_profile "$CALLER_ACCEPTANCE_PROFILE")"
-    typedb_lanes=("$profile_lane")
-    unset profile_lane
+    typedb_lane="$(lane_for_profile "$CALLER_ACCEPTANCE_PROFILE")"
 elif [[ "$isolated" == 1 ]]; then
-    typedb_lanes=("$default_lane")
-else
-    # --no-isolated: the running server decides the lane after detection.
-    typedb_lanes=("")
+    typedb_lane="$default_lane"
 fi
+# With --no-isolated the lane stays empty: the running server decides it.
 
 # ── Offline tiers (always) ───────────────────────────────────────────────────
 for tool in uv uvx npm node; do
@@ -722,11 +694,7 @@ run_live_lane() {
     TYPEDB_HTTP_PORT="$CALLER_TYPEDB_HTTP_PORT"
     TYPEDB_ADDRESS="$CALLER_TYPEDB_ADDRESS"
     if [[ "$isolated" == 1 ]]; then
-        if ((${#typedb_lanes[@]} > 1)); then
-            lane_project="$(lane_compose_project "typedb-$requested_server")"
-        else
-            lane_project="$(lane_compose_project "")"
-        fi
+        lane_project="$(compose_project)"
         start_typedb "$requested_server" "$lane_project" "$tls"
         TYPEDB_PORT="$started_port"
         TYPEDB_HTTP_PORT="$started_http_port"
@@ -1365,10 +1333,7 @@ if [[ "$integration" == 1 ]]; then
     if [[ "$isolated" == 1 ]]; then
         detect_compose
     fi
-    for typedb_lane in "${typedb_lanes[@]}"; do
-        run_live_lane "$typedb_lane"
-    done
-    unset typedb_lane
+    run_live_lane "$typedb_lane"
 elif [[ "$tls" == 1 ]]; then
     printf "${CYAN}Skipping TLS transport: --no-integration disables live tiers.${RESET}\n\n"
 fi

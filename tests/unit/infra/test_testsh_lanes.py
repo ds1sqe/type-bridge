@@ -1,4 +1,4 @@
-"""`./test.sh --typedb`: per-line live lanes and the two-server upgrade lane."""
+"""`./test.sh --typedb`: the live lane on its own managed server."""
 
 from __future__ import annotations
 
@@ -55,12 +55,12 @@ def _run(*arguments: str, **pins: str) -> subprocess.CompletedProcess[str]:
 def test_unknown_line_is_refused_with_usage() -> None:
     result = _run("--typedb", "3.10.0")
     assert result.returncode == 1
-    assert "--typedb must be one of 3.16.0-rc0 or all, got 3.10.0" in result.stderr
+    assert "--typedb must be one of 3.16.0-rc0, got 3.10.0" in result.stderr
     assert "--typedb LINE" in result.stdout
 
 
 def test_lane_option_needs_a_managed_server() -> None:
-    result = _run("--no-isolated", "--typedb", "all")
+    result = _run("--no-isolated", "--typedb", "3.16.0-rc0")
     assert result.returncode == 2
     assert "with --no-isolated the running server is the lane" in result.stderr
 
@@ -84,17 +84,17 @@ def test_lane_option_refuses_caller_pins(request_: str, pins: dict[str, str], re
     )
 
 
-def test_offline_tiers_run_once_and_live_steps_run_per_lane() -> None:
+def test_offline_tiers_run_once_before_the_live_lane() -> None:
     source = TEST_SH.read_text(encoding="utf-8")
     offline = source.index("# ── Offline tiers (always)")
-    dispatch = source.index('    for typedb_lane in "${typedb_lanes[@]}"; do')
+    dispatch = source.index('    run_live_lane "$typedb_lane"')
     assert source.index("run_live_lane() {") > offline
     assert source.index('run_step "cargo test --all-targets"') < dispatch
     assert source.count('run_step "pytest tests/unit/"') == 1
     # TypeDB 3.12 is refused at admission, so no two-server upgrade lane runs.
     assert "run_upgrade_lane" not in source
-    # Each managed server is its own compose project and is torn down.
-    assert 'lane_compose_project "typedb-$requested_server"' in source
+    # The managed server is the worktree's compose project and is torn down.
+    assert 'lane_project="$(compose_project)"' in source
     assert "trap stop_all_typedb EXIT" in source
     assert '$compose -f docker-compose.yml -p "$proj" down -v' in source
 
