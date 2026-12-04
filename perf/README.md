@@ -47,7 +47,7 @@ mkdir -p "$HOME/.cache/perf-scaling/tmp"
 TMPDIR="$HOME/.cache/perf-scaling/tmp" uv run python -m perf.harness.scaling \
   --cache-dir "$HOME/.cache/perf-scaling" \
   --core-wheel /path/to/release/type_bridge_core.whl \
-  --server 3.14.0,127.0.0.1:1729,8000 --out tmp/scaling-python
+  --server 3.16.0-rc0,127.0.0.1:1729,8000 --out tmp/scaling-python
 ```
 
 Add `--sdk node --node-package /path/to/release/type-bridge-node.tgz` for Node.
@@ -116,10 +116,10 @@ Retain a source fixture explicitly when preparing ablation input:
 TMPDIR="$HOME/.cache/perf-scaling/tmp" uv run python -m perf.harness.complex_scaling \
   --cache-dir "$HOME/.cache/perf-scaling" \
   --core-wheel /path/to/release/type_bridge_core.whl \
-  --server 3.14.0,127.0.0.1:1729,8000 --out tmp/complex-scaling \
+  --server 3.16.0-rc0,127.0.0.1:1729,8000 --out tmp/complex-scaling \
   --sizes 1000 --widths 2,6,10 --limits 10 --keep-databases
 uv run python -m perf.harness.ablation --input-root tmp/complex-scaling \
-  --out tmp/raw-ablations --server 3.14.0,127.0.0.1:1729,8000 \
+  --out tmp/raw-ablations --server 3.16.0-rc0,127.0.0.1:1729,8000 \
   --widths 2,6,10 --variants a,b,c,d,e,f,g,h,j
 ```
 

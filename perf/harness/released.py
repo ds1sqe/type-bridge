@@ -18,7 +18,7 @@ schema come from. For a generated-model version this harness first makes
 the migration and generates ``release_models`` from
 ``perf/released/workspace`` with the version's own ``type-bridge`` CLI, at
 semantic profile ``typedb-3.13.6/v1``, which every compared version (2.3
-on) accepts on TypeDB 3.13.6.
+on) accepts on TypeDB 3.14.0.
 
 Each op becomes ``release.python.<op>`` in ns: ``value`` and ``p50`` are the
 median call, with ``p90``, ``p99``, ``n`` and the raw ``samples``. The run

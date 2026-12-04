@@ -82,7 +82,7 @@ class Shim:
     - ``migration-typeql``: the harness runs ``migration make``; the workload
       runs the TypeQL it wrote in one schema transaction. 2.1.0's ``migration
       apply`` required a TypeDB server of exactly 3.12.1; every compared
-      version (2.3 on) runs on one TypeDB 3.13.6 server.
+      version (2.3 on) runs on one TypeDB 3.14.0 server.
 
     Both model sources expose the same ``Item``, ``ItemId``, ``Stock`` and
     ``Price`` names and the same manager calls, so the ops are one code path.

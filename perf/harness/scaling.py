@@ -3,7 +3,7 @@
 Run with an interpreter holding typedb-driver (for safe cleanup), for example::
 
     python -m perf.harness.scaling --cache-dir ~/.cache/perf-scaling \
-      --core-wheel HEAD.whl --server 3.13.6,127.0.0.1:1729,8000 --out results
+      --core-wheel HEAD.whl --server 3.16.0-rc0,127.0.0.1:1729,8000 --out results
 
 Every point runs in a fresh process and database. Raw queries are replayed in
 an uncommitted transaction before the SDK call, with identical text and given
