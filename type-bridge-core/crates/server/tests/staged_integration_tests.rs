@@ -3107,10 +3107,11 @@ async fn shelf_deletes_the_two_cheapest_sold_out_listings_on_both_routes() {
 }
 
 /// The optional update, on the direct route and over the proxy: B-bay
-/// restocks each sold-out listing from its item's cheapest price inside
-/// `update try { .. }`, which writes Coke, iced tea and Paperback and leaves
-/// the gift card (no price) at 0; an optional update reading only a literal
-/// then writes every sold-out listing, the gift card included.
+/// restocks each sold-out listing from its item's cheapest price in an
+/// optional update (`update if { isset .. } then { .. }` on TypeDB 3.15+,
+/// `update try { .. }` on 3.14), which writes Coke, iced tea and Paperback
+/// and leaves the gift card (no price) at 0; an optional update reading only
+/// a literal then writes every sold-out listing, the gift card included.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 async fn optional_restock_writes_only_the_listings_with_a_price_on_both_routes() {

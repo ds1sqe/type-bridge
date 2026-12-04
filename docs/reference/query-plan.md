@@ -324,9 +324,9 @@ are checked against the declared ownership and plays facts. An attach adds
 
 An update `field` set, an attach `has` or `links` item and a delete `has`,
 `has_value` or `links` item may carry `optional:true`. An optional item lowers
-inside TypeQL's write block (`try { ... }`) and runs only in the rows where
-the optional bindings it reads are present; in the other rows it writes
-nothing and the row goes on. Only an optional item may read an optional
+inside a TypeQL write block and runs only in the rows where the optional
+bindings it reads are present; in the other rows it writes nothing and the
+row goes on. Only an optional item may read an optional
 binding or input column, as owner, relation, player, value or operand;
 elsewhere a target fails with `query_plan_write_unbound_target` and an operand
 with `query_plan_write_optional_operand`. An optional item that reads no
@@ -336,6 +336,17 @@ default and is omitted from canonical bytes. An optional attach requires
 stage's capability. Insert has no optional field: insert the thing, then
 attach the field in an optional item. Optional `given` columns retain their
 `?` in the provider header.
+
+The write block is spelled for the server's line. TypeDB 3.15 and newer get
+`if { isset $a; isset $b; } then { ... }`, whose `isset` list is every
+optional binding the item reads (an optional binding or input column, a
+reduce's value that may be absent, and the value a clear or players
+deletion matched in a `try`); an item that reads none is written as the
+plain statement, which TypeDB runs in every row. TypeDB 3.14 has no `if`
+and gets `try { ... }`; 3.15 deprecates `try` in write stages, and
+3.16.0-rc0 crashes on a write `try` that reads two optional things, the
+first present and the second absent. Lowering without a server (`lower`,
+`explain`) prints the `if` form. The plan is the same for both.
 
 For example, B-bay restocks each listing to its item's price where the item
 has one (the price is bound in a `try`, so the reduce's `min` may be absent;
@@ -352,9 +363,12 @@ $listing isa! listing, links (product: $item, seller: $store);
 $listing_stock == $stock; $store_name == $name;
 try { $item has price $item_price; };
 reduce $min_item_price = min($item_price) groupby $listing;
-update try { $listing has stock == $min_item_price; };
+update if { isset $min_item_price; } then { $listing has stock == $min_item_price; };
 reduce $PlanCount = count;
 ```
+
+On TypeDB 3.14 the update is `update try { $listing has stock ==
+$min_item_price; };`.
 
 Coke's listing gets its price; the gift card's listing has no price and keeps
 its stock. Without `optional` the plan fails with
@@ -1105,7 +1119,8 @@ values. The forms below describe the shared Rust lowering.
 | attach | `insert $x has tag == $value;` / `insert $r links (member: $p);` over bound variables |
 | delete thing / ownership / link | `delete $x;` / `delete has $old_score of $x;` / `delete links (member: $old) of $r;` |
 | fetch then delete | Execute `<prefix>; <fetch>;` followed by `<prefix>; delete $x;`, retaining the validated capture as the answer. |
-| delete players | `try { $r links (member: $p); };` then `delete try { links (member: $p) of $r; };` |
+| delete players | `try { $r links (member: $p); };` then `delete if { isset $p; } then { links (member: $p) of $r; };` (`delete try { links (member: $p) of $r; };` on TypeDB 3.14) |
+| optional write item | `if { isset $a; ... } then { ... };` over the optional bindings it reads, the plain statement when it reads none; `try { ... };` on TypeDB 3.14 |
 | select / require / distinct | `select $x;` / `require $x;` / `distinct;`; a pipeline ending in `select $x; distinct;` gets no repeated output `select` |
 | fetch | `match $x isa! $T; $x links (member: $P0); $P0 isa! $P0T;` (optional roles inside `try`), then `fetch { "_iid": iid($x), "_type": label($T), "attributes": { $x.* }, "_role_0_iid": iid($P0), "_role_0_type": label($P0T), "_role_0_attributes": { $P0.* } };` |
 | reduce | `reduce $n = count($x) groupby $group;` |

@@ -165,6 +165,27 @@ Feature gates live in the Rust version authority and are consumed by all
 bindings. A too-old server produces the same actionable TypeBridge diagnostic
 instead of a server-side syntax failure.
 
+### Optional write blocks
+
+An optional write (a field set only in some rows of `update_many`, a `put`
+row that sets nothing, an optional plan item) is spelled for the server the
+connection reports, by the same version authority:
+
+```typeql
+# TypeDB 3.15 and newer
+delete if { isset $owner; isset $old; } then { has $old of $owner; };
+# TypeDB 3.14 (no `if` in write stages)
+delete try { has $old of $owner; };
+```
+
+TypeDB 3.15 deprecates `try` in write stages ("Try blocks are no longer
+supported in write stages"), and 3.16.0-rc0 crashes on a write `try` whose
+two optional things are the first present and the second absent in a row.
+The `isset` list names every optional variable the item reads; an item that
+reads none is written as the plain statement. Without a server version
+(offline `lower` and `explain`) the library prints the `if` form. The plan
+does not change; only its TypeQL does.
+
 ## Lifecycle
 
 Binding-owned database handles close the embedded driver explicitly. Leases
