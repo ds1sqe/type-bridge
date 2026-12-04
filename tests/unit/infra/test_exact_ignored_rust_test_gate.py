@@ -122,8 +122,8 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
 
     # The typedb-3.13.6/v1 lane's own selectors: CI runs each once, in staged-live.
     lane_tests = {
-        "concurrency_guide_snippets_run_on_3_13_6",
-        "staged_plans_race_like_the_concurrency_guide_on_3_13_6",
+        "concurrency_guide_snippets_run_as_documented",
+        "staged_plans_race_like_the_concurrency_guide",
         "live_c17_consumer_stages_and_commits_contract_plans",
         "live_c17_consumer_builds_stages_and_races_the_purchase",
         "lowering::tests::native_ordered_formatter_exports_and_removes_schema_live",
@@ -291,11 +291,11 @@ def test_profile_lane_steps_run_on_their_own_profile_job() -> None:
             "-p type-bridge-server --test step_differential",
         ),
         "Run concurrency guide TypeQL snippets": (
-            "concurrency_guide_snippets_run_on_3_13_6",
+            "concurrency_guide_snippets_run_as_documented",
             "-p type-bridge-typedb-runtime --test concurrency_documentation_live",
         ),
         "Run concurrency guide races as staged plans": (
-            "staged_plans_race_like_the_concurrency_guide_on_3_13_6",
+            "staged_plans_race_like_the_concurrency_guide",
             "-p type-bridge-orm --test plan_race_live",
         ),
         "Run C ABI 3.0 staged contract plans": (

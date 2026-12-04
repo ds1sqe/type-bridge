@@ -926,7 +926,7 @@ run_live_lane() {
                 TYPEDB_USERNAME="${TYPEDB_USERNAME-admin}" \
                 TYPEDB_PASSWORD="${TYPEDB_PASSWORD-password}" \
             bash scripts/ci/run_exact_ignored_rust_test.sh \
-                concurrency_guide_snippets_run_on_3_13_6 \
+                concurrency_guide_snippets_run_as_documented \
                 --manifest-path type-bridge-core/Cargo.toml --locked \
                 -p type-bridge-typedb-runtime --test concurrency_documentation_live
         run_step "concurrency guide races as staged plans (TypeDB $typedb_server_version)" \
@@ -935,7 +935,7 @@ run_live_lane() {
                 TYPEDB_USERNAME="${TYPEDB_USERNAME-admin}" \
                 TYPEDB_PASSWORD="${TYPEDB_PASSWORD-password}" \
             bash scripts/ci/run_exact_ignored_rust_test.sh \
-                staged_plans_race_like_the_concurrency_guide_on_3_13_6 \
+                staged_plans_race_like_the_concurrency_guide \
                 --manifest-path type-bridge-core/Cargo.toml --locked \
                 -p type-bridge-orm --test plan_race_live
         if [[ "$lane_in_sdk_matrix" == 1 ]]; then

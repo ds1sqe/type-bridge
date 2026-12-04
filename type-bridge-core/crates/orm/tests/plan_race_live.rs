@@ -510,7 +510,7 @@ async fn rows(database: &Database, query: &str) -> usize {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires an isolated TypeDB 3.16 server (TYPEDB_ADDRESS, TYPEDB_HTTP_PORT)"]
-async fn staged_plans_race_like_the_concurrency_guide_on_3_13_6() {
+async fn staged_plans_race_like_the_concurrency_guide() {
     let address = std::env::var("TYPEDB_ADDRESS").expect("TYPEDB_ADDRESS");
     let backend = RealBackend::connect(
         &address,
