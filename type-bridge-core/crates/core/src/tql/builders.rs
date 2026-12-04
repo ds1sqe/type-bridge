@@ -342,12 +342,7 @@ pub fn optional(patterns: Vec<Pattern>) -> Pattern {
 /// place that spells it (`try { .. }`, which TypeDB 3.14 to 3.16 accept);
 /// [`delete_optional`] is its delete form.
 pub fn write_optional(patterns: Vec<Pattern>) -> Pattern {
-    Pattern {
-        inner: pattern::Pattern::Optional(pattern::Optional {
-            span: None,
-            patterns: patterns.into_iter().map(|v| v.inner).collect(),
-        }),
-    }
+    optional(patterns)
 }
 pub fn not(patterns: Vec<Pattern>) -> Pattern {
     Pattern {

@@ -2226,12 +2226,6 @@ pub(crate) fn expr_bindings(expr: &Expr, bindings: &mut BTreeSet<BindingId>) {
     });
 }
 
-/// Positions of `try { has ... }` blocks in match stage `stage` that nothing
-/// reads: the next stages are `select; distinct;`, the select keeps none of
-/// the block's own bindings and no other pattern of the stage mentions them.
-/// An optional block never removes a row and `distinct` erases the rows it
-/// adds, so omitting it leaves the answer unchanged. A later rematch that
-/// selects the witness keeps its own copy.
 /// An optional delete item runs in TypeQL's write block.
 fn delete_item(optional: bool, deletion: tql::Deletable) -> tql::Deletable {
     if optional {
@@ -2241,6 +2235,12 @@ fn delete_item(optional: bool, deletion: tql::Deletable) -> tql::Deletable {
     }
 }
 
+/// Positions of `try { has ... }` blocks in match stage `stage` that nothing
+/// reads: the next stages are `select; distinct;`, the select keeps none of
+/// the block's own bindings and no other pattern of the stage mentions them.
+/// An optional block never removes a row and `distinct` erases the rows it
+/// adds, so omitting it leaves the answer unchanged. A later rematch that
+/// selects the witness keeps its own copy.
 fn dead_optional_attributes(pipeline: &[Stage], stage: usize) -> BTreeSet<usize> {
     let mut dead = BTreeSet::new();
     let (
