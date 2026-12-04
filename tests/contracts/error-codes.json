@@ -8118,7 +8118,7 @@
     {
       "category": "invalid_plan",
       "code": "query_plan_reduce_assigned_bound",
-      "message": "a binding is declared as another kind or type than it has: a reduce assigns a visible binding, a match declares a visible value as a thing or attribute, or a dropped name comes back as another category (entity or relation, attribute, value), or as an attribute that states other types"
+      "message": "a binding is declared as another category or type than it has: a name keeps its category for the whole plan (an entity or relation, an attribute, or a value), and a declaration without stated types takes its category from its position; a reduce assigns a visible binding; or a dropped attribute comes back stating other types"
     },
     {
       "category": "invalid_plan",

@@ -214,18 +214,25 @@ fails with `query_plan_input_after_select` (`REP40` / `REP44`); group by a
 binding and read that binding instead. A reduce may not assign a binding that
 is still visible, an earlier reduce's output or group key included (`REP48`),
 and a later match may not declare a visible value binding as a thing or an
-attribute (`REP35`); both fail with `query_plan_reduce_assigned_bound`. A
-name bound again after it was dropped keeps its category for the whole plan:
-an entity or relation, an attribute, or a value. An entity or relation bound
-again may state other entity or relation types, and the plan records the
-union. An attribute bound again states the attribute types it had, since its
-value type decodes the answer. One bound again without stating types (a role
-player, a relation or a `has` owner without `isa`, a function result without
-a domain) keeps the types it had. A value bound again is free in its value
-type. Anything else fails with `query_plan_reduce_assigned_bound`. TypeDB
-would accept another category or other attribute types there; the lowering
-reads one category per binding (an entity or relation as `iid($x)`, an
-attribute or a value as `$x`). A name bound only inside a negation (visible
+attribute (`REP35`); both fail with `query_plan_reduce_assigned_bound`.
+
+A name keeps its category for the whole plan: an entity or relation, an
+attribute, or a value. Every declaration of it, visible or dropped, in any
+branch, must give the category its first one gave, or it fails with
+`query_plan_reduce_assigned_bound`. A declaration that states types takes the
+category from their schema kind (a function call from its return type); one
+that states none takes it from its position: a role player or a `has` owner
+is an entity or relation, the value of a `has` an attribute, a `let` or a
+reduce output a value. TypeDB refuses a visible name declared as another
+category (`REP1`, `INF11`); it accepts a dropped one, or two categories in
+the branches of an `or`, but the lowering reads one category per binding (an
+entity or relation as `iid($x)`, an attribute or a value as `$x`). Within
+its category, a dropped name bound again may state other entity or relation
+types, and the plan records the union; an attribute states the attribute
+types it had, since its value type decodes the answer; a declaration without
+types keeps the types the name had; a value is free in its value type.
+
+A name bound only inside a negation (visible
 neither before the match nor outside the `not`) is not a declaration:
 nothing is recorded or checked for it, and a binding outside the negation
 takes no type from it. The format does not model TypeDB's scope rules for
