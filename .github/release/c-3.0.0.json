@@ -382,7 +382,7 @@
       "type_bridge_staged_transaction_stage_step"
     ],
     "header": "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-    "header_sha256": "5fd0623089ae2bf9980199de510ace541fe8a23d36ebb7ade84f7fd6c9849b83"
+    "header_sha256": "d89e0452b80273e024e02863374325c5e74d1064d0fc5e60b6d80b8e2b91133e"
   },
   "artifact_disposition": "unchanged; promotion is a separate signed record",
   "certificate_identity": "https://github.com/ds1sqe/type-bridge/.github/workflows/c-release.yml@refs/tags/v3.0.0",
@@ -1162,7 +1162,7 @@
   "semantic_profile": "typedb-3.13.6/v1",
   "tag": "v3.0.0",
   "target": "x86_64-unknown-linux-gnu",
-  "typedb": "3.13.6",
+  "typedb": "3.16.0-rc0",
   "verification_artifact": "c-verified-release-3.0.0",
   "verification_receipt": "type-bridge-c-verification-3.0.0.json",
   "verification_steps": {

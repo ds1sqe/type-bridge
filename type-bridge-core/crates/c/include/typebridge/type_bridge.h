@@ -1812,11 +1812,11 @@ type_bridge_projected_thing_close(type_bridge_projected_thing_t **thing);
  * non-empty; credentials are explicit. Address is one credential-free host:port
  * or [IPv6]:port endpoint; comma-delimited endpoint lists are rejected.
  * http_port is the authoritative TypeDB HTTP version-probe port. The runtime
- * verifies the server version against the package semantic profile, never a
- * caller-claimed version: 3.13.6+, 3.14.0+, and newer lines for
- * typedb-3.13.6/v1. Newer lines are not
- * tested or supported by this release and emit a connection warning. Other
- * profiles return UNSUPPORTED before provider I/O. TLS mode retains values
+ * detects the server version itself, never trusting a caller-claimed version,
+ * and admits TypeDB 3.14 up to 3.16; older servers are refused at connect.
+ * Newer lines are not tested or supported by this release and emit a
+ * connection warning. Packages on a profile other than typedb-3.13.6/v1
+ * return UNSUPPORTED before provider I/O. TLS mode retains values
  * DISABLED and NATIVE_ROOTS; CUSTOM_ROOT_CA requires custom_root_ca_pem.
  */
 typedef struct type_bridge_database_config {

@@ -119,7 +119,7 @@ def test_selected_policy_matches_every_current_ci_step_and_workflow() -> None:
     )
     assert not any("3.11.5" in job for job in selected["ci_jobs"])
     assert not any("3.12." in job for job in selected["ci_jobs"])
-    assert selected["typedb"] == "3.13.6"
+    assert selected["typedb"] == "3.16.0-rc0"
 
 
 @pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
