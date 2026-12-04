@@ -170,7 +170,7 @@ class TestErrorMessageContent:
             version.ensure_supported("3.14.0", "3.10.4")
         except version.UnsupportedVersionError as exc:
             msg = str(exc)
-            assert "3.14" in msg, f"Expected '3.14' in: {msg!r}"
+            assert "3.14.0 or newer" in msg, f"Window missing from: {msg!r}"
             assert "band 7" not in msg, f"Protocol number leaked: {msg!r}"
             assert f"band {8}" not in msg, f"Protocol number leaked: {msg!r}"
             assert "0.0.0" not in msg, f"Placeholder version in message: {msg!r}"
@@ -181,7 +181,7 @@ class TestErrorMessageContent:
             version.ensure_supported("3.14.0", RETIRED_SERVER_VERSION)
         except version.UnsupportedVersionError as exc:
             msg = str(exc)
-            assert "3.14" in msg, f"Window floor missing from: {msg!r}"
+            assert "3.14.0 or newer" in msg, f"Window missing from: {msg!r}"
             assert RETIRED_SERVER_VERSION in msg, f"Server version missing from: {msg!r}"
             assert "install" in msg.lower(), f"'install' hint missing from: {msg!r}"
             assert "band 7" not in msg, f"Protocol number leaked: {msg!r}"
@@ -649,7 +649,7 @@ class TestPythonDriverVersionGate:
         with pytest.raises(version.UnsupportedVersionError) as exc_info:
             _ = db.driver
         msg = str(exc_info.value)
-        assert "3.14" in msg
+        assert "3.14.0 or newer" in msg
         assert RETIRED_SERVER_VERSION in msg
         assert "install" in msg.lower()
         assert "band 7" not in msg
@@ -805,7 +805,7 @@ class TestEnsureRuntimeSupported:
         msg = str(exc_info.value)
         # Message names the server and the supported window; no band tokens.
         assert "3.10.4" in msg
-        assert "3.14" in msg
+        assert "3.14.0 or newer" in msg
         assert "type-bridge release" in msg
         assert "band 7" not in msg
         assert f"band {8}" not in msg
