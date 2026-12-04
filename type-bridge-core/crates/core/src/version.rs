@@ -69,10 +69,11 @@ use serde::Serialize;
 /// Supports the two-component shorthand (`"3.13"` → `patch = 0`), the
 /// three-component form (`"3.13.6"`) and a three-component form with a
 /// SemVer pre-release suffix (`"3.16.0-rc0"`).  The suffix is kept so the
-/// version prints as the server reported it; a pre-release belongs to its
-/// line, and the window, profile and band lookups read only the numbers.
-/// Ordering is SemVer precedence, so `3.16.0-rc0 < 3.16.0`; equality is
-/// structural.
+/// version prints as the server reported it. The window check uses the
+/// SemVer order, so `3.14.0-rc1` falls below the 3.14.0 floor; the profile
+/// and band lookups read only `(major, minor)`, so a pre-release takes its
+/// line's profile and band. Ordering is SemVer precedence, so
+/// `3.16.0-rc0 < 3.16.0`; equality is structural.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Version {
     /// Major version component.
@@ -2233,6 +2234,21 @@ mod tests {
         }
         // Numeric identifiers sort below alphanumeric ones.
         assert!("3.16.0-1".parse::<Version>().unwrap() < "3.16.0-a".parse().unwrap());
+    }
+
+    #[test]
+    fn prerelease_numbers_compare_as_numbers_not_text() {
+        let v = |s: &str| s.parse::<Version>().unwrap();
+        // As text, "rc.10" sorts before "rc.9".
+        assert!(v("3.16.0-rc.9") < v("3.16.0-rc.10"));
+        // A number longer than u64 still compares as a number, by length.
+        assert!(v("3.16.0-rc.99") < v("3.16.0-rc.123456789012345678901234567890"));
+        // Equal precedence, different text: ordered, never `Equal`, not `==`.
+        let (padded, plain) = (v("3.16.0-rc.01"), v("3.16.0-rc.1"));
+        assert_ne!(padded, plain);
+        assert_ne!(padded.cmp(&plain), std::cmp::Ordering::Equal);
+        assert_eq!(padded.cmp(&plain), plain.cmp(&padded).reverse());
+        assert!(padded > v("3.16.0-rc.0") && padded < v("3.16.0-rc.2"));
     }
 
     #[test]
