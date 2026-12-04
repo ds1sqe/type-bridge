@@ -5454,7 +5454,7 @@ entities:
     }
 
     #[test]
-    fn patch_floor_profile_and_provider_errors_are_redacted() {
+    fn unsupported_profile_and_provider_errors_are_redacted() {
         let state = Arc::new(FakeState::default());
         let mut runtime_handle = runtime(Arc::clone(&state), Version::new(3, 14, 0));
         let mut package_handle = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "version")));

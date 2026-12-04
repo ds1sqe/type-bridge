@@ -71,8 +71,8 @@ pub use workspace_yaml::{
 pub const TYPEBRIDGE_WORKSPACE_SEMANTIC_PROFILE_ID: &str = "typedb-3.13.6/v1";
 /// Frozen server-semantic profiles accepted for workspace generation.
 ///
-/// Connected migrations use the same semantic profiles, with their measured
-/// server patch floors.
+/// Connected migrations use the same semantic profiles, on the servers the
+/// support window admits.
 pub const TYPEBRIDGE_WORKSPACE_SEMANTIC_PROFILE_IDS: &[&str] =
     &[TYPEBRIDGE_WORKSPACE_SEMANTIC_PROFILE_ID];
 
