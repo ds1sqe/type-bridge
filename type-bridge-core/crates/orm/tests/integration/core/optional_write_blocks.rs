@@ -50,13 +50,20 @@ fn spells_if(database: &Database) -> bool {
     version.major > 3 || (version.major == 3 && version.minor >= 15)
 }
 
-/// The optional write blocks of `statement` are spelled for the server.
-fn spelled_for_server(database: &Database, statement: &str) {
+/// The optional write blocks of `statement` are spelled for the server:
+/// on 3.15+ each `if` block guards exactly `guards` (one entry per block,
+/// in order), since TypeDB 3.16 only warns on a missing `isset`.
+fn spelled_for_server(database: &Database, statement: &str, guards: &[&str]) {
     let write_try = ["insert try", "delete try", "update try", "put try"]
         .iter()
         .any(|stage| statement.contains(stage));
     if spells_if(database) {
-        assert!(statement.contains("if { isset "), "{statement}");
+        let guarded: Vec<&str> = statement
+            .split("if { ")
+            .skip(1)
+            .map(|block| block.split(" } then").next().unwrap())
+            .collect();
+        assert_eq!(guarded, guards, "{statement}");
         assert!(!write_try, "{statement}");
     } else {
         assert!(write_try, "{statement}");
@@ -183,7 +190,16 @@ async fn the_gift_card_gets_a_price_while_coke_keeps_its_own_live() {
 
     let statements = log.lock().unwrap().statements.clone();
     assert_eq!(statements.len(), 1, "{statements:?}");
-    spelled_for_server(&database, &statements[0]);
+    // The clear guards the alias owner (bound only in rows that clear) and
+    // the cleared value; the insert guards the optional input column.
+    spelled_for_server(
+        &database,
+        &statements[0],
+        &[
+            "isset $field_owner2; isset $PlanHas1x0;",
+            "isset $field_0_0;",
+        ],
+    );
     assert_eq!(count(&database, &priced("Gift card", 5)).await, 1);
     assert_eq!(count(&database, &priced("Coke", 19)).await, 1);
     assert_eq!(count(&database, "match $p isa price; select $p;").await, 2);
@@ -218,7 +234,14 @@ async fn coke_is_repriced_and_a_pen_without_a_price_is_put_live() {
     assert_eq!(iids.len(), 2);
     let statements = log.lock().unwrap().statements.clone();
     assert_eq!(statements.len(), 1, "{statements:?}");
-    spelled_for_server(&database, &statements[0]);
+    spelled_for_server(
+        &database,
+        &statements[0],
+        &[
+            "isset $field_owner2; isset $PlanHas2x0;",
+            "isset $field_1_0;",
+        ],
+    );
     assert_eq!(count(&database, &priced("Coke", 21)).await, 1);
     assert_eq!(count(&database, &unpriced("Pen")).await, 1);
     assert_eq!(count(&database, &unpriced("Gift card")).await, 1);

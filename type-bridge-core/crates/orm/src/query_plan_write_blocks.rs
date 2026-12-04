@@ -7,10 +7,16 @@
 mod shop;
 
 use super::{lower_inner, tql};
-use shop::{bay_sells, bay_stops_selling, bay_takes_over, declared, semantics};
-use type_bridge_contract::migration_assertion::BindingId;
-use type_bridge_contract::query_plan::{AttachItem, DeleteItem, QueryPlan, Stage};
+use shop::{
+    bay_sells, bay_stops_selling, bay_takes_over, bay_takes_over_given, declared, semantics,
+};
+use type_bridge_contract::migration_assertion::{BindingId, QueryVariable};
+use type_bridge_contract::query_plan::{
+    AttachItem, DeleteItem, InputColumn, InputColumnId, InputRow, PlanBuilder, QueryOperand,
+    QueryPlan, Reducer, Stage,
+};
 use type_bridge_contract::schema::OwnsFactId;
+use type_bridge_contract::value::{CanonicalValue, ValueTypeTag};
 
 // Bindings of `bay_takes_over`: Coke or Pen, its listing, B-bay, its price.
 const ITEM: u16 = 0;
@@ -150,5 +156,92 @@ fn deleting_a_price_that_may_be_absent_guards_the_price() {
         &bay(false, false, delete),
         "delete try { has $item_price of $item; };",
         "delete if { isset $item_price; } then { has $item_price of $item; };",
+    );
+}
+
+/// The whole statement in both spellings, so a guard added or dropped
+/// anywhere shows.
+fn spelled_exactly(plan: &QueryPlan, try_form: &str, if_form: &str) {
+    assert_eq!(lowered(plan, tql::WriteBlock::Try), try_form);
+    assert_eq!(lowered(plan, tql::WriteBlock::If), if_form);
+}
+
+#[test]
+fn an_item_gets_a_price_only_where_its_row_brings_one() {
+    // `update_many`'s shape: the first row brings 21, the second nothing,
+    // so the price is written from an input that may be absent.
+    let new_price = InputColumn::new(
+        InputColumnId::new(0),
+        QueryVariable::new("new_price").unwrap(),
+        ValueTypeTag::Long,
+        true,
+    );
+    let attach = Stage::Attach {
+        items: vec![AttachItem::Has {
+            optional: true,
+            owner: id(ITEM),
+            field: price(),
+            operand: QueryOperand::Input {
+                column: InputColumnId::new(0),
+            },
+        }],
+    };
+    let plan = bay_takes_over_given(
+        false,
+        false,
+        vec![new_price],
+        vec![
+            InputRow::new(vec![Some(CanonicalValue::Long(21))]),
+            InputRow::new(vec![None]),
+        ],
+        attach,
+    )
+    .unwrap();
+    spelled_exactly(
+        &plan,
+        "given $new_price: integer?; match $item isa! item; $item has name $item_name; \
+         { $item_name == \"Coke\"; } or { $item_name == \"Pen\"; }; \
+         $listing isa! listing, links (product: $item); \
+         $store isa! store; $store has name $store_name; $store_name == \"B-bay\"; \
+         try { $item has price $item_price; \n}; \
+         insert try { $item has price == $new_price; \n}; reduce $PlanCount = count;",
+        "given $new_price: integer?; match $item isa! item; $item has name $item_name; \
+         { $item_name == \"Coke\"; } or { $item_name == \"Pen\"; }; \
+         $listing isa! listing, links (product: $item); \
+         $store isa! store; $store has name $store_name; $store_name == \"B-bay\"; \
+         try { $item has price $item_price; \n}; \
+         insert if { isset $new_price; } then { $item has price == $new_price; }; \
+         reduce $PlanCount = count;",
+    );
+}
+
+#[test]
+fn a_listing_that_may_be_absent_is_restocked_from_its_cheapest_price() {
+    // Grouped by a listing matched optionally: Pen has none, so its group
+    // key is unset, and the gift card's `min` is unset too.
+    let declared = declared();
+    let mut plan = PlanBuilder::new();
+    let item = plan.exact(shop::entity("item"));
+    plan.optional();
+    let price = plan.field(item, shop::attribute("price"));
+    plan.end();
+    plan.optional();
+    let listing = plan.exact(shop::listing_type());
+    plan.links(listing, shop::role("product"), item);
+    plan.end();
+    let cheapest = plan.reduce(vec![listing], &[(Reducer::Min, Some(price))])[0];
+    plan.update_optional(listing, shop::stock(), shop::value(cheapest));
+    let plan = plan.build(&declared, semantics(&declared)).unwrap();
+    spelled_exactly(
+        &plan,
+        "match $item isa! item; try { $listing isa! listing, links (product: $item); \n}; \
+         try { $item has price $item_price; \n}; \
+         reduce $min_item_price = min($item_price) groupby $listing; \
+         update try { $listing has stock == $min_item_price; \n}; reduce $PlanCount = count;",
+        "match $item isa! item; try { $listing isa! listing, links (product: $item); \n}; \
+         try { $item has price $item_price; \n}; \
+         reduce $min_item_price = min($item_price) groupby $listing; \
+         update if { isset $listing; isset $min_item_price; } then { \
+         $listing has stock == $min_item_price; }; reduce $PlanCount = count;",
     );
 }

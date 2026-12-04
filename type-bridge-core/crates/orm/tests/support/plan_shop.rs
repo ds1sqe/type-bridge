@@ -11,8 +11,9 @@ use type_bridge_contract::migration_assertion::{
     AssertionBinding, AssertionRolePlayer, BindingId, QueryVariable, ValueComparator,
 };
 use type_bridge_contract::query_plan::{
-    AttachItem, DeleteItem, Operation, OrderDirection, OrderTerm, Pattern, PlanBuilder, PlanSpec,
-    QueryOperand, QueryOutput, QueryPattern, QueryPlan, Reducer, Site, Stage, WriteReturns,
+    AttachItem, DeleteItem, InputColumn, InputRow, Operation, OrderDirection, OrderTerm, Pattern,
+    PlanBuilder, PlanSpec, QueryOperand, QueryOutput, QueryPattern, QueryPlan, Reducer, Site,
+    Stage, WriteReturns,
 };
 use type_bridge_contract::schema::{DeclaredSchema, DocumentId, OwnsFactId};
 use type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint;
@@ -287,6 +288,18 @@ pub fn bay_takes_over(
     optional_store: bool,
     write: Stage,
 ) -> Result<QueryPlan, type_bridge_contract::diagnostic::Diagnostic> {
+    bay_takes_over_given(optional_listing, optional_store, vec![], vec![], write)
+}
+
+/// `bay_takes_over` with input columns and their given rows, which `write`
+/// may read.
+pub fn bay_takes_over_given(
+    optional_listing: bool,
+    optional_store: bool,
+    inputs: Vec<InputColumn>,
+    rows: Vec<InputRow>,
+    write: Stage,
+) -> Result<QueryPlan, type_bridge_contract::diagnostic::Diagnostic> {
     let id = |n: u16| BindingId::new(n).unwrap();
     let named = |binding: u16, name: &str| QueryPattern::Value {
         comparator: ValueComparator::Equal,
@@ -360,8 +373,8 @@ pub fn bay_takes_over(
             )
         })
         .collect(),
-        inputs: vec![],
-        given_rows: None,
+        given_rows: (!inputs.is_empty()).then_some(rows),
+        inputs,
         operation: Operation::Write {
             returns: WriteReturns::Matched,
         },
