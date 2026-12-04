@@ -207,8 +207,10 @@ leave and may bind new ones. Write stage payloads are nonempty.
 A stage sees only the bindings the stages before it leave: `select` and
 `reduce` drop the others, and naming a dropped binding later fails with
 `query_plan_stage_unknown_binding` or `query_plan_reduce_dropped_binding`
-(TypeDB's `REP18` / `REP40`). These refusals hold in every order, each for
-TypeDB's reason:
+(TypeDB's `REP18` / `REP40`). A plan input is not readable after a reduce
+(`REP40`). A reduce may not assign a binding that is still visible (`REP48`),
+and a later match may not re-declare a visible value binding as an attribute
+(`REP35`). These refusals hold in every order, each for TypeDB's reason:
 
 | Code | Reason |
 | --- | --- |
@@ -246,7 +248,8 @@ concrete declared entity/relation types; attribute types are refused. Relations
 require at least one role player, and a player may be created in the same stage. Ownership, relates and plays facts
 must be declared, including inherited declarations.
 
-A Set is `{"kind":"field","owner":B,"field":ownership,"operand":O}` or
+A Set is `{"kind":"field","owner":B,"field":ownership,"operand":O}` (with an
+optional `optional:true`, see optional items below) or
 `{"kind":"link","relation":B,"role":R,"player":B}`. Key ownerships cannot
 be updated, including keys declared on any descendant of a subtype-inclusive
 match (`query_plan_key_update`). Field updates require an ownership whose
@@ -254,7 +257,8 @@ maximum cardinality is one (`query_plan_update_cardinality`). Descendants are en
 `{"kind":"has","owner":B,"field":ownership}`,
 `{"kind":"has_value","owner":B,"field":ownership,"value":B}` (one bound
 value), `{"kind":"links","relation":B,"role":R,"player":B}`, or
-`{"kind":"players","relation":B,"role":R}`. A players deletion removes every
+`{"kind":"players","relation":B,"role":R}`; `has`, `has_value` and `links`
+may carry `optional:true` (optional items below). A players deletion removes every
 player of one declared role, as an ownership deletion removes every value;
 every possible type of the relation binding must descend from the role's
 declaring relation. Followed by an attach, it replaces a multi-player role.
