@@ -6,7 +6,7 @@ import pytest
 from typedb.driver import TransactionType
 
 from tests.utils.typeql import define_schema
-from type_bridge import Database
+from type_bridge import Database, TypeBridgeError
 
 
 def _install_session_schema(database: Database) -> None:
@@ -74,8 +74,11 @@ class TestDatabaseLifecycle:
         db.close()
         assert getattr(db, "_native_database", None) is None
         assert rust_database.is_connected() is False
-        with pytest.raises(RuntimeError, match="TypeDB driver connection is closed"):
+        # A closed handle refuses before reaching the server; Python sees the
+        # provider failure every connection error lowers to.
+        with pytest.raises(TypeBridgeError) as caught:
             rust_database.database_exists()
+        assert caught.value.code == "provider_operation_failed"
 
     def test_context_manager_connect_close(self, test_database):
         """Database as context manager should connect and close."""
