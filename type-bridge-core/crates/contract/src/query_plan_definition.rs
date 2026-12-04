@@ -1361,8 +1361,9 @@ fn unforwarded_after_select(pipeline: &[Stage]) -> Vec<(usize, InputColumnId)> {
 }
 
 /// Whether every `select` before `stage` keeps a forward of `column`
-/// (`let $alias = $input;` in the leading match), and every `reduce`
-/// groups by it, through which the lowering reads the input there.
+/// (`let $alias = $input;` in the leading match), through which the
+/// lowering reads the input there. A `reduce` drops every input, grouped
+/// forward or not: the lowering would read the dropped input variable.
 fn input_forwarded(pipeline: &[Stage], stage: usize, column: InputColumnId) -> bool {
     let Some(Stage::Match { patterns }) = pipeline.first() else {
         return false;
@@ -1380,7 +1381,7 @@ fn input_forwarded(pipeline: &[Stage], stage: usize, column: InputColumnId) -> b
     forwards.iter().any(|forward| {
         pipeline[..stage].iter().all(|earlier| match earlier {
             Stage::Select { bindings } => bindings.contains(forward),
-            Stage::Reduce { groups, .. } => groups.contains(forward),
+            Stage::Reduce { .. } => false,
             _ => true,
         })
     })

@@ -348,6 +348,62 @@ fn the_stock_asked_for_is_gone_after_the_reduce() {
     assert_eq!(refusal, "query_plan_input_after_select");
 }
 
+/// The shelf with the stock asked for kept as `$stock_asked` (binding 8,
+/// `let $stock_asked = $stock;` in the first match) and grouped by the
+/// reduce, then `read` added to the second match.
+fn shelf_grouping_the_stock_asked(read: serde_json::Value) -> Result<QueryPlan, String> {
+    shelf_edited(|json| {
+        json["bindings"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"id": 8, "variable": "stock_asked"}));
+        json["pipeline"][0]["patterns"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "kind": "let", "binding": 8,
+                "expr": {"kind": "operand", "value": {"kind": "input", "column": 0}},
+            }));
+        let capabilities = json["required_capabilities"].as_array_mut().unwrap();
+        capabilities.push("query.let".into());
+        capabilities.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+        json["pipeline"][1]["groups"] = serde_json::json!([0, 8]);
+        json["pipeline"][2]["patterns"]
+            .as_array_mut()
+            .unwrap()
+            .push(read);
+    })
+}
+
+#[test]
+fn after_the_reduce_the_stock_asked_is_read_through_its_group() {
+    // A reduce drops every input, also one it groups a forward of: the
+    // lowering would read `$stock`, which TypeDB no longer has (REP44).
+    let equal_to = |right: serde_json::Value| {
+        serde_json::json!({
+            "kind": "value", "comparator": "equal",
+            "left": {"kind": "binding", "binding": 7}, "right": right,
+        })
+    };
+    let refusal =
+        shelf_grouping_the_stock_asked(equal_to(serde_json::json!({"kind": "input", "column": 0})))
+            .unwrap_err();
+    assert_eq!(refusal, "query_plan_input_after_select");
+    // The group itself is still there: read it, not the input.
+    let plan = shelf_grouping_the_stock_asked(equal_to(
+        serde_json::json!({"kind": "binding", "binding": 8}),
+    ))
+    .unwrap();
+    let statement = explain(&plan).unwrap().statements.remove(0);
+    assert!(
+        statement.contains(
+            "groupby $listing, $stock_asked; match $listing has stock $listing_stock_2; \
+             $listing_stock_2 == $stock_asked; sort"
+        ),
+        "{statement}"
+    );
+}
+
 #[test]
 fn a_second_reduce_cannot_reassign_the_cheapest_price_or_the_listing() {
     // TypeDB REP48 (F33, F33b): the cheapest price and the listing are still
