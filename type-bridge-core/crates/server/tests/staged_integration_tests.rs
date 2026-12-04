@@ -2983,7 +2983,8 @@ async fn step_missing_database_refuses_reads_and_writes_on_both_routes() {
 /// The shelf story, on the direct route and over the proxy: the cheapest
 /// price per B-bay listing is absent for the gift card, and the shelf
 /// statement (a delete after a reduce, a match on its group, a sort by the
-/// reduced price and a limit) deletes the iced-tea and Paperback listings.
+/// reduced price and a limit) deletes the iced-tea and Paperback listings;
+/// a write from a grouped sum then restocks Coke.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 async fn shelf_deletes_the_two_cheapest_sold_out_listings_on_both_routes() {
@@ -3053,6 +3054,27 @@ async fn shelf_deletes_the_two_cheapest_sold_out_listings_on_both_routes() {
                 staged_live::row_count(&db, &listed(store, item)).await,
                 left,
                 "{store} {item}, proxied: {proxied}"
+            );
+        }
+
+        // B-bay restocks what is still sold out with its price total: Coke
+        // gets 19; the gift card has no price, so no total, and stays at 0.
+        let mut write = route(TransactionKind::Write);
+        write
+            .stage_plan(&shop::restock_with_total(
+                &declared,
+                proxy.semantics.clone(),
+            ))
+            .unwrap();
+        write.commit().await.unwrap();
+        for (item, stock) in [("Coke", 19), ("Gift card", 0), ("Chips", 3)] {
+            let stocked = format!(
+                r#"match $l isa listing, links (seller: $s, product: $i), has stock {stock}; $s has name "B-bay"; $i has name "{item}"; select $l;"#
+            );
+            assert_eq!(
+                staged_live::row_count(&db, &stocked).await,
+                1,
+                "{item} stock {stock}, proxied: {proxied}"
             );
         }
         drop(proxy);

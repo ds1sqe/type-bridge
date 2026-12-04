@@ -158,3 +158,21 @@ fn restocking_from_the_cheapest_price_needs_an_optional_write() {
     let refusal = plan.build(&declared, semantics(&declared)).unwrap_err();
     assert_eq!(refusal.code().as_str(), "query_plan_write_optional_operand");
 }
+
+#[test]
+fn restocking_from_the_total_price_writes_a_present_value() {
+    // A sum is never absent: TypeDB accepts the same write from `sum($price)`
+    // and stores each listing's total.
+    let declared = declared();
+    let plan = shop::restock_with_total(&declared, semantics(&declared));
+    lowers_to(
+        &plan,
+        concat!(
+            "given $stock: integer, $name: string; match $store isa! store; $item isa! item; ",
+            "$listing has stock $listing_stock; $store has name $store_name; $item has price $item_price; ",
+            "$listing isa! listing, links (product: $item, seller: $store); $listing_stock == $stock; ",
+            "$store_name == $name; reduce $sum_item_price = sum($item_price) groupby $listing; ",
+            "update $listing has stock == $sum_item_price; reduce $PlanCount = count;",
+        ),
+    );
+}

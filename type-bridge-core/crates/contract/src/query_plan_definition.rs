@@ -1516,15 +1516,7 @@ fn validate_stages(
                         })
                         .copied(),
                 );
-                for stage in &read_tail {
-                    if let ReadStage::Reduce { assignments, .. } = stage {
-                        for assignment in assignments {
-                            if assignment.reducer() == Reducer::Count {
-                                scalar_types.insert(assignment.assigned(), ValueTypeTag::Long);
-                            }
-                        }
-                    }
-                }
+                reduced_scalar_types(&read_tail, &index, &types, &mut scalar_types);
             }
             read_tail.clear();
             types.retain(|binding, _| visible.0.contains(binding) || visible.1.contains(binding));
@@ -2110,15 +2102,7 @@ fn validate_stages(
         &scalar_types,
         spec.operation == Operation::Rows,
     )?;
-    for stage in &read_tail {
-        if let ReadStage::Reduce { assignments, .. } = stage {
-            for assignment in assignments {
-                if assignment.reducer() == Reducer::Count {
-                    scalar_types.insert(assignment.assigned(), ValueTypeTag::Long);
-                }
-            }
-        }
-    }
+    reduced_scalar_types(&read_tail, &index, &types, &mut scalar_types);
     for (binding, domains) in &types {
         binding_types
             .entry(*binding)
@@ -2398,6 +2382,34 @@ fn bound(binding: BindingId, visible: &BTreeSet<BindingId>) -> Result<(), Diagno
             ErrorCode::QUERY_PLAN_WRITE_UNBOUND_TARGET,
             "write references an unbound or deleted binding",
         ))
+    }
+}
+
+/// The scalar types TypeDB gives the reduce outputs of `read_tail`: `count`
+/// an integer, `sum` its input's type. The other reducers stay untyped.
+fn reduced_scalar_types(
+    read_tail: &[ReadStage],
+    index: &SchemaIndex<'_>,
+    types: &BTreeMap<BindingId, BTreeSet<TypeId>>,
+    scalar_types: &mut BTreeMap<BindingId, ValueTypeTag>,
+) {
+    for stage in read_tail {
+        let ReadStage::Reduce { assignments, .. } = stage else {
+            continue;
+        };
+        for assignment in assignments {
+            let domain = match (assignment.reducer(), assignment.input()) {
+                (Reducer::Count, _) => Some(ValueTypeTag::Long),
+                (Reducer::Sum, Some(input)) => scalar_types
+                    .get(&input)
+                    .copied()
+                    .or_else(|| types.get(&input).and_then(|ts| index.scalar_domain(ts))),
+                _ => None,
+            };
+            if let Some(domain) = domain {
+                scalar_types.insert(assignment.assigned(), domain);
+            }
+        }
     }
 }
 

@@ -184,6 +184,25 @@ pub fn cheapest_per_listing(
     plan.build(declared, semantics).unwrap()
 }
 
+/// B-bay restocks each sold-out listing with its item's price total:
+/// `match ...; reduce $total = sum($price) groupby $listing; update
+/// $listing has stock == $total;`. A sum is never absent, so the write
+/// needs no optional block.
+pub fn restock_with_total(
+    declared: &DeclaredSchema,
+    semantics: ManagedSemanticSchemaFingerprint,
+) -> QueryPlan {
+    let Shelf {
+        mut plan,
+        listing,
+        price,
+        ..
+    } = bay_listings(true, false);
+    let total = plan.reduce(vec![listing], &[(Reducer::Sum, Some(price))])[0];
+    plan.update(listing, stock(), value(total));
+    plan.build(declared, semantics).unwrap()
+}
+
 pub fn stock() -> OwnsFactId {
     OwnsFactId::new(listing_type(), attribute("stock")).unwrap()
 }
