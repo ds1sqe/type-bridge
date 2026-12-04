@@ -22,6 +22,10 @@ CRATE_NAME = "typedb-driver"
 PROTOCOL_CRATE_NAME = "typedb-protocol"
 EXPECTED_SERIES = (3, 14)
 SERIES_TEXT = f"{EXPECTED_SERIES[0]}.{EXPECTED_SERIES[1]}.x"
+# typeql is on the first line of the support window that can spell what the
+# library emits: the `if` write block exists from typeql 3.15. The driver does
+# not depend on typeql, so the two lines move independently.
+TYPEQL_SERIES = (3, 15)
 CRATES_IO_URL = f"https://crates.io/api/v1/crates/{CRATE_NAME}"
 PROTOCOL_CRATES_IO_URL = f"https://crates.io/api/v1/crates/{PROTOCOL_CRATE_NAME}"
 CRATES_IO_LOCK_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
@@ -437,12 +441,12 @@ def _latest_upstream(
 
 
 def _require_typeql_on_series(lock_path: Path) -> None:
-    """Fail unless the workspace resolves exactly one ``typeql`` on the series.
+    """Fail unless the workspace resolves exactly one ``typeql`` on ``TYPEQL_SERIES``.
 
     ``typeql`` pins its own dependencies exactly (``chrono``, ``regex``), so
-    two ``typeql`` versions never resolve in one graph. An application that
-    links TypeBridge beside the band-9 driver's TypeDB line needs TypeBridge
-    on that line's ``typeql``.
+    two ``typeql`` versions never resolve in one graph. ``TYPEQL_SERIES`` is
+    the first TypeDB line of the support window whose grammar spells every
+    query the library emits.
     """
     lock = _read_toml(lock_path, "workspace Cargo.lock")
     versions = [
@@ -455,10 +459,10 @@ def _require_typeql_on_series(lock_path: Path) -> None:
             f"{lock_path} must resolve exactly one typeql package, found {len(versions)}"
         )
     parsed = _stable_tuple(versions[0])
-    if parsed is None or parsed[:2] != EXPECTED_SERIES:
+    if parsed is None or parsed[:2] != TYPEQL_SERIES:
         raise ValidationError(
-            f"{lock_path} resolves typeql {versions[0]}, but the band-9 driver series "
-            f"is {EXPECTED_SERIES[0]}.{EXPECTED_SERIES[1]}; move typeql with the driver"
+            f"{lock_path} resolves typeql {versions[0]}, but the typeql series "
+            f"is {TYPEQL_SERIES[0]}.{TYPEQL_SERIES[1]}"
         )
 
 
@@ -685,7 +689,7 @@ def main(argv: list[str] | None = None) -> int:
         "--typeql-lock",
         type=Path,
         default=Path("type-bridge-core/Cargo.lock"),
-        help="workspace Cargo.lock whose typeql must be on the band-9 series",
+        help="workspace Cargo.lock whose typeql must be on the typeql series",
     )
     parser.add_argument(
         "--committed-cutoff",

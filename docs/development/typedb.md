@@ -52,6 +52,12 @@ The native runtime uses the official `typedb-driver` 3.14.0 provider for
 protocol band 9 on every admitted server. No application-side provider
 selection is required.
 
+The engine builds and parses TypeQL with the `typeql` crate, pinned to
+`=3.15.0`: the first line of the support window that can spell every query
+the library emits (the `if` write block exists from typeql 3.15). The driver
+does not depend on `typeql`, so the two pins move independently;
+`scripts/ci/validate_latest_typedb_driver_pin.py` enforces the `typeql` line.
+
 The Python `typedb-driver` extra is independent of generated ORM execution. It
 exists for direct driver calls and accepts `typedb-driver>=3.14.0,<3.15` on all
 supported interpreters. The embedded TypeBridge runtime admits newer servers

@@ -1,4 +1,4 @@
-"""Band 9 must consume the latest stable official TypeDB 3.14 driver, and typeql its line."""
+"""Band 9 must consume the latest stable official TypeDB 3.14 driver; typeql is on 3.15."""
 
 from __future__ import annotations
 
@@ -802,13 +802,15 @@ def test_release_workflow_binds_the_driver_cutoff_before_cargo_publication() -> 
 @pytest.mark.parametrize(
     ("typeql_versions", "message"),
     [
-        (["3.14.0"], None),
-        (["3.13.4"], "resolves typeql 3.13.4, but the band-9 driver series is 3.14"),
-        (["3.14.0", "3.13.4"], "exactly one typeql package, found 2"),
+        (["3.15.0"], None),
+        # The driver's line is not enough: typeql 3.14 cannot spell `if`.
+        (["3.14.0"], "resolves typeql 3.14.0, but the typeql series is 3.15"),
+        (["3.16.0"], "resolves typeql 3.16.0, but the typeql series is 3.15"),
+        (["3.15.0", "3.14.0"], "exactly one typeql package, found 2"),
         ([], "exactly one typeql package, found 0"),
     ],
 )
-def test_typeql_must_be_on_the_band9_series(
+def test_typeql_must_be_on_its_series(
     tmp_path: Path, typeql_versions: list[str], message: str | None
 ) -> None:
     import importlib.util
