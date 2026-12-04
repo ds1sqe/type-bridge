@@ -186,6 +186,14 @@ reads none is written as the plain statement. Without a server version
 (offline `lower` and `explain`) the library prints the `if` form. The plan
 does not change; only its TypeQL does.
 
+The spelling is only as right as the version the connection reports. A
+custom `DriverBackend` whose `server_version()` returns `None` gets the `if`
+form, which TypeDB 3.14 refuses with a syntax error, so a backend in front
+of 3.14 must report its version. A caller-supplied `server_version` in the
+connect options (the gRPC-only path that skips the HTTP probe) that is
+older than the real server, such as 3.14 declared for a 3.16 server, sends
+`try` to 3.16, which can crash 3.16.0-rc0.
+
 ## Lifecycle
 
 Binding-owned database handles close the embedded driver explicitly. Leases
