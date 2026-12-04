@@ -3032,6 +3032,30 @@ async fn shelf_deletes_the_two_cheapest_sold_out_listings_on_both_routes() {
             "proxied: {proxied}"
         );
 
+        // A select between the sort and the limit keeps the authored order:
+        // the two cheapest items, cheapest first.
+        let cheapest_two = shop::two_cheapest_items(&declared, proxy.semantics.clone());
+        let mut read = route(TransactionKind::Read);
+        let answer = read.stage_plan(&cheapest_two).unwrap();
+        read.commit().await.unwrap();
+        let text = |name: &str| {
+            Some(CanonicalValue::String(
+                type_bridge_contract::value::CanonicalString::new(name).unwrap(),
+            ))
+        };
+        assert_eq!(
+            answer
+                .get()
+                .unwrap()
+                .optional_scalar_rows(&cheapest_two)
+                .unwrap(),
+            [
+                vec![text("Paperback"), Some(CanonicalValue::Long(12))],
+                vec![text("Iced tea"), Some(CanonicalValue::Long(15))],
+            ],
+            "proxied: {proxied}"
+        );
+
         let mut write = route(TransactionKind::Write);
         write
             .stage_plan(&shop::shelf(&declared, proxy.semantics.clone()))

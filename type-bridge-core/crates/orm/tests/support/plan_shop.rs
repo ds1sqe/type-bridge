@@ -184,6 +184,27 @@ pub fn cheapest_per_listing(
     plan.build(declared, semantics).unwrap()
 }
 
+/// B-bay's two cheapest items, sorted before a select: `match ...; sort
+/// $price asc; select $name, $price; limit 2;` answers Paperback 12, then
+/// Iced tea 15.
+pub fn two_cheapest_items(
+    declared: &DeclaredSchema,
+    semantics: ManagedSemanticSchemaFingerprint,
+) -> QueryPlan {
+    let Shelf {
+        mut plan,
+        item,
+        price,
+        ..
+    } = bay_listings(false, false);
+    let name = plan.field(item, attribute("name"));
+    plan.sort(vec![OrderTerm::new(price, OrderDirection::Ascending)])
+        .select(vec![name, price])
+        .limit(2)
+        .returning(vec![name, price]);
+    plan.build(declared, semantics).unwrap()
+}
+
 /// B-bay restocks each sold-out listing with its item's price total:
 /// `match ...; reduce $total = sum($price) groupby $listing; update
 /// $listing has stock == $total;`. A sum is never absent, so the write

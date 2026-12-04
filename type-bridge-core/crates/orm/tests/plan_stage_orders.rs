@@ -12,13 +12,32 @@ use type_bridge_contract::query_plan::{
 };
 use type_bridge_orm::plan_explain::explain;
 
-/// The plan survives its own bytes and lowers to `statement`.
-fn lowers_to(plan: &QueryPlan, statement: &str) {
+/// The plan survives its own bytes and lowers to `statement`, whose stages
+/// stand in the order the plan's author wrote them (`authored`).
+fn lowers_to(plan: &QueryPlan, authored: &[&str], statement: &str) {
     let declared = declared();
     let bytes = plan.canonical_bytes().unwrap();
     let decoded = decode_query_plan(&bytes, &declared).unwrap();
     assert_eq!(decoded.canonical_bytes().unwrap(), bytes);
-    assert_eq!(explain(&decoded).unwrap().statements, vec![statement]);
+    let lowered = explain(&decoded).unwrap().statements;
+    assert_eq!(lowered, vec![statement]);
+    assert_eq!(stages(statement), authored, "{statement}");
+}
+
+/// The stage keywords of a lowered statement, in order. The count a write
+/// answers is the lowering's own and is left out.
+fn stages(statement: &str) -> Vec<&str> {
+    const STAGES: &[&str] = &[
+        "match", "insert", "put", "update", "delete", "reduce", "sort", "offset", "limit",
+        "select", "distinct", "fetch",
+    ];
+    statement
+        .split(';')
+        .map(str::trim)
+        .filter(|clause| *clause != "reduce $PlanCount = count")
+        .filter_map(|clause| clause.split_whitespace().next())
+        .filter(|word| STAGES.contains(word))
+        .collect()
 }
 
 #[test]
@@ -27,6 +46,7 @@ fn shelf_deletes_after_a_reduce_and_a_match_on_its_group() {
     let plan = shop::shelf(&declared, semantics(&declared));
     lowers_to(
         &plan,
+        &["match", "reduce", "match", "sort", "limit", "delete"],
         concat!(
             "given $stock: integer, $name: string; match $store isa! store; $item isa! item; ",
             "$listing has stock $listing_stock; $store has name $store_name; $item has price $item_price; ",
@@ -57,12 +77,62 @@ fn a_read_sorts_windows_and_matches_again_in_its_own_order() {
     let plan = plan.build(&declared, semantics(&declared)).unwrap();
     lowers_to(
         &plan,
+        &[
+            "match", "sort", "limit", "distinct", "match", "sort", "select", "distinct",
+        ],
         concat!(
             "given $name: string; match $store isa! store; $item isa! item; $store has name $store_name; ",
             "$item has name $item_name; $item has price $item_price; ",
             "$listing isa! listing, links (product: $item, seller: $store); $store_name == $name; ",
             "sort $item_name desc; limit 3; distinct; match $item has price $item_price_2; ",
             "sort $item_price_2 asc; select $item_name; distinct;",
+        ),
+    );
+}
+
+#[test]
+fn a_window_after_a_select_keeps_the_sort_written_before_it() {
+    // The two cheapest items are Paperback and Iced tea: a select between the
+    // sort and the limit leaves the authored order in force, so no sort of
+    // the format's own may replace it (it would answer Chips and Coke).
+    let declared = declared();
+    let plan = shop::two_cheapest_items(&declared, semantics(&declared));
+    lowers_to(
+        &plan,
+        &["match", "sort", "select", "limit", "select"],
+        concat!(
+            "given $name: string; match $store isa! store; $item isa! item; $store has name $store_name; ",
+            "$item has name $item_name; $item has price $item_price; ",
+            "$listing isa! listing, links (product: $item, seller: $store); $store_name == $name; ",
+            "sort $item_price asc; select $item_name, $item_price; limit 2; select $item_name, $item_price;",
+        ),
+    );
+
+    // The three cheapest, their names once each, the first of them.
+    let Shelf {
+        mut plan,
+        item,
+        price,
+        ..
+    } = bay_listings(false, false);
+    let name = plan.field(item, attribute("name"));
+    plan.sort(vec![OrderTerm::new(price, OrderDirection::Ascending)])
+        .limit(3)
+        .select(vec![name])
+        .distinct()
+        .limit(1)
+        .returning(vec![name]);
+    let plan = plan.build(&declared, semantics(&declared)).unwrap();
+    lowers_to(
+        &plan,
+        &[
+            "match", "sort", "limit", "select", "distinct", "limit", "select",
+        ],
+        concat!(
+            "given $name: string; match $store isa! store; $item isa! item; $store has name $store_name; ",
+            "$item has name $item_name; $item has price $item_price; ",
+            "$listing isa! listing, links (product: $item, seller: $store); $store_name == $name; ",
+            "sort $item_price asc; limit 3; select $item_name; distinct; limit 1; select $item_name;",
         ),
     );
 }
@@ -82,6 +152,7 @@ fn cheapest_per_listing_may_be_absent_and_still_orders_rows() {
     let plan = plan.build(&declared, semantics(&declared)).unwrap();
     lowers_to(
         &plan,
+        &["match", "reduce", "sort", "select"],
         concat!(
             "given $name: string; match $store isa! store; $item isa! item; $store has name $store_name; ",
             "$listing isa! listing, links (product: $item, seller: $store); $store_name == $name; ",
@@ -103,6 +174,7 @@ fn listings_group_by_a_price_that_may_be_absent() {
     let plan = plan.build(&declared, semantics(&declared)).unwrap();
     lowers_to(
         &plan,
+        &["match", "reduce", "select"],
         concat!(
             "given $name: string; match $store isa! store; $item isa! item; $store has name $store_name; ",
             "$listing isa! listing, links (product: $item, seller: $store); $store_name == $name; ",
@@ -168,6 +240,7 @@ fn restocking_from_the_total_price_writes_a_present_value() {
     let plan = shop::restock_with_total(&declared, semantics(&declared));
     lowers_to(
         &plan,
+        &["match", "reduce", "update"],
         concat!(
             "given $stock: integer, $name: string; match $store isa! store; $item isa! item; ",
             "$listing has stock $listing_stock; $store has name $store_name; $item has price $item_price; ",
@@ -186,6 +259,7 @@ fn restocking_from_the_cheapest_price_writes_only_inside_an_optional_update() {
     let plan = shop::restock_with_cheapest(&declared, semantics(&declared));
     lowers_to(
         &plan,
+        &["match", "reduce", "update"],
         concat!(
             "given $stock: integer, $name: string; match $store isa! store; $item isa! item; ",
             "$listing has stock $listing_stock; $store has name $store_name; ",
@@ -205,6 +279,7 @@ fn an_optional_update_that_reads_no_optional_binding_builds() {
     let plan = shop::restock_every_listing(&declared, semantics(&declared));
     lowers_to(
         &plan,
+        &["match", "update"],
         concat!(
             "given $stock: integer, $name: string, $stock_2: integer; match $store isa! store; ",
             "$item isa! item; $listing has stock $listing_stock; $store has name $store_name; ",

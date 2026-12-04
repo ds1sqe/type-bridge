@@ -1122,8 +1122,9 @@ impl ReadPlan {
             return;
         };
         let explicit = matches!(self.stages[window], Stage::Sort { .. });
-        let order_start = if step_sort { 0 } else { start };
-        if !explicit && Stage::stream_is_sorted(&self.stages[order_start..window])
+        // A sort since the last match or reduce orders the window, as the
+        // truncation rule reads it: a run split at a select must not hide it.
+        if !explicit && Stage::stream_is_sorted(&self.stages[..window])
             || self.stages[start..window]
                 .iter()
                 .any(|stage| matches!(stage, Stage::Reduce { .. }))
