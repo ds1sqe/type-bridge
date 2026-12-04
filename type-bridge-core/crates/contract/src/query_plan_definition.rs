@@ -1568,7 +1568,7 @@ fn validate_stages(
                     .collect();
                 let mut declared = BTreeSet::new();
                 for pattern in &reads {
-                    collect_produced_bindings(pattern, &mut declared);
+                    collect_produced_bindings(pattern, true, &mut declared);
                 }
                 if !reduced_dropped.is_empty() {
                     // A match binds a name a reduce dropped afresh, as TypeDB
@@ -1640,14 +1640,10 @@ fn validate_stages(
                     }
                 }
                 index.function_values(&reads, &spec.functions, &mandatory, &mut scalar_types)?;
-                let mut produced = BTreeSet::new();
-                for pattern in &reads {
-                    collect_produced_bindings(pattern, &mut produced);
-                }
                 for pattern in patterns {
                     if let Pattern::Let { binding, expr } = pattern {
                         check_binding(*binding, spec.bindings.len())?;
-                        if produced.contains(binding)
+                        if declared.contains(binding)
                             || mandatory.contains(binding)
                             || optional.contains(binding)
                         {
@@ -1749,20 +1745,19 @@ fn validate_stages(
                     }
                 }
                 // Every binding the match declares while it is not visible,
-                // at any depth, a negation's own included.
-                let mut negated = BTreeMap::new();
-                negated_types(&index, &reads, &types, &mut negated)?;
+                // at any depth. A name bound only inside a negation is local
+                // to it, as in TypeDB: not a declaration.
+                let mut declarations = BTreeSet::new();
+                for pattern in &reads {
+                    collect_produced_bindings(pattern, false, &mut declarations);
+                }
                 for pattern in patterns {
                     if let Pattern::Let { binding, .. } = pattern {
-                        produced.insert(*binding);
+                        declarations.insert(*binding);
                     }
                 }
-                for binding in produced.difference(&carried) {
-                    let declared = match types
-                        .get(binding)
-                        .or_else(|| negated.get(binding))
-                        .filter(|domains| !domains.is_empty())
-                    {
+                for binding in declarations.difference(&carried) {
+                    let declared = match types.get(binding).filter(|domains| !domains.is_empty()) {
                         Some(domains) => Declared::Types(domains),
                         None if scalar_types.contains_key(binding) => Declared::Value,
                         None => Declared::Untyped,
@@ -2629,38 +2624,6 @@ fn declare(
             values.insert(binding);
         }
         Declared::Untyped => {}
-    }
-    Ok(())
-}
-
-/// The types a binding local to a negation in `patterns` takes, at any
-/// depth, as `pattern_types` gives a visible one.
-fn negated_types(
-    index: &SchemaIndex<'_>,
-    patterns: &[QueryPattern],
-    outer: &BTreeMap<BindingId, BTreeSet<TypeId>>,
-    negated: &mut BTreeMap<BindingId, BTreeSet<TypeId>>,
-) -> Result<(), Diagnostic> {
-    for pattern in patterns {
-        match pattern {
-            QueryPattern::Not { patterns } => {
-                let mut local = outer.clone();
-                for pattern in patterns {
-                    index.pattern_types(pattern, &mut local)?;
-                }
-                negated_types(index, patterns, &local, negated)?;
-                for (binding, domains) in local {
-                    negated.entry(binding).or_insert(domains);
-                }
-            }
-            QueryPattern::Try { patterns } => negated_types(index, patterns, outer, negated)?,
-            QueryPattern::Or { branches } => {
-                for branch in branches {
-                    negated_types(index, branch, outer, negated)?;
-                }
-            }
-            _ => {}
-        }
     }
     Ok(())
 }
@@ -4135,18 +4098,25 @@ impl SchemaIndex<'_> {
     }
 }
 
-fn collect_produced_bindings(pattern: &QueryPattern, bindings: &mut BTreeSet<BindingId>) {
+/// The bindings `pattern` binds at any depth; inside a negation only when
+/// `negations` is set.
+fn collect_produced_bindings(
+    pattern: &QueryPattern,
+    negations: bool,
+    bindings: &mut BTreeSet<BindingId>,
+) {
     match pattern {
         QueryPattern::Or { branches } => {
             for branch in branches {
                 for pattern in branch {
-                    collect_produced_bindings(pattern, bindings);
+                    collect_produced_bindings(pattern, negations, bindings);
                 }
             }
         }
+        QueryPattern::Not { .. } if !negations => {}
         QueryPattern::Not { patterns } | QueryPattern::Try { patterns } => {
             for pattern in patterns {
-                collect_produced_bindings(pattern, bindings);
+                collect_produced_bindings(pattern, negations, bindings);
             }
         }
         _ => collect_direct_positive_bindings(pattern, bindings),
