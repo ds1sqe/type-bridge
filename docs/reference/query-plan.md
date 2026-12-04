@@ -213,19 +213,26 @@ input, also one whose forward it groups by: a plan input read after a reduce
 fails with `query_plan_input_after_select` (`REP40` / `REP44`); group by a
 binding and read that binding instead. A reduce may not assign a binding that
 is still visible, an earlier reduce's output or group key included (`REP48`),
-and a later match may not declare a visible value binding as a thing or an
-attribute (`REP35`); both fail with `query_plan_reduce_assigned_bound`.
+and a later match may not declare a visible value binding (a reduce output, a
+`let`, or a call that returns a value) as a thing or an attribute, not even
+inside a negation (`REP35`); both fail with `query_plan_reduce_assigned_bound`.
+A later match may not assign a visible binding by a call either
+(`query_plan_let_binding_not_fresh`).
 
 A name keeps its category for the whole plan: an entity or relation, an
 attribute, or a value. Every declaration of it, visible or dropped, in any
 branch, must give the category its first one gave, or it fails with
 `query_plan_reduce_assigned_bound`. A declaration that states types takes the
-category from their schema kind (a function call from its return type); one
-that states none takes it from its position: a role player or a `has` owner
-is an entity or relation, the value of a `has` an attribute, a `let` or a
-reduce output a value. TypeDB refuses a visible name declared as another
-category (`REP1`, `INF11`); it accepts a dropped one, or two categories in
-the branches of an `or`, but the lowering reads one category per binding (an
+category from their schema kind; one that states none takes it from its
+position: a role player, the relation of `links`, a `has` owner or an endpoint
+of `reachable` is an entity or relation, the value of a `has` an attribute, a
+`let` or a reduce output a value. A function call takes its category and type
+from the function's return: a schema function that returns an entity,
+relation or attribute type states that type; a local function, or one that
+returns a value type, gives a value. TypeDB refuses a visible name declared
+as another category (`REP1`, `INF11`); it accepts a dropped one, or two
+categories in the branches of an `or`, but the lowering reads one category
+per binding (an
 entity or relation as `iid($x)`, an attribute or a value as `$x`). Within
 its category, a dropped name bound again may state other entity or relation
 types, and the plan records the union; an attribute states the attribute
