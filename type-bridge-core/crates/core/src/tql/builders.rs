@@ -486,7 +486,7 @@ fn isset_block(block: Vec<pattern::Pattern>, optional: &[&str]) -> Vec<pattern::
     let mut note = |variable: &Variable| {
         if let Variable::Named { ident, .. } = variable
             && optional.contains(&ident.as_str_unchecked())
-            && !read.contains(variable)
+            && !read.iter().any(|seen| seen.name() == variable.name())
         {
             read.push(variable.clone());
         }
@@ -561,7 +561,9 @@ fn presence<'a>(
                 rhs: Expression::Variable(right),
                 ..
             },
-        ) if left == right && optional.contains(&ident.as_str_unchecked()) => Some(left),
+        ) if right.name() == left.name() && optional.contains(&ident.as_str_unchecked()) => {
+            Some(left)
+        }
         _ => None,
     }
 }
@@ -844,38 +846,42 @@ fn fetched(form: OptionalForm, name: &str, optional: bool) -> Result<Variable, T
     }
     // typeql has no public constructor for the `?` marker; take it from a
     // parsed `$v?`.
-    static MARKED: std::sync::LazyLock<Variable> = std::sync::LazyLock::new(|| {
-        let query = typeql::parse_query("match let $v? = 1;").expect("a fixed query");
+    static MARKED: std::sync::LazyLock<Option<Variable>> = std::sync::LazyLock::new(|| {
+        let query = typeql::parse_query("match let $v? = 1;").ok()?;
         let QueryStructure::Pipeline(pipeline) = query.structure else {
-            unreachable!("a pipeline")
+            return None;
         };
-        match pipeline.stages.into_iter().next() {
-            Some(stage::Stage::Match(stage::Match { patterns, .. })) => {
-                match patterns.into_iter().next() {
-                    Some(pattern::Pattern::Statement(statement::Statement::Assignment(
-                        statement::Assignment {
-                            lhs: statement::AssignmentPattern::Variables(variables),
-                            ..
-                        },
-                    ))) => variables.into_iter().next().expect("one variable"),
-                    _ => unreachable!("a let"),
-                }
-            }
-            _ => unreachable!("a match"),
-        }
+        let Some(stage::Stage::Match(stage::Match { patterns, .. })) =
+            pipeline.stages.into_iter().next()
+        else {
+            return None;
+        };
+        let Some(pattern::Pattern::Statement(statement::Statement::Assignment(
+            statement::Assignment {
+                lhs: statement::AssignmentPattern::Variables(variables),
+                ..
+            },
+        ))) = patterns.into_iter().next()
+        else {
+            return None;
+        };
+        variables.into_iter().next()
     });
-    let Variable::Named { ident, .. } = variable(name)? else {
+    let (
+        Variable::Named { ident, .. },
+        Some(Variable::Named {
+            optional: optional @ Some(_),
+            ..
+        }),
+    ) = (variable(name)?, MARKED.clone())
+    else {
         return Err(TqlError::InvalidShape);
     };
-    let mut marked = MARKED.clone();
-    if let Variable::Named {
-        ident: name, span, ..
-    } = &mut marked
-    {
-        *name = ident;
-        *span = None;
-    }
-    Ok(marked)
+    Ok(Variable::Named {
+        span: None,
+        ident,
+        optional,
+    })
 }
 pub fn fetch(entries: Vec<(&str, FetchValue)>) -> Result<Stage, TqlError> {
     let entries = entries

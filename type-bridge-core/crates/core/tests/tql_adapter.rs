@@ -646,30 +646,28 @@ fn each_block_of_a_match_guards_the_optional_variables_its_own_statements_read()
         ]
     };
     let optional = ["listing", "new_price"];
-    let render = |form| {
+    let render = |form, patterns| {
         let source = tql::render(&tql::pipeline(vec![tql::match_reading(
-            form,
-            &optional,
-            patterns(),
+            form, &optional, patterns,
         )]))
         .unwrap();
         tql::parse(&source).unwrap();
         source
     };
     // 3.14: the patterns as given, byte for byte.
-    assert_eq!(
-        render(tql::OptionalForm::Try),
-        tql::render(&tql::pipeline(vec![tql::match_stage(patterns())])).unwrap()
-    );
+    let given = tql::render(&tql::pipeline(vec![tql::match_stage(patterns())])).unwrap();
+    assert_eq!(render(tql::OptionalForm::Try, patterns()), given);
     // 3.15+: the root reads nothing optional; the `try` reads both; the
     // presence check is the `isset` itself; `$name == $name` is not one.
-    assert_eq!(
-        render(tql::OptionalForm::IsSet),
-        "match $item has name $name; \
+    let guarded = "match $item has name $name; \
          try { isset $listing, $new_price; \n $listing has stock $stock; \n $stock == $new_price; \n}; \
          not { isset $new_price; \n}; \
-         { isset $new_price; $name == $name; } or { isset $listing; $listing links (product: $item); };"
-    );
+         { isset $new_price; $name == $name; } or { isset $listing; $listing links (product: $item); };";
+    assert_eq!(render(tql::OptionalForm::IsSet, patterns()), guarded);
+    // Parsed from text, each `$v` carries its own source span: variables
+    // are told apart by name.
+    let parsed = tql::parse_patterns(given.strip_prefix("match ").unwrap()).unwrap();
+    assert_eq!(render(tql::OptionalForm::IsSet, parsed), guarded);
 }
 
 #[test]
