@@ -349,6 +349,11 @@ first present and the second absent. Lowering without a server (`lower`,
 `explain`) prints the `if` form. So does `explain` over a remote proxy, whose
 advertisement names no TypeDB version, even when the proxy's server is 3.14
 and runs the `try` form. The plan is the same for both.
+Reads of an optional binding or input column follow the same line: on
+TypeDB 3.15 and newer each match block that reads one starts with `isset
+$a, $b;`, a presence check is `isset $in;`, and a fetch reads it as `$a?`
+(its `iid` and `label` computed by a `let` in the `try` that binds it); 3.14
+gets `$in == $in;` and the bare variable.
 
 For example, B-bay restocks each listing to its item's price where the item
 has one (the price is bound in a `try`, so the reduce's `min` may be absent;
@@ -1124,7 +1129,8 @@ values. The forms below describe the shared Rust lowering.
 | delete players | `try { $r links (member: $p); };` then `delete if { isset $p; } then { links (member: $p) of $r; };` (`delete try { links (member: $p) of $r; };` on TypeDB 3.14) |
 | optional write item | `if { isset $a; ... } then { ... };` over the optional bindings it reads, the plain statement when it reads none; `try { ... };` on TypeDB 3.14 |
 | select / require / distinct | `select $x;` / `require $x;` / `distinct;`; a pipeline ending in `select $x; distinct;` gets no repeated output `select` |
-| fetch | `match $x isa! $T; $x links (member: $P0); $P0 isa! $P0T;` (optional roles inside `try`), then `fetch { "_iid": iid($x), "_type": label($T), "attributes": { $x.* }, "_role_0_iid": iid($P0), "_role_0_type": label($P0T), "_role_0_attributes": { $P0.* } };` |
+| fetch | `match $x isa! $T; $x links (member: $P0); $P0 isa! $P0T;` (optional roles inside `try`), then `fetch { "_iid": iid($x), "_type": label($T), "attributes": { $x.* }, "_role_0_iid": iid($P0), "_role_0_type": label($P0T), "_role_0_attributes": { $P0.* } };`; an optional role adds `let $P0Iid = iid($P0); let $P0Label = label($P0T);` to its `try` and is read as `"_role_0_iid": $P0Iid?, "_role_0_type": $P0Label?, "_role_0_attributes": { $P0?.* }` (the required form on TypeDB 3.14) |
+| optional read | A match block that reads an optional binding or input column starts with `isset $a, $b;`, and a presence check is `isset $in;`; on TypeDB 3.14 the block as is and `$in == $in;` |
 | reduce | `reduce $n = count($x) groupby $group;` |
 | sort / offset / limit | `sort $x asc;` / `offset 10;` / `limit 10;`; step sorts end in row IID tie-breakers. A typed-query stable window adds `iid()` tie-breakers only for selected bindings not already ordered by one of their present unique fields of a string, integer, boolean, date, datetime or decimal type; the authority's `@key`/`@unique` is trusted, so duplicates in the data make that order arbitrary |
 | output / operation | Resolve the declared rows, documents, count, presence or write result from that pipeline |

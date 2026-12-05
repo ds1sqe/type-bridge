@@ -194,6 +194,26 @@ connect options (the gRPC-only path that skips the HTTP probe) that is
 older than the real server, such as 3.14 declared for a 3.16 server, sends
 `try` to 3.16, which can crash 3.16.0-rc0.
 
+### Optional reads
+
+A read of a variable that may be absent (bound in an earlier `try`, a
+`min` that may have no value, an optional `given` column) is spelled by the
+same version switch as write blocks. TypeDB 3.15 and newer log "Deprecated usage of optional
+variable or try blocks" for the 3.14 forms and inject the `isset`
+themselves, so both spellings answer the same rows and documents:
+
+| Read | TypeDB 3.15 and newer | TypeDB 3.14 |
+| --- | --- | --- |
+| a match block that reads an optional variable | `isset $a, $b;` first in that block | the block as is |
+| presence / absence of an optional input | `isset $in;` / `not { isset $in; };` | `$in == $in;` / `not { $in == $in; };` |
+| `iid` / `label` of an optional variable in a fetch | `let $x_iid = iid($x);` inside the `try` that binds `$x`, read as `$x_iid?` | `iid($x)` |
+| a fetch entry over an optional variable | `"k": $x?`, `{ $x?.* }` | `"k": $x`, `{ $x.* }` |
+
+TypeDB 3.14.0 has neither form and refuses each with a syntax error
+(`[TQL03]`): `match isset $n;` fails at `$n`, and `fetch { "name": $n? };`
+fails at the `?`. So 3.14 gets the 3.14 column byte for byte, and without a
+server version the library prints the 3.15 column, as for write blocks.
+
 ## Lifecycle
 
 Binding-owned database handles close the embedded driver explicitly. Leases
