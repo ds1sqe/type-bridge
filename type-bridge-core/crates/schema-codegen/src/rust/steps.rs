@@ -86,7 +86,7 @@ fn render_function(
                 if matches!(m.id().kind(), TypeKind::Entity | TypeKind::Relation) =>
             {
                 let model = model(projection, m.id())?.target_name().as_str();
-                parameters.push(format!("{name}: &type_bridge::step::Binding<impl type_bridge::__codegen::NominalUpcast<crate::{model}, Schema = crate::AppSchema>, impl ::core::marker::Sized>"));
+                parameters.push(format!("{name}: &type_bridge::step::Binding<impl type_bridge::__codegen::NominalUpcast<crate::{model}, Schema = crate::AppSchema>>"));
                 args.push(format!("{name}.__function_argument()"));
             }
             ProjectedTypeRef::Scalar(domain) => {
@@ -260,7 +260,7 @@ fn render_model(
         for target in targets {
             let _ = writeln!(
                 output,
-                "impl<C> {name}Fields for type_bridge::step::Binding<{target}, C> {{\n{bodies}}}"
+                "impl {name}Fields for type_bridge::step::Binding<{target}> {{\n{bodies}}}"
             );
         }
     }
@@ -395,11 +395,9 @@ fn render_creates(
                         let _ = write!(body, ".{write}(Self::{}, {parameter})", member.token);
                     }
                     MemberKind::Role(players) => {
-                        generics.push(format!(
-                            "P{index}: type_bridge::__codegen::Playing, C{index}"
-                        ));
+                        generics.push(format!("P{index}: type_bridge::__codegen::Playing"));
                         params.push(format!(
-                            "{parameter}: &type_bridge::step::Binding<P{index}, C{index}>"
+                            "{parameter}: &type_bridge::step::Binding<P{index}>"
                         ));
                         bounds.push(format!(
                             "{players}: type_bridge::__codegen::RoleWritePlayer<P{index}::Root, P{index}::Mode>"
@@ -425,14 +423,9 @@ fn render_creates(
         } else {
             "Pass required members as arguments and set optional members with their setters."
         };
-        let result_doc = if method == "put" {
-            " A standalone put returns every matching model in a vector."
-        } else {
-            ""
-        };
         let _ = writeln!(
             output,
-            "/// Build a `{method}` for `{name}`. {members_doc}{result_doc}\n#[allow(clippy::type_complexity, clippy::too_many_arguments)]\npub fn {method}{generics}({}) -> type_bridge::step::Insert<{name}, {card}, type_bridge::step::{verb}{unset}>{bounds} {{ {body} }}",
+            "/// Build a `{method}` for `{name}`. {members_doc} It answers the models it writes, one per row.\n#[allow(clippy::type_complexity, clippy::too_many_arguments)]\npub fn {method}{generics}({}) -> type_bridge::step::Insert<{name}, {card}, type_bridge::step::{verb}{unset}>{bounds} {{ {body} }}",
             params.join(", ")
         );
         if model.id().kind() == TypeKind::Entity && crate::supports_scalar_plan_writes(model) {
@@ -511,7 +504,7 @@ fn render_creates(
             }
             MemberKind::Role(players) => {
                 let signature = format!(
-                    "fn {setter}<P: type_bridge::__codegen::Playing, PC>(self, player: &type_bridge::step::Binding<P, PC>) -> type_bridge::step::Insert<crate::{name}, type_bridge::step::Many, V{after}> where {players}: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>"
+                    "fn {setter}<P: type_bridge::__codegen::Playing>(self, player: &type_bridge::step::Binding<P>) -> type_bridge::step::Insert<crate::{name}, type_bridge::step::Many, V{after}> where {players}: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>"
                 );
                 let _ = writeln!(
                     declarations,

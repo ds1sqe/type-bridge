@@ -151,11 +151,11 @@ Writes answer what they wrote:
 
 ```rust
 // A literal insert answers the model.
-let item: Item = db.write(Item::insert("I2").price(30).stock(5)).await?;
+let item: Item = db.write(Item::insert("I2").price(30).stock(5).one()).await?;
 // A put answers every matching model, creating one when none matches.
 let accounts: Vec<Account> = db.write(Account::put("A2")).await?;
 // A multi-valued field takes its values as a list.
-let person: Person = db.write(Person::insert("ada").aliases(["Ada", "Countess"])).await?;
+let person: Person = db.write(Person::insert("ada").aliases(["Ada", "Countess"]).one()).await?;
 
 // set and delete answer the models they changed; `.count()` the number.
 let item = Item::get("I1");

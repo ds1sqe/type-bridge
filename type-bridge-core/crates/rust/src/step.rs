@@ -237,28 +237,26 @@ impl<S: crate::schema::Schema> OfSchema<S> for S {}
 
 // ---- cardinality ----------------------------------------------------------
 
-/// Any number of rows.
+/// A value read from a matched binding: one per row.
 #[derive(Debug)]
 pub struct Many;
-/// Exactly one row: an insert of literals.
+/// A literal, known before the statement runs.
 #[derive(Debug)]
 pub struct One;
 impl sealed::Sealed for Many {}
 impl sealed::Sealed for One {}
 
-/// How many rows a step yields on its own.
+/// Whether a value is a literal ([`One`]) or read from a binding
+/// ([`Many`]). A key lookup takes a literal, and a bulk insert takes
+/// inserts of literals only. Every statement answers its rows either way.
 pub trait Card: sealed::Sealed {
-    /// The result of a step of model `M` with this cardinality.
-    type Of<M>;
-    /// The cardinality after also reading something of cardinality `O`.
+    /// [`One`] only while both are literals.
     type Join<O: Card>: Card;
 }
 impl Card for One {
-    type Of<M> = M;
     type Join<O: Card> = O;
 }
 impl Card for Many {
-    type Of<M> = Vec<M>;
     type Join<O: Card> = Many;
 }
 
@@ -641,7 +639,7 @@ impl<Owner: Model, A: QueryValued> FieldToken<Owner, A> {
 impl<Owner: Model, Players> RoleToken<Owner, Players> {
     /// This relation links `player` in the role.
     #[must_use]
-    pub fn eq<P: Playing, C>(self, player: &Binding<P, C>) -> Cond<Owner>
+    pub fn eq<P: Playing>(self, player: &Binding<P>) -> Cond<Owner>
     where
         Players: RolePlayerBinding<P::Root, P::Mode>,
     {
@@ -698,13 +696,13 @@ sort_keys!(A 0, B 1, C 2, D 3);
 // ---- bindings -------------------------------------------------------------
 
 /// A TypeQL variable of model `M`, one per answer row.
-pub struct Binding<M, C = Many> {
+pub struct Binding<M> {
     thing: Thing,
     fault: Fault,
-    marker: PhantomData<fn() -> (M, C)>,
+    marker: PhantomData<fn() -> M>,
 }
 
-impl<M, C> Clone for Binding<M, C> {
+impl<M> Clone for Binding<M> {
     fn clone(&self) -> Self {
         Self {
             thing: self.thing.clone(),
@@ -714,7 +712,7 @@ impl<M, C> Clone for Binding<M, C> {
     }
 }
 
-impl<M, C> Binding<M, C> {
+impl<M> Binding<M> {
     fn from_thing(thing: Thing, fault: Fault) -> Self {
         Self {
             thing,
@@ -724,7 +722,7 @@ impl<M, C> Binding<M, C> {
     }
 }
 
-impl<M: Playing> Binding<M, Many> {
+impl<M: Playing> Binding<M> {
     /// The thing whose key field `key` equals the literal `value`;
     /// generated `get`. It answers rows like any read: none or one, as
     /// TypeDB answers; `one()` or `first()` narrows. A key read from
@@ -747,7 +745,7 @@ impl<M: Playing> Binding<M, Many> {
     }
 }
 
-impl<M: Model> Binding<M, Many> {
+impl<M: Model> Binding<M> {
     /// Every thing of `M` or a subtype.
     #[doc(hidden)]
     #[must_use]
@@ -757,7 +755,7 @@ impl<M: Model> Binding<M, Many> {
     }
 }
 
-impl<M: ThingModel> Binding<M, Many> {
+impl<M: ThingModel> Binding<M> {
     /// Every thing of exactly `M`.
     #[doc(hidden)]
     #[must_use]
@@ -767,7 +765,7 @@ impl<M: ThingModel> Binding<M, Many> {
     }
 }
 
-impl<M: Model, C> Binding<M, C> {
+impl<M: Model> Binding<M> {
     /// The same binding, also satisfying `condition`.
     #[must_use]
     pub fn where_<O>(self, condition: Cond<O>) -> Self
@@ -977,13 +975,13 @@ pub trait RowStage: Stage + Sized {
     }
 }
 
-impl<M: Model, C> Stage for Binding<M, C> {
+impl<M: Model> Stage for Binding<M> {
     type Schema = M::Schema;
     fn __step(&self) -> (Step, Fault) {
         (self.thing.step(), self.fault.clone())
     }
 }
-impl<M: Model, C> RowStage for Binding<M, C> {
+impl<M: Model> RowStage for Binding<M> {
     type Row = M;
     type Kind = Read;
 }
@@ -1177,19 +1175,14 @@ pub struct Put;
 pub trait Verb: sealed::Sealed {
     #[doc(hidden)]
     const PUT: bool;
-    /// A standalone insert follows its inputs' cardinality. A put returns
-    /// every matching model, even when its inputs are literals.
-    type Out<M, C: Card>;
 }
 impl sealed::Sealed for New {}
 impl sealed::Sealed for Put {}
 impl Verb for New {
     const PUT: bool = false;
-    type Out<M, C: Card> = C::Of<M>;
 }
 impl Verb for Put {
     const PUT: bool = true;
-    type Out<M, C: Card> = Vec<M>;
 }
 
 /// A required member a named insert has not set yet.
@@ -1210,7 +1203,8 @@ pub trait Complete: sealed::Sealed {}
 impl Complete for () {}
 impl<T: Complete> Complete for (IsSet, T) {}
 
-/// An insert of `M`. `C` is [`One`] until it reads a matched binding;
+/// An insert of `M`, answering the models it writes, one per row. `C` is
+/// [`One`] while it writes only literals (a bulk insert takes those);
 /// `V` is [`New`] or [`Put`]; `R` is the required members a named insert
 /// has set ([`Complete`]). Generated traits add a setter per field and
 /// role.
@@ -1393,10 +1387,10 @@ impl<M: ThingModel, C, V: Verb, R> Insert<M, C, V, R> {
     /// Also link `player` in `role`; generated role setters. A role with
     /// several players takes one per call.
     #[doc(hidden)]
-    pub fn __player<O: Model, Players, P: Playing, PC>(
+    pub fn __player<O: Model, Players, P: Playing>(
         mut self,
         role: RoleToken<O, Players>,
-        player: &Binding<P, PC>,
+        player: &Binding<P>,
     ) -> Insert<M, Many, V, R>
     where
         Players: RoleWritePlayer<P::Root, P::Mode>,
@@ -1567,7 +1561,7 @@ pub trait Col: sealed::Sealed {
     fn __column(&self) -> (Column, Fault);
 }
 
-impl<M: Model, C> Col for &Binding<M, C> {
+impl<M: Model> Col for &Binding<M> {
     type Out = M;
     type NullableOut = Self::Out;
     type IfOptional<Nullable, Otherwise> = Otherwise;
@@ -1616,7 +1610,7 @@ pub struct OptionalColumn<M> {
 /// Select `binding` where it matches, or nothing in rows where it does
 /// not: the column is `Option<M>`.
 #[must_use]
-pub fn optional<M: Model, C>(binding: &Binding<M, C>) -> OptionalColumn<M> {
+pub fn optional<M: Model>(binding: &Binding<M>) -> OptionalColumn<M> {
     OptionalColumn {
         thing: binding.thing.clone(),
         fault: binding.fault.clone(),
@@ -1647,7 +1641,7 @@ pub struct CollectColumn<M> {
 /// it, in IID order: the column is `Vec<M>`, empty where none matches. It
 /// neither filters nor multiplies rows; a window counts the rows.
 #[must_use]
-pub fn collect<M: Model, C>(binding: &Binding<M, C>) -> CollectColumn<M> {
+pub fn collect<M: Model>(binding: &Binding<M>) -> CollectColumn<M> {
     CollectColumn {
         thing: binding.thing.clone(),
         fault: binding.fault.clone(),
@@ -1764,9 +1758,7 @@ pub fn select<S: Selection>(columns: S) -> Selected<S::Row, S::Kind, S::Schema> 
 /// As [`select`], for two bindings nothing connects: every pair of their
 /// matches is a row.
 #[must_use]
-pub fn cross<A: Model, CA, B: Model, CB>(
-    pair: (&Binding<A, CA>, &Binding<B, CB>),
-) -> Rows<(A, B), Read, A::Schema>
+pub fn cross<A: Model, B: Model>(pair: (&Binding<A>, &Binding<B>)) -> Rows<(A, B), Read, A::Schema>
 where
     B::Schema: OfSchema<A::Schema>,
 {
@@ -1991,13 +1983,13 @@ where
     }
 }
 
-impl<M, C> sealed::Sealed for Binding<M, C> {}
-impl<M: Model, C: Card> IntoPlan for Binding<M, C>
+impl<M> sealed::Sealed for Binding<M> {}
+impl<M: Model> IntoPlan for Binding<M>
 where
     M::Schema: PlanSchema,
-    C::Of<M>: Decode,
+    Vec<M>: Decode,
 {
-    type Out = C::Of<M>;
+    type Out = Vec<M>;
     type Kind = Read;
     type Schema = M::Schema;
     fn __statement(&self) -> (Step, Fault) {
@@ -2020,12 +2012,12 @@ where
 }
 
 impl<M, C, V, R> sealed::Sealed for Insert<M, C, V, R> {}
-impl<M: ThingModel, C: Card, V: Verb, R: Complete> IntoPlan for Insert<M, C, V, R>
+impl<M: ThingModel, C, V: Verb, R: Complete> IntoPlan for Insert<M, C, V, R>
 where
     M::Schema: PlanSchema,
-    V::Out<M, C>: Decode,
+    Vec<M>: Decode,
 {
-    type Out = V::Out<M, C>;
+    type Out = Vec<M>;
     type Kind = Write;
     type Schema = M::Schema;
     fn __statement(&self) -> (Step, Fault) {

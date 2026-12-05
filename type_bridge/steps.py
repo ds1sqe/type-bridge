@@ -59,7 +59,6 @@ __all__ = [
     "Condition",
     "Cross",
     "Group",
-    "Inserted",
     "Plan",
     "ReadGroup",
     "ReadPlan",
@@ -207,7 +206,6 @@ class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generi
         # A key-pinned binding (many=False) reads one value per field, as the
         # core's pin has it; every binding answers rows.
         object.__setattr__(query, "_many", many)
-        object.__setattr__(query, "_answer", "rows")
         step = thing.step()
         for apply in windows:
             step = apply(step)
@@ -296,13 +294,7 @@ class _Write[M: mv.Model, R](_RowOps[M, R], _Stage, _Column[M]):
 
 
 class WriteRows[M: mv.Model](_Write[M, list[M]]):
-    """One result model per written match."""
-
-    _answer = "rows"
-
-
-class Inserted[M: mv.Model](_Write[M, M]):
-    """One model created entirely from raw Python values."""
+    """The models a write answers, one per row TypeDB answers."""
 
 
 class _CreateScope:
@@ -345,13 +337,13 @@ def _player(value: object) -> _Bound:
 
 def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
     model: type[M], values: dict[str, object], *rows: list[M], put: bool
-) -> Plan[M | list[M]]:
+) -> Plan[list[M]]:
     """Build a keyword write or one standalone statement over authored rows."""
     scope = _CreateScope(model)
     if rows:
         if len(rows) != 1 or values:
             raise TypeError("a bulk write takes one positional list of models")
-        return Plan(scope, model.__tb_registry__.bulk_step(model, rows[0], put))
+        return Plan[list[M]](scope, model.__tb_registry__.bulk_step(model, rows[0], put))
     fields: list[tuple[str, _StepValue]] = []
     players: list[tuple[str, _StepThing]] = []
     for name, info in model.model_fields.items():
@@ -379,12 +371,7 @@ def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
         raise _error("unknown_field")
     create = _step_put if put else _step_insert
     step, thing = create(model.__type_id__, fields, players)
-    if scope.rows:
-        return WriteRows(model, thing, step)
-    result = Inserted(model, thing, step)
-    if put:
-        result._answer = "one"
-    return result
+    return WriteRows(model, thing, step)
 
 
 def _scan_root[B: _Bound](  # pyright: ignore[reportUnusedFunction]
@@ -1039,17 +1026,9 @@ def select(*columns: object) -> Plan[object]:
                         prefix.append(part)
     step = _step_select(native)
     layout = tuple(_slot(op) if isinstance(op, _Scalar) else None for op in operands)
-    result = (Plan if writes else ReadPlan)[object](context, step, tuple(prefix), layout)
-    result._answer = "rows"
-    return result
+    return (Plan if writes else ReadPlan)[object](context, step, tuple(prefix), layout)
 
 
-@overload
-def plan[M: mv.Model](
-    *stages: *tuple[*tuple[Inserted[mv.Model], ...], Inserted[M]],
-) -> Inserted[M]: ...
-@overload
-def plan[M: mv.Model](*stages: *tuple[*tuple[_Stage, ...], Inserted[M]]) -> Plan[M | None]: ...
 @overload
 def plan[T](*stages: *tuple[*tuple[_ReadStage, ...], ReadRows[T]]) -> ReadRows[T]: ...
 @overload
@@ -1074,7 +1053,6 @@ def plan(*stages: object) -> Plan[object]:
     context = last._scope()
     prefix: list[_Step] = []
     read = isinstance(last, ReadPlan)
-    pure = True
     for stage in stages[:-1]:
         if not isinstance(stage, Plan):
             raise TypeError("a plan argument must be a step")
@@ -1083,25 +1061,11 @@ def plan(*stages: object) -> Plan[object]:
         prefix.extend(dep for dep in part._prefix if dep not in prefix)
         prefix.append(part._step)
         read = read and isinstance(stage, ReadPlan)
-        pure = pure and isinstance(stage, Inserted)
     prefix.extend(dep for dep in last._prefix if dep not in prefix)
-    if isinstance(last, Inserted):
-        if pure:
-            from copy import copy
-
-            inserted = copy(cast(Inserted[mv.Model], last))
-            inserted._prefix = tuple(prefix)
-            return inserted
-        gated = Plan[object](context, last._step, tuple(prefix), last._layout)
-        if last._answer == "one":
-            gated._answer = "optional"
-        return gated
     if not isinstance(last, _RowOps):
-        result = (ReadPlan if read else Plan)[object](
+        return (ReadPlan if read else Plan)[object](
             context, last._step, tuple(prefix), last._layout
         )
-        result._answer = last._answer
-        return result
     return (
         ReadRows[object](context, last._step, tuple(prefix), last._layout)
         if read

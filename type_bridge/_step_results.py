@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from copy import copy
 from dataclasses import dataclass
-from typing import Literal, Self, cast, overload
+from typing import Self, cast, overload
 
 from type_bridge_core import _error, _ModelRegistry, _Step, _step_plan, _StepProgram, _StepValue
 
@@ -131,7 +131,6 @@ class Plan[R]:
     """A native step and its typed result, ready to explain or fire."""
 
     _layout: _Layout = None
-    _answer: Literal["native", "rows", "one", "optional"] = "native"
 
     def __init__(
         self,
@@ -153,12 +152,6 @@ class Plan[R]:
         if expected is not None:
             s._package(expected, registry)
         step = _step_plan([*self._prefix, self._step]) if self._prefix else self._step
-        # A literal put returns one model in Python. Narrow the complete
-        # statement so the core checks cardinality before commit.
-        if self._answer == "one":
-            step = step.one()
-        elif self._answer == "optional":
-            step = step.first()
         return _StepProgram(step, registry)
 
     def explain(self) -> ExecutionProgramExplanation:
@@ -338,8 +331,6 @@ class _ReadOps[M, R](_RowOps[M, R], ReadPlan[R]):
 
 class Rows[M](_RowOps[M, list[M]]):
     """Rows of a plan that may write."""
-
-    _answer = "rows"
 
 
 class ReadRows[M](_ReadOps[M, list[M]], Rows[M]):

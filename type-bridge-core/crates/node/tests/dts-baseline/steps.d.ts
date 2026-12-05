@@ -5,7 +5,7 @@ import type { StagedTransaction } from "./internal/staged-transaction.js";
 declare const selfOf: unique symbol;
 declare const valueOf: unique symbol;
 declare const kindOf: unique symbol;
-declare const matchesOf: unique symbol;
+declare const stageMark: unique symbol;
 declare const out: unique symbol;
 declare const modelOf: unique symbol;
 declare const attrOf: unique symbol;
@@ -95,9 +95,9 @@ export interface Plan<T, K extends Kind> {
     explain(): Explanation;
 }
 /** A step that may stand before another step in `plan(...)`. */
-export interface Stage<K extends Kind, M extends boolean> {
+export interface Stage<K extends Kind> {
     readonly [kindOf]: K;
-    readonly [matchesOf]: M;
+    readonly [stageMark]: true;
 }
 /** A TypeQL variable of model `M`. */
 export interface Thing<M> {
@@ -105,7 +105,7 @@ export interface Thing<M> {
 }
 type SortTerm<S> = Expr<S, unknown> | SortKey<S>;
 /** Rows of `R`. */
-export interface Rows<R, K extends Kind> extends Plan<R[], K>, Stage<K, true> {
+export interface Rows<R, K extends Kind> extends Plan<R[], K>, Stage<K> {
     sort(...keys: SortTerm<never>[]): Rows<R, K>;
     offset(rows: number): Rows<R, K>;
     limit(rows: number): Rows<R, K>;
@@ -142,10 +142,7 @@ export interface Agg<V, S> {
     readonly [out]: V;
     readonly [selfOf]: S;
 }
-/** An insert that reads nothing matched: one model alone, at most one after a match. */
-export interface Inserted<M> extends Plan<M, "write">, Stage<"write", false>, Thing<M> {
-}
-/** A put, or an insert that reads a matched value or player: a model per match. */
+/** An insert or put: the models it writes, one per row, and the thing it creates. */
 export interface InsertedRows<M> extends Rows<M, "write">, Thing<M> {
 }
 /** The key field. */
@@ -245,25 +242,21 @@ export type Model<M, F, K extends keyof F | null, S, Concrete extends boolean> =
     all(): Binding<M, F, S>;
 } & (Concrete extends true ? BulkWrites<M, F> & {
     exact(): Binding<M, F, S>;
-    insert(values: LiteralInput<F>): Inserted<M>;
     insert(values: AnyInput<F>): InsertedRows<M>;
     /** Insert unless an equal thing exists (TypeQL `put`). */
     put(values: AnyInput<F>): InsertedRows<M>;
 } : {}) & ([K] extends [null] ? {} : {
     get(key: InputOf<F[K & keyof F]>): Binding<M, F, S>;
 });
-type AnyStage = Stage<Kind, boolean>;
+type AnyStage = Stage<Kind>;
 type KindsOf<S extends readonly unknown[]> = {
     [I in keyof S]: S[I] extends {
         readonly [kindOf]: infer K;
     } ? K : never;
 }[number];
-type Matches<S extends readonly unknown[]> = true extends {
-    [I in keyof S]: S[I] extends Stage<Kind, infer M> ? M : never;
-}[number] ? true : false;
 type PlanOf<S extends readonly AnyStage[], L> = [
     KindsOf<[...S, L]>
-] extends ["read"] ? (L extends ReadRows<infer R> ? ReadRows<R> : never) : L extends Inserted<infer M> ? Plan<Matches<S> extends true ? M | null : M, "write"> : L extends Rows<infer R, Kind> ? Rows<R, "write"> : never;
+] extends ["read"] ? (L extends ReadRows<infer R> ? ReadRows<R> : never) : L extends Rows<infer R, Kind> ? Rows<R, "write"> : never;
 /** A binding wrapped by `optional`: its cell is `null` where it does not match (TypeQL `try`). */
 export interface Optional<M> {
     readonly [optionalOf]: M;
@@ -365,7 +358,7 @@ export declare function std<S>(value: Expr<S, bigint | number>): Agg<number | nu
  */
 export declare function defineModel<M, F, K extends keyof F | null, S, Concrete extends boolean>(pkg: StepPackage, spec: StepModelSpec, members?: Readonly<Record<string, unknown>>): Model<M, F, K, S, Concrete>;
 /** Join `steps` into one statement: they run in order, and the last one is the result. */
-export declare function plan<const S extends readonly AnyStage[], L extends Inserted<unknown> | Rows<unknown, Kind>>(...steps: [...S, L]): PlanOf<S, L>;
+export declare function plan<const S extends readonly AnyStage[], L extends Rows<unknown, Kind>>(...steps: [...S, L]): PlanOf<S, L>;
 /** TypeQL `try`: the row is kept, with a `null` cell, where `binding` does not match. */
 export declare function optional<M>(binding: Thing<M> & ReadRows<M>): Optional<M>;
 /** Gather each row's related models in IID order. A row with no matches gets an empty array. */

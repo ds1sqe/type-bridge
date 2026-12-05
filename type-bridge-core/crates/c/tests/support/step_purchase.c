@@ -7,7 +7,8 @@
  * counts the purchases with a read (2), unlinks the item from both lines
  * and links it back, reads the buyer once with both lines collected,
  * refuses reading both lines through handles derived with one item,
- * reads item I1 and a missing key by key (rows, ONE, FIRST), and
+ * reads item I1 and a missing key by key (rows, ONE, FIRST), inserts
+ * literal accounts (rows, ONE, and behind a match of every account), and
  * checks that a read refuses a write. Directly, every statement sent appears in the explanation. Every
  * owner is released on every path, so the sanitizers see no leak. */
 #include <shop/models.h>
@@ -512,6 +513,46 @@ int main(int argc, char **argv) {
       }
       type_bridge_rows_result_free(&rows);
     }
+  }
+  /* A literal insert answers TypeDB's rows: ROWS a list of one account,
+   * ONE the account. Behind a match of every account it runs once: a list
+   * of one account, and one stored. */
+  {
+    static const char *const keys[3] = {"A3", "A4", "A5"};
+    const uint32_t answers[3] = {TYPE_BRIDGE_PLAN_STEP_ROWS, TYPE_BRIDGE_PLAN_STEP_ONE,
+                                 TYPE_BRIDGE_PLAN_STEP_ROWS};
+    for (index = 0; index < 3; ++index) {
+      shop_account_handle_t every, created;
+      const shop_account_plan_view_t *account = NULL;
+      tb_step_t steps[2];
+      size_t n = 0;
+      if (index == 2) {
+        CHECK(shop_account_all(p, &every));
+        CHECK(shop_account_rows(p, every, &steps[n++]));
+      }
+      CHECK(shop_account_insert(p, &(shop_account_values_t){.account_id = keys[index]},
+                                &steps[n++], &created));
+      CHECK(direct ? type_bridge_database_write(database, p, steps, n, answers[index], &rows,
+                                                &diagnostics)
+                   : type_bridge_proxy_connection_write(proxy, p, steps, n, answers[index], &rows,
+                                                        &diagnostics));
+      CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+      EXPECT(count == 1);
+      CHECK(shop_account_at(rows, 0, 0, &account, &diagnostics));
+      EXPECT(strcmp(account->account_id, keys[index]) == 0);
+      type_bridge_rows_result_free(&rows);
+    }
+    shop_account_handle_t stored;
+    CHECK(shop_account_get(p, "A5", &stored));
+    CHECK(shop_account_rows(p, stored, &rows_step));
+    CHECK(direct ? type_bridge_database_read(database, p, &rows_step, 1, TYPE_BRIDGE_PLAN_STEP_COUNT,
+                                             &rows, &diagnostics)
+                 : type_bridge_proxy_connection_read(proxy, p, &rows_step, 1,
+                                                     TYPE_BRIDGE_PLAN_STEP_COUNT, &rows,
+                                                     &diagnostics));
+    CHECK(type_bridge_rows_result_integer_64(rows, 0, 0, &number, &diagnostics));
+    EXPECT(number == 1);
+    type_bridge_rows_result_free(&rows);
   }
   /* MAX is absent over no items; COUNT is present even when it is zero. */
   for (index = 0; index < 2; ++index) {

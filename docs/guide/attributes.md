@@ -76,7 +76,7 @@ schema engine.
 
     // Writes take plain values typed by the field (a person owning these
     // attributes); rows hold the attribute wrappers.
-    const ada = await db.write(Person.insert({ personId: "ada", age: 36n, email: "ada@example.com", balance: "12.50" }));
+    const ada = await db.write(Person.insert({ personId: "ada", age: 36n, email: "ada@example.com", balance: "12.50" }).one());
     ada.age?.value; // 36n
     ```
 

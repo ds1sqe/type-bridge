@@ -36,27 +36,17 @@ class _Block(Enum):
     open = 0
 
 
-def _result_shape(value: object, rows: bool) -> object:
-    # The core can prove a scan or a create has at most one answer.
-    if not rows:
-        return value
-    if isinstance(value, list):
-        return cast(list[object], value)
-    return [] if value is None else [value]
-
-
 class Staged[T]:
     """The typed result of one statement, available after the block commits."""
 
-    def __init__(self, pending: _StagedStep, layout: _Layout, *, rows: bool) -> None:
+    def __init__(self, pending: _StagedStep, layout: _Layout) -> None:
         self._pending = pending
         self._layout = layout
-        self._rows = rows
 
     @cached_property
     def _value(self) -> T:
         value = self._pending.result(self._layout)
-        return cast(T, _result_shape(value, self._rows))
+        return cast(T, value)
 
     def result(self) -> T:
         return self._value
@@ -95,7 +85,6 @@ class StagedTransaction[K: _Kind]:
         return Staged(
             statement._program(self._registry).stage(self._tx),
             statement._layout,
-            rows=statement._answer == "rows",
         )
 
 

@@ -19,7 +19,7 @@ fn explained<P: IntoPlan>(plan: &P) {
 #[allow(dead_code)]
 async fn fire(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
     let _: Employee = db
-        .write(Employee::insert().party_name("Ann").rank(3).identifier("E1"))
+        .write(Employee::insert().party_name("Ann").rank(3).identifier("E1").one())
         .await?;
     let person = Person::get("P1");
     let lines = Interaction::where_(Interaction::TARGET.eq(&person));
@@ -86,9 +86,9 @@ fn main() {
     assert!(Employee::all().explain().unwrap().text().contains(" isa employee"));
     assert!(Employee::exact().explain().unwrap().text().contains(" isa! employee"));
 
-    // Required members are arguments; literal inserts are one model.
+    // Required members are arguments; a literal insert answers its rows.
     let counter = Counter::insert(1);
-    let _: PhantomData<Counter> = out(&counter);
+    let _: PhantomData<Vec<Counter>> = out(&counter);
     explained(&counter);
     let bumped = Counter::all();
     let bump = bumped.set(Counter::COUNTER_VALUE, bumped.counter_value() + 1);
@@ -135,7 +135,7 @@ fn main() {
         .rank(3)
         .identifier("E1")
         .party_name("Ann");
-    let _: PhantomData<Employee> = out(&employee);
+    let _: PhantomData<Vec<Employee>> = out(&employee);
     explained(&employee);
     let rows = plan((&employee, select((&employee, &person))));
     let _: PhantomData<Vec<(Employee, Person)>> = out(&rows);
@@ -177,7 +177,7 @@ fn main() {
         .val_decimal(Decimal::try_new("123.45").expect("decimal"))
         .val_double(3.14)
         .val_duration(Duration::try_new("P1D").expect("duration"));
-    let _: PhantomData<Person> = out(&aliased);
+    let _: PhantomData<Vec<Person>> = out(&aliased);
     explained(&aliased);
 
     let lines = Interaction::where_(Interaction::TARGET.eq(&person));

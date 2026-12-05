@@ -3500,8 +3500,9 @@ def test_generated_step_firing_live(
             event = by_name["A"][0] if scope is m.collect else by_name["A"]
             assert type(event) is m.Event and event.subject.identifier.value == "A"
 
+        # A literal insert answers a list; one() answers the counter.
         with db.write() as tx:
-            created = tx.stage(m.Counter.insert(counter_value=3))
+            created = tx.stage(m.Counter.insert(counter_value=3).one())
             scan = tx.stage(m.Counter.all())
         counter = created.result()
         assert type(counter) is m.Counter and counter.iid is not None and not counter.deleted
@@ -3512,12 +3513,8 @@ def test_generated_step_firing_live(
         assert isinstance(written, list)
         (duplicate,) = written
         assert type(duplicate) is m.Counter and duplicate.counter_value == counter.counter_value
-        with pytest.raises(TypeBridgeError) as nonunique:
-            db.write(m.Counter.put(counter_value=3))
-        assert nonunique.value.code == "query_model_exactly_one"
-        assert {
-            row.iid for row in db.write(m.Counter.put(counter_value=counter.counter_value))
-        } == {
+        # A literal put answers TypeDB's rows: both counters equal to it.
+        assert {row.iid for row in db.write(m.Counter.put(counter_value=3))} == {
             counter.iid,
             duplicate.iid,
         }
@@ -3549,6 +3546,14 @@ def test_generated_step_firing_live(
         assert db.read(m.Counter.all()) == []
         empty = m.Counter.all()
         assert db.read(empty.reduce(m.count(), m.min_(empty.counter_value))) == (0, None)
+
+        # Every statement answers TypeDB's rows: a literal insert a list of
+        # one counter, also behind a match of both people, where it runs once.
+        inserted = db.write(m.Counter.insert(counter_value=7))
+        assert isinstance(inserted, list) and [c.counter_value.value for c in inserted] == [7]
+        behind = db.write(m.plan(people, m.Counter.insert(counter_value=9)))
+        assert isinstance(behind, list) and [c.counter_value.value for c in behind] == [9]
+        assert db.read(m.Counter.where(m.Counter.counter_value == 9).count()) == 1
 
 
 @pytest.mark.parametrize("transport", ["direct", "proxy"])
@@ -3583,9 +3588,9 @@ def test_generated_step_async_policy_live(
         async def check() -> None:
             db = await connect()
             try:
-                first = await db.write(m.Counter.insert(counter_value=1))
+                first = await db.write(m.Counter.insert(counter_value=1).one())
                 async with db.write() as tx:
-                    second = tx.stage(m.Counter.insert(counter_value=2))
+                    second = tx.stage(m.Counter.insert(counter_value=2).one())
                     both = tx.stage(counts.count())
                     with pytest.raises(TypeBridgeError) as unavailable:
                         second.result()
@@ -3845,7 +3850,7 @@ def test_generated_step_zoned_key_lookup_live(
     m, db = inheritance_models, inheritance_connection
     for model in (m.Meeting, m.Webinar):
         assert not hasattr(model, "get")
-    webinar = db.write(m.Webinar.insert(zoned="2026-01-01T00:00:00Z"))
+    webinar = db.write(m.Webinar.insert(zoned="2026-01-01T00:00:00Z").one())
     assert db.read(m.Meeting.where(m.Meeting.zoned == webinar.zoned)) == [webinar]
     assert db.read(m.Webinar.where(m.Webinar.zoned == "2026-02-01T00:00:00Z")) == []
 
@@ -3854,7 +3859,7 @@ def test_generated_step_thing_function_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
     m, db = inheritance_models, inheritance_connection
-    employee = db.write(m.Employee.insert(code="E"))
+    employee = db.write(m.Employee.insert(code="E").one())
     seller = m.Employee.get("E")
     db.write(m.SpecialDeal.insert(seller=seller, n=7))
     db.write(m.SpecialDeal.insert(seller=seller, n=11))
@@ -3873,7 +3878,7 @@ def test_generated_step_iid_lookup_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
     m, db = inheritance_models, inheritance_connection
-    employee = db.write(m.Employee.insert(code="E"))
+    employee = db.write(m.Employee.insert(code="E").one())
     seller = m.Employee.get("E")
     assert db.read(seller) == [employee]
     (deal,) = db.write(m.Deal.insert(seller=seller))
@@ -3887,8 +3892,8 @@ def test_generated_step_clear_optional_fields_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
     m, db = inheritance_models, inheritance_connection
-    created = db.write(m.Employee.insert(code="E", name="before", n=3, nick="keep"))
-    other = db.write(m.Employee.insert(code="F", name="unaffected"))
+    created = db.write(m.Employee.insert(code="E", name="before", n=3, nick="keep").one())
+    other = db.write(m.Employee.insert(code="F", name="unaffected").one())
     employee = m.Employee.get("E")
     present = employee.where(employee.n.present())
     (updated,) = db.write(present.set(name=None, big=present.n, n=None))
@@ -3903,8 +3908,8 @@ def test_step_mixed_set_and_clear_requires_present_operand_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
     m, db = inheritance_models, inheritance_connection
-    without_n = db.write(m.Employee.insert(code="E", name="keep"))
-    with_n = db.write(m.Person.insert(code="P", name="clear", n=3))
+    without_n = db.write(m.Employee.insert(code="E", name="keep").one())
+    with_n = db.write(m.Person.insert(code="P", name="clear", n=3).one())
     with pytest.raises(TypeBridgeError) as refused:
         db.write(m.Person.all().set(name=None, n=m.Person.n + 1))
     assert refused.value.code == "query_plan_expression_optional_input"
@@ -3917,10 +3922,10 @@ def test_generated_step_inherited_writes_live(
 ) -> None:
     m, db = inheritance_models, inheritance_connection
     with db.write() as tx:
-        inserted = tx.stage(m.Employee.insert(code="E", name="before", nick="own"))
+        inserted = tx.stage(m.Employee.insert(code="E", name="before", nick="own").one())
         put = tx.stage(m.Employee.put(code="E", name="before", nick="own"))
     created = inserted.result()
-    assert put.result() == created
+    assert put.result() == [created]
     assert type(created) is m.Employee and created.iid is not None
     assert (created.code.value, created.name.value, created.nick.value) == (
         "E",
@@ -3971,9 +3976,9 @@ def test_step_keyed_put_returns_subtype_live(
 ) -> None:
     db = inheritance_connection
     parent, child = getattr(inheritance_models, model), getattr(inheritance_models, subtype)
-    stored = db.write(child.insert(**fields))
+    stored = db.write(child.insert(**fields).one())
     try:
-        result = db.write(parent.put(**fields))
+        (result,) = db.write(parent.put(**fields))
     except TypeBridgeError as error:
         if error.code != "provider_operation_failed":
             raise
@@ -4009,7 +4014,7 @@ def test_step_optional_select_requires_an_owner_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
     m, db = inheritance_models, inheritance_connection
-    stored = db.write(m.Employee.insert(code="E"))
+    stored = db.write(m.Employee.insert(code="E").one())
     owner = m.Employee.get("E")
     related = m.SpecialDeal.where(m.SpecialDeal.seller == owner)
     assert db.read(m.select(owner, m.optional(related))) == [(stored, None)]
@@ -4210,7 +4215,7 @@ def test_generated_step_abstract_parent_set_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
     m, db = inheritance_models, inheritance_connection
-    employee = db.write(m.Employee.insert(code="E", name="before"))
+    employee = db.write(m.Employee.insert(code="E", name="before").one())
     (updated,) = db.write(m.Party.where(m.Party.name == "before").set(name="after"))
     assert type(updated) is m.Employee and updated.iid == employee.iid
     assert updated.name.value == "after" and db.read(m.Employee.get("E")) == [updated]
@@ -4273,8 +4278,8 @@ def test_generated_step_type_filtered_models_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection, negated: bool
 ) -> None:
     m, db = inheritance_models, inheritance_connection
-    person = db.write(m.Person.insert(code="P"))
-    employee = db.write(m.Employee.insert(code="E"))
+    person = db.write(m.Person.insert(code="P").one())
+    employee = db.write(m.Employee.insert(code="E").one())
     family = m.Person.all()
     condition = family.is_(m.Employee)
     assert db.read(family.where(~condition if negated else condition)) == [

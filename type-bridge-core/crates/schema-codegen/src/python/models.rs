@@ -560,11 +560,9 @@ impl Module<'_> {
         let mut members = String::new();
         let mut metadata = String::new();
         let mut write_fields = String::new();
-        let mut literals = Vec::new();
         let mut expressions = Vec::new();
         let mut setters = Vec::new();
         let mut edges = Vec::new();
-        let literal_allowed = m.id().kind() == TypeKind::Entity;
         let bulk = supports_list_write(m);
         for (id, token) in m.query_tokens().fields() {
             let attr = &self.projection.models()
@@ -593,14 +591,8 @@ impl Module<'_> {
             let scalar = format!("{attr_name} | _tb.{domain} | {raw_input}");
             let expr = format!("_tb.{domain} | _tb.Many[_tb.{domain}] | {raw_input}");
             let many = mult.container() == ProjectedContainer::Sequence;
-            let literal = if many {
-                format!("list[{raw_input}]")
-            } else {
-                raw_input
-            };
             let operand = if many { format!("list[{expr}]") } else { expr };
             let default = if mult.required() { "" } else { " = ..." };
-            literals.push(format!("{field}: {literal}{default}"));
             expressions.push(format!("{field}: {operand}{default}"));
             if !many && !token.is_key() {
                 self.use_name(attr_name);
@@ -738,39 +730,16 @@ impl Module<'_> {
                         format!(", *, {}", args.join(", "))
                     }
                 };
-                let overlap = literal_allowed && literals != expressions;
                 if bulk {
-                    model.push_str("    @_overload\n    @classmethod\n    def insert(cls, rows: list[_Self], /) -> _s.Plan[list[_Self]]: ...\n");
+                    model.push_str("    @_overload\n    @classmethod\n    def insert(cls, rows: list[_Self], /) -> _s.Plan[list[_Self]]: ...\n    @_overload\n");
                 }
-                if literal_allowed {
-                    if overlap || bulk {
-                        model.push_str("    @_overload\n");
-                    }
-                    model.push_str("    @classmethod\n");
-                    writeln!(
-                        model,
-                        "    def insert(cls{}) -> _s.Inserted[_Self]: ...{}",
-                        sig(&literals),
-                        if overlap {
-                            "  # pyright: ignore[reportOverlappingOverload]"
-                        } else {
-                            ""
-                        }
-                    )
-                    .unwrap();
-                }
-                if overlap || !literal_allowed {
-                    if overlap {
-                        model.push_str("    @_overload\n");
-                    }
-                    model.push_str("    @classmethod\n");
-                    writeln!(
-                        model,
-                        "    def insert(cls{}) -> _s.WriteRows[_Self]: ...{override_hint}",
-                        sig(&expressions)
-                    )
-                    .unwrap();
-                }
+                model.push_str("    @classmethod\n");
+                writeln!(
+                    model,
+                    "    def insert(cls{}) -> _s.WriteRows[_Self]: ...{override_hint}",
+                    sig(&expressions)
+                )
+                .unwrap();
                 writeln!(
                     model,
                     "    put = insert{}",
@@ -789,7 +758,7 @@ impl Module<'_> {
                     } else {
                         ("", "")
                     };
-                    writeln!(model, "    @classmethod\n    def {verb}(cls, {params}**values: object) -> _s.Plan[_Self | list[_Self]]:{override_hint}\n        return _create(cls, values{args}, put={put})").unwrap();
+                    writeln!(model, "    @classmethod\n    def {verb}(cls, {params}**values: object) -> _s.Plan[list[_Self]]:{override_hint}\n        return _create(cls, values{args}, put={put})").unwrap();
                 }
             }
         }

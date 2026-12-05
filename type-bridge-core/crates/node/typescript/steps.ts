@@ -26,7 +26,7 @@ import type { StagedTransaction } from "./internal/staged-transaction.js";
 declare const selfOf: unique symbol;
 declare const valueOf: unique symbol;
 declare const kindOf: unique symbol;
-declare const matchesOf: unique symbol;
+declare const stageMark: unique symbol;
 declare const out: unique symbol;
 declare const modelOf: unique symbol;
 declare const attrOf: unique symbol;
@@ -124,9 +124,9 @@ export interface Plan<T, K extends Kind> {
 }
 
 /** A step that may stand before another step in `plan(...)`. */
-export interface Stage<K extends Kind, M extends boolean> {
+export interface Stage<K extends Kind> {
   readonly [kindOf]: K;
-  readonly [matchesOf]: M;
+  readonly [stageMark]: true;
 }
 
 /** A TypeQL variable of model `M`. */
@@ -135,7 +135,7 @@ export interface Thing<M> { readonly [modelOf]: M }
 type SortTerm<S> = Expr<S, unknown> | SortKey<S>;
 
 /** Rows of `R`. */
-export interface Rows<R, K extends Kind> extends Plan<R[], K>, Stage<K, true> {
+export interface Rows<R, K extends Kind> extends Plan<R[], K>, Stage<K> {
   sort(...keys: SortTerm<never>[]): Rows<R, K>;
   offset(rows: number): Rows<R, K>;
   limit(rows: number): Rows<R, K>;
@@ -170,10 +170,7 @@ export interface Grouped<G, S> {
 /** One reducer's output `V`; `S` as for {@link Pred}. */
 export interface Agg<V, S> { readonly [out]: V; readonly [selfOf]: S }
 
-/** An insert that reads nothing matched: one model alone, at most one after a match. */
-export interface Inserted<M> extends Plan<M, "write">, Stage<"write", false>, Thing<M> {}
-
-/** A put, or an insert that reads a matched value or player: a model per match. */
+/** An insert or put: the models it writes, one per row, and the thing it creates. */
 export interface InsertedRows<M> extends Rows<M, "write">, Thing<M> {}
 
 // Field descriptors, one per generated field: `A` the attribute model, `I`
@@ -240,18 +237,15 @@ export type Model<M, F, K extends keyof F | null, S, Concrete extends boolean> =
   all(): Binding<M, F, S>;
 } & (Concrete extends true ? BulkWrites<M, F> & {
   exact(): Binding<M, F, S>;
-  insert(values: LiteralInput<F>): Inserted<M>;
   insert(values: AnyInput<F>): InsertedRows<M>;
   /** Insert unless an equal thing exists (TypeQL `put`). */
   put(values: AnyInput<F>): InsertedRows<M>;
 } : {}) & ([K] extends [null] ? {} : { get(key: InputOf<F[K & keyof F]>): Binding<M, F, S> });
 
-type AnyStage = Stage<Kind, boolean>;
+type AnyStage = Stage<Kind>;
 type KindsOf<S extends readonly unknown[]> = { [I in keyof S]: S[I] extends { readonly [kindOf]: infer K } ? K : never }[number];
-type Matches<S extends readonly unknown[]> = true extends { [I in keyof S]: S[I] extends Stage<Kind, infer M> ? M : never }[number] ? true : false;
 type PlanOf<S extends readonly AnyStage[], L> =
   [KindsOf<[...S, L]>] extends ["read"] ? (L extends ReadRows<infer R> ? ReadRows<R> : never)
-  : L extends Inserted<infer M> ? Plan<Matches<S> extends true ? M | null : M, "write">
   : L extends Rows<infer R, Kind> ? Rows<R, "write">
   : never;
 
@@ -448,8 +442,8 @@ class StepRole {
   }
 }
 
-function isThing(value: unknown): value is StepBinding | StepInserted | StepInsertedRows {
-  return value instanceof StepBinding || value instanceof StepInserted || value instanceof StepInsertedRows;
+function isThing(value: unknown): value is StepBinding | StepInsertedRows {
+  return value instanceof StepBinding || value instanceof StepInsertedRows;
 }
 
 function thingOf(value: unknown, pkg: StepPackage): NativeStepThing {
@@ -476,7 +470,7 @@ const programs = new WeakMap<object, NativeStepProgram>();
 class StepPlan {
   declare readonly [out]: unknown;
   declare readonly [kindOf]: Kind;
-  declare readonly [matchesOf]: boolean;
+  declare readonly [stageMark]: true;
   constructor(
     readonly pkg: StepPackage,
     readonly build: () => NativeStep,
@@ -491,10 +485,7 @@ class StepPlan {
       const step = this.build();
       program = call(() => native().NodeStepProgram.withProjection(this.pkg.projection(), step));
       const result = JSON.parse(program.resultJson()) as { kind: string };
-      // A literal insert behind a match the core runs once (`lone_insert`)
-      // still answers its zero or one rows as optional; it decodes as an
-      // array. This tolerance goes when that answer becomes rows.
-      if (result.kind !== this.expected && !(this.expected === "rows" && result.kind === "optional")) {
+      if (result.kind !== this.expected) {
         throw tableError("internal_failure", `the plan answers ${result.kind}, typed as ${this.expected}`);
       }
       programs.set(this, program);
@@ -739,14 +730,7 @@ for (const prototype of [StepBinding.prototype, StepField.prototype]) {
   });
 }
 
-/** A literal insert and the thing it creates. */
-class StepInserted extends StepPlan {
-  constructor(pkg: StepPackage, step: NativeStep, readonly thing: NativeStepThing) {
-    super(pkg, () => step, narrowed(rows([modelCell], false), "one"), "one");
-  }
-}
-
-/** A put or matched insert keeps its thing as a column and answers rows. */
+/** An insert or put keeps its thing as a column and answers rows. */
 class StepInsertedRows extends StepRows {
   constructor(pkg: StepPackage, step: NativeStep, readonly thing: NativeStepThing) {
     super(pkg, () => step, [modelCell], false);
@@ -865,11 +849,9 @@ class StepModel {
       const step = call(() => (put ? module.stepPutMany : module.stepInsertMany)(this.spec.type, owns, literals));
       return new StepPlan(this.pkg, () => step, rows([modelCell], false), "rows");
     }
-    const { owns, fieldValues, roles, things, matched } = this.input(values);
+    const { owns, fieldValues, roles, things } = this.input(values);
     const created = call(() => (put ? module.stepPut : module.stepInsert)(this.spec.type, owns, fieldValues, roles, things));
-    return put || matched
-      ? new StepInsertedRows(this.pkg, created.step, created.thing)
-      : new StepInserted(this.pkg, created.step, created.thing);
+    return new StepInsertedRows(this.pkg, created.step, created.thing);
   }
 }
 
@@ -913,7 +895,7 @@ function stageOf(value: unknown): StepPlan {
 }
 
 /** Join `steps` into one statement: they run in order, and the last one is the result. */
-export function plan<const S extends readonly AnyStage[], L extends Inserted<unknown> | Rows<unknown, Kind>>(...steps: [...S, L]): PlanOf<S, L>;
+export function plan<const S extends readonly AnyStage[], L extends Rows<unknown, Kind>>(...steps: [...S, L]): PlanOf<S, L>;
 export function plan(...steps: readonly unknown[]): unknown {
   const plans = steps.map(stageOf);
   const last = plans.at(-1);
@@ -922,14 +904,8 @@ export function plan(...steps: readonly unknown[]): unknown {
     const built = plans.map((step) => inPackage(step, last.pkg).build());
     return call(() => native().stepPlan(built));
   };
-  if (last instanceof StepInserted) {
-    // Inserts that read nothing matched answer one model alone, at most
-    // one after a matching step.
-    const matched = plans.slice(0, -1).some((step) => !(step instanceof StepInserted));
-    return new StepPlan(last.pkg, build, narrowed(rows([modelCell], false), matched ? "first" : "one"), matched ? "optional" : "one");
-  }
   if (last instanceof StepRows) return new StepRows(last.pkg, build, last.columns, last.tuple);
-  throw new TypeError("plan(...) ends with rows or an insert; take .count() or .first() from the plan it returns");
+  throw new TypeError("plan(...) ends with rows; take .count() or .first() from the plan it returns");
 }
 
 class StepModelColumn {
@@ -950,7 +926,7 @@ export function collect<M>(binding: Thing<M> & ReadRows<M>): Collected<M> {
   return new StepModelColumn("collect", binding) as unknown as Collected<M>;
 }
 
-type ColumnValue = StepBinding | StepInserted | StepInsertedRows | StepModelColumn | StepExpr;
+type ColumnValue = StepBinding | StepInsertedRows | StepModelColumn | StepExpr;
 
 function columnsOf(columns: readonly unknown[]): { kinds: string[]; things: (NativeStepThing | null)[]; values: (NativeStepValue | null)[]; decoders: CellDecoder[]; pkg: StepPackage } {
   let pkg: StepPackage | undefined;

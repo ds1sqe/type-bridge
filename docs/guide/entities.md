@@ -86,7 +86,7 @@ In TypeScript, `Party.all()` and `Party.where(...)` read the hierarchy.
 Write a person using its key and required fields, then read it back:
 
 ```python
-stored = db.write(Person.put(person_id="ada", name="Ada", age=36))
+stored = db.write(Person.put(person_id="ada", name="Ada", age=36).one())
 found = db.read(Person.get("ada").one())
 assert found.iid == stored.iid
 ```

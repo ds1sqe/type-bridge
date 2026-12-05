@@ -140,7 +140,7 @@ pub trait ItemFields {
     fn stock(&self) -> Expr<Option<i64>, Shop>;
     fn price(&self) -> Expr<Option<i64>, Shop>;
 }
-impl<C> ItemFields for Binding<Item, C> {
+impl ItemFields for Binding<Item> {
     fn item_id(&self) -> Expr<String, Shop> {
         self.__field(Item::ITEM_ID)
     }
@@ -197,7 +197,7 @@ pub trait AccountFields {
     fn account_id(&self) -> Expr<String, Shop>;
     fn balance(&self) -> Expr<Option<i64>, Shop>;
 }
-impl<C> AccountFields for Binding<Account, C> {
+impl AccountFields for Binding<Account> {
     fn account_id(&self) -> Expr<String, Shop> {
         self.__field(Account::ACCOUNT_ID)
     }
@@ -239,15 +239,15 @@ impl Purchase {
 }
 pub trait PurchaseInsert<C: Card, V> {
     fn order_id<A: Arg<String, Shop>>(self, value: A) -> Insert<Purchase, C::Join<A::Card>, V>;
-    fn buyer<P: type_bridge::__codegen::Playing, PC>(
+    fn buyer<P: type_bridge::__codegen::Playing>(
         self,
-        player: &Binding<P, PC>,
+        player: &Binding<P>,
     ) -> Insert<Purchase, Many, V>
     where
         PurchaseBuyer: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>;
-    fn item<P: type_bridge::__codegen::Playing, PC>(
+    fn item<P: type_bridge::__codegen::Playing>(
         self,
-        player: &Binding<P, PC>,
+        player: &Binding<P>,
     ) -> Insert<Purchase, Many, V>
     where
         PurchaseItem: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>;
@@ -256,18 +256,18 @@ impl<C: Card, V: Verb> PurchaseInsert<C, V> for Insert<Purchase, C, V> {
     fn order_id<A: Arg<String, Shop>>(self, value: A) -> Insert<Purchase, C::Join<A::Card>, V> {
         self.__field(Purchase::ORDER_ID, value)
     }
-    fn buyer<P: type_bridge::__codegen::Playing, PC>(
+    fn buyer<P: type_bridge::__codegen::Playing>(
         self,
-        player: &Binding<P, PC>,
+        player: &Binding<P>,
     ) -> Insert<Purchase, Many, V>
     where
         PurchaseBuyer: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>,
     {
         self.__player(Purchase::BUYER, player)
     }
-    fn item<P: type_bridge::__codegen::Playing, PC>(
+    fn item<P: type_bridge::__codegen::Playing>(
         self,
-        player: &Binding<P, PC>,
+        player: &Binding<P>,
     ) -> Insert<Purchase, Many, V>
     where
         PurchaseItem: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>,

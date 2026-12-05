@@ -1010,7 +1010,7 @@ Item.manager(db).insert(Item.create({ sku: Sku.create("M1"), price: Price.create
 
 <!-- walkthrough:insert:call:rust -->
 ```rust
-let item: Item = db.write(Item::insert("M1").price(3).stock(5)).await?;
+let item: Item = db.write(Item::insert("M1").price(3).stock(5).one()).await?;
 ```
 
 ### C

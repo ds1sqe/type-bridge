@@ -27,13 +27,12 @@ class MigrationTransaction:
 
     def execute[T](self, statement: Plan[T], /) -> T:
         """Run a step immediately in the migration's transaction and return its answer."""
-        from type_bridge._step_connection import _result_shape
         from type_bridge.steps import Plan
 
         if not isinstance(statement, Plan):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("a plan argument must be a step")
         value = statement._program(self._registry).execute(self._native_tx, statement._layout)
-        return cast(T, _result_shape(value, statement._answer == "rows"))
+        return cast(T, value)
 
     def execute_query(self, query: str) -> dict[str, JsonValue]:
         """Run raw TypeQL and return the ordinary raw API's answer.

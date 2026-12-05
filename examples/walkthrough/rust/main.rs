@@ -317,7 +317,7 @@ let items: Vec<Item> = db.write(Item::insert_many(rows)).await?;"#, batch, 3, tr
     let made = manager(
         capture,
         "insert",
-        r#"let item: Item = db.write(Item::insert("M1").price(3).stock(5)).await?;"#,
+        r#"let item: Item = db.write(Item::insert("M1").price(3).stock(5).one()).await?;"#,
         Some(item_manager.explain().insert(item_create(5))?),
         async { Ok(item_manager.insert(item_create(5)).await?.into_items()) },
         1,

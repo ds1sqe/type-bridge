@@ -2054,7 +2054,7 @@ impl Step {
             }
             flatten.builder.select(columns).distinct();
         }
-        flatten.finish(node, writes, windowed, reads.lone_insert)
+        flatten.finish(node, writes, windowed)
     }
 }
 
@@ -2121,7 +2121,6 @@ impl Flatten {
         node: &StepNode,
         writes: bool,
         windowed: bool,
-        lone_insert: bool,
     ) -> Result<Recorded, Diagnostic> {
         let narrow_rows = |narrow: Narrow| match narrow {
             Narrow::All => None,
@@ -2214,21 +2213,7 @@ impl Flatten {
                     type_id: thing.type_id().clone(),
                     optional: false,
                 }];
-                // An insert answers one model when nothing is matched, at
-                // most one when it reads no input column (it runs once),
-                // and otherwise one per distinct match.
-                let one = matches!(node.shape, Shape::Created(_)) && !self.matched;
                 let result = match node.narrow {
-                    Narrow::All
-                        if matches!(
-                            node.stages.iter().rev().find(|s| s.writes()),
-                            Some(Stage::Create { put: true, .. })
-                        ) =>
-                    {
-                        StepResult::Rows(column)
-                    }
-                    Narrow::All if one => StepResult::One(column),
-                    Narrow::All if lone_insert => StepResult::Optional(column),
                     Narrow::All => StepResult::Rows(column),
                     Narrow::First => StepResult::Optional(column),
                     Narrow::One => StepResult::One(column),

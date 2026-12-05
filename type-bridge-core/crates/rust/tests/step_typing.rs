@@ -98,13 +98,15 @@ fn every_result_type_fits_what_the_core_records() {
     check!(select((&buyer, collect(&lines))) => Vec<(Account, Vec<Purchase>)>, "Rows");
     check!(cross((&Account::all(), &Item::all())).limit(10) => Vec<(Account, Item)>, "Rows");
 
-    // An insert of literals is one model; one that reads a binding is rows.
-    check!(Item::insert().item_id("M1").price(3) => Item, "One");
+    // Every insert answers its rows, as TypeDB does: an insert of
+    // literals one row, one that reads a binding a row per match. Only
+    // `one()` and `first()` narrow.
+    check!(Item::insert().item_id("M1").price(3) => Vec<Item>, "Rows");
+    check!(Item::insert().item_id("M1").price(3).one() => Item, "One");
     let priced = item.clone().where_(Item::PRICE.ge(i64::MIN));
     check!(Item::insert().item_id("M2").price(priced.price()) => Vec<Item>, "Rows");
     check!(Account::put().account_id("A3") => Vec<Account>, "Rows");
-    // A literal insert after a match is at most one row; `Vec` widens it.
-    check!(plan((item.set(Item::STOCK, 2), Item::insert().item_id("M3"))) => Vec<Item>, "Optional");
+    check!(plan((item.set(Item::STOCK, 2), Item::insert().item_id("M3"))) => Vec<Item>, "Rows");
 
     check!(item.set(Item::STOCK, 0).set(Item::PRICE, 5) => Vec<Item>, "Rows");
     check!(item.delete() => Vec<Item>, "Rows");

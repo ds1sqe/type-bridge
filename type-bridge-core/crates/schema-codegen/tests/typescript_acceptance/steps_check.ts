@@ -145,8 +145,10 @@ export async function steps(): Promise<void> {
   // @ts-expect-error relation scans also include subtypes
   Membership.subtypes;
   Manager.get("M1"); // Inherits Party's key through Employee.
-  // A literal insert answers its model alone, at most one after a match.
-  const g = await db.write(Employee.insert({ identifier: "E1", partyName: "Eve", rank: 1n }));
+  // A literal insert answers its rows, as TypeDB does; one() narrows.
+  const rows = await db.write(Employee.insert({ identifier: "E1", partyName: "Eve", rank: 1n }));
+  is<typeof rows, Models.Employee[]>(true);
+  const g = await db.write(Employee.insert({ identifier: "E1", partyName: "Eve", rank: 1n }).one());
   is<typeof g, Models.Employee>(true);
   if (g.iid !== null) {
     const byIid = await db.read(Party.where(Party.iid.eq(g.iid)).first());
@@ -177,7 +179,7 @@ export async function steps(): Promise<void> {
   // @ts-expect-error a list write has no window
   Employee.put(input).first();
   const g2 = await db.write(plan(actor.set({ score: 0n }), Employee.insert({ identifier: "E2", partyName: "Ed", rank: 2n })));
-  is<typeof g2, Models.Employee | null>(true);
+  is<typeof g2, Models.Employee[]>(true);
   const lines = Interaction.where(Interaction.target.eq(target), Interaction.nickname.startsWith("f"));
   const groupedLines = await db.read(select(target, collect(lines)));
   is<typeof groupedLines, [Models.Person, Models.Interaction[]][]>(true);

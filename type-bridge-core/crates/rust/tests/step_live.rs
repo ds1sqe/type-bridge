@@ -133,11 +133,16 @@ async fn joined_writes_return_and_store_their_models_on_both_routes() -> type_br
         let bought = Purchase::where_(Purchase::ITEM.eq(&item));
         assert_eq!(pairs, [db.read(select((&bought, &item)).one()).await?]);
 
-        // Both items are bumped, then the literal insert runs once.
-        db.write(Item::insert().item_id("I2").stock(5).price(40))
+        // A literal insert answers TypeDB's rows: a list of one item.
+        let added: Vec<Item> = db
+            .write(Item::insert().item_id("I2").stock(5).price(40))
             .await?;
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].item_id.as_deref(), Some("I2"));
         let priced: Vec<Item> = db.write(Item::put().price(40)).await?;
         assert_eq!(priced.len(), 2, "the literal put matches both items");
+        // Both items are bumped, then the literal insert runs once: a
+        // list of one account, and one stored.
         let items = Item::where_(Item::STOCK.ge(i64::MIN));
         let inserted: Vec<Account> = db
             .write(plan((
@@ -283,10 +288,11 @@ async fn sdk_typed_reads_and_writes_answer_their_types() {
         .expect("reduce over no rows");
     assert_eq!(empty, (0, None));
 
+    // A literal insert answers a list; `one()` answers the account.
     let second: Account = db
-        .write(Account::insert().account_id("A2").balance(5))
+        .write(Account::insert().account_id("A2").balance(5).one())
         .await
-        .expect("insert of literals is one model");
+        .expect("one() of an insert of literals");
     assert_eq!(second.balance, Some(5));
     let bought: Vec<Purchase> = db.write(purchase("O1")).await.expect("purchase");
     assert_eq!(bought.len(), 1);

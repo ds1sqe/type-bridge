@@ -6147,7 +6147,7 @@ mod tests {
             let (remote, registry, _) = proxy_match_fixture(Default::default(), false, None);
             let registry = Arc::new(registry);
             let program = step_insert(&registry);
-            assert!(matches!(program.result(), StepResult::One(_)));
+            assert!(matches!(program.result(), StepResult::Rows(_)));
             assert!(program.writes());
             // No transaction or connection: the plans' own program.
             let explanation = program.explain().unwrap();

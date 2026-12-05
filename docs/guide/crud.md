@@ -10,7 +10,7 @@ TypeScript models build step values that a connection executes with `read` and
 ```python
 from app_models import Person
 
-ada = db.write(Person.put(person_id="ada", age=36))
+ada = db.write(Person.put(person_id="ada", age=36).one())
 target = Person.get("ada")
 (updated,) = db.write(target.set(age=37))
 stored = db.read(Person.where(Person.iid == ada.iid).first())

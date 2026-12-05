@@ -3,6 +3,7 @@
 from typing import assert_type
 
 from generated_package import (
+    Contractor,
     Person,
     open_migration_catalog,
     select,
@@ -95,6 +96,10 @@ async def public_surface(
     assert_type(db.read(select(Person.get("ada"))), list[tuple[Person]])
     assert_type(db.read(select(people)), list[tuple[Person]])
     assert_type(db.read(people.count()), int)
+    # A literal insert answers rows, as TypeDB does; only one() narrows.
+    daniel = Contractor.insert(identifier="daniel", party_name="Daniel", contractor_code="D1")
+    assert_type(db.write(daniel), list[Contractor])
+    assert_type(db.write(daniel.one()), Contractor)
     assert_type(people.explain(), ExecutionProgramExplanation)
     assert_type(Rows([{"nested": [None, {"value": 3}]}]).rows, list[dict[str, JsonValue]])
     assert_type(Plan.builder().build_staged(authority, [], [result]), StagedPlan)

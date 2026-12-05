@@ -2532,8 +2532,8 @@ test("generated step values read, write and stage directly and over the proxy", 
         assert.deepEqual(unhandled, []);
         assert.equal(await target.read(Person.get(first).count()), 0n);
       });
-      // One write block: both inserts in one transaction, each answering its model.
-      const [p1, p2] = await target.write((tx: any) => [tx.stage(person(first)), tx.stage(person(second))]);
+      // One write block: both inserts in one transaction, each narrowed to its model with `.one()`.
+      const [p1, p2] = await target.write((tx: any) => [tx.stage(person(first).one()), tx.stage(person(second).one())]);
       for (const [model, identifier] of [[p1, first], [p2, second]]) {
         assert.equal(model.__typebridgeModel, JSON.stringify({ kind: "entity", label: "person" }));
         assert.equal(model.identifier.value, identifier);
@@ -2751,8 +2751,11 @@ test("generated step models hydrate concrete subtypes and role players directly 
     for (const [target, route] of [[database, "direct"], [proxy, "proxy"]] as const) {
       const code = `${route}-chief`;
       const at = new Date("2026-01-02T00:00:00Z");
-      const chief = await target.write(Chief.insert({ code, title: "old", nick: "C", tag: ["x", "y"], weight: 42n, at, badge: "boss" }));
-      const vendor = await target.write(Vendor.insert({ code: `${route}-vendor`, title: "supplier" }));
+      // A literal insert answers TypeDB's rows, a list of one vendor; `.one()` answers the chief.
+      const chief = await target.write(Chief.insert({ code, title: "old", nick: "C", tag: ["x", "y"], weight: 42n, at, badge: "boss" }).one());
+      const vendors = await target.write(Vendor.insert({ code: `${route}-vendor`, title: "supplier" }));
+      assert.equal(vendors.length, 1);
+      const [vendor] = vendors;
       await t.test(`${route} a parent binding checks the owner of an inherited class field`, async () => {
         const error = { constructor: TypeError, message: "chief.code cannot be used on a party binding. Bind chief instead." };
         assert.throws(() => Party.where(Chief.code.eq(vendor.code.value)), error);
@@ -2909,6 +2912,12 @@ test("generated step models hydrate concrete subtypes and role players directly 
         { recordedAt: `${date}T10:00:00Z`, exact_: "a" },
       ]));
       assert.deepEqual(inserted.map((row: typeof observed) => row.exact_?.value ?? null), ["z", null, "a"]);
+      // Behind a match of several observations the literal insert runs once:
+      // a list of one, and one stored.
+      const late = `${date}T15:00:00Z`;
+      const behind = await target.write(plan(Observation.all(), Observation.insert({ recordedAt: late, exact_: "late" })));
+      assert.deepEqual(behind.map((row: typeof observed) => row.exact_?.value), ["late"]);
+      assert.equal(await target.read(Observation.where(Observation.recordedAt.eq(late)).count()), 1n);
       const [robot] = await target.write(Robot.insert([{ badge: route }]));
       assert.equal(robot.badge.value, route);
       const fresh = { badge: `fresh-${route}` };
@@ -2937,7 +2946,7 @@ test("generated step models hydrate concrete subtypes and role players directly 
       }
       const unlinkedChief = await target.write(Chief.insert({
         code: `${route}-unlinked`, title: "old", badge: "boss", weight: 42n, at,
-      }));
+      }).one());
       const parent = Party.where(Party.code.eq(unlinkedChief.code.value));
       for (const operation of ["set", "delete"] as const) {
         await t.test(`${route} abstract-parent ${operation} returns the written chief`, async () => {

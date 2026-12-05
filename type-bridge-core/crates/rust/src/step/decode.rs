@@ -448,13 +448,11 @@ impl<R: Cell> sealed::Decoded for Vec<R> {}
 impl<R: Cell> Decode for Vec<R> {
     fn __accepts(result: &StepResult) -> bool {
         match result {
-            StepResult::Rows(columns)
-            | StepResult::Optional(columns)
-            | StepResult::One(columns) => columns.len() == R::WIDTH,
+            StepResult::Rows(columns) => columns.len() == R::WIDTH,
             StepResult::Values { groups, reducers } => {
                 *groups > 0 && groups + reducers.len() == R::WIDTH
             }
-            StepResult::Count | StepResult::Exists => false,
+            _ => false,
         }
     }
     fn __decode(outcome: &StepOutcome, decoding: &Decoding<'_>) -> Result<Self> {
@@ -466,7 +464,7 @@ impl<R: Cell> sealed::Decoded for Option<R> {}
 impl<R: Cell> Decode for Option<R> {
     fn __accepts(result: &StepResult) -> bool {
         match result {
-            StepResult::Optional(columns) | StepResult::One(columns) => columns.len() == R::WIDTH,
+            StepResult::Optional(columns) => columns.len() == R::WIDTH,
             _ => false,
         }
     }

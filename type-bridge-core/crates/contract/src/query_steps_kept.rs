@@ -127,7 +127,6 @@ pub(super) struct StatementReads {
     pub columns: BTreeSet<BindingId>,
     pub unpinned: BTreeSet<usize>,
     pub first_once: Option<usize>,
-    pub lone_insert: bool,
 }
 
 fn different_literal_pins(a: &Thing, b: &Thing) -> bool {
@@ -425,11 +424,6 @@ impl StatementReads {
                 }
             }
             if stage.is_some_and(Stage::writes) {
-                uses.lone_insert = flatten.matched
-                    && matches!(stage, Some(Stage::Create { put: false, .. }))
-                    && unpinned.is_empty()
-                    && (!uses.unpinned.is_empty()
-                        || read.things.is_empty() && dependencies.is_empty());
                 if unpinned.is_empty() {
                     uses.first_once.get_or_insert(*i);
                 } else if uses.first_once.is_some()

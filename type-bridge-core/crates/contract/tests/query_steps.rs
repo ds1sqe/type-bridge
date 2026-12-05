@@ -480,8 +480,9 @@ fn the_last_step_decides_the_result() {
         }
     );
 
-    // An insert of literals answers its one model; one that reads a matched
-    // thing answers a row per match.
+    // An insert of literals answers its rows like any statement (one row
+    // here); only `one()` narrows it. One that reads a matched thing
+    // answers a row per match.
     let (literal, _) = insert(
         entity("item"),
         vec![(
@@ -490,7 +491,8 @@ fn the_last_step_decides_the_result() {
         )],
         vec![],
     );
-    assert_eq!(shape(literal), StepResult::One(vec![model(false)]));
+    assert_eq!(shape(literal.clone()), StepResult::Rows(vec![model(false)]));
+    assert_eq!(shape(literal.one()), StepResult::One(vec![model(false)]));
     let (copied, _) = insert(
         entity("item"),
         vec![(
@@ -704,12 +706,29 @@ fn an_insert_that_reads_no_matched_thing_runs_at_most_once() {
     );
     let recorded = plan(&[
         item.set(vec![(owns(entity("item"), "stock"), long(0))]),
-        record,
+        record.clone(),
     ])
     .record()
     .unwrap();
-    assert!(matches!(recorded.result, StepResult::Optional(_)));
+    // It runs once (the match is pinned by key) and answers the list of
+    // rows it made, not one model.
+    assert!(matches!(recorded.result, StepResult::Rows(_)));
     recorded.builder.build(&schema(), semantics()).unwrap();
+    // Behind a match of every item it runs once, under `limit 1`, and
+    // still answers a list: one row, or none when nothing matched.
+    let every = plan(&[Thing::exact(entity("item")).step(), record])
+        .record()
+        .unwrap();
+    assert!(matches!(every.result, StepResult::Rows(_)));
+    let built = every.builder.build(&schema(), semantics()).unwrap();
+    assert!(
+        built
+            .pipeline()
+            .iter()
+            .any(|stage| matches!(stage, Stage::Limit { rows: 1 })),
+        "{:?}",
+        built.pipeline()
+    );
 }
 
 #[test]
@@ -1335,7 +1354,7 @@ fn a_result_before_another_step_is_refused() {
 }
 
 #[test]
-fn an_insert_of_created_players_only_answers_one_model() {
+fn an_insert_of_created_players_only_answers_its_rows() {
     let (account, new_account) = insert(
         entity("account"),
         vec![(
@@ -1361,7 +1380,7 @@ fn an_insert_of_created_players_only_answers_one_model() {
         vec![(buyer_role(), new_account), (item_role(), new_item)],
     );
     let shape = plan(&[account, item, order]).record().unwrap().result;
-    assert!(matches!(shape, StepResult::One(_)), "{shape:?}");
+    assert!(matches!(shape, StepResult::Rows(_)), "{shape:?}");
 }
 
 #[test]

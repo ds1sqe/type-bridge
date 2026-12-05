@@ -66,7 +66,6 @@ export type {
   Expr,
   Field,
   Grouped,
-  Inserted,
   InsertedRows,
   Key,
   Kind,

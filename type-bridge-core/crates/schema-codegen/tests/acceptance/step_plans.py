@@ -43,8 +43,8 @@ type _OptionalRow = tuple[Item, Purchase, Sku | None, Stock | None, Purchase | N
 def result_types(db: StepConnection) -> None:
     with db.write() as tx:
         inserted = tx.stage(Item.insert(sku="new", stock=1))
-        assert_type(inserted, Staged[Item])
-    assert_type(inserted.result(), Item)
+        assert_type(inserted, Staged[list[Item]])
+    assert_type(inserted.result(), list[Item])
     with db.read() as tx_read:
         found = tx_read.stage(Item.get("new"))
     assert_type(found.result(), list[Item])
@@ -76,10 +76,11 @@ def result_types(db: StepConnection) -> None:
         if stage["kind"] == "bound":
             assert_type(stage["plan"]["statements"], list[str])
     assert_type(db.read(plan(a)), list[Item])
-    assert_type(db.write(plan(i, literal)), Item | None)
+    assert_type(db.write(plan(i, literal)), list[Item])
     with db.write() as tx:
-        assert_type(tx.stage(literal), Staged[Item])
-        assert_type(tx.stage(Item.put(sku="Z", stock=0)), Staged[Item])
+        assert_type(tx.stage(literal), Staged[list[Item]])
+        assert_type(tx.stage(literal.one()), Staged[Item])
+        assert_type(tx.stage(Item.put(sku="Z", stock=0)), Staged[list[Item]])
     assert_type(db.read(i.sort(i.stock.desc())), list[Item])
     assert_type(db.read(p.sort(i.sku)), list[Purchase])
     # A Many can also denote a collection. The core checks field cardinality at build.
@@ -211,10 +212,10 @@ async def asynchronous(policy: DirectConnectionPolicy) -> None:
         QueryCancellation()
     )
     assert_type(await asyncio.create_task(view.read(Item.get("a"))), list[Item])
-    assert_type(await db.write(Item.insert(sku="b", stock=1)), Item)
+    assert_type(await db.write(Item.insert(sku="b", stock=1)), list[Item])
     async with db.write() as tx:
-        inserted = assert_type(tx.stage(Item.insert(sku="c", stock=1)), Staged[Item])
-    assert_type(inserted.result(), Item)
+        inserted = assert_type(tx.stage(Item.insert(sku="c", stock=1)), Staged[list[Item]])
+    assert_type(inserted.result(), list[Item])
     async with view.read() as reader:
         counted = reader.stage(Item.all().count())
         reader.stage(Item.insert(sku="d", stock=1))  # E: async_read_stage_write:reportArgumentType

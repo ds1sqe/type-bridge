@@ -34,7 +34,7 @@ from type_bridge_core import (
 
 from type_bridge import ExecutionProgramExplanation
 from type_bridge import model_values as runtime
-from type_bridge.steps import Inserted, StagedTransaction, WriteRows
+from type_bridge.steps import StagedTransaction, WriteRows
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -357,13 +357,13 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
             (owns("tags"), text("b")),
         ]
         step, _ = native(m.Item.__type_id__, fields, [])
-        kind = "rows" if native is _step_put else "one"
-        check(make(sku="new", stock=4, get_="x", tags=["a", "b"]), step, kind)
+        # A literal insert or put answers its rows, as TypeDB does.
+        check(make(sku="new", stock=4, get_="x", tags=["a", "b"]), step, "rows")
         loaded = m.Item(sku="loaded", stock=4)
         rows = make(sku="new", stock=loaded.stock, get_="x", tags=["a", "b"])
         assert isinstance(rows, WriteRows)
-        check(rows, step, kind)
-        assert isinstance(make(sku="new", stock=loaded.stock.value), Inserted)
+        check(rows, step, "rows")
+        assert isinstance(make(sku="new", stock=loaded.stock.value), WriteRows)
         step, _ = native(
             m.Item.__type_id__,
             [(owns("sku"), text("new")), (owns("stock"), i._thing.field("stock"))],
@@ -661,9 +661,11 @@ def test_composed_steps_use_the_native_program(generated: ModuleType) -> None:
     for step, kind in (
         (items.first(), "optional"),
         (items.one(), "one"),
-        (m.plan(item, m.Item.insert(sku="new", stock=1)), "optional"),
-        (m.Item.insert(sku="a", stock=1), "one"),
-        (m.Item.put(sku="b", stock=2), "one"),
+        # A literal insert answers its rows, also behind a match.
+        (m.plan(items, m.Item.insert(sku="new", stock=1)), "rows"),
+        (m.Item.insert(sku="a", stock=1), "rows"),
+        (m.Item.insert(sku="a", stock=1).one(), "one"),
+        (m.Item.put(sku="b", stock=2), "rows"),
         (select(items.set(stock=0)), "rows"),
         (items.set(stock=3).count(), "count"),
         (select(items.stock + 1), "rows"),
