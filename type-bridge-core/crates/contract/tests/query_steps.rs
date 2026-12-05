@@ -2141,8 +2141,12 @@ fn a_function_condition_is_checked_where_it_first_filters_the_rows() {
     assert_eq!(error.code().as_str(), "query_plan_step_write_multiplies");
 }
 
+/// An account's score is optional. A write that reads it binds it in the
+/// match, as TypeQL's `has` does, so an account without a score is not a
+/// row: the statement builds, and that account is not written (the live
+/// test `a_write_input_skips_a_thing_without_the_field` measures it).
 #[test]
-fn write_inputs_require_present_fields_in_the_leading_match() {
+fn a_write_reading_an_optional_field_builds() {
     let a = Thing::exact(entity("account"));
     let score = attribute("score");
     let set_balance = |t: &Thing| t.set(vec![(field("balance"), long(1))]);
@@ -2152,80 +2156,24 @@ fn write_inputs_require_present_fields_in_the_leading_match() {
             Value::arith(ArithOp::Add, t.field(score.clone()), long(1)),
         )])
     };
-    let has = a.has(score.clone());
-    let key_length = Value::call(
-        type_bridge_contract::query_plan::Builtin::Length,
-        vec![a.field(attribute("id"))],
-    );
-    build(&plan(&[set_balance(&a), a.set(vec![(field("score"), key_length)])]).count());
     let window = a
         .step()
         .sort(vec![(a.field(attribute("id")), OrderDirection::Ascending)])
         .limit(1);
-    for (source, guarded) in [(&a, false), (&a.and(has.clone()), true)] {
-        let value = source.field(score.clone());
-        let note = vec![(owns(entity("item"), "stock"), value)];
-        let add = insert(entity("item"), note.clone(), vec![]).0;
-        let put = type_bridge_contract::query_steps::put(entity("item"), note, vec![]).0;
-        // A put must be the only write, even when its input is present.
-        assert_eq!(
-            refusal(&plan(&[set_balance(&a), put.clone()]).count()),
-            "query_plan_step_write_multiplies"
-        );
-        for write in [
-            increment(source),
-            add.clone(),
-            put.clone(),
-            plan(&[set_balance(&a), add.clone()]),
-            plan(&[window.clone(), increment(source)]),
-            plan(&[window.clone(), add]),
-            plan(&[window.clone(), put]),
-        ] {
-            let built = write
-                .count()
-                .record()
-                .unwrap()
-                .builder
-                .build(&schema(), semantics());
-            if !guarded {
-                let err = built.unwrap_err();
-                assert_eq!(err.code().as_str(), "query_plan_expression_optional_input");
-                assert!(err.message().contains("account.score"));
-                assert!(err.message().contains("has(score)"));
-            } else {
-                built.unwrap();
-            }
-        }
-    }
-    for condition in [
-        has.clone(),
-        a.field(score.clone())
-            .compare(ValueComparator::Greater, &long(0)),
-    ] {
-        build(&plan(&[set_balance(&a.and(condition.clone())), increment(&a)]).count());
-        build(&plan(&[set_balance(&a), increment(&a.and(condition))]).count());
-    }
-    build(
-        &plan(&[
-            a.set(vec![(field("balance"), a.field(score.clone()))]),
-            set_balance(&a.and(has.clone())),
-        ])
-        .count(),
-    );
-    for statement in [
-        plan(&[set_balance(&a), increment(&a)]),
+    let note = vec![(owns(entity("item"), "stock"), a.field(score.clone()))];
+    let add = insert(entity("item"), note.clone(), vec![]).0;
+    let put = type_bridge_contract::query_steps::put(entity("item"), note, vec![]).0;
+    for write in [
+        increment(&a),
+        add.clone(),
+        put.clone(),
+        plan(&[set_balance(&a), add.clone()]),
+        plan(&[window.clone(), increment(&a)]),
+        plan(&[window.clone(), add]),
+        plan(&[window, put]),
         plan(&[increment(&a), set_balance(&a)]),
-        plan(&[set_balance(&a.and(a.lacks(score.clone()))), increment(&a)]),
-        plan(&[set_balance(&a.and(has.not())), increment(&a)]),
-        plan(&[
-            set_balance(&a.and(Condition::any(vec![has, a.has(attribute("balance"))]))),
-            increment(&a),
-        ]),
     ] {
-        assert_eq!(
-            refusal(&statement.count()),
-            "query_plan_expression_optional_input"
-        );
+        build(&write.count());
     }
 }
 
@@ -2248,10 +2196,7 @@ fn a_transfer_requires_provably_different_accounts() {
     let a = account(Value::literal(text("A")));
     let b = account(Value::literal(text("B")));
     let copy_balance = |t: &Thing| t.set(vec![(field("balance"), t.field(attribute("balance")))]);
-    assert_eq!(
-        refusal(&plan(&[copy_balance(&a), copy_balance(&b)])),
-        "query_plan_expression_optional_input"
-    );
+    build(&plan(&[copy_balance(&a), copy_balance(&b)]));
     build(&transfer(a.clone(), b));
     assert_eq!(
         refusal(&transfer(a, account(Value::literal(text("A"))))),

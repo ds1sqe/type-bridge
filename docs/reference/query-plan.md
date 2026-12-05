@@ -850,13 +850,9 @@ A sorted, selected, grouped, reduced or computed value must read a thing
 3. Every value used by a write, sort or reducer must be single.
    Literals, inputs and fields with at most one value per owner qualify,
    as do scalar expressions over them. A `set` value can read only its
-   target or a pinned owner. Every field read by a `set`, `insert` or `put`
-   value must be required on every concrete candidate type or by a mandatory
-   condition such as `has(score)`. A comparison on the field outside
-   `any` and `not` also guarantees presence. The condition filters rows
-   before a window. If presence is unproven, the build names the field in
-   `query_plan_expression_optional_input`. Add a presence condition or
-   split the statement.
+   target or a pinned owner. A field read by a `set`, `insert` or `put`
+   value is bound in the match, as TypeQL's `has`: a thing that lacks the
+   field is not a row, so no write runs for it.
 4. A `put` is a statement of its own. It runs once per distinct
    combination of the values and players it writes.
    Like `insert`, a `put` writes exactly the named type, so a stored subtype

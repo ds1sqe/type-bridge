@@ -255,7 +255,6 @@ fn build_decisions_match_the_oracle() {
             .collect::<BTreeSet<_>>(),
         BTreeSet::from([
             "non_scalar_order_field",
-            "query_plan_expression_optional_input",
             "query_plan_fetch_delete_prefix",
             "query_plan_step_get_non_key",
             "query_plan_step_required_thing",
@@ -286,21 +285,6 @@ fn a_tied_window_follows_iid_order_even_when_item_keys_run_backwards() {
             Ok(Answer::AggregateRows(vec![vec![Some(first)]]))
         );
     }
-}
-
-#[test]
-fn a_write_through_an_abstract_owner_needs_the_field_only_on_concrete_candidates() {
-    assert!(matches!(
-        schema::cardinality("account", "balance"),
-        Some(schema::Cardinality::Optional)
-    ));
-    assert!(schema::required("account", "balance"));
-    let case = cases::cases(0)
-        .into_iter()
-        .find(|c| c.ops == [cases::Op::StockFromAbstractBalance])
-        .unwrap();
-    let registry = fixture::projection().0.manager_registry().unwrap();
-    build(&case, &registry, "", "").unwrap();
 }
 
 impl Actual {

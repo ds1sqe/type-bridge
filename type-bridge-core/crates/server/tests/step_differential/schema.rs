@@ -80,12 +80,6 @@ pub fn cardinality(owner: &str, field: &str) -> Option<Cardinality> {
         .map(|(_, c)| *c)
         .or_else(|| cardinality(t.parent?, field))
 }
-pub fn required(owner: &str, field: &str) -> bool {
-    TYPES
-        .iter()
-        .filter(|t| !t.abstract_ && is_a(t.name, owner))
-        .all(|t| matches!(cardinality(t.name, field), Some(Key | Required)))
-}
 impl Cardinality {
     fn tql(self) -> &'static str {
         match self {

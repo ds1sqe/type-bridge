@@ -16,9 +16,8 @@
 //! one trailing match. A missing scalar leaves its cell absent.
 //!
 //! Writes run once per distinct combination of the matched things they read.
-//! Fields in set, insert and put values must be required on every candidate
-//! type or by a mandatory condition. Add a presence condition for a nullable
-//! input or split the statement (`query_plan_expression_optional_input`).
+//! A field a set, insert or put value reads is bound in the match, as
+//! TypeQL's `has`: a row whose thing lacks the field drops out.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;

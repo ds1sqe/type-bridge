@@ -162,8 +162,9 @@ remove = item.delete()
 Use `set` for scalar non-key fields. Its source must be single-valued.
 Pass `None` to clear an optional field, as in `employee.set(name=None)`.
 You can set and clear fields in one call. Omitted fields keep their values.
-Reading an optional field in a write value without a condition that guarantees
-its presence raises `query_plan_expression_optional_input` (TypeDB `WCP14`).
+A write value that reads an optional field skips the things that lack it, as
+TypeQL's `has` does: `Person.all().set(n=Person.n + 1)` writes only the
+persons that have an `n`.
 With `lines = OrderLine.where(OrderLine.quantity.present())`,
 `lines.set(quantity=OrderLine.quantity * 2)` doubles each matched line’s quantity.
 The binding field `lines.quantity` has type `Many[Quantity]`.

@@ -392,10 +392,6 @@ impl StatementReads {
                         &mut flatten.builder,
                         step_write_value,
                     )?;
-                    if *usage == FieldRead::Required {
-                        let owner = flatten.thing(thing)?;
-                        flatten.builder.step_write_input(owner, attribute);
-                    }
                     flatten.builder.step_field(
                         OwnsFactId::new(thing.type_id().clone(), attribute.clone())
                             .expect("thing owner"),

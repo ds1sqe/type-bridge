@@ -111,7 +111,6 @@ pub struct PlanBuilder {
     step_disjoint_types: BTreeMap<(TypeId, TypeId), fn() -> Diagnostic>,
     // Two row variables can read the same ownership independently.
     step_fields: BTreeSet<(OwnsFactId, FieldRead, usize)>,
-    step_write_inputs: BTreeSet<(BindingId, AttributeId)>,
     step_condition_count: usize,
     // Positions of step sort and answer reads, before canonicalization.
     step_reads: Vec<(Option<usize>, usize)>,
@@ -858,10 +857,6 @@ impl PlanBuilder {
         self.step_fields.insert((field, usage, owner));
     }
 
-    pub(crate) fn step_write_input(&mut self, owner: BindingId, field: &AttributeId) {
-        self.step_write_inputs.insert((owner, field.clone()));
-    }
-
     pub(crate) fn end_step_conditions(&mut self) {
         self.step_condition_count = self.patterns.len();
     }
@@ -970,18 +965,6 @@ impl PlanBuilder {
                     ErrorCode::NON_SCALAR_ORDER_FIELD
                 };
                 return Err(builder_error(code, code.message()));
-            }
-        }
-        for (owner, field) in &self.step_write_inputs {
-            if !field_guaranteed_present(*owner, field) {
-                let ty = self.types[owner].label().as_str();
-                let label = field.label().as_str();
-                return Err(Diagnostic::new(
-                    ErrorCode::QUERY_PLAN_EXPRESSION_OPTIONAL_INPUT,
-                    format!(
-                        "{ty}.{label} may be absent: add a condition that it is present (has({label})) or split the statement"
-                    ),
-                ));
             }
         }
         // Resolve only the scopes the step recorded for its sort and answer.

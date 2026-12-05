@@ -54,17 +54,6 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
     let mut deleted = BTreeSet::new();
     let mut shared = None;
     let mut once = false;
-    let guards: BTreeSet<_> = s
-        .conditions
-        .iter()
-        .filter(|(_, cond)| {
-            !matches!(
-                cond,
-                Condition::EitherPresent(..) | Condition::NotPresent(_)
-            )
-        })
-        .flat_map(|(_, cond)| cond.fields())
-        .collect();
     let distinct = |a: Var, b: Var| {
         (!schema::is_a(a.ty(), b.ty()) && !schema::is_a(b.ty(), a.ty()))
             || a.key_literal(c)
@@ -114,12 +103,6 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
                         .any(|&v| v != target.0 && v.pin(c) == Pin::All)
                 {
                     refuse("13.3", split);
-                }
-                for f in value.input_fields().into_iter().flatten() {
-                    // 14.4: required on the owner or proved by a mandatory condition.
-                    if !schema::required(f.0.ty(), f.1) && !guards.contains(&f) {
-                        refuse("14.4", "query_plan_expression_optional_input");
-                    }
                 }
             }
             // 13.4: a terminal clear cannot erase a set on a possible common owner.
@@ -325,6 +308,14 @@ fn matches(c: &Case, s: &Statement, db: &Db) -> Vec<Row> {
                 }
             }
         })
+    });
+    // A write value's fields are bound in the match, as TypeQL's `has`: a
+    // row whose thing lacks one is not a row.
+    rows.retain(|r| {
+        s.writes
+            .iter()
+            .filter_map(Write::value)
+            .all(|v| scalar(db, c, r, v).is_some())
     });
     // A condition witness is existential once the writing statement projects its input tuple.
     if !s.writes.is_empty() {

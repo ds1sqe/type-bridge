@@ -3904,16 +3904,16 @@ def test_generated_step_clear_optional_fields_live(
     assert db.read(m.Employee.get("F")) == [other]
 
 
-def test_step_mixed_set_and_clear_requires_present_operand_live(
+def test_step_mixed_set_and_clear_skips_a_person_without_the_operand_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
+    # The new n reads n, which E lacks: as TypeQL's `has`, E is not a row,
+    # so neither its name nor its n is written.
     m, db = inheritance_models, inheritance_connection
     without_n = db.write(m.Employee.insert(code="E", name="keep").one())
     with_n = db.write(m.Person.insert(code="P", name="clear", n=3).one())
-    with pytest.raises(TypeBridgeError) as refused:
-        db.write(m.Person.all().set(name=None, n=m.Person.n + 1))
-    assert refused.value.code == "query_plan_expression_optional_input"
-    assert db.read(m.Person.get("P")) == [with_n]
+    (updated,) = db.write(m.Person.all().set(name=None, n=m.Person.n + 1))
+    assert updated.iid == with_n.iid and updated.name is None and updated.n.value == 4
     assert db.read(m.Employee.get("E")) == [without_n]
 
 

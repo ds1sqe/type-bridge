@@ -471,11 +471,12 @@ async fn sorting_preserves_the_rows_of_its_input() {
                 .set(&absent, vec![(field.clone(), value)])
                 .count()
         };
+        // A person without a score has no score to copy: no row is written.
         assert_eq!(
             r.run(write(absent.field(attr("score"))), TransactionKind::Write)
                 .await
-                .unwrap_err(),
-            "query_plan_expression_optional_input"
+                .unwrap()["value"],
+            0
         );
         assert_eq!(
             r.run(
@@ -703,7 +704,7 @@ async fn reducers_skip_absent_values_and_keep_their_rows_and_groups() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
-async fn write_input_guards_filter_the_rows_before_the_window() {
+async fn a_write_input_skips_a_thing_without_the_field() {
     use type_bridge_contract::{
         query_plan::ArithOp,
         query_steps::{Value, insert, plan, put},
@@ -728,25 +729,19 @@ async fn write_input_guards_filter_the_rows_before_the_window() {
                 Value::literal(CanonicalValue::Long(1)),
             ),
         )]);
-        let named = p.and(p.has(attr("name"))).step().count();
         let write = TransactionKind::Write;
-        for unguarded in [increment.clone(), plan(&[label(&p), increment.clone()])] {
-            assert_eq!(
-                r.run(unguarded.count(), write).await.unwrap_err(),
-                "query_plan_expression_optional_input"
-            );
-        }
+        // The increment reads the score, which A lacks: A is not a row, so
+        // neither write touches it. Raw TypeQL on TypeDB 3.16.0-rc0 does the
+        // same: `match $p isa person, has score $s; let $v = $s + 1;
+        // update $p has name "updated"; update $p has score == $v;` names
+        // and increments B and C and leaves A unnamed.
         assert_eq!(
-            r.run(named, TransactionKind::Read).await.unwrap()["value"],
-            0
-        );
-        let present = p.and(p.has(attr("score")));
-        assert_eq!(
-            r.run(plan(&[label(&present), increment.clone()]).count(), write)
+            r.run(plan(&[label(&p), increment.clone()]).count(), write)
                 .await
                 .unwrap()["value"],
             2
         );
+        let present = p.and(p.has(attr("score")));
         let names = select(vec![Column::Value(
             p.and(p.has(attr("name"))).field(attr("code")),
         )])

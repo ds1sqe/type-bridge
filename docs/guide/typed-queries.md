@@ -386,11 +386,9 @@ Building and inspecting a plan performs no database I/O. Staging defers its
 execution until commit. A result can be read only after commit succeeds.
 
 In a [statement authored as steps](../reference/query-plan.md#statements-as-steps),
-each field read by a `set`, `insert` or `put` value must be guaranteed by
-the schema or a mandatory condition. If a field may be absent, add a
-presence condition or split the statement (`query_plan_expression_optional_input`).
-The purchase's stock and affordability checks guarantee stock, price and
-balance before any window. An answer-only scalar is read after the rows
+a field read by a `set`, `insert` or `put` value is bound in the match, as
+TypeQL's `has`: a thing that lacks the field is not a row, and no write
+runs for it. An answer-only scalar is read after the rows
 are fixed, so a missing value gives a null cell.
 
 #### Purchase: code
