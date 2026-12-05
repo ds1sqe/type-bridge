@@ -128,7 +128,7 @@ fn guide_examples(src: &Path) -> String {
             .unwrap()
             .to_str()
             .unwrap()
-            .replace('-', "_");
+            .replace(['-', '.'], "_");
         let mut lines = guide.lines().enumerate();
         let mut purchase = false;
         while let Some((line, text)) = lines.next() {
