@@ -591,7 +591,12 @@ impl Module<'_> {
             let scalar = format!("{attr_name} | _tb.{domain} | {raw_input}");
             let expr = format!("_tb.{domain} | _tb.Many[_tb.{domain}] | {raw_input}");
             let many = mult.container() == ProjectedContainer::Sequence;
-            let operand = if many { format!("list[{expr}]") } else { expr };
+            // `list` is invariant: the second arm admits a `list[str]` variable.
+            let operand = if many {
+                format!("list[{expr}] | list[{raw_input}]")
+            } else {
+                expr
+            };
             let default = if mult.required() { "" } else { " = ..." };
             expressions.push(format!("{field}: {operand}{default}"));
             if !many && !token.is_key() {

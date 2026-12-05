@@ -69,6 +69,8 @@ def result_types(db: StepConnection) -> None:
     assert_type(keys, set[Hashable])
     assert_type(dict(db.read(i.group_by(i.stock).reduce(count()))), dict[Stock, tuple[int]])
     literal = Item.insert(sku="B", stock=4)
+    names: list[str] = ["red"]
+    Item.insert(sku="T", stock=1, tags=names)
     write = i.set(stock=1)
     explanation = i.explain()
     assert_type(explanation, ExecutionProgramExplanation)
