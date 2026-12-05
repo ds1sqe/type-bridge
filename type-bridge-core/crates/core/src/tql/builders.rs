@@ -784,12 +784,98 @@ pub fn fetch_expr(value: Expr) -> FetchValue {
     }
 }
 pub fn fetch_attributes(name: &str) -> Result<FetchValue, TqlError> {
+    fetch_read_attributes(OptionalForm::Try, name, false)
+}
+
+/// `{ $name.* }` over a variable that may be absent in the row
+/// (`optional`): see [`fetch_read`].
+pub fn fetch_read_attributes(
+    form: OptionalForm,
+    name: &str,
+    optional: bool,
+) -> Result<FetchValue, TqlError> {
     Ok(FetchValue {
         inner: fetch::FetchSome::Object(fetch::FetchObject::new(
             None,
-            fetch::FetchObjectBody::AttributesAll(variable(name)?),
+            fetch::FetchObjectBody::AttributesAll(fetched(form, name, optional)?),
         )),
     })
+}
+
+/// A fetch entry reading `name`. A variable that may be absent in the row
+/// (`optional`) is read `$name?` in the [`OptionalForm::IsSet`] form, the
+/// read TypeDB 3.15 and newer take without a deprecation warning; TypeDB
+/// 3.14 reads it bare. Either answers null where it is absent.
+pub fn fetch_read(form: OptionalForm, name: &str, optional: bool) -> Result<FetchValue, TqlError> {
+    Ok(FetchValue {
+        inner: fetch::FetchSome::Single(fetch::FetchSingle::Expression(Expression::Variable(
+            fetched(form, name, optional)?,
+        ))),
+    })
+}
+
+/// A fetch entry `function($name)` (`iid`, `label`). Over a variable that
+/// may be absent in the row, the [`OptionalForm::IsSet`] form computes it
+/// in the match instead, as `let $value = function($name);`, which the
+/// caller puts in the block that binds `name` (a `try`), and the entry
+/// reads `$value?`: TypeDB 3.15 and newer warn on the call over an
+/// optional variable, `function($name?)` included.
+pub fn fetch_function(
+    form: OptionalForm,
+    function: &str,
+    name: &str,
+    optional: bool,
+    value: &str,
+) -> Result<(Option<Pattern>, FetchValue), TqlError> {
+    let call = self::function(function, vec![var(name)?])?;
+    if optional && form == OptionalForm::IsSet {
+        Ok((
+            Some(let_value(&[value], call, false)?),
+            fetch_read(form, value, true)?,
+        ))
+    } else {
+        Ok((None, fetch_expr(call)))
+    }
+}
+
+fn fetched(form: OptionalForm, name: &str, optional: bool) -> Result<Variable, TqlError> {
+    if !(optional && form == OptionalForm::IsSet) {
+        return variable(name);
+    }
+    // typeql has no public constructor for the `?` marker; take it from a
+    // parsed `$v?`.
+    static MARKED: std::sync::LazyLock<Variable> = std::sync::LazyLock::new(|| {
+        let query = typeql::parse_query("match let $v? = 1;").expect("a fixed query");
+        let QueryStructure::Pipeline(pipeline) = query.structure else {
+            unreachable!("a pipeline")
+        };
+        match pipeline.stages.into_iter().next() {
+            Some(stage::Stage::Match(stage::Match { patterns, .. })) => {
+                match patterns.into_iter().next() {
+                    Some(pattern::Pattern::Statement(statement::Statement::Assignment(
+                        statement::Assignment {
+                            lhs: statement::AssignmentPattern::Variables(variables),
+                            ..
+                        },
+                    ))) => variables.into_iter().next().expect("one variable"),
+                    _ => unreachable!("a let"),
+                }
+            }
+            _ => unreachable!("a match"),
+        }
+    });
+    let Variable::Named { ident, .. } = variable(name)? else {
+        return Err(TqlError::InvalidShape);
+    };
+    let mut marked = MARKED.clone();
+    if let Variable::Named {
+        ident: name, span, ..
+    } = &mut marked
+    {
+        *name = ident;
+        *span = None;
+    }
+    Ok(marked)
 }
 pub fn fetch(entries: Vec<(&str, FetchValue)>) -> Result<Stage, TqlError> {
     let entries = entries

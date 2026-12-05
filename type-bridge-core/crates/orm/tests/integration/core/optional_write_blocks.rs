@@ -4,7 +4,9 @@
 //! the first bound and the second empty in some row. The library spells it
 //! `try { .. }` for TypeDB 3.14 and `if { isset .. } then { .. }` for 3.15
 //! and newer; each story runs on either line (`TYPEDB_ADDRESS` /
-//! `TYPEDB_HTTP_PORT`) and asserts the same stored data.
+//! `TYPEDB_HTTP_PORT`) and asserts the same stored data. The last story
+//! reads relation documents whose optional role is filled in one and
+//! empty in the other, spelled `$v?` on 3.15+ and bare on 3.14.
 
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::migration_assertion::{
@@ -12,8 +14,8 @@ use type_bridge_contract::migration_assertion::{
 };
 use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
 use type_bridge_contract::query_plan::{
-    DeleteItem, Operation, Pattern, PlanSpec, QueryOperand, QueryOutput, QueryPattern, QueryPlan,
-    Stage, WriteReturns,
+    DeleteItem, DocumentRole, Operation, Pattern, PlanSpec, QueryOperand, QueryOutput,
+    QueryPattern, QueryPlan, Stage, WriteReturns,
 };
 use type_bridge_contract::schema::DocumentId;
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
@@ -455,4 +457,84 @@ insert $l isa listing, links (product: $pen), has stock 4;"#,
         );
         database.delete_database().await.unwrap();
     }
+}
+
+/// B-bay lists Coke with stock 5 and keeps an empty shelf. Each listing is
+/// read back as a document with its seller and its product: the empty
+/// shelf's product keys are null, Coke's listing has Coke. On 3.15+ the read
+/// computes the product's IID and type label in its `try` and reads the
+/// product with `?`; 3.14 reads it bare. The documents are the same.
+#[tokio::test]
+#[ignore = "requires a live TypeDB server"]
+async fn bays_listings_read_back_with_and_without_a_product_live() {
+    let _guard = crate::common::integration_test_guard().await;
+    let database = shop_with(
+        r#"insert
+$bay isa store, has name "B-bay"; $coke isa item, has name "Coke", has price 19;
+$l1 isa listing, links (seller: $bay, product: $coke), has stock 5;
+$l2 isa listing, links (seller: $bay);"#,
+    )
+    .await;
+    let declared = shop::declared();
+    let mut builder = type_bridge_contract::query_plan::PlanBuilder::new();
+    let listing = builder.exact(shop::listing_type());
+    builder.fetch(
+        listing,
+        vec![
+            DocumentRole::new(shop::role("seller"), true),
+            DocumentRole::new(shop::role("product"), false),
+        ],
+    );
+    let plan = builder
+        .build(&declared, shop::semantics(&declared))
+        .unwrap();
+    let (counted, log) = counted_connection(&database, false).await;
+
+    let mut tx = counted.transaction(TransactionOptions::default());
+    let answer = tx.stage_plan(&plan).unwrap();
+    tx.commit().await.unwrap();
+    let PlanAnswer::Documents(documents) = (*answer.get().unwrap()).clone() else {
+        panic!("expected documents");
+    };
+
+    let statements = log.lock().unwrap().statements.clone();
+    assert_eq!(statements.len(), 1, "{statements:?}");
+    let statement = &statements[0];
+    if spells_if(&database) {
+        assert!(statement.contains("$PlanFetchRole1?.*"), "{statement}");
+        assert!(
+            statement.contains("\"_role_1_iid\": $PlanFetchRole1Iid?"),
+            "{statement}"
+        );
+    } else {
+        assert!(!statement.contains('?'), "{statement}");
+    }
+    // Without the IIDs, which differ per run.
+    let mut read: Vec<serde_json::Value> = documents
+        .into_iter()
+        .map(|mut document| {
+            let object = document.as_object_mut().unwrap();
+            object.retain(|key, _| !key.ends_with("_iid"));
+            document
+        })
+        .collect();
+    read.sort_by_key(|document| document.to_string());
+    let bay = serde_json::json!({"name": "B-bay"});
+    assert_eq!(
+        read,
+        vec![
+            serde_json::json!({
+                "_type": "listing", "attributes": {},
+                "_role_0_type": "store", "_role_0_attributes": bay,
+                "_role_1_type": null, "_role_1_attributes": null,
+            }),
+            serde_json::json!({
+                "_type": "listing", "attributes": {"stock": 5},
+                "_role_0_type": "store", "_role_0_attributes": bay,
+                "_role_1_type": "item",
+                "_role_1_attributes": {"name": "Coke", "price": 19},
+            }),
+        ]
+    );
+    database.delete_database().await.unwrap();
 }

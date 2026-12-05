@@ -3,7 +3,10 @@
 //! bare, presence `$v == $v`) and for 3.15 and newer, which warn on that
 //! ("Deprecated usage of optional variable"): each block that reads one
 //! starts with `isset`, and a presence check is that `isset`. TypeDB 3.16
-//! injects the same `isset` itself, so the rows do not change.
+//! injects the same `isset` itself, so the rows do not change. A fetch
+//! entry over such a variable reads it `$v?` on 3.15+, and `iid` / `label`
+//! of one are computed by a `let` in the `try` that binds it, since the
+//! call warns even as `iid($v?)`.
 
 use super::write_blocks::shop;
 use super::{lower_inner, tql};
@@ -13,10 +16,17 @@ use crate::plan_builders::bulk_write::WriteKind;
 use crate::plan_builders::manager::ManagerPlans;
 use std::collections::BTreeSet;
 use type_bridge_contract::migration_assertion::ValueComparator;
-use type_bridge_contract::query_plan::{PlanBuilder, QueryPlan, Reducer};
+use type_bridge_contract::migration_assertion::{
+    AssertionBinding, AssertionRolePlayer, BindingId, QueryVariable,
+};
+use type_bridge_contract::query_plan::{
+    DocumentRole, DocumentScalar, Operation, PlanBuilder, PlanSpec, QueryOutput, QueryPattern,
+    QueryPlan, Reducer, Stage, ThingDocument,
+};
 
 const COKE: &str = "0x1e00000000000000000001";
 const PEN: &str = "0x1e00000000000000000002";
+const COKE_LISTING: &str = "0x1e00000000000000000003";
 
 fn lowered(plan: &QueryPlan, form: tql::OptionalForm) -> String {
     tql::render(&lower_inner(plan, false, false, form).unwrap().query).unwrap()
@@ -273,7 +283,8 @@ fn bay_lists_coke_and_an_empty_shelf() -> QueryPlan {
 fn a_listing_insert_reads_its_product_column_only_where_the_row_has_one() {
     // The product's `try`, and the `or` branch that requires it to exist,
     // start with `isset $player_0_0`; the absence branch is
-    // `not { isset $player_0_0; }`.
+    // `not { isset $player_0_0; }`. The document read back reads its
+    // roles, both bound in a `try`, with `?` (3.15+).
     spelled_exactly(
         &bay_lists_coke_and_an_empty_shelf(),
         "given $ordinal_input: integer, $player_0_0: string?, $player_1_0: string; \
@@ -297,9 +308,13 @@ fn a_listing_insert_reads_its_product_column_only_where_the_row_has_one() {
         } then { $root0 links (product: $optional_player4); }; \
         $root0 links (seller: $player6); select $root0, $ordinal1; distinct; \
         match $root0 isa! $PlanFetchType; \
-        try { $root0 links (product: $PlanFetchRole0); \n $PlanFetchRole0 isa! $PlanFetchRole0Type; \n}; \
-        try { $root0 links (seller: $PlanFetchRole1); \n $PlanFetchRole1 isa! $PlanFetchRole1Type; \n}; \
-        fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\": {  $root0.*}, \"ordinal\": $ordinal1, \"_role_0_iid\": iid($PlanFetchRole0), \"_role_0_type\": label($PlanFetchRole0Type), \"_role_0_attributes\": {  $PlanFetchRole0.*}, \"_role_1_iid\": iid($PlanFetchRole1), \"_role_1_type\": label($PlanFetchRole1Type), \"_role_1_attributes\": {  $PlanFetchRole1.*}};",
+        try { $root0 links (product: $PlanFetchRole0); \n $PlanFetchRole0 isa! $PlanFetchRole0Type; \n \
+        let $PlanFetchRole0Iid = iid($PlanFetchRole0); \n let $PlanFetchRole0Label = label($PlanFetchRole0Type); \n}; \
+        try { $root0 links (seller: $PlanFetchRole1); \n $PlanFetchRole1 isa! $PlanFetchRole1Type; \n \
+        let $PlanFetchRole1Iid = iid($PlanFetchRole1); \n let $PlanFetchRole1Label = label($PlanFetchRole1Type); \n}; \
+        fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\": {  $root0.*}, \"ordinal\": $ordinal1, \
+        \"_role_0_iid\": $PlanFetchRole0Iid?, \"_role_0_type\": $PlanFetchRole0Label?, \"_role_0_attributes\": {  $PlanFetchRole0?.*}, \
+        \"_role_1_iid\": $PlanFetchRole1Iid?, \"_role_1_type\": $PlanFetchRole1Label?, \"_role_1_attributes\": {  $PlanFetchRole1?.*}};",
     );
 }
 
@@ -376,6 +391,159 @@ fn a_later_match_guards_the_cheapest_price_a_min_may_leave_unset() {
     );
 }
 
+fn listings_with_their_products() -> QueryPlan {
+    // Every listing as a document with its seller and its product: Coke's
+    // listing has a product, the empty shelf's has none.
+    let declared = shop::declared();
+    let mut plan = PlanBuilder::new();
+    let listing = plan.exact(shop::listing_type());
+    plan.fetch(
+        listing,
+        vec![
+            DocumentRole::new(shop::role("seller"), true),
+            DocumentRole::new(shop::role("product"), false),
+        ],
+    );
+    plan.build(&declared, shop::semantics(&declared)).unwrap()
+}
+
+#[test]
+fn a_listing_document_reads_its_absent_product_with_a_question_mark() {
+    // 3.15+: the product's IID and type label are computed in its `try`
+    // and every product entry reads `?`; the required seller is read bare.
+    spelled_exactly(
+        &listings_with_their_products(),
+        "match $listing isa! listing; match $listing isa! $PlanFetchType; \
+        $listing links (seller: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type; \
+        try { $listing links (product: $PlanFetchRole1); \n $PlanFetchRole1 isa! $PlanFetchRole1Type; \n}; \
+        fetch { \"_iid\": iid($listing), \"_type\": label($PlanFetchType), \"attributes\": {  $listing.*}, \
+        \"_role_0_iid\": iid($PlanFetchRole0), \"_role_0_type\": label($PlanFetchRole0Type), \"_role_0_attributes\": {  $PlanFetchRole0.*}, \
+        \"_role_1_iid\": iid($PlanFetchRole1), \"_role_1_type\": label($PlanFetchRole1Type), \"_role_1_attributes\": {  $PlanFetchRole1.*}};",
+        "match $listing isa! listing; match $listing isa! $PlanFetchType; \
+        $listing links (seller: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type; \
+        try { $listing links (product: $PlanFetchRole1); \
+        \n $PlanFetchRole1 isa! $PlanFetchRole1Type; \
+        \n let $PlanFetchRole1Iid = iid($PlanFetchRole1); \
+        \n let $PlanFetchRole1Label = label($PlanFetchRole1Type); \n}; \
+        fetch { \"_iid\": iid($listing), \"_type\": label($PlanFetchType), \"attributes\": {  $listing.*}, \"_role_0_iid\": iid($PlanFetchRole0), \"_role_0_type\": label($PlanFetchRole0Type), \"_role_0_attributes\": {  $PlanFetchRole0.*}, \"_role_1_iid\": $PlanFetchRole1Iid?, \"_role_1_type\": $PlanFetchRole1Label?, \"_role_1_attributes\": {  $PlanFetchRole1?.*}};",
+    );
+}
+
+#[test]
+fn deleting_a_listing_snapshots_its_absent_product_with_a_question_mark() {
+    // `delete(.., returning)`: the snapshot fetched before the delete
+    // lists every role as optional, the seller too.
+    let plan = plans()
+        .delete("listing", COKE_LISTING, true, true)
+        .unwrap()
+        .local()
+        .clone();
+    let snapshot = |form| {
+        tql::render(
+            &lower_inner(&plan, false, false, form)
+                .unwrap()
+                .snapshot
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        snapshot(tql::OptionalForm::Try),
+        "match $root0 isa! listing; $root0 iid 0x1e00000000000000000003; \
+        match $root0 isa! $PlanFetchType; try { $root0 links (product: $PlanFetchRole0); \
+        \n $PlanFetchRole0 isa! $PlanFetchRole0Type; \n}; \
+        try { $root0 links (seller: $PlanFetchRole1); \
+        \n $PlanFetchRole1 isa! $PlanFetchRole1Type; \n}; \
+        fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\": {  $root0.*}, \"_role_0_iid\": iid($PlanFetchRole0), \"_role_0_type\": label($PlanFetchRole0Type), \"_role_0_attributes\": {  $PlanFetchRole0.*}, \"_role_1_iid\": iid($PlanFetchRole1), \"_role_1_type\": label($PlanFetchRole1Type), \"_role_1_attributes\": {  $PlanFetchRole1.*}};"
+    );
+    let guarded = snapshot(tql::OptionalForm::IsSet);
+    assert_eq!(
+        guarded,
+        "match $root0 isa! listing; $root0 iid 0x1e00000000000000000003; \
+        match $root0 isa! $PlanFetchType; try { $root0 links (product: $PlanFetchRole0); \
+        \n $PlanFetchRole0 isa! $PlanFetchRole0Type; \
+        \n let $PlanFetchRole0Iid = iid($PlanFetchRole0); \
+        \n let $PlanFetchRole0Label = label($PlanFetchRole0Type); \n}; \
+        try { $root0 links (seller: $PlanFetchRole1); \
+        \n $PlanFetchRole1 isa! $PlanFetchRole1Type; \
+        \n let $PlanFetchRole1Iid = iid($PlanFetchRole1); \
+        \n let $PlanFetchRole1Label = label($PlanFetchRole1Type); \n}; \
+        fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\": {  $root0.*}, \"_role_0_iid\": $PlanFetchRole0Iid?, \"_role_0_type\": $PlanFetchRole0Label?, \"_role_0_attributes\": {  $PlanFetchRole0?.*}, \"_role_1_iid\": $PlanFetchRole1Iid?, \"_role_1_type\": $PlanFetchRole1Label?, \"_role_1_attributes\": {  $PlanFetchRole1?.*}};"
+    );
+    every_optional_read_is_guarded(&guarded);
+}
+
+fn items_with_their_listing() -> QueryPlan {
+    // Every item as a document with its listing's IID where it has one:
+    // Pen has none. The listing is bound in a `try` of the match before
+    // the fetch's own.
+    let id = |n: u16| BindingId::new(n).unwrap();
+    let (item, listing) = (id(0), id(1));
+    let mut document = ThingDocument::new(item, vec![]);
+    document.scalars.push(DocumentScalar {
+        key: QueryVariable::new("listing").unwrap(),
+        binding: listing,
+    });
+    let declared = shop::declared();
+    QueryPlan::new(
+        PlanSpec {
+            bindings: vec![
+                AssertionBinding::new(item, QueryVariable::new("item").unwrap()),
+                AssertionBinding::new(listing, QueryVariable::new("listing").unwrap()),
+            ],
+            inputs: vec![],
+            given_rows: None,
+            operation: Operation::Rows,
+            pipeline: vec![
+                Stage::Match {
+                    patterns: vec![
+                        QueryPattern::Isa {
+                            binding: item,
+                            type_id: shop::entity("item"),
+                            include_subtypes: false,
+                        }
+                        .into(),
+                        QueryPattern::Try {
+                            patterns: vec![QueryPattern::Links {
+                                relation: listing,
+                                relation_id: shop::listing_type(),
+                                include_subtypes: false,
+                                players: vec![AssertionRolePlayer::new(
+                                    shop::role("product"),
+                                    item,
+                                )],
+                            }],
+                        }
+                        .into(),
+                    ],
+                },
+                Stage::Fetch(document),
+            ],
+            output: QueryOutput::Rows { columns: vec![] },
+            managed_semantics: shop::semantics(&declared),
+            functions: vec![],
+        },
+        &declared,
+    )
+    .unwrap()
+}
+
+#[test]
+fn an_item_document_reads_the_listing_an_earlier_try_bound() {
+    // 3.15+: the listing's IID is computed in a `try` of the fetch's match
+    // that starts with `isset $listing`, and the field reads it with `?`.
+    spelled_exactly(
+        &items_with_their_listing(),
+        "match $item isa! item; try { $listing isa! listing, links (product: $item); \n}; \
+        match $item isa! $PlanFetchType; \
+        fetch { \"_iid\": iid($item), \"_type\": label($PlanFetchType), \"attributes\": {  $item.*}, \"listing\": iid($listing)};",
+        "match $item isa! item; try { $listing isa! listing, links (product: $item); \n}; \
+        match $item isa! $PlanFetchType; try { isset $listing; \
+        \n let $PlanFetchScalar0 = iid($listing); \n}; \
+        fetch { \"_iid\": iid($item), \"_type\": label($PlanFetchType), \"attributes\": {  $item.*}, \"listing\": $PlanFetchScalar0?};",
+    );
+}
+
 #[test]
 fn every_read_of_an_optional_variable_has_its_isset_in_its_block() {
     for plan in [
@@ -386,6 +554,8 @@ fn every_read_of_an_optional_variable_has_its_isset_in_its_block() {
         bay_lists_coke_and_an_empty_shelf(),
         listing_stock_where_listed(),
         listings_stocked_below_their_cheapest_price(),
+        listings_with_their_products(),
+        items_with_their_listing(),
     ] {
         every_optional_read_is_guarded(&lowered(&plan, tql::OptionalForm::IsSet));
     }
@@ -399,7 +569,8 @@ fn every_read_of_an_optional_variable_has_its_isset_in_its_block() {
 /// a `given` column typed `?`; a variable bound only inside a match `try`
 /// until a later match binds it outright; a reducer output other than
 /// `count` and `sum`, and a group key that was optional. Inserted and put
-/// things are set.
+/// things are set. A fetch reads each optional variable `$v?`, and no
+/// `iid(..)` or `label(..)` in it takes one.
 fn every_optional_read_is_guarded(query: &str) {
     use typeql::query::QueryStructure;
     use typeql::query::stage::write_pattern::WritePattern;
@@ -484,6 +655,7 @@ fn every_optional_read_is_guarded(query: &str) {
                     .collect();
                 optional = next;
             }
+            Stage::Fetch(fetch) => fetch_reads_marked(&fetch.object, &optional, query),
             Stage::Operator(Operator::Select(select)) => {
                 let kept: BTreeSet<String> =
                     select.variables.iter().map(ToString::to_string).collect();
@@ -497,6 +669,11 @@ fn every_optional_read_is_guarded(query: &str) {
 
 /// `$names` in TypeQL text.
 fn variables(text: &str) -> BTreeSet<String> {
+    reads(text).into_iter().map(|(name, _)| name).collect()
+}
+
+/// `$names` in TypeQL text, each with whether it is read `$name?`.
+fn reads(text: &str) -> BTreeSet<(String, bool)> {
     let mut names = BTreeSet::new();
     let mut rest = text;
     while let Some(start) = rest.find('$') {
@@ -505,11 +682,51 @@ fn variables(text: &str) -> BTreeSet<String> {
             .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
             .unwrap_or(tail.len());
         if end > 0 {
-            names.insert(format!("${}", &tail[..end]));
+            names.insert((format!("${}", &tail[..end]), tail[end..].starts_with('?')));
         }
         rest = &tail[end..];
     }
     names
+}
+
+/// Every entry of a fetch object reads an optional variable `$v?` and
+/// passes none to a function. A list entry is a subquery with its own
+/// match, which binds what it reads.
+fn fetch_reads_marked(
+    object: &typeql::query::stage::fetch::FetchObject,
+    optional: &BTreeSet<String>,
+    query: &str,
+) {
+    use typeql::query::stage::fetch::{FetchObjectBody, FetchSingle, FetchSome};
+    let marked = |text: &str| {
+        for (name, read_marked) in reads(text) {
+            assert!(
+                !optional.contains(&name) || read_marked,
+                "{name} is read without `?` in `{text}`: {query}"
+            );
+        }
+    };
+    match &object.body {
+        FetchObjectBody::AttributesAll(variable) => marked(&variable.to_string()),
+        FetchObjectBody::Entries(entries) => {
+            for entry in entries {
+                match &entry.value {
+                    FetchSome::Object(inner) => fetch_reads_marked(inner, optional, query),
+                    FetchSome::List(_) => {}
+                    FetchSome::Single(FetchSingle::Expression(typeql::Expression::Function(
+                        call,
+                    ))) => {
+                        let text = call.to_string();
+                        assert!(
+                            variables(&text).is_disjoint(optional),
+                            "`{text}` takes an optional variable: {query}"
+                        );
+                    }
+                    FetchSome::Single(single) => marked(&single.to_string()),
+                }
+            }
+        }
+    }
 }
 
 fn guarded_block(block: &[typeql::Pattern], optional: &BTreeSet<String>, query: &str) {

@@ -568,19 +568,23 @@ pub fn purchase_fetch() -> QueryPlan {
     .unwrap()
 }
 
-/// What `purchase_fetch` lowers to: the released read-back shape.
+/// What `purchase_fetch` lowers to: the released read-back shape, spelled
+/// for TypeDB 3.15 and newer (the optional item's `iid` and `label` are
+/// computed in its `try`, and the fetch reads them with `?`).
 pub const PURCHASE_FETCH_TYPEQL: &str = r#"match
   $purchase isa! purchase;
 match
   $purchase isa! $PlanFetchType;
   $purchase links (buyer: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type;
-  try { $purchase links (item: $PlanFetchRole1); $PlanFetchRole1 isa! $PlanFetchRole1Type; };
+  try { $purchase links (item: $PlanFetchRole1); $PlanFetchRole1 isa! $PlanFetchRole1Type;
+        let $PlanFetchRole1Iid = iid($PlanFetchRole1);
+        let $PlanFetchRole1Label = label($PlanFetchRole1Type); };
 fetch {
   "_iid": iid($purchase), "_type": label($PlanFetchType), "attributes": { $purchase.* },
   "_role_0_iid": iid($PlanFetchRole0), "_role_0_type": label($PlanFetchRole0Type),
   "_role_0_attributes": { $PlanFetchRole0.* },
-  "_role_1_iid": iid($PlanFetchRole1), "_role_1_type": label($PlanFetchRole1Type),
-  "_role_1_attributes": { $PlanFetchRole1.* }
+  "_role_1_iid": $PlanFetchRole1Iid?, "_role_1_type": $PlanFetchRole1Label?,
+  "_role_1_attributes": { $PlanFetchRole1?.* }
 };"#;
 
 /// Delete the price of item `I1`.

@@ -6973,7 +6973,7 @@ mod tests {
         }
 
         fn server_version(&self) -> Option<Version> {
-            Some(Version::new(3, 13, 6))
+            Some(Version::new(3, 16, 0))
         }
 
         fn supports_given_rows(&self) -> bool {

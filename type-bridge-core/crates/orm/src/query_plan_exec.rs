@@ -1475,9 +1475,11 @@ fn lower_inner(
                 .iter()
                 .map(|field| {
                     let value = match field.source() {
-                        DocumentSource::Binding { binding } => {
-                            tql::fetch_expr(ast(tql::var(scope.name(*binding)?))?)
-                        }
+                        DocumentSource::Binding { binding } => ast(tql::fetch_read(
+                            scope.optional_form,
+                            scope.name(*binding)?,
+                            scope.optional.contains(binding),
+                        ))?,
                         DocumentSource::AttributeList { attribute, owner } => {
                             ast(tql::fetch_attribute(
                                 scope.name(*owner)?,
@@ -2928,15 +2930,17 @@ impl Scope<'_> {
             "_type".to_owned(),
             "attributes".to_owned(),
         ];
+        let form = self.optional_form;
         let mut values = vec![
             tql::fetch_expr(ast(tql::function("iid", vec![ast(tql::var(thing))?]))?),
             tql::fetch_expr(ast(tql::function("label", vec![ast(tql::var(TYPE))?]))?),
             ast(tql::fetch_attributes(thing))?,
         ];
-        for scalar in &document.scalars {
+        for (index, scalar) in document.scalars.iter().enumerate() {
             keys.push(scalar.key.as_str().to_owned());
-            let variable = ast(tql::var(self.name(scalar.binding)?))?;
-            values.push(tql::fetch_expr(
+            let name = self.name(scalar.binding)?;
+            let optional = self.optional.contains(&scalar.binding);
+            values.push(
                 if self
                     .plan
                     .binding_types(scalar.binding)
@@ -2947,11 +2951,21 @@ impl Scope<'_> {
                             })
                     })
                 {
-                    ast(tql::function("iid", vec![variable]))?
+                    let (computed, value) = ast(tql::fetch_function(
+                        form,
+                        "iid",
+                        name,
+                        optional,
+                        &format!("PlanFetchScalar{index}"),
+                    ))?;
+                    // The match guards the earlier stage's binding with `isset`.
+                    patterns.extend(computed.map(|computed| tql::optional(vec![computed])));
+                    value
                 } else {
-                    variable
+                    // The contract admits only a present value here.
+                    tql::fetch_expr(ast(tql::var(name))?)
                 },
-            ));
+            );
         }
         for (index, listed) in document.roles.iter().enumerate() {
             let player = format!("PlanFetchRole{index}");
@@ -3006,6 +3020,23 @@ impl Scope<'_> {
                 ]));
                 continue;
             }
+            let optional = !listed.required;
+            let (iid, iid_value) = ast(tql::fetch_function(
+                form,
+                "iid",
+                &player,
+                optional,
+                &format!("{player}Iid"),
+            ))?;
+            let (label, label_value) = ast(tql::fetch_function(
+                form,
+                "label",
+                &player_type,
+                optional,
+                &format!("{player}Label"),
+            ))?;
+            // The calls over an optional player are made in its `try`.
+            bound.extend(iid.into_iter().chain(label));
             if listed.required {
                 patterns.extend(bound);
             } else {
@@ -3017,12 +3048,9 @@ impl Scope<'_> {
                 format!("_role_{index}_attributes"),
             ]);
             values.extend([
-                tql::fetch_expr(ast(tql::function("iid", vec![ast(tql::var(&player))?]))?),
-                tql::fetch_expr(ast(tql::function(
-                    "label",
-                    vec![ast(tql::var(&player_type))?],
-                ))?),
-                ast(tql::fetch_attributes(&player))?,
+                iid_value,
+                label_value,
+                ast(tql::fetch_read_attributes(form, &player, optional))?,
             ]);
         }
         stages.push(self.match_stage(patterns)?);
@@ -3860,18 +3888,22 @@ mod tests {
             r#"match $purchase isa! purchase;
                match $purchase isa! $PlanFetchType;
                  try { $purchase links (buyer: $PlanFetchRole0);
-                       $PlanFetchRole0 isa! $PlanFetchRole0Type; };
+                       $PlanFetchRole0 isa! $PlanFetchRole0Type;
+                       let $PlanFetchRole0Iid = iid($PlanFetchRole0);
+                       let $PlanFetchRole0Label = label($PlanFetchRole0Type); };
                  try { $purchase links (item: $PlanFetchRole1);
-                       $PlanFetchRole1 isa! $PlanFetchRole1Type; };
+                       $PlanFetchRole1 isa! $PlanFetchRole1Type;
+                       let $PlanFetchRole1Iid = iid($PlanFetchRole1);
+                       let $PlanFetchRole1Label = label($PlanFetchRole1Type); };
                fetch {
                  "_iid": iid($purchase), "_type": label($PlanFetchType),
                  "attributes": { $purchase.* },
-                 "_role_0_iid": iid($PlanFetchRole0),
-                 "_role_0_type": label($PlanFetchRole0Type),
-                 "_role_0_attributes": { $PlanFetchRole0.* },
-                 "_role_1_iid": iid($PlanFetchRole1),
-                 "_role_1_type": label($PlanFetchRole1Type),
-                 "_role_1_attributes": { $PlanFetchRole1.* }
+                 "_role_0_iid": $PlanFetchRole0Iid?,
+                 "_role_0_type": $PlanFetchRole0Label?,
+                 "_role_0_attributes": { $PlanFetchRole0?.* },
+                 "_role_1_iid": $PlanFetchRole1Iid?,
+                 "_role_1_type": $PlanFetchRole1Label?,
+                 "_role_1_attributes": { $PlanFetchRole1?.* }
                };"#,
         );
     }
@@ -4104,7 +4136,16 @@ mod tests {
                 )
                 .unwrap();
             let source = typeql(plan.local()).0;
-            assert!(source.contains("\"reference\": iid($peer1)"), "{source}");
+            // An optional peer's IID is computed in a `try` guarded by
+            // `isset` and read with `?` (TypeDB 3.15+).
+            assert!(
+                source.contains(if optional {
+                    "\"reference\": $PlanFetchScalar0?"
+                } else {
+                    "\"reference\": iid($peer1)"
+                }),
+                "{source}"
+            );
             assert_eq!(
                 crate::plan_explain::explain(plan.local())
                     .unwrap()
