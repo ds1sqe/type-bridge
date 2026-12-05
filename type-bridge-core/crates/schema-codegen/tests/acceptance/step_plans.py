@@ -47,7 +47,7 @@ def result_types(db: StepConnection) -> None:
     assert_type(inserted.result(), Item)
     with db.read() as tx_read:
         found = tx_read.stage(Item.get("new"))
-    assert_type(found.result(), Item | None)
+    assert_type(found.result(), list[Item])
     i = Item.all()
     p = Purchase.where(Purchase.product == i)
     a = Item.get("A")
@@ -55,7 +55,7 @@ def result_types(db: StepConnection) -> None:
     iid = Iid("0x1e00000000000000000000")
     assert_type(db.read(Item.where(Item.iid == iid).first()), Item | None)
     assert_type(db.read(Meeting.where(Meeting.zoned == "2026-01-01T00:00:00Z")), list[Meeting])
-    assert_type(db.read(Employee.get("E")), Employee | None)
+    assert_type(db.read(Employee.get("E")), list[Employee])
     assert_type(db.read(i.one()).iid, Iid | None)
     assert_type(db.read(select(a.iid)), list[tuple[Iid]])
     assert_type(db.read(i.group_by(i.iid).reduce(count())), list[tuple[Iid, tuple[int]]])
@@ -75,7 +75,7 @@ def result_types(db: StepConnection) -> None:
     for stage in explanation.steps:
         if stage["kind"] == "bound":
             assert_type(stage["plan"]["statements"], list[str])
-    assert_type(db.read(plan(a)), Item | None)
+    assert_type(db.read(plan(a)), list[Item])
     assert_type(db.write(plan(i, literal)), Item | None)
     with db.write() as tx:
         assert_type(tx.stage(literal), Staged[Item])
@@ -95,10 +95,10 @@ def result_types(db: StepConnection) -> None:
         db.read(select(i, collect(p), optional(p))),
         list[tuple[Item, list[Purchase], Purchase | None]],
     )
-    assert_type(db.read(select(a)), tuple[Item] | None)
-    assert_type(db.read(select(a.where(Item.stock > 0))), tuple[Item] | None)
-    assert_type(db.read(plan(i, select(a))), tuple[Item] | None)
-    assert_type(db.write(plan(write, select(a))), tuple[Item] | None)
+    assert_type(db.read(select(a)), list[tuple[Item]])
+    assert_type(db.read(select(a.where(Item.stock > 0))), list[tuple[Item]])
+    assert_type(db.read(plan(i, select(a))), list[tuple[Item]])
+    assert_type(db.write(plan(write, select(a))), list[tuple[Item]])
     assert_type(db.read(select(a.stock)), list[tuple[Stock]])
     assert_type(db.write(select(i, write)), list[tuple[Item, Item]])
     assert_type(db.read(select(i.sku, a.stock)), list[tuple[Sku, Stock]])
@@ -210,7 +210,7 @@ async def asynchronous(policy: DirectConnectionPolicy) -> None:
     view = direct.with_limits(QueryExecutionResourceLimits(items=3)).with_cancellation(
         QueryCancellation()
     )
-    assert_type(await asyncio.create_task(view.read(Item.get("a"))), Item | None)
+    assert_type(await asyncio.create_task(view.read(Item.get("a"))), list[Item])
     assert_type(await db.write(Item.insert(sku="b", stock=1)), Item)
     async with db.write() as tx:
         inserted = assert_type(tx.stage(Item.insert(sku="c", stock=1)), Staged[Item])

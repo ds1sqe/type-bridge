@@ -177,7 +177,7 @@ fn render_model(
                 let ty = scalar_type(tag);
                 let _ = writeln!(
                     output,
-                    "/// The `{name}` or subtype whose key `{key_name}` equals `{key_name}`: at most one.\npub fn get({key_name}: impl type_bridge::step::Arg<{ty}, crate::AppSchema, Card = type_bridge::step::One>) -> type_bridge::step::Binding<{row}, type_bridge::step::AtMostOne> {{ type_bridge::step::Binding::__get(Self::{token}, {key_name}) }}"
+                    "/// The `{name}` or subtype whose key `{key_name}` equals `{key_name}`, one per answer row.\npub fn get({key_name}: impl type_bridge::step::Arg<{ty}, crate::AppSchema, Card = type_bridge::step::One>) -> type_bridge::step::Binding<{row}> {{ type_bridge::step::Binding::__get(Self::{token}, {key_name}) }}"
                 );
             }
         }

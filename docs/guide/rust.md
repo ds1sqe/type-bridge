@@ -103,7 +103,7 @@ multi-valued `aliases`.
 use models::*; // models, tokens and the step functions
 
 // One by key: Option<Item>.
-let item = db.read(Item::get("I1")).await?;
+let item = db.read(Item::get("I1").first()).await?;
 
 // A stored model supplies the typed IID for a lookup.
 if let Some(stored) = item {

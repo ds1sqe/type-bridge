@@ -459,6 +459,7 @@ def test_query_and_loaded_scalar_values(generated: ModuleType) -> None:
     loaded = m.Item(sku="x", stock=4)
     assert m.Purchase.product.card == runtime.Card(1, 1)
     assert type(query) is m.ItemQuery and not isinstance(query, m.Item)
+    # A key lookup answers rows, but its fields read one value each.
     assert type(m.Item.stock) is type(query.stock) is type(loaded.stock) is m.Stock
     many = m.Item.all().where(m.Item.stock > 0)
     assert type(m.Item.tags) is type(query.tags) is type(many.tags) is runtime.Many
@@ -649,8 +650,11 @@ def test_composed_steps_use_the_native_program(generated: ModuleType) -> None:
     items = m.Item.all()
     purchases = m.Purchase.where(m.Purchase.product == item)
     select = m.select
-    assert json.loads(item._program().result_json())["kind"] == "optional"
-    assert json.loads(select(item)._program().result_json())["kind"] == "optional"
+    # A key lookup answers TypeDB's rows; only first() and one() narrow.
+    assert json.loads(item._program().result_json())["kind"] == "rows"
+    assert json.loads(select(item)._program().result_json())["kind"] == "rows"
+    assert json.loads(item.first()._program().result_json())["kind"] == "optional"
+    assert json.loads(item.one()._program().result_json())["kind"] == "one"
     for selection in (select(item), select(items), m.plan(items, select(item))):
         assert not hasattr(selection, "count")
         assert not hasattr(selection, "reduce")
@@ -664,7 +668,7 @@ def test_composed_steps_use_the_native_program(generated: ModuleType) -> None:
         (items.set(stock=3).count(), "count"),
         (select(items.stock + 1), "rows"),
         (select(items), "rows"),
-        (m.plan(item, select(item)), "optional"),
+        (m.plan(item, select(item)), "rows"),
         (select(item, m.optional(purchases)), "rows"),
         (item.exists(), "exists"),
         (item.reduce(m.count()), "values"),

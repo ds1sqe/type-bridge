@@ -417,7 +417,7 @@ For the equivalent Python steps see [an atomic purchase](models.md#an-atomic-pur
 === "Rust"
 
     ```rust
-    let item = Item::get("I1").where_(Item::STOCK.gt(0)); // Binding<Item, AtMostOne>
+    let item = Item::get("I1").where_(Item::STOCK.gt(0)); // Binding<Item>
     let buyer = Account::get("A1").where_(Account::BALANCE.ge(item.price()));
     let order = plan(( // Rows<Purchase, Write, AppSchema>
         item.set(Item::STOCK, item.stock() - 1),

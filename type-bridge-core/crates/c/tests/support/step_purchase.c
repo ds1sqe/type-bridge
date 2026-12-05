@@ -6,7 +6,8 @@
  * counted purchases in one transaction (1, then 0 for lack of stock),
  * counts the purchases with a read (2), unlinks the item from both lines
  * and links it back, reads the buyer once with both lines collected,
- * refuses reading both lines through handles derived with one item, and
+ * refuses reading both lines through handles derived with one item,
+ * reads item I1 and a missing key by key (rows, ONE, FIRST), and
  * checks that a read refuses a write. Directly, every statement sent appears in the explanation. Every
  * owner is released on every path, so the sanitizers see no leak. */
 #include <shop/models.h>
@@ -488,6 +489,29 @@ int main(int argc, char **argv) {
     }
     EXPECT(missing == 1);
     type_bridge_rows_result_free(&rows);
+  }
+  /* A key lookup answers TypeDB's rows: none for "missing", one for I1.
+   * Only the caller's FIRST (on "missing") and ONE (on I1) narrow. */
+  for (index = 0; index < 2; ++index) {
+    const uint32_t answers[2] = {TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                 index == 0 ? TYPE_BRIDGE_PLAN_STEP_FIRST : TYPE_BRIDGE_PLAN_STEP_ONE};
+    for (size_t answer = 0; answer < 2; ++answer) {
+      shop_item_handle_t item;
+      const shop_item_plan_view_t *found = NULL;
+      CHECK(shop_item_get(p, index == 0 ? "missing" : "I1", &item));
+      CHECK(shop_item_rows(p, item, &rows_step));
+      CHECK(direct ? type_bridge_database_read(database, p, &rows_step, 1, answers[answer], &rows,
+                                               &diagnostics)
+                   : type_bridge_proxy_connection_read(proxy, p, &rows_step, 1, answers[answer],
+                                                       &rows, &diagnostics));
+      CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+      EXPECT(count == index);
+      if (count == 1) {
+        CHECK(shop_item_at(rows, 0, 0, &found, &diagnostics));
+        EXPECT(strcmp(found->sku, "I1") == 0);
+      }
+      type_bridge_rows_result_free(&rows);
+    }
   }
   /* MAX is absent over no items; COUNT is present even when it is zero. */
   for (index = 0; index < 2; ++index) {

@@ -16,6 +16,8 @@ from .steps import (  # pyright: ignore[reportPrivateUsage]
     SortKey,
     _Bound,  # pyright: ignore[reportPrivateUsage]
     _IidDescriptor,  # pyright: ignore[reportPrivateUsage]
+    _Pinned,  # pyright: ignore[reportPrivateUsage]
+    _Query,  # pyright: ignore[reportPrivateUsage]
 )
 
 class Attribute(_Scalar):
@@ -520,6 +522,9 @@ class _RoleField(Role[object]):
 
 class _StepDescriptor[R, W, V, VM]:
     def __init__(self, name: str, token: V) -> None: ...
+    # A key-pinned binding reads one value per field, as the core's pin has it.
+    @overload
+    def __get__(self, obj: _Query[Model, object, _Pinned], owner: type[object]) -> V: ...
     @overload
     def __get__(self, obj: ReadPlan[Sequence[object]], owner: type[object]) -> VM: ...
     @overload

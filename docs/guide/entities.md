@@ -87,8 +87,8 @@ Write a person using its key and required fields, then read it back:
 
 ```python
 stored = db.write(Person.put(person_id="ada", name="Ada", age=36))
-found = db.read(Person.get("ada"))
-assert found is not None and found.iid == stored.iid
+found = db.read(Person.get("ada").one())
+assert found.iid == stored.iid
 ```
 
 See [CRUD and transactions](crud.md) for filters, batch writes and deletes.

@@ -44,7 +44,10 @@ async fn fire(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> 
 
 fn main() {
     let person = Person::get("P1");
-    let _: PhantomData<Option<Person>> = out(&person);
+    // A key lookup answers rows; first() and one() narrow.
+    let _: PhantomData<Vec<Person>> = out(&person);
+    let _: PhantomData<Option<Person>> = out(&person.clone().first());
+    let _: PhantomData<Person> = out(&person.clone().one());
     explained(&person);
     explained(&select((&person, count_(&person), select_())));
     let after_write = plan((person.set(Person::SCORE, 3), select((&person, person.identifier()))));
@@ -74,10 +77,10 @@ fn main() {
     let named: PhantomData<Option<PartyFamily>> = out(&Party::all().first());
     let _ = named;
 
-    let _: PhantomData<Option<PartyFamily>> = out(&Party::get("E1"));
+    let _: PhantomData<Vec<PartyFamily>> = out(&Party::get("E1"));
     let _: PhantomData<Vec<EmployeeFamily>> = out(&Employee::all());
     let _: PhantomData<Vec<EmployeeFamily>> = out(&Employee::where_(Employee::RANK.gt(1)));
-    let _: PhantomData<Option<EmployeeFamily>> = out(&Employee::get("E1"));
+    let _: PhantomData<Vec<EmployeeFamily>> = out(&Employee::get("E1"));
     let _: PhantomData<Vec<Employee>> = out(&Employee::exact().where_(Employee::RANK.gt(1)));
     let _: PhantomData<Vec<Person>> = out(&Person::all());
     assert!(Employee::all().explain().unwrap().text().contains(" isa employee"));

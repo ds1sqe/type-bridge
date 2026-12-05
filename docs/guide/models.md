@@ -44,7 +44,7 @@ item = Item(sku="ABC", stock=Stock(4))
 assert item.stock == Stock(4)
 assert Item.model_validate_json(item.model_dump_json()) == item
 
-stored = db.read(Item.get("ABC"))
+stored = db.read(Item.get("ABC").first())
 if stored is not None:
     snapshot = Item.decode_snapshot(stored.encode_snapshot())
     assert snapshot.iid == stored.iid
@@ -298,7 +298,7 @@ from type_bridge.steps import AsyncStepConnection
 
 async def read_inventory(adb: AsyncStepConnection):
     async with adb.read() as tx:
-        found = tx.stage(Item.get("ABC"))
+        found = tx.stage(Item.get("ABC").one())
         total = tx.stage(Item.all().count())
     return found.result(), total.result()
 ```

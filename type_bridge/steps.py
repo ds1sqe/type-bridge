@@ -26,6 +26,7 @@ from type_bridge_core import (
     _StepThing,
     _StepValue,
 )
+from typing_extensions import TypeVar as _TypeVar
 
 from ._step_connection import AsyncStepConnection, Staged, StagedTransaction, StepConnection
 from ._step_results import (
@@ -153,11 +154,19 @@ class _ReadColumn[T](_Column[T]):
     pass
 
 
+class _Pinned:  # pyright: ignore[reportUnusedClass]
+    """Marks a binding pinned by key: its fields read one value each.
+
+    The static mirror of the core's pin; the answer is rows either way.
+    """
+
+
 _M = TypeVar("_M", bound="mv.Model", covariant=True)
 _R = TypeVar("_R", covariant=True)
+_P = _TypeVar("_P", covariant=True, default=object)
 
 
-class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generic[_M, _R]):  # noqa: UP046 - both parameters are covariant
+class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generic[_M, _R, _P]):  # noqa: UP046 - the parameters are covariant
     _model: type[_M]
     _thing: _StepThing
     _many: bool
@@ -195,8 +204,10 @@ class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generi
         query = object.__new__(cls)
         object.__setattr__(query, "_model", model)
         object.__setattr__(query, "_thing", thing)
+        # A key-pinned binding (many=False) reads one value per field, as the
+        # core's pin has it; every binding answers rows.
         object.__setattr__(query, "_many", many)
-        object.__setattr__(query, "_answer", "rows" if many else "native")
+        object.__setattr__(query, "_answer", "rows")
         step = thing.step()
         for apply in windows:
             step = apply(step)
@@ -719,11 +730,7 @@ def cross[A: mv.Model, B: mv.Model](
 
 
 @overload
-def select[M: mv.Model](a: _Query[M, M | None], /) -> ReadPlan[tuple[M] | None]: ...
-@overload
-def select[M: mv.Model](a: _Query[M, list[M]], /) -> ReadPlan[list[tuple[M]]]: ...
-@overload
-def select[M: mv.Model](a: _Query[M, object], /) -> ReadPlan[tuple[M] | list[tuple[M]] | None]: ...
+def select[M: mv.Model](a: _Query[M, object], /) -> ReadPlan[list[tuple[M]]]: ...
 @overload
 def select[A](a: Column[A] | _Projected[A], /) -> ReadPlan[list[tuple[A]]]: ...
 @overload
@@ -984,7 +991,7 @@ def select(
     *rest: _Arg[object],
 ) -> Plan[list[tuple[object, ...]]]: ...
 def select(*columns: object) -> Plan[object]:
-    """End a statement with tuple columns. A lone keyed binding projects an optional tuple."""
+    """End a statement with tuple columns, one tuple per answer row."""
     if not columns:
         raise _error("query_plan_output_limit")
     operands: list[_Bound | _Write[mv.Model, object] | Column[object] | _Scalar] = []
@@ -1033,8 +1040,7 @@ def select(*columns: object) -> Plan[object]:
     step = _step_select(native)
     layout = tuple(_slot(op) if isinstance(op, _Scalar) else None for op in operands)
     result = (Plan if writes else ReadPlan)[object](context, step, tuple(prefix), layout)
-    if len(operands) != 1 or not isinstance(operands[0], _Query) or operands[0]._many:
-        result._answer = "rows"
+    result._answer = "rows"
     return result
 
 
@@ -1090,7 +1096,7 @@ def plan(*stages: object) -> Plan[object]:
         if last._answer == "one":
             gated._answer = "optional"
         return gated
-    if not isinstance(last, _RowOps) or (isinstance(last, _Query) and not last._many):
+    if not isinstance(last, _RowOps):
         result = (ReadPlan if read else Plan)[object](
             context, last._step, tuple(prefix), last._layout
         )

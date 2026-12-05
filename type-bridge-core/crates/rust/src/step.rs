@@ -240,14 +240,10 @@ impl<S: crate::schema::Schema> OfSchema<S> for S {}
 /// Any number of rows.
 #[derive(Debug)]
 pub struct Many;
-/// At most one row: a key lookup.
-#[derive(Debug)]
-pub struct AtMostOne;
 /// Exactly one row: an insert of literals.
 #[derive(Debug)]
 pub struct One;
 impl sealed::Sealed for Many {}
-impl sealed::Sealed for AtMostOne {}
 impl sealed::Sealed for One {}
 
 /// How many rows a step yields on its own.
@@ -260,10 +256,6 @@ pub trait Card: sealed::Sealed {
 impl Card for One {
     type Of<M> = M;
     type Join<O: Card> = O;
-}
-impl Card for AtMostOne {
-    type Of<M> = Option<M>;
-    type Join<O: Card> = Many;
 }
 impl Card for Many {
     type Of<M> = Vec<M>;
@@ -705,7 +697,7 @@ sort_keys!(A 0, B 1, C 2, D 3);
 
 // ---- bindings -------------------------------------------------------------
 
-/// A TypeQL variable of model `M`; `C` is [`AtMostOne`] for a key lookup.
+/// A TypeQL variable of model `M`, one per answer row.
 pub struct Binding<M, C = Many> {
     thing: Thing,
     fault: Fault,
@@ -732,10 +724,12 @@ impl<M, C> Binding<M, C> {
     }
 }
 
-impl<M: Playing> Binding<M, AtMostOne> {
+impl<M: Playing> Binding<M, Many> {
     /// The thing whose key field `key` equals the literal `value`;
-    /// generated `get`. A key read from another binding is a join, which
-    /// may match several: `where_(KEY.eq(..))`.
+    /// generated `get`. It answers rows like any read: none or one, as
+    /// TypeDB answers; `one()` or `first()` narrows. A key read from
+    /// another binding is a join, which may match several:
+    /// `where_(KEY.eq(..))`.
     #[doc(hidden)]
     pub fn __get<A: QueryValued>(
         key: FieldToken<M::Root, A>,

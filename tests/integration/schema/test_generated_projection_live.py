@@ -3274,18 +3274,23 @@ def test_generated_step_subtype_default_live(
     with clean_db.read() as tx:
         inclusive = tx.stage(employee.where(employee.party_name == "Staff"))
         exact = tx.stage(employee.exact())
+        # A key lookup answers TypeDB's rows; only one() and first() narrow.
         lookup = tx.stage(models.Party.get("M"))
         missing = tx.stage(models.Party.get("missing"))
+        one = tx.stage(models.Party.get("M").one())
+        first_missing = tx.stage(models.Party.get("missing").first())
 
     rows = inclusive.result()
     assert len(rows) == 2 and {type(row) for row in rows} == {employee, models.Manager}
     (direct,) = exact.result()
     assert type(direct) is employee
-    manager = lookup.result()
+    (manager,) = lookup.result()
     assert type(manager) is models.Manager
     assert isinstance(manager, employee)
     assert manager.manager_note.value == "Lead"
-    assert missing.result() is None
+    assert missing.result() == []
+    assert one.result() == manager
+    assert first_missing.result() is None
     assert {row.iid for row in rows} == {direct.iid, manager.iid}
     updated = clean_db.write(employee.all().set(rank=employee.rank + 1))
     assert len(updated) == 2
@@ -3448,9 +3453,9 @@ def test_generated_step_firing_live(
         ((computed, count_tuple),) = db.read(people.group_by(people.score * 2).reduce(m.count()))
         assert computed.value == 14 and count_tuple == (2,)
         pin = m.Person.get("A")
-        (person,) = db.read(m.select(pin))
+        ((person,),) = db.read(m.select(pin))
         assert type(person) is m.Person and person.iid is not None
-        assert db.read(m.select(m.Person.get("missing"))) is None
+        assert db.read(m.select(m.Person.get("missing"))) == []
         ((iid,),) = db.read(m.select(pin.iid))
         assert type(iid) is type(person.iid) is model_values.Iid is Iid
         assert person.iid == iid and iid == person.iid
@@ -3731,7 +3736,7 @@ def test_generated_step_loaded_equality_live(
     )
     clean_db.write(m.Person.insert(code="P", n=3, big=3))
     person = m.Person.get("P")
-    equal = clean_db.read(person)
+    (equal,) = clean_db.read(person)
     assert equal.n >= equal.big
     assert equal.n == equal.big
     assert not (equal.n != equal.big)
@@ -3817,9 +3822,9 @@ def test_generated_step_bulk_writes_live(
         with db.write() as tx:
             tx.stage(m.Company.insert([m.Company(cid="before")]))
             tx.stage(m.Company.insert([m.Company(cid="pending"), a]))
-    assert db.read(m.Company.get("before")) is None
-    assert db.read(m.Company.get("pending")) is None
-    assert db.read(m.Company.get("A")) == rows[2]
+    assert db.read(m.Company.get("before")) == []
+    assert db.read(m.Company.get("pending")) == []
+    assert db.read(m.Company.get("A")) == [rows[2]]
 
 
 def test_generated_step_bulk_put_zones_live(
@@ -3870,7 +3875,7 @@ def test_generated_step_iid_lookup_live(
     m, db = inheritance_models, inheritance_connection
     employee = db.write(m.Employee.insert(code="E"))
     seller = m.Employee.get("E")
-    assert db.read(seller) == employee
+    assert db.read(seller) == [employee]
     (deal,) = db.write(m.Deal.insert(seller=seller))
     people = m.Person.where(m.Person.iid == employee.iid)
     assert db.read(people) == [employee] and type(db.read(people.first())) is m.Employee
@@ -3887,11 +3892,11 @@ def test_generated_step_clear_optional_fields_live(
     employee = m.Employee.get("E")
     present = employee.where(employee.n.present())
     (updated,) = db.write(present.set(name=None, big=present.n, n=None))
-    assert updated == db.read(employee) and updated.iid == created.iid
+    assert db.read(employee) == [updated] and updated.iid == created.iid
     assert updated.name is None and updated.n is None
     assert updated.big.value == 3 and updated.nick.value == "keep"
     assert db.write(employee.set(name=None)) == [updated]
-    assert db.read(m.Employee.get("F")) == other
+    assert db.read(m.Employee.get("F")) == [other]
 
 
 def test_step_mixed_set_and_clear_requires_present_operand_live(
@@ -3903,8 +3908,8 @@ def test_step_mixed_set_and_clear_requires_present_operand_live(
     with pytest.raises(TypeBridgeError) as refused:
         db.write(m.Person.all().set(name=None, n=m.Person.n + 1))
     assert refused.value.code == "query_plan_expression_optional_input"
-    assert db.read(m.Person.get("P")) == with_n
-    assert db.read(m.Employee.get("E")) == without_n
+    assert db.read(m.Person.get("P")) == [with_n]
+    assert db.read(m.Employee.get("E")) == [without_n]
 
 
 def test_generated_step_inherited_writes_live(
@@ -3926,7 +3931,7 @@ def test_generated_step_inherited_writes_live(
     employee = m.Employee.get("E")
     (updated,) = db.write(employee.set(name="after"))
     assert type(updated) is m.Employee and updated.iid == created.iid
-    loaded = db.read(employee)
+    (loaded,) = db.read(employee)
     assert loaded == updated
     assert (loaded.code.value, loaded.name.value, loaded.nick.value) == ("E", "after", "own")
 
@@ -4208,7 +4213,7 @@ def test_generated_step_abstract_parent_set_live(
     employee = db.write(m.Employee.insert(code="E", name="before"))
     (updated,) = db.write(m.Party.where(m.Party.name == "before").set(name="after"))
     assert type(updated) is m.Employee and updated.iid == employee.iid
-    assert updated.name.value == "after" and db.read(m.Employee.get("E")) == updated
+    assert updated.name.value == "after" and db.read(m.Employee.get("E")) == [updated]
 
 
 def test_generated_step_multi_valued_sort_refused_live(
@@ -4387,8 +4392,8 @@ def test_generated_step_purchase_live(
 
     def state() -> tuple[int, int, int]:
         return (
-            db.read(item).stock.value,
-            db.read(buyer).balance.value,
+            db.read(item.one()).stock.value,
+            db.read(buyer.one()).balance.value,
             db.read(m.OrderLine.all().count()),
         )
 
@@ -4552,7 +4557,7 @@ def test_generated_temporal_fidelity_live(
     projected = models.Person.decode_snapshot(stored.encode_snapshot())
     assert projected.model_copy(deep=True) == projected
     read = models.Person.get("temporal-fidelity")
-    from_step = clean_db.read(read)
+    (from_step,) = clean_db.read(read)
     assert from_step == projected
     assert getattr(from_step, "model_dump")() == projected.model_dump()
     assert math.copysign(1.0, getattr(from_step, "val_double").value) == -1.0

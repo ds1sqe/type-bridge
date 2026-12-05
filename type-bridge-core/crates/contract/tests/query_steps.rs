@@ -418,8 +418,12 @@ fn the_last_step_decides_the_result() {
         attribute("item-id"),
         Value::literal(text("item-1")),
     );
-    assert_eq!(shape(key.step()), StepResult::Optional(vec![model(false)]));
-    assert_eq!(limits(&build(&key.step())), vec![2]);
+    // A key lookup is a read like any other: TypeDB answers its rows, in
+    // the default window. Only `first()` and `one()` narrow.
+    assert_eq!(shape(key.step()), StepResult::Rows(vec![model(false)]));
+    assert_eq!(limits(&build(&key.step())), vec![100_001]);
+    assert_eq!(shape(key.step().one()), StepResult::One(vec![model(false)]));
+    assert_eq!(limits(&build(&key.step().one())), vec![2]);
     assert_eq!(
         shape(item.step().first()),
         StepResult::Optional(vec![model(false)])
@@ -2503,13 +2507,13 @@ fn an_optional_column_of_a_created_thing_is_refused_up_front() {
 }
 
 #[test]
-fn get_checks_the_inherited_key_and_only_narrows_a_pinned_match() {
+fn get_checks_the_inherited_key_and_answers_rows() {
     let child = |key, value| Thing::get(entity("child_account"), attribute(key), value).step();
     let by_id = child("id", Value::literal(text("A1")));
     build(&by_id);
     assert!(matches!(
         by_id.record().unwrap().result,
-        StepResult::Optional(_)
+        StepResult::Rows(_)
     ));
     let owner = Thing::exact(entity("account"));
     let joined = child("id", owner.field(attribute("id")));

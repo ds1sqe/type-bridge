@@ -711,9 +711,11 @@ impl Module<'_> {
             method(
                 "get",
                 &params,
-                &format!("{name} | None"),
+                // `_Pinned` mirrors the core's pin: the answer is rows, but
+                // the bound fields read one value each.
+                &format!("list[{name}], _Pinned"),
                 &format!(
-                    "_lookup(_cast('type[{binding}[{name} | None]]', {binding}), cls, {}, {attr}, value)",
+                    "_lookup(_cast('type[{binding}[list[{name}], _Pinned]]', {binding}), cls, {}, {attr}, value)",
                     python_string(&field)?
                 ),
             );
@@ -856,7 +858,7 @@ impl Module<'_> {
             String::new()
         };
         Ok(format!(
-            "class {binding}({model_base}_Query[{name}, _R]):\n{members}\n"
+            "class {binding}({model_base}_Query[{name}, _R, _P]):\n{members}\n"
         ))
     }
 }
@@ -1050,7 +1052,10 @@ pub(super) fn emit(
             }
             out.push('\n');
             if render.code.contains("_Query[") {
-                out.push_str("from type_bridge.steps import _Query  # pyright: ignore[reportPrivateUsage]\nfrom typing import TypeVar as _TypeVar\n_R = _TypeVar('_R', covariant=True)\n\n");
+                if render.code.contains("_Pinned") {
+                    out.push_str("from type_bridge.steps import _Pinned  # pyright: ignore[reportPrivateUsage]\n");
+                }
+                out.push_str("from type_bridge.steps import _Query  # pyright: ignore[reportPrivateUsage]\nfrom typing_extensions import TypeVar as _TypeVar\n_R = _TypeVar('_R', covariant=True)\n_P = _TypeVar('_P', covariant=True, default=object)\n\n");
             }
             out.push_str(&render.code);
             files.push((
@@ -1215,8 +1220,7 @@ fn emit_step_functions(
                             || model.complete_read().nominal_upcasts().contains(m.id())
                     }) {
                         let query = query_name(proj, model);
-                        let model_name = model.target_name().as_str();
-                        single.push(format!("_models.{query}[_models.{model_name} | None]"));
+                        single.push(format!("_models.{query}[object, _Pinned]"));
                         any.push(format!("_models.{query}[object]"));
                     }
                     (
@@ -1280,7 +1284,12 @@ fn emit_step_functions(
     files.push((
         "models/functions.pyi".into(),
         finish(format!(
-            "{header}{}\n{stub}",
+            "{header}{}{}\n{stub}",
+            if stub.contains("_Pinned") {
+                "from type_bridge.steps import _Pinned  # pyright: ignore[reportPrivateUsage]\n"
+            } else {
+                ""
+            },
             if stub.contains("@_overload") {
                 "from typing import overload as _overload\n"
             } else {

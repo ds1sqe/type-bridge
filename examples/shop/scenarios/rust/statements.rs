@@ -1,10 +1,10 @@
 use super::{ModelRows, Statements};
 use models::*;
-use type_bridge::step::{AtMostOne, Binding};
+use type_bridge::step::Binding;
 
 fn coke_shelf(
-    store: &Binding<Store, AtMostOne>,
-    coke: &Binding<Drink, AtMostOne>,
+    store: &Binding<Store>,
+    coke: &Binding<Drink>,
 ) -> Binding<Listing> {
     Listing::where_(Listing::SELLER.eq(store))
         .where_(Listing::PRODUCT.eq(coke))

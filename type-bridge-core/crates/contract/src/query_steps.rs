@@ -2148,14 +2148,7 @@ impl Flatten {
                         ));
                     }
                 }
-                // A key lookup returning its own thing answers at most one.
-                let keyed = matches!(columns.as_slice(), [Column::Model(thing)]
-                    if pinned(thing));
-                let narrow = match node.narrow {
-                    Narrow::All if keyed => Narrow::One,
-                    narrow => narrow,
-                };
-                match narrow_rows(narrow) {
+                match narrow_rows(node.narrow) {
                     Some(rows) => {
                         self.builder.step_limit(rows);
                     }
@@ -2206,7 +2199,6 @@ impl Flatten {
                     Models::None
                 };
                 let result = match node.narrow {
-                    Narrow::All if keyed => StepResult::Optional(shapes),
                     Narrow::All => StepResult::Rows(shapes),
                     Narrow::First => StepResult::Optional(shapes),
                     Narrow::One => StepResult::One(shapes),

@@ -250,10 +250,14 @@ async fn sdk_typed_reads_and_writes_answer_their_types() {
     let (name, raw) = seeded("sdk-typed-reads").await;
     let db = database(name).await;
 
-    let item: Option<Item> = db.read(Item::get("I1")).await.expect("get");
-    let item = item.expect("seeded");
+    // A key lookup answers TypeDB's rows; only one() and first() narrow.
+    let found: Vec<Item> = db.read(Item::get("I1")).await.expect("get");
+    assert_eq!(found.len(), 1);
+    let none: Vec<Item> = db.read(Item::get("none")).await.expect("get");
+    assert!(none.is_empty());
+    let item: Item = db.read(Item::get("I1").one()).await.expect("get");
     assert_eq!((item.stock, item.price), (Some(1), Some(40)));
-    let missing: Option<Item> = db.read(Item::get("none")).await.expect("get");
+    let missing: Option<Item> = db.read(Item::get("none").first()).await.expect("get");
     assert!(missing.is_none());
     let priced: Vec<Item> = db
         .read(Item::where_(Item::PRICE.ge(10)).limit(10))

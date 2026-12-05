@@ -77,7 +77,7 @@ async def public_surface(
     assert_type(catalog.fingerprint_json(), str)
 
     def forward(transaction: MigrationTransaction) -> None:
-        assert_type(transaction.execute(Person.get("ada")), Person | None)
+        assert_type(transaction.execute(Person.get("ada")), list[Person])
         assert_type(transaction.execute(Person.all().set(score=1)), list[Person])
         assert_type(transaction.execute_query("match $x isa thing;"), dict[str, JsonValue])
 
@@ -88,7 +88,11 @@ async def public_surface(
     )
     people = Person.where(Person.score > 0)
     assert_type(db.read(people), list[Person])
-    assert_type(db.read(Person.get("ada")), Person | None)
+    # A key lookup answers rows; only first() and one() narrow.
+    assert_type(db.read(Person.get("ada")), list[Person])
+    assert_type(db.read(Person.get("ada").first()), Person | None)
+    assert_type(db.read(Person.get("ada").one()), Person)
+    assert_type(db.read(select(Person.get("ada"))), list[tuple[Person]])
     assert_type(db.read(select(people)), list[tuple[Person]])
     assert_type(db.read(people.count()), int)
     assert_type(people.explain(), ExecutionProgramExplanation)

@@ -491,7 +491,9 @@ class StepPlan {
       const step = this.build();
       program = call(() => native().NodeStepProgram.withProjection(this.pkg.projection(), step));
       const result = JSON.parse(program.resultJson()) as { kind: string };
-      // A pinned read still decodes its zero or one rows as an array.
+      // A literal insert behind a match the core runs once (`lone_insert`)
+      // still answers its zero or one rows as optional; it decodes as an
+      // array. This tolerance goes when that answer becomes rows.
       if (result.kind !== this.expected && !(this.expected === "rows" && result.kind === "optional")) {
         throw tableError("internal_failure", `the plan answers ${result.kind}, typed as ${this.expected}`);
       }

@@ -23,7 +23,9 @@ from type_bridge import steps
 
 def check_writes(value: int | mv.Integer, wire: bytes) -> None:
     item = Item.get("A")
-    assert_type(item, ItemQuery[Item | None])
+    # A key lookup answers rows; its fields stay single values.
+    answers: ItemQuery[list[Item]] = item
+    assert_type(answers.one(), steps.ReadPlan[Item])
     # The stub admits a model argument. Authored validation rejects the binding at runtime.
     assert_type(Purchase(product=item), Purchase)
     assert_type(item.stock, Stock)

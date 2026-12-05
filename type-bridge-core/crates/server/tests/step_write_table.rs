@@ -549,13 +549,12 @@ async fn key_equalities(db: &Database) -> Result<(), type_bridge_orm::OrmError> 
             attr(&field_name),
             Value::literal(literal),
         );
-        assert_eq!(
-            matches!(
-                k.step().record().unwrap().result,
-                type_bridge_contract::query_steps::StepResult::Optional(_)
-            ),
-            pinned
-        );
+        // A key lookup answers rows whether or not the key pins its thing;
+        // the pin shows only in whether the write below may run.
+        assert!(matches!(
+            k.step().record().unwrap().result,
+            type_bridge_contract::query_steps::StepResult::Rows(_)
+        ));
         let p = get("person", "A");
         let s = plan(&[cross(&p, &k), receipt(&p, None, None), k.delete()]).count();
         let s = if domain == "double" { k.step() } else { s };

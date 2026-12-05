@@ -599,7 +599,9 @@ def model_bindings(iid: Iid) -> None:
     counter.where((inputs.Counter.counter_value > 0) & ~(person.score == 1))
     inputs.Actor.where(inputs.Actor.nickname.present())
     assert_type(inputs.Employee.exact(), inputs.EmployeeQuery[list[inputs.Employee]])
-    assert_type(inputs.Party.get("P1"), inputs.PartyQuery[inputs.Party | None])
+    # A key lookup answers rows; its fields stay single (person.score above).
+    lookup: inputs.PartyQuery[list[inputs.Party]] = inputs.Party.get("P1")
+    assert_type(lookup.first(), steps.ReadPlan[inputs.Party | None])
     person.where(person.is_(inputs.Person), inputs.Person.aliases.absent())
     inputs.Employment.where(inputs.Employment.employee == person)
     incoming = inputs.Person.all()

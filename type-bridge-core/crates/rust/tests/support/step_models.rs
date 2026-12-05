@@ -9,9 +9,7 @@ use type_bridge::__codegen::{
     NominalUpcast, RolePlayer, RoleToken, ThingKind, ThingModel, ValidationError, ValidationPath,
 };
 use type_bridge::schema::sealed;
-use type_bridge::step::{
-    Arg, AtMostOne, Binding, Card, Cond, Expr, Insert, Many, One, Optional, Put, Verb,
-};
+use type_bridge::step::{Arg, Binding, Card, Cond, Expr, Insert, Many, One, Optional, Put, Verb};
 use type_bridge::{ErrorCode, Iid};
 
 use super::purchase_models::Shop;
@@ -121,7 +119,7 @@ impl Item {
         "{}",
     );
     /// The item with this id (the generator emits `get` for an `@key`).
-    pub fn get(item_id: impl Arg<String, Shop, Card = One>) -> Binding<Item, AtMostOne> {
+    pub fn get(item_id: impl Arg<String, Shop, Card = One>) -> Binding<Item> {
         Binding::__get(Self::ITEM_ID, item_id)
     }
     pub fn all() -> Binding<Item> {
@@ -179,7 +177,7 @@ impl Account {
         r#"{"attribute":"balance","owner":{"kind":"entity","label":"account"}}"#,
         "{}",
     );
-    pub fn get(account_id: impl Arg<String, Shop, Card = One>) -> Binding<Account, AtMostOne> {
+    pub fn get(account_id: impl Arg<String, Shop, Card = One>) -> Binding<Account> {
         Binding::__get(Self::ACCOUNT_ID, account_id)
     }
     pub fn all() -> Binding<Account> {

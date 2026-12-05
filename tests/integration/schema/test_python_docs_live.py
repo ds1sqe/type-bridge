@@ -237,12 +237,12 @@ def test_python_task_examples_live(
                 assert {type(p) for p in scope["parties"]} == {m.Person, m.Company}
             elif page.name == "checkout.md":
                 assert scope["completed"]
-                assert client.read(m.Account.get("A1")).balance.value == 54
-                assert client.read(m.Item.get("pen")).stock.value == 2
-                assert client.read(m.Item.get("book")).stock.value == 0
+                assert client.read(m.Account.get("A1").one()).balance.value == 54
+                assert client.read(m.Item.get("pen").one()).stock.value == 2
+                assert client.read(m.Item.get("book").one()).stock.value == 0
                 assert client.write(scope["checkout"]) is None
-                assert client.read(m.Item.get("pen")).stock.value == 2
-                assert client.read(m.Account.get("A1")).balance.value == 54
+                assert client.read(m.Item.get("pen").one()).stock.value == 2
+                assert client.read(m.Account.get("A1").one()).balance.value == 54
                 assert client.read(m.OrderLine.all().count()) == 2
             elif page.name == "concurrency.md":
                 assert scope["reserved"][0].stock.value == 0

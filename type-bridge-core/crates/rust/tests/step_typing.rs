@@ -75,7 +75,10 @@ fn every_result_type_fits_what_the_core_records() {
     check!(purchase("O1").count() => u64, "Count");
 
     check!(Item::all() => Vec<Item>, "Rows");
-    check!(Item::get("I1") => Option<Item>, "Optional");
+    // A key lookup answers rows, as TypeDB does; only `first()` and
+    // `one()` narrow.
+    check!(Item::get("I1") => Vec<Item>, "Rows");
+    check!(Item::get("I1").first() => Option<Item>, "Optional");
     check!(Item::get("I1").one() => Item, "One");
     check!(Item::where_(Item::PRICE.ge(10)).limit(10) => Vec<Item>, "Rows");
     check!(Item::all().sort((Item::PRICE.desc(), Item::ITEM_ID)).offset(1).limit(2) => Vec<Item>, "Rows");
