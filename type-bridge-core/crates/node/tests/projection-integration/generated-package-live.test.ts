@@ -2820,6 +2820,7 @@ test("generated step models hydrate concrete subtypes and role players directly 
       assert.deepEqual(leaf.tag.map((tag: { value: string }) => tag.value).sort(), ["x", "y"]);
       const byKey = await target.read(Party.get(code));
       assert.equal(byKey.length, 1);
+      assert.ok((await target.read(Party.get(code).one())).iid.equals(chief.iid));
       assert.deepEqual(await target.read(Party.get("missing")), []);
       assert.equal(await target.read(Party.get("missing").first()), null);
       assert.equal(await target.read(Party.get(code).count()), 1n);
