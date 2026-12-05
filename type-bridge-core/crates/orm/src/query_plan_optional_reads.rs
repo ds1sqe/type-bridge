@@ -402,6 +402,7 @@ fn every_read_of_an_optional_variable_has_its_isset_in_its_block() {
 /// things are set.
 fn every_optional_read_is_guarded(query: &str) {
     use typeql::query::QueryStructure;
+    use typeql::query::stage::write_pattern::WritePattern;
     use typeql::query::stage::{Operator, Stage, reduce::Reducer};
     use typeql::token::ReduceOperatorStat;
     let parsed = typeql::parse_query(query).unwrap();
@@ -434,12 +435,16 @@ fn every_optional_read_is_guarded(query: &str) {
                 );
                 bound.extend(root);
             }
-            Stage::Insert(_) | Stage::Put(_) => {
-                for name in variables(&stage.to_string()) {
-                    // A write block's variables keep their status.
-                    if !stage.to_string().contains(&format!("isset {name}")) {
-                        optional.remove(&name);
-                        bound.insert(name);
+            Stage::Insert(typeql::query::stage::Insert { patterns, .. })
+            | Stage::Put(typeql::query::stage::Put { patterns, .. }) => {
+                // A plain statement binds what it writes; a write block's
+                // variables keep their status.
+                for pattern in patterns {
+                    if let WritePattern::Statement(statement) = pattern {
+                        for name in variables(&statement.to_string()) {
+                            optional.remove(&name);
+                            bound.insert(name);
+                        }
                     }
                 }
             }
