@@ -482,13 +482,21 @@ try { $purchase links (buyer: $PlanFetchRole0);
 
  $PlanFetchRole0 isa! $PlanFetchRole0Type;
 
+ let $PlanFetchRole0Iid = iid($PlanFetchRole0);
+
+ let $PlanFetchRole0Label = label($PlanFetchRole0Type);
+
 };
 try { $purchase links (item: $PlanFetchRole1);
 
  $PlanFetchRole1 isa! $PlanFetchRole1Type;
 
+ let $PlanFetchRole1Iid = iid($PlanFetchRole1);
+
+ let $PlanFetchRole1Label = label($PlanFetchRole1Type);
+
 };
-fetch { "_iid": iid($purchase), "_type": label($PlanFetchType), "attributes": {  $purchase.*}, "_role_0_iid": iid($PlanFetchRole0), "_role_0_type": label($PlanFetchRole0Type), "_role_0_attributes": {  $PlanFetchRole0.*}, "_role_1_iid": iid($PlanFetchRole1), "_role_1_type": label($PlanFetchRole1Type), "_role_1_attributes": {  $PlanFetchRole1.*}};
+fetch { "_iid": iid($purchase), "_type": label($PlanFetchType), "attributes": {  $purchase.*}, "_role_0_iid": $PlanFetchRole0Iid?, "_role_0_type": $PlanFetchRole0Label?, "_role_0_attributes": {  $PlanFetchRole0?.*}, "_role_1_iid": $PlanFetchRole1Iid?, "_role_1_type": $PlanFetchRole1Label?, "_role_1_attributes": {  $PlanFetchRole1?.*}};
 ```
 
 #### Purchase: result
