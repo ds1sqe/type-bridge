@@ -20,7 +20,7 @@ async fn derive(tx: MigrationTransaction<AppSchema>) -> type_bridge::Result<()> 
         .await
         .unwrap_err();
     assert_eq!(refused.code(), "plan_batch_requires_staging");
-    assert!(tx.read(Person::get("bulk")).await?.is_none());
+    assert!(tx.read(Person::get("bulk")).await?.is_empty());
     for person in people {
         let ssn = person.ssn().value();
         let gender = if ssn.as_bytes().last().unwrap() % 2 == 0 {

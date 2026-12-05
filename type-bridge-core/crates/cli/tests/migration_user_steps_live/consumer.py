@@ -62,7 +62,7 @@ def derive(tx: MigrationTransaction) -> None:
         key = Person.get(person.ssn)
         updated = tx.execute(key.set(gender=value))
         assert len(updated) == 1 and updated[0].gender.value == value
-        assert tx.execute(key).gender.value == value
+        assert tx.execute(key.one()).gender.value == value
     if failure == "proof":
         try:
             tx.execute(Person.all().set(gender="value").one())
