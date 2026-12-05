@@ -351,9 +351,11 @@ advertisement names no TypeDB version, even when the proxy's server is 3.14
 and runs the `try` form. The plan is the same for both.
 Reads of an optional binding or input column follow the same line: on
 TypeDB 3.15 and newer each match block that reads one starts with `isset
-$a, $b;`, a presence check is `isset $in;`, and a fetch reads it as `$a?`
-(its `iid` and `label` computed by a `let` in the `try` that binds it); 3.14
-gets `$in == $in;` and the bare variable.
+$a, $b;`, a presence check is `isset $in;`, and a fetch reads it as `$a?`.
+Its `iid` and `label` are computed by a `let`: in the `try` that binds an
+optional role player, and for a binding of an earlier stage in a new
+`try { isset $x; let .. }` in the fetch's match. 3.14 gets `$in == $in;`
+and the bare variable.
 
 For example, B-bay restocks each listing to its item's price where the item
 has one (the price is bound in a `try`, so the reduce's `min` may be absent;
