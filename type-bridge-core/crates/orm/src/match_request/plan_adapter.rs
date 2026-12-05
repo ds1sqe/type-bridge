@@ -578,8 +578,10 @@ pub(crate) enum Layout {
 impl Draft<'_> {
     fn count(&mut self, root: super::BindingId) -> Result<QueryPlan, Diagnostic> {
         let root = BindingId::new(root.get())?;
+        // This session counts distinct root identities; a count counts the
+        // rows that reach it, so the session writes the `distinct`.
         self.plan_of(|draft| {
-            draft.plan.select(vec![root]).count();
+            draft.plan.select(vec![root]).distinct().count();
             Ok(vec![])
         })
     }

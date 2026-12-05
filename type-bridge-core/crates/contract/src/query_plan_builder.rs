@@ -20,9 +20,9 @@
 //!   must be fresh.
 //! - A read plan (one without write stages) is built in its canonical form:
 //!   recording order of conditions cannot change its bytes, literals of
-//!   comparisons and function calls travel as parameters, a count or exists
-//!   projects its distinct selection, and a window without a sort is
-//!   ordered by IID. Bindings created by `exact` and `subtypes` and explicit
+//!   comparisons and function calls travel as parameters, and a window
+//!   without a sort is ordered by IID. A count or exists counts the rows
+//!   that reach it: the canonical form adds no stage. Bindings created by `exact` and `subtypes` and explicit
 //!   input columns keep their ids. See the `canonical` module.
 //!
 //! Every method is infallible; the first invalid call is kept and returned
@@ -1598,7 +1598,6 @@ impl PlanBuilder {
                 stages,
                 fetch,
                 output: columns,
-                operation,
                 inputs: self.inputs.clone(),
                 rows: self.rows.clone(),
                 implicit: self.implicit_inputs && !self.bulk_inputs,

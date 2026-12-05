@@ -1,5 +1,6 @@
 mod answer_limits;
 mod attributes;
+mod counted_rows;
 mod entities;
 mod filters;
 mod migration_assertion_v2;

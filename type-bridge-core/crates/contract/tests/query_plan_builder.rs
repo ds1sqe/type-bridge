@@ -1935,9 +1935,11 @@ fn read_stages_between_writes_keep_write_merging_and_fetch_placement() {
 }
 
 #[test]
-fn read_terminals_project_their_selection_and_windows_are_ordered() {
+fn read_terminals_keep_the_stages_written_and_windows_are_ordered() {
     use type_bridge_contract::query_plan::{OrderDirection, OrderTerm};
-    let count = |select: bool| {
+    // A count counts the rows that reach it: the builder adds no `select`
+    // and no `distinct`, so the caller writes them to count per thing.
+    let count = |select: bool, distinct: bool| {
         let mut plan = PlanBuilder::new();
         let account = plan.exact(entity("account"));
         let item = plan.exact(entity("item"));
@@ -1945,21 +1947,22 @@ fn read_terminals_project_their_selection_and_windows_are_ordered() {
         if select {
             plan.select(vec![account]);
         }
+        if distinct {
+            plan.distinct();
+        }
         plan.count();
         plan.build(&schema(), semantics()).unwrap()
     };
+    assert_eq!(count(false, false).pipeline()[1..], []);
+    assert_eq!(count(false, false).operation(), Operation::Count);
     assert_eq!(
-        count(false).pipeline()[1..],
-        [
-            Stage::Select {
-                bindings: vec![id(0), id(1)]
-            },
-            Stage::Distinct
-        ]
+        count(true, false).pipeline()[1..],
+        [Stage::Select {
+            bindings: vec![id(0)]
+        }]
     );
-    assert_eq!(count(false).operation(), Operation::Count);
     assert_eq!(
-        count(true).pipeline()[1..],
+        count(true, true).pipeline()[1..],
         [
             Stage::Select {
                 bindings: vec![id(0)]
@@ -2226,7 +2229,7 @@ fn staged_reads_run_on_their_own_literal_rows() {
 }
 
 #[test]
-fn counts_over_several_input_rows_select_each_input_column() {
+fn counts_over_input_rows_count_every_row() {
     let count = |rows: i64| {
         let mut plan = PlanBuilder::new();
         let floor = plan.input("floor", ValueTypeTag::Long, false);
@@ -2243,41 +2246,21 @@ fn counts_over_several_input_rows_select_each_input_column() {
         plan.count();
         plan.build(&schema(), semantics()).unwrap()
     };
-    // One row: the distinct things.
-    assert_eq!(
-        count(1).pipeline()[1..],
-        [
-            Stage::Select {
-                bindings: vec![id(0)]
-            },
-            Stage::Distinct
-        ]
-    );
-    // Several rows, or a template: each row still counts its own matches.
-    for rows in [0, 2] {
+    // One row, several, or a template: each input row's matches reach the
+    // count as rows, so nothing is selected or forwarded.
+    for rows in [0, 1, 2] {
         let built = count(rows);
-        let given = built
-            .bindings()
-            .iter()
-            .find(|binding| binding.variable().as_str() == "floor_given")
-            .expect("the input is forwarded")
-            .id();
-        assert_eq!(
-            built.pipeline()[1..],
-            [
-                Stage::Select {
-                    bindings: vec![id(0), given]
-                },
-                Stage::Distinct
-            ]
+        assert!(
+            matches!(built.pipeline(), [Stage::Match { .. }]),
+            "{:?}",
+            built.pipeline()
         );
-        let Stage::Match { patterns } = &built.pipeline()[0] else {
-            panic!("leading match")
-        };
-        assert!(patterns.contains(&Pattern::Let {
-            binding: given,
-            expr: Expr::Operand(input_operand(0)),
-        }));
+        assert!(
+            built
+                .bindings()
+                .iter()
+                .all(|binding| binding.variable().as_str() != "floor_given")
+        );
     }
 }
 
@@ -2363,7 +2346,7 @@ fn tied_fields_refine_to_a_fixpoint_through_comparisons_and_lets() {
 }
 
 #[test]
-fn a_count_after_a_window_selects_what_the_sort_reads() {
+fn a_count_after_a_window_counts_the_window_rows() {
     use type_bridge_contract::query_plan::{OrderDirection, OrderTerm};
     let mut plan = PlanBuilder::new();
     let account = plan.exact(entity("account"));
@@ -2374,11 +2357,9 @@ fn a_count_after_a_window_selects_what_the_sort_reads() {
     let built = plan.build(&schema(), semantics()).unwrap();
     assert!(
         matches!(&built.pipeline()[1..], [
-            Stage::Select { bindings },
-            Stage::Distinct,
-            Stage::Sort { .. },
+            Stage::Sort { terms },
             Stage::Limit { rows: 2 },
-        ] if bindings.len() == 2 && bindings.contains(&account)),
+        ] if terms.len() == 1 && terms[0].binding() == score),
         "{:?}",
         built.pipeline()
     );

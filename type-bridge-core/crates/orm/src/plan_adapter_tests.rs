@@ -1770,7 +1770,8 @@ fn typed_and_recorded_reads_of_one_query_build_the_same_plan() {
         text(&count.plans[0]),
         text(&recorded(&|plan| {
             let root = named(plan);
-            plan.select(vec![root]).count();
+            // The session counts distinct roots and writes the `distinct`.
+            plan.select(vec![root]).distinct().count();
         }))
     );
     let exists = typed(

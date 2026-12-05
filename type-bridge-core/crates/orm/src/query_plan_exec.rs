@@ -2342,9 +2342,7 @@ fn dead_input_forwards(plan: &QueryPlan) -> BTreeSet<BindingId> {
     use type_bridge_contract::migration_assertion::ValueComparator;
     let mut dead = BTreeSet::new();
     let rows = plan.given_rows().unwrap_or(&[]);
-    // A count's selected forwards make its distinct count per input row,
-    // and a template's rows are bound only when it is staged.
-    if rows.len() > 1 || plan.writes() || plan.operation() == Operation::Count {
+    if rows.len() > 1 || plan.writes() {
         return dead;
     }
     let pipeline = plan.pipeline();
@@ -4021,6 +4019,100 @@ mod tests {
         assert_same_ast(
             &typeql(&count).0,
             &format!("{} reduce $PlanCount = count;", race::STOCK_READ_TYPEQL),
+        );
+    }
+
+    /// Items dearer than some cheap item (under 10): Pen 2, Mug 5, Coke 19
+    /// match the rows (Mug, Pen), (Coke, Pen), (Coke, Mug). A count counts
+    /// the rows that reach it, so the plan's TypeQL is the match and the
+    /// count; per item it is the `select` and `distinct` the caller writes.
+    #[test]
+    fn a_count_counts_the_rows_that_reach_it() {
+        use super::write_blocks::shop;
+        use type_bridge_contract::migration_assertion::ValueComparator::{Greater, Less};
+        use type_bridge_contract::query_plan::PlanBuilder;
+        use type_bridge_contract::query_steps::{Thing, Value};
+        use type_bridge_contract::value::CanonicalValue;
+        let declared = shop::declared();
+        let join = "match $item isa! item; $item_2 isa! item;
+             $item has price $item_price; $item_2 has price $item_2_price;
+             $item_2_price > $item_price; $item_price < $price;";
+        let built = |select: bool, distinct: bool| {
+            let mut plan = PlanBuilder::new();
+            let cheap = plan.exact(shop::entity("item"));
+            let dearer = plan.exact(shop::entity("item"));
+            let cheap_price = plan.field(cheap, shop::attribute("price"));
+            let dearer_price = plan.field(dearer, shop::attribute("price"));
+            plan.compare(
+                QueryOperand::Binding {
+                    binding: cheap_price,
+                },
+                Less,
+                QueryOperand::Literal {
+                    value: CanonicalValue::Long(10),
+                },
+            );
+            plan.compare(
+                QueryOperand::Binding {
+                    binding: dearer_price,
+                },
+                Greater,
+                QueryOperand::Binding {
+                    binding: cheap_price,
+                },
+            );
+            if select {
+                plan.select(vec![dearer]);
+            }
+            if distinct {
+                plan.distinct();
+            }
+            plan.count();
+            plan.build(&declared, shop::semantics(&declared)).unwrap()
+        };
+        let counted = |tail: &str| format!("given $price: integer; {join} {tail}");
+        // TypeDB 3.16 counts 3, 3 and 2.
+        assert_same_ast(
+            &typeql(&built(false, false)).0,
+            &counted("reduce $PlanCount = count;"),
+        );
+        assert_same_ast(
+            &typeql(&built(true, false)).0,
+            &counted("select $item_2; reduce $PlanCount = count;"),
+        );
+        assert_same_ast(
+            &typeql(&built(true, true)).0,
+            &counted("select $item_2; distinct; reduce $PlanCount = count;"),
+        );
+
+        // A step count still passes through the step lowering's own
+        // `select; distinct` of the things its answer and writes read, here
+        // the dearer item alone: it counts two items, Mug and Coke.
+        let cheap = Thing::exact(shop::entity("item"));
+        let cheap = cheap.and(
+            cheap
+                .field(shop::attribute("price"))
+                .compare(Less, &Value::literal(CanonicalValue::Long(10))),
+        );
+        let dearer = Thing::exact(shop::entity("item"));
+        let dearer = dearer.and(
+            dearer
+                .field(shop::attribute("price"))
+                .compare(Greater, &cheap.field(shop::attribute("price"))),
+        );
+        let step = dearer.step().count().record().unwrap();
+        let plan = step
+            .builder
+            .build(&declared, shop::semantics(&declared))
+            .unwrap();
+        assert_same_ast(
+            &typeql(&plan).0,
+            "given $price: integer;
+             match $item isa! item; $item_2 isa! item;
+             $item has price $item_price; $item_2 has price $item_2_price;
+             $item_2 has price $item_2_price_2;
+             $item_price > $item_2_price; $item_2_price_2 < $price;
+             select $item; distinct; reduce $PlanCount = count;",
         );
     }
 

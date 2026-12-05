@@ -325,7 +325,7 @@
         "fingerprint": {
           "algorithm": "sha256",
           "canonicalization": "typebridge.canonical-json/v1",
-          "digest": "c6078ab8998ca0f3175862f0fffdcea111bba4080bfae473804655fd690fba19",
+          "digest": "62362ed5d6c38e906ac291738eb1a682b8658e9a5104769a05176e5e908e06f8",
           "domain": "typebridge.execution-program-shape"
         },
         "format": "typebridge.execution-program-explanation/v1",
@@ -373,7 +373,7 @@
               "fingerprint": {
                 "algorithm": "sha256",
                 "canonicalization": "typebridge.query-plan-c14n/v3",
-                "digest": "84e209fa16707c702d8eed217659d9c6d4ff26f943c2ee26114f6ba4a93a419b",
+                "digest": "78744970be73348d6f2b42d569b6b551b9f66c90a4cb93b13c00618f27beac4c",
                 "domain": "typebridge.query.plan-shape"
               },
               "format": "typebridge.query-plan/v3",
@@ -406,11 +406,10 @@
                 "query.pattern.value",
                 "query.plan",
                 "query.plan.v3",
-                "query.stage.distinct",
                 "query.stage.select"
               ],
               "statements": [
-                "given $score: integer, $foo__bar: integer; match $person isa! person; $person has foo__bar $person_foo__bar; $person has score $person_score; $person_score > $score; $person_foo__bar >= $foo__bar; select $person; distinct; limit 1;"
+                "given $score: integer, $foo__bar: integer; match $person isa! person; $person has foo__bar $person_foo__bar; $person has score $person_score; $person_score > $score; $person_foo__bar >= $foo__bar; select $person; limit 1;"
               ],
               "write_statements": 0
             },
