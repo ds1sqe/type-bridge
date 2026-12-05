@@ -917,18 +917,20 @@ The last step decides what the statement answers (`StepResult`):
 |---|---|---|
 | a thing, `select`, `cross` (read) | `returning` the columns; without a limit of its own (an offset alone is not one), `limit 100001` | `Rows`; more than 100000 rows is `query_model_complete_rows_exceeded` |
 | `select` with a collected column | the window over the other columns, the members' later match, `returning` the columns | `Rows`, each collected column a list per row |
-| A pinned model lookup or a select of just that pinned model (except a delete snapshot) | `limit 2` | `Optional`; two rows is `query_model_exactly_one` |
 | `.first()` | `limit 1` | `Optional` |
 | `.one()` | `limit 2` | `One`; zero or two rows is `query_model_exactly_one` |
 | `.count()` | a read count or, for a writing statement, a [write count](#write-counts) (`Write { Matched }`) | `Count` |
 | `.exists()` | a read exists | `Exists` |
 | `.reduce(groups, reducers)` | `reduce`, returning groups then reducers | `Values` |
 | `set`, `unset`, `delete`, `link` | the write, then a fetch of the written thing (a snapshot before a delete) | `Rows` of its model |
-| `insert` with no leading match | the insert and its fetch | `One` model |
-| a literal `insert` behind a match | `limit 1`, the write and its fetch | `Optional` model |
-| `insert` reading unpinned things, or a standalone `put` | the write and its fetch | `Rows` of its model |
+| `insert` or `put` | the write and its fetch | `Rows` of its model |
+| a literal `insert` behind a match | `limit 1`, the write and its fetch | `Rows` of its model, at most one |
 | a write, then `select` of just the created model | an in-place fetch | `Rows` |
 | a write, then `select` of several models | the write answering their columns as rows, then each column's models by literal IID | `Rows` of the columns |
+
+Only the caller's `.first()` and `.one()` narrow. Every other statement
+answers a list with one entry per row, a pinned model lookup included: a
+key that matches nothing answers an empty list.
 
 `first` and `one` narrow only the last step of a plan; before another
 step they are refused (`query_plan_step_narrowed_early`), and `limit`
@@ -1442,11 +1444,13 @@ entire stack. Local execution uses the same semantic counters.
 A staged entry answering rows or documents can carry `answer_rows: {min,
 max}`: the executor fails the transaction with `query_model_exactly_one`
 before it commits when the entry's answer has another number of rows (or
-documents). A step write whose result is exactly one model carries
-`{min: 1, max: 1}` over a proxy. The field is omitted when absent, so
-other requests' bytes and fingerprints do not change; client and server
-run one release, so no capability announces it. A range whose `min`
-exceeds its `max`, or on another answer, is `query_remote_answer_rows`.
+documents). Over a proxy, a statement narrowed by `.one()` carries
+`{min: 1, max: 1}` and one narrowed by `.first()` carries
+`{min: 0, max: 1}`; no other statement carries a range. The field is
+omitted when absent, so other requests' bytes and fingerprints do not
+change; client and server run one release, so no capability announces it.
+A range whose `min` exceeds its `max`, or on another answer, is
+`query_remote_answer_rows`.
 
 A staged read entry can carry `hydration: {source_plan, source_column, provider_bytes}`
 when the executor advertises `query.stage.hydration-v1`. The zero-based indices
