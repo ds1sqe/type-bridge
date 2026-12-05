@@ -281,8 +281,6 @@ class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generi
 
     def _in(self, context: _Context) -> _StepThing:
         _package(self._model.__tb_registry__, context._model.__tb_registry__)
-        if isinstance(context, _CreateScope):
-            context.rows = True
         return self._thing
 
 
@@ -302,7 +300,6 @@ class _CreateScope:
 
     def __init__(self, model: type[mv.Model]) -> None:
         self._model = model
-        self.rows = issubclass(model, mv.Relation)
 
 
 def _ownership(model: type[mv.Model], name: str) -> tuple[type[object], str]:
@@ -316,8 +313,6 @@ def _write_operand(
     b: _Context, name: str, attr: type[object], owns: str, value: object
 ) -> _StepValue:
     if isinstance(value, _Scalar):
-        if isinstance(b, _CreateScope):
-            b.rows = True
         if value._reference is not None:
             return value._reference(b)
         if value._domain != cast(type[mv.Attribute], attr)._domain:
