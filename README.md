@@ -63,7 +63,7 @@ handle `db`:
 ```python
 from app_models import Person
 
-ada = db.write(Person.put(person_id="ada", age=36))
+(ada,) = db.write(Person.put(person_id="ada", age=36))
 adults = db.read(Person.where(Person.age >= 18).sort(Person.person_id).limit(100))
 ```
 
