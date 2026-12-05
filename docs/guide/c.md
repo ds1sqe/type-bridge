@@ -206,11 +206,12 @@ and read column 0 with `shop_item_at` and column 1 with `shop_account_at`.
 | `type_bridge_proxy_connection_t` | `type_bridge_proxy_connection_read` | `type_bridge_proxy_connection_write` |
 
 Each call runs the statement in its own transaction: `(db, p, steps, count,
-result, &rows, &diagnostics)`. `result` is `TYPE_BRIDGE_PLAN_STEP_ROWS`,
-`_FIRST` (at most one), `_ONE` (exactly one, else `query_model_exactly_one`),
-`_COUNT` or `_EXISTS`; a read refuses a statement that writes. The same
-program runs unchanged against TypeDB directly or through a TypeBridge
-server; only the target differs. Firing neither consumes nor freezes the
+result, &rows, &diagnostics)`. `result` is `TYPE_BRIDGE_PLAN_STEP_ROWS`
+(every row, also for a key lookup or an insert), `_FIRST` (at most one),
+`_ONE` (exactly one, else `query_model_exactly_one`), `_COUNT` or
+`_EXISTS`; a read refuses a statement that writes. The same program runs
+unchanged against TypeDB directly or through a TypeBridge server; only the
+target differs. Firing neither consumes nor freezes the
 plan, and one plan can hold a page and its count.
 
 Fire `<m>_insert_many` or `<m>_put_many` as a single step with

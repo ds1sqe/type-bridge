@@ -103,9 +103,10 @@ lines = OrderLine.where(OrderLine.item == item)
 ```
 
 The generated stub types `ItemQuery` as an `Item`. At runtime,
-`isinstance(Item.get("I1"), Item)` is false. Read the binding with
-`db.read(item)` to obtain a loaded model. Truth testing, iteration and
-model operations such as `model_dump()` on a binding raise
+`isinstance(Item.get("I1"), Item)` is false. `db.read(item)` returns a
+list of loaded models, empty when no item has the key. `db.read(item.one())`
+returns the model, and `db.read(item.first())` the model or `None`. Truth
+testing, iteration and model operations such as `model_dump()` on a binding raise
 `step_binding_requires_loaded_model`. Printing the binding gives
 `<binding Item>`, and printing its stock gives `<plan field Item.stock>`.
 
@@ -136,9 +137,10 @@ the expression a `Many[Integer]` for this integer-returning function.
 ## Python write steps
 
 `Item.insert(sku="ABC", stock=4)` and `Item.put(sku="ABC", stock=4)`
-accept raw keyword values. A literal insert returns the stored model.
-Passing an attribute object (loaded, computed, or a plan field) or a
-player binding produces rows.
+accept raw keyword values. An insert or put returns a list with one stored
+model per row, also when it passes an attribute object (loaded, computed, or a
+plan field) or a player binding. Write `.one()` for the model, as in
+`db.write(Item.insert(sku="ABC").one())`.
 
 For an entity with only scalar ownerships, pass a positional list of its
 exact generated model to `insert` or `put`. For example,
@@ -190,9 +192,9 @@ summary = items.group_by(Item.sku).reduce(count(), mean(Item.stock))
 update = plan(item, lines.delete()).count()
 ```
 
-A selection ends a plan. Selecting only a keyed binding returns a
-one-tuple or `None`. Selecting a scan or a scalar field returns a list
-of one-tuples. Pyright preserves each column’s type through width eight.
+A selection ends a plan. Selecting a binding, keyed or not, or a scalar
+field returns a list of one-tuples. Pyright preserves each column’s type
+through width eight.
 Wider selections use `tuple[object, ...]` for each row. Use
 `optional(lines)` for a model or `None`.
 In `select(buyer, optional(lines), lines.quantity)`, the quantity can be
@@ -225,8 +227,8 @@ On a binding, place `sort`, `offset` and `limit` before a write to
 choose its targets. On a write, they window its results. A final
 `first()` yields a value or `None`. `one()` requires exactly one row.
 A write in a prefix or a projected column makes the whole plan a write.
-For example, a raw insert after a matching prefix returns a model or
-`None`, while consecutive unconditional raw inserts return the last model.
+A plan answers what its last step answers: a plan that ends in a literal
+insert returns a list of the inserted models.
 
 `explain()` returns an `ExecutionProgramExplanation` built offline from
 the core’s program JSON. Its fingerprint, ordered steps and statement

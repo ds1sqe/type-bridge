@@ -25,7 +25,8 @@ Generated `all()`, `where_(..)` and keyed `get(..)` include subtypes.
 A parent returns its family enum, with a variant for the concrete model.
 Use `exact()` on a concrete parent to read only its own model.
 
-A standalone `Item::put(..)` returns `Vec<Item>`. Use `set(F, None)` to clear
+`Item::get(..)`, `Item::insert(..)` and `Item::put(..)` return `Vec<Item>`;
+`.one()` and `.first()` narrow it. Use `set(F, None)` to clear
 an optional field. Concrete entities with only scalar fields also provide
 `Item::insert_many([Item::insert(..), ..])` and
 `Item::put_many([Item::put(..), ..])`. Inspect the provider statements with

@@ -1,7 +1,8 @@
 # CRUD and transactions
 
-Python models build steps. Pass a write to `db.write(...)` to get the stored
-model or rows, or pass a read to `db.read(...)`. These examples use the
+Python models build steps. Pass a write to `db.write(...)` or a read to
+`db.read(...)`. Each answers a list with one model per row; `.one()` narrows it
+to exactly one model and `.first()` to one or `None`. These examples use the
 [quick-start schema and connection](../getting-started/quickstart.md).
 
 TypeScript models build step values that a connection executes with `read` and

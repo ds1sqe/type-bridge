@@ -102,7 +102,7 @@ multi-valued `aliases`.
 ```rust
 use models::*; // models, tokens and the step functions
 
-// One by key: Option<Item>.
+// By key: Vec<Item> with none or one entry; `.first()` narrows to Option<Item>.
 let item = db.read(Item::get("I1").first()).await?;
 
 // A stored model supplies the typed IID for a lookup.
@@ -150,7 +150,7 @@ parent. For a zoned datetime key, use `Model::where_(Model::KEY.eq(value))`.
 Writes answer what they wrote:
 
 ```rust
-// A literal insert answers the model.
+// An insert answers Vec<Item>, one per row; `.one()` narrows to the model.
 let item: Item = db.write(Item::insert("I2").price(30).stock(5).one()).await?;
 // A put answers every matching model, creating one when none matches.
 let accounts: Vec<Account> = db.write(Account::put("A2")).await?;
@@ -293,11 +293,11 @@ Each plan's Rust type is its answer, and mistakes are compile errors:
 
 | Plan | Answer |
 |---|---|
-| `Item::get(key)`, `.first()` | `Option<Item>` |
-| `Item::all()`, `where_(..)`, `.limit(n)` | `Vec<Item>` |
-| `.one()` of a model, a literal `insert` | `Item` |
+| `Item::get(key)`, `Item::all()`, `where_(..)`, `.limit(n)` | `Vec<Item>` |
+| `.first()` | `Option<Item>` |
+| `.one()` | `Item` |
 | `.count()`, `.exists()` | `u64`, `bool` |
-| `put`, `set`, `delete`, an insert that reads a binding | `Vec<Item>` |
+| `insert`, `put`, `set`, `delete` | `Vec<Item>` |
 | `select((..))`, `cross((..))` | `Vec<(A, B, ..)>` |
 | `reduce((..))`, `group_by(F).reduce((..))` | `(..)`, `Vec<(key, (..))>` |
 | `plan((.., last))` | the last step's answer |

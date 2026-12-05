@@ -654,7 +654,8 @@ as a tuple.
 The in-tree C conformance program uses the legacy header. For the public C
 API, see [Read rows](c.md#read-rows).
 
-For Python, read the bound model with `db.read(Item.get(sku))`.
+For Python, read the bound model with `db.read(Item.get(sku).one())`; without
+`.one()` the read answers a list.
 
 ```rust
 let buyer = Account::all();

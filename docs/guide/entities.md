@@ -43,8 +43,8 @@ required, `0..1` is optional, and a maximum above one generates a collection.
 === "TypeScript"
 
     ```ts
-    // A model is a value that builds plans; the insert answers the stored row.
-    const ada = await db.write(Person.insert({ personId: "ada", name_: "Ada", age: 36n })); // Person
+    // A model is a value that builds plans; the insert answers a list of its rows.
+    const ada = await db.write(Person.insert({ personId: "ada", name_: "Ada", age: 36n }).one()); // Person
     ```
 
 === "Rust"

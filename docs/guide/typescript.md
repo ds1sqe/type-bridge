@@ -220,7 +220,7 @@ A group key is the field's attribute wrapper (`Price`).
 ## Write
 
 ```ts
-const insertedPen = await db.write(Item.insert({ sku: "pen", price: 3n, stock: 10n })); // Item
+const insertedPen = await db.write(Item.insert({ sku: "pen", price: 3n, stock: 10n })); // Item[]
 const lamps = await db.write(Item.put({ sku: "lamp", price: 10n, stock: 1n })); // Item[]
 const mugs = await db.write(Item.insert([{ sku: "mug", price: 4n, stock: 2n }])); // Item[]
 
@@ -240,9 +240,10 @@ required fields and may omit optional fields. Inserts return models in input
 order. Puts return each distinct matched or inserted model once. Both return
 `[]` for empty input.
 
-An insert of one literal object answers its model. An insert that reads a
-binding, as a player or a field value, inserts once per match and answers the
-models. `put` returns the matching models, inserting one if none exists
+Every insert answers a list with one model per row. An insert of one literal
+object answers a list of one; an insert that reads a binding, as a player or a
+field value, inserts once per match. Write `.one()` for the model, as in
+`Item.insert({ .. }).one()`. `put` returns the matching models, inserting one if none exists
 (TypeQL `put`). `set` writes the given fields on every matched thing and
 returns the updated models. Use `null` to clear an optional field. A mixed
 `set` writes the new values first, then clears the fields marked `null`.

@@ -105,7 +105,7 @@ Use the connection to put a person by key and read back the adults.
 ```python
 from app_models import Person
 
-ada = db.write(Person.put(person_id="ada", age=36))
+(ada,) = db.write(Person.put(person_id="ada", age=36))
 adults = db.read(Person.where(Person.age >= 18))
 for adult in adults:
     print(adult.person_id.value)

@@ -207,7 +207,7 @@ schema/migration diff, regenerate, and run the target type checker.
     ```python
     from app_models import Person
 
-    ada = db.write(Person.put(person_id="ada", age=36))
+    (ada,) = db.write(Person.put(person_id="ada", age=36))
     ```
 
 === "TypeScript"
