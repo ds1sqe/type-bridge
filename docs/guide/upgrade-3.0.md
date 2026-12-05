@@ -123,9 +123,9 @@ handle the list of matches.
 | Previous Python API | Replacement |
 | --- | --- |
 | Plain model and descriptor constructors | Construct `Employee(code="E")`. Use `model_validate`, `model_dump` and `model_dump_json` for application data. Use the generated create, reference, snapshot and archive codecs for interoperable records. Load a stored model with `decode_snapshot`. |
-| `Model.manager(db)`, keyword filters and attribute owner lookups | Put the predicate on its owner, as in `Employee.where(Employee.code == "E")`. Fire the binding or its `first()`, `count()` or `exists()` with `db.read(...)`. For a key use `db.read(Employee.get("E"))`. |
+| `Model.manager(db)`, keyword filters and attribute owner lookups | Put the predicate on its owner, as in `Employee.where(Employee.code == "E")`. Fire the binding or its `first()`, `count()` or `exists()` with `db.read(...)`. For a key use `db.read(Employee.get("E").one())`. |
 | `get_by_iid` and IID-list filters | Use `db.read(Employee.where(Employee.iid == iid).first())`. Loaded and selected IIDs use the same `type_bridge.Iid`. For an ordered list of lookups, stage one statement per IID in input order. |
-| Manager `insert`, `put`, `insert_many`, `put_many`, `WriteResult` and `BatchWriteResult` | A literal insert such as `db.write(Employee.insert(code="E"))` returns the stored model. Attribute operands and player bindings yield model rows. For an entity whose ownerships are all scalar, `db.write(Company.put([Company(cid="C")]))` returns each distinct matched or inserted model once. |
+| Manager `insert`, `put`, `insert_many`, `put_many`, `WriteResult` and `BatchWriteResult` | An insert such as `db.write(Employee.insert(code="E"))` returns a list of the stored models; add `.one()` for the model. For an entity whose ownerships are all scalar, `db.write(Company.put([Company(cid="C")]))` returns each distinct matched or inserted model once. |
 | Instance updates, filtered mutations and returning deletes | Bind the target, then fire `target.set(n=3)`, `target.set(nick=None)` or `target.delete()`. A delete returns pre-delete snapshots. Use `target.delete().count()` for the row count. Stage separate assignments for heterogeneous targets. |
 | Manager hooks, `CrudEvent`, `CrudHook` and hook cancellation | Run application validation before staging and post-commit work after successful block exit. |
 | `Model.query(db)`, `QuerySession`, `BoundVar`, `match` and `require` | Create a binding per variable. Join with a role predicate such as `SpecialDeal.seller == employees`. Use a generated scalar schema function directly in a predicate or a selection. |
@@ -146,6 +146,40 @@ each target’s own field, use the class field, as in
 `Employee.where(Employee.n.present()).set(n=Employee.n + 1)`. For raw TypeQL on a direct
 database, use `execute_query` or `raw_transaction`.
 [Model values, write steps and connections](models.md#python-model-values)
+
+## Key lookups and inserts answer lists
+
+Every 3.0 statement answers a list with one entry per row, as TypeDB
+answers rows. A key lookup answers a list of none or one, and an insert
+or put answers a list of the models it stored. Only the caller narrows:
+`.one()` requires exactly one (else `query_model_exactly_one`), and
+`.first()` answers one or none. Add one of them where the code expects
+one model.
+
+```python
+from sales import Employee
+
+found = db.read(Employee.get("A"))  # list[Employee], none or one
+employee = db.read(Employee.get("A").one())  # Employee
+assert found == [employee]
+assert db.read(Employee.get("Z").first()) is None
+hired = db.write(Employee.insert(code="C").one())  # Employee
+```
+
+```ts
+const found = await db.read(Person.get("ada")); // Person[], none or one
+const ada = await db.read(Person.get("ada").first()); // Person | null
+const grace = await db.write(Person.insert({ personId: "grace", displayName: "Grace" }).one()); // Person
+```
+
+```rust
+let found: Vec<Item> = db.read(Item::get("I1")).await?;
+let missing: Option<Item> = db.read(Item::get("none").first()).await?;
+let item: Item = db.write(Item::insert("I2").price(30).stock(5).one()).await?;
+```
+
+In C, fire with `TYPE_BRIDGE_PLAN_STEP_ONE` or `TYPE_BRIDGE_PLAN_STEP_FIRST`;
+`TYPE_BRIDGE_PLAN_STEP_ROWS` answers every row.
 
 ## Raw attribute inputs on generated writes
 
@@ -404,7 +438,7 @@ are no longer part of the public API. See [Rust Client](rust.md#plans).
 | `handle.unset(Item::PRICE)` | `item.set(Item::PRICE, None)` |
 | `Item::insert(p, Item::new("M1").price(3))` | `Item::insert("M1").price(3)` |
 | `Item::insert_many(p, rows_of_ItemNew)` | `Item::insert_many(rows_of_Item::insert(..))` |
-| `db.entities::<Item>().insert(x).await?` | `db.write(Item::insert(..)).await?` |
+| `db.entities::<Item>().insert(x).await?` | `db.write(Item::insert(..).one()).await?` |
 | `db.entities::<Item>().filter()?.iid(i)?.all()` | `db.read(Item::all().where_iid(i)).await?` |
 | `.update(model)` / `.delete_returning(iid)` | `db.write(item.set(..))` / `db.write(item.delete())`; `.count()` for the number |
 | `db.query().select(..).rows(n)`, `#[derive(SelectedRow)]` | `db.read(select((&a, &b)).limit(n))`, tuples of models or scalar field values |
@@ -414,8 +448,8 @@ are no longer part of the public API. See [Rust Client](rust.md#plans).
 | `db.read()` / `db.write()` eager transactions | `db.read(plan)` / `db.write(plan)` |
 | `EntityManager::add_hook` | wrap the call site |
 
-A standalone `Item::put(..)` answers `Vec<Item>`, including when its arguments
-are literals. Use `.one()` when exactly one match is required. In migration
+`Item::get(..)`, `Item::insert(..)` and `Item::put(..)` answer `Vec<Item>`.
+Use `.one()` when exactly one is required. In migration
 callbacks, run generated plans with `tx.read(plan).await?` and
 `tx.write(plan).await?`. Use `plan.explain()?.text()` to inspect provider
 statements in dispatch order.
@@ -472,8 +506,8 @@ Python applications receive models directly from [generated model steps](#python
 
 TypeScript has no managers: a step write answers its models directly (see
 [TypeScript plans as step values](#typescript-plans-as-step-values)).
-A Rust literal insert answers the model itself
-(`let item: Item = db.write(Item::insert(..)).await?`).
+A Rust insert answers `Vec<Item>`; `.one()` gives the model
+(`let item: Item = db.write(Item::insert(..).one()).await?`).
 
 ## Keyless put
 
@@ -689,9 +723,9 @@ Behavior that changes with the move:
 
 - `where` and `all` match the model and its subtypes (TypeQL `isa`); a 2.x
   manager of a concrete model matched the exact type.
-- A write answers models, not a `WriteResult` or `Matched`: an insert of
-  literal values its model, `plan(..).first()` its model or `null` when the
-  plan matched nothing, and `set` or `delete` the models it wrote. Counts are
+- A write answers models, not a `WriteResult` or `Matched`: an insert, a
+  `set` or a `delete` answers the list of models it wrote, and
+  `plan(..).first()` its model or `null` when the plan matched nothing. Counts are
   `bigint`.
 - `withLimits` returns a cheap handle over the same connection whose `read`
   and `write` run under the given limits. Limits only tighten: a value looser
