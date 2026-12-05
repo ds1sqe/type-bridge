@@ -926,13 +926,13 @@ pub(crate) struct LoweredPlan {
     pub(crate) snapshot_value_bearing_inputs: BTreeSet<String>,
 }
 
-/// Lower with no server at hand: the newest line's write block.
+/// Lower with no server at hand: the newest line's optional form.
 pub(crate) fn lower(plan: &QueryPlan) -> Result<LoweredPlan, Diagnostic> {
-    lower_inner(plan, false, false, tql::WriteBlock::If)
+    lower_inner(plan, false, false, tql::OptionalForm::IsSet)
 }
 
 pub(crate) fn lower_redacted(plan: &QueryPlan) -> Result<LoweredPlan, Diagnostic> {
-    lower_inner(plan, true, false, tql::WriteBlock::If)
+    lower_inner(plan, true, false, tql::OptionalForm::IsSet)
 }
 
 /// A unique, canonical IID per input row gives the same match multiplicity
@@ -1030,7 +1030,7 @@ fn lower_inner(
     plan: &QueryPlan,
     redact_inputs: bool,
     inline_inputs: bool,
-    write_block: tql::WriteBlock,
+    optional_form: tql::OptionalForm,
 ) -> Result<LoweredPlan, Diagnostic> {
     let mut stages = Vec::new();
     let bindings = plan.bindings();
@@ -1223,7 +1223,7 @@ fn lower_inner(
         rows: plan.given_rows().unwrap_or(&[]),
         literal_policy: &literal_policy,
         optional: BTreeSet::new(),
-        write_block,
+        optional_form,
     };
     let mut snapshot = None;
     let mut snapshot_value_bearing_inputs = BTreeSet::new();
@@ -1291,7 +1291,7 @@ fn lower_inner(
                         ))?);
                     }
                 }
-                stages.push(tql::match_stage(lowered));
+                stages.push(scope.match_stage(lowered)?);
                 // A binding established only inside a `try` is optional
                 // until a later match establishes it outright.
                 let mut mandatory = BTreeSet::new();
@@ -1573,7 +1573,7 @@ pub(crate) fn staged_query_inner(
         given,
         value_bearing_inputs,
         snapshot_value_bearing_inputs,
-    } = lower_inner(plan, false, inline_inputs, options.write_block)?;
+    } = lower_inner(plan, false, inline_inputs, options.optional_form)?;
     if given.is_some() && !options.given {
         return Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_GIVEN_TRANSPORT_UNSUPPORTED,
@@ -1604,7 +1604,12 @@ pub(crate) fn staged_query_inner(
         && !value_bearing_inputs.is_empty()
         && (plan.known_inspection() || !plan.has_literal_parameters())
     {
-        Some(lower_inner(plan, true, inline_inputs, options.write_block)?)
+        Some(lower_inner(
+            plan,
+            true,
+            inline_inputs,
+            options.optional_form,
+        )?)
     } else {
         None
     };
@@ -2519,7 +2524,7 @@ struct Scope<'a> {
     literal_policy: &'a LiteralComparisonPolicy<'a>,
     /// The visible bindings established only inside a match `try`.
     optional: BTreeSet<BindingId>,
-    write_block: tql::WriteBlock,
+    optional_form: tql::OptionalForm,
 }
 
 impl Scope<'_> {
@@ -2617,6 +2622,20 @@ impl Scope<'_> {
             _ => {}
         }
         Ok(guarded)
+    }
+
+    /// A match stage of this scope: on TypeDB 3.15 and newer each block
+    /// reading a variable that may be absent (an optional binding or
+    /// input) guards it with `isset`.
+    fn match_stage(&self, patterns: Vec<tql::Pattern>) -> Result<tql::Stage, Diagnostic> {
+        let mut optional = self.names(&self.optional.iter().copied().collect::<Vec<_>>())?;
+        optional.extend(
+            self.inputs
+                .iter()
+                .filter(|input| input.optional())
+                .map(|input| input.public_name().as_str()),
+        );
+        Ok(tql::match_reading(self.optional_form, &optional, patterns))
     }
 
     fn names(&self, bindings: &[BindingId]) -> Result<Vec<&str>, Diagnostic> {
@@ -2786,7 +2805,7 @@ impl Scope<'_> {
         guarded: &[&str],
     ) -> Result<tql::WriteItem, Diagnostic> {
         if optional {
-            ast(tql::write_optional(self.write_block, guarded, pattern))
+            ast(tql::write_optional(self.optional_form, guarded, pattern))
         } else {
             ast(tql::write(pattern))
         }
@@ -3006,7 +3025,7 @@ impl Scope<'_> {
                 ast(tql::fetch_attributes(&player))?,
             ]);
         }
-        stages.push(tql::match_stage(patterns));
+        stages.push(self.match_stage(patterns)?);
         stages.push(ast(tql::fetch(
             keys.iter().map(String::as_str).zip(values).collect(),
         ))?);
@@ -3036,7 +3055,7 @@ impl Scope<'_> {
                     ))?;
                     if *optional {
                         let guarded = self.guarded(&[*relation, *player], None)?;
-                        ast(tql::delete_optional(self.write_block, &guarded, deletion))?
+                        ast(tql::delete_optional(self.optional_form, &guarded, deletion))?
                     } else {
                         deletion
                     }
@@ -3050,7 +3069,7 @@ impl Scope<'_> {
                     let deletion = ast(tql::delete_has(self.name(*owner)?, self.name(*value)?))?;
                     if *optional {
                         let guarded = self.guarded(&[*owner, *value], None)?;
-                        ast(tql::delete_optional(self.write_block, &guarded, deletion))?
+                        ast(tql::delete_optional(self.optional_form, &guarded, deletion))?
                     } else {
                         deletion
                     }
@@ -3075,7 +3094,7 @@ impl Scope<'_> {
                     let mut guarded = self.guarded(&[*owner_binding], None)?;
                     guarded.push(&value);
                     ast(tql::delete_optional(
-                        self.write_block,
+                        self.optional_form,
                         &guarded,
                         ast(tql::delete_has(owner, &value))?,
                     ))?
@@ -3096,7 +3115,7 @@ impl Scope<'_> {
                     let mut guarded = self.guarded(&[*relation_binding], None)?;
                     guarded.push(&player);
                     ast(tql::delete_optional(
-                        self.write_block,
+                        self.optional_form,
                         &guarded,
                         ast(tql::delete_links(relation, vec![(role, player.as_str())]))?,
                     ))?
@@ -3113,7 +3132,7 @@ impl Scope<'_> {
             } else {
                 // Collapse each cleared field before matching the next one;
                 // otherwise their old values form a Cartesian product.
-                stages.push(tql::match_stage(optional));
+                stages.push(self.match_stage(optional)?);
                 stages.push(tql::delete(vec![deletion]));
                 if self
                     .plan
@@ -3160,6 +3179,10 @@ pub(crate) mod race;
 #[cfg(test)]
 #[path = "query_plan_write_blocks.rs"]
 mod write_blocks;
+
+#[cfg(test)]
+#[path = "query_plan_optional_reads.rs"]
+mod optional_reads;
 
 #[cfg(test)]
 mod tests {
@@ -3325,7 +3348,7 @@ mod tests {
     /// The statement with its write block spelled for TypeDB 3.14.
     fn typeql_314(plan: &QueryPlan) -> String {
         tql::render(
-            &lower_inner(plan, false, false, tql::WriteBlock::Try)
+            &lower_inner(plan, false, false, tql::OptionalForm::Try)
                 .unwrap()
                 .query,
         )

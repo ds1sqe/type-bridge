@@ -4,7 +4,7 @@
 //! item reads, no other.
 
 #[path = "../tests/support/plan_shop.rs"]
-mod shop;
+pub(super) mod shop;
 
 use super::{lower_inner, tql};
 use shop::{
@@ -31,17 +31,17 @@ fn price() -> OwnsFactId {
     OwnsFactId::new(shop::entity("item"), shop::attribute("price")).unwrap()
 }
 
-fn lowered(plan: &QueryPlan, block: tql::WriteBlock) -> String {
-    tql::render(&lower_inner(plan, false, false, block).unwrap().query).unwrap()
+fn lowered(plan: &QueryPlan, form: tql::OptionalForm) -> String {
+    tql::render(&lower_inner(plan, false, false, form).unwrap().query).unwrap()
 }
 
 /// `plan` lowers to `try_form` for 3.14 and to `if_form` for 3.15 and
 /// newer, and nowhere else spells a write block.
 fn spelled(plan: &QueryPlan, try_form: &str, if_form: &str) {
-    let tried = lowered(plan, tql::WriteBlock::Try);
+    let tried = lowered(plan, tql::OptionalForm::Try);
     assert!(tried.contains(try_form), "{tried}");
     assert!(!tried.contains("isset"), "{tried}");
-    let guarded = lowered(plan, tql::WriteBlock::If);
+    let guarded = lowered(plan, tql::OptionalForm::IsSet);
     assert!(guarded.contains(if_form), "{guarded}");
     assert_eq!(
         guarded.matches("isset").count(),
@@ -138,7 +138,10 @@ fn clearing_a_price_guards_the_cleared_value_and_an_optional_owner() {
     spelled(
         &bay(true, false, clear(true, LISTING, shop::stock())),
         "delete try { has $PlanHas1x0 of $listing; };",
-        "delete if { isset $listing; isset $PlanHas1x0; } then { has $PlanHas1x0 of $listing; };",
+        // The clear's match reads the listing too, so its `try` guards it.
+        "match try { isset $listing; \n $listing has stock $PlanHas1x0; \n \
+         $PlanHas1x0 isa! stock; \n}; \
+         delete if { isset $listing; isset $PlanHas1x0; } then { has $PlanHas1x0 of $listing; };",
     );
 }
 
@@ -162,8 +165,8 @@ fn deleting_a_price_that_may_be_absent_guards_the_price() {
 /// The whole statement in both spellings, so a guard added or dropped
 /// anywhere shows.
 fn spelled_exactly(plan: &QueryPlan, try_form: &str, if_form: &str) {
-    assert_eq!(lowered(plan, tql::WriteBlock::Try), try_form);
-    assert_eq!(lowered(plan, tql::WriteBlock::If), if_form);
+    assert_eq!(lowered(plan, tql::OptionalForm::Try), try_form);
+    assert_eq!(lowered(plan, tql::OptionalForm::IsSet), if_form);
 }
 
 #[test]

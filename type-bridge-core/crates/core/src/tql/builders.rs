@@ -340,26 +340,29 @@ pub fn optional(patterns: Vec<Pattern>) -> Pattern {
         }),
     }
 }
-/// How a write stage spells a block that runs only in the rows where its
-/// optional variables are set.
+/// How the server's TypeDB line spells what it does with optional
+/// variables: a write block, a match that reads one, a presence check.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum WriteBlock {
-    /// `try { .. }`: the only form before TypeDB 3.15.
+pub enum OptionalForm {
+    /// Before TypeDB 3.15: a write block is `try { .. }`, a match reads an
+    /// optional variable bare, presence is `$v == $v`.
     Try,
-    /// `if { isset $a; .. } then { .. }`: TypeDB 3.15 and newer, which warn
-    /// on a write `try`. The form without a server at hand.
+    /// TypeDB 3.15 and newer, which warn on the forms above: a write block
+    /// is `if { isset $a; .. } then { .. }`, a block of a match that reads
+    /// an optional variable starts with `isset`, presence is `isset $v`.
+    /// The form without a server at hand.
     #[default]
-    If,
+    IsSet,
 }
 
-impl WriteBlock {
+impl OptionalForm {
     /// The form `server` accepts; the newest line's form when no server
     /// version is known.
     pub fn for_server(server: Option<&crate::version::Version>) -> Self {
         use crate::version::{Feature, check_feature_supported};
         match server {
-            Some(server) if check_feature_supported(Feature::WriteIf, server).is_err() => Self::Try,
-            _ => Self::If,
+            Some(server) if check_feature_supported(Feature::IsSet, server).is_err() => Self::Try,
+            _ => Self::IsSet,
         }
     }
 
@@ -404,7 +407,7 @@ pub fn write(pattern: Pattern) -> Result<WriteItem, TqlError> {
 /// This is the one place that spells it; [`delete_optional`] is its delete
 /// form. With nothing guarded, the `if` form is the statement itself.
 pub fn write_optional(
-    block: WriteBlock,
+    block: OptionalForm,
     guarded: &[&str],
     pattern: Pattern,
 ) -> Result<WriteItem, TqlError> {
@@ -412,11 +415,11 @@ pub fn write_optional(
         return Err(TqlError::InvalidShape);
     };
     let inner = match block {
-        WriteBlock::Try => WritePattern::Optional(pattern::Optional {
+        OptionalForm::Try => WritePattern::Optional(pattern::Optional {
             span: None,
             patterns: vec![pattern::Pattern::Statement(statement)],
         }),
-        WriteBlock::If => match WriteBlock::conditions(guarded)? {
+        OptionalForm::IsSet => match OptionalForm::conditions(guarded)? {
             Some(conditions) => WritePattern::If(WritePatternIf::new(
                 None,
                 conditions,
@@ -455,6 +458,229 @@ pub fn match_stage(patterns: Vec<Pattern>) -> Stage {
         }),
     }
 }
+
+/// A match stage whose statements may read `optional`, the variables that
+/// may be absent in a row (bound in an earlier `try`, an unset reduce
+/// output, an optional input). In the [`OptionalForm::IsSet`] form each
+/// block (the root, a `try`, a `not`, an `or` branch) whose own statements
+/// read some of them starts with one `isset` naming them, the guard TypeDB
+/// 3.15 injects (with a deprecation warning) when it is missing, so the
+/// rows are the same. A presence check `$v == $v` on an optional variable
+/// is that `isset`. The [`OptionalForm::Try`] form is the patterns as
+/// given.
+pub fn match_reading(form: OptionalForm, optional: &[&str], patterns: Vec<Pattern>) -> Stage {
+    let patterns = patterns.into_iter().map(|pattern| pattern.inner).collect();
+    Stage {
+        inner: stage::Stage::Match(stage::Match {
+            span: None,
+            patterns: match form {
+                OptionalForm::Try => patterns,
+                OptionalForm::IsSet => isset_block(patterns, optional),
+            },
+        }),
+    }
+}
+
+fn isset_block(block: Vec<pattern::Pattern>, optional: &[&str]) -> Vec<pattern::Pattern> {
+    let mut read: Vec<Variable> = Vec::new();
+    let mut note = |variable: &Variable| {
+        if let Variable::Named { ident, .. } = variable
+            && optional.contains(&ident.as_str_unchecked())
+            && !read.contains(variable)
+        {
+            read.push(variable.clone());
+        }
+    };
+    let mut output = Vec::with_capacity(block.len() + 1);
+    for pattern in block {
+        match pattern {
+            pattern::Pattern::Statement(statement::Statement::IsSet(isset)) => {
+                isset.variables.iter().for_each(&mut note);
+            }
+            pattern::Pattern::Statement(statement) => {
+                if let statement::Statement::Comparison(comparison) = &statement
+                    && let Some(variable) = presence(comparison, optional)
+                {
+                    note(variable);
+                    continue;
+                }
+                statement_reads(&statement, &mut note);
+                output.push(pattern::Pattern::Statement(statement));
+            }
+            pattern::Pattern::Conjunction(conjunction) => {
+                output.push(pattern::Pattern::Conjunction(pattern::Conjunction {
+                    span: None,
+                    patterns: isset_block(conjunction.patterns, optional),
+                }))
+            }
+            pattern::Pattern::Negation(negation) => {
+                output.push(pattern::Pattern::Negation(pattern::Negation {
+                    span: None,
+                    patterns: isset_block(negation.patterns, optional),
+                }))
+            }
+            pattern::Pattern::Optional(block) => {
+                output.push(pattern::Pattern::Optional(pattern::Optional {
+                    span: None,
+                    patterns: isset_block(block.patterns, optional),
+                }))
+            }
+            pattern::Pattern::Disjunction(disjunction) => {
+                output.push(pattern::Pattern::Disjunction(pattern::Disjunction {
+                    span: None,
+                    branches: disjunction
+                        .branches
+                        .into_iter()
+                        .map(|branch| isset_block(branch, optional))
+                        .collect(),
+                }))
+            }
+        }
+    }
+    if !read.is_empty() {
+        output.insert(
+            0,
+            pattern::Pattern::Statement(statement::Statement::IsSet(statement::IsSet::new(
+                None, read,
+            ))),
+        );
+    }
+    output
+}
+
+/// The variable of a presence check `$v == $v` on an optional variable.
+fn presence<'a>(
+    comparison: &'a comparison::ComparisonStatement,
+    optional: &[&str],
+) -> Option<&'a Variable> {
+    match (&comparison.lhs, &comparison.comparison) {
+        (
+            Expression::Variable(left @ Variable::Named { ident, .. }),
+            comparison::Comparison {
+                comparator: token::Comparator::Eq,
+                rhs: Expression::Variable(right),
+                ..
+            },
+        ) if left == right && optional.contains(&ident.as_str_unchecked()) => Some(left),
+        _ => None,
+    }
+}
+
+/// Every variable `statement` reads; an assignment's targets are not read.
+fn statement_reads(statement: &statement::Statement, note: &mut impl FnMut(&Variable)) {
+    match statement {
+        statement::Statement::Is(is) => {
+            note(&is.lhs);
+            note(&is.rhs);
+        }
+        statement::Statement::InIterable(iterable) => expression_reads(&iterable.rhs, note),
+        statement::Statement::Comparison(comparison) => {
+            expression_reads(&comparison.lhs, note);
+            expression_reads(&comparison.comparison.rhs, note);
+        }
+        statement::Statement::Assignment(assignment) => expression_reads(&assignment.rhs, note),
+        statement::Statement::IsSet(isset) => isset.variables.iter().for_each(note),
+        statement::Statement::Thing(thing) => {
+            match &thing.head {
+                thing::Head::Variable(variable) => note(variable),
+                thing::Head::Relation(type_, relation) => {
+                    if let Some(TypeRef::Variable(variable)) = type_ {
+                        note(variable);
+                    }
+                    relation_reads(relation, note);
+                }
+            }
+            for constraint in &thing.constraints {
+                match constraint {
+                    thing::Constraint::Isa(isa) => {
+                        if let TypeRef::Variable(variable) = &isa.type_ {
+                            note(variable);
+                        }
+                        match &isa.constraint {
+                            Some(thing::isa::IsaInstanceConstraint::Relation(relation)) => {
+                                relation_reads(relation, note)
+                            }
+                            Some(thing::isa::IsaInstanceConstraint::Expression(expression)) => {
+                                expression_reads(expression, note)
+                            }
+                            Some(thing::isa::IsaInstanceConstraint::Comparison(comparison)) => {
+                                expression_reads(&comparison.rhs, note)
+                            }
+                            _ => {}
+                        }
+                    }
+                    thing::Constraint::Iid(_) => {}
+                    thing::Constraint::Has(has) => {
+                        if let Some(TypeRefAny::Type(TypeRef::Variable(variable))) = &has.type_ {
+                            note(variable);
+                        }
+                        match &has.value {
+                            thing::HasValue::Variable(variable) => note(variable),
+                            thing::HasValue::Expression(expression) => {
+                                expression_reads(expression, note)
+                            }
+                            thing::HasValue::Comparison(comparison) => {
+                                expression_reads(&comparison.rhs, note)
+                            }
+                        }
+                    }
+                    thing::Constraint::Links(links) => relation_reads(&links.relation, note),
+                }
+            }
+        }
+        statement::Statement::Type(type_) => {
+            if let TypeRef::Variable(variable) = &type_.type_ {
+                note(variable);
+            }
+        }
+    }
+}
+
+fn relation_reads(relation: &thing::Relation, note: &mut impl FnMut(&Variable)) {
+    for player in &relation.role_players {
+        match player {
+            thing::RolePlayer::Typed(role, variable) => {
+                if let TypeRefAny::Type(TypeRef::Variable(role)) = role {
+                    note(role);
+                }
+                note(variable);
+            }
+            thing::RolePlayer::Untyped(variable) => note(variable),
+        }
+    }
+}
+
+fn expression_reads(expression: &Expression, note: &mut impl FnMut(&Variable)) {
+    match expression {
+        Expression::Variable(variable) => note(variable),
+        Expression::ListIndex(index) => {
+            note(&index.variable);
+            expression_reads(&index.index, note);
+        }
+        Expression::Function(call) => {
+            for argument in &call.args {
+                expression_reads(argument, note);
+            }
+        }
+        Expression::Operation(operation) => {
+            expression_reads(&operation.left, note);
+            expression_reads(&operation.right, note);
+        }
+        Expression::Paren(paren) => expression_reads(&paren.inner, note),
+        Expression::List(list) => {
+            for item in &list.items {
+                expression_reads(item, note);
+            }
+        }
+        Expression::ListIndexRange(range) => {
+            note(&range.var);
+            expression_reads(&range.from, note);
+            expression_reads(&range.to, note);
+        }
+        Expression::Value(_) | Expression::ScopedLabel(_) | Expression::Label(_) => {}
+    }
+}
+
 fn write_patterns(items: Vec<WriteItem>) -> Vec<WritePattern> {
     items.into_iter().map(|item| item.inner).collect()
 }
@@ -522,15 +748,15 @@ pub fn delete_links(relation: &str, players: Vec<(&str, &str)>) -> Result<Deleta
 
 /// The write block of a delete: see [`write_optional`].
 pub fn delete_optional(
-    block: WriteBlock,
+    block: OptionalForm,
     guarded: &[&str],
     item: Deletable,
 ) -> Result<Deletable, TqlError> {
     let kind = match block {
-        WriteBlock::Try => delete::DeletableKind::Optional {
+        OptionalForm::Try => delete::DeletableKind::Optional {
             deletables: vec![item.inner],
         },
-        WriteBlock::If => match WriteBlock::conditions(guarded)? {
+        OptionalForm::IsSet => match OptionalForm::conditions(guarded)? {
             Some(conditions) => delete::DeletableKind::If {
                 conditions,
                 deletables: vec![item.inner],

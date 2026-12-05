@@ -550,7 +550,7 @@ fn an_if_write_block_is_walked_like_the_try_block_it_replaces() {
 
 #[test]
 fn a_write_block_is_spelled_try_or_if_with_one_isset_per_guarded_variable() {
-    use tql::WriteBlock::{If, Try};
+    use tql::OptionalForm::{IsSet, Try};
     let link = || tql::thing("e", vec![tql::links(vec![("employer", "c")]).unwrap()]).unwrap();
     let unlink = || tql::delete_links("e", vec![("employer", "c")]).unwrap();
     let render = |insert: tql::WriteItem, delete: tql::Deletable| {
@@ -586,7 +586,7 @@ fn a_write_block_is_spelled_try_or_if_with_one_isset_per_guarded_variable() {
         )
     );
     assert_eq!(
-        spelled(If),
+        spelled(IsSet),
         format!(
             "{head}insert if {{ isset $e; isset $c; }} then {{ $e links (employer: $c); }}; \
              delete if {{ isset $e; isset $c; }} then {{ links (employer: $c) of $e; }};"
@@ -594,8 +594,8 @@ fn a_write_block_is_spelled_try_or_if_with_one_isset_per_guarded_variable() {
     );
     // Nothing optional to guard: the `if` form is the plain item.
     let plain = render(
-        tql::write_optional(If, &[], link()).unwrap(),
-        tql::delete_optional(If, &[], unlink()).unwrap(),
+        tql::write_optional(IsSet, &[], link()).unwrap(),
+        tql::delete_optional(IsSet, &[], unlink()).unwrap(),
     );
     assert!(
         !plain.contains("if {") && !plain.contains("try { $e links"),
@@ -606,14 +606,70 @@ fn a_write_block_is_spelled_try_or_if_with_one_isset_per_guarded_variable() {
 }
 
 #[test]
-fn write_block_follows_the_server_line() {
+fn the_optional_form_follows_the_server_line() {
     use type_bridge_core_lib::version::Version;
-    let block =
-        |version: &str| tql::WriteBlock::for_server(Some(&version.parse::<Version>().unwrap()));
-    assert_eq!(block("3.14.0"), tql::WriteBlock::Try);
-    assert_eq!(block("3.15.0"), tql::WriteBlock::If);
-    assert_eq!(block("3.16.0-rc0"), tql::WriteBlock::If);
-    assert_eq!(tql::WriteBlock::for_server(None), tql::WriteBlock::If);
+    let form =
+        |version: &str| tql::OptionalForm::for_server(Some(&version.parse::<Version>().unwrap()));
+    assert_eq!(form("3.14.0"), tql::OptionalForm::Try);
+    assert_eq!(form("3.15.0"), tql::OptionalForm::IsSet);
+    assert_eq!(form("3.16.0-rc0"), tql::OptionalForm::IsSet);
+    assert_eq!(
+        tql::OptionalForm::for_server(None),
+        tql::OptionalForm::IsSet
+    );
+}
+
+#[test]
+fn each_block_of_a_match_guards_the_optional_variables_its_own_statements_read() {
+    // `$listing` was matched in an earlier `try` and `$new_price` is an
+    // optional input; `$item` and `$name` are bound in every row.
+    let var = |name| tql::var(name).unwrap();
+    let compare = |left, right| tql::compare(var(left), "==", var(right)).unwrap();
+    let patterns = || {
+        vec![
+            tql::thing("item", vec![tql::has("name", var("name")).unwrap()]).unwrap(),
+            tql::optional(vec![
+                tql::thing("listing", vec![tql::has("stock", var("stock")).unwrap()]).unwrap(),
+                compare("stock", "new_price"),
+            ]),
+            tql::not(vec![compare("new_price", "new_price")]),
+            tql::or(vec![
+                vec![compare("new_price", "new_price"), compare("name", "name")],
+                vec![
+                    tql::thing(
+                        "listing",
+                        vec![tql::links(vec![("product", "item")]).unwrap()],
+                    )
+                    .unwrap(),
+                ],
+            ]),
+        ]
+    };
+    let optional = ["listing", "new_price"];
+    let render = |form| {
+        let source = tql::render(&tql::pipeline(vec![tql::match_reading(
+            form,
+            &optional,
+            patterns(),
+        )]))
+        .unwrap();
+        tql::parse(&source).unwrap();
+        source
+    };
+    // 3.14: the patterns as given, byte for byte.
+    assert_eq!(
+        render(tql::OptionalForm::Try),
+        tql::render(&tql::pipeline(vec![tql::match_stage(patterns())])).unwrap()
+    );
+    // 3.15+: the root reads nothing optional; the `try` reads both; the
+    // presence check is the `isset` itself; `$name == $name` is not one.
+    assert_eq!(
+        render(tql::OptionalForm::IsSet),
+        "match $item has name $name; \
+         try { isset $listing, $new_price; \n $listing has stock $stock; \n $stock == $new_price; \n}; \
+         not { isset $new_price; \n}; \
+         { isset $new_price; $name == $name; } or { isset $listing; $listing links (product: $item); };"
+    );
 }
 
 #[test]

@@ -32,12 +32,13 @@ pub enum ExecutionProgram<'a> {
 }
 
 /// What a lowering may spell for its server: whether inputs travel as
-/// `given` rows, and the form of a write block. Built where the server
-/// version is known; [`Self::offline`] when none is at hand.
+/// `given` rows, and the form of optional variables (write blocks, reads,
+/// presence checks). Built where the server version is known;
+/// [`Self::offline`] when none is at hand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LowerOptions {
     pub(crate) given: bool,
-    pub(crate) write_block: type_bridge_core_lib::__internal::WriteBlock,
+    pub(crate) optional_form: type_bridge_core_lib::__internal::OptionalForm,
 }
 
 impl LowerOptions {
@@ -47,7 +48,7 @@ impl LowerOptions {
     ) -> Self {
         Self {
             given,
-            write_block: type_bridge_core_lib::__internal::WriteBlock::for_server(server),
+            optional_form: type_bridge_core_lib::__internal::OptionalForm::for_server(server),
         }
     }
 
@@ -56,7 +57,7 @@ impl LowerOptions {
     pub(crate) const fn offline(given: bool) -> Self {
         Self {
             given,
-            write_block: type_bridge_core_lib::__internal::WriteBlock::If,
+            optional_form: type_bridge_core_lib::__internal::OptionalForm::IsSet,
         }
     }
 }
