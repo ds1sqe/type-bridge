@@ -509,12 +509,15 @@ $l2 isa listing, links (seller: $bay);"#,
     } else {
         assert!(!statement.contains('?'), "{statement}");
     }
-    // Without the IIDs, which differ per run.
+    // The IIDs differ per run: each one read is "<iid>", an absent one null.
     let mut read: Vec<serde_json::Value> = documents
         .into_iter()
         .map(|mut document| {
-            let object = document.as_object_mut().unwrap();
-            object.retain(|key, _| !key.ends_with("_iid"));
+            for (key, value) in document.as_object_mut().unwrap() {
+                if key.ends_with("_iid") && value.is_string() {
+                    *value = serde_json::json!("<iid>");
+                }
+            }
             document
         })
         .collect();
@@ -524,14 +527,14 @@ $l2 isa listing, links (seller: $bay);"#,
         read,
         vec![
             serde_json::json!({
-                "_type": "listing", "attributes": {},
-                "_role_0_type": "store", "_role_0_attributes": bay,
-                "_role_1_type": null, "_role_1_attributes": null,
+                "_iid": "<iid>", "_type": "listing", "attributes": {},
+                "_role_0_iid": "<iid>", "_role_0_type": "store", "_role_0_attributes": bay,
+                "_role_1_iid": null, "_role_1_type": null, "_role_1_attributes": null,
             }),
             serde_json::json!({
-                "_type": "listing", "attributes": {"stock": 5},
-                "_role_0_type": "store", "_role_0_attributes": bay,
-                "_role_1_type": "item",
+                "_iid": "<iid>", "_type": "listing", "attributes": {"stock": 5},
+                "_role_0_iid": "<iid>", "_role_0_type": "store", "_role_0_attributes": bay,
+                "_role_1_iid": "<iid>", "_role_1_type": "item",
                 "_role_1_attributes": {"name": "Coke", "price": 19},
             }),
         ]
