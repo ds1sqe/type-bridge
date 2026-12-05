@@ -20,8 +20,8 @@ use type_bridge_contract::migration_assertion::{
     AssertionBinding, AssertionRolePlayer, BindingId, QueryVariable,
 };
 use type_bridge_contract::query_plan::{
-    DocumentRole, DocumentScalar, Operation, PlanBuilder, PlanSpec, QueryOutput, QueryPattern,
-    QueryPlan, Reducer, Stage, ThingDocument,
+    DeleteItem, DocumentRole, DocumentScalar, Operation, PlanBuilder, PlanSpec, QueryOutput,
+    QueryPattern, QueryPlan, Reducer, Stage, ThingDocument,
 };
 
 const COKE: &str = "0x1e00000000000000000001";
@@ -32,13 +32,10 @@ fn lowered(plan: &QueryPlan, form: tql::OptionalForm) -> String {
     tql::render(&lower_inner(plan, false, false, form).unwrap().query).unwrap()
 }
 
-/// The whole statement in both spellings; the 3.15+ one also passes the
-/// structural check below.
+/// The whole statement in both spellings.
 fn spelled_exactly(plan: &QueryPlan, try_form: &str, isset_form: &str) {
     assert_eq!(lowered(plan, tql::OptionalForm::Try), try_form);
-    let guarded = lowered(plan, tql::OptionalForm::IsSet);
-    assert_eq!(guarded, isset_form);
-    every_optional_read_is_guarded(&guarded);
+    assert_eq!(lowered(plan, tql::OptionalForm::IsSet), isset_form);
 }
 
 /// The shop's managers, as an application installs them.
@@ -456,9 +453,8 @@ fn deleting_a_listing_snapshots_its_absent_product_with_a_question_mark() {
         \n $PlanFetchRole1 isa! $PlanFetchRole1Type; \n}; \
         fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\": {  $root0.*}, \"_role_0_iid\": iid($PlanFetchRole0), \"_role_0_type\": label($PlanFetchRole0Type), \"_role_0_attributes\": {  $PlanFetchRole0.*}, \"_role_1_iid\": iid($PlanFetchRole1), \"_role_1_type\": label($PlanFetchRole1Type), \"_role_1_attributes\": {  $PlanFetchRole1.*}};"
     );
-    let guarded = snapshot(tql::OptionalForm::IsSet);
     assert_eq!(
-        guarded,
+        snapshot(tql::OptionalForm::IsSet),
         "match $root0 isa! listing; $root0 iid 0x1e00000000000000000003; \
         match $root0 isa! $PlanFetchType; try { $root0 links (product: $PlanFetchRole0); \
         \n $PlanFetchRole0 isa! $PlanFetchRole0Type; \
@@ -470,7 +466,6 @@ fn deleting_a_listing_snapshots_its_absent_product_with_a_question_mark() {
         \n let $PlanFetchRole1Label = label($PlanFetchRole1Type); \n}; \
         fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\": {  $root0.*}, \"_role_0_iid\": $PlanFetchRole0Iid?, \"_role_0_type\": $PlanFetchRole0Label?, \"_role_0_attributes\": {  $PlanFetchRole0?.*}, \"_role_1_iid\": $PlanFetchRole1Iid?, \"_role_1_type\": $PlanFetchRole1Label?, \"_role_1_attributes\": {  $PlanFetchRole1?.*}};"
     );
-    every_optional_read_is_guarded(&guarded);
 }
 
 fn items_with_their_listing() -> QueryPlan {
@@ -546,27 +541,42 @@ fn an_item_document_reads_the_listing_an_earlier_try_bound() {
 
 #[test]
 fn every_read_of_an_optional_variable_has_its_isset_in_its_block() {
+    // Plans this file does not pin: the shop's and the purchase race's,
+    // as the crate's other tests build them.
+    use super::race;
+    let declared = shop::declared();
+    let semantics = || shop::semantics(&declared);
+    // B-bay clears the stock of each listing, where Coke or Pen has one.
+    let clear_stock = Stage::Delete {
+        items: vec![DeleteItem::Has {
+            optional: true,
+            owner: BindingId::new(2).unwrap(),
+            field: shop::stock(),
+        }],
+    };
     for plan in [
-        coke_repriced_pen_untouched(),
-        coke_repriced_pen_cleared(),
-        coke_becomes_cola(),
-        coke_repriced_and_pen_put(),
-        bay_lists_coke_and_an_empty_shelf(),
-        listing_stock_where_listed(),
-        listings_stocked_below_their_cheapest_price(),
-        listings_with_their_products(),
-        items_with_their_listing(),
+        shop::cheapest_per_listing(&declared, semantics()),
+        shop::restock_with_cheapest(&declared, semantics()),
+        shop::restock_every_listing(&declared, semantics()),
+        shop::bay_takes_over(true, true, shop::bay_sells()).unwrap(),
+        shop::bay_takes_over(true, false, shop::bay_stops_selling()).unwrap(),
+        shop::bay_takes_over(true, false, clear_stock).unwrap(),
+        race::purchase_fetch(),
+        race::void_purchases(true).unwrap(),
+        race::name_the_buyer(true).unwrap(),
     ] {
         every_optional_read_is_guarded(&lowered(&plan, tql::OptionalForm::IsSet));
     }
 }
 
-/// In each match block of `query`, the first statement is `isset` naming
-/// exactly the optional variables the block's other statements read, or
-/// there is no `isset` when they read none, and no presence check `$v ==
-/// $v` on an optional variable is left. Which variables are optional is
-/// derived from the query text by TypeDB's rules, not from the lowering:
-/// a `given` column typed `?`; a variable bound only inside a match `try`
+/// In each match block of `query`, the optional variables the block's own
+/// statements read are named by an `isset` that is the block's first
+/// statement, and that `isset` names only optional variables (read ⊆
+/// guard ⊆ optional: a presence check is the `isset` alone, so it may
+/// name more than the block reads); no presence check `$v == $v` on an
+/// optional variable is left. Which variables are optional is derived
+/// from the query text by TypeDB's rules, not from the lowering: a
+/// `given` column typed `?`; a variable bound only inside a match `try`
 /// until a later match binds it outright; a reducer output other than
 /// `count` and `sum`, and a group key that was optional. Inserted and put
 /// things are set. A fetch reads each optional variable `$v?`, and no
