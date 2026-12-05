@@ -151,10 +151,13 @@ database, use `execute_query` or `raw_transaction`.
 
 Every 3.0 statement answers a list with one entry per row, as TypeDB
 answers rows. A key lookup answers a list of none or one, and an insert
-or put answers a list of the models it stored. Only the caller narrows:
-`.one()` requires exactly one (else `query_model_exactly_one`), and
-`.first()` answers one or none. Add one of them where the code expects
-one model.
+answers a list of the models it stored. A put answers the model it
+stored, or each stored thing it equals, one per row; it does not fail
+when it equals two. A `plan(..)` that ends in a literal insert after a
+match answers a list of none or one, and Python's `select(..)` of a key
+lookup answers a list of tuples. Only the caller narrows: `.one()`
+requires exactly one (else `query_model_exactly_one`), and `.first()`
+answers one or none. Add one of them where the code expects one model.
 
 ```python
 from sales import Employee
