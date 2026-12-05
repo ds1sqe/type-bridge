@@ -251,9 +251,12 @@ def width_query(width: int, omit: str | None = None) -> str:
     if width >= 12:
         topology += ["$t isa task; $x isa project-task, links (project: $j, task: $t);"]
     topology += [text for name, text in raw_predicates(width).items() if name != omit]
+    # Without its predicate the note is bound in a `try`, so it is read `$note?`.
+    note = "$note"
     if omit == "note-present":
         topology += ["try { $e has note $note; };"]
-    return "\n".join(topology) + '\nfetch { "identifier": $identifier, "note": $note };'
+        note = "$note?"
+    return "\n".join(topology) + f'\nfetch {{ "identifier": $identifier, "note": {note} }};'
 
 
 RAW_QUERY = width_query(12)
@@ -289,7 +292,7 @@ def escape_query(width: int, *, list_membership: bool = False, size: int = 16) -
             IDENTIFIER_CHOICE, f"let $choice in [{choices}]; $identifier == $choice;"
         )
     return query.replace("fetch {", "try { $p has nickname $nickname; };\nfetch {").replace(
-        '"note": $note }', '"note": $note, "nickname": $nickname }'
+        '"note": $note }', '"note": $note, "nickname": $nickname? }'
     )
 
 
