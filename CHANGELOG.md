@@ -10,6 +10,19 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 <!-- --8<-- [start:breaking-3-0] -->
 
+- Every statement answers a list with one entry per answer row, as
+  TypeDB answers rows. Only the caller's `.first()` (one or none) and
+  `.one()` (exactly one, else `query_model_exactly_one`) narrow it. A
+  key lookup answers a list of none or one, and a literal insert or
+  put answers a list of its models, also behind a match; a put that
+  equals several stored things answers each of them. Python:
+  generated `get(..)`, `insert(..)` and `put(..)` read as `list[M]`,
+  and `select(..)` of a key lookup as a list of tuples. TypeScript:
+  they answer `M[]`. Rust: they answer `Vec<M>`. C:
+  `TYPE_BRIDGE_PLAN_STEP_ROWS` answers every row of a key lookup or
+  an insert; `_FIRST` and `_ONE` narrow. Write `.one()` where one
+  model is meant.
+
 - Generated Python packages are Pydantic models with typed steps. A
   statement is built from a model and fired on a connection:
   `db.read(Person.where(Person.code == "p1").first())`,
@@ -2120,6 +2133,15 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   input columns, clears and player deletions. `typeql` is pinned to
   `=3.15.0`, the first line that parses `if`; the driver stays on
   3.14.0.
+- Reads of a variable that may be absent are spelled for the
+  connected server by the same switch. On TypeDB 3.15 and newer each
+  match block that reads one starts with `isset`, a presence check on
+  an optional input column is `isset`, and a fetch reads it as `$v?`,
+  with the `iid` and `label` of an optional role player computed in
+  the `try` that binds it. TypeDB 3.14 parses neither form and gets
+  the earlier text. Rows and documents are the same in both, and
+  TypeDB 3.16 no longer logs "Deprecated usage of optional variable
+  or try blocks" for a statement the library generates.
 - Migration schema probes read type labels from rows. TypeDB 3.16
   refuses the earlier fetch form on a database with no type of the probed
   kind (`INF6`).
