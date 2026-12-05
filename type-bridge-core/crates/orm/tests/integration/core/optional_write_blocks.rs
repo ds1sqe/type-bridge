@@ -541,3 +541,194 @@ $l2 isa listing, links (seller: $bay);"#,
     );
     database.delete_database().await.unwrap();
 }
+
+/// The stationer's schema: an item's tags hold several values, its note
+/// and its price at most one.
+const STATIONER_TYPEQL: &str = "define
+attribute name, value string; attribute tag, value string;
+attribute note, value string; attribute price, value integer;
+entity item, owns name @key, owns tag @card(0..), owns note @card(0..1),
+  owns price @card(0..1);";
+
+/// The pen has two tags and a note; the mug has a note and no tags.
+const PEN_AND_MUG: &str = r#"insert
+$pen isa item, has name "Pen", has tag "blue", has tag "refill", has note "fragile", has price 3;
+$mug isa item, has name "Mug", has note "chipped", has price 8;"#;
+
+/// Every item as `name tags note price`, sorted, to compare stored state.
+const STATIONERY: &str = r#"match $i isa item, has name $n;
+fetch { "name": $n, "tags": [ $i.tag ], "note": $i.note, "price": $i.price };"#;
+
+/// `name`'s tags and note are cleared and its price set from a plan input,
+/// in one statement: one match binds the old values, one delete removes
+/// them, the update reads the input.
+fn clear_and_reprice(name: &str, price: i64) -> QueryPlan {
+    use type_bridge_contract::id::{TypeId, TypeKind};
+    use type_bridge_contract::query_plan::{InputColumn, InputColumnId, InputRow, Set};
+    use type_bridge_contract::schema::OwnsFactId;
+    use type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint;
+    use type_bridge_contract::value::ValueTypeTag;
+    let declared = type_bridge_schema_compat::typeql_to_declared(
+        DocumentId::new("stationer.tql").unwrap(),
+        STATIONER_TYPEQL,
+    )
+    .unwrap();
+    let id = |n: u16| BindingId::new(n).unwrap();
+    let (item, item_name) = (id(0), id(1));
+    let item_type = TypeId::new(TypeKind::Entity, "item").unwrap();
+    let field =
+        |attribute: &str| OwnsFactId::new(item_type.clone(), shop::attribute(attribute)).unwrap();
+    let column = InputColumnId::new(0);
+    let spec = PlanSpec {
+        bindings: ["item", "item_name"]
+            .iter()
+            .enumerate()
+            .map(|(n, binding)| {
+                AssertionBinding::new(
+                    id(u16::try_from(n).unwrap()),
+                    QueryVariable::new(*binding).unwrap(),
+                )
+            })
+            .collect(),
+        inputs: vec![InputColumn::new(
+            column,
+            QueryVariable::new("price").unwrap(),
+            ValueTypeTag::Long,
+            false,
+        )],
+        given_rows: Some(vec![InputRow::new(vec![Some(CanonicalValue::Long(price))])]),
+        operation: Operation::Write {
+            returns: WriteReturns::Matched,
+        },
+        pipeline: vec![
+            Stage::Match {
+                patterns: vec![
+                    QueryPattern::Isa {
+                        binding: item,
+                        include_subtypes: false,
+                        type_id: item_type.clone(),
+                    }
+                    .into(),
+                    QueryPattern::Has {
+                        owner: item,
+                        attribute: item_name,
+                        attribute_id: shop::attribute("name"),
+                    }
+                    .into(),
+                    QueryPattern::Value {
+                        comparator: ValueComparator::Equal,
+                        left: shop::value(item_name),
+                        right: QueryOperand::Literal {
+                            value: CanonicalValue::String(CanonicalString::new(name).unwrap()),
+                        },
+                    }
+                    .into(),
+                ],
+            },
+            Stage::Delete {
+                items: ["tag", "note"]
+                    .map(|attribute| DeleteItem::Has {
+                        optional: false,
+                        owner: item,
+                        field: field(attribute),
+                    })
+                    .to_vec(),
+            },
+            Stage::Update {
+                sets: vec![Set::Field {
+                    optional: false,
+                    owner: item,
+                    field: field("price"),
+                    operand: QueryOperand::Input { column },
+                }],
+            },
+        ],
+        output: QueryOutput::Rows { columns: vec![] },
+        managed_semantics: ManagedSemanticSchemaFingerprint::compute(
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+            STATIONER_TYPEQL.as_bytes(),
+        )
+        .unwrap(),
+        functions: vec![],
+    };
+    QueryPlan::new(spec, &declared).unwrap()
+}
+
+/// A fresh stationer's database with the pen and the mug.
+async fn stationer(database: &Database) {
+    database.delete_database().await.unwrap();
+    database.create_database().await.unwrap();
+    database
+        .execute_raw(STATIONER_TYPEQL, TxType::Schema)
+        .await
+        .unwrap();
+    database
+        .execute_raw(PEN_AND_MUG, TxType::Write)
+        .await
+        .unwrap();
+}
+
+async fn stationery(database: &Database) -> Vec<String> {
+    let QueryResult::Documents(documents) = database
+        .execute_raw(STATIONERY, TxType::Read)
+        .await
+        .unwrap()
+    else {
+        panic!("expected documents");
+    };
+    let mut items: Vec<String> = documents.iter().map(ToString::to_string).collect();
+    items.sort();
+    items
+}
+
+/// Clearing the pen's tags and note and repricing it from an input answers
+/// two rows, one per old tag: the `try` that binds the old tags yields one
+/// row each, as TypeDB does for the same TypeQL (measured on 3.16.0-rc0;
+/// two fields with two values each answer four). The mug, whose note is
+/// its only cleared value, answers one row. Each run stores exactly what
+/// the hand-written TypeQL stores, and the lowered statement has no
+/// `select` or `distinct` between the clear and the update.
+#[tokio::test]
+#[ignore = "requires a live TypeDB server"]
+async fn clearing_the_pens_two_tags_answers_two_rows_as_typedb_does_live() {
+    let _guard = crate::common::integration_test_guard().await;
+    let database = setup_db().await;
+    let block = |value: &str| {
+        if spells_if(&database) {
+            format!("if {{ isset ${value}; }} then {{ has ${value} of $i; }};")
+        } else {
+            format!("try {{ has ${value} of $i; }};")
+        }
+    };
+    for (name, rows) in [("Pen", 2), ("Mug", 1)] {
+        stationer(&database).await;
+        let by_hand = format!(
+            r#"match $i isa item, has name "{name}";
+try {{ $i has tag $t; }}; try {{ $i has note $o; }};
+delete {} {}
+update $i has price 4;
+reduce $count = count;"#,
+            block("t"),
+            block("o"),
+        );
+        let QueryResult::Rows(counted) =
+            database.execute_raw(&by_hand, TxType::Write).await.unwrap()
+        else {
+            panic!("expected the count row");
+        };
+        assert_eq!(counted.len(), 1, "{counted:?}");
+        assert_eq!(counted[0]["count"]["value"], rows, "{counted:?}");
+        let stored_by_hand = stationery(&database).await;
+
+        stationer(&database).await;
+        let (counted, log) = counted_connection(&database, false).await;
+        let plan = clear_and_reprice(name, 4);
+        assert_eq!(write(&counted, &plan).await, rows, "{name}");
+        assert_eq!(stationery(&database).await, stored_by_hand, "{name}");
+        let statements = log.lock().unwrap().statements.clone();
+        assert_eq!(statements.len(), 1, "{statements:?}");
+        assert!(!statements[0].contains("distinct"), "{}", statements[0]);
+        assert!(!statements[0].contains("select"), "{}", statements[0]);
+    }
+    database.delete_database().await.unwrap();
+}

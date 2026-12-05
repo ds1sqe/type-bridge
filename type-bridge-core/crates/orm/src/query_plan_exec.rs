@@ -1214,10 +1214,6 @@ fn lower_inner(
         plan,
         bindings,
         visible: BTreeSet::new(),
-        input_names: inputs
-            .iter()
-            .map(|input| input.public_name().as_str().to_owned())
-            .collect(),
         inputs: std::borrow::Cow::Borrowed(inputs),
         snapshot_iids: snapshot_iids.iter(),
         rows: plan.given_rows().unwrap_or(&[]),
@@ -1359,7 +1355,6 @@ fn lower_inner(
                 scope
                     .optional
                     .retain(|binding| scope.visible.contains(binding));
-                scope.input_names.clear();
             }
             Stage::Require { bindings } => {
                 stages.push(ast(tql::require(&scope.names(bindings)?))?);
@@ -1405,7 +1400,6 @@ fn lower_inner(
                 stages.push(ast(tql::reduce_stage(assignments, &scope.names(groups)?))?);
                 scope.visible = retained;
                 scope.optional = optional;
-                scope.input_names.clear();
             }
             Stage::Sort { .. } | Stage::Offset { .. } | Stage::Limit { .. } => {
                 stages.push(scope.window(stage)?);
@@ -2517,7 +2511,6 @@ struct Scope<'a> {
     plan: &'a QueryPlan,
     bindings: &'a [AssertionBinding],
     visible: BTreeSet<BindingId>,
-    input_names: BTreeSet<String>,
     inputs: std::borrow::Cow<'a, [InputColumn]>,
     snapshot_iids: std::slice::Iter<'a, SnapshotIidInput<'a>>,
     rows: &'a [type_bridge_contract::query_plan::InputRow],
@@ -3065,8 +3058,14 @@ impl Scope<'_> {
         stages: &mut Vec<tql::Stage>,
     ) -> Result<(), Diagnostic> {
         let mut deletables = Vec::new();
+        // A clear binds the old values in a `try` of one match and deletes
+        // them in one delete. A field with several values answers one row
+        // per old value, and several such fields their product: TypeDB's
+        // rows for this TypeQL, kept as they are.
+        let mut cleared = Vec::new();
+        let mut clears = Vec::new();
         for (index, item) in items.iter().enumerate() {
-            let mut optional = Vec::new();
+            let before = cleared.len();
             let deletion = match item {
                 DeleteItem::Thing { binding } => ast(tql::delete_thing(self.name(*binding)?))?,
                 DeleteItem::Links {
@@ -3110,7 +3109,7 @@ impl Scope<'_> {
                     let value = format!("PlanHas{stage}x{index}");
                     let owner = self.name(*owner_binding)?;
                     let label = field.attribute().label().as_str();
-                    optional.push(tql::optional(vec![
+                    cleared.push(tql::optional(vec![
                         ast(tql::thing(
                             owner,
                             vec![ast(tql::has(label, ast(tql::var(&value))?))?],
@@ -3134,7 +3133,7 @@ impl Scope<'_> {
                     let player = format!("PlanPlayers{stage}x{index}");
                     let relation = self.name(*relation_binding)?;
                     let role = role.label().as_str();
-                    optional.push(tql::optional(vec![ast(tql::thing(
+                    cleared.push(tql::optional(vec![ast(tql::thing(
                         relation,
                         vec![ast(tql::links(vec![(role, player.as_str())]))?],
                     ))?]));
@@ -3153,38 +3152,15 @@ impl Scope<'_> {
                     ));
                 }
             };
-            if optional.is_empty() {
+            if cleared.len() == before {
                 deletables.push(deletion);
             } else {
-                // Collapse each cleared field before matching the next one;
-                // otherwise their old values form a Cartesian product.
-                stages.push(self.match_stage(optional)?);
-                stages.push(tql::delete(vec![deletion]));
-                if self
-                    .plan
-                    .pipeline()
-                    .iter()
-                    .filter_map(|stage| match stage {
-                        Stage::Delete { items } => Some(items),
-                        _ => None,
-                    })
-                    .flatten()
-                    .filter(|item| {
-                        matches!(item, DeleteItem::Has { .. } | DeleteItem::Players { .. })
-                    })
-                    .count()
-                    > 1
-                {
-                    let names = self
-                        .visible
-                        .iter()
-                        .map(|binding| self.name(*binding))
-                        .chain(self.input_names.iter().map(|name| Ok(name.as_str())))
-                        .collect::<Result<Vec<_>, Diagnostic>>()?;
-                    stages.push(ast(tql::select(&names))?);
-                    stages.push(tql::distinct());
-                }
+                clears.push(deletion);
             }
+        }
+        if !clears.is_empty() {
+            stages.push(self.match_stage(cleared)?);
+            stages.push(tql::delete(clears));
         }
         if !deletables.is_empty() {
             stages.push(tql::delete(deletables));
@@ -3943,8 +3919,15 @@ mod tests {
         }
     }
 
+    /// Replacing an item's stock and price from two inputs clears both
+    /// fields in one match and one delete, then inserts the inputs: no
+    /// `select` or `distinct` between them. Measured on TypeDB 3.16.0-rc0
+    /// (raw TypeQL, both spellings): fields with at most one value keep the
+    /// rows (1 to 1, 2 to 2, 4 to 4); a field with two values answers 2 rows
+    /// for one thing, and two such fields 4, as TypeDB does. The 3.14 text
+    /// is asserted here, not run.
     #[test]
-    fn multiple_clears_collapse_each_field_before_the_next_match() {
+    fn replacing_two_fields_from_inputs_clears_them_in_one_delete() {
         use crate::plan_builders::{ValueTransport, authority::PlanAuthority, write};
         let authority =
             PlanAuthority::new(race::schema(), race::touch().managed_semantics().clone());
@@ -3959,34 +3942,50 @@ mod tests {
         let values = fields
             .iter()
             .cloned()
-            .map(|field| (field, CanonicalValue::Long(7)))
+            .zip([CanonicalValue::Long(7), CanonicalValue::Long(19)])
             .collect::<Vec<_>>();
-        for transport in [ValueTransport::Literal, ValueTransport::Given] {
-            let plan = write::update(
-                &authority,
-                transport,
-                write::ThingUpdate {
-                    type_id: &owner,
-                    selection: write::UpdateSelection::Iid("0x01"),
-                    keys: &[],
-                    cleared_fields: &fields,
-                    fields: &values,
-                    cleared_roles: &[],
-                    players: &[],
-                    document_roles: vec![],
-                },
+        let plan = write::update(
+            &authority,
+            ValueTransport::Given,
+            write::ThingUpdate {
+                type_id: &owner,
+                selection: write::UpdateSelection::Iid("0x01"),
+                keys: &[],
+                cleared_fields: &fields,
+                fields: &values,
+                cleared_roles: &[],
+                players: &[],
+                document_roles: vec![],
+            },
+        )
+        .unwrap();
+        // The answer's own read after the insert is not the clear's.
+        let written = |delete: &str| {
+            format!(
+                "given $in0: integer, $in1: integer; \
+                 match $thing0 isa! item; $thing0 iid 0x01; \
+                 match try {{ $thing0 has stock $PlanHas1x0; $PlanHas1x0 isa! stock; }}; \
+                 try {{ $thing0 has price $PlanHas1x1; $PlanHas1x1 isa! price; }}; \
+                 delete {delete} \
+                 insert $thing0 has stock == $in0; $thing0 has price == $in1; \
+                 select $thing0; distinct; match $thing0 isa! $PlanFetchType; \
+                 fetch {{ \"_iid\": iid($thing0), \"_type\": label($PlanFetchType), \
+                 \"attributes\": {{ $thing0.* }} }};"
             )
-            .unwrap();
-            let source = typeql(plan.local()).0;
-            assert_eq!(source.matches("distinct;").count(), 3, "{source}");
-            assert!(source.contains("distinct; match try"), "{source}");
-            if matches!(transport, ValueTransport::Given) {
-                assert!(
-                    source.contains("select $thing0, $in0, $in1; distinct;"),
-                    "{source}"
-                );
-            }
-        }
+        };
+        let (source, given) = typeql(plan.local());
+        assert_eq!(given.unwrap().rows.len(), 1);
+        assert_same_ast(
+            &source,
+            &written(
+                "if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $thing0; }; \
+                 if { isset $PlanHas1x1; } then { has $PlanHas1x1 of $thing0; };",
+            ),
+        );
+        assert_same_ast(
+            &typeql_314(plan.local()),
+            &written("try { has $PlanHas1x0 of $thing0; }; try { has $PlanHas1x1 of $thing0; };"),
+        );
     }
 
     #[test]

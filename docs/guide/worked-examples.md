@@ -1431,9 +1431,9 @@ type_bridge_database_manager_update(database, selected, (const type_bridge_proje
 ```typeql
 given $in0: string, $in1: integer, $in2: integer; match $thing0 isa! item; $thing0 has sku $key_guard1; $key_guard1 == $in0; $thing0 iid {root_iid_0}; match try { $thing0 has price $PlanHas1x0; 
  $PlanHas1x0 isa! price; 
-}; delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $thing0; }; select $thing0, $key_guard1, $in0, $in1, $in2; distinct; match try { $thing0 has stock $PlanHas1x1; 
+}; try { $thing0 has stock $PlanHas1x1; 
  $PlanHas1x1 isa! stock; 
-}; delete if { isset $PlanHas1x1; } then { has $PlanHas1x1 of $thing0; }; select $thing0, $key_guard1, $in0, $in1, $in2; distinct; insert $thing0 has price == $in1; $thing0 has stock == $in2; select $thing0; distinct; match $thing0 isa! $PlanFetchType; fetch { "_iid": iid($thing0), "_type": label($PlanFetchType), "attributes": {  $thing0.*}};
+}; delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $thing0; }; if { isset $PlanHas1x1; } then { has $PlanHas1x1 of $thing0; }; insert $thing0 has price == $in1; $thing0 has stock == $in2; select $thing0; distinct; match $thing0 isa! $PlanFetchType; fetch { "_iid": iid($thing0), "_type": label($PlanFetchType), "attributes": {  $thing0.*}};
 ```
 
 ### Raw answer
