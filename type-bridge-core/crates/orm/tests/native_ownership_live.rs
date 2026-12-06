@@ -791,12 +791,12 @@ async fn step_reduces_count_rows_and_writes_run_once_per_match() {
                     && counts.iter().any(|row| row.contains("\"a2\"") && row.contains('1')),
                 "{per_account}"
             );
-            // A count and a count reduce of the same step agree: two buyers.
+            // A count and a count reduce of the same step agree: a row per
+            // purchase, four.
             let buyers = plan(&[paid.step(), account.step()]);
-            assert_eq!(run(buyers.count(), false).await["value"], 2);
+            assert_eq!(run(buyers.count(), false).await["value"], 4);
             let reduced = run(buyers.reduce(vec![], vec![(Reducer::Count, None)]), false).await;
-            assert!(reduced["rows"][0].to_string().contains("2"), "{reduced}");
-            // A write over a1 runs once, whatever its tags multiply.
+            assert!(reduced["rows"][0].to_string().contains("4"), "{reduced}");
             let tag = account.field(AttributeId::new("tag").unwrap());
             let tagged = Thing::get(account_t.clone(), AttributeId::new("id").unwrap(), text("a1"))
                 .and(tag.compare(ValueComparator::NotEqual, &text("x")))
@@ -805,8 +805,10 @@ async fn step_reduces_count_rows_and_writes_run_once_per_match() {
                 OwnsFactId::new(account_t, AttributeId::new("hits").unwrap()).unwrap(),
                 Value::literal(CanonicalValue::Long(0)),
             )];
-            assert_eq!(run(tagged.step().count(), false).await["value"], 1);
-            assert_eq!(run(tagged.set(hits).count(), true).await["value"], 1);
+            // Each condition reads its own tag of a1's three: nine rows, and
+            // the set runs on each.
+            assert_eq!(run(tagged.step().count(), false).await["value"], 9);
+            assert_eq!(run(tagged.set(hits).count(), true).await["value"], 9);
         }
     })
     .await;

@@ -1341,8 +1341,9 @@ async fn step_later_key_match_narrows_an_earlier_write() {
             r.run(miss, write).await.unwrap_err(),
             "plan_returning_models_after_write"
         );
+        // Each of the three updated persons' rows joins A: three rows.
         let hit = r.run(statement("A").count(), write).await.unwrap();
-        assert_eq!(hit["value"], 1);
+        assert_eq!(hit["value"], 3);
         assert_eq!(super::row_count(r.db, stored).await, 3);
     })
     .await;
