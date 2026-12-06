@@ -2337,3 +2337,23 @@ fn a_clear_of_a_thing_an_optional_column_selects_matches_it_required() {
         }
     }
 }
+
+/// A sort neither filters nor repeats rows: an answer written after a
+/// sorted step joins its optional column before the sort, which then
+/// orders the answer's rows and the default window after it.
+#[test]
+fn an_answer_after_a_sorted_step_is_ordered_by_that_sort() {
+    let (account, purchase) = account_purchases();
+    let sorted = account.step().sort(vec![(
+        account.field(attribute("id")),
+        OrderDirection::Ascending,
+    )]);
+    let answer = plan(&[
+        sorted,
+        select(vec![
+            Column::Model(account.clone()),
+            Column::Optional(purchase),
+        ]),
+    ]);
+    assert_eq!(stage_kinds(&build(&answer)), ["match", "sort", "limit"]);
+}

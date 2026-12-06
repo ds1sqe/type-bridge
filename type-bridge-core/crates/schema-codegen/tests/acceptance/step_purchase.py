@@ -6,7 +6,10 @@ from type_bridge.steps import AsyncStepConnection, StepConnection
 
 item = Item.get("I1").where(Item.stock > 0)
 buyer = Account.get("A1").where(Account.balance >= item.price)
+# The buyer, who can pay, is matched first: every condition comes before
+# the first write, so a buyer who cannot pay leaves the stock as it was.
 purchase = plan(
+    buyer,
     item.set(stock=item.stock - 1),
     buyer.set(balance=buyer.balance - item.price),
     OrderLine.insert(order_id="O1", quantity=1, buyer=buyer, item=item),

@@ -1893,14 +1893,31 @@ impl Step {
             .collect();
         // The answer's things join where its `select` is written, else
         // after the last stage.
-        let answer = node.answer_select.unwrap_or(node.stages.len());
+        // A sort neither filters nor repeats rows, so the answer joins
+        // before the sorts just ahead of it, which then order its rows.
+        let mut answer = node.answer_select.unwrap_or(node.stages.len());
+        while answer > 0 && matches!(node.stages[answer - 1], Stage::Sort(_) | Stage::Match(_)) {
+            answer -= 1;
+        }
         let mut windowed = false;
         for (index, stage) in node.stages.iter().enumerate() {
             if index == answer {
-                let next = node.stages[index + 1..]
+                // The mentions between the sorts join with the answer.
+                let ahead: Vec<Thing> = node.stages[index..node.answer_select.unwrap_or(index)]
                     .iter()
-                    .find(|stage| !matches!(stage, Stage::Match(_)));
+                    .filter_map(|stage| match stage {
+                        Stage::Match(things) => Some(things.iter().cloned()),
+                        _ => None,
+                    })
+                    .flatten()
+                    .collect();
+                flatten.join(&ahead)?;
+                let next = node.stages[index..]
+                    .iter()
+                    .find(|stage| !matches!(stage, Stage::Match(_) | Stage::Select(_)));
                 flatten.join_answer(node, writes, next)?;
+            }
+            if node.answer_select == Some(index) {
                 continue;
             }
             let mut things = write_inputs(stage);

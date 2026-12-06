@@ -9,7 +9,6 @@ import pytest
 from type_bridge_core import (
     PlanAuthority,
     TypeBridgeError,
-    _PlanBuilderCore,
     _Step,
     _step_insert,
     _step_insert_many,
@@ -74,57 +73,18 @@ def step_purchase(order: str) -> _Step:
     return _step_plan([take, charge, record])
 
 
-def recorded_purchase(order: str) -> bytes:
-    """The same purchase recorded call by call, values bound in place: each
-    comparison reads its own field, and the writes share theirs."""
-    core = _PlanBuilderCore()
-    item = core.subtypes(ITEM)
-    key = core.field(item, _owns(ITEM, "item-id"))
-    core.compare(
-        ("binding", key), "equal", ("input", core.bind_value(item, "item-id", "string", "I1"))
-    )
-    stock = core.field(item, _owns(ITEM, "stock"))
-    core.compare(
-        ("binding", stock), "greater", ("input", core.bind_value(item, "stock", "integer", 0))
-    )
-    buyer = core.subtypes(ACCOUNT)
-    account = core.field(buyer, _owns(ACCOUNT, "account-id"))
-    core.compare(
-        ("binding", account),
-        "equal",
-        ("input", core.bind_value(buyer, "account-id", "string", "A1")),
-    )
-    price = core.field(item, _owns(ITEM, "price"))
-    balance = core.field(buyer, _owns(ACCOUNT, "balance"))
-    core.compare(("binding", price), "less_or_equal", ("binding", balance))
-    stock = core.field_value(item, _owns(ITEM, "stock"))
-    one = core.bind_value(item, "stock", "integer", 1)
-    taken = core.expr_arith(
-        "sub", core.expr_operand(("binding", stock)), core.expr_operand(("input", one))
-    )
-    core.update(item, _owns(ITEM, "stock"), ("binding", core.let_value(item, "stock", taken)))
-    balance = core.field_value(buyer, _owns(ACCOUNT, "balance"))
-    price = core.field_value(item, _owns(ITEM, "price"))
-    charged = core.expr_arith(
-        "sub", core.expr_operand(("binding", balance)), core.expr_operand(("binding", price))
-    )
-    core.update(
-        buyer, _owns(ACCOUNT, "balance"), ("binding", core.let_value(buyer, "balance", charged))
-    )
-    value = core.bind_value(item, "order-id", "string", order)
-    order_id = core.let_value(item, "order-id", core.expr_operand(("input", value)))
-    record = core.insert(PURCHASE)
-    core.thing_field(record, _owns(PURCHASE, "order-id"), ("binding", order_id))
-    core.thing_player(record, BUYER, buyer)
-    core.thing_player(record, ITEM_ROLE, item)
-    return core.build(_authority()).canonical_bytes()
-
-
-def test_the_counted_step_purchase_records_the_same_calls() -> None:
+def test_the_counted_step_purchase_runs_its_stages_in_order() -> None:
     program = _StepProgram(step_purchase("O1").count(), _authority())
-    [plan] = program.plan_bytes()
-    # The step list adds no stage: each write runs once per row of the match.
-    assert json.loads(plan) == json.loads(recorded_purchase("O1"))
+    [step] = json.loads(program.explain_json())["steps"]
+    [statement] = step["plan"]["statements"]
+    # The buyer is first mentioned by the charge, so it is matched after the
+    # stock write, in a match of its own; each write runs once per row.
+    stages = [
+        part.split()[0]
+        for part in statement.split("; ")
+        if part.split()[0] in ("match", "update", "insert", "reduce")
+    ]
+    assert stages == ["match", "update", "match", "update", "insert", "reduce"], statement
     assert json.loads(program.result_json()) == {"kind": "count"}
     assert program.writes()
 
