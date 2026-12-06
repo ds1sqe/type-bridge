@@ -2507,7 +2507,7 @@ impl Flatten {
                 let mut read = Vec::new();
                 owners(value, &mut read);
                 if read.iter().any(|owner| owner.same(thing)) {
-                    self.sort_operand(value)?;
+                    self.read_operand(value, FieldRead::Scalar)?;
                 }
             }
             self.end();
@@ -2549,17 +2549,14 @@ impl Flatten {
         Ok(operand)
     }
 
-    fn sort_operand(&mut self, value: &Value) -> Result<BindingId, Diagnostic> {
-        binding_of(
-            self.read_operand(value, FieldRead::Scalar)?,
-            "a sort key must read a thing",
-        )
-    }
-
+    /// A sort key is bound in the match where the sort is written, as a
+    /// condition's value is: a row without it is not a row after the sort.
+    /// A key an optional column's `try` already read stays optional.
     fn sort(&mut self, terms: &[(Value, OrderDirection)]) -> Result<(), Diagnostic> {
         let mut keys = Vec::with_capacity(terms.len());
         for (value, direction) in terms {
-            keys.push(OrderTerm::new(self.sort_operand(value)?, *direction));
+            let key = binding_of(self.operand(value)?, "a sort key must read a thing")?;
+            keys.push(OrderTerm::new(key, *direction));
         }
         self.builder.step_sort(keys);
         Ok(())

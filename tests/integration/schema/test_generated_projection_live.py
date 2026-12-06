@@ -4238,14 +4238,16 @@ def test_generated_step_multi_valued_sort_refused_live(
     pytest.fail("multi-valued sort repeated its owner")
 
 
-def test_generated_step_optional_sort_preserves_rows_live(
+def test_generated_step_sort_drops_a_person_without_its_key_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
+    # A sort binds its key as TypeQL's `has`: B, without an n, is not a row.
     m, db = inheritance_models, inheritance_connection
     for code, fields in (("A", {"n": 3}), ("B", {}), ("C", {"n": 1})):
         db.write(m.Person.insert(code=code, **fields))
+    assert len(db.read(m.Person.all())) == 3
     ordered = db.read(m.Person.all().sort(m.Person.n))
-    assert {p.code.value for p in ordered} == {"A", "B", "C"}
+    assert [p.code.value for p in ordered] == ["C", "A"]
 
 
 def test_step_count_includes_products_missing_sum_input_live(

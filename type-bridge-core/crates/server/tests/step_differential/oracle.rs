@@ -258,6 +258,8 @@ fn join(
 }
 fn window<'a>(rows: &mut Vec<Row>, s: &Slice, db: &Db, c: &Case, iid: &impl Fn(&Model) -> &'a str) {
     if !s.sort.is_empty() {
+        // A sort binds its keys with `has`: a row without one drops out.
+        rows.retain(|r| s.sort.iter().all(|&(v, _)| scalar(db, c, r, v).is_some()));
         rows.sort_by(|a, b| {
             for &(v, desc) in &s.sort {
                 let ord = scalar(db, c, a, v).cmp(&scalar(db, c, b, v));

@@ -998,9 +998,12 @@ number of single-valued keys. A second multi-valued field is refused with
 `non_scalar_order_field` at build. Each distinct value contributes to its
 group after the window and writes have consumed their rows.
 
-Sort keys use the same presence rule **before the sort**. A missing key
-sorts first ascending and last descending. Row IIDs break ties after the
-authored keys. An optional model supplies its IID inside its own `try`.
+A step's sort key is bound with `has` in the match where the sort is
+written, as a condition's value is: a thing without the field is not a row
+after that sort (`match $p isa person, has score $s; sort $s;`). A sort key
+that reads an optional column's thing is read in that column's `try`, so the
+row stays and an absent key sorts first ascending and last descending. Row
+IIDs break ties after the authored keys. An optional model supplies its IID inside its own `try`.
 A limit counts rows even when that model is absent.
 
 A collected column (`Column::Collect(thing)`) gives each row of the other

@@ -111,7 +111,7 @@ pub struct PlanBuilder {
     // Two row variables can read the same ownership independently.
     step_fields: BTreeSet<(OwnsFactId, FieldRead, usize)>,
     step_condition_count: usize,
-    // Positions of step sort and answer reads, before canonicalization.
+    // Positions of step answer reads, before canonicalization.
     step_reads: Vec<(Option<usize>, usize)>,
     bindings: Vec<AssertionBinding>,
     origins: Vec<Origin>,
@@ -942,7 +942,7 @@ impl PlanBuilder {
                 return Err(builder_error(code, code.message()));
             }
         }
-        // Resolve only the scopes the step recorded for its sort and answer.
+        // Resolve only the scopes the step recorded for its answer.
         // Work backwards so expanding a read preserves earlier positions.
         for &(stage, position) in self.step_reads.iter().rev() {
             let patterns = match stage.map(|i| &mut stages[i]) {

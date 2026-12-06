@@ -11,8 +11,10 @@ adults = Person.where(Person.age >= 18)
 page = db.read(adults.sort(Person.person_id).offset(0).limit(25))
 ```
 
-An [optional sort key](../reference/query-plan.md#result-shapes) keeps the row.
-A missing value sorts first in ascending order and last in descending order.
+A [sort key](../reference/query-plan.md#result-shapes) binds its field as
+TypeQL's `has` does: a person without an age is not a row after
+`.sort(Person.age)`. A multi-valued field is not a sort key
+(`non_scalar_order_field`).
 
 ## Comparison and string predicates
 

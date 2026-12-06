@@ -2855,9 +2855,10 @@ test("generated step models hydrate concrete subtypes and role players directly 
         const chiefs = Chief.where(Chief.code.startsWith(route));
         await assert.rejects(target.read(chiefs.sort(chiefs.tag)), { code: "non_scalar_order_field" });
       });
+      // A sort binds its key as TypeQL's `has`: the sibling has no nick.
       for (const [order, key] of [["asc", parties.nick], ["desc", parties.nick.desc()]] as const) {
-        await t.test(`${route} optional sort ${order} keeps the absent row`, async () => {
-          assert.deepEqual(await target.read(parties.sort(key)), order === "asc" ? [sibling, leaf] : [leaf, sibling]);
+        await t.test(`${route} sort ${order} drops the party without a nick`, async () => {
+          assert.deepEqual(await target.read(parties.sort(key)), [leaf]);
         });
       }
       for (const [size, matches] of [["zero", Party.get("missing")], ["two", parties]] as const) {

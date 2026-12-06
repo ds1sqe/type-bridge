@@ -2845,8 +2845,8 @@ fn compiled_c_step_get_finds_a_subtype_by_inherited_key() {
 #[cfg(unix)]
 #[test]
 #[ignore = "requires live TypeDB and the C shared library"]
-fn compiled_c_step_family_optional_sort() {
-    compiled_c_steps_live(Some("optional_sort"));
+fn compiled_c_step_family_sort_binds_its_key() {
+    compiled_c_steps_live(Some("sort_binds_its_key"));
 }
 
 #[cfg(unix)]

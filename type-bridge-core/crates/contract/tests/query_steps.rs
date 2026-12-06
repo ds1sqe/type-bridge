@@ -726,7 +726,7 @@ fn an_insert_that_reads_no_matched_thing_runs_once_per_row() {
 }
 
 #[test]
-fn sort_and_answer_fields_use_the_same_presence_rule() {
+fn a_sort_binds_its_key_and_an_answer_reads_it_optionally() {
     use type_bridge_contract::query_plan::Pattern;
     let account = Thing::exact(entity("account"));
     let sorted = |step: Step, field| {
@@ -754,10 +754,13 @@ fn sort_and_answer_fields_use_the_same_presence_rule() {
             2
         );
         let optional_read = |stage: &Stage| matches!(stage, Stage::Match { patterns } if patterns.iter().any(|p| matches!(p, Pattern::Read(QueryPattern::Try { patterns }) if patterns.iter().any(|p| matches!(p, QueryPattern::Has { attribute_id, .. } if attribute_id == &attribute(field))))));
-        assert_eq!(
-            plan.pipeline()[..sort].iter().any(optional_read),
-            field == "score"
-        );
+        // The sort binds its key with `has`, as a condition does: an
+        // account without a score is not a row after it.
+        let bound = |stage: &Stage| matches!(stage, Stage::Match { patterns } if patterns.iter().any(|p| matches!(p, Pattern::Read(QueryPattern::Has { attribute_id, .. }) if attribute_id == &attribute(field))));
+        assert!(!plan.pipeline()[..sort].iter().any(optional_read));
+        assert!(plan.pipeline()[..sort].iter().any(bound));
+        // The reducer reads it again after the sort, optionally unless the
+        // schema guarantees it.
         assert_eq!(
             plan.pipeline()[sort + 1..].iter().any(optional_read),
             field == "score"

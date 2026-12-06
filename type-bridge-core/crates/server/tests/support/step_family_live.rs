@@ -388,22 +388,25 @@ async fn step_connection_ceiling_refuses_reads_and_rolls_back_writes() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
-async fn sorting_preserves_the_rows_of_its_input() {
+async fn a_sort_binds_its_key_and_drops_the_rows_without_it() {
     use type_bridge_contract::{
         migration_assertion::ValueComparator,
         query_steps::{ResultColumn, StepResult, Value},
         value::CanonicalValue,
     };
     each_route(async |r| {
+        // A has no score, B 1, C 2. Sorting by score binds it with `has`,
+        // as `match $p isa person, has score $s; sort $s;`: A is not a row.
         let p = Thing::subtypes(ty("person"));
         let sort = |s: Step| s.sort(vec![(p.field(attr("score")), OrderDirection::Ascending)]);
         let read = TransactionKind::Read;
+        assert_eq!(r.run(p.step().count(), read).await.unwrap()["value"], 3);
         assert_eq!(
             r.run(sort(p.step()).count(), read).await.unwrap()["value"],
-            3
+            2
         );
         let models = r.run(sort(p.step()), read).await.unwrap();
-        assert_eq!(models["rows"].as_array().unwrap().len(), 3);
+        assert_eq!(models["rows"].as_array().unwrap().len(), 2);
         let score = p.field(attr("score"));
         let filtered = p.and(score.compare(
             ValueComparator::Greater,
@@ -421,22 +424,20 @@ async fn sorting_preserves_the_rows_of_its_input() {
         let codes = sort(select(vec![Column::Value(p.field(attr("code")))]));
         assert_eq!(
             r.run(codes.limit(1), read).await.unwrap()["rows"],
-            json!([["A"]])
+            json!([["B"]])
         );
+        // Unsorted, the score column keeps A with an absent cell.
         let values = select(vec![Column::Value(score)]);
-        let mut plain = r.run(values.clone(), read).await.unwrap()["rows"]
-            .as_array()
-            .unwrap()
-            .clone();
-        plain.sort_by_key(|row| row[0].as_str().map(str::to_owned));
-        let sorted = sort(values);
         assert_eq!(
-            r.run(sorted.clone(), read).await.unwrap()["rows"],
-            json!(plain)
+            r.run(values.clone(), read).await.unwrap()["rows"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
         );
         assert_eq!(
-            r.run(sorted.limit(1), read).await.unwrap()["rows"],
-            json!([[null]])
+            r.run(sort(values), read).await.unwrap()["rows"],
+            json!([["1"], ["2"]])
         );
         let code = p.field(attr("code"));
         let pair = select(vec![
@@ -476,29 +477,23 @@ async fn sorting_preserves_the_rows_of_its_input() {
             r.run(sort(select(vec![Column::Value(plus)])), read)
                 .await
                 .unwrap()["rows"],
-            json!([[null], ["2"], ["3"]])
+            json!([["2"], ["3"]])
         );
+        // Sorted by the score it lacks, A is no row for the write after it.
         let field = OwnsFactId::new(ty("person"), attr("score")).unwrap();
         let absent = p.and(p.lacks(attr("score")));
-        let write = |value| {
-            sort(absent.step())
-                .set(&absent, vec![(field.clone(), value)])
-                .count()
-        };
-        // A person without a score has no score to copy: no row is written.
+        let write = sort(absent.step())
+            .set(
+                &absent,
+                vec![(field, Value::literal(CanonicalValue::Long(7)))],
+            )
+            .count();
         assert_eq!(
-            r.run(write(absent.field(attr("score"))), TransactionKind::Write)
-                .await
-                .unwrap()["value"],
+            r.run(write, TransactionKind::Write).await.unwrap()["value"],
             0
         );
         assert_eq!(
-            r.run(
-                write(Value::literal(CanonicalValue::Long(7))),
-                TransactionKind::Write
-            )
-            .await
-            .unwrap()["value"],
+            r.run(absent.step().count(), read).await.unwrap()["value"],
             1
         );
     })
@@ -571,16 +566,17 @@ async fn aggregates_consume_the_window() {
             type_bridge_contract::schema::OwnsFactId::new(ty("party"), attr("name")).unwrap();
         let write = by_score.set(&p, vec![(name, p.field(attr("code")))]);
         let named = p.and(p.has(attr("name")));
+        // The two lowest scores are B's and C's: A has none to sort by.
         assert_eq!(
             r.run(sum(write), TransactionKind::Write).await.unwrap()["rows"],
-            json!([["1"]])
+            json!([["3"]])
         );
         assert_eq!(r.run(named.step().count(), read).await.unwrap()["value"], 2);
         let codes = select(vec![Column::Value(named.field(attr("code")))])
             .sort(vec![(named.field(attr("code")), OrderDirection::Ascending)]);
         assert_eq!(
             r.run(codes, read).await.unwrap()["rows"],
-            json!([["A"], ["B"]])
+            json!([["B"], ["C"]])
         );
         let present = p.and(p.has(attr("score")));
         let first = present
@@ -673,15 +669,16 @@ async fn reducers_skip_absent_values_and_keep_their_rows_and_groups() {
             s.sort(vec![(p.field(attr("score")), OrderDirection::Ascending)])
                 .limit(3)
         };
+        // The sort binds the score: A, without one, is not in the window.
         let codes = window(select(vec![Column::Value(p.field(attr("code")))]));
         assert_eq!(
             r.run(codes, read).await.unwrap()["rows"],
-            json!([["A"], ["B"], ["C"]])
+            json!([["B"], ["C"], ["D"]])
         );
         let reduced = window(p.step()).reduce(vec![], total());
         assert_eq!(
             r.run(reduced, read).await.unwrap()["rows"],
-            json!([["3", "3"]])
+            json!([["3", "12"]])
         );
 
         let tag = p.field(attr("tag"));
@@ -1658,9 +1655,11 @@ async fn step_answer_reads_keep_fixed_rows() {
         );
         let read = TransactionKind::Read;
         for (value, cells, total) in [
-            (bonus, json!([null, "2", "3"]), "5"),
-            (expr, json!([null, "2", "3"]), "5"),
+            (bonus, json!(["2", "3"]), "5"),
+            (expr, json!(["2", "3"]), "5"),
         ] {
+            // Sorted by the value, A (no score, so no bonus) is not a row;
+            // the reduce below reads it without a sort and keeps all three.
             let select =
                 select(vec![Column::Model(p.clone()), Column::Value(value.clone())]).sort(vec![
                     (value.clone(), OrderDirection::Ascending),
@@ -1687,7 +1686,7 @@ async fn step_answer_reads_keep_fixed_rows() {
             );
             assert_eq!(
                 r.run(select.offset(1).limit(2), read).await.unwrap()["rows"][0][0][3],
-                "B"
+                "C"
             );
             assert_eq!(
                 r.run(

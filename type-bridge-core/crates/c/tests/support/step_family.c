@@ -37,13 +37,22 @@ static int core_regression(const char *scenario, type_bridge_database_t *databas
 
   CHECK(tree_person_all(p, &person));
   CHECK(tree_person_rows(p, person, &step));
-  if (strcmp(scenario, "optional_sort") == 0 || strcmp(scenario, "list_sort") == 0) {
+  if (strcmp(scenario, "sort_binds_its_key") == 0) {
+    /* A sort binds its key as TypeQL's `has`: of P, S and L only L has a
+       score, so only L is a row after the sort. */
     uint32_t key, direction = TYPE_BRIDGE_PLAN_STEP_ASCENDING;
-    if (strcmp(scenario, "optional_sort") == 0) {
-      CHECK(type_bridge_plan_integer_64_step_value(p, tree_person_plan_score(p, person), &key));
-    } else {
-      CHECK(type_bridge_plan_string_step_value(p, tree_person_plan_tag(p, person), &key));
-    }
+    CHECK(type_bridge_plan_integer_64_step_value(p, tree_person_plan_score(p, person), &key));
+    CHECK(type_bridge_plan_step_sort(p, step, &key, &direction, 1, &step));
+    CHECK(READ(TYPE_BRIDGE_PLAN_STEP_ROWS));
+    CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+    if (count != 1) fprintf(stderr, "sort returned %zu rows, expected L alone\n", count);
+    EXPECT(count == 1);
+    const tree_person_plan_view_t *value;
+    CHECK(tree_person_at(rows, 0, 0, &value, &diagnostics));
+    EXPECT(value->kind == tree_lead_model.ordinal && strcmp(value->value.lead.code, "L") == 0);
+  } else if (strcmp(scenario, "list_sort") == 0) {
+    uint32_t key, direction = TYPE_BRIDGE_PLAN_STEP_ASCENDING;
+    CHECK(type_bridge_plan_string_step_value(p, tree_person_plan_tag(p, person), &key));
     CHECK(type_bridge_plan_step_sort(p, step, &key, &direction, 1, &step));
     CHECK(READ(TYPE_BRIDGE_PLAN_STEP_ROWS));
     CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));

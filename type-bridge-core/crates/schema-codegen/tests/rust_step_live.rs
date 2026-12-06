@@ -402,10 +402,13 @@ async fn main() -> type_bridge::Result<()> {
                 let call = qualifying_score(&letter, letter.score());
                 assert_eq!(db.read(select((call,))).await?, [(Some(10),)]);
             }
-            Some("optional-sort") => {
+            Some("sort-binds-its-key") => {
+                // A sort binds its key as TypeQL's `has`: p2, without a
+                // balance, is not a row after it.
                 db.write(Person::insert("p1", ["t1"]).balance(Decimal::try_new("1").unwrap())).await?;
                 db.write(Person::insert("p2", ["t2"])).await?;
-                assert_eq!(db.read(Person::all().sort(Person::BALANCE)).await?.len(), 2);
+                assert_eq!(db.read(Person::all()).await?.len(), 2);
+                assert_eq!(db.read(Person::all().sort(Person::BALANCE)).await?.len(), 1);
             }
             Some("multiple-sort") => {
                 let error = Person::all().sort(Person::TAG).explain().expect_err("tag is multi-valued");
@@ -538,8 +541,8 @@ fn abstract_write_models() {
 
 #[test]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
-fn optional_sort() {
-    run_consumer(&["optional-sort"]);
+fn a_sort_drops_a_person_without_its_key() {
+    run_consumer(&["sort-binds-its-key"]);
 }
 
 #[test]
