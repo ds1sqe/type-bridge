@@ -415,6 +415,10 @@ pub enum Column {
 
 #[derive(Clone, Debug)]
 enum Stage {
+    /// TypeQL's `select`: every row, with only these columns' handles.
+    Select(Vec<Column>),
+    /// TypeQL's `distinct`.
+    Distinct,
     Sort(Vec<(Value, OrderDirection)>),
     Offset(u64),
     Limit(u64),
@@ -478,11 +482,14 @@ struct StepNode {
     /// A `first` or `one` that another step follows: refused, since the
     /// narrowing would be lost.
     narrowed_early: bool,
-    /// The step is a result (a count, exists, reduce or select), and one
-    /// that another step follows: refused, since only the last step
-    /// decides the result.
+    /// The step is a result (a count, exists or reduce), and one that
+    /// another step follows: refused, since only the last step decides the
+    /// result.
     is_result: bool,
     result_early: bool,
+    /// The `select` stage that is the answer: only a window follows it, so
+    /// the answer's columns stand for it.
+    answer_select: Option<usize>,
 }
 
 impl Shape {
@@ -545,6 +552,7 @@ impl Step {
             narrowed_early: false,
             is_result: false,
             result_early: false,
+            answer_select: None,
         }))
     }
 
@@ -554,6 +562,7 @@ impl Step {
         let node = Arc::get_mut(&mut step.0).expect("a fresh step");
         node.result_early |= self.0.is_result;
         node.is_result = is_result;
+        node.answer_select = None;
         step
     }
 
@@ -562,6 +571,11 @@ impl Step {
     }
 
     fn narrowed(&self, stage: Option<Stage>, shape: Shape, narrow: Narrow) -> Self {
+        let answer_select = self.0.answer_select.filter(|_| {
+            stage.as_ref().is_none_or(|stage| {
+                matches!(stage, Stage::Sort(_) | Stage::Offset(_) | Stage::Limit(_))
+            })
+        });
         let mut stages = self.0.stages.clone();
         stages.extend(stage);
         let mut mentions = self.0.mentions.clone();
@@ -579,7 +593,16 @@ impl Step {
             narrowed_early: self.0.narrowed_early || self.0.narrow != Narrow::All,
             is_result: self.0.is_result,
             result_early: self.0.result_early,
+            answer_select,
         }))
+    }
+
+    /// Remove equal rows (TypeQL `distinct`): rows are equal when every
+    /// handle in scope is, or, after a [`select`], every selected handle.
+    /// It can follow any step, a write too.
+    #[must_use]
+    pub fn distinct(&self) -> Self {
+        self.then(Some(Stage::Distinct), self.0.shape.clone())
     }
 
     /// Order by single-valued terms, with row IIDs breaking ties. Absent values sort first ascending.
@@ -779,11 +802,17 @@ fn create(
     (step, thing)
 }
 
-/// Select one or more columns as a tuple per row.
+/// Select one or more columns (TypeQL `select`): every row, with only
+/// these columns. As the last step, with nothing but a window after it, the
+/// columns are the answer, a tuple per row. Before another step (or
+/// [`Step::distinct`]) the later steps see only the selected handles, and
+/// [`Step::distinct`] then removes rows equal on them.
 #[must_use]
 pub fn select(columns: Vec<Column>) -> Step {
-    let mut step = Step::new(vec![], Shape::Rows(columns));
-    Arc::get_mut(&mut step.0).expect("a fresh step").is_result = true;
+    let mut step = Step::new(vec![Stage::Select(columns.clone())], Shape::Rows(columns));
+    Arc::get_mut(&mut step.0)
+        .expect("a fresh step")
+        .answer_select = Some(0);
     step
 }
 
@@ -803,6 +832,7 @@ pub fn cross(left: &Thing, right: &Thing) -> Step {
         narrowed_early: false,
         is_result: false,
         result_early: false,
+        answer_select: None,
     }))
 }
 
@@ -815,8 +845,10 @@ pub fn plan(steps: &[Step]) -> Step {
     let mut mentions = Vec::new();
     let mut narrowed_early = false;
     let mut result_early = false;
+    let mut answer_select = None;
     for (index, step) in steps.iter().enumerate() {
         let start = stages.len();
+        answer_select = step.0.answer_select.map(|i| start + i);
         stages.extend(step.0.stages.iter().cloned());
         crosses.extend(step.0.crosses.iter().cloned());
         mentions.extend(step.0.mentions.iter().map(|(i, t)| (start + i, t.clone())));
@@ -855,6 +887,7 @@ pub fn plan(steps: &[Step]) -> Step {
         narrowed_early,
         is_result: steps.last().is_some_and(|step| step.0.is_result),
         result_early,
+        answer_select,
     }))
 }
 
@@ -1103,7 +1136,12 @@ fn write_inputs(stage: &Stage) -> Vec<Thing> {
         Stage::Link {
             relation, player, ..
         } => things.extend([relation.clone(), player.clone()]),
-        Stage::Sort(_) | Stage::Offset(_) | Stage::Limit(_) | Stage::CreateRows { .. } => {}
+        Stage::Select(_)
+        | Stage::Distinct
+        | Stage::Sort(_)
+        | Stage::Offset(_)
+        | Stage::Limit(_)
+        | Stage::CreateRows { .. } => {}
     }
     things
 }
@@ -1751,7 +1789,7 @@ impl Step {
         if node.result_early {
             return Err(Diagnostic::new(
                 ErrorCode::QUERY_PLAN_STEP_RESULT_EARLY,
-                "a count, exists, reduce or select decides the result only as the last step of a plan",
+                "a count, exists or reduce decides the result only as the last step of a plan",
             ));
         }
         check_reads_after_delete(node)?;
@@ -1831,7 +1869,12 @@ impl Step {
                     }
                 });
             }
-            if pending.is_empty() && node.is_result && matches!(node.shape, Shape::Rows(_)) {
+            if pending.is_empty()
+                && node
+                    .stages
+                    .iter()
+                    .any(|stage| matches!(stage, Stage::Select(_)))
+            {
                 let code = ErrorCode::QUERY_PLAN_STEP_REQUIRED_THING;
                 return Err(Diagnostic::new(code, code.message()));
             }
@@ -1930,6 +1973,25 @@ impl Step {
         let mut windowed = false;
         for (index, stage) in node.stages.iter().enumerate() {
             match stage {
+                Stage::Select(_) if node.answer_select == Some(index) => {}
+                Stage::Select(columns) => {
+                    let mut selected = Vec::with_capacity(columns.len());
+                    for column in columns {
+                        selected.push(match column {
+                            Column::Model(thing)
+                            | Column::Optional(thing)
+                            | Column::Collect(thing) => flatten.thing(thing)?,
+                            Column::Value(value) => binding_of(
+                                flatten.operand(value)?,
+                                "a selected value must read a thing",
+                            )?,
+                        });
+                    }
+                    flatten.builder.select(selected);
+                }
+                Stage::Distinct => {
+                    flatten.builder.distinct();
+                }
                 Stage::Sort(terms) => flatten.sort(terms)?,
                 Stage::Offset(rows) => {
                     flatten.builder.offset(*rows);
@@ -2262,7 +2324,16 @@ impl Reads {
             Stage::Link {
                 relation, player, ..
             } => reads.things.extend([relation.clone(), player.clone()]),
-            Stage::Limit(_) | Stage::Offset(_) => {}
+            // A selected value is bound in the match, as a write's input.
+            Stage::Select(columns) => {
+                reads
+                    .values
+                    .extend(columns.iter().filter_map(|column| match column {
+                        Column::Value(value) => Some((value.clone(), FieldRead::Required)),
+                        _ => None,
+                    }))
+            }
+            Stage::Distinct | Stage::Limit(_) | Stage::Offset(_) => {}
             Stage::CreateRows { .. } => unreachable!("standalone rows"),
         }
         reads
@@ -2271,7 +2342,14 @@ impl Reads {
 
 impl Stage {
     fn writes(&self) -> bool {
-        !matches!(self, Stage::Sort(_) | Stage::Limit(_) | Stage::Offset(_))
+        !matches!(
+            self,
+            Stage::Select(_)
+                | Stage::Distinct
+                | Stage::Sort(_)
+                | Stage::Limit(_)
+                | Stage::Offset(_)
+        )
     }
 }
 
@@ -2282,7 +2360,13 @@ impl Flatten {
     fn bind_reads(&mut self, node: &StepNode) -> Result<(), Diagnostic> {
         self.builder.end_step_conditions();
         let reads: Vec<Reads> = std::iter::once(Reads::result(&node.shape))
-            .chain(node.stages.iter().map(Reads::stage))
+            .chain(
+                node.stages
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| node.answer_select != Some(*index))
+                    .map(|(_, stage)| Reads::stage(stage)),
+            )
             .collect();
         let matched = |thing: &Thing| matches!(thing.root.as_ref(), Root::Matched { .. });
         // A literal write value is a `let` on a matched thing's row.

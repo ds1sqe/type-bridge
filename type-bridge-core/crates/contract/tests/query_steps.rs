@@ -1235,6 +1235,25 @@ fn a_reduce_counts_the_rows_of_the_step_it_reduces() {
             built.pipeline()
         );
     }
+    // Per account, counted once per purchase: `select` the purchase and
+    // its buyer, `distinct`, then group by the buyer's id, which a match
+    // after the `select` reads.
+    let per_purchase = plan(&[
+        paid.step(),
+        select(vec![
+            Column::Model(paid.clone()),
+            Column::Model(account.clone()),
+        ])
+        .distinct(),
+    ])
+    .reduce(
+        vec![account.field(attribute("id"))],
+        vec![(Reducer::Count, None)],
+    );
+    assert_eq!(
+        stage_kinds(&build(&per_purchase)),
+        ["match", "select", "distinct", "match", "reduce"]
+    );
 }
 
 #[test]
@@ -1258,17 +1277,7 @@ fn a_write_runs_once_per_row_of_its_match() {
             .set(vec![(owns(entity("account"), "balance"), long(0))])
             .count(),
     );
-    let kinds = built
-        .pipeline()
-        .iter()
-        .map(|stage| match stage {
-            Stage::Match { .. } => "match",
-            Stage::Select { .. } => "select",
-            Stage::Distinct => "distinct",
-            Stage::Update { .. } => "update",
-            _ => "other",
-        })
-        .collect::<Vec<_>>();
+    let kinds = stage_kinds(&built);
     assert_eq!(&kinds[..2], ["match", "update"], "{kinds:?}");
 }
 
@@ -1305,13 +1314,125 @@ fn a_result_before_another_step_is_refused() {
                 .reduce(vec![], vec![(Reducer::Sum, Some(stock()))]),
             item.step(),
         ]),
-        plan(&[select(vec![Column::Model(item.clone())]), account.step()]),
         item.step()
             .count()
             .set(&item, vec![(owns(entity("item"), "stock"), long(1))]),
     ] {
         assert_eq!(refusal(&step), "query_plan_step_result_early");
     }
+}
+
+/// The shop cast: Pen 2, Mug 5, Coke 19. Items dearer than some cheap item
+/// (under 10) are the rows (Mug, Pen), (Coke, Pen), (Coke, Mug).
+fn dearer_than_cheap() -> (Thing, Thing) {
+    let cheap = Thing::exact(entity("item"));
+    let cheap = cheap.and(
+        cheap
+            .field(attribute("price"))
+            .compare(ValueComparator::Less, &long(10)),
+    );
+    let dearer = Thing::exact(entity("item"));
+    let dearer = dearer.and(
+        dearer
+            .field(attribute("price"))
+            .compare(ValueComparator::Greater, &cheap.field(attribute("price"))),
+    );
+    (cheap, dearer)
+}
+
+fn stage_kinds(plan: &QueryPlan) -> Vec<&'static str> {
+    plan.pipeline()
+        .iter()
+        .map(|stage| match stage {
+            Stage::Match { .. } => "match",
+            Stage::Select { .. } => "select",
+            Stage::Distinct => "distinct",
+            Stage::Insert { .. } => "insert",
+            Stage::Update { .. } => "update",
+            Stage::Sort { .. } => "sort",
+            Stage::Limit { .. } => "limit",
+            Stage::Reduce { .. } => "reduce",
+            _ => "other",
+        })
+        .collect()
+}
+
+/// `select` keeps every row and only the handles it names; `distinct` then
+/// removes rows equal on them. Each is recorded where the caller wrote it,
+/// and nowhere else.
+#[test]
+fn select_and_distinct_are_recorded_where_they_are_written() {
+    let (cheap, dearer) = dearer_than_cheap();
+    let per_item = || select(vec![Column::Model(dearer.clone())]);
+    let (purchase, _) = insert(purchase_type(), vec![], vec![(item_role(), dearer.clone())]);
+    let selected = |plan: &QueryPlan| {
+        plan.pipeline()
+            .iter()
+            .filter_map(|stage| match stage {
+                Stage::Select { bindings } => Some(bindings.len()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // A read answers a model per row; `distinct` after it compares whole
+    // rows, cheap item included.
+    assert_eq!(
+        stage_kinds(&build(&dearer.step())),
+        ["match", "sort", "limit"]
+    );
+    assert_eq!(
+        stage_kinds(&build(&dearer.step().distinct())),
+        ["match", "distinct", "sort", "limit"]
+    );
+    // After a `select` of the dearer item, a row per item.
+    let items = build(&plan(&[dearer.step(), per_item().distinct()]));
+    assert_eq!(
+        stage_kinds(&items),
+        ["match", "select", "distinct", "sort", "limit"]
+    );
+    // It keeps the dearer item, and its IID that orders the window.
+    assert_eq!(selected(&items), [2]);
+    assert_eq!(
+        stage_kinds(&build(
+            &plan(&[dearer.step(), per_item().distinct()]).count()
+        )),
+        ["match", "select", "distinct"]
+    );
+    // A `select` before a write keeps every row: a purchase per row.
+    let per_row = build(&plan(&[dearer.step(), per_item(), purchase.clone()]));
+    assert_eq!(stage_kinds(&per_row), ["match", "select", "insert"]);
+    assert_eq!(selected(&per_row), [1]);
+    // With `distinct`, a purchase per item.
+    assert_eq!(
+        stage_kinds(&build(&plan(&[
+            dearer.step(),
+            per_item().distinct(),
+            purchase.clone()
+        ]))),
+        ["match", "select", "distinct", "insert"]
+    );
+    // After a write: the inserted rows, each one distinct.
+    assert_eq!(
+        stage_kinds(&build(&plan(&[dearer.step(), purchase.distinct()]))),
+        ["match", "insert", "distinct"]
+    );
+    // As the answer, `select` is the answer's columns: no stage of its own.
+    assert_eq!(
+        stage_kinds(&build(&plan(&[dearer.step(), per_item()]))),
+        ["match", "sort", "limit"]
+    );
+    // A later step that reads a handle the `select` dropped is refused by
+    // the plan's scope: as the answer, or as a write's player.
+    assert_eq!(
+        refusal(&plan(&[dearer.step(), per_item(), cheap.step()])),
+        "query_plan_output_not_visible"
+    );
+    let (cheap_purchase, _) = insert(purchase_type(), vec![], vec![(item_role(), cheap)]);
+    assert_eq!(
+        refusal(&plan(&[dearer.step(), per_item(), cheap_purchase])),
+        "query_plan_write_unbound_target"
+    );
 }
 
 #[test]

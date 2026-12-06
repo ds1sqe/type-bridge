@@ -4,7 +4,7 @@ use futures::FutureExt;
 use serde_json::{Value as Json, json};
 use type_bridge_contract::{
     fingerprint::SemanticProfileId,
-    id::{AttributeId, TypeId, TypeKind},
+    id::{AttributeId, RoleId, TypeId, TypeKind},
     projection::{BindingTarget, ProjectionConfig, ProjectionHandler},
     query_plan::OrderDirection,
     query_steps::{Column, Step, Thing, select},
@@ -188,7 +188,23 @@ async fn each_route(check: impl AsyncFn(&Route<'_>)) {
 }
 
 async fn each_route_with_schema(define: &str, check: impl AsyncFn(&Route<'_>)) {
-    let docs = SchemaDocumentSet::parse([(DocumentId::new("family.yaml").unwrap(), YAML)]).unwrap();
+    each_route_in(
+        (YAML, define),
+        ("match $p isa party; delete $p;", SEED),
+        check,
+    )
+    .await;
+}
+
+/// Run `check` directly and through the proxy, on a database of the
+/// `(yaml, define)` schema, emptied and seeded by `(reset, seed)` before
+/// each route.
+async fn each_route_in(
+    (yaml, define): (&str, &str),
+    (reset, seed): (&str, &str),
+    check: impl AsyncFn(&Route<'_>),
+) {
+    let docs = SchemaDocumentSet::parse([(DocumentId::new("family.yaml").unwrap(), yaml)]).unwrap();
     let declared = normalize_documents(&docs).unwrap();
     let resolved = resolve(
         &declared,
@@ -234,10 +250,8 @@ async fn each_route_with_schema(define: &str, check: impl AsyncFn(&Route<'_>)) {
         )
         .await;
         for route in [None, Some(&proxy)] {
-            db.execute_raw("match $p isa party; delete $p;", TxType::Write)
-                .await
-                .unwrap();
-            db.execute_raw(SEED, TxType::Write).await.unwrap();
+            db.execute_raw(reset, TxType::Write).await.unwrap();
+            db.execute_raw(seed, TxType::Write).await.unwrap();
             check(&Route {
                 db: &db,
                 proxy: route,
@@ -1716,5 +1730,220 @@ async fn step_put_answers_each_matched_or_inserted_thing_once() {
         assert_eq!(write(overlapping).await, all);
         assert_eq!(stored().await, all);
     })
+    .await;
+}
+
+/// The shop cast: Pen 2, Mug 5, Coke 19. Items dearer than some cheap item
+/// (under 10) are the rows (Mug, Pen), (Coke, Pen), (Coke, Mug): three
+/// rows, two items. Accounts a1, a2 and b1 have orders, a2 two of them.
+const SHOP_YAML: &str = "format: typebridge.schema/v2
+attributes:
+  name: {value: string}
+  price: {value: integer}
+  code: {value: string}
+entities:
+  item: {owns: {name: {key: true}, price: {}}}
+  account: {owns: {code: {key: true}}}
+relations:
+  restock-note: {relates: {noted: {}}}
+  order: {relates: {buyer: {}}}
+  holding: {relates: {held: {}}}
+plays:
+  item: {restock-note: [noted]}
+  account: {order: [buyer], holding: [held]}
+";
+const SHOP_DEFINE: &str = "define attribute name, value string; attribute price, value integer;
+attribute code, value string;
+entity item, owns name @key, owns price, plays restock-note:noted;
+entity account, owns code @key, plays order:buyer, plays holding:held;
+relation restock-note, relates noted; relation order, relates buyer; relation holding, relates held;";
+const SHOP_RESET: &str = "match { $x isa item; } or { $x isa account; } or { $x isa restock-note; }
+or { $x isa order; } or { $x isa holding; }; delete $x;";
+const SHOP_SEED: &str = r#"insert $pen isa item, has name "Pen", has price 2;
+$mug isa item, has name "Mug", has price 5; $coke isa item, has name "Coke", has price 19;
+$a0 isa account, has code "a0"; $a1 isa account, has code "a1";
+$a2 isa account, has code "a2"; $b1 isa account, has code "b1";
+$o1 isa order, links (buyer: $a1); $o2 isa order, links (buyer: $a2);
+$o3 isa order, links (buyer: $a2); $o4 isa order, links (buyer: $b1);"#;
+
+fn dearer_item() -> Thing {
+    use type_bridge_contract::{
+        migration_assertion::ValueComparator::{Greater, Less},
+        query_steps::Value,
+        value::CanonicalValue,
+    };
+    let price = attr("price");
+    let cheap = Thing::exact(ty("item"));
+    let cheap = cheap.and(
+        cheap
+            .field(price.clone())
+            .compare(Less, &Value::literal(CanonicalValue::Long(10))),
+    );
+    let dearer = Thing::exact(ty("item"));
+    dearer.and(
+        dearer
+            .field(price.clone())
+            .compare(Greater, &cheap.field(price)),
+    )
+}
+
+impl Route<'_> {
+    /// The statement's TypeQL, as `explain` renders it.
+    fn typeql(&self, step: &Step) -> String {
+        StepProgram::new(
+            self.installed.shared_match_registry().unwrap(),
+            step.record().unwrap(),
+        )
+        .unwrap()
+        .explain()
+        .unwrap()
+        .text()
+    }
+}
+
+/// The item names a model read answers, one per row, sorted.
+fn item_names(answer: &Json) -> Vec<String> {
+    let mut names = answer["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            row[0].as_array().unwrap()[3..]
+                .iter()
+                .find_map(|cell| cell.as_str().filter(|s| ["Pen", "Mug", "Coke"].contains(s)))
+                .unwrap()
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+/// How often the TypeQL selects and deduplicates.
+fn selects_and_distincts(typeql: &str) -> (usize, usize) {
+    (
+        typeql.matches("select $").count(),
+        typeql.matches("distinct;").count(),
+    )
+}
+
+/// A read of the dearer items answers a model per row, Coke twice; with
+/// `select` and `distinct` written before the answer, each item once. The
+/// TypeQL has exactly the `select` and `distinct` written, besides the
+/// answer's own `select` of its columns.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn select_and_distinct_answer_each_dearer_item_once() {
+    use type_bridge_contract::query_steps::plan;
+    each_route_in(
+        (SHOP_YAML, SHOP_DEFINE),
+        (SHOP_RESET, SHOP_SEED),
+        async |r| {
+            let dearer = dearer_item();
+            let read = TransactionKind::Read;
+            let per_row = dearer.step();
+            let per_item = plan(&[
+                dearer.step(),
+                select(vec![Column::Model(dearer.clone())]).distinct(),
+            ]);
+            let answer = "limit 100001; select $item;";
+            let typeql = r.typeql(&per_row);
+            assert!(typeql.contains(answer), "{typeql}");
+            assert_eq!(selects_and_distincts(&typeql), (1, 0), "{typeql}");
+            assert_eq!(
+                item_names(&r.run(per_row.clone(), read).await.unwrap()),
+                ["Coke", "Coke", "Mug"]
+            );
+            // The window orders by the selected item's IID.
+            let typeql = r.typeql(&per_item);
+            assert!(
+                typeql.contains("select $item, $item_iid; distinct; sort $item_iid asc;")
+                    && typeql.contains(answer),
+                "{typeql}"
+            );
+            assert_eq!(selects_and_distincts(&typeql), (2, 1), "{typeql}");
+            assert_eq!(
+                item_names(&r.run(per_item.clone(), read).await.unwrap()),
+                ["Coke", "Mug"]
+            );
+
+            let typeql = r.typeql(&per_row.count());
+            assert_eq!(selects_and_distincts(&typeql), (0, 0), "{typeql}");
+            assert_eq!(r.run(per_row.count(), read).await.unwrap()["value"], 3);
+            let typeql = r.typeql(&per_item.count());
+            assert!(
+                typeql.contains("select $item; distinct; reduce"),
+                "{typeql}"
+            );
+            assert_eq!(selects_and_distincts(&typeql), (1, 1), "{typeql}");
+            assert_eq!(r.run(per_item.count(), read).await.unwrap()["value"], 2);
+        },
+    )
+    .await;
+}
+
+/// A write runs once per row: a restock note per dearer row stores three,
+/// and a holding per account with an order stores four (a2 has two
+/// orders). With `select` and `distinct` before the insert, once per
+/// thing: two notes, three holdings.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn select_and_distinct_before_an_insert_write_once_per_thing() {
+    use type_bridge_contract::query_steps::{insert, plan};
+    each_route_in(
+        (SHOP_YAML, SHOP_DEFINE),
+        (SHOP_RESET, SHOP_SEED),
+        async |r| {
+            let dearer = dearer_item();
+            let (note, _) = insert(
+                TypeId::new(TypeKind::Relation, "restock-note").unwrap(),
+                vec![],
+                vec![(
+                    RoleId::new("restock-note", "noted").unwrap(),
+                    dearer.clone(),
+                )],
+            );
+            let account = Thing::exact(ty("account"));
+            let order = Thing::exact(TypeId::new(TypeKind::Relation, "order").unwrap());
+            let order = order.and(order.links(RoleId::new("order", "buyer").unwrap(), &account));
+            let (holding, _) = insert(
+                TypeId::new(TypeKind::Relation, "holding").unwrap(),
+                vec![],
+                vec![(RoleId::new("holding", "held").unwrap(), account.clone())],
+            );
+            let once = |thing: &Thing| select(vec![Column::Model(thing.clone())]).distinct();
+            let notes = "match $n isa restock-note; select $n;";
+            let holdings = "match $h isa holding; select $h;";
+            let mut stored = (0, 0);
+            for (steps, written, typeql) in [
+                (vec![dearer.step(), note.clone()], (3, 0), None),
+                (
+                    vec![dearer.step(), once(&dearer), note.clone()],
+                    (2, 0),
+                    Some("select $item; distinct; insert $restock_note"),
+                ),
+                (vec![order.step(), holding.clone()], (0, 4), None),
+                (
+                    vec![order.step(), once(&account), holding.clone()],
+                    (0, 3),
+                    Some("select $account; distinct; insert $holding"),
+                ),
+            ] {
+                let step = plan(&steps).count();
+                let text = r.typeql(&step);
+                let expected = typeql.map_or((0, 0), |written| {
+                    assert!(text.contains(written), "{text}");
+                    (1, 1)
+                });
+                assert_eq!(selects_and_distincts(&text), expected, "{text}");
+                let rows = written.0 + written.1;
+                let answer = r.run(step, TransactionKind::Write).await.unwrap();
+                assert_eq!(answer["value"], rows, "{text}");
+                stored = (stored.0 + written.0, stored.1 + written.1);
+                assert_eq!(super::row_count(r.db, notes).await, stored.0);
+                assert_eq!(super::row_count(r.db, holdings).await, stored.1);
+            }
+        },
+    )
     .await;
 }

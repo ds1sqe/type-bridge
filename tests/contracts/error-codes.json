@@ -8278,7 +8278,7 @@
     {
       "category": "invalid_plan",
       "code": "query_plan_step_result_early",
-      "message": "a count, exists, reduce or select decides the result only as the last step of a plan"
+      "message": "a count, exists or reduce decides the result only as the last step of a plan"
     },
     {
       "category": "invalid_plan",

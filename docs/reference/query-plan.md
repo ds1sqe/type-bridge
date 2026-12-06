@@ -792,9 +792,18 @@ plan like any other:
 - A `Step` is a stage or the result a statement ends with: `sort`,
   `offset`, `limit`, `set`, `unset` (field deletes that keep the thing;
   the SDKs spell it `set(field=None)`), `delete`, `link` (or unlink),
-  `insert`, `put`, `select`, `cross`, `first`, `one`, `count`, `exists` and
-  `reduce`. `plan(steps)` joins steps: their stages run in order and the
-  last step is the result.
+  `insert`, `put`, `select`, `cross`, `first`, `one`, `count`, `exists`,
+  `distinct` and `reduce`. `plan(steps)` joins steps: their stages run in
+  order and the last step is the result.
+- `select(columns)` with nothing but a window after it is the answer's
+  columns. Before another step, or `distinct`, it is TypeQL's `select`: it
+  keeps every row and only the named handles, and later steps see only
+  those. `step.distinct()` is TypeQL's `distinct`: it removes equal rows,
+  equal on every handle in scope or, after a `select`, on the selected
+  ones. It can follow any step, a write too. Items dearer than some cheap
+  item are three rows over two items: `plan([dearer.step(),
+  select([dearer]).distinct()])` answers each item once, and a count after
+  it counts 2.
 - `insert_many(type, rows)` and `put_many(type, rows)` take rows of literal
   fields. Inserts answer one model per input row in order. Puts answer each
   distinct matched or inserted model once. Both run one statement per field
@@ -869,8 +878,8 @@ match, before the writes, so a value reading a field of a thing an earlier
 step inserts is `query_plan_step_not_created`; pass the value that was
 written.
 
-Only the last step decides the result: a count, exists, reduce or select
-before another step is refused (`query_plan_step_result_early`). A
+Only the last step decides the result: a count, exists or reduce before
+another step is refused (`query_plan_step_result_early`). A
 refinement read only inside a `not`, an `any` branch or an optional
 column joins the scope that matches its thing, as the union rule says; a
 refinement of a thing matched in an enclosing `not` or `any` but read in
