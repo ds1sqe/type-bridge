@@ -8,7 +8,7 @@
  * and links it back, reads the buyer once with both lines collected,
  * refuses reading both lines through handles derived with one item,
  * reads item I1 and a missing key by key (rows, ONE, FIRST), inserts
- * literal accounts (rows, ONE, and behind a match of every account), and
+ * literal accounts (rows, ONE, and behind a match of account A1), and
  * checks that a read refuses a write. Directly, every statement sent appears in the explanation. Every
  * owner is released on every path, so the sanitizers see no leak. */
 #include <shop/models.h>
@@ -515,20 +515,21 @@ int main(int argc, char **argv) {
     }
   }
   /* A literal insert answers TypeDB's rows: ROWS a list of one account,
-   * ONE the account. Behind a match of every account it runs once: a list
-   * of one account, and one stored. */
+   * ONE the account. A write runs once per row of its match: behind a
+   * match of account A1 it runs once, a list of one account, and one
+   * stored. */
   {
     static const char *const keys[3] = {"A3", "A4", "A5"};
     const uint32_t answers[3] = {TYPE_BRIDGE_PLAN_STEP_ROWS, TYPE_BRIDGE_PLAN_STEP_ONE,
                                  TYPE_BRIDGE_PLAN_STEP_ROWS};
     for (index = 0; index < 3; ++index) {
-      shop_account_handle_t every, created;
+      shop_account_handle_t buyer_a1, created;
       const shop_account_plan_view_t *account = NULL;
       tb_step_t steps[2];
       size_t n = 0;
       if (index == 2) {
-        CHECK(shop_account_all(p, &every));
-        CHECK(shop_account_rows(p, every, &steps[n++]));
+        CHECK(shop_account_get(p, "A1", &buyer_a1));
+        CHECK(shop_account_rows(p, buyer_a1, &steps[n++]));
       }
       CHECK(shop_account_insert(p, &(shop_account_values_t){.account_id = keys[index]},
                                 &steps[n++], &created));
