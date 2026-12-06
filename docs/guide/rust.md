@@ -229,8 +229,8 @@ let rows: Vec<(Person, Option<i64>)> = db.read(select((&matches, score))).await?
 
 Only a single required built-in scalar result has a step callable.
 Functions with an attribute-typed parameter or a thing, tuple or stream result have no step callable.
-Compare a call in the root conjunction. A function result used as
-the value of `set` reports `query_plan_step_write_multiplies`.
+Compare a call in the root conjunction. A function result can be the
+value of `set`.
 
 An insert column is selected inside a `plan((..))` that inserts it first,
 and using the selection as a standalone plan is a compile error. A joined

@@ -56,8 +56,8 @@ fn main() {
     explained(&person.clone().where_(score.clone().gt(1).and(Person::SCORE.gt(0))));
     let disjunction = person.clone().where_(Person::SCORE.gt(0).or(score.clone().eq(1)));
     assert_eq!(disjunction.explain().unwrap_err().code().as_str(), "query_plan_function_in_negation");
-    let write = person.set(Person::SCORE, score);
-    assert_eq!(write.explain().unwrap_err().code().as_str(), "query_plan_step_write_multiplies");
+    // TypeDB accepts a schema function in a write's value (verdict A01).
+    explained(&person.set(Person::SCORE, score));
     let clear = person.set(Person::NICKNAME, None);
     let _: PhantomData<Vec<Person>> = out(&clear);
     explained(&clear);

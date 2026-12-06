@@ -28,14 +28,9 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
     let mut refuse = |point, code| {
         rules.insert((point, code));
     };
-    let split = "query_plan_step_write_multiplies";
     // 14.1: a select needs a required thing to supply its rows.
     if s.writes.is_empty() && s.sources.is_empty() && matches!(s.answer, spec::Answer::Columns(_)) {
         refuse("14.1", "query_plan_step_required_thing");
-    }
-    // 13.1: windows belong before all writes or after all writes.
-    if c.window == Window::Between {
-        refuse("13.1", split);
     }
     for v in &s.sources {
         if v.pin(c) == Pin::NonKey && schema::cardinality(v.ty(), "price") != Some(Cardinality::Key)
@@ -49,78 +44,16 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
     };
     let outputs = s.answer.values();
     let models = s.answer.models();
-    let mut earlier = BTreeSet::<Field>::new();
-    let mut created = BTreeSet::new();
     let mut deleted = BTreeSet::new();
-    let mut shared = None;
-    let mut once = false;
-    let distinct = |a: Var, b: Var| {
-        (!schema::is_a(a.ty(), b.ty()) && !schema::is_a(b.ty(), a.ty()))
-            || a.key_literal(c)
-                .zip(b.key_literal(c))
-                .is_some_and(|(x, y)| x != y)
-    };
-    let overlaps = |a: Field, b: Field| a.1 == b.1 && !distinct(a.0, b.0);
     let multi = |f: Field| schema::cardinality(f.0.ty(), f.1) == Some(Cardinality::Many);
     for i in 0..=s.writes.len() {
         let stage = s.writes.get(i);
-        let mut reads = Vec::new();
-        for (_, condition) in s.conditions.iter().filter(|(pos, _)| *pos == i) {
-            // A later condition cannot inspect a schema function's hidden field reads.
-            if i > 0 && matches!(condition, Condition::Greater(_, v) if v.input_fields().is_none())
-            {
-                refuse("13.3", split);
-            }
-            reads.extend(condition.fields());
-        }
         let mut values = Vec::new();
         if i == 0 {
             values.extend(s.before.values());
         }
         if let Some(w) = stage {
-            // 13.2: every nonempty unpinned tuple is the same; once-only stages come last.
-            let tuple: BTreeSet<_> = w
-                .sources()
-                .into_iter()
-                .filter(|v| v.pin(c) == Pin::All)
-                .collect();
-            if tuple.is_empty() {
-                once = true;
-            } else if once
-                || shared
-                    .replace(tuple.clone())
-                    .is_some_and(|old| old != tuple)
-            {
-                refuse("13.2", split);
-            }
-            if let Some(value) = w.value() {
-                values.push(value);
-                // 13.3: a set's input is single for its target.
-                if let Write::Set(target, _) = w
-                    && value
-                        .owners()
-                        .iter()
-                        .any(|&v| v != target.0 && v.pin(c) == Pin::All)
-                {
-                    refuse("13.3", split);
-                }
-            }
-            // 13.4: a terminal clear cannot erase a set on a possible common owner.
-            if let Write::Clear(field) = w
-                && s.writes[..i]
-                    .iter()
-                    .any(|prior| matches!(prior, Write::Set(set, _) if overlaps(*set, *field)))
-            {
-                refuse("13.4", split);
-            }
-            // 13.4: put stands alone and answers only its writes; clears/unlinks finish a write.
-            if matches!(w, Write::Create { put: true, .. })
-                && (s.writes.len() != 1 || models.iter().any(|v| *v != w.result()))
-                || matches!(w, Write::Clear(_) | Write::Link { unlink: true, .. })
-                    && i + 1 < s.writes.len()
-            {
-                refuse("13.4", split);
-            }
+            values.extend(w.value());
         } else {
             values.extend(outputs.iter().copied());
             values.extend(s.after.values());
@@ -129,15 +62,10 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
             if multi_groups.len() > 1 {
                 refuse("14.5", "non_scalar_order_field");
             }
-            reads.extend(groups.iter().copied());
         }
         for v in values {
             // 13.3 and 14.5: write operands, sort terms, scalar columns and reducer arguments are single.
-            // 13.3: the inputs must prove what fields are read and how often.
             let Some(fields) = v.input_fields() else {
-                if stage.is_some() || i > 0 {
-                    refuse("13.3", split);
-                }
                 continue;
             };
             for f in fields {
@@ -146,39 +74,27 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
                 }
                 if multi(f) {
                     if stage.is_some() {
-                        refuse("13.3", split);
+                        refuse("13.3", "query_plan_step_write_multiplies");
                     } else {
                         refuse("14.5", "non_scalar_order_field");
                     }
                 }
-                reads.push(f);
             }
         }
-        // 13.3 and 14.3: include the fields in a condition at its first mention.
-        for f in reads {
-            if created.contains(&f.0) {
-                refuse("13.3", "query_plan_write_binding_not_fresh");
-            }
-            if earlier.iter().any(|e| overlaps(*e, f)) {
-                refuse("13.3", "query_plan_step_write_value");
-            }
-        }
-        if let Some(w) = stage {
-            earlier.extend(w.changed_field());
-            match w {
-                Write::Create { result, .. } => {
-                    created.insert(*result);
-                }
-                Write::Delete(v) => {
-                    deleted.insert(*v);
-                }
-                _ => {}
-            }
+        if let Some(Write::Delete(v)) = stage {
+            deleted.insert(*v);
         }
     }
-    // 13.5: writing statements have no exists answer.
+    // 13.4: a write answers the models it read back, not a value read before it.
+    if !s.writes.is_empty()
+        && matches!(&s.answer, spec::Answer::Columns(cols)
+            if cols.iter().any(|col| matches!(col, Column::Value(_))))
+    {
+        refuse("13.4", "query_plan_step_write_value");
+    }
+    // 13.5: a write plan answers its rows or their count, not exists.
     if !s.writes.is_empty() && matches!(s.answer, spec::Answer::Exists) {
-        refuse("13.5", split);
+        refuse("13.5", "query_plan_builder_write_operation");
     }
     if !deleted.is_empty() {
         // 14.9: the answer may not inspect a surviving row after deletion.
@@ -317,14 +233,6 @@ fn matches(c: &Case, s: &Statement, db: &Db) -> Vec<Row> {
             .filter_map(Write::value)
             .all(|v| scalar(db, c, r, v).is_some())
     });
-    // A condition witness is existential once the writing statement projects its input tuple.
-    if !s.writes.is_empty() {
-        for r in &mut rows {
-            r.remove(&Var::Gate);
-        }
-        let mut seen = BTreeSet::new();
-        rows.retain(|r| seen.insert(r.clone()));
-    }
     rows
 }
 fn window<'a>(rows: &mut Vec<Row>, s: &Slice, db: &Db, c: &Case, iid: &impl Fn(&Model) -> &'a str) {
@@ -359,25 +267,24 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
     let initial = seed();
     let mut db: Db = initial.iter().cloned().map(Some).collect();
     let mut rows = matches(c, &s, &db);
-    window(&mut rows, &s.before, &db, c, &iid);
+    // A window between writes is the statement's `before` slice, placed
+    // after its first write.
+    let between = c.window == Window::Between;
+    if !between {
+        window(&mut rows, &s.before, &db, c, &iid);
+    }
     let mut deleted = BTreeMap::new();
-    for w in &s.writes {
-        let mut seen = BTreeSet::new();
-        rows.retain_mut(|r| {
+    // A write value is bound in the match: it reads the database as matched.
+    let matched = db.clone();
+    for (i, w) in s.writes.iter().enumerate() {
+        // A put finds what was there before its stage, not what the same
+        // stage put for an earlier row.
+        let staged = db.clone();
+        for r in &mut rows {
             let val = w
                 .value()
-                .map(|v| scalar(&db, c, r, v).expect("guaranteed write input"));
-            let sources = w.sources();
-            let tuple = match w {
-                Write::Create {
-                    put: true, players, ..
-                } => players.iter().map(|(_, p)| r[p]).collect(),
-                _ => sources.iter().map(|p| r[p]).collect::<Vec<_>>(),
-            };
+                .map(|v| scalar(&matched, c, r, v).expect("guaranteed write input"));
             let put = matches!(w, Write::Create { put: true, .. });
-            if !seen.insert((tuple, if put { val } else { None })) {
-                return false;
-            }
             match w {
                 Write::Set(f, _) | Write::Clear(f) => match (db[r[&f.0]].as_mut().unwrap(), f.1) {
                     (Model::Item { stock, .. } | Model::Buyer { stock, .. }, "stock") => {
@@ -409,7 +316,7 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
                         }
                         _ => unreachable!(),
                     };
-                    let idx = db
+                    let idx = staged
                         .iter()
                         .position(|v| put && v.as_ref() == Some(&m))
                         .unwrap_or_else(|| {
@@ -420,7 +327,10 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
                 }
                 Write::Delete(v) => {
                     let idx = r[v];
-                    let m = db[idx].take().unwrap();
+                    // A thing in two rows is deleted once.
+                    let Some(m) = db[idx].take() else {
+                        continue;
+                    };
                     let id = numbers(&m, v.key().1)[0];
                     deleted.insert(idx, m);
                     for m in db.iter_mut().flatten() {
@@ -440,22 +350,31 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
                     };
                     if *unlink {
                         goods.retain(|n| *n != k);
-                    } else {
+                    } else if !goods.contains(&k) {
+                        // Linking a player the relation already has adds nothing.
                         goods.push(k);
                         goods.sort();
                     }
                 }
             }
-            true
-        });
-    }
-    if let Some(last) = s.writes.last() {
-        let mut cols = s.answer.models();
-        if cols.is_empty() {
-            cols.push(last.result());
         }
-        let mut seen = BTreeSet::new();
-        rows.retain(|r| seen.insert(cols.iter().map(|v| r[v]).collect::<Vec<_>>()));
+        if between && i == 0 {
+            window(&mut rows, &s.before, &db, c, &iid);
+        }
+    }
+    // Two sales with one ticket break its key: TypeDB fails the put.
+    let mut tickets = BTreeSet::new();
+    if db
+        .iter()
+        .flatten()
+        .any(|m| matches!(m, Model::Sale { ticket, .. } if !tickets.insert(*ticket)))
+    {
+        return Decision::Run(Observation {
+            state: initial,
+            removed_from_seed: vec![],
+            answer: Err("provider_operation_failed".into()),
+            committed: false,
+        });
     }
     window(&mut rows, &s.after, &db, c, &iid);
     if c.end == End::One && rows.len() != 1 {

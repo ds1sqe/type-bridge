@@ -117,8 +117,8 @@ fn purchase_steps_of(item: Thing, buyer: Thing) -> Vec<Step> {
 
 /// The same purchase recorded through the builder, every value bound in
 /// place: each comparison reads its own field binding, as typed reads
-/// record a predicate, the writes share theirs, and the writes run over
-/// the distinct matches of what they read.
+/// record a predicate, the writes share theirs, and each write runs once
+/// per row of the match.
 fn purchase_recording() -> QueryPlan {
     let binding = |binding| QueryOperand::Binding { binding };
     let sub = |left, right| Expr::Arith {
@@ -154,13 +154,9 @@ fn purchase_recording() -> QueryPlan {
         Site::new(buyer, "balance"),
         sub(binding(balance), binding(price)),
     );
-    // The insert's value is kept by a `let`, since the select drops
-    // parameters; each write runs once per distinct match of what the
-    // writes read.
+    // The insert's literal is a `let` on the matched row.
     let value = p.bind_value(Site::new(item, "purchase-id"), text("purchase-1"));
     let purchase_id = p.let_value(Site::new(item, "purchase-id"), Expr::Operand(value));
-    p.select(vec![item, buyer, taken, charged, purchase_id])
-        .distinct();
     p.update(item, owns(entity("item"), "stock"), binding(taken));
     p.update(buyer, owns(entity("account"), "balance"), binding(charged));
     let order = p.insert(purchase_type());
@@ -386,16 +382,10 @@ fn the_last_step_decides_the_result() {
     };
     let built = all.builder.build(&schema(), semantics()).unwrap();
     assert_eq!(limits(&built), vec![100_001]);
-    // Distinct rows of what it returns, ordered by IID, as a typed read.
+    // The match's rows, ordered by IID: the lowering adds no stage.
     assert!(matches!(
         built.pipeline(),
-        [
-            Stage::Match { .. },
-            Stage::Select { .. },
-            Stage::Distinct,
-            Stage::Sort { .. },
-            Stage::Limit { .. }
-        ]
+        [Stage::Match { .. }, Stage::Sort { .. }, Stage::Limit { .. }]
     ));
 
     let page = item
@@ -690,12 +680,7 @@ fn each_comparison_reads_its_own_value() {
 }
 
 #[test]
-fn an_insert_that_reads_no_matched_thing_runs_at_most_once() {
-    let item = Thing::get(
-        entity("item"),
-        attribute("item-id"),
-        Value::literal(text("I1")),
-    );
+fn an_insert_that_reads_no_matched_thing_runs_once_per_row() {
     let (record, _) = insert(
         entity("item"),
         vec![(
@@ -704,51 +689,38 @@ fn an_insert_that_reads_no_matched_thing_runs_at_most_once() {
         )],
         vec![],
     );
-    let recorded = plan(&[
-        item.set(vec![(owns(entity("item"), "stock"), long(0))]),
-        record.clone(),
-    ])
-    .record()
-    .unwrap();
-    // It runs once (the match is pinned by key) and answers the list of
-    // rows it made, not one model.
-    assert!(matches!(recorded.result, StepResult::Rows(_)));
-    recorded.builder.build(&schema(), semantics()).unwrap();
-    // Behind a match of every item it runs once, under `limit 1`, and
-    // still answers a list: one row, or none when nothing matched.
-    let every = plan(&[Thing::exact(entity("item")).step(), record])
-        .record()
-        .unwrap();
+    // Behind a match of every item it runs once per item row, as TypeDB
+    // runs an insert stage: no `limit` is added, and it answers a list.
+    let item = Thing::exact(entity("item"));
+    let every = plan(&[item.step(), record.clone()]).record().unwrap();
     assert!(matches!(every.result, StepResult::Rows(_)));
     let built = every.builder.build(&schema(), semantics()).unwrap();
     assert!(
-        built
-            .pipeline()
-            .iter()
-            .any(|stage| matches!(stage, Stage::Limit { rows: 1 })),
+        matches!(
+            built.pipeline(),
+            [Stage::Match { .. }, Stage::Insert { .. }]
+        ),
         "{:?}",
         built.pipeline()
     );
-}
-
-#[test]
-fn an_insert_that_reads_no_matched_thing_comes_after_what_reads_them() {
-    let item = Thing::exact(entity("item"));
-    let (record, _) = insert(
-        entity("item"),
-        vec![(
-            owns(entity("item"), "item-id"),
-            Value::literal(text("item-9")),
-        )],
-        vec![],
-    );
-    // A later step that reads the matched item would see only one row.
+    // A later step that reads the item sees every row the insert passed on.
     let later = plan(&[
         item.step(),
         record,
         item.set(vec![(owns(entity("item"), "stock"), long(0))]),
     ]);
-    assert_eq!(refusal(&later), "query_plan_step_write_multiplies");
+    assert!(
+        matches!(
+            build(&later).pipeline(),
+            [
+                Stage::Match { .. },
+                Stage::Insert { .. },
+                Stage::Update { .. }
+            ]
+        ),
+        "{:?}",
+        build(&later).pipeline()
+    );
 }
 
 #[test]
@@ -1242,44 +1214,33 @@ fn a_refinement_reached_only_inside_not_any_or_an_optional_keeps_its_conditions(
     assert!(links_role(&built, "item"), "links item was dropped");
 }
 
-fn selected(plan: &QueryPlan) -> Vec<TypeId> {
-    plan.pipeline()
-        .iter()
-        .find_map(|stage| match stage {
-            Stage::Select { bindings } => Some(bindings.clone()),
-            _ => None,
-        })
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|binding| {
-            plan.binding_types(binding)
-                .and_then(|types| types.iter().next().cloned())
-        })
-        .collect()
-}
-
 #[test]
 fn a_reduce_counts_the_rows_of_the_step_it_reduces() {
     let account = Thing::exact(entity("account"));
     let paid = Thing::exact(purchase_type());
     let paid = paid.and(paid.links(buyer_role(), &account));
-    // Purchases per account keep each purchase distinct.
-    let per_account = paid.step().reduce(
-        vec![account.field(attribute("id"))],
-        vec![(Reducer::Count, None)],
-    );
-    assert!(selected(&build(&per_account)).contains(&purchase_type()));
-    // A count and a count reduce of one step keep the same rows.
+    // A count and a count reduce of one step count every purchase row:
+    // the lowering adds no `select` or `distinct` before either.
     let buyers = plan(&[paid.step(), account.step()]);
-    assert_eq!(
-        selected(&build(&buyers.count())),
-        selected(&build(&buyers.reduce(vec![], vec![(Reducer::Count, None)])))
-    );
+    for built in [
+        build(&buyers.count()),
+        build(&buyers.reduce(vec![], vec![(Reducer::Count, None)])),
+    ] {
+        assert!(
+            !built
+                .pipeline()
+                .iter()
+                .any(|stage| matches!(stage, Stage::Select { .. } | Stage::Distinct)),
+            "{:?}",
+            built.pipeline()
+        );
+    }
 }
 
 #[test]
-fn a_write_runs_once_per_distinct_match_of_what_it_reads() {
-    // Two comparisons of one attribute would multiply the write's rows.
+fn a_write_runs_once_per_row_of_its_match() {
+    // Each comparison reads its own score value; the update runs on every
+    // row the match answers, with no `select` or `distinct` before it.
     let account = Thing::exact(entity("account"));
     let scored = account
         .and(
@@ -1301,14 +1262,14 @@ fn a_write_runs_once_per_distinct_match_of_what_it_reads() {
         .pipeline()
         .iter()
         .map(|stage| match stage {
+            Stage::Match { .. } => "match",
             Stage::Select { .. } => "select",
             Stage::Distinct => "distinct",
             Stage::Update { .. } => "update",
             _ => "other",
         })
         .collect::<Vec<_>>();
-    assert_eq!(&kinds[1..4], ["select", "distinct", "update"], "{kinds:?}");
-    assert_eq!(selected(&built), vec![entity("account")]);
+    assert_eq!(&kinds[..2], ["match", "update"], "{kinds:?}");
 }
 
 #[test]
@@ -1381,62 +1342,6 @@ fn an_insert_of_created_players_only_answers_its_rows() {
     );
     let shape = plan(&[account, item, order]).record().unwrap().result;
     assert!(matches!(shape, StepResult::Rows(_)), "{shape:?}");
-}
-
-#[test]
-fn a_window_after_a_write_keeps_only_what_the_write_reads() {
-    // The account's memberships only filter: a window after the write
-    // orders the account's rows without bringing them back.
-    let account = Thing::get(
-        entity("account"),
-        attribute("id"),
-        Value::literal(text("a1")),
-    );
-    let member = Thing::exact(relation());
-    let account = account.and(member.links(role(), &account));
-    let windowed = account
-        .set(vec![(owns(entity("account"), "score"), long(7))])
-        .limit(5)
-        .count();
-    let built = build(&windowed);
-    let memberships: Vec<_> = built
-        .bindings()
-        .iter()
-        .map(|binding| binding.id())
-        .filter(|id| {
-            built
-                .binding_types(*id)
-                .is_some_and(|types| types.contains(&relation()))
-        })
-        .collect();
-    let leaked: Vec<_> = built
-        .pipeline()
-        .iter()
-        .flat_map(|stage| match stage {
-            Stage::Match { patterns } => patterns.clone(),
-            _ => vec![],
-        })
-        .filter_map(|pattern| match pattern {
-            type_bridge_contract::query_plan::Pattern::Let {
-                binding,
-                expr: Expr::Iid { binding: of },
-            } if memberships.contains(&of) => Some(binding),
-            _ => None,
-        })
-        .collect();
-    let select = built
-        .pipeline()
-        .iter()
-        .find_map(|stage| match stage {
-            Stage::Select { bindings } => Some(bindings.clone()),
-            _ => None,
-        })
-        .expect("the write's select");
-    assert!(
-        leaked.iter().all(|binding| !select.contains(binding)),
-        "a membership's IID reached the write's select: {:?}",
-        built.pipeline()
-    );
 }
 
 /// Each account with the purchases it made.
@@ -1558,15 +1463,6 @@ fn a_collected_thing_is_read_only_by_its_column() {
         Column::Collect(purchase.clone()),
     ]);
     assert_eq!(refusal(&twice), "query_plan_step_collect_scope");
-    // Joined to a thing the window drops.
-    let item = Thing::exact(entity("item"));
-    let bought = Thing::exact(purchase_type());
-    let bought = bought.and(bought.links(item_role(), &item));
-    let account = account.and(bought.links(buyer_role(), &account));
-    let other = Thing::exact(purchase_type());
-    let other = other.and(other.links(item_role(), &item));
-    let dropped = select(vec![Column::Model(account.clone()), Column::Collect(other)]);
-    assert_eq!(refusal(&dropped), "query_plan_step_collect_scope");
     // In a plan that writes.
     let written = plan(&[
         account.set(vec![(owns(entity("account"), "balance"), long(0))]),
@@ -1576,9 +1472,9 @@ fn a_collected_thing_is_read_only_by_its_column() {
 }
 
 #[test]
-fn a_collected_columns_literal_is_a_parameter_the_window_keeps() {
-    // The members' later match compares to a parameter: the window's
-    // `select` keeps it through a `let`, as TypeDB drops inputs there.
+fn a_collected_columns_literal_is_a_parameter() {
+    // The members' later match, after the window, compares to the plan's
+    // input itself: no `select` drops it before that match.
     let (account, purchase) = account_purchases();
     let purchase = purchase.and(
         purchase
@@ -1600,20 +1496,7 @@ fn a_collected_columns_literal_is_a_parameter_the_window_keeps() {
         unreachable!()
     };
     let text = format!("{patterns:?}");
-    assert!(!text.contains("Input"), "{text}");
-    let forwarded = built
-        .bindings()
-        .iter()
-        .find(|binding| binding.variable().as_str().ends_with("_given"))
-        .map(|binding| binding.id())
-        .expect("the forwarded parameter");
-    assert!(text.contains(&format!("{forwarded:?}")), "{text}");
-    assert!(
-        pipeline[..later]
-            .iter()
-            .any(|stage| stage_bindings(stage).contains(&forwarded)),
-        "{pipeline:?}"
-    );
+    assert!(text.contains("Input"), "{text}");
     assert!(
         built
             .inputs()
@@ -1823,22 +1706,6 @@ fn unset_removes_fields_and_keeps_the_thing() {
 }
 
 #[test]
-fn a_clear_cannot_erase_a_set_on_the_same_field() {
-    let get = |ty, key| Thing::get(entity(ty), attribute("id"), Value::literal(text(key)));
-    let a = get("account", "A");
-    let set = a.set(vec![(field("score"), long(1))]);
-    let clear = |owner: &Thing| owner.unset(vec![owns(owner.type_id().clone(), "score")]);
-    for conflict in [
-        set.unset(&a, vec![field("score")]),
-        plan(&[set.clone(), clear(&a)]),
-        plan(&[set.clone(), clear(&get("child_account", "A"))]),
-    ] {
-        assert_eq!(refusal(&conflict), "query_plan_step_write_multiplies");
-    }
-    build(&plan(&[set, clear(&get("account", "B"))]));
-}
-
-#[test]
 fn an_iid_equal_to_a_literal_is_the_things_iid_pattern() {
     use type_bridge_contract::query_plan::Pattern;
     let iid =
@@ -1911,14 +1778,6 @@ fn a_thing_is_a_value_only_as_a_schema_functions_argument() {
         type_bridge_contract::id::FunctionId::new("rank").unwrap(),
         vec![Value::thing(&account)],
     );
-    let set = account.set(vec![(owns(entity("account"), "balance"), long(7))]);
-    for writing in [
-        set.sort(vec![(call.clone(), OrderDirection::Ascending)]),
-        set.reduce(vec![], vec![(Reducer::Sum, Some(call.clone()))]),
-        plan(&[set, select(vec![Column::Value(call.clone())])]),
-    ] {
-        assert_eq!(refusal(&writing), "query_plan_step_write_multiplies");
-    }
     assert_eq!(
         refusal(&select(vec![
             Column::Model(account.clone()),
@@ -2024,70 +1883,7 @@ fn a_write_answers_only_the_things_it_writes_reads_or_creates() {
 }
 
 #[test]
-fn a_later_stage_cannot_read_stock_written_by_an_earlier_stage() {
-    let item = Thing::exact(entity("item"));
-    let stock = owns(entity("item"), "stock");
-    let restock = item.set(vec![(stock.clone(), long(70))]);
-    let increment = Value::arith(ArithOp::Add, item.field(attribute("stock")), long(1));
-    let later = item.set(vec![(stock, increment)]);
-    assert_eq!(
-        refusal(&plan(&[restock, later])),
-        "query_plan_step_write_value"
-    );
-}
-
-#[test]
-fn a_condition_first_mentioned_after_a_write_cannot_read_the_written_field() {
-    let get = |ty, key| Thing::get(entity(ty), attribute("id"), Value::literal(text(key)));
-    let a = get("account", "A");
-    let set_score = |t: &Thing| t.set(vec![(field("score"), long(10))]);
-    let set_balance = |t: &Thing| t.set(vec![(field("balance"), long(8))]);
-    let test_score = |t: &Thing| {
-        t.field(attribute("score"))
-            .compare(ValueComparator::Greater, &long(5))
-    };
-    let score_condition = test_score(&a);
-    let high = a.and(score_condition.clone());
-    let child = get("child_account", "A");
-
-    for statement in [
-        plan(&[set_score(&a), set_balance(&high)]),
-        plan(&[set_score(&a), high.step()]),
-        plan(&[set_score(&a), high.step(), set_balance(&a)]),
-        plan(&[
-            a.unset(vec![field("score")]),
-            a.and(a.lacks(attribute("score"))).step(),
-        ]),
-        plan(&[
-            set_score(&a),
-            a.and(Condition::any(vec![
-                a.has(attribute("balance")),
-                test_score(&a).not(),
-            ]))
-            .step(),
-        ]),
-        plan(&[set_score(&child), set_balance(&high)]),
-    ] {
-        assert_eq!(refusal(&statement.count()), "query_plan_step_write_value");
-    }
-
-    let b = get("account", "B");
-    let solvent = a.and(a.has(attribute("balance")));
-    build(&plan(&[set_score(&a), set_balance(&solvent)]).count());
-    build(&plan(&[set_score(&a), set_balance(&b.and(test_score(&b)))]).count());
-    // The original score condition still belongs to the first step.
-    build(
-        &plan(&[
-            a.and(Condition::all(vec![score_condition])).step(),
-            set_score(&a),
-            set_balance(&high.and(a.has(attribute("balance")))),
-        ])
-        .count(),
-    );
-}
-
-#[test]
-fn a_function_condition_is_checked_where_it_first_filters_the_rows() {
+fn a_function_condition_beside_a_write_builds() {
     use type_bridge_contract::id::{FunctionId, Label};
     use type_bridge_contract::schema::{
         FunctionBody, FunctionFact, FunctionParameter, FunctionReturnElement, FunctionReturnMode,
@@ -2125,20 +1921,101 @@ fn a_function_condition_is_checked_where_it_first_filters_the_rows() {
             .builder
             .build(&schema, semantics())
     };
-    for condition in [
-        high.clone(),
-        Condition::any(vec![a.has(attribute("balance")), high.clone()]),
-        high.not(),
-        Condition::any(vec![a.has(attribute("balance")), high.not()]),
-    ] {
-        let error = build(&[set.clone(), a.and(condition).step()]).unwrap_err();
-        assert_eq!(error.code().as_str(), "query_plan_step_write_multiplies");
-    }
+    // TypeDB accepts a schema function in a writing statement (A01, A02).
+    build(&[set.clone(), a.and(high.clone()).step()]).unwrap();
     let filtered = a.and(high.clone());
-    build(&[filtered.step(), set.clone(), filtered.step()]).unwrap();
-    // Negating a previous comparison introduces a new condition.
-    let error = build(&[filtered.step(), set, a.and(high.not()).step()]).unwrap_err();
-    assert_eq!(error.code().as_str(), "query_plan_step_write_multiplies");
+    build(&[filtered.step(), set, filtered.step()]).unwrap();
+}
+
+/// Writes that TypeDB accepts build, each running once per row of the
+/// match: none adds a `select`, `distinct` or `limit` of its own.
+#[test]
+fn writes_typedb_accepts_build_without_added_stages() {
+    let get = |ty, key| Thing::get(entity(ty), attribute("id"), Value::literal(text(key)));
+    let a = get("account", "A");
+    let all = Thing::subtypes(entity("account"));
+    let item = Thing::exact(entity("item"));
+    let set_score = |t: &Thing| t.set(vec![(field("score"), long(10))]);
+    let copy = |target: &Thing, reader: &Thing| {
+        target.set(vec![(field("score"), reader.field(attribute("balance")))])
+    };
+    let restock = item.set(vec![(owns(entity("item"), "stock"), long(1))]);
+    let (order, _) = insert(purchase_type(), vec![], vec![(buyer_role(), all.clone())]);
+    let independent = insert(
+        entity("account"),
+        vec![(field("id"), Value::literal(text("Z")))],
+        vec![],
+    )
+    .0;
+    let other = Thing::exact(purchase_type());
+    let other = other.and(other.links(buyer_role(), &all));
+    for (case, statement) in [
+        // A set and a clear of one field, in either order (A05, A06).
+        plan(&[set_score(&a), a.unset(vec![field("score")])]),
+        plan(&[a.unset(vec![field("score")]), set_score(&a)]),
+        // A set whose value reads another thing's field, or a field an
+        // earlier stage wrote: the value is the one the match bound.
+        plan(&[set_score(&all), copy(&a, &a)]),
+        plan(&[
+            cross(&all, &item),
+            item.set(vec![(
+                owns(entity("item"), "stock"),
+                all.field(attribute("balance")),
+            )]),
+        ]),
+        // Writes over different things of the rows (B06).
+        plan(&[cross(&all, &item), restock.clone(), order.clone()]),
+        // A write that reads no matched thing, before or after one that does.
+        plan(&[independent.clone(), restock.clone()]),
+        plan(&[restock.clone(), independent]),
+        // A sort or a group by a thing no write reads.
+        plan(&[
+            cross(&item, &other),
+            restock.sort(vec![(
+                other.field(attribute("purchase-id")),
+                OrderDirection::Ascending,
+            )]),
+        ]),
+        // A put beside other writes, a window between writes, a write after a
+        // clear (A19, A20).
+        plan(&[
+            cross(&item, &all),
+            restock.clone(),
+            type_bridge_contract::query_steps::put(
+                purchase_type(),
+                vec![],
+                vec![(buyer_role(), all.clone())],
+            )
+            .0,
+        ]),
+        plan(&[
+            cross(&all, &item),
+            set_score(&all),
+            item.step().limit(1),
+            restock.clone(),
+        ]),
+        plan(&[
+            cross(&all, &item),
+            all.unset(vec![field("score")]),
+            restock.clone(),
+        ]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let built = statement
+            .record()
+            .and_then(|recorded| recorded.builder.build(&schema(), semantics()))
+            .unwrap_or_else(|error| panic!("case {case}: {error:?}"));
+        assert!(
+            !built
+                .pipeline()
+                .iter()
+                .any(|stage| matches!(stage, Stage::Select { .. } | Stage::Distinct)),
+            "{:?}",
+            built.pipeline()
+        );
+    }
 }
 
 /// An account's score is optional. A write that reads it binds it in the
@@ -2177,98 +2054,6 @@ fn a_write_reading_an_optional_field_builds() {
     }
 }
 
-#[test]
-fn a_transfer_requires_provably_different_accounts() {
-    let account = |value| Thing::get(entity("account"), attribute("id"), value);
-    let transfer = |a: Thing, b: Thing| {
-        let change = |t: &Thing, op| {
-            t.set(vec![(
-                field("balance"),
-                Value::arith(op, t.field(attribute("balance")), long(1)),
-            )])
-        };
-        plan(&[
-            change(&a.and(a.has(attribute("balance"))), ArithOp::Sub),
-            change(&b.and(b.has(attribute("balance"))), ArithOp::Add),
-        ])
-        .count()
-    };
-    let a = account(Value::literal(text("A")));
-    let b = account(Value::literal(text("B")));
-    let copy_balance = |t: &Thing| t.set(vec![(field("balance"), t.field(attribute("balance")))]);
-    build(&plan(&[copy_balance(&a), copy_balance(&b)]));
-    build(&transfer(a.clone(), b));
-    assert_eq!(
-        refusal(&transfer(a, account(Value::literal(text("A"))))),
-        "query_plan_step_write_value"
-    );
-
-    // Two keys supplied by the match can identify the same account.
-    let source = Thing::exact(entity("item")).field(attribute("item-id"));
-    let destination = Thing::exact(entity("doctor")).field(attribute("name"));
-    assert_eq!(
-        refusal(&transfer(account(source), account(destination))),
-        "query_plan_step_write_value"
-    );
-    let iid = |value| {
-        let a = Thing::exact(entity("account"));
-        a.and(
-            a.iid()
-                .compare(ValueComparator::Equal, &Value::literal(text(value))),
-        )
-    };
-    let first = "0x1e00000000000000000001";
-    assert_eq!(
-        refusal(&transfer(iid(first), iid(first))),
-        "query_plan_step_write_value"
-    );
-    assert_eq!(
-        refusal(&transfer(iid(first), account(Value::literal(text("B"))))),
-        "query_plan_step_write_value"
-    );
-    let a = iid(first);
-    let b = iid("0x1e00000000000000000002");
-    build(&plan(&[cross(&a, &b), transfer(a, b)]));
-}
-
-#[test]
-fn a_later_write_or_reduction_cannot_read_a_possibly_updated_field() {
-    let get = |ty, key| Thing::get(entity(ty), attribute("id"), Value::literal(text(key)));
-    let all = Thing::subtypes(entity("account"));
-    let a = get("account", "A");
-    let b = get("account", "B");
-    let child = get("child_account", "A");
-    let set = |owner: &Thing| owner.set(vec![(field("balance"), long(10))]);
-    let copy = |target: &Thing, reader: &Thing| {
-        target.set(vec![(field("score"), reader.field(attribute("balance")))])
-    };
-    for statement in [
-        plan(&[set(&all), copy(&a, &a)]),
-        plan(&[set(&all), copy(&a, &a), copy(&b, &b)]),
-        plan(&[set(&all), copy(&child, &child)]),
-        plan(&[set(&all), copy(&child, &get("child_account", "A"))]),
-        plan(&[set(&child), copy(&a, &a)]),
-        set(&all).reduce(
-            vec![],
-            vec![(Reducer::Sum, Some(a.field(attribute("balance"))))],
-        ),
-        all.unset(vec![field("balance")]).reduce(
-            vec![],
-            vec![(Reducer::Sum, Some(a.field(attribute("balance"))))],
-        ),
-    ] {
-        assert_eq!(refusal(&statement), "query_plan_step_write_value");
-    }
-    assert_eq!(
-        refusal(&plan(&[all.unset(vec![field("balance")]), copy(&a, &a)])),
-        "query_plan_step_write_multiplies"
-    );
-    build(&plan(&[
-        set(&a.and(a.has(attribute("score")))),
-        a.set(vec![(field("score"), a.field(attribute("score")))]),
-    ]));
-}
-
 fn key_annotation(field: OwnsFactId) -> SchemaFact {
     SchemaFact::Annotation(
         AnnotationFact::new(
@@ -2277,74 +2062,6 @@ fn key_annotation(field: OwnsFactId) -> SchemaFact {
         )
         .unwrap(),
     )
-}
-
-#[test]
-fn distinct_key_literals_must_share_the_key_and_value_type() {
-    let mut facts = schema_facts();
-    facts.push(key_annotation(field("score")));
-    let schema = declare(facts);
-    let get = |key, v| Thing::get(entity("account"), attribute(key), v);
-    let score = get("score", long(1));
-    let decimal = |n| {
-        Value::literal(CanonicalValue::Decimal(
-            type_bridge_contract::value::DecimalValue::new(n).unwrap(),
-        ))
-    };
-    let copy = |b: Thing| {
-        plan(&[
-            score.set(vec![(field("balance"), long(1))]),
-            b.and(b.has(attribute("balance")))
-                .set(vec![(field("balance"), b.field(attribute("balance")))]),
-        ])
-        .count()
-        .record()
-        .and_then(|r| r.builder.build(&schema, semantics()))
-    };
-    for b in [
-        get("score", decimal("1.0")),
-        get("score", decimal("2.0")),
-        get("id", Value::literal(text("B"))),
-    ] {
-        assert_eq!(
-            copy(b).unwrap_err().code().as_str(),
-            "query_plan_step_write_value"
-        );
-    }
-    copy(get("score", long(2))).unwrap();
-}
-
-#[test]
-fn the_same_key_literal_on_unrelated_owner_types_allows_a_later_read() {
-    let id = owns(entity("other"), "id");
-    let balance = owns(entity("other"), "balance");
-    let mut facts = schema_facts();
-    facts.extend([
-        SchemaFact::Owns(OwnsFact::new(id.clone())),
-        key_annotation(id),
-        SchemaFact::Owns(OwnsFact::new(balance.clone())),
-    ]);
-    let get = |ty| Thing::get(entity(ty), attribute("id"), Value::literal(text("A")));
-    let account = get("account");
-    let other = get("other");
-    let schema = declare(facts);
-    let write = account.set(vec![(field("balance"), long(10))]);
-    for next in [
-        other
-            .and(other.has(attribute("balance")))
-            .set(vec![(balance.clone(), other.field(attribute("balance")))]),
-        other
-            .and(other.has(attribute("balance")))
-            .set(vec![(balance, long(2))]),
-    ] {
-        plan(&[write.clone(), next])
-            .count()
-            .record()
-            .unwrap()
-            .builder
-            .build(&schema, semantics())
-            .unwrap();
-    }
 }
 
 #[test]
@@ -2366,91 +2083,6 @@ fn a_write_answers_read_back_models_and_no_value() {
         ])),
         "query_plan_step_write_value"
     );
-}
-
-#[test]
-fn a_writing_statement_sorts_groups_and_counts_only_what_it_writes_or_reads() {
-    // The buyer's other purchases would make each write run once per
-    // purchase.
-    let buyer = Thing::exact(entity("account"));
-    let item = Thing::exact(entity("item"));
-    let other = Thing::exact(purchase_type());
-    let other = other.and(other.links(buyer_role(), &buyer));
-    let (order, created) = insert(
-        purchase_type(),
-        vec![],
-        vec![(buyer_role(), buyer.clone()), (item_role(), item.clone())],
-    );
-    let other_id = other.field(attribute("purchase-id"));
-    let restock = item.set(vec![(owns(entity("item"), "stock"), long(1))]);
-    for statement in [
-        plan(&[
-            order.clone(),
-            select(vec![Column::Model(created.clone())])
-                .sort(vec![(other_id.clone(), OrderDirection::Ascending)]),
-        ]),
-        restock.sort(vec![(other_id.clone(), OrderDirection::Ascending)]),
-        restock.reduce(vec![other_id.clone()], vec![(Reducer::Count, None)]),
-        plan(&[restock.clone(), cross(&buyer, &item).count()]),
-    ] {
-        assert_eq!(refusal(&statement), "query_plan_step_write_multiplies");
-    }
-    // What the write reads orders it.
-    build(&restock.sort(vec![(
-        item.field(attribute("price")),
-        OrderDirection::Ascending,
-    )]));
-    build(&plan(&[
-        order,
-        select(vec![Column::Model(created)]).sort(vec![(
-            buyer.field(attribute("balance")),
-            OrderDirection::Ascending,
-        )]),
-    ]));
-}
-
-#[test]
-fn every_write_step_reads_each_matched_thing_another_reads() {
-    // The restock reads only items and the insert only accounts: one
-    // combined tuple per item and account would restock each item once per
-    // account and give each account one purchase per item.
-    let account = Thing::exact(entity("account"));
-    let item = Thing::exact(entity("item"));
-    let (order, _) = insert(
-        purchase_type(),
-        vec![],
-        vec![(buyer_role(), account.clone())],
-    );
-    let split = plan(&[
-        cross(&account, &item),
-        item.set(vec![(owns(entity("item"), "stock"), long(1))]),
-        order,
-    ]);
-    assert_eq!(refusal(&split), "query_plan_step_write_multiplies");
-    // A joined set still needs a single value for each item.
-    let (both, _) = insert(
-        purchase_type(),
-        vec![],
-        vec![(buyer_role(), account.clone()), (item_role(), item.clone())],
-    );
-    assert_eq!(
-        refusal(&plan(&[
-            cross(&account, &item),
-            item.set(vec![(
-                owns(entity("item"), "stock"),
-                Value::arith(
-                    ArithOp::Sub,
-                    item.field(attribute("stock")),
-                    account.field(attribute("balance")),
-                ),
-            )]),
-            both,
-        ])),
-        "query_plan_step_write_multiplies"
-    );
-    // Things pinned by key match at most one: the design's purchase reads
-    // its item in one step and both in another.
-    build(&plan(&purchase_steps()));
 }
 
 #[test]
@@ -2490,39 +2122,6 @@ fn get_checks_the_inherited_key_and_answers_rows() {
         refusal(&child("balance", long(5))),
         "query_plan_step_get_non_key"
     );
-}
-
-#[test]
-fn direct_iid_pins_a_write_but_nested_and_separate_refinements_do_not() {
-    let item = Thing::exact(entity("item"));
-    let key = item
-        .field(attribute("item-id"))
-        .compare(ValueComparator::Equal, &Value::literal(text("I1")));
-    let iid = item.iid().compare(
-        ValueComparator::Equal,
-        &Value::literal(text("0x1e00000000000000000000")),
-    );
-    let update = |thing: &Thing| thing.set(vec![(owns(entity("item"), "stock"), long(1))]);
-    let independent = insert(
-        entity("account"),
-        vec![(field("id"), Value::literal(text("A")))],
-        vec![],
-    )
-    .0;
-    build(&plan(&[independent.clone(), update(&item.and(iid.clone()))]).count());
-    for steps in [
-        vec![independent.clone(), update(&item.and(key))],
-        vec![
-            independent.clone(),
-            update(&item.and(Condition::all(vec![iid.clone()]))),
-        ],
-        vec![item.and(iid).step(), independent, update(&item)],
-    ] {
-        assert_eq!(
-            refusal(&plan(&steps).count()),
-            "query_plan_step_write_multiplies"
-        );
-    }
 }
 
 #[test]

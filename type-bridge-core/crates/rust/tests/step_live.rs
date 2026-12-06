@@ -529,45 +529,6 @@ async fn optional_sum_keeps_every_item_in_counts() {
 }
 
 #[tokio::test]
-#[ignore = "pins a refusal the typed pipeline removes"]
-async fn set_and_clear_same_field_is_refused_waiting_on_12_2d() {
-    let (name, raw) = seeded("sdk-set-clear").await;
-    let db = database(name).await;
-    let item = Item::get("I1");
-    let result = db
-        .write(item.set(Item::PRICE, 5).set(Item::PRICE, None))
-        .await;
-    let stored = db.read(item.one()).await.unwrap();
-    drop_database(raw).await;
-    assert_eq!(
-        result.expect_err("conflicting writes to price").code(),
-        "query_plan_step_write_multiplies"
-    );
-    assert_eq!(stored.price, Some(40));
-}
-
-#[tokio::test]
-#[ignore = "pins a refusal the typed pipeline removes"]
-async fn condition_on_a_written_field_is_refused_waiting_on_12_2d() {
-    let (name, raw) = seeded("sdk-write-condition").await;
-    let db = database(name).await;
-    let item = Item::get("I1");
-    let restocked = item.clone().where_(Item::STOCK.gt(5));
-    let result = db
-        .write(plan((item.set(Item::STOCK, 10), restocked.set(Item::PRICE, 5))).count())
-        .await;
-    let stored = db.read(item.one()).await.unwrap();
-    drop_database(raw).await;
-    assert_eq!(
-        result
-            .expect_err("condition would use the old stock")
-            .code(),
-        "query_plan_step_write_value"
-    );
-    assert_eq!((stored.stock, stored.price), (Some(1), Some(40)));
-}
-
-#[tokio::test]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 async fn proxy_one_of_zero_reports_cardinality() {
     let (name, raw) = seeded("sdk-proxy-one-zero").await;

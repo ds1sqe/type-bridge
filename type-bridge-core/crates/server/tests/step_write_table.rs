@@ -142,32 +142,48 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
     let all_notes = Thing::exact(ty("note"));
     let clear = p.unset(vec![field("person", "tag")]);
     let unlink = note.step().link(&note, role("note", "peer"), &p, true);
-    for (shape, step) in [
-        ("after-put", plan(&[make_note().0, stamp.clone()])),
+    // Shapes TypeDB accepts: each runs as written, every write once per
+    // row. Each states what the library answered and stored, which equals
+    // what the same TypeQL run by hand on TypeDB 3.16 stores.
+    for (shape, step, expected) in [
+        // A owns notes N and M: the put matches both, and a receipt is
+        // inserted per row.
+        (
+            "after-put",
+            plan(&[make_note().0, stamp.clone()]),
+            "rows=2 receipts=2 notes=2 updated=0 a-tags=2 n-peers=1 note-x=0",
+        ),
+        // The put matches N and M and answers A once per row.
         (
             "put-select-source",
             plan(&[make_note().0, select(vec![Column::Model(p.clone())])]),
+            "rows=2 receipts=0 notes=2 updated=0 a-tags=2 n-peers=1 note-x=0",
         ),
-        ("before-put", plan(&[stamp.clone(), make_note().0])),
-        ("after-clear", plan(&[clear, stamp.clone()])),
-        ("after-unlink", plan(&[unlink, stamp.clone()])),
-        ("window-between", plan(&[set.clone().limit(1), set.clone()])),
+        // One receipt for the one row of A; the put then matches N and M.
         (
-            "multi-valued",
-            receipt(&p, None, Some(p.field(attr("tag")))),
+            "before-put",
+            plan(&[stamp.clone(), make_note().0]),
+            "rows=2 receipts=1 notes=2 updated=0 a-tags=2 n-peers=1 note-x=0",
         ),
+        // Clearing A's two tags answers a row per old tag: two receipts.
         (
-            "set-from-multi-valued-field",
-            get("person", "A").set(vec![(
-                field("person", "status"),
-                get("person", "A").field(attr("tag")),
-            )]),
+            "after-clear",
+            plan(&[clear, stamp.clone()]),
+            "rows=2 receipts=2 notes=2 updated=0 a-tags=0 n-peers=1 note-x=0",
         ),
         (
-            "multi-valued-sort",
-            set.clone()
-                .sort(vec![(other.field(attr("tag")), OrderDirection::Ascending)]),
+            "after-unlink",
+            plan(&[unlink, stamp.clone()]),
+            "rows=1 receipts=1 notes=2 updated=0 a-tags=2 n-peers=0 note-x=0",
         ),
+        // Both persons are updated; the window keeps one row for the second
+        // set.
+        (
+            "window-between",
+            plan(&[set.clone().limit(1), set.clone()]),
+            "rows=1 receipts=0 notes=2 updated=2 a-tags=2 n-peers=1 note-x=0",
+        ),
+        // No note has a status: no row, nothing written.
         (
             "set-from-unpinned",
             plan(&[
@@ -177,8 +193,9 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
                     all_notes.field(attr("status")),
                 )]),
             ]),
+            "rows=0 receipts=0 notes=2 updated=0 a-tags=2 n-peers=1 note-x=0",
         ),
-        ("exists", set.exists()),
+        // Two persons by two notes: four rows, each set runs on all of them.
         (
             "different-unpinned",
             plan(&[
@@ -186,15 +203,55 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
                 set.clone(),
                 all_notes.set(vec![(field("note", "status"), text("x"))]),
             ]),
+            "rows=4 receipts=0 notes=2 updated=2 a-tags=2 n-peers=1 note-x=2",
         ),
-        ("once-before-unpinned", plan(&[stamp.clone(), set.clone()])),
+        // The match joins every person, so the receipt for A is inserted
+        // once per person row.
+        (
+            "once-before-unpinned",
+            plan(&[stamp.clone(), set.clone()]),
+            "rows=2 receipts=2 notes=2 updated=2 a-tags=2 n-peers=1 note-x=0",
+        ),
     ] {
-        let diagnostic = build(step).err().expect(shape);
+        reset(db).await?;
+        let program = build(step).expect(shape);
+        let answer = match db.write_step(&program, Default::default()).await {
+            Ok(StepOutcome::Models(m)) => format!("rows={}", m.row_count()),
+            Ok(other) => format!("{other:?}"),
+            Err(error) => format!("error={error:?}"),
+        };
         assert_eq!(
-            diagnostic.code().as_str(),
-            "query_plan_step_write_multiplies",
+            format!("{answer} {}", stored(db).await),
+            expected,
             "{shape}"
         );
+    }
+    reset(db).await?;
+    for (shape, step, code) in [
+        (
+            "multi-valued",
+            receipt(&p, None, Some(p.field(attr("tag")))),
+            "query_plan_step_write_multiplies",
+        ),
+        (
+            "set-from-multi-valued-field",
+            get("person", "A").set(vec![(
+                field("person", "status"),
+                get("person", "A").field(attr("tag")),
+            )]),
+            "query_plan_step_write_multiplies",
+        ),
+        (
+            "multi-valued-sort",
+            set.clone()
+                .sort(vec![(other.field(attr("tag")), OrderDirection::Ascending)]),
+            "query_plan_step_write_multiplies",
+        ),
+        // The plan format has no exists answer for a write.
+        ("exists", set.exists(), "query_plan_builder_write_operation"),
+    ] {
+        let diagnostic = build(step).err().expect(shape);
+        assert_eq!(diagnostic.code().as_str(), code, "{shape}");
     }
     let sorted = other
         .step()
@@ -251,20 +308,17 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
         }
         reset(db).await?;
     }
+    // The literal insert runs once per person row: with two persons the
+    // second insert of pid "C" fails the commit on the key, and nothing is
+    // stored.
     let program = build(plan(&[set, literal]).count()).unwrap();
-    let outcome = db.write_step(&program, Default::default()).await.unwrap();
-    assert!(matches!(outcome, StepOutcome::Count(1)));
+    let Err(StepError::Commit(error)) = db.write_step(&program, Default::default()).await else {
+        panic!("the second insert of pid C breaks its key");
+    };
+    assert!(format!("{error:?}").contains("CNT9"), "{error:?}");
     assert_eq!(
-        staged_live::row_count(
-            db,
-            r#"match $p isa person, has status "updated"; select $p;"#
-        )
-        .await,
-        2
-    );
-    assert_eq!(
-        staged_live::row_count(db, r#"match $p isa person, has pid "C"; select $p;"#).await,
-        1
+        stored(db).await,
+        "receipts=0 notes=2 updated=0 a-tags=2 n-peers=1 note-x=0"
     );
     reset(db).await?;
     let links = note
@@ -275,7 +329,8 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
         .write_step(&build(links.count()).unwrap(), Default::default())
         .await
         .unwrap();
-    assert!(matches!(rows, StepOutcome::Count(1)));
+    // N links each person as a peer: one row per person, counted.
+    assert!(matches!(rows, StepOutcome::Count(2)), "{rows:?}");
     assert_eq!(
         staged_live::row_count(
             db,
@@ -304,50 +359,43 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
                 "count" => count,
                 _ => s,
             };
+            // Each expander answers two rows: A's two old tags, N's two
+            // peers, the two notes the put matches. `one()` then fails and
+            // rolls the write back; `first()` answers one row.
+            let (query, written, untouched) = match expander {
+                "clear" => (
+                    r#"match $p isa person, has pid "A", has tag $t; select $t;"#,
+                    0,
+                    2,
+                ),
+                "unlink" => (
+                    r#"match $n isa note, has pid "N", links (peer: $p); select $p;"#,
+                    0,
+                    2,
+                ),
+                _ => ("match $n isa note; select $n;", 2, 2),
+            };
             let program = build(s).unwrap();
             let outcome = db.write_step(&program, Default::default()).await;
-            if expander == "put" && terminal == "one" {
+            if terminal == "one" {
                 let Err(StepError::Commit(error)) = outcome else {
-                    panic!("expected two put matches to refuse commit, got {outcome:?}");
+                    panic!("{expander}: two rows refuse the commit, got {outcome:?}");
                 };
                 assert_eq!(
                     error.diagnostic().code().as_str(),
                     "query_model_exactly_one"
                 );
-                assert_eq!(
-                    staged_live::row_count(db, "match $n isa note; select $n;").await,
-                    2
-                );
+                assert_eq!(staged_live::row_count(db, query).await, untouched);
                 continue;
             }
-            let outcome = outcome.unwrap();
-            let rows = match outcome {
+            let rows = match outcome.unwrap() {
                 StepOutcome::Models(m) => m.row_count(),
                 StepOutcome::Count(n) => n as usize,
                 o => panic!("{o:?}"),
             };
-            assert_eq!(
-                rows,
-                if expander == "put" && matches!(terminal, "count" | "select") {
-                    2
-                } else {
-                    1
-                },
-                "{expander}-{terminal}"
-            );
-            let (query, expected) = match expander {
-                "clear" => (
-                    r#"match $p isa person, has pid "A", has tag $t; select $t;"#,
-                    0,
-                ),
-                "unlink" => (
-                    r#"match $n isa note, has pid "N", links (peer: $p); select $p;"#,
-                    0,
-                ),
-                _ => ("match $n isa note; select $n;", 2),
-            };
-            assert_eq!(staged_live::row_count(db, query).await, expected);
-            println!("terminal-{expander}-{terminal}: rows={rows} durable={expected}");
+            let answered = if terminal == "first" { 1 } else { 2 };
+            assert_eq!(rows, answered, "{expander}-{terminal}");
+            assert_eq!(staged_live::row_count(db, query).await, written);
         }
     }
     reset(db).await?;
@@ -365,8 +413,8 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
         .write_step(&build(pair).unwrap(), Default::default())
         .await
         .unwrap();
-    assert!(matches!(answer,StepOutcome::Models(m) if m.row_count()==1));
-    println!("terminal-clear-pair: 1");
+    // The clear answers a row per old tag of A: two rows of (A, receipt).
+    assert!(matches!(answer, StepOutcome::Models(m) if m.row_count() == 2));
     for terminal in ["models", "one", "delete"] {
         reset(db).await?;
         db.execute_raw(r#"match $n isa note, has pid "N"; $b isa person, has pid "B"; insert $n links (peer: $b);"#, TxType::Write).await?;
@@ -405,6 +453,20 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
     Ok(())
 }
 
+/// What the table's database holds, in one line.
+async fn stored(db: &Database) -> String {
+    let count = |query| staged_live::row_count(db, query);
+    format!(
+        "receipts={} notes={} updated={} a-tags={} n-peers={} note-x={}",
+        count("match $r isa receipt; select $r;").await,
+        count("match $n isa note; select $n;").await,
+        count(r#"match $p isa person, has status "updated"; select $p;"#).await,
+        count(r#"match $p isa person, has pid "A", has tag $t; select $t;"#).await,
+        count(r#"match $n isa note, has pid "N", links (peer: $p); select $p;"#).await,
+        count(r#"match $n isa note, has status "x"; select $n;"#).await,
+    )
+}
+
 async fn reset(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
     db.execute_raw("match $p isa person; delete $p;", TxType::Write)
         .await?;
@@ -434,57 +496,52 @@ async fn key_equalities(db: &Database) -> Result<(), type_bridge_orm::OrmError> 
     use type_bridge_contract::value::{CanonicalDouble, DecimalValue};
     db.execute_raw(DEFINE, TxType::Schema).await?;
     db.execute_raw(SEED, TxType::Write).await?;
-    for (i, (domain, a, b, literal, pinned)) in [
+    // Two stored values per domain; the key literal matches one of them.
+    // A double cannot be a key.
+    for (i, (domain, a, b, literal)) in [
         (
             "datetime-tz",
             "2026-01-01T09:00:00+01:00",
             "2026-01-01T08:00:00Z",
             V::DateTimeTz("2026-01-01T08:00:00Z".parse().unwrap()),
-            false,
         ),
         (
             "double",
             "0.0",
             "-0.0",
             V::Double(CanonicalDouble::new(0.0).unwrap()),
-            false,
         ),
         (
             "decimal",
             "1.0dec",
             "2.0dec",
             V::Decimal(DecimalValue::new("1.00").unwrap()),
-            true,
         ),
         (
             "string",
             r#""x""#,
             r#""X""#,
             V::String(CanonicalString::new("x").unwrap()),
-            true,
         ),
-        ("integer", "1", "2", V::Long(1), true),
-        ("boolean", "true", "false", V::Boolean(true), true),
+        ("integer", "1", "2", V::Long(1)),
+        ("boolean", "true", "false", V::Boolean(true)),
         (
             "date",
             "2026-01-01",
             "2026-01-02",
             V::Date("2026-01-01".parse().unwrap()),
-            true,
         ),
         (
             "datetime",
             "2026-01-01T08:00:00",
             "2026-01-01T08:00:01",
             V::DateTime("2026-01-01T08:00:00".parse().unwrap()),
-            true,
         ),
         (
             "duration",
             "P1M",
             "P30D",
             V::Duration("P1M".parse().unwrap()),
-            true,
         ),
     ]
     .into_iter()
@@ -549,8 +606,7 @@ async fn key_equalities(db: &Database) -> Result<(), type_bridge_orm::OrmError> 
             attr(&field_name),
             Value::literal(literal),
         );
-        // A key lookup answers rows whether or not the key pins its thing;
-        // the pin shows only in whether the write below may run.
+        // A key lookup answers rows, however many things the key matches.
         assert!(matches!(
             k.step().record().unwrap().result,
             type_bridge_contract::query_steps::StepResult::Rows(_)
@@ -559,24 +615,25 @@ async fn key_equalities(db: &Database) -> Result<(), type_bridge_orm::OrmError> 
         let s = plan(&[cross(&p, &k), receipt(&p, None, None), k.delete()]).count();
         let s = if domain == "double" { k.step() } else { s };
         let program = s.record().and_then(|r| StepProgram::new(registry, r));
-        if pinned {
-            assert!(matches!(
-                db.write_step(&program.unwrap(), Default::default())
-                    .await
-                    .unwrap(),
-                StepOutcome::Count(1)
-            ));
-        } else {
-            let expected = if domain == "double" {
-                "query_plan_step_get_non_key"
-            } else {
-                "query_plan_step_write_multiplies"
-            };
-            assert_eq!(program.err().unwrap().code().as_str(), expected);
-        }
+        // The receipt is inserted once per row the key matches.
+        let rows = match program {
+            Err(error) => {
+                assert_eq!(domain, "double");
+                assert_eq!(error.code().as_str(), "query_plan_step_get_non_key");
+                0
+            }
+            Ok(program) => {
+                let rows = 1;
+                let outcome = db.write_step(&program, Default::default()).await.unwrap();
+                assert!(
+                    matches!(outcome, StepOutcome::Count(n) if n == rows as u64),
+                    "{domain}: {outcome:?}"
+                );
+                rows
+            }
+        };
         let count = staged_live::row_count(db, "match $r isa receipt; select $r;").await;
-        println!("key {domain}: pinned={pinned} durable receipts={count}");
-        assert_eq!(count, usize::from(pinned));
+        assert_eq!(count, rows, "{domain}");
         db.execute_raw("match $r isa receipt; delete $r;", TxType::Write)
             .await?;
     }

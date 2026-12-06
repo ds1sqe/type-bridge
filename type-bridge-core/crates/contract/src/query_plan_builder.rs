@@ -108,7 +108,6 @@ pub struct PlanBuilder {
     limits: QueryLimits,
     step_keys: BTreeSet<OwnsFactId>,
     step_sort: bool,
-    step_disjoint_types: BTreeMap<(TypeId, TypeId), fn() -> Diagnostic>,
     // Two row variables can read the same ownership independently.
     step_fields: BTreeSet<(OwnsFactId, FieldRead, usize)>,
     step_condition_count: usize,
@@ -823,21 +822,6 @@ impl PlanBuilder {
             .insert(OwnsFactId::new(owner.clone(), field.clone()).expect("thing owner"));
     }
 
-    pub(crate) fn require_disjoint_step_types(
-        &mut self,
-        writer: &TypeId,
-        other: &TypeId,
-        conflict: fn() -> Diagnostic,
-    ) -> Result<(), Diagnostic> {
-        if writer == other {
-            return Err(conflict());
-        }
-        self.step_disjoint_types
-            .entry((writer.clone(), other.clone()))
-            .or_insert(conflict);
-        Ok(())
-    }
-
     /// Step sorts order equal keys by the identities of the selected row.
     pub(crate) fn step_sort(&mut self, terms: Vec<OrderTerm>) {
         self.step_sort = true;
@@ -876,19 +860,10 @@ impl PlanBuilder {
         leading: &mut Vec<Pattern>,
         stages: &mut [Stage],
     ) -> Result<(), Diagnostic> {
-        if self.step_keys.is_empty()
-            && self.step_fields.is_empty()
-            && self.step_disjoint_types.is_empty()
-            && self.step_reads.is_empty()
-        {
+        if self.step_keys.is_empty() && self.step_fields.is_empty() && self.step_reads.is_empty() {
             return Ok(());
         }
         let index = SchemaIndex::new(schema);
-        for ((writer, other), conflict) in &self.step_disjoint_types {
-            if index.ancestors(writer).contains(other) || index.ancestors(other).contains(writer) {
-                return Err(conflict());
-            }
-        }
         for key in &self.step_keys {
             if !index.type_owns_key(key.owner(), key.attribute()) {
                 return Err(builder_error(

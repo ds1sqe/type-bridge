@@ -171,12 +171,6 @@ impl Write {
         }
         s
     }
-    pub fn changed_field(&self) -> Option<Field> {
-        match *self {
-            Self::Set(f, _) | Self::Clear(f) => Some(f),
-            _ => None,
-        }
-    }
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Column {

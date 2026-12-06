@@ -396,13 +396,6 @@ async fn main() -> type_bridge::Result<()> {
                 assert_ne!(error.code().as_str(), "query_plan_unordered_truncation");
                 assert!(error.message().contains("required"), "{error}");
             }
-            Some("function-after-write") => {
-                let source = Letter::get("source");
-                let target = Memo::get("target").where_(qualifying_score(&source, 0).gt(60));
-                let update = plan((source.set(Letter::SCORE, 100), target.set(Memo::NICKNAME, "fresh")));
-                let error = update.explain().expect_err("qualifying_score reads the earlier write to score");
-                assert_eq!(error.code().as_str(), "query_plan_step_write_multiplies");
-            }
             Some("function-field") => {
                 db.write(Letter::insert("a").score(10)).await?;
                 let letter = Letter::all();
@@ -529,12 +522,6 @@ fn missing_function_value_keeps_its_row() {
 #[ignore = "pins a refusal the typed pipeline removes"]
 fn select_only_a_function_waiting_on_12_2d() {
     run_consumer(&["function-only"]);
-}
-
-#[test]
-#[ignore = "pins a refusal the typed pipeline removes"]
-fn function_condition_after_write_waiting_on_12_2d() {
-    run_consumer(&["function-after-write"]);
 }
 
 #[test]

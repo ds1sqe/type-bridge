@@ -316,9 +316,8 @@ pub fn authored_purchase(
 }
 
 /// The purchase written as steps, recorded call by call: each comparison
-/// reads its own field binding, the writes share theirs and run over the
-/// distinct matches of what they read, and the plan answers the rows it
-/// wrote.
+/// reads its own field binding, the writes share theirs and run once per
+/// row of the match, and the plan answers the rows it wrote.
 pub fn step_purchase(
     declared: &type_bridge_contract::schema::DeclaredSchema,
     semantics: type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint,
@@ -372,8 +371,6 @@ pub fn step_purchase(
     );
     let order_input = p.bind_value(Site::new(item, "order-id"), text(order));
     let order_id = p.let_value(Site::new(item, "order-id"), Expr::Operand(order_input));
-    p.select(vec![item, buyer, taken, charged, order_id])
-        .distinct();
     p.update(item, field(entity("item"), "stock"), binding(taken));
     p.update(buyer, field(entity("account"), "balance"), binding(charged));
     let purchase = TypeId::new(TypeKind::Relation, "purchase").unwrap();

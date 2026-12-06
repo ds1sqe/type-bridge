@@ -187,30 +187,6 @@
         "orders": []
       },
       "waiting": {
-        "scenario": "Deleting listings sorted by product price is refused.",
-        "answer": ["failure", {"code": "query_plan_step_write_multiplies"}],
-        "state": {
-          "catalog": [
-            {"type": "book", "fields": {"sku": "atlas", "price": 24, "author": "Iris Lane"}},
-            {"type": "drink", "fields": {"sku": "coke", "price": 19, "volume": 330}},
-            {"type": "drink", "fields": {"sku": "iced-tea", "price": 5, "volume": 500}},
-            {"type": "book", "fields": {"sku": "paperback", "price": 9, "author": "Noor Vale"}},
-            {"type": "book", "fields": {"sku": "pocket-guide", "price": 2, "author": "Mina Reed"}}
-          ],
-          "balances": [
-            {"person": "alice", "balance": 10},
-            {"person": "danial", "balance": 100},
-            {"person": "jack", "balance": 100}
-          ],
-          "shelf": [
-            {"store": "b-bay", "item": "atlas", "stock": 0},
-            {"store": "b-bay", "item": "coke", "stock": 30},
-            {"store": "b-bay", "item": "iced-tea", "stock": 0},
-            {"store": "b-bay", "item": "paperback", "stock": 0},
-            {"store": "b-bay", "item": "pocket-guide", "stock": 8}
-          ],
-          "orders": []
-        },
         "rust.statement": "Rust can sort listings only by fields on the listing itself.",
         "c.statement": "C requires a concrete product type when matching a listing."
       }

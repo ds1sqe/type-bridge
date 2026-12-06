@@ -468,6 +468,39 @@ fn drops_unstocked_items() -> Step {
     item.and(listed.not()).delete()
 }
 
+/// A store removes its two cheapest sold-out listings, by product price.
+fn clears_its_sold_out_shelf(store: &str) -> Step {
+    use type_bridge_contract::{
+        id::{AttributeId, RoleId, TypeId, TypeKind},
+        migration_assertion::ValueComparator,
+        query_plan::OrderDirection,
+        query_steps::{Thing, Value},
+        value::{CanonicalString, CanonicalValue},
+    };
+    let item = Thing::subtypes(TypeId::new(TypeKind::Entity, "item").unwrap());
+    let seller = Thing::get(
+        TypeId::new(TypeKind::Entity, "store").unwrap(),
+        AttributeId::new("store-name").unwrap(),
+        Value::literal(CanonicalValue::String(CanonicalString::new(store).unwrap())),
+    );
+    let shelf = Thing::subtypes(TypeId::new(TypeKind::Relation, "listing").unwrap());
+    let shelf = shelf
+        .and(shelf.links(RoleId::new("listing", "seller").unwrap(), &seller))
+        .and(shelf.field(AttributeId::new("stock").unwrap()).compare(
+            ValueComparator::Equal,
+            &Value::literal(CanonicalValue::Long(0)),
+        ))
+        .and(shelf.links(RoleId::new("listing", "product").unwrap(), &item));
+    shelf
+        .step()
+        .sort(vec![(
+            item.field(AttributeId::new("price").unwrap()),
+            OrderDirection::Ascending,
+        )])
+        .limit(2)
+        .delete(&shelf)
+}
+
 #[test]
 fn shop_plans_match_each_actors_recording() {
     for story in [
@@ -484,6 +517,9 @@ fn shop_plans_match_each_actors_recording() {
     check_shop_plan("jack_cancels_his_order", |buyer| [cancels_an_order(buyer)]);
     check_shop_plan("the_items_nobody_stocks_are_dropped", |_| {
         [drops_unstocked_items()]
+    });
+    check_shop_plan("b_bay_clears_its_sold_out_shelf", |store| {
+        [clears_its_sold_out_shelf(store)]
     });
 }
 

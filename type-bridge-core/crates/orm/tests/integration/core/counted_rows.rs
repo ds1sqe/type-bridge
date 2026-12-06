@@ -112,8 +112,8 @@ async fn a_count_over_dearer_items_counts_the_rows_of_the_join_live() {
         PlanAnswer::Exists(true)
     );
 
-    // A step count still goes through the step lowering's own
-    // `select $d; distinct;`, so it counts the two items.
+    // A step count counts the match's rows, as the raw count above: the
+    // step lowering adds no `select` or `distinct`.
     let cheap = Thing::exact(shop::entity("item"));
     let cheap = cheap.and(
         cheap
@@ -134,6 +134,6 @@ async fn a_count_over_dearer_items_counts_the_rows_of_the_join_live() {
         .builder
         .build(&declared, shop::semantics(&declared))
         .unwrap();
-    assert_eq!(counted(&database, &step).await, PlanAnswer::Count(2));
+    assert_eq!(counted(&database, &step).await, PlanAnswer::Count(3));
     database.delete_database().await.unwrap();
 }

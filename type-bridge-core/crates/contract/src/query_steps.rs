@@ -15,9 +15,10 @@
 //! are read before the sort. Answer-only values and collected models share
 //! one trailing match. A missing scalar leaves its cell absent.
 //!
-//! Writes run once per distinct combination of the matched things they read.
-//! A field a set, insert or put value reads is bound in the match, as
-//! TypeQL's `has`: a row whose thing lacks the field drops out.
+//! The statement's rows are TypeDB's rows: the lowering adds no `select`
+//! or `distinct`, and each write runs once per row. A field a set, insert
+//! or put value reads is bound in the match, as TypeQL's `has`: a row whose
+//! thing lacks the field drops out.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -33,9 +34,7 @@ use crate::query_plan::{
 use crate::schema::OwnsFactId;
 use crate::value::CanonicalValue;
 
-#[path = "query_steps_kept.rs"]
-mod kept;
-use kept::StatementReads;
+use crate::query_plan::FieldRead;
 
 #[derive(Debug)]
 enum Root {
@@ -520,7 +519,7 @@ fn shape_things(shape: &Shape) -> Vec<Thing> {
             things.push(thing.clone());
         }
     }
-    for value in kept::Reads::result(shape).values() {
+    for value in Reads::result(shape).values() {
         visit_owners(value, &mut |owner, _| {
             if shape.value_row_source(owner) {
                 things.push(owner.clone());
@@ -969,8 +968,6 @@ struct Flatten {
     /// reads record a predicate: two comparisons of a multi-valued
     /// attribute are about two values.
     fresh: bool,
-    /// The leading match matches a thing, so the plan runs once per row.
-    matched: bool,
     /// Optional columns' things matched inside their `try`.
     in_try: BTreeSet<usize>,
     /// Things read inside a `not` or `any`, for refinements of matched
@@ -979,8 +976,6 @@ struct Flatten {
     /// Refinements placed in a scope's pending list, and those emitted.
     planned: BTreeSet<(usize, usize)>,
     refined: BTreeSet<(usize, usize)>,
-    /// The bindings the window keeps: a collected thing joins only these.
-    kept: Vec<BindingId>,
     /// Things the statement deletes.
     deleted: Vec<BindingId>,
 }
@@ -1113,9 +1108,8 @@ fn write_inputs(stage: &Stage) -> Vec<Thing> {
     things
 }
 
-/// The singleton proof for this thing. Build validates the key's domain
-/// and declaration. Non-numeric comparison operands must share a domain,
-/// and TypeDB admits only integer and decimal keys among numeric types.
+/// A thing a key or IID literal pins: a value read from it does not make
+/// it a row source. Build validates the key's domain and declaration.
 fn pinned(thing: &Thing) -> bool {
     pinned_iid(thing).is_some() || pinned_key(thing).is_some()
 }
@@ -1186,12 +1180,10 @@ impl Flatten {
             operands: BTreeMap::new(),
             scopes: vec![Scope::default()],
             fresh: false,
-            matched: false,
             in_try: BTreeSet::new(),
             nested: Vec::new(),
             planned: BTreeSet::new(),
             refined: BTreeSet::new(),
-            kept: Vec::new(),
             deleted: Vec::new(),
         }
     }
@@ -1254,7 +1246,6 @@ impl Flatten {
             self.builder.exact(type_id.clone())
         };
         self.things.insert(identity(thing), binding);
-        self.matched |= self.depth() == 0;
         self.scopes
             .last_mut()
             .expect("the leading scope")
@@ -1700,8 +1691,6 @@ impl Flatten {
                 "a collected thing is read only by its own column and joins only things its row keeps",
             )
         };
-        let kept: BTreeSet<BindingId> = self.kept.iter().copied().collect();
-        let outside = self.things.clone();
         let mut collected = BTreeSet::new();
         for (index, column) in columns.iter().enumerate() {
             let Column::Collect(thing) = column else {
@@ -1716,15 +1705,6 @@ impl Flatten {
             self.settle(&mut inner, &|flatten, thing| {
                 flatten.things.contains_key(&thing)
             });
-            // A thing of the leading match the window drops would be a new
-            // variable here, not the row's own.
-            if inner.iter().any(|other| {
-                outside
-                    .get(&identity(other))
-                    .is_some_and(|binding| !kept.contains(binding))
-            }) {
-                return Err(scope());
-            }
             self.nested(PlanBuilder::optional, false);
             for other in &inner {
                 if matches!(other.root.as_ref(), Root::Matched { .. }) {
@@ -1774,7 +1754,7 @@ impl Step {
                 "a count, exists, reduce or select decides the result only as the last step of a plan",
             ));
         }
-        kept::check_stage_order(node)?;
+        check_reads_after_delete(node)?;
         let mut flatten = Flatten::new();
         // Things, in first-mention order: earlier and parent steps' results,
         // stages in order, then the result.
@@ -1844,7 +1824,7 @@ impl Step {
         }
         // With no other row source, the answer's pins supply the rows.
         if pending.is_empty() && !writes {
-            for value in kept::Reads::result(&node.shape).values() {
+            for value in Reads::result(&node.shape).values() {
                 visit_owners(value, &mut |owner, _| {
                     if !optional.iter().any(|thing| thing.same(owner)) {
                         flatten.mention(owner, &mut pending);
@@ -1943,25 +1923,12 @@ impl Step {
                 "a collected thing is read only by its own column and joins only things its row keeps",
             ));
         }
-        let mut reads = StatementReads::new(&mut flatten, node, writes)?;
+        flatten.bind_reads(node)?;
         for value in &leading_keys {
-            reads.columns.insert(flatten.sort_operand(value)?);
-        }
-        flatten.kept = reads.columns.iter().copied().collect();
-        if !flatten.kept.is_empty() {
-            flatten.builder.select(flatten.kept.clone()).distinct();
+            flatten.sort_operand(value)?;
         }
         let mut windowed = false;
-        let mut final_columns = None;
         for (index, stage) in node.stages.iter().enumerate() {
-            if flatten.matched
-                && reads.first_once == Some(index)
-                && (!reads.unpinned.is_empty() || reads.columns.is_empty())
-            {
-                // A match used only as a filter can have many witnesses.
-                // The once-only tail consumes one row if any survived.
-                flatten.builder.step_limit(1);
-            }
             match stage {
                 Stage::Sort(terms) => flatten.sort(terms)?,
                 Stage::Offset(rows) => {
@@ -2044,77 +2011,13 @@ impl Step {
                         flatten.sort_operand(value)?;
                     }
                 }
-                final_columns = flatten.project_answer(node, index, &reads)?;
             }
-        }
-        if let Some(columns) = final_columns {
-            if node.narrow == Narrow::First {
-                flatten.builder.step_limit(1);
-            }
-            flatten.builder.select(columns).distinct();
         }
         flatten.finish(node, writes, windowed)
     }
 }
 
 impl Flatten {
-    fn project_answer(
-        &mut self,
-        node: &StepNode,
-        last: usize,
-        reads: &StatementReads,
-    ) -> Result<Option<Vec<BindingId>>, Diagnostic> {
-        let stage = &node.stages[last];
-        let answer = kept::Reads::result(&node.shape);
-        let tail = &node.stages[last + 1..];
-        let created = answer
-            .things
-            .iter()
-            .any(|thing| matches!(thing.root.as_ref(), Root::Created { .. }));
-        let drops_owner = reads
-            .unpinned
-            .iter()
-            .any(|owner| !answer.things.iter().any(|thing| identity(thing) == *owner));
-        let orders_created = created
-            && (node.narrow != Narrow::All || !tail.is_empty())
-            && (!self.matched || !reads.unpinned.is_empty());
-        if matches!(stage, Stage::Delete(_))
-            || !(stage.can_add_rows() || drops_owner && !created || orders_created)
-        {
-            return Ok(None);
-        }
-        let mut columns = BTreeSet::new();
-        for value in answer.values() {
-            let mut things = Vec::new();
-            owners(value, &mut things);
-            for thing in things {
-                columns.extend(self.things.get(&identity(&thing)).copied());
-            }
-        }
-        for thing in &answer.things {
-            columns.insert(self.thing(thing)?);
-        }
-        let answer_columns = columns.clone();
-        for stage in tail {
-            if let Stage::Sort(terms) = stage {
-                for (value, _) in terms {
-                    if let QueryOperand::Binding { binding } = self.operand(value)? {
-                        columns.insert(binding);
-                    }
-                }
-            }
-        }
-        // Discard sort-only columns after the authored window: e.g. a
-        // relation sorted by its linked players still answers one model.
-        let drop_sort_keys = columns != answer_columns && !answer_columns.is_empty();
-        if !columns.is_empty() {
-            self.builder
-                .select(columns.into_iter().collect())
-                .distinct();
-        }
-        Ok(drop_sort_keys.then(|| answer_columns.into_iter().collect()))
-    }
-
     fn finish(
         mut self,
         node: &StepNode,
@@ -2129,10 +2032,6 @@ impl Flatten {
         let mut default_window = false;
         let (result, models) = match &node.shape {
             Shape::Rows(columns) => {
-                // A write runs once per distinct tuple of what its stages
-                // read: it answers those things, or the things it creates,
-                // read back after it. Any other thing would multiply its
-                // rows.
                 if writes {
                     // Its models are read back after it; a value would be
                     // the one read before it.
@@ -2276,4 +2175,254 @@ impl Flatten {
             default_window,
         })
     }
+}
+
+/// The things and values a stage or the answer reads.
+#[derive(Default)]
+struct Reads {
+    things: Vec<Thing>,
+    values: Vec<(Value, FieldRead)>,
+    literals: Vec<(Option<Thing>, OwnsFactId, Value)>,
+}
+
+impl Reads {
+    fn values(&self) -> impl Iterator<Item = &Value> {
+        self.values.iter().map(|(value, _)| value)
+    }
+
+    fn columns(&mut self, columns: &[Column]) {
+        for column in columns {
+            match column {
+                Column::Model(thing) | Column::Optional(thing) => self.things.push(thing.clone()),
+                Column::Value(value) => self.values.push((value.clone(), FieldRead::Scalar)),
+                Column::Collect(_) => {}
+            }
+        }
+    }
+
+    fn result(shape: &Shape) -> Self {
+        let mut reads = Self::default();
+        match shape {
+            Shape::Written(thing) | Shape::Created(thing) => reads.things.push(thing.clone()),
+            Shape::Rows(cols) | Shape::Count(cols) | Shape::Exists(cols) => reads.columns(cols),
+            Shape::Reduce {
+                columns,
+                groups,
+                reducers,
+            } => {
+                reads.values.extend(
+                    groups
+                        .iter()
+                        .cloned()
+                        .map(|value| (value, FieldRead::GroupKey)),
+                );
+                reads.columns(columns);
+                reads.values.extend(
+                    reducers
+                        .iter()
+                        .filter_map(|(_, value)| value.clone())
+                        .map(|value| (value, FieldRead::Reducer)),
+                );
+            }
+        }
+        reads
+    }
+
+    fn fields(&mut self, owner: Option<&Thing>, fields: &[(OwnsFactId, Value)]) {
+        for (field, value) in fields {
+            self.values.push((value.clone(), FieldRead::Required));
+            if matches!(value.0.as_ref(), ValueNode::Literal(_)) {
+                self.literals
+                    .push((owner.cloned(), field.clone(), value.clone()));
+            }
+        }
+    }
+
+    fn stage(stage: &Stage) -> Self {
+        let mut reads = Self::default();
+        match stage {
+            Stage::Sort(terms) => reads.values.extend(
+                terms
+                    .iter()
+                    .map(|(value, _)| (value.clone(), FieldRead::Scalar)),
+            ),
+            Stage::Set(thing, fields) => {
+                reads.things.push(thing.clone());
+                reads.fields(Some(thing), fields);
+            }
+            Stage::Unset(thing, _) | Stage::Delete(thing) => reads.things.push(thing.clone()),
+            Stage::Create {
+                fields, players, ..
+            } => {
+                reads.fields(None, fields);
+                reads
+                    .things
+                    .extend(players.iter().map(|(_, thing)| thing.clone()));
+            }
+            Stage::Link {
+                relation, player, ..
+            } => reads.things.extend([relation.clone(), player.clone()]),
+            Stage::Limit(_) | Stage::Offset(_) => {}
+            Stage::CreateRows { .. } => unreachable!("standalone rows"),
+        }
+        reads
+    }
+}
+
+impl Stage {
+    fn writes(&self) -> bool {
+        !matches!(self, Stage::Sort(_) | Stage::Limit(_) | Stage::Offset(_))
+    }
+}
+
+impl Flatten {
+    /// Bind in the leading match what the stages and the answer read: each
+    /// field read is declared to the builder, and a write's field input is
+    /// bound with `has`, so a row whose thing lacks it drops out.
+    fn bind_reads(&mut self, node: &StepNode) -> Result<(), Diagnostic> {
+        self.builder.end_step_conditions();
+        let reads: Vec<Reads> = std::iter::once(Reads::result(&node.shape))
+            .chain(node.stages.iter().map(Reads::stage))
+            .collect();
+        let matched = |thing: &Thing| matches!(thing.root.as_ref(), Root::Matched { .. });
+        // A literal write value is a `let` on a matched thing's row.
+        let anchor = reads
+            .iter()
+            .flat_map(|read| &read.things)
+            .find(|thing| matched(thing))
+            .cloned();
+        if let Some(anchor) = &anchor {
+            for read in &reads {
+                for (owner, field, value) in &read.literals {
+                    let owner = owner.as_ref().filter(|t| matched(t)).unwrap_or(anchor);
+                    let site = Site::new(self.thing(owner)?, field.attribute().label().as_str());
+                    let ValueNode::Literal(literal) = value.0.as_ref() else {
+                        unreachable!()
+                    };
+                    let binding = self.builder.let_value(
+                        site,
+                        Expr::Operand(QueryOperand::Literal {
+                            value: literal.clone(),
+                        }),
+                    );
+                    self.operands
+                        .insert(value_key(value), QueryOperand::Binding { binding });
+                }
+            }
+        }
+        for read in &reads {
+            for (value, usage) in &read.values {
+                let builder = &mut self.builder;
+                visit_owners(value, &mut |thing, attribute| {
+                    if let Some(attribute) = attribute {
+                        builder.step_field(
+                            OwnsFactId::new(thing.type_id().clone(), attribute.clone())
+                                .expect("thing owner"),
+                            *usage,
+                            identity(thing),
+                        );
+                    }
+                });
+                if *usage == FieldRead::Required {
+                    self.operand(value)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn read_operand(
+        &mut self,
+        value: &Value,
+        usage: FieldRead,
+    ) -> Result<QueryOperand, Diagnostic> {
+        let key = value_key(value);
+        if let Some(operand) = self.operands.get(&key) {
+            return Ok(operand.clone());
+        }
+        if usage == FieldRead::GroupKey || matches!(value.0.as_ref(), ValueNode::Literal(_)) {
+            return self.operand(value);
+        }
+        self.nested(PlanBuilder::optional, true);
+        let previous = std::mem::replace(&mut self.fresh, true);
+        let operand = self.operand(value)?;
+        self.fresh = previous;
+        self.end();
+        if self.depth() == 0 {
+            self.builder.step_read();
+        }
+        self.operands.insert(key, operand.clone());
+        Ok(operand)
+    }
+
+    fn sort_operand(&mut self, value: &Value) -> Result<BindingId, Diagnostic> {
+        binding_of(
+            self.read_operand(value, FieldRead::Scalar)?,
+            "a sort key must read a thing",
+        )
+    }
+
+    fn sort(&mut self, terms: &[(Value, OrderDirection)]) -> Result<(), Diagnostic> {
+        let mut keys = Vec::with_capacity(terms.len());
+        for (value, direction) in terms {
+            keys.push(OrderTerm::new(self.sort_operand(value)?, *direction));
+        }
+        self.builder.step_sort(keys);
+        Ok(())
+    }
+
+    fn read_answer(&mut self, shape: &Shape) -> Result<(), Diagnostic> {
+        let reads = Reads::result(shape);
+        if reads.values.is_empty()
+            && !matches!(shape, Shape::Rows(cols) if cols.iter().any(|c| matches!(c, Column::Collect(_))))
+        {
+            return Ok(());
+        }
+        self.builder.rematch();
+        self.operands.clear();
+        for (value, usage) in reads.values {
+            self.read_operand(&value, usage)?;
+        }
+        Ok(())
+    }
+}
+
+/// A read after a delete is recorded in a later match, where TypeQL would
+/// bind the deleted thing's name afresh; refused until a stage's scope
+/// drops the deleted thing.
+fn check_reads_after_delete(node: &StepNode) -> Result<(), Diagnostic> {
+    let Some(index) = node
+        .stages
+        .iter()
+        .position(|s| matches!(s, Stage::Delete(_)))
+    else {
+        return Ok(());
+    };
+    let tail = &node.stages[index..];
+    let deleted = |thing: &Thing| {
+        tail.iter()
+            .any(|s| matches!(s, Stage::Delete(t) if t.same(thing)))
+    };
+    let allowed = match &node.shape {
+        Shape::Count(_) => true,
+        Shape::Reduce {
+            groups, reducers, ..
+        } => groups.is_empty() && reducers.iter().all(|r| matches!(r, (Reducer::Count, None))),
+        Shape::Written(t) => deleted(t),
+        Shape::Rows(cols) => cols
+            .iter()
+            .all(|col| matches!(col, Column::Model(t) if deleted(t))),
+        _ => false,
+    };
+    if !allowed
+        || tail
+            .iter()
+            .any(|s| matches!(s, Stage::Sort(terms) if !terms.is_empty()))
+    {
+        return Err(Diagnostic::new(
+            ErrorCode::QUERY_PLAN_STEP_WRITE_VALUE,
+            "read the value in a statement before the delete, in the same transaction",
+        ));
+    }
+    Ok(())
 }

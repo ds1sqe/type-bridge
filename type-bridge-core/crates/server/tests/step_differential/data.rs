@@ -27,7 +27,6 @@ pub enum Model {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Answer {
     Models(Vec<Vec<(Model, bool)>>),
-    RepeatedModels(Vec<Vec<(Model, bool)>>, usize),
     ModelValues(Vec<((Model, bool), Option<i64>)>),
     Count(usize),
     Reduce(i64),

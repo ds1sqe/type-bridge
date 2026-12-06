@@ -2483,7 +2483,8 @@ fn c_step_rows_and_unset_build_and_explain_as_text() {
         assert_eq!(cleared.split("\n\n").count(), 1);
         assert!(cleared.starts_with("match $item isa! item;"));
         assert!(
-            cleared.contains("delete if { isset $PlanHas3x0; } then { has $PlanHas3x0 of $item; }")
+            cleared.contains("delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $item; }"),
+            "{cleared}"
         );
         assert!(cleared.ends_with(fetch));
         let mixed_fields = [fields[1], owns("stock")];
@@ -2504,27 +2505,29 @@ fn c_step_rows_and_unset_build_and_explain_as_text() {
         );
         let set =
             p.step(|b, out| type_bridge_plan_step_set(b, item, &mixed_fields[1], &price, 1, out));
+        // A clear then a set of the same field run in that order, as
+        // TypeDB runs them (verdict A06).
+        let cleared_then_set = explain_steps(&p, &[unset, set], STEP_ROWS);
+        assert!(
+            cleared_then_set.find("delete").unwrap() < cleared_then_set.find("update").unwrap(),
+            "{cleared_then_set}"
+        );
         let clear_key =
             p.step(|b, out| type_bridge_plan_step_set(b, item, &fields[0], &NO_VALUE, 1, out));
-        for (steps, code) in [
-            (vec![unset, set], "query_plan_step_write_multiplies"),
-            (vec![clear_key], "query_plan_key_delete"),
-        ] {
-            let (mut bytes, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
-            assert_ne!(
-                type_bridge_plan_step_explain(
-                    p.0,
-                    steps.as_ptr(),
-                    steps.len(),
-                    STEP_ROWS,
-                    &mut bytes,
-                    &mut diagnostics
-                ),
-                TypeBridgeStatus::Ok
-            );
-            assert!(bytes.is_null());
-            assert_eq!(take_code(diagnostics), code);
-        }
+        let (mut bytes, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+        assert_ne!(
+            type_bridge_plan_step_explain(
+                p.0,
+                &clear_key,
+                1,
+                STEP_ROWS,
+                &mut bytes,
+                &mut diagnostics
+            ),
+            TypeBridgeStatus::Ok
+        );
+        assert!(bytes.is_null());
+        assert_eq!(take_code(diagnostics), "query_plan_key_delete");
     }
 }
 

@@ -1234,6 +1234,40 @@ impl ReadPlan {
                 }
             }
         }
+        // A window right after an insert or put is ordered first by the
+        // IIDs of the things it created, bound after it; so is a window
+        // after writes with no matched thing to order it.
+        let mut window = window;
+        if select.is_none() {
+            let created_by = |stages: &[Stage]| -> Vec<BindingId> {
+                stages
+                    .iter()
+                    .flat_map(|stage| match stage {
+                        Stage::Put { things, .. } | Stage::Insert { things } => {
+                            things.iter().map(|thing| thing.binding).collect()
+                        }
+                        _ => vec![],
+                    })
+                    .collect()
+            };
+            let mut created = created_by(&self.stages[start.saturating_sub(1)..start]);
+            if created.is_empty() && terms.is_empty() {
+                created = created_by(&self.stages[..window]);
+            }
+            let mut bound = Vec::new();
+            let mut first = Vec::new();
+            for thing in created {
+                let (iid, pattern) = declare_iid(thing);
+                bound.push(pattern);
+                first.push(OrderTerm::new(iid, OrderDirection::Ascending));
+            }
+            if !bound.is_empty() {
+                first.append(&mut terms);
+                terms = first;
+                self.stages.insert(window, Stage::Match { patterns: bound });
+                window += 1;
+            }
+        }
         if terms.is_empty() {
             return;
         }

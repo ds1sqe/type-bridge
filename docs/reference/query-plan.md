@@ -862,25 +862,12 @@ A sorted, selected, grouped, reduced or computed value must read a thing
    A relation with several players of one role includes those players in
    the same model.
 
-**Refused: split it.** These shapes are refused at build with
-`query_plan_step_write_multiplies` unless another code is given. Split the
-statement into several statements in one transaction.
-
-- A write after a clear or unlink.
-- A set and a clear of the same attribute unless their owners provably differ.
-- A window between writes.
-- A put alongside another write.
-- A put selecting a source model. A put answers only what it writes.
-- A multi-valued field used by a write or its sort, or a schema function
-  used in a write value, sort key, answer, or condition first mentioned after
-  a write. A function hides its field reads.
-- A set value that can vary for the same target.
-- `exists` after a write.
-- Stages with different nonempty sets of unpinned things, or a once-only
-  stage before one that reads unpinned things.
-
-Reading a newly inserted thing’s field is `query_plan_write_binding_not_fresh`.
-Pass the value that was written.
+**Refused.** A multi-valued field read by a write's value or by a writing
+statement's sort is `query_plan_step_write_multiplies`, and `exists` after a
+write is `query_plan_builder_write_operation`. A write value is read in the
+match, before the writes, so a value reading a field of a thing an earlier
+step inserts is `query_plan_step_not_created`; pass the value that was
+written.
 
 Only the last step decides the result: a count, exists, reduce or select
 before another step is refused (`query_plan_step_result_early`). A
@@ -916,7 +903,7 @@ The last step decides what the statement answers (`StepResult`):
 | `.reduce(groups, reducers)` | `reduce`, returning groups then reducers | `Values` |
 | `set`, `unset`, `delete`, `link` | the write, then a fetch of the written thing (a snapshot before a delete) | `Rows` of its model |
 | `insert` or `put` | the write and its fetch | `Rows` of its model |
-| a literal `insert` behind a match | `limit 1`, the write and its fetch | `Rows` of its model, at most one |
+| a literal `insert` behind a match | the write, once per row, and its fetch | `Rows` of its model, one per row |
 | a write, then `select` of just the created model | an in-place fetch | `Rows` |
 | a write, then `select` of several models | the write answering their columns as rows, then each column's models by literal IID | `Rows` of the columns |
 
@@ -956,13 +943,8 @@ transaction. This requires `query.stage.hydration-v1` over a proxy
 (`staged_proxy_unsupported`). A selected value column in a writing
 statement is refused with `query_plan_step_write_value`.
 
-Reading an attribute set or unset earlier, including in a condition first
-mentioned by a later stage or by the answer, is refused
-with `query_plan_step_write_value` unless the owners have unrelated types,
-different IID literals, or unequal literals of the same value type for the
-same key. Two input keys can name the same owner, so split a debit and credit
-that use them into two statements in one transaction. For a transfer between
-distinct literal keys, a condition on each account can require its nullable balance.
+A condition or a write value reads the value the match bound, before any
+write; the answer's values are read after the last write.
 
 A select needs a required thing to supply its rows, either from a step,
 a model column, or a selected field whose owner is required.

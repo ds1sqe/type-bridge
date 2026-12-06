@@ -2803,8 +2803,8 @@ test("generated step models hydrate concrete subtypes and role players directly 
       for (const values of [{}, { nick: undefined }]) {
         const emptySet = binding.set(values);
         assert.deepEqual(await target.write(emptySet), [chief]);
-        assert.throws(() => plan(binding.set({ nick: null }), emptySet).explain(),
-          { code: "query_plan_step_write_multiplies" });
+        // A clear then another write run in that order, as TypeDB runs them.
+        assert.doesNotThrow(() => plan(binding.set({ nick: null }), emptySet).explain());
       }
       const [written] = await target.write(binding.set({ title: "new", nick: undefined }));
       const parties = Party.where(Party.code.startsWith(route));
@@ -2892,8 +2892,7 @@ test("generated step models hydrate concrete subtypes and role players directly 
       assert.equal(updated[0].nick, null);
       assert.equal((await target.read(binding.one())).nick, null);
       assert.equal(await target.write(binding.set({ nick: null }).count()), 1n);
-      assert.throws(() => plan(binding.set({ nick: null }), binding.set({ title: "later" })).explain(),
-        { code: "query_plan_step_write_multiplies" });
+      assert.doesNotThrow(() => plan(binding.set({ nick: null }), binding.set({ title: "later" })).explain());
       const exactStaff = await target.read(Staff.exact().where(Staff.code.startsWith(route)));
       assert.equal(exactStaff.length, 1);
       assert.equal(exactStaff[0].code.value, `${route}-staff`);

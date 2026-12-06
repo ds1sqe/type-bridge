@@ -153,25 +153,15 @@ function purchaseRecording(order: string): Buffer {
   return p.build(authority).canonicalBytes();
 }
 
-/** The plan without the `select; distinct` its writes run over; the native builder records the rest of the same calls. */
-function withoutWriteProjection(bytes: Uint8Array): unknown {
-  const plan = JSON.parse(Buffer.from(bytes).toString("utf8")) as {
-    pipeline: { kind: string; bindings?: number[] }[];
-    required_capabilities: string[];
-  };
-  assert.deepEqual(plan.pipeline.slice(1, 3).map((stage) => stage.kind), ["select", "distinct"]);
-  assert.equal(plan.pipeline[1]!.bindings!.length, 5);
-  plan.pipeline = [plan.pipeline[0]!, ...plan.pipeline.slice(3)];
-  const projection = new Set(["query.stage.select", "query.stage.distinct", "query.pipeline.write-projection"]);
-  plan.required_capabilities = plan.required_capabilities.filter((capability) => !projection.has(capability));
-  return plan;
-}
-
 test("the purchase as native steps records the same calls and explains offline", () => {
   const program = native.NodeStepProgram.withAuthority(authority, purchaseSteps("O1").count());
   const plans = program.planBytes();
   assert.equal(plans.length, 1);
-  assert.deepEqual(withoutWriteProjection(plans[0]!), JSON.parse(purchaseRecording("O1").toString("utf8")));
+  // The step list adds no stage: each write runs once per row of the match.
+  assert.deepEqual(
+    JSON.parse(Buffer.from(plans[0]!).toString("utf8")),
+    JSON.parse(purchaseRecording("O1").toString("utf8")),
+  );
   assert.deepEqual(JSON.parse(program.resultJson()), { kind: "count" });
   const explanation = JSON.parse(program.explainJson()) as {
     steps: { plan: { statements: string[] } }[];

@@ -4084,9 +4084,8 @@ mod tests {
             &counted("select $item_2; distinct; reduce $PlanCount = count;"),
         );
 
-        // A step count still passes through the step lowering's own
-        // `select; distinct` of the things its answer and writes read, here
-        // the dearer item alone: it counts two items, Mug and Coke.
+        // A step count counts the match's rows: the step lowering adds no
+        // `select` or `distinct`, so it counts three rows (Mug, Coke, Coke).
         let cheap = Thing::exact(shop::entity("item"));
         let cheap = cheap.and(
             cheap
@@ -4111,7 +4110,7 @@ mod tests {
              $item has price $item_price; $item_2 has price $item_2_price;
              $item_2 has price $item_2_price_2;
              $item_price > $item_2_price; $item_2_price_2 < $price;
-             select $item; distinct; reduce $PlanCount = count;",
+             reduce $PlanCount = count;",
         );
     }
 

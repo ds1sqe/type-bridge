@@ -375,9 +375,8 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
         m.Item.put(sku="new", stock=m.functions.increment(i.stock)),
     ):
         assert isinstance(computed, WriteRows)
-        with pytest.raises(TypeBridgeError) as refused:
-            computed.explain()
-        assert refused.value.code == "query_plan_step_write_multiplies"
+        # TypeDB accepts a schema function in a written value.
+        computed.explain()
     check(p.link(product=i), p._thing.step().link(p._thing, role, i._thing), "rows")
     check(p.unlink(product=i), p._thing.step().link(p._thing, role, i._thing, True), "rows")
     created, _ = _step_insert(m.Purchase.__type_id__, [], [(role, i._thing)])
@@ -413,10 +412,6 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
         (lambda: i.set(tags=["other"]), "query_plan_update_cardinality"),
         (lambda: i.set(), "query_plan_write_empty"),
         (lambda: i.set(stock=None).explain(), "query_plan_required_field_delete"),
-        (
-            lambda: m.plan(i.set(get_=None), i.set(stock=1)).explain(),
-            "query_plan_step_write_multiplies",
-        ),
         (lambda: i.set(stock=m.Reading(1.0)), "field_value_attribute_mismatch"),
         (lambda: p.link(missing=i), "unknown_role"),
         (lambda: m.Purchase.insert(), "missing_required_role"),
@@ -775,10 +770,6 @@ def test_composed_steps_report_invalid_scopes(generated: ModuleType) -> None:
         (
             lambda: m.plan(items, m.Item.insert(sku="new", stock=1), items).explain(),
             "plan_returning_models_after_write",
-        ),
-        (
-            lambda: m.plan(m.Item.insert(sku="a", stock=1), m.Item.put(sku="b", stock=2)).explain(),
-            "query_plan_step_write_multiplies",
         ),
     ):
         with pytest.raises(TypeBridgeError) as caught:

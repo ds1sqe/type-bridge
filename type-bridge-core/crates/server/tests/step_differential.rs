@@ -162,25 +162,18 @@ fn decode(
             Ok(Answer::ModelValues(result))
         }
         Some("rows") => {
-            let mut ids = BTreeSet::new();
             let mut models = vec![];
             for row in rows["rows"].as_array().ok_or_else(bad)? {
                 let mut tuple = vec![];
-                let mut identity = vec![];
                 for cell in row.as_array().ok_or_else(bad)? {
-                    let (model, deleted, iid) = fixture::model(cell, before, after)?;
+                    let (model, deleted, _) = fixture::model(cell, before, after)?;
                     tuple.push((model, deleted));
-                    identity.push(iid);
                 }
-                ids.insert(identity);
                 models.push(tuple);
             }
+            // A thing in two rows is answered twice, as TypeDB answers it.
             models.sort();
-            if ids.len() == models.len() {
-                Ok(Answer::Models(models))
-            } else {
-                Ok(Answer::RepeatedModels(models, ids.len()))
-            }
+            Ok(Answer::Models(models))
         }
         _ => Err(bad()),
     }
@@ -255,13 +248,13 @@ fn build_decisions_match_the_oracle() {
             .collect::<BTreeSet<_>>(),
         BTreeSet::from([
             "non_scalar_order_field",
+            "query_plan_builder_write_operation",
             "query_plan_fetch_delete_prefix",
             "query_plan_step_get_non_key",
             "query_plan_step_required_thing",
             "query_plan_step_write_multiplies",
             "query_plan_step_write_value",
             "query_plan_undeclared_owns",
-            "query_plan_write_binding_not_fresh",
         ])
     );
 }

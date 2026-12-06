@@ -1350,7 +1350,7 @@ async fn step_later_key_match_narrows_an_earlier_write() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
-async fn step_function_in_a_condition_after_a_write_is_refused() {
+async fn step_function_in_a_condition_beside_a_write_runs() {
     use type_bridge_contract::{
         id::FunctionId,
         migration_assertion::ValueComparator,
@@ -1380,9 +1380,11 @@ async fn step_function_in_a_condition_after_a_write_is_refused() {
             )])
         };
         let company = company.and(bonus.compare(ValueComparator::Greater, &high));
+        // The company's condition is matched with the leading match, where
+        // B's score is 1 and its bonus 2: no row, so neither set runs.
         let update = plan(&[set_high(&person), set_high(&company)]).count();
-        let error = r.run(update, TransactionKind::Write).await.unwrap_err();
-        assert_eq!(error, "query_plan_step_write_multiplies");
+        let counted = r.run(update, TransactionKind::Write).await.unwrap();
+        assert_eq!(counted["value"], 0);
 
         let stored = r#"match $p isa person, has code "B", has score 1;
             $c isa company, has cid "K"; not { $c has score $s; }; select $p, $c;"#;
@@ -1393,7 +1395,7 @@ async fn step_function_in_a_condition_after_a_write_is_refused() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
-async fn step_set_and_clear_of_the_same_field_is_refused() {
+async fn step_set_then_clear_of_the_same_field_clears_it() {
     use type_bridge_contract::{query_steps::Value, schema::OwnsFactId, value::CanonicalValue};
 
     each_route(async |r| {
@@ -1409,9 +1411,10 @@ async fn step_set_and_clear_of_the_same_field_is_refused() {
                 Value::literal(CanonicalValue::Long(7)),
             )])
             .unset(&person, vec![score]);
-        let error = r.run(update, TransactionKind::Write).await.unwrap_err();
-        assert_eq!(error, "query_plan_step_write_multiplies");
-        let stored = r#"match $p isa person, has code "B", has score 1; select $p;"#;
+        // The stages run in order, as TypeDB runs them (verdict A05): B's
+        // score is set to 7, then cleared.
+        r.run(update, TransactionKind::Write).await.unwrap();
+        let stored = r#"match $p isa person, has code "B"; not { $p has score $s; }; select $p;"#;
         assert_eq!(super::row_count(r.db, stored).await, 1);
     })
     .await;

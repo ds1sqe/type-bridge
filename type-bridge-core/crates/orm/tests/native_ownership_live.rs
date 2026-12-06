@@ -871,16 +871,17 @@ async fn step_writes_run_once_per_match_of_what_they_read_through_windows() {
                     }
                 }
             };
-            // a1's three memberships only filter: a window after the write
-            // still sees one account.
+            // a1 is in three memberships: the set runs once per row, and the
+            // window and count see the three rows, as TypeDB answers them.
             let a1 = Thing::get(account_t.clone(), AttributeId::new("id").unwrap(), text("a1"));
             let a1 = a1.and(membership.links(member.clone(), &a1));
             let hits = vec![(
                 OwnsFactId::new(account_t.clone(), AttributeId::new("hits").unwrap()).unwrap(),
                 Value::literal(CanonicalValue::Long(7)),
             )];
-            assert_eq!(write(a1.set(hits).limit(5).count()).await["value"], 1);
-            // One note per member account, window or not: two.
+            assert_eq!(write(a1.set(hits).limit(5).count()).await["value"], 3);
+            // One note per member account row: a1, in three memberships,
+            // gets three notes and a2 one.
             let account = Thing::exact(account_t.clone());
             let member_account = account.and(membership.links(member, &account));
             let (noted, _) = insert(
@@ -890,10 +891,11 @@ async fn step_writes_run_once_per_match_of_what_they_read_through_windows() {
             );
             assert_eq!(
                 write(plan(&[member_account.step(), noted]).limit(5).count()).await["value"],
-                2
+                4
             );
-            assert_eq!(count("match $n isa note; select $n;").await, 2);
-            // An insert that reads no matched thing runs once.
+            assert_eq!(count("match $n isa note; select $n;").await, 4);
+            // An insert that reads no matched thing runs once per row: once
+            // per tag of a1 that is not "x".
             let tagged = Thing::get(account_t, AttributeId::new("id").unwrap(), text("a1"));
             let tagged = tagged.and(
                 tagged
@@ -912,8 +914,8 @@ async fn step_writes_run_once_per_match_of_what_they_read_through_windows() {
                 )],
                 vec![],
             );
-            assert_eq!(write(plan(&[tagged.step(), logged]).count()).await["value"], 1);
-            assert_eq!(count("match $l isa log; select $l;").await, 1);
+            assert_eq!(write(plan(&[tagged.step(), logged]).count()).await["value"], 3);
+            assert_eq!(count("match $l isa log; select $l;").await, 3);
         }
     })
     .await;

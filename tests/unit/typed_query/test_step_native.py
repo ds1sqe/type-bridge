@@ -120,28 +120,11 @@ def recorded_purchase(order: str) -> bytes:
     return core.build(_authority()).canonical_bytes()
 
 
-def _without_write_projection(plan_bytes: bytes) -> dict[str, object]:
-    """The plan without the `select; distinct` its writes run over.
-
-    The step list keeps one row per distinct match of what the writes read;
-    the native builder records the rest of the same calls.
-    """
-    plan = json.loads(plan_bytes)
-    kinds = [stage["kind"] for stage in plan["pipeline"]]
-    assert kinds[1:3] == ["select", "distinct"], kinds
-    assert len(plan["pipeline"][1]["bindings"]) == 5
-    plan["pipeline"] = [plan["pipeline"][0], *plan["pipeline"][3:]]
-    projection = {"query.stage.select", "query.stage.distinct", "query.pipeline.write-projection"}
-    plan["required_capabilities"] = [
-        capability for capability in plan["required_capabilities"] if capability not in projection
-    ]
-    return plan
-
-
 def test_the_counted_step_purchase_records_the_same_calls() -> None:
     program = _StepProgram(step_purchase("O1").count(), _authority())
     [plan] = program.plan_bytes()
-    assert _without_write_projection(plan) == json.loads(recorded_purchase("O1"))
+    # The step list adds no stage: each write runs once per row of the match.
+    assert json.loads(plan) == json.loads(recorded_purchase("O1"))
     assert json.loads(program.result_json()) == {"kind": "count"}
     assert program.writes()
 

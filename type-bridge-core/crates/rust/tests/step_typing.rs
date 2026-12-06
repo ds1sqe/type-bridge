@@ -126,20 +126,6 @@ fn a_write_selects_the_inserted_purchase_and_its_item() {
 
 #[test]
 #[ignore = "pins a refusal the typed pipeline removes"]
-fn group_by_a_field_set_earlier_waiting_on_12_2d() {
-    let items = Item::all();
-    let groups = plan((
-        items.set(Item::STOCK, 3),
-        items.group_by(Item::STOCK).reduce((count(),)),
-    ));
-    let error = groups
-        .explain()
-        .expect_err("the group key would be the old stock");
-    assert_eq!(error.code().as_str(), "query_plan_step_write_value");
-}
-
-#[test]
-#[ignore = "pins a refusal the typed pipeline removes"]
 fn select_without_a_required_thing_waiting_on_12_2d() {
     let buyer = Account::all();
     let lines = Purchase::where_(Purchase::BUYER.eq(&buyer));
