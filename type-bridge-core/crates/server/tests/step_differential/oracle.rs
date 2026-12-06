@@ -96,17 +96,22 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
     if !s.writes.is_empty() && matches!(s.answer, spec::Answer::Exists) {
         refuse("13.5", "query_plan_builder_write_operation");
     }
-    if !deleted.is_empty() {
-        // 14.9: the answer may not inspect a surviving row after deletion.
-        if !outputs.is_empty()
-            || !groups.is_empty()
-            || !s.after.sort.is_empty()
-            || models.iter().any(|v| !deleted.contains(v))
-            || matches!(s.answer, spec::Answer::Exists)
-        {
-            refuse("14.9", "query_plan_step_write_value");
-        }
-        if models.iter().any(|v| deleted.contains(v)) && s.writes.len() > 1 {
+    // 13.4: the deleted snapshot is fetched right before its delete, after
+    // a read-only prefix, with only a window after the delete. A sort after
+    // it reads in a match of its own. Behind a write prefix, a deleted
+    // thing first matched after that write, with a narrowing window after
+    // the delete, leaves the fetch out of place as well.
+    if let Some(&v) = models.iter().find(|v| deleted.contains(v)) {
+        let narrowed = matches!(c.end, End::First | End::One);
+        let at = s
+            .writes
+            .iter()
+            .position(|w| matches!(w, Write::Delete(d) if *d == v));
+        let rematched =
+            s.mentions.iter().find(|m| m.1 == v).map(|m| m.0) == at.map(|i| i + 1) && at != Some(0);
+        if !s.after.sort.is_empty() || (narrowed && rematched) {
+            refuse("13.4", "query_plan_fetch_not_last");
+        } else if s.writes.len() > 1 {
             refuse("13.4", "query_plan_fetch_delete_prefix");
         }
     }
@@ -180,11 +185,33 @@ fn scalar(db: &Db, c: &Case, row: &Row, v: Value) -> Option<i64> {
         Value::Bonus(owner) => get(owner.field("stock"))? + 1,
     })
 }
-fn matches(c: &Case, s: &Statement, db: &Db) -> Vec<Row> {
-    let mut rows = vec![Row::new()];
-    // 14.1: bind only step row sources. Answer-only pins are looked up when projecting.
-    for &v in &s.sources {
-        rows = rows
+/// Join the sources mentioned at `slot` that are not in scope, then keep
+/// the rows the slot's conditions hold for, on the database as it is.
+fn join(
+    c: &Case,
+    s: &Statement,
+    db: &Db,
+    slot: usize,
+    scope: &mut BTreeSet<Var>,
+    rows: &mut Vec<Row>,
+) {
+    for &(_, v) in s.mentions.iter().filter(|m| m.0 == slot) {
+        if matches!(v, Var::Created(..)) || !scope.insert(v) {
+            continue;
+        }
+        // A match after a delete sees the rows without the deleted thing:
+        // rows equal on what is left are one row (measured on 3.16).
+        if rows
+            .iter()
+            .any(|r| r.keys().any(|k| !scope.contains(k) || *k == v))
+        {
+            let mut seen = BTreeSet::new();
+            rows.retain_mut(|r| {
+                r.retain(|k, _| scope.contains(k) && *k != v);
+                seen.insert(r.clone())
+            });
+        }
+        *rows = std::mem::take(rows)
             .into_iter()
             .flat_map(|r| {
                 candidates(db, c, v).map(move |i| {
@@ -196,44 +223,38 @@ fn matches(c: &Case, s: &Statement, db: &Db) -> Vec<Row> {
             .collect();
     }
     rows.retain(|r| {
-        s.conditions.iter().all(|(_, cond)| {
-            let val = |v| scalar(db, c, r, v);
-            match *cond {
-                Condition::Is(owner, kind) => {
-                    schema::is_a(ty(db[r[&owner]].as_ref().unwrap()), kind)
-                }
-                Condition::NotPresent(f) => values(db, c, r, f).is_empty(),
-                Condition::EitherPresent(a, b) => {
-                    [a, b].into_iter().any(|f| !values(db, c, r, f).is_empty())
-                }
-                Condition::Present(f) => !values(db, c, r, f).is_empty(),
-                Condition::AtLeast(a, b) => val(Value::Field(a))
-                    .zip(val(Value::Field(b)))
-                    .is_some_and(|(a, b)| a >= b),
-                Condition::Greater(a, b) => {
-                    val(Value::Field(a)).zip(val(b)).is_some_and(|(a, b)| a > b)
-                }
-                Condition::Links(rel, role, player) => {
-                    let Some(Model::Sale { goods, .. }) = &db[r[&rel]] else {
-                        unreachable!()
-                    };
-                    role == "goods"
-                        && values(db, c, r, player.key())
-                            .iter()
-                            .any(|k| goods.contains(k))
-                }
-            }
-        })
-    });
-    // A write value's fields are bound in the match, as TypeQL's `has`: a
-    // row whose thing lacks one is not a row.
-    rows.retain(|r| {
-        s.writes
+        s.conditions
             .iter()
-            .filter_map(Write::value)
-            .all(|v| scalar(db, c, r, v).is_some())
+            .filter(|(at, _)| *at == slot)
+            .all(|(_, cond)| {
+                let val = |v| scalar(db, c, r, v);
+                match *cond {
+                    Condition::Is(owner, kind) => {
+                        schema::is_a(ty(db[r[&owner]].as_ref().unwrap()), kind)
+                    }
+                    Condition::NotPresent(f) => values(db, c, r, f).is_empty(),
+                    Condition::EitherPresent(a, b) => {
+                        [a, b].into_iter().any(|f| !values(db, c, r, f).is_empty())
+                    }
+                    Condition::Present(f) => !values(db, c, r, f).is_empty(),
+                    Condition::AtLeast(a, b) => val(Value::Field(a))
+                        .zip(val(Value::Field(b)))
+                        .is_some_and(|(a, b)| a >= b),
+                    Condition::Greater(a, b) => {
+                        val(Value::Field(a)).zip(val(b)).is_some_and(|(a, b)| a > b)
+                    }
+                    Condition::Links(rel, role, player) => {
+                        let Some(Model::Sale { goods, .. }) = &db[r[&rel]] else {
+                            unreachable!()
+                        };
+                        role == "goods"
+                            && values(db, c, r, player.key())
+                                .iter()
+                                .any(|k| goods.contains(k))
+                    }
+                }
+            })
     });
-    rows
 }
 fn window<'a>(rows: &mut Vec<Row>, s: &Slice, db: &Db, c: &Case, iid: &impl Fn(&Model) -> &'a str) {
     if !s.sort.is_empty() {
@@ -266,7 +287,9 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
     }
     let initial = seed();
     let mut db: Db = initial.iter().cloned().map(Some).collect();
-    let mut rows = matches(c, &s, &db);
+    let mut rows = vec![Row::new()];
+    let mut scope = BTreeSet::new();
+    join(c, &s, &db, 0, &mut scope, &mut rows);
     // A window between writes is the statement's `before` slice, placed
     // after its first write.
     let between = c.window == Window::Between;
@@ -274,16 +297,20 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
         window(&mut rows, &s.before, &db, c, &iid);
     }
     let mut deleted = BTreeMap::new();
-    // A write value is bound in the match: it reads the database as matched.
-    let matched = db.clone();
     for (i, w) in s.writes.iter().enumerate() {
+        join(c, &s, &db, i + 1, &mut scope, &mut rows);
+        // A write value is bound in the match before the write, as
+        // TypeQL's `has`: it reads the database as the earlier writes left
+        // it, and a row whose thing lacks the field is not a row.
+        rows.retain(|r| w.value().is_none_or(|v| scalar(&db, c, r, v).is_some()));
         // A put finds what was there before its stage, not what the same
         // stage put for an earlier row.
         let staged = db.clone();
+        let bound = db.clone();
         for r in &mut rows {
             let val = w
                 .value()
-                .map(|v| scalar(&matched, c, r, v).expect("guaranteed write input"));
+                .map(|v| scalar(&bound, c, r, v).expect("bound write input"));
             let put = matches!(w, Write::Create { put: true, .. });
             match w {
                 Write::Set(f, _) | Write::Clear(f) => match (db[r[&f.0]].as_mut().unwrap(), f.1) {
@@ -358,6 +385,16 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
                 }
             }
         }
+        // A delete drops its thing: a later mention matches it afresh.
+        match w {
+            Write::Delete(v) => {
+                scope.remove(v);
+            }
+            Write::Create { result, .. } => {
+                scope.insert(*result);
+            }
+            _ => {}
+        }
         if between && i == 0 {
             window(&mut rows, &s.before, &db, c, &iid);
         }
@@ -376,7 +413,9 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
             committed: false,
         });
     }
+    join(c, &s, &db, s.writes.len() + 1, &mut scope, &mut rows);
     window(&mut rows, &s.after, &db, c, &iid);
+    join(c, &s, &db, s.writes.len() + 2, &mut scope, &mut rows);
     if c.end == End::One && rows.len() != 1 {
         return Decision::Run(Observation {
             state: initial,

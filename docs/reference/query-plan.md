@@ -838,9 +838,14 @@ A sorted, selected, grouped, reduced or computed value must read a thing
 
 ### How often a write runs
 
-1. A writing statement matches things, runs its write stages in order,
-   then answers. A window (`sort`, `offset`, `limit`) before the first
-   write shapes the match. A window after the last write shapes the answer.
+1. A writing statement runs its stages in order, then answers. A thing,
+   and a refinement's conditions, are matched where a step first mentions
+   them: a step after a write opens a later match, which runs once per row
+   so far and sees what the write stored. `plan([persons.set(score=7),
+   get(person, "NOPE").step()]).count()` sets every person's score and
+   then counts 0; with the `get` step first nothing is written. A window
+   (`sort`, `offset`, `limit`) before the first write shapes the rows the
+   write sees. A window after the last write shapes the answer.
 2. Write stages run once per distinct combination of the matched things
    they read. Stages that read unpinned things must read the same ones.
    A stage that reads no unpinned thing runs once, after the stages that
@@ -856,8 +861,8 @@ A sorted, selected, grouped, reduced or computed value must read a thing
    Literals, inputs and fields with at most one value per owner qualify,
    as do scalar expressions over them. A `set` value can read only its
    target or a pinned owner. A field read by a `set`, `insert` or `put`
-   value is bound in the match, as TypeQL's `has`: a thing that lacks the
-   field is not a row, so no write runs for it.
+   value is bound in the match before that write, as TypeQL's `has`: a
+   thing that lacks the field is not a row, so no write runs for it.
 4. A `put` is a statement of its own. It runs once per distinct
    combination of the values and players it writes.
    Like `insert`, a `put` writes exactly the named type, so a stored subtype
@@ -873,10 +878,7 @@ A sorted, selected, grouped, reduced or computed value must read a thing
 
 **Refused.** A multi-valued field read by a write's value or by a writing
 statement's sort is `query_plan_step_write_multiplies`, and `exists` after a
-write is `query_plan_builder_write_operation`. A write value is read in the
-match, before the writes, so a value reading a field of a thing an earlier
-step inserts is `query_plan_step_not_created`; pass the value that was
-written.
+write is `query_plan_builder_write_operation`.
 
 Only the last step decides the result: a count, exists or reduce before
 another step is refused (`query_plan_step_result_early`). A
@@ -937,10 +939,11 @@ A deleting statement answers its count or its deleted models. For example,
 deleted. Both spellings require a read-only prefix (`query_plan_fetch_delete_prefix`).
 A window before deletion limits which things are deleted. A limit alone
 after deletion bounds the returned snapshots while all matched things are deleted.
-Any other answer read, including a sort key after deletion, is refused at
-build with `query_plan_step_write_value`. TypeDB 3.14.0 and 3.13.6 disagree
-on how many rows a later match sees once the deleted variable is gone.
-Read the value before the delete in a separate statement in the same transaction.
+A delete drops its thing from the rows: a later read of it matches the
+name afresh, as TypeQL does, so `plan([b.delete(), persons.step()])` with a
+score sum reads the persons left. A sort after the deletion reads in a match
+of its own, after which the snapshot is out of place
+(`query_plan_fetch_not_last`).
 
 A write's `select` can return models its stages write, read or create.
 Selecting another model, returning models through an abstract relation, or
@@ -952,8 +955,10 @@ transaction. This requires `query.stage.hydration-v1` over a proxy
 (`staged_proxy_unsupported`). A selected value column in a writing
 statement is refused with `query_plan_step_write_value`.
 
-A condition or a write value reads the value the match bound, before any
-write; the answer's values are read after the last write.
+A condition or a write value reads the value as stored where it is first
+used: before a write, the old value; first read after it, the written one.
+A value bound earlier (the same `Value` used again) keeps what it read. The
+answer's values are read after the last write.
 
 A select needs a required thing to supply its rows, either from a step,
 a model column, or a selected field whose owner is required.

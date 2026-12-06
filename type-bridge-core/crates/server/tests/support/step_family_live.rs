@@ -745,12 +745,12 @@ async fn a_write_input_skips_a_thing_without_the_field() {
         )]);
         let write = TransactionKind::Write;
         // The increment reads the score, which A lacks: A is not a row, so
-        // neither write touches it. Raw TypeQL on TypeDB 3.16.0-rc0 does the
-        // same: `match $p isa person, has score $s; let $v = $s + 1;
-        // update $p has name "updated"; update $p has score == $v;` names
-        // and increments B and C and leaves A unnamed.
+        // neither the increment nor the label written after it touches A.
+        // The lowered TypeQL, `match $p isa person, has score $s; let $v =
+        // $s + 1; update $p has score == $v; update $p has name "updated";`,
+        // run on TypeDB 3.16.0-rc0, increments and names B and C only.
         assert_eq!(
-            r.run(plan(&[label(&p), increment.clone()]).count(), write)
+            r.run(plan(&[increment.clone(), label(&p)]).count(), write)
                 .await
                 .unwrap()["value"],
             2
@@ -1325,7 +1325,7 @@ async fn step_condition_on_another_keyed_thing_guards_every_row() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
-async fn step_later_key_match_narrows_an_earlier_write() {
+async fn step_a_later_match_runs_after_the_write_before_it() {
     use type_bridge_contract::{
         query_steps::{Value, plan},
         schema::OwnsFactId,
@@ -1337,28 +1337,139 @@ async fn step_later_key_match_narrows_an_earlier_write() {
             OwnsFactId::new(ty("person"), attr("score")).unwrap(),
             Value::literal(CanonicalValue::Long(7)),
         )]);
-        let statement = |key| {
-            let pin = Thing::get(
+        let person = |code| {
+            Thing::get(
                 ty("person"),
                 attr("code"),
-                Value::literal(super::text(key).unwrap()),
-            );
-            plan(&[set.clone(), pin.step()])
+                Value::literal(super::text(code).unwrap()),
+            )
         };
         let stored = "match $p isa person, has score 7; select $p;";
         let write = TransactionKind::Write;
-        let miss = statement("NOPE");
-        assert_eq!(r.run(miss.count(), write).await.unwrap()["value"], 0);
+        // The match for NOPE comes first: no row, so nothing is written.
+        let checked_first = plan(&[person("NOPE").step(), set.clone()]).count();
+        assert_eq!(r.run(checked_first, write).await.unwrap()["value"], 0);
         assert_eq!(super::row_count(r.db, stored).await, 0);
+        // Written first, the set runs on all three persons; the later
+        // match for NOPE then finds no row. Nothing is counted, and the
+        // scores stay written, as the same TypeQL stages do.
+        let written_first = plan(&[set.clone(), person("NOPE").step()]);
+        assert!(
+            r.typeql(&written_first.count())
+                .contains("update $person has score == $person_score; match $person_2 isa person;")
+        );
+        assert_eq!(
+            r.run(written_first.count(), write).await.unwrap()["value"],
+            0
+        );
+        assert_eq!(super::row_count(r.db, stored).await, 3);
         // The set neither reads, writes nor creates the final pin's model.
         assert_eq!(
-            r.run(miss, write).await.unwrap_err(),
+            r.run(written_first, write).await.unwrap_err(),
             "plan_returning_models_after_write"
         );
         // Each of the three updated persons' rows joins A: three rows.
-        let hit = r.run(statement("A").count(), write).await.unwrap();
-        assert_eq!(hit["value"], 3);
-        assert_eq!(super::row_count(r.db, stored).await, 3);
+        let hit = plan(&[set, person("A").step()]).count();
+        assert_eq!(r.run(hit, write).await.unwrap()["value"], 3);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn step_a_value_bound_before_a_write_keeps_what_it_read() {
+    use type_bridge_contract::{
+        query_plan::ArithOp,
+        query_steps::{Value, plan},
+        schema::OwnsFactId,
+        value::CanonicalValue,
+    };
+    each_route(async |r| {
+        let pin = |owner, key, value| {
+            Thing::get(
+                ty(owner),
+                attr(key),
+                Value::literal(super::text(value).unwrap()),
+            )
+        };
+        let score = |t: &Thing| OwnsFactId::new(t.type_id().clone(), attr("score")).unwrap();
+        let (b, c, k) = (
+            pin("person", "code", "B"),
+            pin("person", "code", "C"),
+            pin("company", "cid", "K"),
+        );
+        // B's score (1) is read once, for B's raise to 11. The company
+        // copies that same value after the raise: it is bound before the
+        // raise and keeps 1. C copies B's score read afresh after the
+        // raise: 11.
+        let read_before = b.field(attr("score"));
+        let raise = Value::arith(
+            ArithOp::Add,
+            read_before.clone(),
+            Value::literal(CanonicalValue::Long(10)),
+        );
+        let statement = plan(&[
+            b.set(vec![(score(&b), raise)]),
+            k.set(vec![(score(&k), read_before)]),
+            c.set(vec![(score(&c), b.field(attr("score")))]),
+        ])
+        .count();
+        let typeql = r.typeql(&statement);
+        assert_eq!(typeql.matches("match").count(), 3, "{typeql}");
+        let counted = r.run(statement, TransactionKind::Write).await.unwrap();
+        assert_eq!(counted["value"], 1);
+        for (pattern, rows) in [
+            (
+                r#"match $p isa person, has code "B", has score 11; select $p;"#,
+                1,
+            ),
+            (
+                r#"match $c isa company, has cid "K", has score 1; select $c;"#,
+                1,
+            ),
+            (
+                r#"match $p isa person, has code "C", has score 11; select $p;"#,
+                1,
+            ),
+        ] {
+            assert_eq!(super::row_count(r.db, pattern).await, rows, "{pattern}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn step_a_read_after_a_delete_sees_what_is_left() {
+    use type_bridge_contract::{
+        query_plan::Reducer,
+        query_steps::{Value, plan},
+    };
+    each_route(async |r| {
+        let b = Thing::get(
+            ty("person"),
+            attr("code"),
+            Value::literal(super::text("B").unwrap()),
+        );
+        let persons = Thing::subtypes(ty("person"));
+        // B (score 1) is deleted; the persons the later step reads are
+        // the ones left, matched after the delete: A (no score) and C
+        // (score 2). Two rows, a score sum of 2.
+        let statement = plan(&[b.delete(), persons.step()]).reduce(
+            vec![],
+            vec![
+                (Reducer::Count, None),
+                (Reducer::Sum, Some(persons.field(attr("score")))),
+            ],
+        );
+        assert_eq!(
+            r.run(statement, TransactionKind::Write).await.unwrap()["rows"],
+            json!([["2", "2"]])
+        );
+        assert_eq!(
+            super::row_count(r.db, "match $p isa person; select $p;").await,
+            2
+        );
     })
     .await;
 }
@@ -1395,14 +1506,15 @@ async fn step_function_in_a_condition_beside_a_write_runs() {
             )])
         };
         let company = company.and(bonus.compare(ValueComparator::Greater, &high));
-        // The company's condition is matched with the leading match, where
-        // B's score is 1 and its bonus 2: no row, so neither set runs.
+        // The company and its condition are first mentioned by the second
+        // set, so they are matched after the first: B's score is then 100
+        // and its bonus 101, so the company is written too.
         let update = plan(&[set_high(&person), set_high(&company)]).count();
         let counted = r.run(update, TransactionKind::Write).await.unwrap();
-        assert_eq!(counted["value"], 0);
+        assert_eq!(counted["value"], 1);
 
-        let stored = r#"match $p isa person, has code "B", has score 1;
-            $c isa company, has cid "K"; not { $c has score $s; }; select $p, $c;"#;
+        let stored = r#"match $p isa person, has code "B", has score 100;
+            $c isa company, has cid "K", has score 100; select $p, $c;"#;
         assert_eq!(super::row_count(r.db, stored).await, 1);
     })
     .await;

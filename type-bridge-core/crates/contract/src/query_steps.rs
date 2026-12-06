@@ -11,14 +11,21 @@
 //! [`Thing::subtypes`], [`Thing::get`], or the thing an [`insert`] or [`put`]
 //! creates). [`Thing::and`] refines a thing without changing its identity,
 //! so a plan that mentions several refinements puts all their conditions on
-//! one variable. Matches, conditions and the window fix the rows. Sort keys
-//! are read before the sort. Answer-only values and collected models share
-//! one trailing match. A missing scalar leaves its cell absent.
+//! one variable. A thing, and a refinement's conditions, are matched where
+//! the plan first mentions them: the first match is the leading match, and
+//! after a write, window or `select` a later mention opens a new `match`
+//! stage at its position. Sort keys are read before the sort. Answer-only
+//! values and collected models share one trailing match. A missing scalar
+//! leaves its cell absent.
 //!
 //! The statement's rows are TypeDB's rows: the lowering adds no `select`
 //! or `distinct`, and each write runs once per row. A field a set, insert
-//! or put value reads is bound in the match, as TypeQL's `has`: a row whose
-//! thing lacks the field drops out.
+//! or put value reads is bound with `has` in the match before the write, as
+//! TypeQL does: a row whose thing lacks the field drops out, a value bound
+//! before an earlier write keeps the value it read, and a field first read
+//! after a write reads the written value. A `select` keeps only the handles
+//! it names and a `delete` drops its thing; a thing mentioned after that is
+//! matched afresh.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -415,6 +422,9 @@ pub enum Column {
 
 #[derive(Clone, Debug)]
 enum Stage {
+    /// The things an earlier step's result reads, mentioned where a later
+    /// step follows it: matched here unless already in scope.
+    Match(Vec<Thing>),
     /// TypeQL's `select`: every row, with only these columns' handles.
     Select(Vec<Column>),
     /// TypeQL's `distinct`.
@@ -475,10 +485,6 @@ struct StepNode {
     shape: Shape,
     narrow: Narrow,
     crosses: Vec<(Thing, Thing)>,
-    /// The things earlier and parent steps' results read: a later step
-    /// replaces the result, but they still filter the rows. Keep the stage
-    /// boundary where each was mentioned for the read-after-write check.
-    mentions: Vec<(usize, Thing)>,
     /// A `first` or `one` that another step follows: refused, since the
     /// narrowing would be lost.
     narrowed_early: bool,
@@ -515,25 +521,22 @@ impl Shape {
     }
 }
 
-/// A result keeps its row sources when another step follows.
+/// A result keeps its models' things when another step follows. A write's
+/// thing is its stage's, and a `select` stage matches its own columns.
 fn shape_things(shape: &Shape) -> Vec<Thing> {
-    let mut things = Vec::new();
-    if let Shape::Written(thing) | Shape::Created(thing) = shape {
-        things.push(thing.clone());
-    }
-    for column in shape.columns() {
-        if let Column::Model(thing) = column {
-            things.push(thing.clone());
-        }
-    }
-    for value in Reads::result(shape).values() {
-        visit_owners(value, &mut |owner, _| {
-            if shape.value_row_source(owner) {
-                things.push(owner.clone());
-            }
-        });
-    }
-    things
+    shape
+        .columns()
+        .iter()
+        .filter_map(|column| match column {
+            Column::Model(thing) => Some(thing.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The stage that mentions `things`, if any.
+fn mention(things: Vec<Thing>) -> Option<Stage> {
+    (!things.is_empty()).then_some(Stage::Match(things))
 }
 
 /// One stage of a statement, or the result it ends with. A single step is
@@ -548,7 +551,6 @@ impl Step {
             shape,
             narrow: Narrow::All,
             crosses: vec![],
-            mentions: vec![],
             narrowed_early: false,
             is_result: false,
             result_early: false,
@@ -577,19 +579,15 @@ impl Step {
             })
         });
         let mut stages = self.0.stages.clone();
+        if stage.is_some() {
+            stages.extend(mention(shape_things(&self.0.shape)));
+        }
         stages.extend(stage);
-        let mut mentions = self.0.mentions.clone();
-        mentions.extend(
-            shape_things(&self.0.shape)
-                .into_iter()
-                .map(|t| (self.0.stages.len(), t)),
-        );
         Self(Arc::new(StepNode {
             stages,
             shape,
             narrow,
             crosses: self.0.crosses.clone(),
-            mentions,
             narrowed_early: self.0.narrowed_early || self.0.narrow != Narrow::All,
             is_result: self.0.is_result,
             result_early: self.0.result_early,
@@ -828,7 +826,6 @@ pub fn cross(left: &Thing, right: &Thing) -> Step {
         ]),
         narrow: Narrow::All,
         crosses: vec![(left.clone(), right.clone())],
-        mentions: vec![],
         narrowed_early: false,
         is_result: false,
         result_early: false,
@@ -842,7 +839,6 @@ pub fn cross(left: &Thing, right: &Thing) -> Step {
 pub fn plan(steps: &[Step]) -> Step {
     let mut stages = Vec::new();
     let mut crosses = Vec::new();
-    let mut mentions = Vec::new();
     let mut narrowed_early = false;
     let mut result_early = false;
     let mut answer_select = None;
@@ -851,15 +847,10 @@ pub fn plan(steps: &[Step]) -> Step {
         answer_select = step.0.answer_select.map(|i| start + i);
         stages.extend(step.0.stages.iter().cloned());
         crosses.extend(step.0.crosses.iter().cloned());
-        mentions.extend(step.0.mentions.iter().map(|(i, t)| (start + i, t.clone())));
         narrowed_early |= step.0.narrowed_early;
         result_early |= step.0.result_early;
         if index + 1 < steps.len() {
-            mentions.extend(
-                shape_things(&step.0.shape)
-                    .into_iter()
-                    .map(|t| (stages.len(), t)),
-            );
+            stages.extend(mention(shape_things(&step.0.shape)));
             narrowed_early |= step.0.narrow != Narrow::All;
             result_early |= step.0.is_result;
         }
@@ -883,7 +874,6 @@ pub fn plan(steps: &[Step]) -> Step {
         shape,
         narrow,
         crosses,
-        mentions,
         narrowed_early,
         is_result: steps.last().is_some_and(|step| step.0.is_result),
         result_early,
@@ -1009,8 +999,14 @@ struct Flatten {
     /// Refinements placed in a scope's pending list, and those emitted.
     planned: BTreeSet<(usize, usize)>,
     refined: BTreeSet<(usize, usize)>,
-    /// Things the statement deletes.
-    deleted: Vec<BindingId>,
+    /// Things the statement deletes, by identity: out of scope after their
+    /// delete, but still the answer's snapshot.
+    deleted: Vec<(usize, BindingId)>,
+    /// A stage other than a match was recorded since the open match: the
+    /// next pattern opens a new `match` stage.
+    closed: bool,
+    /// The leading match's conditions are complete.
+    conditions_ended: bool,
 }
 
 impl StepNode {
@@ -1028,7 +1024,6 @@ impl StepNode {
             unreachable!("found above")
         };
         if self.stages.len() != 1
-            || !self.mentions.is_empty()
             || !self.crosses.is_empty()
             || self.narrow != Narrow::All
             || self.narrowed_early
@@ -1136,7 +1131,8 @@ fn write_inputs(stage: &Stage) -> Vec<Thing> {
         Stage::Link {
             relation, player, ..
         } => things.extend([relation.clone(), player.clone()]),
-        Stage::Select(_)
+        Stage::Match(_)
+        | Stage::Select(_)
         | Stage::Distinct
         | Stage::Sort(_)
         | Stage::Offset(_)
@@ -1223,11 +1219,54 @@ impl Flatten {
             planned: BTreeSet::new(),
             refined: BTreeSet::new(),
             deleted: Vec::new(),
+            closed: false,
+            conditions_ended: false,
         }
     }
 
     fn depth(&self) -> usize {
         self.scopes.len() - 1
+    }
+
+    /// A refinement matched, with its conditions, in the current scope.
+    fn in_scope(&self, thing: &Thing) -> bool {
+        self.things.contains_key(&identity(thing)) && self.refined.contains(&refinement(thing))
+    }
+
+    /// Before a pattern at the top level: after a write, window or `select`
+    /// it opens a new `match` stage.
+    fn open(&mut self) {
+        if self.closed && self.depth() == 0 {
+            self.builder.rematch();
+            self.closed = false;
+        }
+    }
+
+    /// The leading match's conditions end before the first value a stage
+    /// binds; a field they bind is known present.
+    fn end_conditions(&mut self) {
+        if !self.conditions_ended {
+            self.conditions_ended = true;
+            self.builder.end_step_conditions();
+        }
+    }
+
+    /// Forget the things a `select` or `delete` drops: a later mention
+    /// matches them afresh, with their conditions.
+    fn drop_things(&mut self, keep: impl Fn(BindingId) -> bool) {
+        let dropped: BTreeSet<usize> = self
+            .things
+            .iter()
+            .filter(|(_, binding)| !keep(**binding))
+            .map(|(thing, _)| *thing)
+            .collect();
+        self.things.retain(|thing, _| !dropped.contains(thing));
+        self.keyed.retain(|thing| !dropped.contains(thing));
+        self.planned.retain(|(thing, _)| !dropped.contains(thing));
+        self.refined.retain(|(thing, _)| !dropped.contains(thing));
+        let leading = &mut self.scopes[0];
+        leading.things.retain(|thing| !dropped.contains(thing));
+        leading.conditions.clear();
     }
 
     /// Note a thing the statement mentions, in first-mention order; each
@@ -1278,6 +1317,7 @@ impl Flatten {
                 "a step uses a thing before the step that inserts or puts it",
             ));
         };
+        self.open();
         let binding = if *subtypes {
             self.builder.subtypes(type_id.clone())
         } else {
@@ -1370,6 +1410,10 @@ impl Flatten {
         while seen < pending.len() {
             let thing = pending[seen].clone();
             seen += 1;
+            // A refinement already matched in scope brings nothing new.
+            if self.in_scope(&thing) {
+                continue;
+            }
             if let Root::Matched {
                 key: Some((_, value)),
                 ..
@@ -1389,6 +1433,9 @@ impl Flatten {
         let cached = self.depth() == 0 && !self.fresh;
         if cached && let Some(operand) = self.operands.get(&key) {
             return Ok(operand.clone());
+        }
+        if !matches!(value.0.as_ref(), ValueNode::Literal(_)) {
+            self.open();
         }
         let operand = match value.0.as_ref() {
             ValueNode::Literal(value) => QueryOperand::Literal {
@@ -1491,6 +1538,7 @@ impl Flatten {
     }
 
     fn nested(&mut self, open: fn(&mut PlanBuilder) -> &mut PlanBuilder, local: bool) {
+        self.open();
         open(&mut self.builder);
         self.scopes.push(Scope {
             local,
@@ -1642,6 +1690,7 @@ impl Flatten {
             .expect("the leading scope")
             .conditions
             .insert(key);
+        self.open();
         let fresh = std::mem::replace(&mut self.fresh, true);
         let emitted = self.condition(condition);
         self.fresh = fresh;
@@ -1650,6 +1699,10 @@ impl Flatten {
 
     /// A thing's key and conditions, each once.
     fn emit_conditions(&mut self, thing: &Thing) -> Result<(), Diagnostic> {
+        // A refinement in scope has its conditions where it was matched.
+        if self.in_scope(thing) {
+            return Ok(());
+        }
         self.refined.insert(refinement(thing));
         let owner = self.thing(thing)?;
         if let Root::Matched {
@@ -1658,6 +1711,7 @@ impl Flatten {
         } = thing.root.as_ref()
             && self.keyed.insert(identity(thing))
         {
+            self.open();
             let fresh = std::mem::replace(&mut self.fresh, true);
             self.builder.step_key(thing.type_id(), attribute);
             let field = self.builder.field(owner, attribute.clone());
@@ -1792,30 +1846,7 @@ impl Step {
                 "a count, exists or reduce decides the result only as the last step of a plan",
             ));
         }
-        check_reads_after_delete(node)?;
-        let mut flatten = Flatten::new();
-        // Things, in first-mention order: earlier and parent steps' results,
-        // stages in order, then the result.
-        let mut pending = Vec::new();
-        for (_, thing) in &node.mentions {
-            flatten.mention(thing, &mut pending);
-        }
         let writes = node.stages.iter().any(Stage::writes);
-        for stage in &node.stages {
-            if let Stage::Sort(terms) = stage {
-                for (value, _) in terms {
-                    visit_owners(value, &mut |owner, _| {
-                        if node.shape.value_row_source(owner) {
-                            flatten.mention(owner, &mut pending);
-                        }
-                    });
-                }
-            } else {
-                for thing in write_inputs(stage) {
-                    flatten.mention(&thing, &mut pending);
-                }
-            }
-        }
         if writes
             && matches!(&node.shape, Shape::Rows(columns)
                 if columns.iter().any(|column| matches!(column, Column::Collect(_))))
@@ -1852,128 +1883,56 @@ impl Step {
                 ));
             }
         }
-        let mut optional: Vec<_> = node.shape.optional_models().cloned().collect();
-        for thing in shape_things(&node.shape) {
-            flatten.mention(&thing, &mut pending);
-        }
-        for (left, right) in &node.crosses {
-            flatten.mention(left, &mut pending);
-            flatten.mention(right, &mut pending);
-        }
-        // With no other row source, the answer's pins supply the rows.
-        if pending.is_empty() && !writes {
-            for value in Reads::result(&node.shape).values() {
-                visit_owners(value, &mut |owner, _| {
-                    if !optional.iter().any(|thing| thing.same(owner)) {
-                        flatten.mention(owner, &mut pending);
-                    }
-                });
-            }
-            if pending.is_empty()
-                && node
-                    .stages
-                    .iter()
-                    .any(|stage| matches!(stage, Stage::Select(_)))
-            {
-                let code = ErrorCode::QUERY_PLAN_STEP_REQUIRED_THING;
-                return Err(Diagnostic::new(code, code.message()));
-            }
-        }
-        flatten.settle(&mut pending, &|_, _| false);
-        // An optional column refining a thing the plan matches is that
-        // thing, required, with its conditions.
-        let joining: Vec<Thing> = optional
-            .iter()
-            .filter(|thing| pending.iter().any(|seen| seen.same(thing)))
-            .cloned()
+        let mut flatten = Flatten::new();
+        flatten.declare_reads(node);
+        // A literal write value is a `let` on a matched thing's row.
+        let anchors: Vec<Thing> = std::iter::once(Reads::result(&node.shape))
+            .chain(node.stages.iter().map(Reads::stage))
+            .flat_map(|reads| reads.things)
+            .filter(|thing| matches!(thing.root.as_ref(), Root::Matched { .. }))
             .collect();
-        if !joining.is_empty() {
-            pending.extend(joining);
-            flatten.settle(&mut pending, &|_, _| false);
-        }
-        for thing in &pending {
-            // A created thing is declared by its step and is not matched.
-            if matches!(thing.root.as_ref(), Root::Matched { .. }) {
-                flatten.emit_conditions(thing)?;
-            } else if !thing.conditions.is_empty() {
-                return Err(Diagnostic::new(
-                    ErrorCode::QUERY_PLAN_STEP_NOT_CREATED,
-                    "a step uses a thing before the step that inserts or puts it",
-                ));
-            }
-        }
-        // An optional column's thing, and what only its conditions mention,
-        // sit in its `try`; refinements of things matched outside keep
-        // their conditions outside, and a thing the plan also requires is
-        // required.
-        optional.retain(|thing| !flatten.things.contains_key(&identity(thing)));
-        let last = node.stages.iter().rposition(Stage::writes);
-        let (leading, trailing) = node
-            .stages
-            .split_at(last.map_or(node.stages.len(), |i| i + 1));
-        let sort_values = |stages: &'_ [Stage]| -> Vec<Value> {
-            stages
-                .iter()
-                .filter_map(|stage| match stage {
-                    Stage::Sort(terms) => Some(terms),
-                    _ => None,
-                })
-                .flatten()
-                .map(|(value, _)| value.clone())
-                .collect()
-        };
-        let leading_keys = sort_values(leading);
-        for thing in &optional {
-            let mut inner = Vec::new();
-            flatten.mention(thing, &mut inner);
-            flatten.settle(&mut inner, &|flatten, thing| {
-                flatten.things.contains_key(&thing)
-            });
-            for other in &inner {
-                if !other.same(thing) && flatten.things.contains_key(&identity(other)) {
-                    flatten.emit_conditions(other)?;
-                }
-            }
-            flatten.nested(PlanBuilder::optional, false);
-            for other in &inner {
-                if matches!(other.root.as_ref(), Root::Matched { .. }) {
-                    flatten.emit_conditions(other)?;
-                }
-            }
-            for value in &leading_keys {
-                let mut read = Vec::new();
-                owners(value, &mut read);
-                if read.iter().any(|owner| owner.same(thing)) {
-                    flatten.sort_operand(value)?;
-                }
-            }
-            flatten.end();
-            flatten.in_try.insert(identity(thing));
-        }
-        for (left, right) in &node.crosses {
-            let (left, right) = (flatten.thing(left)?, flatten.thing(right)?);
-            flatten.builder.cross(left, right);
-        }
-        // A collected thing matched outside its column is read elsewhere.
-        if let Shape::Rows(columns) = &node.shape
-            && columns.iter().any(|column| {
-                matches!(column, Column::Collect(thing)
-                    if flatten.things.contains_key(&identity(thing)))
-            })
-        {
-            return Err(Diagnostic::new(
-                ErrorCode::QUERY_PLAN_STEP_COLLECT_SCOPE,
-                "a collected thing is read only by its own column and joins only things its row keeps",
-            ));
-        }
-        flatten.bind_reads(node)?;
-        for value in &leading_keys {
-            flatten.sort_operand(value)?;
-        }
+        // The answer's things join where its `select` is written, else
+        // after the last stage.
+        let answer = node.answer_select.unwrap_or(node.stages.len());
         let mut windowed = false;
         for (index, stage) in node.stages.iter().enumerate() {
+            if index == answer {
+                let next = node.stages[index + 1..]
+                    .iter()
+                    .find(|stage| !matches!(stage, Stage::Match(_)));
+                flatten.join_answer(node, writes, next)?;
+                continue;
+            }
+            let mut things = write_inputs(stage);
             match stage {
-                Stage::Select(_) if node.answer_select == Some(index) => {}
+                Stage::Match(mentioned) => things.extend(mentioned.iter().cloned()),
+                Stage::Select(columns) => {
+                    for column in columns {
+                        match column {
+                            Column::Model(thing)
+                            | Column::Optional(thing)
+                            | Column::Collect(thing) => things.push(thing.clone()),
+                            Column::Value(value) => owners(value, &mut things),
+                        }
+                    }
+                }
+                Stage::Sort(terms) => {
+                    for (value, _) in terms {
+                        visit_owners(value, &mut |owner, _| {
+                            if node.shape.value_row_source(owner) {
+                                things.push(owner.clone());
+                            }
+                        });
+                    }
+                }
+                _ => {}
+            }
+            flatten.join(&things)?;
+            if !matches!(stage, Stage::Match(_)) {
+                flatten.end_conditions();
+            }
+            match stage {
+                Stage::Match(_) => {}
                 Stage::Select(columns) => {
                     let mut selected = Vec::with_capacity(columns.len());
                     for column in columns {
@@ -1987,7 +1946,12 @@ impl Step {
                             )?,
                         });
                     }
-                    flatten.builder.select(selected);
+                    flatten.builder.select(selected.clone());
+                    flatten.drop_things(|binding| selected.contains(&binding));
+                    flatten.operands.retain(|_, operand| match operand {
+                        QueryOperand::Binding { binding } => selected.contains(binding),
+                        _ => true,
+                    });
                 }
                 Stage::Distinct => {
                     flatten.builder.distinct();
@@ -2002,8 +1966,8 @@ impl Step {
                 }
                 Stage::Set(thing, fields) => {
                     let owner = flatten.thing(thing)?;
-                    for (field, value) in fields {
-                        let operand = flatten.operand(value)?;
+                    let operands = flatten.bind_values(Some(thing), fields, &anchors)?;
+                    for ((field, _), operand) in fields.iter().zip(operands) {
                         flatten.builder.update(owner, field.clone(), operand);
                     }
                 }
@@ -2016,7 +1980,8 @@ impl Step {
                 Stage::Delete(thing) => {
                     let binding = flatten.thing(thing)?;
                     flatten.builder.delete(binding);
-                    flatten.deleted.push(binding);
+                    flatten.deleted.push((identity(thing), binding));
+                    flatten.drop_things(|kept| kept != binding);
                 }
                 Stage::Create {
                     thing,
@@ -2024,10 +1989,7 @@ impl Step {
                     fields,
                     players,
                 } => {
-                    let operands = fields
-                        .iter()
-                        .map(|(field, value)| Ok((field.clone(), flatten.operand(value)?)))
-                        .collect::<Result<Vec<_>, Diagnostic>>()?;
+                    let operands = flatten.bind_values(None, fields, &anchors)?;
                     let players = players
                         .iter()
                         .map(|(role, player)| Ok((role.clone(), flatten.thing(player)?)))
@@ -2038,8 +2000,9 @@ impl Step {
                         flatten.builder.insert(thing.type_id().clone())
                     };
                     flatten.things.insert(identity(thing), binding);
-                    for (field, operand) in operands {
-                        flatten.builder.thing_field(binding, field, operand);
+                    flatten.scopes[0].things.push(identity(thing));
+                    for ((field, _), operand) in fields.iter().zip(operands) {
+                        flatten.builder.thing_field(binding, field.clone(), operand);
                     }
                     for (role, player) in players {
                         flatten.builder.thing_player(binding, role, player);
@@ -2063,18 +2026,26 @@ impl Step {
                 }
                 Stage::CreateRows { .. } => unreachable!("rows are a statement of their own"),
             }
-
-            if Some(index) == last {
-                let keys = sort_values(trailing);
-                if !keys.is_empty() {
-                    flatten.builder.rematch();
-                    flatten.operands.clear();
-                    for value in &keys {
-                        flatten.sort_operand(value)?;
-                    }
-                }
+            if !matches!(stage, Stage::Match(_)) {
+                flatten.closed = true;
             }
         }
+        if answer == node.stages.len() {
+            flatten.join_answer(node, writes, None)?;
+        }
+        // A collected thing matched outside its column is read elsewhere.
+        if let Shape::Rows(columns) = &node.shape
+            && columns.iter().any(|column| {
+                matches!(column, Column::Collect(thing)
+                    if flatten.things.contains_key(&identity(thing)))
+            })
+        {
+            return Err(Diagnostic::new(
+                ErrorCode::QUERY_PLAN_STEP_COLLECT_SCOPE,
+                "a collected thing is read only by its own column and joins only things its row keeps",
+            ));
+        }
+        flatten.end_conditions();
         flatten.finish(node, writes, windowed)
     }
 }
@@ -2132,7 +2103,7 @@ impl Flatten {
                 if writes
                     && columns.iter().zip(&bindings).any(|(column, binding)| {
                         matches!(column, Column::Model(_) | Column::Optional(_))
-                            && self.deleted.contains(binding)
+                            && self.deleted.iter().any(|(_, deleted)| deleted == binding)
                     })
                 {
                     return Err(Diagnostic::new(
@@ -2168,7 +2139,15 @@ impl Flatten {
                 if let Some(rows) = narrow_rows(node.narrow) {
                     self.builder.step_limit(rows);
                 }
-                let binding = self.thing(thing)?;
+                // A deleted thing's answer is its snapshot.
+                let binding = match self
+                    .deleted
+                    .iter()
+                    .find(|(deleted, _)| *deleted == identity(thing))
+                {
+                    Some((_, binding)) => *binding,
+                    None => self.thing(thing)?,
+                };
                 let column = vec![ResultColumn::Model {
                     type_id: thing.type_id().clone(),
                     optional: false,
@@ -2333,7 +2312,7 @@ impl Reads {
                         _ => None,
                     }))
             }
-            Stage::Distinct | Stage::Limit(_) | Stage::Offset(_) => {}
+            Stage::Match(_) | Stage::Distinct | Stage::Limit(_) | Stage::Offset(_) => {}
             Stage::CreateRows { .. } => unreachable!("standalone rows"),
         }
         reads
@@ -2344,7 +2323,8 @@ impl Stage {
     fn writes(&self) -> bool {
         !matches!(
             self,
-            Stage::Select(_)
+            Stage::Match(_)
+                | Stage::Select(_)
                 | Stage::Distinct
                 | Stage::Sort(_)
                 | Stage::Limit(_)
@@ -2354,47 +2334,17 @@ impl Stage {
 }
 
 impl Flatten {
-    /// Bind in the leading match what the stages and the answer read: each
-    /// field read is declared to the builder, and a write's field input is
-    /// bound with `has`, so a row whose thing lacks it drops out.
-    fn bind_reads(&mut self, node: &StepNode) -> Result<(), Diagnostic> {
-        self.builder.end_step_conditions();
-        let reads: Vec<Reads> = std::iter::once(Reads::result(&node.shape))
-            .chain(
-                node.stages
-                    .iter()
-                    .enumerate()
-                    .filter(|(index, _)| node.answer_select != Some(*index))
-                    .map(|(_, stage)| Reads::stage(stage)),
-            )
-            .collect();
-        let matched = |thing: &Thing| matches!(thing.root.as_ref(), Root::Matched { .. });
-        // A literal write value is a `let` on a matched thing's row.
-        let anchor = reads
-            .iter()
-            .flat_map(|read| &read.things)
-            .find(|thing| matched(thing))
-            .cloned();
-        if let Some(anchor) = &anchor {
-            for read in &reads {
-                for (owner, field, value) in &read.literals {
-                    let owner = owner.as_ref().filter(|t| matched(t)).unwrap_or(anchor);
-                    let site = Site::new(self.thing(owner)?, field.attribute().label().as_str());
-                    let ValueNode::Literal(literal) = value.0.as_ref() else {
-                        unreachable!()
-                    };
-                    let binding = self.builder.let_value(
-                        site,
-                        Expr::Operand(QueryOperand::Literal {
-                            value: literal.clone(),
-                        }),
-                    );
-                    self.operands
-                        .insert(value_key(value), QueryOperand::Binding { binding });
-                }
-            }
-        }
-        for read in &reads {
+    /// Declare every field the stages and the answer read, for the
+    /// builder's cardinality checks.
+    fn declare_reads(&mut self, node: &StepNode) {
+        let reads = std::iter::once(Reads::result(&node.shape)).chain(
+            node.stages
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| node.answer_select != Some(*index))
+                .map(|(_, stage)| Reads::stage(stage)),
+        );
+        for read in reads {
             for (value, usage) in &read.values {
                 let builder = &mut self.builder;
                 visit_owners(value, &mut |thing, attribute| {
@@ -2407,9 +2357,200 @@ impl Flatten {
                         );
                     }
                 });
-                if *usage == FieldRead::Required {
-                    self.operand(value)?;
+            }
+        }
+    }
+
+    /// Bind a write's values in the match before it: a field with `has`,
+    /// so a row whose thing lacks it drops out, a computed value with
+    /// `let`. A literal is a `let` on a matched thing's row while that
+    /// match is open, else written as it is.
+    fn bind_values(
+        &mut self,
+        owner: Option<&Thing>,
+        fields: &[(OwnsFactId, Value)],
+        anchors: &[Thing],
+    ) -> Result<Vec<QueryOperand>, Diagnostic> {
+        // Literals first, then the fields and computed values.
+        let mut operands = vec![None; fields.len()];
+        for (index, (field, value)) in fields.iter().enumerate() {
+            let ValueNode::Literal(literal) = value.0.as_ref() else {
+                continue;
+            };
+            let operand = if let Some(operand) = self.operands.get(&value_key(value)) {
+                operand.clone()
+            } else {
+                let bound = |thing: &&Thing| self.things.contains_key(&identity(thing));
+                let site = owner
+                    .filter(|thing| matches!(thing.root.as_ref(), Root::Matched { .. }))
+                    .filter(bound)
+                    .or_else(|| anchors.iter().find(bound))
+                    .cloned();
+                match site {
+                    Some(site) if !self.closed => {
+                        let site =
+                            Site::new(self.thing(&site)?, field.attribute().label().as_str());
+                        let binding = self.builder.let_value(
+                            site,
+                            Expr::Operand(QueryOperand::Literal {
+                                value: literal.clone(),
+                            }),
+                        );
+                        let operand = QueryOperand::Binding { binding };
+                        self.operands.insert(value_key(value), operand.clone());
+                        operand
+                    }
+                    _ => QueryOperand::Literal {
+                        value: literal.clone(),
+                    },
                 }
+            };
+            operands[index] = Some(operand);
+        }
+        for ((_, value), operand) in fields.iter().zip(&mut operands) {
+            if operand.is_none() {
+                *operand = Some(self.operand(value)?);
+            }
+        }
+        Ok(operands.into_iter().flatten().collect())
+    }
+
+    /// Match `things` where a stage mentions them: those not in scope, and
+    /// refinements whose conditions are new, with what they read.
+    fn join(&mut self, things: &[Thing]) -> Result<(), Diagnostic> {
+        let mut pending = Vec::new();
+        for thing in things {
+            self.mention(thing, &mut pending);
+        }
+        self.settle(&mut pending, &|_, _| false);
+        self.emit(&pending)
+    }
+
+    fn emit(&mut self, pending: &[Thing]) -> Result<(), Diagnostic> {
+        for thing in pending {
+            let created = matches!(thing.root.as_ref(), Root::Created { .. });
+            if !created || self.things.contains_key(&identity(thing)) {
+                self.emit_conditions(thing)?;
+            } else if !thing.conditions.is_empty() {
+                // A created thing is declared by its step and is not matched.
+                return Err(Diagnostic::new(
+                    ErrorCode::QUERY_PLAN_STEP_NOT_CREATED,
+                    "a step uses a thing before the step that inserts or puts it",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Match the answer's things, its optional columns in their `try`
+    /// blocks with the sort keys of `next` that read them, and its crosses.
+    fn join_answer(
+        &mut self,
+        node: &StepNode,
+        writes: bool,
+        next: Option<&Stage>,
+    ) -> Result<(), Diagnostic> {
+        let mut optional: Vec<Thing> = node.shape.optional_models().cloned().collect();
+        // A counted or reduced write's thing is the written one: after its
+        // delete it is the snapshot, not matched again.
+        let mut things: Vec<Thing> = shape_things(&node.shape)
+            .into_iter()
+            .filter(|thing| {
+                matches!(node.shape, Shape::Rows(_))
+                    || self.things.contains_key(&identity(thing))
+                    || !self.deleted.iter().any(|(t, _)| *t == identity(thing))
+            })
+            .collect();
+        let reads = Reads::result(&node.shape);
+        for value in reads.values() {
+            visit_owners(value, &mut |owner, _| {
+                if node.shape.value_row_source(owner) {
+                    things.push(owner.clone());
+                }
+            });
+        }
+        // With no other row source, the answer's pins supply the rows.
+        if things.is_empty() && self.things.is_empty() && !writes {
+            for value in reads.values() {
+                visit_owners(value, &mut |owner, _| {
+                    if !optional.iter().any(|thing| thing.same(owner)) {
+                        things.push(owner.clone());
+                    }
+                });
+            }
+            if things.is_empty()
+                && node
+                    .stages
+                    .iter()
+                    .any(|stage| matches!(stage, Stage::Select(_)))
+            {
+                let code = ErrorCode::QUERY_PLAN_STEP_REQUIRED_THING;
+                return Err(Diagnostic::new(code, code.message()));
+            }
+        }
+        let mut pending = Vec::new();
+        for thing in &things {
+            self.mention(thing, &mut pending);
+        }
+        self.settle(&mut pending, &|_, _| false);
+        // An optional column refining a thing the plan matches is that
+        // thing, required, with its conditions.
+        let joining: Vec<Thing> = optional
+            .iter()
+            .filter(|thing| {
+                self.things.contains_key(&identity(thing))
+                    || pending.iter().any(|seen| seen.same(thing))
+            })
+            .cloned()
+            .collect();
+        if !joining.is_empty() {
+            pending.extend(joining);
+            self.settle(&mut pending, &|_, _| false);
+        }
+        self.emit(&pending)?;
+        // An optional column's thing, and what only its conditions mention,
+        // sit in its `try`; refinements of things matched outside keep
+        // their conditions outside, and a thing the plan also requires is
+        // required.
+        optional.retain(|thing| !self.things.contains_key(&identity(thing)));
+        let keys: Vec<Value> = match next {
+            Some(Stage::Sort(terms)) => terms.iter().map(|(value, _)| value.clone()).collect(),
+            _ => vec![],
+        };
+        for thing in &optional {
+            let mut inner = Vec::new();
+            self.mention(thing, &mut inner);
+            self.settle(&mut inner, &|flatten, thing| {
+                flatten.things.contains_key(&thing)
+            });
+            for other in &inner {
+                if !other.same(thing) && self.things.contains_key(&identity(other)) {
+                    self.emit_conditions(other)?;
+                }
+            }
+            self.nested(PlanBuilder::optional, false);
+            for other in &inner {
+                if matches!(other.root.as_ref(), Root::Matched { .. }) {
+                    self.emit_conditions(other)?;
+                }
+            }
+            for value in &keys {
+                let mut read = Vec::new();
+                owners(value, &mut read);
+                if read.iter().any(|owner| owner.same(thing)) {
+                    self.sort_operand(value)?;
+                }
+            }
+            self.end();
+            self.in_try.insert(identity(thing));
+        }
+        // A cross's things are its step's columns, matched where it is.
+        for (left, right) in &node.crosses {
+            if let (Some(left), Some(right)) = (
+                self.things.get(&identity(left)),
+                self.things.get(&identity(right)),
+            ) {
+                self.builder.cross(*left, *right);
             }
         }
         Ok(())
@@ -2463,50 +2604,11 @@ impl Flatten {
             return Ok(());
         }
         self.builder.rematch();
+        self.closed = false;
         self.operands.clear();
         for (value, usage) in reads.values {
             self.read_operand(&value, usage)?;
         }
         Ok(())
     }
-}
-
-/// A read after a delete is recorded in a later match, where TypeQL would
-/// bind the deleted thing's name afresh; refused until a stage's scope
-/// drops the deleted thing.
-fn check_reads_after_delete(node: &StepNode) -> Result<(), Diagnostic> {
-    let Some(index) = node
-        .stages
-        .iter()
-        .position(|s| matches!(s, Stage::Delete(_)))
-    else {
-        return Ok(());
-    };
-    let tail = &node.stages[index..];
-    let deleted = |thing: &Thing| {
-        tail.iter()
-            .any(|s| matches!(s, Stage::Delete(t) if t.same(thing)))
-    };
-    let allowed = match &node.shape {
-        Shape::Count(_) => true,
-        Shape::Reduce {
-            groups, reducers, ..
-        } => groups.is_empty() && reducers.iter().all(|r| matches!(r, (Reducer::Count, None))),
-        Shape::Written(t) => deleted(t),
-        Shape::Rows(cols) => cols
-            .iter()
-            .all(|col| matches!(col, Column::Model(t) if deleted(t))),
-        _ => false,
-    };
-    if !allowed
-        || tail
-            .iter()
-            .any(|s| matches!(s, Stage::Sort(terms) if !terms.is_empty()))
-    {
-        return Err(Diagnostic::new(
-            ErrorCode::QUERY_PLAN_STEP_WRITE_VALUE,
-            "read the value in a statement before the delete, in the same transaction",
-        ));
-    }
-    Ok(())
 }

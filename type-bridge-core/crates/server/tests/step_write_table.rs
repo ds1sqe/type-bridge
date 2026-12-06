@@ -205,12 +205,12 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
             ]),
             "rows=4 receipts=0 notes=2 updated=2 a-tags=2 n-peers=1 note-x=2",
         ),
-        // The match joins every person, so the receipt for A is inserted
-        // once per person row.
+        // The receipt for A is inserted for A's one row; the set's persons
+        // are matched after it, so it then runs on both: one receipt.
         (
             "once-before-unpinned",
             plan(&[stamp.clone(), set.clone()]),
-            "rows=2 receipts=2 notes=2 updated=2 a-tags=2 n-peers=1 note-x=0",
+            "rows=2 receipts=1 notes=2 updated=2 a-tags=2 n-peers=1 note-x=0",
         ),
     ] {
         reset(db).await?;

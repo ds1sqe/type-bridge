@@ -115,10 +115,12 @@ fn purchase_steps_of(item: Thing, buyer: Thing) -> Vec<Step> {
     vec![take, pay, order]
 }
 
-/// The same purchase recorded through the builder, every value bound in
-/// place: each comparison reads its own field binding, as typed reads
-/// record a predicate, the writes share theirs, and each write runs once
-/// per row of the match.
+/// The same purchase recorded through the builder, each thing and value
+/// bound where a step first mentions it: the item and its stock in the
+/// leading match, the buyer, first mentioned by the payment, in a match
+/// after the stock write, and the insert's literal written as it is. Each
+/// comparison reads its own field binding, as typed reads record a
+/// predicate, and each write runs once per row.
 fn purchase_recording() -> QueryPlan {
     let binding = |binding| QueryOperand::Binding { binding };
     let sub = |left, right| Expr::Arith {
@@ -134,6 +136,11 @@ fn purchase_recording() -> QueryPlan {
     let stock = p.field(item, attribute("stock"));
     let zero = p.bind_value(Site::new(item, "stock"), CanonicalValue::Long(0));
     p.compare(binding(stock), ValueComparator::Greater, zero);
+    let stock = p.field_value(item, attribute("stock"));
+    let one = p.bind_value(Site::new(item, "stock"), CanonicalValue::Long(1));
+    let taken = p.let_value(Site::new(item, "stock"), sub(binding(stock), one));
+    p.update(item, owns(entity("item"), "stock"), binding(taken));
+    p.rematch();
     let buyer = p.subtypes(entity("account"));
     let id = p.field(buyer, attribute("id"));
     let value = p.bind_value(Site::new(buyer, "id"), text("buyer-1"));
@@ -145,25 +152,20 @@ fn purchase_recording() -> QueryPlan {
         ValueComparator::GreaterOrEqual,
         binding(price),
     );
-    let stock = p.field_value(item, attribute("stock"));
-    let one = p.bind_value(Site::new(item, "stock"), CanonicalValue::Long(1));
-    let taken = p.let_value(Site::new(item, "stock"), sub(binding(stock), one));
     let balance = p.field_value(buyer, attribute("balance"));
     let price = p.field_value(item, attribute("price"));
     let charged = p.let_value(
         Site::new(buyer, "balance"),
         sub(binding(balance), binding(price)),
     );
-    // The insert's literal is a `let` on the matched row.
-    let value = p.bind_value(Site::new(item, "purchase-id"), text("purchase-1"));
-    let purchase_id = p.let_value(Site::new(item, "purchase-id"), Expr::Operand(value));
-    p.update(item, owns(entity("item"), "stock"), binding(taken));
     p.update(buyer, owns(entity("account"), "balance"), binding(charged));
     let order = p.insert(purchase_type());
     p.thing_field(
         order,
         owns(purchase_type(), "purchase-id"),
-        binding(purchase_id),
+        QueryOperand::Literal {
+            value: text("purchase-1"),
+        },
     );
     p.thing_player(order, buyer_role(), buyer);
     p.thing_player(order, item_role(), item);
@@ -914,36 +916,41 @@ fn a_reduce_can_group_by_one_multi_valued_field() {
 }
 
 #[test]
-fn a_delete_refuses_answer_reads_and_keeps_a_window_before_it() {
+fn a_read_after_a_delete_matches_its_thing_afresh() {
+    // A delete drops its thing from the rows; a later read of it binds
+    // the name again in a new match, as TypeQL does, and reads the
+    // accounts that are left.
     let p = Thing::exact(entity("account"));
     let score = p.field(attribute("score"));
-    for step in [
-        p.delete()
-            .reduce(vec![], vec![(Reducer::Sum, Some(score.clone()))]),
-        p.delete()
-            .reduce(vec![score.clone()], vec![(Reducer::Count, None)]),
-        p.delete()
-            .sort(vec![(score.clone(), OrderDirection::Ascending)])
-            .limit(2),
-        plan(&[p.delete(), select(vec![Column::Value(score.clone())])]),
-        p.delete().reduce(
-            vec![],
-            vec![(
-                Reducer::Sum,
-                Some(Thing::exact(entity("item")).field(attribute("stock"))),
-            )],
+    for (step, stages) in [
+        (
+            p.delete()
+                .reduce(vec![], vec![(Reducer::Sum, Some(score.clone()))]),
+            vec!["match", "delete", "match", "match", "reduce"],
+        ),
+        (
+            p.delete()
+                .sort(vec![(score.clone(), OrderDirection::Ascending)])
+                .limit(2),
+            vec!["match", "delete", "match", "sort", "limit"],
         ),
     ] {
-        let error = step
-            .record()
-            .expect_err("refused before building the native plan");
-        assert_eq!(error.code().as_str(), "query_plan_step_write_value");
-        assert_eq!(
-            error.message(),
-            "read the value in a statement before the delete, in the same transaction"
-        );
+        assert_eq!(stage_kinds(&build(&step)), stages);
     }
-    build(&p.delete().count());
+    // A value answered beside a write is the one read before it.
+    assert_eq!(
+        refusal(&plan(&[
+            p.delete(),
+            select(vec![Column::Value(score.clone())])
+        ])),
+        "query_plan_step_write_value"
+    );
+    // A count counts the deleted rows; a window before the delete keeps
+    // its place.
+    assert_eq!(
+        stage_kinds(&build(&p.delete().count())),
+        ["match", "delete"]
+    );
     build(
         &p.step()
             .sort(vec![(score, OrderDirection::Ascending)])
@@ -1349,6 +1356,7 @@ fn stage_kinds(plan: &QueryPlan) -> Vec<&'static str> {
             Stage::Distinct => "distinct",
             Stage::Insert { .. } => "insert",
             Stage::Update { .. } => "update",
+            Stage::Delete { .. } => "delete",
             Stage::Sort { .. } => "sort",
             Stage::Limit { .. } => "limit",
             Stage::Reduce { .. } => "reduce",
@@ -1434,16 +1442,17 @@ fn select_and_distinct_are_recorded_where_they_are_written() {
         stage_kinds(&build(&plan(&[dearer.step(), per_item()]))),
         ["match", "sort", "limit"]
     );
-    // A later step that reads a handle the `select` dropped is refused by
-    // the plan's scope: as the answer, or as a write's player.
+    // A later step that reads a handle the `select` dropped matches it
+    // afresh, as TypeQL binds a dropped name again in a later match: the
+    // cheap items are every cheap item again, beside each dearer one.
     assert_eq!(
-        refusal(&plan(&[dearer.step(), per_item(), cheap.step()])),
-        "query_plan_output_not_visible"
+        stage_kinds(&build(&plan(&[dearer.step(), per_item(), cheap.step()]))),
+        ["match", "select", "match", "sort", "limit"]
     );
     let (cheap_purchase, _) = insert(purchase_type(), vec![], vec![(item_role(), cheap)]);
     assert_eq!(
-        refusal(&plan(&[dearer.step(), per_item(), cheap_purchase])),
-        "query_plan_write_unbound_target"
+        stage_kinds(&build(&plan(&[dearer.step(), per_item(), cheap_purchase]))),
+        ["match", "select", "match", "insert"]
     );
 }
 
@@ -1800,13 +1809,18 @@ fn a_write_selecting_its_models_answers_them_as_rows() {
         plan(&one).record().unwrap().models,
         Models::Written { .. }
     ));
-    // Several are read back after the write: none may be one it deleted.
+    // A thing named again after its delete is matched afresh, as TypeQL
+    // binds the name again in a later match: the buyer's condition reads
+    // the item, so the items that are left join the buyer's match.
     let deleted = plan(&[
         item.delete(),
         buyer.set(vec![(owns(entity("account"), "balance"), long(0))]),
         select(vec![Column::Model(item), Column::Model(buyer)]),
     ]);
-    assert_eq!(refusal(&deleted), "query_plan_step_write_value");
+    assert_eq!(
+        stage_kinds(&build(&deleted)),
+        ["match", "delete", "match", "update"]
+    );
 }
 
 #[test]
@@ -2061,7 +2075,8 @@ fn a_function_condition_beside_a_write_builds() {
 }
 
 /// Writes that TypeDB accepts build, each running once per row of the
-/// match: none adds a `select`, `distinct` or `limit` of its own.
+/// stages before it: none adds a `select`, `distinct` or `limit` of its
+/// own.
 #[test]
 fn writes_typedb_accepts_build_without_added_stages() {
     let get = |ty, key| Thing::get(entity(ty), attribute("id"), Value::literal(text(key)));
@@ -2087,7 +2102,8 @@ fn writes_typedb_accepts_build_without_added_stages() {
         plan(&[set_score(&a), a.unset(vec![field("score")])]),
         plan(&[a.unset(vec![field("score")]), set_score(&a)]),
         // A set whose value reads another thing's field, or a field an
-        // earlier stage wrote: the value is the one the match bound.
+        // earlier stage wrote: the value is bound in a match before its
+        // write, after the earlier one, and reads what it wrote.
         plan(&[set_score(&all), copy(&a, &a)]),
         plan(&[
             cross(&all, &item),
@@ -2098,7 +2114,8 @@ fn writes_typedb_accepts_build_without_added_stages() {
         ]),
         // Writes over different things of the rows (B06).
         plan(&[cross(&all, &item), restock.clone(), order.clone()]),
-        // A write that reads no matched thing, before or after one that does.
+        // A write that reads no matched thing: before the match it runs
+        // once, and the match follows it; after it, once per row.
         plan(&[independent.clone(), restock.clone()]),
         plan(&[restock.clone(), independent]),
         // A sort or a group by a thing no write reads.

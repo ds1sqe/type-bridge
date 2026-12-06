@@ -243,10 +243,18 @@ impl Slice {
         self.sort.iter().map(|t| t.0)
     }
 }
+/// Where a thing joins the rows or a condition filters them: slot 0 is the
+/// leading match, before the `before` window; slot `i + 1` the match before
+/// write `i`; slot `writes + 1` the answer, before the `after` window; slot
+/// `writes + 2` after it.
 pub struct Statement {
     pub writes: Vec<Write>,
     pub conditions: Vec<(usize, Condition)>,
+    /// Every row source the statement mentions.
     pub sources: BTreeSet<Var>,
+    /// Each mention of a row source, by slot: a source joins at its first
+    /// mention, and again at a mention after its delete.
+    pub mentions: BTreeSet<(usize, Var)>,
     pub before: Slice,
     pub after: Slice,
     pub answer: Answer,
@@ -258,9 +266,17 @@ impl Case {
         let balance = Buyer.field("balance");
         let bstock = Buyer.field("stock");
         let field = Value::Field;
-        let mut conditions = vec![];
+        // A condition filters where its refinement is first mentioned: at a
+        // slot, or where a row source first joins (its base refinement).
+        enum At {
+            Slot(usize),
+            With(Var),
+        }
+        let w = self.ops.len();
+        let mut conditions: Vec<(At, Condition)> = vec![];
         let mut writes = vec![];
         for (i, op) in self.ops.iter().enumerate() {
+            let at = At::Slot(i + 1);
             let value = |r| match r {
                 Read::Literal => Value::Literal(70 + i as i64),
                 Read::Own => field(price),
@@ -278,7 +294,7 @@ impl Case {
                 }
                 Op::StockWithEitherGuard | Op::StockWithNegatedGuard => {
                     conditions.push((
-                        i,
+                        at,
                         if *op == Op::StockWithEitherGuard {
                             Condition::EitherPresent(bstock, balance)
                         } else {
@@ -291,7 +307,7 @@ impl Case {
                 Op::CopyBuyerStock | Op::CopyStockToBalance => Write::Set(balance, field(bstock)),
                 Op::IncrementBuyerStock { require_stock } => {
                     if require_stock {
-                        conditions.push((i, Condition::Present(bstock)));
+                        conditions.push((at, Condition::Present(bstock)));
                     }
                     Write::Set(bstock, Value::Add(bstock, 1))
                 }
@@ -304,7 +320,7 @@ impl Case {
                     }),
                 ),
                 Op::ConditionalPrice => {
-                    conditions.push((i, Condition::Greater(stock, Value::Literal(5))));
+                    conditions.push((at, Condition::Greater(stock, Value::Literal(5))));
                     Write::Set(price, Value::Literal(8))
                 }
                 Op::Clear => Write::Clear(stock),
@@ -312,7 +328,7 @@ impl Case {
                 Op::Link | Op::Unlink => {
                     let unlink = *op == Op::Unlink;
                     let relation = Sale(if unlink { 0 } else { i as i64 + 1 });
-                    conditions.push((i, Condition::AtLeast(price, relation.key())));
+                    conditions.push((at, Condition::AtLeast(price, relation.key())));
                     Write::Link {
                         relation,
                         player: Item,
@@ -346,24 +362,21 @@ impl Case {
                 }
             })
         }
-        let mut sources: BTreeSet<_> = writes.iter().flat_map(Write::sources).collect();
+        let sources: BTreeSet<_> = writes.iter().flat_map(Write::sources).collect();
+        let mut mentions = BTreeSet::new();
         let has_item = sources.contains(&Item);
         let has_buyer = sources.contains(&Buyer);
         if has_item && has_buyer {
-            let i = writes
-                .iter()
-                .position(|w| w.sources().contains(&Buyer))
-                .unwrap();
-            conditions.push((i, Condition::AtLeast(balance, price)));
+            conditions.push((At::With(Buyer), Condition::AtLeast(balance, price)));
         }
         if self.ops.contains(&Op::Purchase) {
-            conditions.push((0, Condition::Greater(stock, Value::Literal(0))));
+            conditions.push((At::With(Item), Condition::Greater(stock, Value::Literal(0))));
         }
         if let Some(floor) = self.filter {
             let gate = Gate.field("balance");
-            conditions.push((0, Condition::Greater(gate, Value::Literal(floor))));
+            conditions.push((At::Slot(0), Condition::Greater(gate, Value::Literal(floor))));
             conditions.push((
-                0,
+                At::Slot(0),
                 Condition::Greater(
                     gate,
                     if has_item {
@@ -437,13 +450,13 @@ impl Case {
             End::Count => Answer::Count,
             End::BonusCondition => {
                 conditions.push((
-                    writes.len(),
+                    At::Slot(w + 2),
                     Condition::Greater(Item.key(), Value::Bonus(Item)),
                 ));
                 Answer::Count
             }
             End::CountAfterBuyerStep => {
-                sources.insert(Buyer);
+                mentions.insert((w + 2, Buyer));
                 Answer::Count
             }
             End::Exists => Answer::Exists,
@@ -464,7 +477,7 @@ impl Case {
             }
             End::GroupTags(other) => {
                 let tag = Item.field("tag");
-                conditions.push((0, Condition::Present(tag)));
+                conditions.push((At::Slot(0), Condition::Present(tag)));
                 before = Slice::window(Item.key());
                 before.offset = 0;
                 let mut groups = vec![tag];
@@ -483,7 +496,7 @@ impl Case {
                 Answer::Count
             }
             End::UnsortedCount => {
-                sources.insert(Item);
+                mentions.insert((0, Item));
                 before.offset = 1;
                 before.limit = Some(1);
                 Answer::Count
@@ -493,7 +506,7 @@ impl Case {
             End::MixedStock => scalar(Value::Sum(balance, bstock)),
             End::MinBalance => Answer::Reduce(vec![], vec![Count, Min(field(balance))]),
             End::NarrowedParent(name) => {
-                conditions.push((0, Condition::Is(Parent, "item")));
+                conditions.push((At::Slot(0), Condition::Is(Parent, "item")));
                 scalar(field(Parent.field(name)))
             }
             End::ComputedStock => sum(Value::Add(bstock, 1)),
@@ -503,7 +516,7 @@ impl Case {
                 } else {
                     Notes
                 };
-                sources.insert(v);
+                mentions.insert((0, v));
                 sum(field(v.field("amount")))
             }
             End::ItemPrice
@@ -515,11 +528,15 @@ impl Case {
             | End::BonusOrder
             | End::Related
             | End::ParentStock => {
-                sources.insert(if self.end == End::ParentStock {
-                    Parent
-                } else {
-                    Item
-                });
+                // The base step: before the window, or the written rows.
+                mentions.insert((
+                    if w == 0 { 0 } else { w + 1 },
+                    if self.end == End::ParentStock {
+                        Parent
+                    } else {
+                        Item
+                    },
+                ));
                 match self.end {
                     End::ItemPrice => scalar(field(price)),
                     End::ModelPrice => {
@@ -545,7 +562,7 @@ impl Case {
                         sum(field(Item.key()))
                     }
                     End::Related => {
-                        conditions.push((0, Condition::Links(Sale(0), "goods", Item)));
+                        conditions.push((At::Slot(0), Condition::Links(Sale(0), "goods", Item)));
                         scalar(field(price))
                     }
                     End::ParentStock => scalar(field(Parent.field("stock"))),
@@ -553,46 +570,92 @@ impl Case {
                 }
             }
         };
-        sources.extend(conditions.iter().flat_map(|(_, p)| p.owners()));
-        sources.extend(before.values().flat_map(Value::owners));
-        sources.extend(
-            answer
-                .models()
-                .into_iter()
-                .filter(|v| !matches!(v, Created(..))),
-        );
+        for (i, write) in writes.iter().enumerate() {
+            mentions.extend(write.sources().into_iter().map(|v| (i + 1, v)));
+        }
+        mentions.extend(before.values().flat_map(Value::owners).map(|v| (0, v)));
         let optional = |v: &Var| match &answer {
             Answer::Columns(cols) => cols
                 .iter()
                 .any(|c| matches!(c, Column::Optional(owner) if owner == v)),
             _ => false,
         };
-        let field_owners = || {
-            answer
-                .values()
-                .into_iter()
-                .flat_map(Value::owners)
-                .filter(|v| !optional(v))
+        // An answer-only pin is read where its value is; the others join.
+        let unpinned =
+            |v: &Var| v.pin(self) == Pin::All && !matches!(v, Created(..)) && !optional(v);
+        let answer_at = if matches!(answer, Answer::Columns(_)) {
+            w + 1
+        } else {
+            w + 2
         };
-        for v in field_owners().chain(match &answer {
-            Answer::Reduce(g, _) => g.iter().map(|f| f.0).collect(),
-            _ => Vec::new(),
-        }) {
-            if v.pin(self) == Pin::All && !matches!(v, Created(..)) {
-                sources.insert(v);
-            }
+        // A write answers the models it wrote, read or created: in scope,
+        // or its deleted snapshot.
+        if writes.is_empty() {
+            mentions.extend(answer.models().into_iter().map(|v| (w + 1, v)));
         }
-        if sources.is_empty() && writes.is_empty() {
+        for v in answer
+            .values()
+            .into_iter()
+            .flat_map(Value::owners)
+            .chain(match &answer {
+                Answer::Reduce(g, _) => g.iter().map(|f| f.0).collect(),
+                _ => Vec::new(),
+            })
+            .filter(unpinned)
+        {
+            mentions.insert((answer_at, v));
+        }
+        mentions.extend(
+            after
+                .values()
+                .flat_map(Value::owners)
+                .filter(unpinned)
+                .map(|v| (w + 1, v)),
+        );
+        if mentions.is_empty() && writes.is_empty() {
             if matches!(answer, Answer::Columns(_)) {
-                sources.extend(field_owners());
+                mentions.extend(
+                    answer
+                        .values()
+                        .into_iter()
+                        .flat_map(Value::owners)
+                        .filter(|v| !optional(v))
+                        .map(|v| (0, v)),
+                );
             } else {
-                sources.insert(last);
+                mentions.insert((0, last));
             }
         }
+        // A base refinement filters where its thing first joins; what a
+        // condition reads joins with it.
+        let first = |mentions: &BTreeSet<(usize, Var)>, v: Var| {
+            mentions.iter().filter(|m| m.1 == v).map(|m| m.0).min()
+        };
+        let conditions: Vec<(usize, Condition)> = loop {
+            let resolved: Vec<_> = conditions
+                .iter()
+                .map(|(at, cond)| {
+                    let slot = match at {
+                        At::Slot(slot) => *slot,
+                        At::With(v) => first(&mentions, *v).unwrap_or(0),
+                    };
+                    (slot, *cond)
+                })
+                .collect();
+            let before = mentions.len();
+            for (slot, cond) in &resolved {
+                mentions.extend(cond.owners().into_iter().map(|v| (*slot, v)));
+            }
+            if mentions.len() == before {
+                break resolved;
+            }
+        };
+        let sources = mentions.iter().map(|m| m.1).collect();
         Statement {
             writes,
             conditions,
             sources,
+            mentions,
             before,
             after,
             answer,
