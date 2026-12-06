@@ -130,17 +130,17 @@ fn values<T>(values: &[T], value: impl Fn(&T) -> &String) -> Vec<String> {
 
 async fn run(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
     let ada: Person = db
-        .write(Person::insert("p1", ["t1", "t2"]).nickname(["Ada", "Countess"]))
+        .write(Person::insert("p1", ["t1", "t2"]).nickname(["Ada", "Countess"]).one())
         .await?;
     assert_eq!(values(ada.nickname(), |v| v.value()), ["Ada", "Countess"]);
     assert_eq!(values(ada.tag(), |v| v.value()), ["t1", "t2"]);
-    let read = db.read(Person::get("p1")).await?.expect("p1 is stored");
+    let read = db.read(Person::get("p1").one()).await?;
     assert_eq!(values(read.nickname(), |v| v.value()), ["Ada", "Countess"]);
     assert_eq!(values(read.tag(), |v| v.value()), ["t1", "t2"]);
 
     // An optional list may be empty; a required one may not.
     let quiet: Person = db
-        .write(Person::insert("p2", ["t3"]).nickname(Vec::<String>::new()))
+        .write(Person::insert("p2", ["t3"]).nickname(Vec::<String>::new()).one())
         .await?;
     assert!(quiet.nickname().is_empty());
     let refused = db
@@ -149,7 +149,7 @@ async fn run(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
         .expect_err("an empty required list is refused");
     assert_eq!(refused.code().as_str(), "missing_required_member");
     assert_eq!(format!("{:?}", refused.path()), r#"[Field("tag")]"#);
-    assert!(db.read(Person::get("p3")).await?.is_none(), "nothing was sent");
+    assert!(db.read(Person::get("p3")).await?.is_empty(), "nothing was sent");
 
     // A decimal's mean and median are decimals.
     db.write(Person::get("p1").set(Person::BALANCE, Decimal::try_new("10.5").unwrap()))
@@ -167,7 +167,7 @@ async fn run(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
     let refused = report.explain().expect_err("a required list needs a value");
     assert_eq!(refused.code().as_str(), "missing_required_member");
     assert_eq!(format!("{:?}", refused.path()), r#"[Field("tag")]"#);
-    let stored: Report = db.write(report.tag(["reviewed"])).await?;
+    let stored: Report = db.write(report.tag(["reviewed"]).one()).await?;
     assert_eq!(values(stored.tag(), |v| v.value()), ["reviewed"]);
 
     // The grandchild writes the root's fields using their declaring ownerships.
@@ -182,8 +182,8 @@ async fn run(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
     db.write(rename).await?;
     let letter = db.read(Letter::get("l1").one()).await?;
     assert_eq!(letter.nickname().unwrap().value(), "signed");
-    assert!(matches!(db.read(Document::get("l1")).await?, Some(DocumentFamily::Letter(_))));
-    assert!(matches!(db.read(Memo::get("l1")).await?, Some(MemoFamily::Letter(_))));
+    assert!(matches!(db.read(Document::get("l1").one()).await?, DocumentFamily::Letter(_)));
+    assert!(matches!(db.read(Memo::get("l1").one()).await?, MemoFamily::Letter(_)));
     assert_eq!(db.read(Memo::exact().where_(Memo::TITLE.eq("m1"))).await?.len(), 1);
     assert_eq!(db.read(Memo::exact().count()).await?, 1);
     let mut documents: Vec<_> = db.read(Document::all()).await?.iter().map(|d| d.exact_type()).collect();
@@ -200,7 +200,7 @@ async fn run(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
     assert_eq!(db.read(Document::where_(Document::NICKNAME.eq("filed")).count()).await?, 3);
 
     let starts = DateTimeTz::try_new("2026-11-30T09:00:00Z").unwrap();
-    let appointment = db.write(Appointment::insert(starts.clone())).await?;
+    let appointment = db.write(Appointment::insert(starts.clone()).one()).await?;
     db.write(Appointment::insert(DateTimeTz::try_new("2026-11-30T10:00:00Z").unwrap())).await?;
     assert_eq!(db.read(Appointment::where_(Appointment::STARTS.eq(starts))).await?, [appointment]);
 
@@ -221,9 +221,9 @@ async fn run(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
 }
 
 async fn iid_lookup(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()> {
-    let letter = db.write(Letter::insert("source")).await?;
-    let memo = db.write(Memo::insert("target")).await?;
-    let company = db.write(Company::insert("owner")).await?;
+    let letter = db.write(Letter::insert("source").one()).await?;
+    let memo = db.write(Memo::insert("target").one()).await?;
+    let company = db.write(Company::insert("owner").one()).await?;
     let iid = letter.iid();
     let source = Letter::all().where_iid(iid);
     assert_eq!(db.read(source.clone().one()).await?, letter);
@@ -231,7 +231,7 @@ async fn iid_lookup(db: type_bridge::Connection<AppSchema>) -> type_bridge::Resu
     assert_eq!(db.read(Memo::all().where_iid(iid).one()).await?, MemoFamily::Letter(letter.clone()));
     assert!(db.read(Memo::exact().where_iid(iid)).await?.is_empty());
     assert!(db.read(Document::all().where_iid(company.iid())).await?.is_empty());
-    assert!(db.read(Memo::get("target").where_iid(iid)).await?.is_none());
+    assert!(db.read(Memo::get("target").where_iid(iid)).await?.is_empty());
 
     // The set reads another binding's field. Its IID pins the source for both writes.
     let owner = Company::get("owner");
@@ -367,7 +367,7 @@ async fn main() -> type_bridge::Result<()> {
             Some("values-direct") => value_columns(type_bridge::Connection::Direct(db)).await?,
             Some("values-proxy") => value_columns(proxy(&db).await?).await?,
             Some("put-subtype") => {
-                let letter = db.write(Letter::insert("l1")).await?;
+                let letter = db.write(Letter::insert("l1").one()).await?;
                 let parent = db.write(Memo::put("l1")).await;
                 assert_eq!(db.read(Memo::all()).await?, [MemoFamily::Letter(letter.clone())]);
                 let rows = parent?;
@@ -379,14 +379,14 @@ async fn main() -> type_bridge::Result<()> {
                 assert!(matches!(&rows[..], [DocumentFamily::Memo(_)]));
             }
             Some("missing-field") => {
-                let letter = db.write(Letter::insert("b")).await?;
+                let letter = db.write(Letter::insert("b").one()).await?;
                 let doc = Document::get("b");
                 let row = db.read(select((&doc, doc.nickname())).first()).await?;
                 assert_eq!(row, Some((DocumentFamily::Letter(letter), None)));
                 assert_eq!(db.read(select((doc.title(), doc.nickname())).first()).await?, Some(("b".into(), None)));
             }
             Some("missing-function-value") => {
-                let letter = db.write(Letter::insert("unscored")).await?;
+                let letter = db.write(Letter::insert("unscored").one()).await?;
                 let doc = Document::all();
                 let rows = db.read(select((&doc, qualifying_score(&doc, 1)))).await?;
                 assert_eq!(rows, [(DocumentFamily::Letter(letter), None)]);
