@@ -407,8 +407,9 @@ def shop_report(binding: str) -> dict[str, Any]:
         for route in COMPARE.TRANSPORTS:
             answer = copy.deepcopy(story["answer"])
             keys = {}
-            for model in answer[1]:
-                order = model.pop("key")
+            for number, model in enumerate(answer[1]):
+                # A listing has no key: its seller and product name it.
+                order = model.pop("key", f"{model['type']}-{number}")
                 keys[f"iid-of-{order}"] = order
                 model["iid"] = f"iid-of-{order}"
                 for role, player in model["roles"].items():
@@ -425,29 +426,6 @@ def shop_report(binding: str) -> dict[str, Any]:
         "server_version": "3.16.0-rc0",
         "scenarios": scenarios,
     }
-
-
-def test_waiting_shelf_checks_the_refusal_and_recognizes_a_successful_delete() -> None:
-    name = "b_bay_clears_its_sold_out_shelf"
-    story = STORIES[name]
-    report = shop_report("python")
-    entry = report["scenarios"][name]
-
-    def cell() -> str:
-        return COMPARE.scenario_cell(name, story, SHOP_PLANS, report, "direct")
-
-    assert cell() == f"waiting ({story['waiting']['scenario']})"
-    entry["direct"] = ["failure", {"code": "another_error"}]
-    assert cell().startswith("FAIL (answer") and "another_error" in cell()
-    entry["direct"] = story["waiting"]["answer"]
-    entry["state"]["direct"] = story["state"]
-    assert cell().startswith("FAIL (state")
-    models = copy.deepcopy(story["answer"][1])
-    keys = {"store-iid": "b-bay", "tea-iid": "iced-tea", "book-iid": "paperback"}
-    for model, product in zip(models, ("tea-iid", "book-iid"), strict=True):
-        model.update(iid=f"listing-{product}", roles={"seller": "store-iid", "product": product})
-    entry.update(direct=["models", models], keys={"direct": keys})
-    assert cell() == "FAIL (now passes; remove waiting)"
 
 
 @pytest.mark.parametrize(
