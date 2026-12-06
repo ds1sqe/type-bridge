@@ -349,6 +349,12 @@ pub fn step_purchase(
     let stock = p.field(item, attribute("stock"));
     let zero = p.bind_value(Site::new(item, "stock"), CanonicalValue::Long(0));
     p.compare(binding(stock), ValueComparator::Greater, zero);
+    let stock = p.field_value(item, attribute("stock"));
+    let one = p.bind_value(Site::new(item, "stock"), CanonicalValue::Long(1));
+    let taken = p.let_value(Site::new(item, "stock"), sub(binding(stock), one));
+    p.update(item, field(entity("item"), "stock"), binding(taken));
+    // The buyer, first mentioned by the charge, is matched after the take.
+    p.rematch();
     let buyer = p.subtypes(entity("account"));
     let key = p.field(buyer, attribute("account-id"));
     let value = p.bind_value(Site::new(buyer, "account-id"), text(account_id));
@@ -360,22 +366,20 @@ pub fn step_purchase(
         ValueComparator::LessOrEqual,
         binding(balance),
     );
-    let stock = p.field_value(item, attribute("stock"));
-    let one = p.bind_value(Site::new(item, "stock"), CanonicalValue::Long(1));
-    let taken = p.let_value(Site::new(item, "stock"), sub(binding(stock), one));
     let balance = p.field_value(buyer, attribute("balance"));
     let price = p.field_value(item, attribute("price"));
     let charged = p.let_value(
         Site::new(buyer, "balance"),
         sub(binding(balance), binding(price)),
     );
-    let order_input = p.bind_value(Site::new(item, "order-id"), text(order));
-    let order_id = p.let_value(Site::new(item, "order-id"), Expr::Operand(order_input));
-    p.update(item, field(entity("item"), "stock"), binding(taken));
     p.update(buyer, field(entity("account"), "balance"), binding(charged));
     let purchase = TypeId::new(TypeKind::Relation, "purchase").unwrap();
     let created = p.insert(purchase.clone());
-    p.thing_field(created, field(purchase, "order-id"), binding(order_id));
+    p.thing_field(
+        created,
+        field(purchase, "order-id"),
+        QueryOperand::Literal { value: text(order) },
+    );
     p.thing_player(created, RoleId::new("purchase", "buyer").unwrap(), buyer);
     p.thing_player(created, RoleId::new("purchase", "item").unwrap(), item);
     p.count();

@@ -543,8 +543,7 @@ def match_c_key_lookup_exactly(report: dict[str, Any]) -> None:
 def change_c_order_time(report: dict[str, Any]) -> None:
     plans = report["scenarios"][ALICE]["plans"]["direct"]
     plan = json.loads(bytes.fromhex(plans[0]))
-    placed_at = plan["given_rows"][0][1]
-    assert placed_at["kind"] == "datetime"
+    placed_at = next(given for given in plan["given_rows"][0] if given["kind"] == "datetime")
     placed_at["value"] = "2026-12-03T23:59:00"
     plans[0] = COMPARE.canonical_json_bytes(plan).rstrip(b"\n").hex()
 

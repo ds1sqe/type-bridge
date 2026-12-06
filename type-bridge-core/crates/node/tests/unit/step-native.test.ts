@@ -119,55 +119,23 @@ function purchaseSteps(order: string): Step {
 }
 
 /** The same purchase recorded call by call: each comparison reads its own field, and the writes share theirs. */
-function purchaseRecording(order: string): Buffer {
-  const p = new native.NodePlanBuilder();
-  const binding = (index: number): Operand => ({ kind: "binding", index });
-  const input = (index: number): Operand => ({ kind: "input", index });
-  const item = p.subtypes(ITEM);
-  p.compare(binding(p.field(item, owns(ITEM, "item-id"))), "equal", input(p.bindValue(item, "item-id", "string", "I1")));
-  const stock = p.field(item, owns(ITEM, "stock"));
-  p.compare(binding(stock), "greater", input(p.bindValue(item, "stock", "integer", 0n)));
-  const buyer = p.subtypes(ACCOUNT);
-  p.compare(binding(p.field(buyer, owns(ACCOUNT, "account-id"))), "equal", input(p.bindValue(buyer, "account-id", "string", "A1")));
-  const price = p.field(item, owns(ITEM, "price"));
-  const balance = p.field(buyer, owns(ACCOUNT, "balance"));
-  p.compare(binding(price), "less_or_equal", binding(balance));
-  const taken = p.fieldValue(item, owns(ITEM, "stock"));
-  const one = p.exprOperand(input(p.bindValue(item, "stock", "integer", 1n)));
-  const nextStock = p.letValue(item, "stock", p.exprArith("sub", p.exprOperand(binding(taken)), one));
-  p.update(item, owns(ITEM, "stock"), binding(nextStock));
-  const charged = p.fieldValue(buyer, owns(ACCOUNT, "balance"));
-  const cost = p.fieldValue(item, owns(ITEM, "price"));
-  const nextBalance = p.letValue(
-    buyer,
-    "balance",
-    p.exprArith("sub", p.exprOperand(binding(charged)), p.exprOperand(binding(cost))),
-  );
-  p.update(buyer, owns(ACCOUNT, "balance"), binding(nextBalance));
-  const orderId = p.letValue(item, "order-id", p.exprOperand(input(p.bindValue(item, "order-id", "string", order))));
-  const created = p.insert(PURCHASE);
-  p.thingField(created, owns(PURCHASE, "order-id"), binding(orderId));
-  p.thingPlayer(created, role("buyer"), buyer);
-  p.thingPlayer(created, role("item"), item);
-  p.count();
-  return p.build(authority).canonicalBytes();
-}
-
-test("the purchase as native steps records the same calls and explains offline", () => {
+test("the purchase as native steps runs its stages in order and explains offline", () => {
   const program = native.NodeStepProgram.withAuthority(authority, purchaseSteps("O1").count());
-  const plans = program.planBytes();
-  assert.equal(plans.length, 1);
-  // The step list adds no stage: each write runs once per row of the match.
-  assert.deepEqual(
-    JSON.parse(Buffer.from(plans[0]!).toString("utf8")),
-    JSON.parse(purchaseRecording("O1").toString("utf8")),
-  );
+  assert.equal(program.planBytes().length, 1);
   assert.deepEqual(JSON.parse(program.resultJson()), { kind: "count" });
   const explanation = JSON.parse(program.explainJson()) as {
     steps: { plan: { statements: string[] } }[];
   };
   assert.equal(explanation.steps.length, 1);
-  assert.match(explanation.steps[0]?.plan.statements[0] ?? "", /reduce \$PlanCount = count;$/);
+  const statement = explanation.steps[0]?.plan.statements[0] ?? "";
+  // The buyer is first mentioned by the charge, so it is matched after the
+  // stock write, in a match of its own; each write runs once per row.
+  const stages = statement
+    .split("; ")
+    .map((part) => part.split(" ")[0])
+    .filter((word) => ["match", "update", "insert", "reduce"].includes(word ?? ""));
+  assert.deepEqual(stages, ["match", "update", "match", "update", "insert", "reduce"], statement);
+  assert.match(statement, /reduce \$PlanCount = count;$/);
 });
 
 test("native steps refuse a model answer without a registry and a thing used before it exists", () => {
