@@ -2912,10 +2912,14 @@ test("generated step models hydrate concrete subtypes and role players directly 
         { recordedAt: `${date}T10:00:00Z`, exact_: "a" },
       ]));
       assert.deepEqual(inserted.map((row: typeof observed) => row.exact_?.value ?? null), ["z", null, "a"]);
-      // Behind a match of several observations the literal insert runs once:
+      // A write runs once per row of its match. Behind a match of the one
+      // observation recorded at `recordedAt` the literal insert runs once:
       // a list of one, and one stored.
       const late = `${date}T15:00:00Z`;
-      const behind = await target.write(plan(Observation.all(), Observation.insert({ recordedAt: late, exact_: "late" })));
+      const behind = await target.write(plan(
+        Observation.where(Observation.recordedAt.eq(recordedAt)),
+        Observation.insert({ recordedAt: late, exact_: "late" }),
+      ));
       assert.deepEqual(behind.map((row: typeof observed) => row.exact_?.value), ["late"]);
       assert.equal(await target.read(Observation.where(Observation.recordedAt.eq(late)).count()), 1n);
       const [robot] = await target.write(Robot.insert([{ badge: route }]));
