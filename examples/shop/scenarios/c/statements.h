@@ -1,7 +1,7 @@
 #include <tb_writes/models.h>
 
 typedef struct {
-  tb_step_t steps[3];
+  tb_step_t steps[4];
   size_t count;
   uint32_t shape;
 } statement_t;
@@ -22,7 +22,7 @@ static statement_t exactly_one(tb_step_t step) {
 }
 
 typedef struct {
-  tb_step_t pay, take;
+  tb_step_t funded_rows, pay, take;
   tb_writes_account_handle_t account, funded;
   tb_writes_drink_handle_t coke;
   tb_writes_store_handle_t store;
@@ -55,6 +55,7 @@ static type_bridge_status_t coke_at_b_bay(type_bridge_plan_builder_t *plan, cons
   TRY(tb_writes_listing_set(plan, shelf, &take, &shop->take));
   TRY(tb_writes_account_set(plan, account, &pay, &shop->pay));
   shop->funded = account;
+  TRY(tb_writes_account_rows(plan, account, &shop->funded_rows));
   shop->coke = coke;
   shop->store = store;
   return TYPE_BRIDGE_STATUS_OK;
@@ -81,7 +82,9 @@ static type_bridge_status_t buys_a_coke(type_bridge_plan_builder_t *plan, const 
   tb_step_t order;
   TRY(coke_at_b_bay(plan, buyer, &shop));
   TRY(write_order(plan, buyer, shop.funded, shop, &order));
-  out->statements[0] = MODEL_ROWS(shop.take, shop.pay, order);
+  /* The buyer who can pay is matched first: every condition comes before
+     the first write. */
+  out->statements[0] = MODEL_ROWS(shop.funded_rows, shop.take, shop.pay, order);
   out->count = 1;
   return TYPE_BRIDGE_STATUS_OK;
 }

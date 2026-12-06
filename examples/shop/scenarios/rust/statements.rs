@@ -16,7 +16,10 @@ pub fn buys_a_coke(buyer: &str) -> ModelRows<OrderLine> {
     let store = Store::get("b-bay");
     let shelf = coke_shelf(&store, &coke);
     let account = Account::get(buyer).where_(Account::BALANCE.ge(coke.price()));
+    // The buyer who can pay is matched first: every condition comes before
+    // the first write.
     plan((
+        account.clone(),
         shelf.set(Listing::STOCK, shelf.stock() - 1_i64),
         account.set(Account::BALANCE, account.balance() - coke.price()),
         OrderLine::insert(

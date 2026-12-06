@@ -12,7 +12,10 @@ function cokeAtBBay() {
 export function buys_a_coke(buyer: string) {
   const { coke, store, shelf } = cokeAtBBay();
   const account = Account.get(buyer).where(Account.balance.ge(coke.price));
+  // The buyer who can pay is matched first: every condition comes before
+  // the first write.
   return plan(
+    account,
     shelf.set({ stock: shelf.stock.sub(1n) }),
     account.set({ balance: account.balance.sub(coke.price) }),
     OrderLine.insert({

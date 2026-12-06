@@ -301,7 +301,7 @@ fn writes_suite_purchase_bytes_are_the_hand_built_purchase() {
     assert_eq!(expected["plans"]["purchase"], hex);
 }
 
-fn purchase_steps(buyer: &str, staged: bool) -> [Step; 3] {
+fn purchase_steps(buyer: &str, staged: bool) -> [Step; 4] {
     use type_bridge_contract::{
         id::{AttributeId, RoleId, TypeId, TypeKind},
         migration_assertion::ValueComparator,
@@ -347,6 +347,7 @@ fn purchase_steps(buyer: &str, staged: bool) -> [Step; 3] {
         owns(funded.type_id(), "balance"),
         Value::arith(ArithOp::Sub, funded.field(attribute("balance")), price),
     )]);
+    let matched = funded.step();
     let (purchase, _) = insert(
         order.clone(),
         vec![
@@ -368,16 +369,18 @@ fn purchase_steps(buyer: &str, staged: bool) -> [Step; 3] {
             (role("order-line", "seller"), store),
         ],
     );
-    [pay, take, purchase]
+    [matched, pay, take, purchase]
 }
 
 fn buys_a_coke(buyer: &str) -> Step {
-    let [pay, take, order] = purchase_steps(buyer, false);
-    type_bridge_contract::query_steps::plan(&[take, pay, order])
+    // The buyer who can pay is matched first, so every condition comes
+    // before the first write.
+    let [funded, pay, take, order] = purchase_steps(buyer, false);
+    type_bridge_contract::query_steps::plan(&[funded, take, pay, order])
 }
 
 fn checks_out_a_coke(buyer: &str) -> [Step; 3] {
-    let [pay, take, order] = purchase_steps(buyer, true);
+    let [_, pay, take, order] = purchase_steps(buyer, true);
     [pay.one(), take.one(), order]
 }
 

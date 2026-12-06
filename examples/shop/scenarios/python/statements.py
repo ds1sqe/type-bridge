@@ -11,7 +11,10 @@ def coke_at_b_bay():
 def buys_a_coke(buyer: str):
     coke, store, shelf = coke_at_b_bay()
     account = Account.get(buyer).where(Account.balance >= coke.price)
+    # The buyer who can pay is matched first: every condition comes before
+    # the first write.
     return plan(
+        account,
         shelf.set(stock=shelf.stock - 1),
         account.set(balance=account.balance - coke.price),
         OrderLine.insert(
