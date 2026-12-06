@@ -1417,6 +1417,18 @@ fn select_and_distinct_are_recorded_where_they_are_written() {
         stage_kinds(&build(&plan(&[dearer.step(), purchase.distinct()]))),
         ["match", "insert", "distinct"]
     );
+    // A selected value is bound in the match and kept beside its item.
+    let priced = build(&plan(&[
+        dearer.step(),
+        select(vec![
+            Column::Model(dearer.clone()),
+            Column::Value(dearer.field(attribute("price"))),
+        ])
+        .distinct()
+        .count(),
+    ]));
+    assert_eq!(stage_kinds(&priced), ["match", "select", "distinct"]);
+    assert_eq!(selected(&priced), [2]);
     // As the answer, `select` is the answer's columns: no stage of its own.
     assert_eq!(
         stage_kinds(&build(&plan(&[dearer.step(), per_item()]))),
