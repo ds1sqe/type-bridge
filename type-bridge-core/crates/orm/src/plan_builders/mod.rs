@@ -2000,57 +2000,15 @@ fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\":
             tql::equivalent(&typeql, expected).unwrap(),
             "lowered:\n{typeql}\nexpected:\n{expected}"
         );
-        // One row, players bound by key and IID: a second document means the
-        // put pattern matched several instances.
-        plan.local().validate_single_row_put_answer(1).unwrap();
-        let error = plan.local().validate_single_row_put_answer(2).unwrap_err();
-        assert_eq!(error.code().as_str(), "put_ambiguous_match");
-        let mapped = crate::execution_diagnostic::lower_remote_query_diagnostic(error);
-        assert_eq!(mapped.code().as_str(), "put_ambiguous_match");
-        assert_eq!(mapped.category(), ErrorCategory::InvalidInput);
 
-        // A batch row answers its ordinal and stays a single-row put.
+        // A batch row answers its ordinal.
         let row = keyless_purchase(&keyed_authority(), "account-id", Some(3)).unwrap();
         let typeql = tql::render(&lower(row.local()).unwrap().query).unwrap();
         assert!(typeql.contains("\"ordinal\": $ordinal1"), "{typeql}");
-        assert!(
-            row.local()
-                .validate_single_row_put_answer(2)
-                .is_err_and(|error| error.code().as_str() == "put_ambiguous_match")
-        );
     }
 
     #[test]
-    fn only_single_row_puts_of_identified_players_refuse_several_documents() {
-        // A player found by a non-key value may bind several things, and
-        // each row then puts its own relation: no ambiguity rule applies.
-        let plan = keyless_purchase(&keyed_authority(), "balance", None).unwrap();
-        // Without the declared key, the account-id lookup proves nothing.
-        keyless_purchase(&authority(), "account-id", None)
-            .unwrap()
-            .local()
-            .validate_single_row_put_answer(2)
-            .unwrap();
-        plan.local().validate_single_row_put_answer(2).unwrap();
-        // A keyed put is not a whole-pattern put.
-        let doctor = TypeId::new(TypeKind::Entity, "doctor").unwrap();
-        let name = OwnsFactId::new(doctor.clone(), AttributeId::new("name").unwrap()).unwrap();
-        let keyed = keyed_entity_put(
-            &authority(),
-            ValueTransport::Given,
-            &KeyedPut {
-                include_subtypes: false,
-                return_document: true,
-                type_id: &doctor,
-                keys: &[(name, text("D1"))],
-                fields: &[],
-                cleared: &[],
-                attached: &[],
-            },
-        )
-        .unwrap();
-        keyed.local().validate_single_row_put_answer(2).unwrap();
-        // An entity put with no match is always single-row.
+    fn a_keyless_entity_put_is_one_put_with_no_match() {
         let account = TypeId::new(TypeKind::Entity, "account").unwrap();
         let balance =
             OwnsFactId::new(account.clone(), AttributeId::new("balance").unwrap()).unwrap();
@@ -2069,104 +2027,6 @@ fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\":
             typeql.starts_with("put $root0 isa! account, has balance 1;"),
             "{typeql}"
         );
-        assert!(entity.local().validate_single_row_put_answer(2).is_err());
-    }
-
-    #[test]
-    fn an_unconstrained_key_ownership_does_not_identify_a_player() {
-        use type_bridge_contract::query_plan::{
-            InsertThing, Operation, QueryOutput, QueryPattern, Stage, ThingDocument, WriteReturns,
-        };
-        // match $p isa! account, has account-id $k; put $r isa! purchase,
-        // links (buyer: $p); fetch: every account is a row, each puts its own
-        // relation, so several documents are not an ambiguous match.
-        let authority = keyed_authority();
-        let mut draft = authority.draft(ValueTransport::Given);
-        let root = draft.bind("root").unwrap();
-        let player = draft.bind("player").unwrap();
-        let key = draft.bind("key").unwrap();
-        let plan = draft
-            .finish(
-                &authority,
-                vec![
-                    Stage::Match {
-                        patterns: vec![
-                            QueryPattern::Isa {
-                                binding: player,
-                                include_subtypes: false,
-                                type_id: TypeId::new(TypeKind::Entity, "account").unwrap(),
-                            }
-                            .into(),
-                            QueryPattern::Has {
-                                attribute: key,
-                                attribute_id: AttributeId::new("account-id").unwrap(),
-                                owner: player,
-                            }
-                            .into(),
-                        ],
-                    },
-                    Stage::Put {
-                        include_subtypes: false,
-                        things: vec![InsertThing {
-                            binding: root,
-                            type_id: TypeId::new(TypeKind::Relation, "purchase").unwrap(),
-                            fields: vec![],
-                            players: vec![(RoleId::new("purchase", "buyer").unwrap(), player)],
-                        }],
-                    },
-                    Stage::Fetch(ThingDocument::new(root, Vec::new())),
-                ],
-                Operation::Write {
-                    returns: WriteReturns::Rows,
-                },
-                QueryOutput::Rows { columns: vec![] },
-            )
-            .unwrap();
-        plan.local().validate_single_row_put_answer(2).unwrap();
-        // The builder's shape pins the key to a given value and stays marked,
-        // with both given and literal transport.
-        keyless_purchase(&keyed_authority(), "account-id", None)
-            .unwrap()
-            .local()
-            .validate_single_row_put_answer(2)
-            .unwrap_err();
-        let account = TypeId::new(TypeKind::Entity, "account").unwrap();
-        let accounts = [account];
-        let item = TypeId::new(TypeKind::Entity, "item").unwrap();
-        let items = [item];
-        let key_id = AttributeId::new("account-id").unwrap();
-        let literal = super::put::keyless_put(
-            &keyed_authority(),
-            ValueTransport::Literal,
-            &TypeId::new(TypeKind::Relation, "purchase").unwrap(),
-            &[],
-            &[
-                (
-                    RoleId::new("purchase", "buyer").unwrap(),
-                    Reference {
-                        candidates: &accounts,
-                        identity: ReferenceIdentity::Key {
-                            attribute: &key_id,
-                            value: text("A1"),
-                        },
-                    },
-                ),
-                (
-                    RoleId::new("purchase", "item").unwrap(),
-                    Reference {
-                        candidates: &items,
-                        identity: ReferenceIdentity::Iid("0x1e00000000000000000001"),
-                    },
-                ),
-            ],
-            Vec::new(),
-            None,
-        )
-        .unwrap();
-        literal
-            .local()
-            .validate_single_row_put_answer(2)
-            .unwrap_err();
     }
 
     #[test]
@@ -2262,16 +2122,6 @@ fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\":
         assert!(
             tql::equivalent(&typeql, expected).unwrap(),
             "lowered:\n{typeql}\nexpected:\n{expected}"
-        );
-        // A second document per ordinal is an ambiguous match; one per row is not.
-        plan.local().validate_single_row_put_answer(1).unwrap();
-        assert_eq!(
-            plan.local()
-                .validate_single_row_put_answer(2)
-                .unwrap_err()
-                .code()
-                .as_str(),
-            "put_ambiguous_match"
         );
     }
 
@@ -2374,8 +2224,6 @@ fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\":
             );
         }
         assert!(!typeql.contains("iid($player2)"), "{typeql}");
-        plan.local().validate_single_row_put_answer(1).unwrap();
-        plan.local().validate_single_row_put_answer(2).unwrap_err();
     }
 
     #[test]
@@ -2409,20 +2257,6 @@ fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\":
             tql::equivalent(&typeql, expected).unwrap(),
             "lowered:\n{typeql}\nexpected:\n{expected}"
         );
-    }
-
-    #[test]
-    fn several_put_rows_without_distinct_ordinals_are_not_marked() {
-        // Repeated ordinals can't tell the rows' documents apart.
-        let (account, fields) = balance_rows(&[1, 2]);
-        let plan = &keyless_many(&authority(), &account, &fields, &[])[0];
-        let mut rows = plan.local().given_rows().unwrap().to_vec();
-        rows[1] = rows[0].clone();
-        let repeated = plan
-            .local()
-            .with_given_rows(rows, authority().declared())
-            .unwrap();
-        repeated.validate_single_row_put_answer(2).unwrap();
     }
 
     #[test]

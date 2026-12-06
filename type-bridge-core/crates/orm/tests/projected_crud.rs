@@ -1406,7 +1406,7 @@ async fn owned_entity_put_rehydrates_before_one_classified_commit() {
 }
 
 #[tokio::test]
-async fn owned_keyless_put_matching_two_instances_is_refused_and_rolled_back() {
+async fn owned_keyless_put_matching_two_instances_answers_both_and_commits() {
     let installed = installed();
     let create = membership_create(&installed);
     let (backend, state) = RecordingBackend::new(
@@ -1417,17 +1417,21 @@ async fn owned_keyless_put_matching_two_instances_is_refused_and_rolled_back() {
         CommitBehavior::Success,
     );
     let database = Database::with_backend(Box::new(backend), "test");
-    let error = ProjectedCrudExecutor::new(&installed)
+    let written = ProjectedCrudExecutor::new(&installed)
         .put_relation(&database, &create)
         .await
-        .unwrap_err();
-    assert_eq!(error.code().as_str(), "put_ambiguous_match");
-    assert_eq!(error.category(), ErrorCategory::InvalidInput);
+        .unwrap();
+    let iids = written
+        .items()
+        .iter()
+        .map(|thing| thing.iid())
+        .collect::<Vec<_>>();
+    assert_eq!(iids, ["0x20", "0x21"]);
     let state = state.lock().unwrap();
     assert_eq!(state.queries.len(), 1);
     assert!(state.queries[0].contains("put $root0 isa! membership"));
-    assert_eq!(state.commits, 0);
-    assert_eq!(state.rollbacks, 1);
+    assert_eq!(state.commits, 1);
+    assert_eq!(state.rollbacks, 0);
 }
 
 #[tokio::test]

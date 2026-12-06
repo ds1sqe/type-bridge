@@ -1,6 +1,5 @@
 //! Opt-in proof that `query-plan/v3` programs execute staged against TypeDB 3.16.
 #![cfg(feature = "typedb")]
-use type_bridge_contract::error_code::ErrorCategory;
 #[path = "support/live_database.rs"]
 mod live_database;
 #[path = "support/plan_race.rs"]
@@ -3878,10 +3877,11 @@ plays:
 const KEYLESS_PUT_TYPEQL: &str = "define attribute code, value string; attribute title, value string; attribute note, value string; entity member, owns code @key, plays tagging:tagged; entity tag, owns title @card(0..1), owns note @card(0..); entity subtag sub tag; relation tagging, owns note @card(0..), relates tagged @card(0..4);";
 
 /// Keyless put is TypeQL put on the exact type: match the whole given
-/// pattern or insert it, never update; several matches refuse the call
-/// before commit, including earlier rows of the same batch.
+/// pattern or insert it, never update. A pattern that matches several
+/// things answers each of them and inserts nothing, in a single put and
+/// in any row of a batch.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn keyless_put_is_typeql_put_on_the_exact_type_live() {
+async fn keyless_put_matches_or_inserts_on_the_exact_type_and_answers_every_match_live() {
     use type_bridge_orm::{
         ProjectedBatch, ProjectedBatchExecutor, ProjectedBatchInvocationControl,
         ProjectedBatchOperation as Op, ProjectedBatchResult, ProjectedBatchRow as Row,
@@ -4036,32 +4036,48 @@ async fn keyless_put_is_typeql_put_on_the_exact_type_live() {
         1
     );
 
-    // Ambiguity refuses the call before commit, earlier rows included.
+    // Two tags titled "dup": a put of that title matches both, answers
+    // both and inserts nothing; in a batch, the row answers both in its
+    // place and the rows around it are put as usual.
     db.execute_raw(
         "insert $a isa tag, has title \"dup\"; $b isa tag, has title \"dup\";",
         TxType::Write,
     )
     .await
     .unwrap();
-    let single = crud.put_entity(&db, &label("dup")).await.unwrap_err();
-    assert_eq!(single.code().as_str(), "put_ambiguous_match");
-    let many = put_many(vec![label("before"), label("dup"), label("after")])
-        .await
-        .unwrap_err();
-    assert_eq!(many.code().as_str(), "put_ambiguous_match");
-    assert_eq!(many.category(), ErrorCategory::InvalidInput);
-    assert_eq!(
-        count("match $t isa tag, has title \"before\"; select $t;").await,
-        0
+    let dup = "match $t isa tag, has title \"dup\"; select $t;";
+    let single = crud.put_entity(&db, &label("dup")).await.unwrap();
+    let dups = single
+        .items()
+        .iter()
+        .map(|thing| thing.iid().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(dups.len(), 2);
+    assert_ne!(dups[0], dups[1]);
+    assert_eq!(count(dup).await, 2);
+    let leading = iids(
+        put_many(vec![label("dup"), label("lead"), label("trail")])
+            .await
+            .unwrap(),
     );
-    assert_eq!(
-        count("match $t isa tag, has title \"after\"; select $t;").await,
-        0
+    assert_eq!(leading.len(), 4);
+    assert_eq!(leading[..2], dups[..]);
+    let middle = iids(
+        put_many(vec![label("before"), label("dup"), label("after")])
+            .await
+            .unwrap(),
     );
-    assert_eq!(
-        count("match $t isa tag, has title \"dup\"; select $t;").await,
-        2
-    );
+    assert_eq!(middle.len(), 4);
+    assert_eq!(middle[1..3], dups[..]);
+    for title in [
+        "match $t isa tag, has title \"lead\"; select $t;",
+        "match $t isa tag, has title \"trail\"; select $t;",
+        "match $t isa tag, has title \"before\"; select $t;",
+        "match $t isa tag, has title \"after\"; select $t;",
+    ] {
+        assert_eq!(count(title).await, 1, "{title}");
+    }
+    assert_eq!(count(dup).await, 2);
 
     // Relations: the pattern holds every given field and player.
     db.execute_raw("insert $m isa member, has code \"m1\";", TxType::Write)
@@ -4174,16 +4190,11 @@ async fn keyless_put_is_typeql_put_on_the_exact_type_live() {
     assert_eq!(count("match $r isa tagging; select $r;").await, 1);
 
     // Distinct rows share one put stage: 1000 rows, one commit, the models
-    // in call-row order. An ambiguous row among them refuses the whole call.
+    // in call-row order.
     let titles = (0..1000)
         .map(|row| format!("wide-{row}"))
         .collect::<Vec<_>>();
-    let mut rows = titles.iter().map(|title| label(title)).collect::<Vec<_>>();
-    rows[500] = label("dup");
-    let error = put_many(rows).await.unwrap_err();
-    assert_eq!(error.code().as_str(), "put_ambiguous_match");
     let wide = "match $t isa tag, has title $v; $v like \"^wide-\"; select $t;";
-    assert_eq!(count(wide).await, 0);
     let ProjectedBatchResult::Things(things) =
         put_many(titles.iter().map(|title| label(title)).collect())
             .await

@@ -531,11 +531,13 @@ player.
   instance of a subtype is not matched and a new instance of the model is
   inserted.
 - If the pattern matches more than one existing instance, for example
-  duplicates left by earlier inserts, the call fails with
-  `put_ambiguous_match` before commit and writes nothing.
+  duplicates left by earlier inserts, the put inserts nothing and answers
+  every instance it matched, as TypeQL `put` does. A manager single put of an
+  entity whose fields are all single-valued answers one model per input row,
+  so there the call fails with `query_remote_document_value` before commit.
 - `put_many` answers as sequential single-row puts in row order, in one
-  transaction with one commit. Identical rows return the same instance. One
-  ambiguous row refuses the whole call; no row is committed.
+  transaction with one commit. Identical rows return the same instance. A
+  row that matches several instances answers all of them in its place.
 - Rows of one shape (the same fields and player references) share one put
   statement. A row that may match an earlier row's instance (equal values, or
   a subset of its fields and players) runs in a later statement, so it sees

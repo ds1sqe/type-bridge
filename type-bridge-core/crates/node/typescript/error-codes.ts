@@ -1437,7 +1437,6 @@ export type ErrorCode =
   | "proxy_response_too_large"
   | "proxy_transport_failed"
   | "proxy_transport_failure"
-  | "put_ambiguous_match"
   | "python_emitter_evidence_mismatch"
   | "python_emitter_facet_mismatch"
   | "python_emitter_name_collision"

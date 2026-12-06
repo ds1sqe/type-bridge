@@ -7116,11 +7116,6 @@
       "message": "The caller-owned proxy transport failed"
     },
     {
-      "category": "invalid_input",
-      "code": "put_ambiguous_match",
-      "message": "the put pattern matched more than one existing instance"
-    },
-    {
       "category": "invalid_contract",
       "code": "python_emitter_evidence_mismatch",
       "message": "projection target, handler, or resource evidence does not match this emitter"

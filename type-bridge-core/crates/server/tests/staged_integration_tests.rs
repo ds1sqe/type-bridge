@@ -2650,15 +2650,16 @@ async fn staged_reads_use_the_old_fence_until_the_import_publishes_the_new_mirro
     drop_database(db).await;
 }
 
-/// Keyless put through the proxy is TypeQL put, refused before commit when
-/// ambiguous: a single put matching two instances and a batch whose middle
-/// row is ambiguous both fail with `put_ambiguous_match`, and no earlier row
-/// of the batch is visible afterwards. Distinct rows share one staged plan,
-/// so 1000 rows commit in one request; 65 equal rows each need a plan that
+/// Keyless put through the proxy is TypeQL put: a batch row whose pattern
+/// matches two tags answers both in its place, inserts nothing and commits
+/// with the rows around it. A single put of that pattern answers one model
+/// for its one input row, so it is refused before commit with
+/// `query_remote_document_value`. Distinct rows share one staged plan, so
+/// 1000 rows commit in one request; 65 equal rows each need a plan that
 /// sees the previous insert and are refused before anything runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
-async fn keyless_put_over_the_proxy_refuses_before_commit() {
+async fn keyless_put_over_the_proxy_answers_every_match_of_a_batch_row() {
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
     use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
@@ -2807,7 +2808,40 @@ async fn keyless_put_over_the_proxy_refuses_before_commit() {
     assert_eq!(things.items()[0].iid(), things.items()[1].iid());
     assert_eq!(count("same").await, 1);
 
-    // An ambiguous single put is refused before commit.
+    // Two tags titled "dup". A batch row of that title answers both, in
+    // its place, and the rows around it are put; each batch commits.
+    let iids = |result: ProjectedBatchResult| {
+        let ProjectedBatchResult::Things(things) = result else {
+            panic!("things");
+        };
+        things
+            .items()
+            .iter()
+            .map(|thing| thing.iid().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let before = commits.lock().unwrap().len();
+    let leading = iids(put_many(&["dup", "lead", "trail"]).await.unwrap());
+    let middle = iids(put_many(&["before", "dup", "after"]).await.unwrap());
+    assert_eq!(leading.len(), 4);
+    assert_eq!(middle.len(), 4);
+    assert_ne!(leading[0], leading[1]);
+    assert_eq!(leading[..2], middle[1..3]);
+    for title in ["lead", "trail", "before", "after"] {
+        assert_eq!(count(title).await, 1, "{title}");
+    }
+    assert_eq!(count("dup").await, 2);
+    {
+        let commits = commits.lock().unwrap();
+        assert_eq!(commits.len(), before + 2, "{commits:?}");
+        assert!(
+            commits[before..].iter().all(|(committed, ..)| *committed),
+            "{commits:?}"
+        );
+    }
+
+    // A single put of "dup" answers two documents for its one input row;
+    // the proxy refuses it before commit.
     let crud = ProjectedCrudExecutor::new(&installed);
     let single = crud
         .single_controlled_write_batch(
@@ -2823,47 +2857,16 @@ async fn keyless_put_over_the_proxy_refuses_before_commit() {
         .await
         .unwrap_err()
         .into_diagnostic(SdkProviderOperation::Write);
-    assert_eq!(error.code().as_str(), "put_ambiguous_match");
-    // An ambiguous middle row refuses the whole batch; the first row is gone.
-    let error = put_many(&["before", "dup", "after"])
-        .await
-        .unwrap_err()
-        .into_diagnostic(SdkProviderOperation::Write);
-    assert_eq!(error.code().as_str(), "put_ambiguous_match");
-    assert_eq!(count("before").await, 0);
-    assert_eq!(count("after").await, 0);
-    assert_eq!(count("dup").await, 2);
-    {
-        let commits = commits.lock().unwrap();
-        assert_eq!(commits.len(), before + 2, "{commits:?}");
-        assert!(
-            commits[before..]
-                .iter()
-                .all(|(committed, code, _, _)| !committed && code == "put_ambiguous_match"),
-            "{commits:?}"
-        );
-    }
-
-    // An ambiguous row in the middle of a large batch refuses the whole call.
-    let mut rows = (0..500).map(|row| format!("mid-{row}")).collect::<Vec<_>>();
-    rows[250] = "dup".to_owned();
-    let before = commits.lock().unwrap().len();
-    let error = put_many(&rows.iter().map(String::as_str).collect::<Vec<_>>())
-        .await
-        .unwrap_err()
-        .into_diagnostic(SdkProviderOperation::Write);
-    assert_eq!(error.code().as_str(), "put_ambiguous_match");
+    assert_eq!(error.code().as_str(), "query_remote_document_value");
     {
         let commits = commits.lock().unwrap();
         assert_eq!(commits.len(), before + 1, "{commits:?}");
-        assert!(!commits[before].0, "{commits:?}");
+        assert!(
+            !commits[before].0 && commits[before].1 == "query_remote_document_value",
+            "{commits:?}"
+        );
     }
-    let prefixed = |prefix: &str| {
-        let query = format!("match $t isa ktag, has ktitle $v; $v like \"^{prefix}-\"; select $t;");
-        let database = &database;
-        async move { row_count(database, &query).await }
-    };
-    assert_eq!(prefixed("mid").await, 0);
+    assert_eq!(count("dup").await, 2);
 
     // 1000 distinct rows are one staged plan: one request, one commit, 1000
     // models in call-row order.
@@ -2892,7 +2895,8 @@ async fn keyless_put_over_the_proxy_refuses_before_commit() {
         })
         .collect::<Vec<_>>();
     assert_eq!(titles, rows);
-    assert_eq!(prefixed("wide").await, 1000);
+    let wide = "match $t isa ktag, has ktitle $v; $v like \"^wide-\"; select $t;";
+    assert_eq!(row_count(&database, wide).await, 1000);
 
     // 65 equal rows need 65 plans, each seeing the previous insert: refused
     // when the batch is built, before the proxy runs anything.

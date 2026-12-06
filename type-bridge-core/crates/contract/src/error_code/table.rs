@@ -1608,7 +1608,6 @@ codes! {
     PROXY_RESPONSE_TOO_LARGE = "proxy_response_too_large", ResourceLimit, "Proxy response too large";
     PROXY_TRANSPORT_FAILED = "proxy_transport_failed", Provider, "Proxy transport failed";
     PROXY_TRANSPORT_FAILURE = "proxy_transport_failure", Provider, "The caller-owned proxy transport failed";
-    PUT_AMBIGUOUS_MATCH = "put_ambiguous_match", InvalidInput, "the put pattern matched more than one existing instance";
     PYTHON_EMITTER_EVIDENCE_MISMATCH = "python_emitter_evidence_mismatch", InvalidContract, "projection target, handler, or resource evidence does not match this emitter";
     PYTHON_EMITTER_FACET_MISMATCH = "python_emitter_facet_mismatch", InvalidContract, "Python emitter facet mismatch";
     PYTHON_EMITTER_NAME_COLLISION = "python_emitter_name_collision", InvalidContract, "Python emitter name collision";

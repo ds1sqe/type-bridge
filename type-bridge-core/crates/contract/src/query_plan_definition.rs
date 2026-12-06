@@ -629,8 +629,6 @@ pub struct QueryPlan {
     #[serde(skip)]
     standalone_scalar_entity: bool,
     #[serde(skip)]
-    single_row_put: bool,
-    #[serde(skip)]
     literal_parameters: BTreeMap<ParameterPosition, String>,
     #[serde(skip)]
     remote_inspection: bool,
@@ -658,7 +656,6 @@ impl PartialEq for QueryPlan {
             role_families,
             scalar_types,
             standalone_scalar_entity,
-            single_row_put,
             literal_parameters: _,
             remote_inspection: _,
             inspection_domains: _,
@@ -682,7 +679,6 @@ impl PartialEq for QueryPlan {
             && role_families == &other.role_families
             && scalar_types == &other.scalar_types
             && standalone_scalar_entity == &other.standalone_scalar_entity
-            && single_row_put == &other.single_row_put
     }
 }
 
@@ -993,7 +989,6 @@ impl QueryPlan {
             )?;
         }
         let standalone_scalar_entity = bulk::standalone_scalar_entity(&spec, schema);
-        let single_row_put = bulk::single_row_put(&spec, schema);
         let scalar_types = match &spec.output {
             QueryOutput::Rows { columns } => scalar_types
                 .into_iter()
@@ -1032,7 +1027,6 @@ impl QueryPlan {
             role_families,
             scalar_types,
             standalone_scalar_entity,
-            single_row_put,
             literal_parameters: BTreeMap::new(),
             remote_inspection: false,
             inspection_domains: None,

@@ -209,9 +209,6 @@ pub fn lower_match_error(error: &MatchError) -> SdkExecutionDiagnostic {
 #[doc(hidden)]
 #[must_use]
 pub fn lower_remote_query_diagnostic(error: Diagnostic) -> SdkExecutionDiagnostic {
-    if error.code().as_str() == "put_ambiguous_match" {
-        return put_ambiguous_match();
-    }
     if error.code().as_str() == "query_model_exactly_one" {
         let Some(actual) = error.details().get("actual").and_then(|value| match value {
             DiagnosticDetailValue::Long(value) => usize::try_from(*value).ok(),
@@ -472,20 +469,8 @@ fn is_admissible_query_identity_list_detail(key: &str) -> bool {
     )
 }
 
-/// A single-row put whose pattern matched several existing instances.
-pub(crate) fn put_ambiguous_match() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::new(
-        ErrorCode::PUT_AMBIGUOUS_MATCH,
-        sdk_message("The put pattern matched more than one existing instance"),
-    )
-}
-
-/// Map a plan-answer diagnostic to its ORM error; an ambiguous put is
-/// invalid input, every other answer failure a match error under its code.
+/// Map a plan-answer diagnostic to a match error under its code.
 pub(crate) fn plan_answer_error(diagnostic: Diagnostic) -> OrmError {
-    if diagnostic.code().as_str() == "put_ambiguous_match" {
-        return OrmError::ExecutionDiagnostic(Box::new(put_ambiguous_match()));
-    }
     crate::match_request::MatchError::new(diagnostic.code(), diagnostic.message()).into()
 }
 
