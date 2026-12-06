@@ -1741,12 +1741,12 @@ impl PlanBuilder {
                 "generated bulk writes require scalar ownerships",
             ));
         }
-        // Run each distinct put pattern once. Positional callers share its answer.
-        let (groups, aliases) = if matches!(&self.stages[0], Stage::Put { .. }) {
-            let (groups, aliases) = super::bulk::distinct_bulk_rows(groups);
-            (Arc::new(groups), aliases)
+        // Run each distinct put pattern once: one statement over two equal
+        // rows would insert both.
+        let groups = if matches!(&self.stages[0], Stage::Put { .. }) {
+            Arc::new(super::bulk::distinct_bulk_rows(groups))
         } else {
-            (Arc::clone(groups), vec![])
+            Arc::clone(groups)
         };
         let mut plans = Vec::new();
         let mut chunks = Vec::new();
@@ -1832,7 +1832,7 @@ impl PlanBuilder {
                 });
             }
         }
-        Ok(BuiltPlans::bulk(plans, groups, chunks, empty, aliases))
+        Ok(BuiltPlans::bulk(plans, groups, chunks, empty))
     }
 }
 

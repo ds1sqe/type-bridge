@@ -532,9 +532,7 @@ player.
   inserted.
 - If the pattern matches more than one existing instance, for example
   duplicates left by earlier inserts, the put inserts nothing and answers
-  every instance it matched, as TypeQL `put` does. A manager single put of an
-  entity whose fields are all single-valued answers one model per input row,
-  so there the call fails with `query_remote_document_value` before commit.
+  every instance it matched, as TypeQL `put` does.
 - `put_many` answers as sequential single-row puts in row order, in one
   transaction with one commit. Identical rows return the same instance. A
   row that matches several instances answers all of them in its place.

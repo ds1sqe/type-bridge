@@ -2652,9 +2652,8 @@ async fn staged_reads_use_the_old_fence_until_the_import_publishes_the_new_mirro
 
 /// Keyless put through the proxy is TypeQL put: a batch row whose pattern
 /// matches two tags answers both in its place, inserts nothing and commits
-/// with the rows around it. A single put of that pattern answers one model
-/// for its one input row, so it is refused before commit with
-/// `query_remote_document_value`. Distinct rows share one staged plan, so
+/// with the rows around it. A single put of that pattern answers both too
+/// and commits. Distinct rows share one staged plan, so
 /// 1000 rows commit in one request; 65 equal rows each need a plan that
 /// sees the previous insert and are refused before anything runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2840,8 +2839,7 @@ async fn keyless_put_over_the_proxy_answers_every_match_of_a_batch_row() {
         );
     }
 
-    // A single put of "dup" answers two documents for its one input row;
-    // the proxy refuses it before commit.
+    // A single put of "dup" answers the same two tags and commits.
     let crud = ProjectedCrudExecutor::new(&installed);
     let single = crud
         .single_controlled_write_batch(
@@ -2852,19 +2850,23 @@ async fn keyless_put_over_the_proxy_answers_every_match_of_a_batch_row() {
         )
         .unwrap();
     let before = commits.lock().unwrap().len();
-    let error = crud
+    let answered = crud
         .execute_single_write_on_target(QueryTarget::Proxy(&connection), &single, control(), Ok)
         .await
-        .unwrap_err()
-        .into_diagnostic(SdkProviderOperation::Write);
-    assert_eq!(error.code().as_str(), "query_remote_document_value");
+        .unwrap();
+    let mut single_iids = answered
+        .items()
+        .iter()
+        .map(|thing| thing.iid().to_owned())
+        .collect::<Vec<_>>();
+    let mut stored = leading[..2].to_vec();
+    single_iids.sort();
+    stored.sort();
+    assert_eq!(single_iids, stored);
     {
         let commits = commits.lock().unwrap();
         assert_eq!(commits.len(), before + 1, "{commits:?}");
-        assert!(
-            !commits[before].0 && commits[before].1 == "query_remote_document_value",
-            "{commits:?}"
-        );
+        assert!(commits[before].0, "{commits:?}");
     }
     assert_eq!(count("dup").await, 2);
 

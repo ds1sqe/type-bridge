@@ -110,7 +110,6 @@ pub struct BuiltPlans {
     chunks: Vec<BulkChunk>,
     documents: bool,
     projection: Option<QueryPlan>,
-    aliases: Vec<(usize, usize)>,
 }
 
 impl AsRef<[QueryPlan]> for BuiltPlans {
@@ -130,7 +129,6 @@ impl BuiltPlans {
             chunks: vec![],
             documents,
             projection: None,
-            aliases: vec![],
         }
     }
 
@@ -139,7 +137,6 @@ impl BuiltPlans {
         rows: Arc<Vec<BulkRows>>,
         chunks: Vec<BulkChunk>,
         projection: QueryPlan,
-        aliases: Vec<(usize, usize)>,
     ) -> Self {
         Self {
             plans,
@@ -147,15 +144,7 @@ impl BuiltPlans {
             chunks,
             documents: projection.fetch_document_shape().is_some(),
             projection: Some(projection),
-            aliases,
         }
-    }
-
-    /// The input positions a put repeats, each with the position of the
-    /// first equal row, for callers that restore input positions.
-    #[must_use]
-    pub fn bulk_aliases(&self) -> &[(usize, usize)] {
-        &self.aliases
     }
 
     /// Plans in first-seen shape and then chunk order; empty bulk has none.
@@ -250,7 +239,9 @@ fn standalone_entity(pipeline: &[Stage]) -> Option<&InsertThing> {
         [write, Stage::Fetch(fetch)] => (write, Some(fetch)),
         _ => return None,
     };
-    let (Stage::Insert { things } | Stage::Put { things, .. }) = write else {
+    // A put answers every thing TypeDB matches, so only an insert answers
+    // one document per input row.
+    let Stage::Insert { things } = write else {
         return None;
     };
     let [thing] = things.as_slice() else {
@@ -293,7 +284,7 @@ pub(super) fn standalone_scalar_entity(spec: &PlanSpec, schema: &DeclaredSchema)
 }
 
 impl QueryPlan {
-    /// Expected present-field multiset derived from a standalone scalar entity write.
+    /// Expected present-field multiset derived from a standalone scalar entity insert.
     /// The evidence is rebuilt from canonical inputs, including on the proxy server.
     #[must_use]
     pub fn standalone_entity_rows(&self) -> Option<BulkRows> {
@@ -487,16 +478,14 @@ impl BulkRowSlice<'_> {
     }
 }
 
-/// Each group without the rows that repeat an earlier row of it, and each
-/// repeated row's input position with the position of the row it repeats.
-pub(super) fn distinct_bulk_rows(groups: &[BulkRows]) -> (Vec<BulkRows>, Vec<(usize, usize)>) {
-    let mut aliases = Vec::new();
-    let groups = groups
+/// Each group without the rows that repeat an earlier row of it.
+pub(super) fn distinct_bulk_rows(groups: &[BulkRows]) -> Vec<BulkRows> {
+    groups
         .iter()
         .map(|group| {
             // Structurally equal: TypeDB keeps instants in two zones, and
             // 0.0 and -0.0, apart.
-            let mut seen = BTreeMap::new();
+            let mut seen = BTreeSet::new();
             let mut distinct = BulkRows {
                 fields: group.fields.clone(),
                 values: vec![],
@@ -504,18 +493,14 @@ pub(super) fn distinct_bulk_rows(groups: &[BulkRows]) -> (Vec<BulkRows>, Vec<(us
             };
             for (row, position) in group.values.iter().zip(&group.positions) {
                 let key: Vec<_> = row.iter().map(StoredValue::from).collect();
-                if let Some(first) = seen.get(&key) {
-                    aliases.push((*position, *first));
-                } else {
-                    seen.insert(key, *position);
+                if seen.insert(key) {
                     distinct.values.push(row.clone());
                     distinct.positions.push(*position);
                 }
             }
             distinct
         })
-        .collect();
-    (groups, aliases)
+        .collect()
 }
 
 /// Group bulk rows by present fields, preserving first-seen group order and
@@ -845,8 +830,8 @@ mod correlation_tests {
             ],
         };
         assert_eq!(
-            distinct_bulk_rows(std::slice::from_ref(&group)).1,
-            vec![(1, 0)]
+            distinct_bulk_rows(std::slice::from_ref(&group))[0].positions,
+            vec![0, 2]
         );
         let docs = [
             document(at("Europe/Berlin", "09")),
@@ -882,10 +867,9 @@ mod correlation_tests {
                 positions: vec![0, 1],
                 values: pair.map(|value| vec![value.clone()]).into(),
             };
-            assert!(
-                distinct_bulk_rows(std::slice::from_ref(&group))
-                    .1
-                    .is_empty()
+            assert_eq!(
+                distinct_bulk_rows(std::slice::from_ref(&group))[0].positions,
+                vec![0, 1]
             );
             assert!(
                 group
@@ -915,9 +899,8 @@ mod correlation_tests {
             let docs = vec![document(second.clone()), document(first.clone())];
             assert_eq!(group.correlate(&docs).unwrap(), vec![1, 0]);
             // A put keeps both rows: TypeDB keeps them apart.
-            let (distinct, aliases) = distinct_bulk_rows(std::slice::from_ref(&group));
+            let distinct = distinct_bulk_rows(std::slice::from_ref(&group));
             assert_eq!(distinct[0].values.len(), 2);
-            assert!(aliases.is_empty());
         }
         let group = BulkRows {
             fields: vec![field()],
@@ -928,8 +911,8 @@ mod correlation_tests {
             ],
         };
         assert_eq!(
-            distinct_bulk_rows(std::slice::from_ref(&group)).1,
-            vec![(1, 0)]
+            distinct_bulk_rows(std::slice::from_ref(&group))[0].positions,
+            vec![0]
         );
     }
 }

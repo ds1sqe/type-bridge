@@ -801,8 +801,8 @@ plan like any other:
   shape and chunk of at most 4096 rows, listed by `explain()`. Joining
   either with another step, narrowing it or counting it raises
   `query_plan_step_rows_alone`. A nonliteral field raises
-  `query_plan_step_rows_literal`. The legacy typed bulk put answers at
-  each input position. TypeDB stores IANA zone names in their canonical
+  `query_plan_step_rows_literal`. The legacy typed bulk put runs equal
+  rows once and answers every thing TypeDB answers, in its order. TypeDB stores IANA zone names in their canonical
   spelling, so `europe/amsterdam` and `Europe/Amsterdam` at the same
   instant and effective offset share a put result. A row with an invalid
   zone offset fails the whole write in either input order. Different zones

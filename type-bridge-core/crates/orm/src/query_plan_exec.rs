@@ -702,7 +702,8 @@ fn staged_value_unserializable() -> Diagnostic {
 
 /// An answer kind must match the validated plan.
 /// Merge the answers of a split call. Distinct model selections use the IID
-/// across chunks. Positional writes use the input correlation and aliases.
+/// across chunks. A put answers every thing TypeDB matches, in the order the
+/// provider gives them. Positional inserts use the input correlation.
 ///
 /// # Errors
 /// Refuses incomplete, extra, mismatched or malformed bulk answers.
@@ -749,13 +750,17 @@ pub fn merge_plan_answers(
     if answers.len() != plans.plans().len() || chunks.len() != answers.len() {
         return Err(bad());
     }
+    let put = matches!(
+        plans.projection_plan().pipeline().first(),
+        Some(Stage::Put { .. })
+    );
     if !plans.returns_documents() {
         let mut total = 0u64;
         for (chunk, answer) in chunks.clone().zip(answers) {
             let PlanAnswer::Matched(count) = answer.as_ref() else {
                 return Err(bad());
             };
-            if *count != u64::try_from(chunk.positions.len()).map_err(|_| bad())? {
+            if !put && *count != u64::try_from(chunk.positions.len()).map_err(|_| bad())? {
                 return Err(bad());
             }
             total = total.checked_add(*count).ok_or_else(bad)?;
@@ -787,11 +792,20 @@ pub fn merge_plan_answers(
             models.into_values().cloned().collect(),
         )));
     }
+    if put {
+        let mut merged = Vec::new();
+        for answer in answers {
+            let PlanAnswer::Documents(documents) = answer.as_ref() else {
+                return Err(bad());
+            };
+            merged.extend(documents.iter().cloned());
+        }
+        return Ok(Arc::new(PlanAnswer::Documents(merged)));
+    }
     let count = chunks
         .clone()
         .map(|chunk| chunk.positions.len())
-        .sum::<usize>()
-        + plans.bulk_aliases().len();
+        .sum::<usize>();
     let mut ordered = vec![None; count];
     for (index, ((_plan, chunk), answer)) in
         plans.plans().iter().zip(chunks).zip(answers).enumerate()
@@ -812,13 +826,6 @@ pub fn merge_plan_answers(
                 return Err(bad());
             }
             *target = Some(documents.get(*source).ok_or_else(bad)?.clone());
-        }
-    }
-    for (position, first) in plans.bulk_aliases() {
-        let document = ordered.get(*first).cloned().flatten().ok_or_else(bad)?;
-        let target = ordered.get_mut(*position).ok_or_else(bad)?;
-        if target.replace(document).is_some() {
-            return Err(bad());
         }
     }
     let documents = ordered
