@@ -141,12 +141,12 @@ async fn joined_writes_return_and_store_their_models_on_both_routes() -> type_br
         assert_eq!(added[0].item_id.as_deref(), Some("I2"));
         let priced: Vec<Item> = db.write(Item::put().price(40)).await?;
         assert_eq!(priced.len(), 2, "the literal put matches both items");
-        // Both items are bumped, then the literal insert runs once: a
-        // list of one account, and one stored.
-        let items = Item::where_(Item::STOCK.ge(i64::MIN));
+        // A write runs once per row of the match. Behind a match of one
+        // item the item is bumped and the literal insert runs once: a list
+        // of one account, and one stored.
         let inserted: Vec<Account> = db
             .write(plan((
-                items.set(Item::STOCK, items.stock() + 1),
+                item.set(Item::STOCK, item.stock() + 1),
                 Account::insert().account_id("A2").balance(7),
             )))
             .await?;
@@ -159,14 +159,16 @@ async fn joined_writes_return_and_store_their_models_on_both_routes() -> type_br
         let stocks = db.read(Item::all().sort(Item::ITEM_ID)).await?;
         assert_eq!(
             stocks.iter().map(|i| i.stock).collect::<Vec<_>>(),
-            [Some(1), Some(6)]
+            [Some(1), Some(5)]
         );
-        // The independent unpinned scan cannot supply a single set value.
+        // A set value read from a second scan of items that no pattern
+        // connects to the first is refused before anything is sent: two
+        // unconnected bindings need an explicit cross join.
         let refused = db
             .write(Item::all().set(Item::STOCK, Item::all().stock()))
             .await
             .unwrap_err();
-        assert_eq!(refused.code(), "query_plan_step_write_multiplies");
+        assert_eq!(refused.code(), "query_plan_disconnected");
         assert_eq!(db.read(Item::all().sort(Item::ITEM_ID)).await?, stocks);
 
         // TypeDB checks the required account key at commit. The purchase
