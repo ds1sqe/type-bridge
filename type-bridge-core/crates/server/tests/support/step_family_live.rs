@@ -704,7 +704,9 @@ async fn reducers_skip_absent_values_and_keep_their_rows_and_groups() {
         let write = p.set(vec![(type_bridge_contract::schema::OwnsFactId::new(ty("party"), attr("name")).unwrap(), Value::literal(super::text("updated").unwrap()))]);
         assert_eq!(r.run(tags(write.clone()), TransactionKind::Write).await.unwrap_err(), "non_scalar_order_field");
         let answer = write.reduce(vec![], vec![(Count, None), (Sum, Some(missing.field(attr("score"))))]);
-        assert_eq!(r.run(answer, TransactionKind::Write).await.unwrap()["rows"], json!([["4","0"]]));
+        // The missing person is matched after the write, as TypeQL runs it:
+        // no row is left to count, and every name was still written.
+        assert_eq!(r.run(answer, TransactionKind::Write).await.unwrap()["rows"], json!([["0","0"]]));
         assert_eq!(r.run(p.and(p.has(attr("name"))).step().count(), read).await.unwrap()["value"], 4);
 
         let named = p.set(vec![(type_bridge_contract::schema::OwnsFactId::new(ty("party"), attr("name")).unwrap(),
@@ -1658,7 +1660,6 @@ async fn step_answer_reads_keep_fixed_rows() {
         for (value, cells, total) in [
             (bonus, json!([null, "2", "3"]), "5"),
             (expr, json!([null, "2", "3"]), "5"),
-            (nil.field(attr("score")), json!([null, null, null]), "0"),
         ] {
             let select =
                 select(vec![Column::Model(p.clone()), Column::Value(value.clone())]).sort(vec![
@@ -1699,6 +1700,31 @@ async fn step_answer_reads_keep_fixed_rows() {
                 json!([["3", total]])
             );
         }
+        // A key lookup read by an answer is matched like any other thing:
+        // the missing company "NOPE" leaves no rows, and the count is 0.
+        let missing = nil.field(attr("score"));
+        assert_eq!(
+            r.run(
+                select(vec![
+                    Column::Model(p.clone()),
+                    Column::Value(missing.clone())
+                ]),
+                read
+            )
+            .await
+            .unwrap()["rows"],
+            json!([])
+        );
+        assert_eq!(
+            r.run(
+                p.step()
+                    .reduce(vec![], vec![(Count, None), (Sum, Some(missing))]),
+                read
+            )
+            .await
+            .unwrap()["rows"],
+            json!([["0", "0"]])
+        );
         let e = Thing::subtypes(ty("employee"));
         let e = e.and(e.field(attr("code")).compare(
             type_bridge_contract::migration_assertion::ValueComparator::Equal,
@@ -1721,6 +1747,8 @@ async fn step_answer_reads_keep_fixed_rows() {
             r.run(optional.one(), read).await.unwrap_err(),
             "query_model_exactly_one"
         );
+        // The sort after the write matches the missing company there: the
+        // write has run for every person, and no row is left to answer.
         let written = p
             .set(vec![(
                 OwnsFactId::new(ty("person"), attr("score")).unwrap(),
@@ -1729,11 +1757,8 @@ async fn step_answer_reads_keep_fixed_rows() {
             .sort(vec![(nil.field(attr("name")), OrderDirection::Ascending)])
             .limit(2);
         assert_eq!(
-            r.run(written, TransactionKind::Write).await.unwrap()["rows"]
-                .as_array()
-                .unwrap()
-                .len(),
-            2
+            r.run(written, TransactionKind::Write).await.unwrap()["rows"],
+            json!([])
         );
         assert_eq!(
             r.run(

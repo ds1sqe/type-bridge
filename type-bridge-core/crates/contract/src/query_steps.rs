@@ -509,10 +509,6 @@ impl Shape {
         }
     }
 
-    fn value_row_source(&self, owner: &Thing) -> bool {
-        !pinned(owner) && !self.optional_models().any(|model| model.same(owner))
-    }
-
     fn optional_models(&self) -> impl Iterator<Item = &Thing> {
         self.columns().iter().filter_map(|c| match c {
             Column::Optional(t) => Some(t),
@@ -1140,43 +1136,6 @@ fn write_inputs(stage: &Stage) -> Vec<Thing> {
         | Stage::CreateRows { .. } => {}
     }
     things
-}
-
-/// A thing a key or IID literal pins: a value read from it does not make
-/// it a row source. Build validates the key's domain and declaration.
-fn pinned(thing: &Thing) -> bool {
-    pinned_iid(thing).is_some() || pinned_key(thing).is_some()
-}
-
-fn pinned_iid(thing: &Thing) -> Option<&str> {
-    thing.conditions.iter().find_map(|condition| {
-        let ConditionNode::Compare {
-            left,
-            comparator: ValueComparator::Equal,
-            right,
-        } = condition.0.as_ref()
-        else {
-            return None;
-        };
-        iid_literal(left, right)
-            .or_else(|| iid_literal(right, left))
-            .filter(|(owner, _)| owner.same(thing))
-            .map(|(_, iid)| iid)
-    })
-}
-
-fn pinned_key(thing: &Thing) -> Option<(&AttributeId, &CanonicalValue)> {
-    let Root::Matched {
-        key: Some((key, value)),
-        ..
-    } = thing.root.as_ref()
-    else {
-        return None;
-    };
-    match value.0.as_ref() {
-        ValueNode::Literal(v) if v.value_type().equality_is_identity() => Some((key, v)),
-        _ => None,
-    }
 }
 
 /// The thing and IID text of `iid` compared to the literal `other`.
@@ -1935,8 +1894,9 @@ impl Step {
                 }
                 Stage::Sort(terms) => {
                     for (value, _) in terms {
+                        // An optional column's thing keeps its `try`.
                         visit_owners(value, &mut |owner, _| {
-                            if node.shape.value_row_source(owner) {
+                            if !node.shape.optional_models().any(|t| t.same(owner)) {
                                 things.push(owner.clone());
                             }
                         });
@@ -2481,29 +2441,21 @@ impl Flatten {
         let reads = Reads::result(&node.shape);
         for value in reads.values() {
             visit_owners(value, &mut |owner, _| {
-                if node.shape.value_row_source(owner) {
+                if !optional.iter().any(|thing| thing.same(owner)) {
                     things.push(owner.clone());
                 }
             });
         }
-        // With no other row source, the answer's pins supply the rows.
-        if things.is_empty() && self.things.is_empty() && !writes {
-            for value in reads.values() {
-                visit_owners(value, &mut |owner, _| {
-                    if !optional.iter().any(|thing| thing.same(owner)) {
-                        things.push(owner.clone());
-                    }
-                });
-            }
-            if things.is_empty()
-                && node
-                    .stages
-                    .iter()
-                    .any(|stage| matches!(stage, Stage::Select(_)))
-            {
-                let code = ErrorCode::QUERY_PLAN_STEP_REQUIRED_THING;
-                return Err(Diagnostic::new(code, code.message()));
-            }
+        if things.is_empty()
+            && self.things.is_empty()
+            && !writes
+            && node
+                .stages
+                .iter()
+                .any(|stage| matches!(stage, Stage::Select(_)))
+        {
+            let code = ErrorCode::QUERY_PLAN_STEP_REQUIRED_THING;
+            return Err(Diagnostic::new(code, code.message()));
         }
         let mut pending = Vec::new();
         for thing in &things {

@@ -819,10 +819,12 @@ plan like any other:
   `-0.0` separately. An empty input answers no models without provider work.
 
 The steps fix the rows. Their model columns (including optional models),
-stage targets and players, conditions, and unpinned owners of value reads
+stage targets and players, conditions, and the owners of value reads
 supply the row bindings. Earlier steps keep their row sources when a later
-step replaces the answer. With no other row source, selecting only a pinned
-owner's fields gives one row on a hit and none on a miss.
+step replaces the answer. A key lookup is matched like any other thing,
+also when only an answer value or sort key reads it: on a miss the
+statement has no rows, so a selection answers none and a count 0. Only an
+optional column keeps its thing in a `try`.
 A condition that reads only another thing pinned by key keeps every row
 of a read or write if it holds and none otherwise.
 A step anywhere in the statement can narrow even an earlier write, so
@@ -974,9 +976,8 @@ and collected members after the rows are fixed, including on a read without
 a window and after the last write or its answer window. A field of a present
 owner is read directly when the schema or a mandatory condition guarantees
 it. An expression over guaranteed inputs is also direct. Other scalar reads
-use `try`. An answer-only pin is looked up in the same `try` as its field.
-A missing pin, field or function result preserves the row and gives a null
-cell. A scalar function cell and an expression over a nullable input report
+use `try`. A missing field or function result preserves the row and gives
+a null cell. A scalar function cell and an expression over a nullable input report
 `optional: true`. A bare multi-valued field as a selected column or reducer
 input is refused with `non_scalar_order_field`.
 

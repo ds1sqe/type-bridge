@@ -580,9 +580,9 @@ impl Case {
                 .any(|c| matches!(c, Column::Optional(owner) if owner == v)),
             _ => false,
         };
-        // An answer-only pin is read where its value is; the others join.
-        let unpinned =
-            |v: &Var| v.pin(self) == Pin::All && !matches!(v, Created(..)) && !optional(v);
+        // What an answer value or sort key reads joins as a row source,
+        // unless an optional column holds it.
+        let required = |v: &Var| !matches!(v, Created(..)) && !optional(v);
         let answer_at = if matches!(answer, Answer::Columns(_)) {
             w + 1
         } else {
@@ -601,7 +601,7 @@ impl Case {
                 Answer::Reduce(g, _) => g.iter().map(|f| f.0).collect(),
                 _ => Vec::new(),
             })
-            .filter(unpinned)
+            .filter(required)
         {
             mentions.insert((answer_at, v));
         }
@@ -609,22 +609,11 @@ impl Case {
             after
                 .values()
                 .flat_map(Value::owners)
-                .filter(unpinned)
+                .filter(required)
                 .map(|v| (w + 1, v)),
         );
-        if mentions.is_empty() && writes.is_empty() {
-            if matches!(answer, Answer::Columns(_)) {
-                mentions.extend(
-                    answer
-                        .values()
-                        .into_iter()
-                        .flat_map(Value::owners)
-                        .filter(|v| !optional(v))
-                        .map(|v| (0, v)),
-                );
-            } else {
-                mentions.insert((0, last));
-            }
+        if mentions.is_empty() && writes.is_empty() && !matches!(answer, Answer::Columns(_)) {
+            mentions.insert((0, last));
         }
         // A base refinement filters where its thing first joins; what a
         // condition reads joins with it.
