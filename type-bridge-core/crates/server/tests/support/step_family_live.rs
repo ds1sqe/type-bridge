@@ -196,13 +196,13 @@ async fn each_route_with_schema(define: &str, check: impl AsyncFn(&Route<'_>)) {
     .await;
 }
 
-/// Run `check` directly and through the proxy, on a database of the
-/// `(yaml, define)` schema, emptied and seeded by `(reset, seed)` before
-/// each route.
-async fn each_route_in(
-    (yaml, define): (&str, &str),
-    (reset, seed): (&str, &str),
-    check: impl AsyncFn(&Route<'_>),
+/// The installed projection of a `yaml` schema and its declared form; no
+/// database is needed to record or explain a statement against it.
+fn projection(
+    yaml: &str,
+) -> (
+    InstalledRuntimeProjection,
+    type_bridge_contract::schema::DeclaredSchema,
 ) {
     let docs = SchemaDocumentSet::parse([(DocumentId::new("family.yaml").unwrap(), yaml)]).unwrap();
     let declared = normalize_documents(&docs).unwrap();
@@ -232,7 +232,18 @@ async fn each_route_in(
         ),
     )
     .unwrap();
-    let installed = installed.with_schema_authority(&authority);
+    (installed.with_schema_authority(&authority), declared)
+}
+
+/// Run `check` directly and through the proxy, on a database of the
+/// `(yaml, define)` schema, emptied and seeded by `(reset, seed)` before
+/// each route.
+async fn each_route_in(
+    (yaml, define): (&str, &str),
+    (reset, seed): (&str, &str),
+    check: impl AsyncFn(&Route<'_>),
+) {
+    let (installed, declared) = projection(yaml);
     let name = staged_live::database_name("step_family");
     let db = staged_live::connect(&name).await;
     db.create_database().await.unwrap();
@@ -1902,39 +1913,23 @@ $a2 isa account, has code "a2"; $b1 isa account, has code "b1";
 $o1 isa order, links (buyer: $a1); $o2 isa order, links (buyer: $a2);
 $o3 isa order, links (buyer: $a2); $o4 isa order, links (buyer: $b1);"#;
 
-fn dearer_item() -> Thing {
-    use type_bridge_contract::{
-        migration_assertion::ValueComparator::{Greater, Less},
-        query_steps::Value,
-        value::CanonicalValue,
-    };
-    let price = attr("price");
-    let cheap = Thing::exact(ty("item"));
-    let cheap = cheap.and(
-        cheap
-            .field(price.clone())
-            .compare(Less, &Value::literal(CanonicalValue::Long(10))),
-    );
-    let dearer = Thing::exact(ty("item"));
-    dearer.and(
-        dearer
-            .field(price.clone())
-            .compare(Greater, &cheap.field(price)),
-    )
-}
-
 impl Route<'_> {
     /// The statement's TypeQL, as `explain` renders it.
     fn typeql(&self, step: &Step) -> String {
-        StepProgram::new(
-            self.installed.shared_match_registry().unwrap(),
-            step.record().unwrap(),
-        )
-        .unwrap()
-        .explain()
-        .unwrap()
-        .text()
+        explain(self.installed, step)
     }
+}
+
+/// The TypeQL `step` lowers to on `installed`, as `explain` renders it.
+fn explain(installed: &InstalledRuntimeProjection, step: &Step) -> String {
+    StepProgram::new(
+        installed.shared_match_registry().unwrap(),
+        step.record().unwrap(),
+    )
+    .unwrap()
+    .explain()
+    .unwrap()
+    .text()
 }
 
 /// The item names a model read answers, one per row, sorted.
@@ -1975,7 +1970,7 @@ async fn select_and_distinct_answer_each_dearer_item_once() {
         (SHOP_YAML, SHOP_DEFINE),
         (SHOP_RESET, SHOP_SEED),
         async |r| {
-            let dearer = dearer_item();
+            let (_, dearer) = rows_reference::cheap_and_dearer();
             let read = TransactionKind::Read;
             let per_row = dearer.step();
             let per_item = plan(&[
@@ -2030,7 +2025,7 @@ async fn select_and_distinct_before_an_insert_write_once_per_thing() {
         (SHOP_YAML, SHOP_DEFINE),
         (SHOP_RESET, SHOP_SEED),
         async |r| {
-            let dearer = dearer_item();
+            let (_, dearer) = rows_reference::cheap_and_dearer();
             let (note, _) = insert(
                 TypeId::new(TypeKind::Relation, "restock-note").unwrap(),
                 vec![],
@@ -2079,6 +2074,345 @@ async fn select_and_distinct_before_an_insert_write_once_per_thing() {
                 assert_eq!(super::row_count(r.db, notes).await, stored.0);
                 assert_eq!(super::row_count(r.db, holdings).await, stored.1);
             }
+        },
+    )
+    .await;
+}
+
+/// The examples of the reference's "Rows" section
+/// (`docs/reference/query-plan.md`): the core spelling each one shows and
+/// the statement it builds, on the shop cast or the person family. The
+/// stories above and below measure what each answers and stores.
+mod rows_reference {
+    use super::*;
+    use type_bridge_contract::{
+        query_steps::{Value, insert, plan, put},
+        schema::OwnsFactId,
+        value::CanonicalValue,
+    };
+
+    fn relation(name: &str) -> TypeId {
+        TypeId::new(TypeKind::Relation, name).unwrap()
+    }
+    fn long(n: i64) -> Value {
+        Value::literal(CanonicalValue::Long(n))
+    }
+    fn price() -> OwnsFactId {
+        OwnsFactId::new(ty("item"), attr("price")).unwrap()
+    }
+    fn person(code: &str) -> Thing {
+        Thing::get(
+            ty("person"),
+            attr("code"),
+            Value::literal(super::super::text(code).unwrap()),
+        )
+    }
+    pub(super) fn cheap_and_dearer() -> (Thing, Thing) {
+        use type_bridge_contract::migration_assertion::ValueComparator::{Greater, Less};
+        let cheap = Thing::exact(ty("item"));
+        let cheap = cheap.and(cheap.field(attr("price")).compare(Less, &long(10)));
+        let dearer = Thing::exact(ty("item"));
+        let dearer = dearer.and(
+            dearer
+                .field(attr("price"))
+                .compare(Greater, &cheap.field(attr("price"))),
+        );
+        (cheap, dearer)
+    }
+    fn account_with_order() -> (Thing, Thing) {
+        let account = Thing::exact(ty("account"));
+        let order = Thing::exact(relation("order"));
+        let order = order.and(order.links(RoleId::new("order", "buyer").unwrap(), &account));
+        (account, order)
+    }
+    fn note(dearer: &Thing) -> (Step, Step) {
+        let players = || {
+            vec![(
+                RoleId::new("restock-note", "noted").unwrap(),
+                dearer.clone(),
+            )]
+        };
+        (
+            insert(relation("restock-note"), vec![], players()).0,
+            put(relation("restock-note"), vec![], players()).0,
+        )
+    }
+
+    /// Each example's name, the core spelling the reference shows, whether
+    /// it runs on the shop cast (else the person family), and the statement.
+    pub(super) fn examples() -> Vec<(&'static str, &'static str, bool, Step)> {
+        let (cheap, dearer) = cheap_and_dearer();
+        let (account, order) = account_with_order();
+        let (note, put_note) = note(&dearer);
+        let once = |thing: &Thing| select(vec![Column::Model(thing.clone())]).distinct();
+        let holding = insert(
+            relation("holding"),
+            vec![],
+            vec![(RoleId::new("holding", "held").unwrap(), account.clone())],
+        )
+        .0;
+        let persons = Thing::subtypes(ty("person"));
+        let score = |t: &Thing| OwnsFactId::new(t.type_id().clone(), attr("score")).unwrap();
+        let set_seven = persons.set(vec![(score(&persons), long(7))]);
+        let nope = Thing::get(
+            ty("company"),
+            attr("cid"),
+            Value::literal(super::super::text("NOPE").unwrap()),
+        );
+        vec![
+            (
+                "dearer-count",
+                "dearer.step().count()",
+                true,
+                dearer.step().count(),
+            ),
+            (
+                "holdings",
+                "plan(&[order.step(), holding]).count()",
+                true,
+                plan(&[order.step(), holding.clone()]).count(),
+            ),
+            ("dearer-read", "dearer.step()", true, dearer.step()),
+            (
+                "dearer-once",
+                "plan(&[dearer.step(), select(vec![Column::Model(dearer.clone())]).distinct()]).count()",
+                true,
+                plan(&[dearer.step(), once(&dearer)]).count(),
+            ),
+            (
+                "cheap-afresh",
+                "plan(&[dearer.step(), select(vec![Column::Model(dearer.clone())]), cheap.step()]).count()",
+                true,
+                plan(&[
+                    dearer.step(),
+                    select(vec![Column::Model(dearer.clone())]),
+                    cheap.step(),
+                ])
+                .count(),
+            ),
+            (
+                "notes",
+                "plan(&[dearer.step(), note]).count()",
+                true,
+                plan(&[dearer.step(), note]).count(),
+            ),
+            (
+                "put-notes",
+                "plan(&[dearer.step(), put_note]).count()",
+                true,
+                plan(&[dearer.step(), put_note]).count(),
+            ),
+            (
+                "set-price",
+                "dearer.set(vec![(price, cheap.field(price))]).count()",
+                true,
+                dearer
+                    .set(vec![(price(), cheap.field(attr("price")))])
+                    .count(),
+            ),
+            (
+                "delete-dearer",
+                "dearer.delete().count()",
+                true,
+                dearer.delete().count(),
+            ),
+            (
+                "unset-price",
+                "dearer.unset(vec![price]).count()",
+                true,
+                dearer.unset(vec![price()]).count(),
+            ),
+            (
+                "delete-orders",
+                "plan(&[order.step(), order.delete(), Thing::exact(item).step()]).count()",
+                true,
+                plan(&[
+                    order.step(),
+                    order.delete(),
+                    Thing::exact(ty("item")).step(),
+                ])
+                .count(),
+            ),
+            (
+                "set-then-nope",
+                "plan(&[persons.set(score = 7), person(\"NOPE\").step()]).count()",
+                false,
+                plan(&[set_seven.clone(), person("NOPE").step()]).count(),
+            ),
+            (
+                "nope-then-set",
+                "plan(&[person(\"NOPE\").step(), persons.set(score = 7)]).count()",
+                false,
+                plan(&[person("NOPE").step(), set_seven]).count(),
+            ),
+            (
+                "score-column",
+                "select(vec![Column::Value(persons.field(score))])",
+                false,
+                select(vec![Column::Value(persons.field(attr("score")))]),
+            ),
+            (
+                "score-sorted",
+                "select(vec![Column::Value(persons.field(score))]).sort(score asc)",
+                false,
+                select(vec![Column::Value(persons.field(attr("score")))]).sort(vec![(
+                    persons.field(attr("score")),
+                    OrderDirection::Ascending,
+                )]),
+            ),
+            (
+                "missing-lookup",
+                "select(vec![Column::Model(persons), Column::Value(company(\"NOPE\").field(score))])",
+                false,
+                select(vec![
+                    Column::Model(persons.clone()),
+                    Column::Value(nope.field(attr("score"))),
+                ]),
+            ),
+        ]
+    }
+
+    /// The example called `name`.
+    pub(super) fn example(name: &str) -> Step {
+        examples()
+            .into_iter()
+            .find(|e| e.0 == name)
+            .map(|e| e.3)
+            .unwrap()
+    }
+
+    fn sorted(mut names: Vec<&str>) -> Vec<&str> {
+        names.sort_unstable();
+        names
+    }
+
+    fn words(text: &str) -> String {
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// Each `<!-- rows-example: name -->` of the reference shows this
+    /// table's spelling and, up to line breaks, the first statement its
+    /// statement lowers to; the reference shows every example once.
+    #[test]
+    fn the_rows_reference_shows_what_each_example_lowers_to() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../docs/reference/query-plan.md"
+        );
+        let document = std::fs::read_to_string(path).unwrap();
+        let shown = document
+            .split("<!-- rows-example: ")
+            .skip(1)
+            .map(|example| {
+                let (name, rest) = example.split_once(" -->").unwrap();
+                let (_, rest) = rest.split_once("```rust\n").unwrap();
+                let (code, rest) = rest.split_once("\n```").unwrap();
+                let (_, rest) = rest.split_once("```typeql\n").unwrap();
+                let (typeql, _) = rest.split_once("\n```").unwrap();
+                (name, code, typeql)
+            })
+            .collect::<Vec<_>>();
+        let (shop, family) = (projection(SHOP_YAML).0, projection(YAML).0);
+        let mut examples = examples();
+        assert_eq!(
+            sorted(shown.iter().map(|e| e.0).collect()),
+            sorted(examples.iter().map(|e| e.0).collect())
+        );
+        for (name, code, typeql) in shown {
+            let at = examples.iter().position(|e| e.0 == name).unwrap();
+            let (_, spelling, on_shop, step) = examples.swap_remove(at);
+            assert_eq!(code, spelling, "{name}");
+            let lowered = explain(if on_shop { &shop } else { &family }, &step);
+            let first = lowered.split("\n\n").next().unwrap();
+            assert_eq!(words(typeql), words(first), "{name}");
+        }
+    }
+}
+
+/// Every write runs once per row. Coke is dearer than Pen and Mug, so it
+/// fills two of the three dearer rows: a put of a note per row stores two
+/// for Coke (the put does not see what its own stage put for an earlier
+/// row); a set per row leaves Coke the value of its last row; a delete or
+/// a clear of Coke in two rows does it once. Each counts the three rows.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn each_write_runs_once_per_dearer_row() {
+    each_route_in(
+        (SHOP_YAML, SHOP_DEFINE),
+        (SHOP_RESET, SHOP_SEED),
+        async |r| {
+            let notes = |name: &str| {
+                format!(
+                    r#"match $i isa item, has name "{name}"; $n isa restock-note, links (noted: $i); select $n;"#
+                )
+            };
+            let priced = |name: &str, price: i64| {
+                format!(r#"match $i isa item, has name "{name}", has price {price}; select $i;"#)
+            };
+            let items = "match $i isa item; select $i;";
+            let unpriced = "match $i isa item; not { $i has price $p; }; select $i;";
+            for name in ["put-notes", "set-price", "delete-dearer", "unset-price"] {
+                r.db.execute_raw(SHOP_RESET, TxType::Write).await.unwrap();
+                r.db.execute_raw(SHOP_SEED, TxType::Write).await.unwrap();
+                let step = rows_reference::example(name);
+                let counted = r.run(step, TransactionKind::Write).await.unwrap();
+                assert_eq!(counted["value"], 3, "{name}");
+                let db = r.db;
+                match name {
+                    "put-notes" => {
+                        assert_eq!(super::row_count(db, &notes("Mug")).await, 1);
+                        assert_eq!(super::row_count(db, &notes("Coke")).await, 2);
+                    }
+                    "set-price" => {
+                        // Mug's one row writes Pen's 2; Coke's rows write 2
+                        // and 5, and the last row's value stays. TypeDB
+                        // gives no row order; 3.16 ends at 5.
+                        assert_eq!(super::row_count(db, &priced("Mug", 2)).await, 1);
+                        let coke =
+                            super::row_count(db, &priced("Coke", 2)).await + super::row_count(db, &priced("Coke", 5)).await;
+                        assert_eq!(coke, 1);
+                    }
+                    "delete-dearer" => {
+                        assert_eq!(super::row_count(db, items).await, 1);
+                        assert_eq!(super::row_count(db, &priced("Pen", 2)).await, 1);
+                    }
+                    _ => {
+                        assert_eq!(super::row_count(db, unpriced).await, 2);
+                        assert_eq!(super::row_count(db, &priced("Pen", 2)).await, 1);
+                    }
+                }
+            }
+        },
+    )
+    .await;
+}
+
+/// A handle that a `select` or `delete` dropped is matched afresh where it
+/// is named again, and that match runs on the rows left, each once. After
+/// `select(dearer)` the rows Mug, Coke, Coke are two rows to the match of
+/// the cheap items (Pen, Mug): 4. After deleting the orders the rows a1,
+/// a2, a2, b1 are three rows to the match of the three items: 9.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn a_match_after_select_or_delete_runs_on_each_remaining_row_once() {
+    each_route_in(
+        (SHOP_YAML, SHOP_DEFINE),
+        (SHOP_RESET, SHOP_SEED),
+        async |r| {
+            let afresh = rows_reference::example("cheap-afresh");
+            assert_eq!(
+                r.run(afresh, TransactionKind::Read).await.unwrap()["value"],
+                4
+            );
+            let deleted = rows_reference::example("delete-orders");
+            assert_eq!(
+                r.run(deleted, TransactionKind::Write).await.unwrap()["value"],
+                9
+            );
+            assert_eq!(
+                super::row_count(r.db, "match $o isa order; select $o;").await,
+                0
+            );
         },
     )
     .await;

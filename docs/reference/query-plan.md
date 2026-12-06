@@ -764,6 +764,405 @@ once (`query_plan_builder_fetch_once`) and cannot be combined with
 The builder has no attach, players-deletion or iid call; such plans are constructed as a
 `PlanSpec` and validated by `QueryPlan::new`.
 
+## Rows
+
+A statement built from steps lowers to one TypeQL pipeline and answers
+TypeDB's rows, stage for stage. The lowering adds no `select` or
+`distinct` that the steps do not write; the one exception is a collected
+column, whose rows and members are read once each. Its only added `limit`
+is a read's answer bound (`limit 100001`, see
+[Result shapes](#result-shapes)). Where a match gives a thing several
+rows, each step after it sees every row. This section says what a
+row is and what each step does with repeated rows, so a caller can choose:
+accept the rows, write `select([x]).distinct()` to go on once per thing,
+or narrow the match itself.
+
+The steps are described in [Statements as steps](#statements-as-steps).
+The examples use two casts. The shop has the items Pen (price 2), Mug (5)
+and Coke (19), and the accounts a0, a1, a2 and b1, where a1 and b1 have
+one order each and a2 has two. The person family has the persons A (no
+score), B (score 1) and C (score 2), and the company K. The examples spell
+the core steps; each is shown beside the first TypeQL statement it lowers
+to, where a literal travels as a `given` parameter (`$price` is the 10 of
+"cheap"). The handles:
+
+```rust
+let cheap = Thing::exact(item);
+let cheap = cheap.and(cheap.field(price).compare(Less, &literal(10)));
+let dearer = Thing::exact(item);
+let dearer = dearer.and(dearer.field(price).compare(Greater, &cheap.field(price)));
+let account = Thing::exact(account_type);
+let order = Thing::exact(order_type);
+let order = order.and(order.links(buyer, &account));
+let persons = Thing::subtypes(person);
+```
+
+`note` inserts a `restock-note` relating `dearer`, `put_note` puts one,
+and `holding` inserts a `holding` relating `account`.
+
+### What a row is
+
+A row is one binding of every handle in scope: each thing a step has
+matched, and each value a match binds. "Items dearer than some cheap
+item" binds two things, so its rows are pairs, and Coke fills two of them:
+
+| `cheap` | `dearer` |
+|---|---|
+| Pen | Mug |
+| Pen | Coke |
+| Mug | Coke |
+
+<!-- rows-example: dearer-count -->
+```rust
+dearer.step().count()
+```
+
+```typeql
+given $price: integer;
+match $item isa! item; $item_2 isa! item; $item has price $item_price;
+  $item_2 has price $item_2_price; $item_2 has price $item_2_price_2;
+  $item_price > $item_2_price; $item_2_price_2 < $price;
+reduce $PlanCount = count;
+```
+
+Three rows over two items: the count is 3.
+
+### When a match multiplies rows
+
+A match gives a thing one row per binding of the other handles:
+
+- A comparison with another thing: Coke is dearer than Pen and than Mug,
+  two rows (above).
+- A thing related to several others: a2 is the buyer of two orders, so
+  the accounts with an order are four rows over three accounts
+  (`holdings`, below).
+- A field with several values: each value bound is a row. Clearing a
+  person's two tags binds both old values, so the clear answers two rows
+  for that person ([below](#what-a-write-does-with-repeated-rows)).
+
+A holding inserted per row of the accounts with an order stores four
+holdings, one for a1, two for a2 and one for b1:
+
+<!-- rows-example: holdings -->
+```rust
+plan(&[order.step(), holding]).count()
+```
+
+```typeql
+match $account isa! account; $order isa! order, links (buyer: $account);
+insert $holding isa holding, links (held: $account);
+reduce $PlanCount = count;
+```
+
+### Stages run in order
+
+Steps run in the order written, as the stages of a TypeQL pipeline do. A
+thing, a condition and a write value are matched where a step first
+mentions them: a step after a write opens a later `match`, which runs on
+every row so far and sees what the write stored. A window (`sort`,
+`offset`, `limit`) before a write shapes the rows the write sees; one
+after the last write shapes the answer.
+
+<!-- rows-example: set-then-nope -->
+```rust
+plan(&[persons.set(score = 7), person("NOPE").step()]).count()
+```
+
+```typeql
+given $score: integer, $code: string;
+match $person isa person; let $person_score = $score;
+update $person has score == $person_score;
+match $person_2 isa person; $person_2 has code $person_2_code;
+  $person_2_code == $code;
+reduce $PlanCount = count;
+```
+
+<!-- rows-example: nope-then-set -->
+```rust
+plan(&[person("NOPE").step(), persons.set(score = 7)]).count()
+```
+
+```typeql
+given $score: integer, $code: string;
+match $person isa person; $person_2 isa person;
+  $person has code $person_code; $person_code == $code;
+  let $person_2_score = $score;
+update $person_2 has score == $person_2_score;
+reduce $PlanCount = count;
+```
+
+| Statement (no person has code `NOPE`) | Count | Scores written |
+|---|---|---|
+| the set, then the lookup | 0 | A, B and C have score 7 |
+| the lookup, then the set | 0 | none |
+
+A value bound before a write keeps what it read: the same `Value` used
+again in a later step is that binding, not a new read. A field read
+afresh after a write reads the written value. With B's score `s` (1),
+`plan([b.set(score = s + 10), k.set(score = s), c.set(score =
+b.field(score))])` leaves B at 11, K at 1 (the `s` read before the raise)
+and C at 11 (B's score read after it).
+
+So a check belongs before the first write. A purchase that matches the
+buyer who can pay first writes nothing for a buyer who cannot; written
+after the stock update, the buyer's match runs after the stock is taken
+and the update stays.
+
+### `select` and `distinct`
+
+`select(columns)` before another step keeps the named handles and every
+row. `distinct` removes equal rows: equal on every handle in scope or,
+after a `select`, on the selected ones. `select([dearer]).distinct()`
+goes on once per item:
+
+<!-- rows-example: dearer-once -->
+```rust
+plan(&[dearer.step(), select(vec![Column::Model(dearer.clone())]).distinct()]).count()
+```
+
+```typeql
+given $price: integer;
+match $item isa! item; $item_2 isa! item; $item has price $item_price;
+  $item_2 has price $item_2_price; $item_2 has price $item_2_price_2;
+  $item_price > $item_2_price; $item_2_price_2 < $price;
+select $item; distinct;
+reduce $PlanCount = count;
+```
+
+The count is 2 (3 without the `distinct`).
+
+A handle that `select` or `delete` dropped and a later step names again
+is matched afresh there, as TypeQL binds the name anew. That later
+`match` runs on the rows left, each once: after `select([dearer])` the
+rows Mug, Coke, Coke are two rows to the match of `cheap`, which binds
+Pen and Mug again, so the count is 2 × 2 = 4.
+
+<!-- rows-example: cheap-afresh -->
+```rust
+plan(&[dearer.step(), select(vec![Column::Model(dearer.clone())]), cheap.step()]).count()
+```
+
+```typeql
+given $price: integer, $price_2: integer;
+match $item isa! item; $item_2 isa! item; $item has price $item_price;
+  $item_2 has price $item_2_price; $item_2 has price $item_2_price_2;
+  $item_price > $item_2_price; $item_2_price_2 < $price;
+  let $value_given = $price_2;
+select $item, $value_given;
+match $item_3 isa! item; $item_3 has price $item_3_price;
+  $item_3_price < $value_given;
+reduce $PlanCount = count;
+```
+
+### What a model read answers
+
+A read answers one model per row. `dearer.step()` answers Coke, Coke and
+Mug; after `select([dearer]).distinct()`, Coke and Mug.
+
+<!-- rows-example: dearer-read -->
+```rust
+dearer.step()
+```
+
+```typeql
+given $price: integer;
+match $item isa! item; $item_2 isa! item; $item has price $item_price;
+  $item_2 has price $item_2_price; $item_2 has price $item_2_price_2;
+  $item_price > $item_2_price; $item_2_price_2 < $price;
+let $item_iid = iid($item);
+sort $item_iid asc;
+limit 100001;
+select $item;
+```
+
+`first()` is `limit 1` and answers the first row. `one()` is `limit 2`
+and fails with `query_model_exactly_one` when two rows arrive, also when
+one thing fills both: clearing a person's two tags and then `one()` fails
+and rolls the clear back, while `first()` answers the person once. Write
+`select([x]).distinct()` before `one()` to answer each thing once.
+
+### What a write does with repeated rows
+
+Every write runs once per row that reaches it, and a count after it
+counts those rows. On the dearer rows, where Coke fills two:
+
+| Write | Per row | Count | Stored |
+|---|---|---|---|
+| `insert` (`note`) | inserts | 3 | Mug 1 note, Coke 2 |
+| `insert` after `select([dearer]).distinct()` | inserts | 2 | Mug 1, Coke 1 |
+| `put` (`put_note`) | puts; it finds what was stored before its stage, not what it put for an earlier row | 3 | Mug 1 note, Coke 2 |
+| `set` | updates; the last row's value stays | 3 | Mug 2; Coke 5 (its row with Mug came last on TypeDB 3.16) |
+| `delete` | deletes; a thing in two rows is deleted once | 3 | Pen only |
+| `unset` | deletes each old value; a value in two rows is deleted once | 3 | Mug and Coke without a price |
+
+<!-- rows-example: notes -->
+```rust
+plan(&[dearer.step(), note]).count()
+```
+
+```typeql
+given $price: integer;
+match $item isa! item; $item_2 isa! item; $item has price $item_price;
+  $item_2 has price $item_2_price; $item_2 has price $item_2_price_2;
+  $item_price > $item_2_price; $item_2_price_2 < $price;
+insert $restock_note isa restock-note, links (noted: $item);
+reduce $PlanCount = count;
+```
+
+<!-- rows-example: put-notes -->
+```rust
+plan(&[dearer.step(), put_note]).count()
+```
+
+```typeql
+given $price: integer;
+match $item isa! item; $item_2 isa! item; $item has price $item_price;
+  $item_2 has price $item_2_price; $item_2 has price $item_2_price_2;
+  $item_price > $item_2_price; $item_2_price_2 < $price;
+put $restock_note isa! restock-note, links (noted: $item);
+reduce $PlanCount = count;
+```
+
+<!-- rows-example: set-price -->
+```rust
+dearer.set(vec![(price, cheap.field(price))]).count()
+```
+
+```typeql
+given $price: integer;
+match $item isa! item; $item_2 isa! item; $item has price $item_price;
+  $item_2 has price $item_2_price; $item_2 has price $item_2_price_2;
+  $item_2 has price $item_2_price_3; $item_price > $item_2_price_2;
+  $item_2_price_3 < $price;
+update $item has price == $item_2_price;
+reduce $PlanCount = count;
+```
+
+A `set` whose value differs between a thing's rows leaves the value of
+whichever row TypeDB runs last; to write one chosen value, match one row
+per thing.
+
+<!-- rows-example: delete-dearer -->
+```rust
+dearer.delete().count()
+```
+
+```typeql
+given $price: integer;
+match $item isa! item; $item_2 isa! item; $item has price $item_price;
+  $item_2 has price $item_2_price; $item_2 has price $item_2_price_2;
+  $item_price > $item_2_price; $item_2_price_2 < $price;
+delete $item;
+reduce $PlanCount = count;
+```
+
+<!-- rows-example: unset-price -->
+```rust
+dearer.unset(vec![price]).count()
+```
+
+```typeql
+given $price: integer;
+match $item isa! item; $item_2 isa! item; $item has price $item_price;
+  $item_2 has price $item_2_price; $item_2 has price $item_2_price_2;
+  $item_price > $item_2_price; $item_2_price_2 < $price;
+match try { $item has price $PlanHas1x0; $PlanHas1x0 isa! price; };
+delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $item; };
+reduce $PlanCount = count;
+```
+
+Clearing a field binds each old value in a `try`, so a field with several
+values gives one row per old value: a person with tags x and y is two
+rows after clearing the tags, and a write after the clear runs twice.
+Clearing two such fields multiplies: two tags and two nicknames are four
+rows. `link` and unlink run per row too: linking a note to every person
+as a peer is one row per person, and a relation that loses two peers is
+two rows.
+
+### Counts
+
+A count counts the rows that reach it, after the last write if there is
+one: the dearer match counts 3, and with `select([dearer]).distinct()`
+before the count, 2. To count things, select them and write `distinct`
+first.
+
+A `match` after a `delete` runs on the rows left, each once, as after a
+`select`. Deleting each account's orders leaves the rows a1, a2, a2 and
+b1 over the accounts alone; a later match of the three items runs on
+three of them, so the count is 3 × 3 = 9, not 12:
+
+<!-- rows-example: delete-orders -->
+```rust
+plan(&[order.step(), order.delete(), Thing::exact(item).step()]).count()
+```
+
+```typeql
+match $account isa! account; $order isa! order, links (buyer: $account);
+delete $order;
+match $item isa! item;
+reduce $PlanCount = count;
+```
+
+### Sort, answer columns and lookups
+
+A sort key binds its field as `has` where the sort is written, as a
+condition does: a thing without the field is not a row after the sort.
+An answer column reads its field optionally: a missing value leaves the
+cell absent and keeps the row.
+
+<!-- rows-example: score-column -->
+```rust
+select(vec![Column::Value(persons.field(score))])
+```
+
+```typeql
+match $person isa person; let $person_iid = iid($person);
+sort $person_iid asc;
+limit 100001;
+match try { $person has score $person_score; };
+select $person_score;
+```
+
+<!-- rows-example: score-sorted -->
+```rust
+select(vec![Column::Value(persons.field(score))]).sort(score asc)
+```
+
+```typeql
+match $person isa person; $person has score $person_score;
+  let $person_iid = iid($person);
+sort $person_score asc, $person_iid asc;
+limit 100001;
+match try { $person has score $person_score_2; };
+select $person_score_2;
+```
+
+The column answers three rows, A's cell absent; sorted by the score it
+answers B's 1 and C's 2, and A is not a row.
+
+A thing read only by an answer value or a sort key is matched like any
+other thing, a key lookup too. A lookup that finds nothing leaves no
+rows, so this read answers none (a count 0):
+
+<!-- rows-example: missing-lookup -->
+```rust
+select(vec![Column::Model(persons), Column::Value(company("NOPE").field(score))])
+```
+
+```typeql
+given $cid: string;
+match $person isa person; $company isa company;
+  $company has cid $company_cid; $company_cid == $cid;
+  let $person_iid = iid($person);
+sort $person_iid asc;
+limit 100001;
+match try { $company has score $company_score; };
+select $person, $company_score;
+```
+
+To keep the rows, write the thing as an optional column, which reads it
+in a `try`.
+
 ## Statements as steps
 
 `query_steps` writes a statement as a list of immutable step values that
@@ -827,60 +1226,49 @@ statement has no rows, so a selection answers none and a count 0. Only an
 optional column keeps its thing in a `try`.
 A condition that reads only another thing pinned by key keeps every row
 of a read or write if it holds and none otherwise.
-A step anywhere in the statement can narrow even an earlier write, so
-`plan([persons.set(rank=7), get(person, "NOPE").step()]).count()`
-writes nothing and answers 0 when the key is missing.
 
-The leading selection keeps distinct tuples of row bindings. A reduction
-counts the rows of its input step, so purchases grouped by account count
-purchases. Bindings follow first mention in the statement. Using a created
+A reduction counts the rows of its input step, so purchases grouped by
+account count purchases. Bindings follow first mention in the statement. Using a created
 thing before its `insert` or `put` is `query_plan_step_not_created`.
 A sorted, selected, grouped, reduced or computed value must read a thing
 (`query_plan_step_value_unbound`).
 
 ### How often a write runs
 
-1. A writing statement runs its stages in order, then answers. A thing,
-   and a refinement's conditions, are matched where a step first mentions
-   them: a step after a write opens a later match, which runs once per row
-   so far and sees what the write stored. `plan([persons.set(score=7),
-   get(person, "NOPE").step()]).count()` sets every person's score and
-   then counts 0; with the `get` step first nothing is written. A window
-   (`sort`, `offset`, `limit`) before the first write shapes the rows the
-   write sees. A window after the last write shapes the answer.
-2. Write stages run once per distinct combination of the matched things
-   they read. Stages that read unpinned things must read the same ones.
-   A stage that reads no unpinned thing runs once, after the stages that
-   read them, provided the match has a row. Reading a field reads its owner.
-   A thing is pinned by `get` on a declared `@key` with a literal or given
-   value whose equality identifies a stored key, or by direct equality
-   of its IID with an IID literal. A zoned datetime key never pins. A
-   field-dependent `get` is a join. A non-key `get` is
-   `query_plan_step_get_non_key`. A key comparison in `where`, an IID
-   comparison nested in `all`, or an IID refined in another step does
-   not establish a pin.
+A writing statement runs its stages in order, then answers; [Rows](#rows)
+shows each rule with a measured example.
+
+1. A thing, a refinement's conditions and a write's values are matched
+   where a step first mentions them. A step after a write opens a later
+   match, which runs on every row so far and sees what the write stored.
+   A window (`sort`, `offset`, `limit`) before the first write shapes
+   the rows the write sees; a window after the last write shapes the
+   answer.
+2. Each write stage runs once per row that reaches it. A match that
+   relates a thing to several others repeats it in several rows; write
+   `select([x]).distinct()` before the write to run it once per thing.
 3. Every value used by a write, sort or reducer must be single.
    Literals, inputs and fields with at most one value per owner qualify,
-   as do scalar expressions over them. A `set` value can read only its
-   target or a pinned owner. A field read by a `set`, `insert` or `put`
-   value is bound in the match before that write, as TypeQL's `has`: a
-   thing that lacks the field is not a row, so no write runs for it.
-4. A `put` is a statement of its own. It runs once per distinct
-   combination of the values and players it writes.
-   Like `insert`, a `put` writes exactly the named type, so a stored subtype
-   holding the same key causes a key conflict, while a put through a keyless
-   parent inserts a separate thing if only a subtype matches its values.
-   Field clears and unlinks are terminal writes. `set(stock=3, price=None)`
-   sets stock and then clears price.
-5. A write answers one row per distinct combination of the models it
-   wrote, read or created. It can narrow that answer with `first` or
-   `one`, [count its rows](#write-counts), or reduce over single values.
-   A relation with several players of one role includes those players in
-   the same model.
+   as do scalar expressions over them. A field read by a `set`, `insert`
+   or `put` value is bound in the match before that write, as TypeQL's
+   `has`: a thing that lacks the field is not a row, so no write runs
+   for it.
+4. Like `insert`, a `put` writes exactly the named type, so a stored
+   subtype holding the same key causes a key conflict, while a put
+   through a keyless parent inserts a separate thing if only a subtype
+   matches its values. A put finds what was stored before its stage, so
+   two rows that put equal values insert twice. `set(stock=3,
+   price=None)` sets stock and then clears price.
+5. A write answers one row per row it ran on, with the models of the
+   things it wrote, read or created. It can narrow that answer with
+   `first` or `one`, [count its rows](#write-counts), or reduce over
+   single values. A relation with several players of one role includes
+   those players in the same model.
 
 **Refused.** A multi-valued field read by a write's value or by a writing
-statement's sort is `query_plan_step_write_multiplies`, and `exists` after a
-write is `query_plan_builder_write_operation`.
+statement's sort is `query_plan_step_write_multiplies`, `exists` after a
+write is `query_plan_builder_write_operation`, and a `get` on a field that
+is not a declared `@key` is `query_plan_step_get_non_key`.
 
 Only the last step decides the result: a count, exists or reduce before
 another step is refused (`query_plan_step_result_early`). A
@@ -891,15 +1279,14 @@ a deeper one is refused (`query_plan_step_refinement_scope`).
 
 ### Write counts
 
-A statement returns each distinct combination of its last step's things once,
-and `.count()` counts those answers after the final window while an earlier
-write still applies to every row it matched.
+`.count()` on a writing statement counts the rows that reach its end,
+after the final window; every write before it ran once per row.
 
-- One person whose two tags were cleared counts 1.
-- One relation that lost two peers counts 1.
-- A put that matched two things counts 2.
-- Two insert stages over two notes count 2 (four receipts written).
-- The design's purchase counts 1 (three things written).
+- Clearing a person's two tags counts 2, a row per old tag.
+- Unlinking two peers from one relation counts 2.
+- A put that matched two notes counts 2.
+- A note inserted per dearer row counts 3; with
+  `select([dearer]).distinct()` before the insert, 2.
 
 ### Result shapes
 

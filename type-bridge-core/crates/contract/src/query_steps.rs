@@ -718,11 +718,9 @@ impl Step {
     }
 }
 
-/// Insert a thing of `type_id` once per distinct match of what it reads;
-/// returns the step and the thing it creates. An insert that reads no
-/// matched thing runs at most once. A plan ending here answers one model
-/// when it matches nothing, at most one when the insert reads no matched
-/// thing, else a row per match.
+/// Insert a thing of `type_id` once per row that reaches the step (once
+/// when no step before it matches); returns the step and the thing it
+/// creates. A plan ending here answers one model per row.
 #[must_use]
 pub fn insert(
     type_id: TypeId,
