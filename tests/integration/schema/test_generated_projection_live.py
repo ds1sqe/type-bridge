@@ -3548,12 +3548,14 @@ def test_generated_step_firing_live(
         assert db.read(empty.reduce(m.count(), m.min_(empty.counter_value))) == (0, None)
 
         # Every statement answers TypeDB's rows: a literal insert a list of
-        # one counter, also behind a match of both people, where it runs once.
+        # one counter. Behind a match of both people it runs once per row:
+        # two counters, each answered.
         inserted = db.write(m.Counter.insert(counter_value=7))
         assert isinstance(inserted, list) and [c.counter_value.value for c in inserted] == [7]
         behind = db.write(m.plan(people, m.Counter.insert(counter_value=9)))
-        assert isinstance(behind, list) and [c.counter_value.value for c in behind] == [9]
-        assert db.read(m.Counter.where(m.Counter.counter_value == 9).count()) == 1
+        assert isinstance(behind, list) and [c.counter_value.value for c in behind] == [9, 9]
+        assert len({c.iid for c in behind}) == 2
+        assert db.read(m.Counter.where(m.Counter.counter_value == 9).count()) == 2
 
 
 @pytest.mark.parametrize("transport", ["direct", "proxy"])
