@@ -340,7 +340,7 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
         2
     );
     for expander in ["clear", "unlink", "put"] {
-        for terminal in ["select", "one", "first", "count"] {
+        for terminal in ["select", "one", "first", "count", "distinct-one"] {
             reset(db).await?;
             let (stage, model) = match expander {
                 "clear" => (p.unset(vec![field("person", "tag")]), p.clone()),
@@ -351,17 +351,21 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
                 }
                 _ => make_note(),
             };
-            let count = stage.count();
-            let s = plan(&[stage, select(vec![Column::Model(model)])]);
+            let selected = select(vec![Column::Model(model)]);
+            let s = plan(&[stage.clone(), selected.clone()]);
             let s = match terminal {
                 "one" => s.one(),
                 "first" => s.first(),
-                "count" => count,
+                "count" => stage.count(),
+                "distinct-one" => plan(&[stage, selected.distinct()]).one(),
                 _ => s,
             };
             // Each expander answers two rows: A's two old tags, N's two
             // peers, the two notes the put matches. `one()` then fails and
-            // rolls the write back; `first()` answers one row.
+            // rolls the write back; `first()` answers one row. After
+            // `select` and `distinct` of the written thing, A and N are one
+            // row each and `one()` holds; the put's two notes stay two.
+            let one_fails = terminal == "one" || (terminal == "distinct-one" && expander == "put");
             let (query, written, untouched) = match expander {
                 "clear" => (
                     r#"match $p isa person, has pid "A", has tag $t; select $t;"#,
@@ -377,7 +381,7 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
             };
             let program = build(s).unwrap();
             let outcome = db.write_step(&program, Default::default()).await;
-            if terminal == "one" {
+            if one_fails {
                 let Err(StepError::Commit(error)) = outcome else {
                     panic!("{expander}: two rows refuse the commit, got {outcome:?}");
                 };
@@ -393,7 +397,11 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
                 StepOutcome::Count(n) => n as usize,
                 o => panic!("{o:?}"),
             };
-            let answered = if terminal == "first" { 1 } else { 2 };
+            let answered = if matches!(terminal, "first" | "distinct-one") {
+                1
+            } else {
+                2
+            };
             assert_eq!(rows, answered, "{expander}-{terminal}");
             assert_eq!(staged_live::row_count(db, query).await, written);
         }
