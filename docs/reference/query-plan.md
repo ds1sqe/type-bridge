@@ -1204,9 +1204,13 @@ plan like any other:
   order and the last step is the result.
 - `select(columns)` with nothing but a window after it is the answer's
   columns, and a `count`, `exists` or `reduce` of it is over the rows it
-  answers. Before another step, or `distinct`, it is TypeQL's `select`: it
-  keeps every row and only the named handles, and later steps see only
-  those. `step.distinct()` is TypeQL's `distinct`: it removes equal rows,
+  answers. As the answer it leaves the match's handles in place, so a sort
+  key or a count, exists or reduce input may read a thing the columns leave
+  out, from the same match: over the dearer rows, `plan([dearer.step(),
+  select([dearer])])` reduced to the sum of the cheap prices is 9. Before
+  another step, or `distinct`, it is TypeQL's `select`: it keeps every row
+  and only the named handles, and later steps see only those, so a thing
+  it leaves out is matched afresh (with `.distinct()` the same sum is 14). `step.distinct()` is TypeQL's `distinct`: it removes equal rows,
   equal on every handle in scope or, after a `select`, on the selected
   ones. It can follow any step, a write too. Items dearer than some cheap
   item are three rows over two items: `plan([dearer.step(),

@@ -2013,16 +2013,21 @@ fn selects_and_distincts(typeql: &str) -> (usize, usize) {
 /// A read of the dearer items answers a model per row, Coke twice; with
 /// `select` and `distinct` written before the answer, each item once. The
 /// TypeQL has exactly the `select` and `distinct` written, besides the
-/// answer's own `select` of its columns.
+/// answer's own `select` of its columns. As the answer, `select([dearer])`
+/// leaves the cheap item of each row in place: the cheap prices sum to 9
+/// (Pen, Pen, Mug), as `match ...; reduce $s = sum($cp);` does. With
+/// `distinct` after it the `select` is a stage and the cheap items are
+/// matched afresh beside Mug and Coke: 14, as `select $d; distinct; match
+/// $c isa item, has price $cp2; $cp2 < 10; reduce $s = sum($cp2);` does.
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
 async fn select_and_distinct_answer_each_dearer_item_once() {
-    use type_bridge_contract::query_steps::plan;
+    use type_bridge_contract::{query_plan::Reducer, query_steps::plan};
     each_route_in(
         (SHOP_YAML, SHOP_DEFINE),
         (SHOP_RESET, SHOP_SEED),
         async |r| {
-            let (_, dearer) = rows_reference::cheap_and_dearer();
+            let (cheap, dearer) = rows_reference::cheap_and_dearer();
             let read = TransactionKind::Read;
             let per_row = dearer.step();
             let per_item = plan(&[
@@ -2060,6 +2065,24 @@ async fn select_and_distinct_answer_each_dearer_item_once() {
             );
             assert_eq!(selects_and_distincts(&typeql), (1, 1), "{typeql}");
             assert_eq!(r.run(per_item.count(), read).await.unwrap()["value"], 2);
+
+            let cheap_prices = |rows: &Step| {
+                rows.reduce(
+                    vec![],
+                    vec![(Reducer::Sum, Some(cheap.field(attr("price"))))],
+                )
+            };
+            let answered = plan(&[dearer.step(), select(vec![Column::Model(dearer.clone())])]);
+            assert_eq!(
+                r.run(cheap_prices(&answered), read).await.unwrap()["rows"],
+                json!([["9"]])
+            );
+            assert_eq!(
+                r.run(cheap_prices(&answered.distinct()), read)
+                    .await
+                    .unwrap()["rows"],
+                json!([["14"]])
+            );
         },
     )
     .await;
@@ -2592,6 +2615,7 @@ async fn step_an_optional_column_keeps_its_rows_before_another_step() {
         };
         assert_eq!(employees(&r.run(rows.clone(), read).await.unwrap()), (3, 1));
         let distinct = rows.distinct();
+        assert_eq!(r.run(distinct.count(), read).await.unwrap()["value"], 3);
         assert!(matches!(
             &distinct.record().unwrap().result,
             StepResult::Rows(columns)
@@ -2615,7 +2639,6 @@ async fn step_an_optional_column_keeps_its_rows_before_another_step() {
     .await;
 }
 
-        assert_eq!(r.run(distinct.count(), read).await.unwrap()["value"], 3);
 /// Alice and Danial each beside every item, sorted by the item's stock:
 /// Pen has 4, Mug 3, and Coke no stock count.
 const CATALOGUE_SEED: &str = r#"insert $pen isa item, has name "Pen", has price 2, has stock 4;
