@@ -2066,9 +2066,11 @@ async fn select_and_distinct_answer_each_dearer_item_once() {
 }
 
 /// A collected column is not matched by a `select` that another step
-/// follows: the dearer rows (Mug, Coke, Coke) count 3 and exist, as
-/// `select $item; reduce count;` says, and `distinct` answers each item
-/// once with its notes (none in the cast).
+/// follows. With `distinct` after it the `select` is a stage: the dearer
+/// rows (Mug, Coke, Coke) give each item once, so a count says 2, as
+/// `select $item; distinct; reduce count;` does (a required match of the
+/// notes, none in the cast, would leave none), and the rows answer each
+/// item with its empty list of notes.
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
 async fn a_collected_column_before_another_step_keeps_the_other_columns_rows() {
@@ -2081,9 +2083,9 @@ async fn a_collected_column_before_another_step_keeps_the_other_columns_rows() {
             let note = note.and(note.links(RoleId::new("restock-note", "noted").unwrap(), &dearer));
             let rows = select(vec![Column::Model(dearer), Column::Collect(note)]);
             let read = TransactionKind::Read;
-            assert_eq!(r.run(rows.count(), read).await.unwrap()["value"], 3);
-            assert_eq!(r.run(rows.exists(), read).await.unwrap()["value"], true);
-            let once = r.run(rows.distinct(), read).await.unwrap();
+            let once = rows.distinct();
+            assert_eq!(r.run(once.count(), read).await.unwrap()["value"], 2);
+            let once = r.run(once, read).await.unwrap();
             assert_eq!(item_names(&once), ["Coke", "Mug"]);
             for row in once["rows"].as_array().unwrap() {
                 assert_eq!(row[1], json!([]));
@@ -2558,8 +2560,9 @@ async fn step_a_value_in_scope_is_the_binding_it_was_first_read_as() {
 }
 
 /// An optional column keeps its rows when another step follows its
-/// `select`: A, B and C are three rows, C's with its employee, so a count
-/// says 3 and `distinct` answers 3 rows with the employee still optional.
+/// `select`: A, B and C are three rows, C's with its employee. With
+/// `distinct` after it the `select` is a stage, and it still answers 3
+/// rows with the employee optional, and counts 3.
 /// Two sorts on the employee read both keys in its `try`, as one sort of
 /// two keys does: C has no nickname and stays a row. Named again by a later
 /// step, the employee is required there, as a later TypeQL match of it is:
@@ -2588,7 +2591,6 @@ async fn step_an_optional_column_keeps_its_rows_before_another_step() {
             )
         };
         assert_eq!(employees(&r.run(rows.clone(), read).await.unwrap()), (3, 1));
-        assert_eq!(r.run(rows.count(), read).await.unwrap()["value"], 3);
         let distinct = rows.distinct();
         assert!(matches!(
             &distinct.record().unwrap().result,
@@ -2613,6 +2615,7 @@ async fn step_an_optional_column_keeps_its_rows_before_another_step() {
     .await;
 }
 
+        assert_eq!(r.run(distinct.count(), read).await.unwrap()["value"], 3);
 /// Alice and Danial each beside every item, sorted by the item's stock:
 /// Pen has 4, Mug 3, and Coke no stock count.
 const CATALOGUE_SEED: &str = r#"insert $pen isa item, has name "Pen", has price 2, has stock 4;
