@@ -237,10 +237,10 @@ async fn a_subtyped_relation_reached_through_links_matches_its_subtypes() {
             let schema_text = "define attribute name, value string; entity account, owns name @key, plays purchase:buyer; \
                 relation purchase, relates buyer; relation rush sub purchase;";
             db.execute_raw(schema_text, TxType::Schema).await.unwrap();
-            // a1 bought a purchase, a2 a rush, a3 nothing.
+            // Alice bought a purchase, Danial a rush, Noor nothing.
             db.execute_raw(
-                "insert $a1 isa account, has name \"a1\"; $a2 isa account, has name \"a2\"; $a3 isa account, has name \"a3\"; \
-                 (buyer: $a1) isa purchase; (buyer: $a2) isa rush;",
+                "insert $alice isa account, has name \"alice\"; $danial isa account, has name \"danial\"; $noor isa account, has name \"noor\"; \
+                 (buyer: $alice) isa purchase; (buyer: $danial) isa rush;",
                 TxType::Write,
             )
             .await
@@ -294,10 +294,10 @@ async fn a_subtyped_relation_reached_through_links_matches_its_subtypes() {
             };
             assert_eq!(
                 names(&rows, None),
-                [("a1".to_owned(), None), ("a2".to_owned(), None)]
+                [("alice".to_owned(), None), ("danial".to_owned(), None)]
             );
 
-            // Optional: a2's rush is present, only a3 has none.
+            // Optional: Danial's rush is present, only Noor has none.
             let mut builder = PlanBuilder::new();
             let account = builder.exact(account_t.clone());
             let name = builder.field(account, name_a.clone());
@@ -313,9 +313,9 @@ async fn a_subtyped_relation_reached_through_links_matches_its_subtypes() {
             assert_eq!(
                 names(&rows, Some("purchase")),
                 [
-                    ("a1".to_owned(), Some(true)),
-                    ("a2".to_owned(), Some(true)),
-                    ("a3".to_owned(), Some(false))
+                    ("alice".to_owned(), Some(true)),
+                    ("danial".to_owned(), Some(true)),
+                    ("noor".to_owned(), Some(false))
                 ]
             );
 
@@ -379,7 +379,7 @@ async fn a_subtyped_relation_reached_through_links_matches_its_subtypes() {
                 count(plan(&[bought.step(), account.step()]).count().record().unwrap()).await,
                 2
             );
-            // Only a3 bought nothing, not even a rush.
+            // Only Noor bought nothing, not even a rush.
             let unlinked = account.and(purchase.links(buyer, &account).not());
             assert_eq!(count(unlinked.step().count().record().unwrap()).await, 1);
         }
@@ -409,10 +409,10 @@ async fn step_columns_of_a_subtyped_relation_answer_its_subtypes() {
             )
             .await
             .unwrap();
-            // a1 bought a purchase, a2 a rush, a3 nothing.
+            // Alice bought a purchase, Danial a rush, Noor nothing.
             db.execute_raw(
-                "insert $a1 isa account, has name \"a1\"; $a2 isa account, has name \"a2\"; $a3 isa account, has name \"a3\"; \
-                 (buyer: $a1) isa purchase; (buyer: $a2) isa rush;",
+                "insert $alice isa account, has name \"alice\"; $danial isa account, has name \"danial\"; $noor isa account, has name \"noor\"; \
+                 (buyer: $alice) isa purchase; (buyer: $danial) isa rush;",
                 TxType::Write,
             )
             .await
@@ -473,36 +473,36 @@ async fn step_columns_of_a_subtyped_relation_answer_its_subtypes() {
                         .collect::<Vec<_>>()
                 }
             };
-            // Required: a2's rush keeps its row.
+            // Required: Danial's rush keeps its row.
             assert_eq!(
                 read(vec![Column::Model(account.clone()), Column::Model(bought.clone())]).await,
                 [(None, None), (None, None)]
             );
-            // Optional: a2's rush is present; only a3 has none.
+            // Optional: Danial's rush is present; only Noor has none.
             assert_eq!(
                 read(vec![Column::Model(account.clone()), Column::Optional(bought)]).await,
                 [(Some(1), None), (Some(1), None), (Some(0), None)]
             );
-            // Collected: a2 collects its rush; only a3 collects none.
+            // Collected: Danial collects his rush; only Noor collects none.
             assert_eq!(
                 read(vec![Column::Model(account.clone()), Column::Collect(listed)]).await,
                 [(None, Some(1)), (None, Some(1)), (None, Some(0))]
             );
-            // Read back after a write: making a3 every purchase's seller
+            // Read back after a write: making Noor every purchase's seller
             // answers the rush as a rush beside the purchase.
             let any = Thing::subtypes(TypeId::new(TypeKind::Relation, "purchase").unwrap());
-            let a3 = Thing::get(
+            let noor = Thing::get(
                 TypeId::new(TypeKind::Entity, "account").unwrap(),
                 AttributeId::new("name").unwrap(),
                 type_bridge_contract::query_steps::Value::literal(
                     type_bridge_contract::value::CanonicalValue::String(
-                        type_bridge_contract::value::CanonicalString::new("a3").unwrap(),
+                        type_bridge_contract::value::CanonicalString::new("noor").unwrap(),
                     ),
                 ),
             );
             let linked = type_bridge_contract::query_steps::plan(&[
-                any.step().link(&any, RoleId::new("purchase", "seller").unwrap(), &a3, false),
-                select(vec![Column::Model(any.clone()), Column::Model(a3)]),
+                any.step().link(&any, RoleId::new("purchase", "seller").unwrap(), &noor, false),
+                select(vec![Column::Model(any.clone()), Column::Model(noor)]),
             ]);
             let program = StepProgram::new(Arc::clone(&registry), linked.record().unwrap()).unwrap();
             let outcome = db.write_step(&program, Default::default()).await.unwrap();
