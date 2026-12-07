@@ -839,7 +839,7 @@ async fn step_writes_run_once_per_match_of_what_they_read_through_windows() {
                 relation membership, relates member; relation note, relates owner, owns note-id; entity log, owns note-id;";
             db.execute_raw(schema_text, TxType::Schema).await.unwrap();
             db.execute_raw(
-                "insert $a isa account, has id \"a1\", has tag \"r\", has tag \"s\", has tag \"t\"; $b isa account, has id \"a2\"; \
+                "insert $a isa account, has id \"alice\", has tag \"gold\", has tag \"student\", has tag \"newsletter\"; $b isa account, has id \"danial\"; \
                  (member: $a) isa membership; (member: $a) isa membership; (member: $a) isa membership; (member: $b) isa membership;",
                 TxType::Write,
             )
@@ -880,17 +880,22 @@ async fn step_writes_run_once_per_match_of_what_they_read_through_windows() {
                     }
                 }
             };
-            // a1 is in three memberships: the set runs once per row, and the
-            // window and count see the three rows, as TypeDB answers them.
-            let a1 = Thing::get(account_t.clone(), AttributeId::new("id").unwrap(), text("a1"));
-            let a1 = a1.and(membership.links(member.clone(), &a1));
+            // Alice is in three memberships: the set runs once per row, and
+            // the window of five and the count see the three rows, as TypeDB
+            // answers them.
+            let alice = Thing::get(
+                account_t.clone(),
+                AttributeId::new("id").unwrap(),
+                text("alice"),
+            );
+            let alice = alice.and(membership.links(member.clone(), &alice));
             let hits = vec![(
                 OwnsFactId::new(account_t.clone(), AttributeId::new("hits").unwrap()).unwrap(),
                 Value::literal(CanonicalValue::Long(7)),
             )];
-            assert_eq!(write(a1.set(hits).limit(5).count()).await["value"], 3);
-            // One note per member account row: a1, in three memberships,
-            // gets three notes and a2 one.
+            assert_eq!(write(alice.set(hits).limit(5).count()).await["value"], 3);
+            // One note per member account row: Alice, in three memberships,
+            // gets three notes and Danial one.
             let account = Thing::exact(account_t.clone());
             let member_account = account.and(membership.links(member, &account));
             let (noted, _) = insert(
@@ -904,12 +909,12 @@ async fn step_writes_run_once_per_match_of_what_they_read_through_windows() {
             );
             assert_eq!(count("match $n isa note; select $n;").await, 4);
             // An insert that reads no matched thing runs once per row: once
-            // per tag of a1 that is not "x".
-            let tagged = Thing::get(account_t, AttributeId::new("id").unwrap(), text("a1"));
+            // per tag of Alice that is not "banned", three logs.
+            let tagged = Thing::get(account_t, AttributeId::new("id").unwrap(), text("alice"));
             let tagged = tagged.and(
                 tagged
                     .field(AttributeId::new("tag").unwrap())
-                    .compare(ValueComparator::NotEqual, &text("x")),
+                    .compare(ValueComparator::NotEqual, &text("banned")),
             );
             let (logged, _) = insert(
                 TypeId::new(TypeKind::Entity, "log").unwrap(),
@@ -919,7 +924,7 @@ async fn step_writes_run_once_per_match_of_what_they_read_through_windows() {
                         AttributeId::new("note-id").unwrap(),
                     )
                     .unwrap(),
-                    text("b"),
+                    text("tag-review"),
                 )],
                 vec![],
             );
