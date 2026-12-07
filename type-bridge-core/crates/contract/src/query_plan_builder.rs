@@ -1741,8 +1741,9 @@ impl PlanBuilder {
                 "generated bulk writes require scalar ownerships",
             ));
         }
-        // Run each distinct put pattern once: one statement over two equal
-        // rows would insert both.
+        // Equal put rows run once: a row equal to an earlier row of its
+        // group is dropped here. TypeDB, given both, would run the put per
+        // row, and its put does not see what it put for the earlier one.
         let groups = if matches!(&self.stages[0], Stage::Put { .. }) {
             Arc::new(super::bulk::distinct_bulk_rows(groups))
         } else {

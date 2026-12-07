@@ -1883,7 +1883,6 @@ codes! {
     QUERY_PLAN_STEP_NARROWED_EARLY = "query_plan_step_narrowed_early", InvalidPlan, "first and one narrow only the last step of a plan; use limit to narrow before another step";
     QUERY_PLAN_STEP_NOT_CREATED = "query_plan_step_not_created", InvalidPlan, "a step uses a thing before the step that inserts or puts it";
     QUERY_PLAN_STEP_OPTIONAL_CREATED = "query_plan_step_optional_created", InvalidPlan, "an optional column's thing is matched; select a created thing as a model";
-    QUERY_PLAN_STEP_OPTIONAL_VALUE = "query_plan_step_optional_value", InvalidPlan, "a value reads the things of two optional columns";
     QUERY_PLAN_STEP_REFINEMENT_SCOPE = "query_plan_step_refinement_scope", InvalidPlan, "a refinement of a thing matched in an enclosing not or any must be read in that scope";
     QUERY_PLAN_STEP_REQUIRED_THING = "query_plan_step_required_thing", InvalidPlan, "a select needs a required thing. Add it as a step or a non-optional select column";
     QUERY_PLAN_STEP_RESULT_EARLY = "query_plan_step_result_early", InvalidPlan, "a count, exists or reduce decides the result only as the last step of a plan";

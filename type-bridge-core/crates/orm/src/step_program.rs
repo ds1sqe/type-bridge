@@ -602,7 +602,7 @@ fn checked(
             {
                 return Err(Diagnostic::new(
                     ErrorCode::QUERY_MODEL_COMPLETE_ROWS_EXCEEDED,
-                    "more distinct rows matched than the complete fetch accepts",
+                    "more rows matched than the default window of a read accepts",
                 ));
             }
             _ => {}
