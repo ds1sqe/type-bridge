@@ -2013,6 +2013,34 @@ async fn select_and_distinct_answer_each_dearer_item_once() {
     .await;
 }
 
+/// A collected column is not matched by a `select` that another step
+/// follows: the dearer rows (Mug, Coke, Coke) count 3 and exist, as
+/// `select $item; reduce count;` says, and `distinct` answers each item
+/// once with its notes (none in the cast).
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn a_collected_column_before_another_step_keeps_the_other_columns_rows() {
+    each_route_in(
+        (SHOP_YAML, SHOP_DEFINE),
+        (SHOP_RESET, SHOP_SEED),
+        async |r| {
+            let (_, dearer) = rows_reference::cheap_and_dearer();
+            let note = Thing::exact(TypeId::new(TypeKind::Relation, "restock-note").unwrap());
+            let note = note.and(note.links(RoleId::new("restock-note", "noted").unwrap(), &dearer));
+            let rows = select(vec![Column::Model(dearer), Column::Collect(note)]);
+            let read = TransactionKind::Read;
+            assert_eq!(r.run(rows.count(), read).await.unwrap()["value"], 3);
+            assert_eq!(r.run(rows.exists(), read).await.unwrap()["value"], true);
+            let once = r.run(rows.distinct(), read).await.unwrap();
+            assert_eq!(item_names(&once), ["Coke", "Mug"]);
+            for row in once["rows"].as_array().unwrap() {
+                assert_eq!(row[1], json!([]));
+            }
+        },
+    )
+    .await;
+}
+
 /// A write runs once per row: a restock note per dearer row stores three,
 /// and a holding per account with an order stores four (a2 has two
 /// orders). With `select` and `distinct` before the insert, once per
@@ -2415,5 +2443,157 @@ async fn a_match_after_select_or_delete_runs_on_each_remaining_row_once() {
             );
         },
     )
+    .await;
+}
+
+/// A value bound in scope is that binding, wherever it is read again. After
+/// `select([score]).distinct()` the scores 1 and 2 are two rows, counted 2
+/// and summed 3, as `match $p isa person, has score $s; select $s;
+/// distinct;` answers: no person is matched again. A sum or group key
+/// after a raise reads the scores the raise read (B 1, C 2), not the
+/// written ones.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn step_a_value_in_scope_is_the_binding_it_was_first_read_as() {
+    use type_bridge_contract::{
+        query_plan::{ArithOp, Reducer},
+        query_steps::Value,
+        schema::OwnsFactId,
+        value::CanonicalValue,
+    };
+    each_route(async |r| {
+        let p = Thing::subtypes(ty("person"));
+        let score = p.field(attr("score"));
+        let read = TransactionKind::Read;
+        let scores = select(vec![Column::Value(score.clone())]).distinct();
+        let typeql = r.typeql(&scores);
+        assert_eq!(typeql.matches("match").count(), 1, "{typeql}");
+        assert_eq!(
+            r.run(scores.clone(), read).await.unwrap()["rows"],
+            json!([["1"], ["2"]])
+        );
+        assert_eq!(r.run(scores.count(), read).await.unwrap()["value"], 2);
+        let sum = |step: &Step| step.reduce(vec![], vec![(Reducer::Sum, Some(score.clone()))]);
+        assert_eq!(
+            r.run(sum(&scores), read).await.unwrap()["rows"],
+            json!([["3"]])
+        );
+        let scored = p.and(p.has(attr("score")));
+        let raise = scored.set(vec![(
+            OwnsFactId::new(ty("person"), attr("score")).unwrap(),
+            Value::arith(
+                ArithOp::Add,
+                score.clone(),
+                Value::literal(CanonicalValue::Long(1)),
+            ),
+        )]);
+        let write = TransactionKind::Write;
+        assert_eq!(
+            r.run(sum(&raise), write).await.unwrap()["rows"],
+            json!([["3"]])
+        );
+        // Now B 2, C 3: the next raise groups by 2 and 3, before it writes.
+        let grouped = raise.reduce(vec![score.clone()], vec![(Reducer::Count, None)]);
+        let mut groups = r.run(grouped, write).await.unwrap()["rows"]
+            .as_array()
+            .unwrap()
+            .clone();
+        groups.sort_by_key(|row| row[0].as_str().unwrap().to_owned());
+        assert_eq!(json!(groups), json!([["2", "1"], ["3", "1"]]));
+    })
+    .await;
+}
+
+/// An optional column keeps its rows when another step follows its
+/// `select`: A, B and C are three rows, C's with its employee, so a count
+/// says 3 and `distinct` answers 3 rows with the employee still optional.
+/// Two sorts on the employee read both keys in its `try`, as one sort of
+/// two keys does: C has no nickname and stays a row. Named again by a later
+/// step, the employee is required there, as a later TypeQL match of it is:
+/// one row.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn step_an_optional_column_keeps_its_rows_before_another_step() {
+    use type_bridge_contract::{
+        migration_assertion::ValueComparator,
+        query_steps::{ResultColumn, StepResult, plan},
+    };
+    each_route(async |r| {
+        let p = Thing::subtypes(ty("person"));
+        let e = Thing::exact(ty("employee"));
+        let e = e.and(
+            e.field(attr("code"))
+                .compare(ValueComparator::Equal, &p.field(attr("code"))),
+        );
+        let read = TransactionKind::Read;
+        let rows = select(vec![Column::Model(p.clone()), Column::Optional(e.clone())]);
+        let employees = |answer: &Json| {
+            let rows = answer["rows"].as_array().unwrap();
+            (
+                rows.len(),
+                rows.iter().filter(|row| !row[1].is_null()).count(),
+            )
+        };
+        assert_eq!(employees(&r.run(rows.clone(), read).await.unwrap()), (3, 1));
+        assert_eq!(r.run(rows.count(), read).await.unwrap()["value"], 3);
+        let distinct = rows.distinct();
+        assert!(matches!(
+            &distinct.record().unwrap().result,
+            StepResult::Rows(columns)
+                if matches!(columns.as_slice(), [_, ResultColumn::Model { optional: true, .. }])
+        ));
+        assert_eq!(employees(&r.run(distinct, read).await.unwrap()), (3, 1));
+        let key = |name: &str| (e.field(attr(name)), OrderDirection::Ascending);
+        let two_sorts = rows.sort(vec![key("score")]).sort(vec![key("nick")]);
+        let one_sort = rows.sort(vec![key("score"), key("nick")]);
+        for sorted in [two_sorts, one_sort] {
+            let typeql = r.typeql(&sorted);
+            let rows_statement = typeql.split("\n\n").next().unwrap();
+            assert_eq!(rows_statement.matches("match").count(), 1, "{typeql}");
+            assert_eq!(employees(&r.run(sorted, read).await.unwrap()), (3, 1));
+        }
+        assert_eq!(
+            employees(&r.run(plan(&[rows, e.step()]), read).await.unwrap()).0,
+            1
+        );
+    })
+    .await;
+}
+
+/// After a `select` keeps a person, the person's rows still satisfy the
+/// conditions it was matched with. B has the tags 1 and 2, so the tagged
+/// persons are two rows of B; selecting B and naming it again with a score
+/// as well matches only the score, on B's row once: 1, as `match $p isa
+/// person, has tag $t; select $p; match $p has score $s;` counts. Matching
+/// the tag again would count 2.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn step_a_kept_thing_is_not_matched_on_its_conditions_again() {
+    use type_bridge_contract::query_steps::plan;
+    each_route(async |r| {
+        r.db.execute_raw(
+            r#"match $b isa person, has code "B"; insert $b has tag 1; $b has tag 2;"#,
+            TxType::Write,
+        )
+        .await
+        .unwrap();
+        let p = Thing::subtypes(ty("person"));
+        let tagged = p.and(p.has(attr("tag")));
+        let scored = tagged.and(p.has(attr("score")));
+        let read = TransactionKind::Read;
+        assert_eq!(
+            r.run(tagged.step().count(), read).await.unwrap()["value"],
+            2
+        );
+        let again = plan(&[
+            tagged.step(),
+            select(vec![Column::Model(p.clone())]),
+            scored.step(),
+        ])
+        .count();
+        let typeql = r.typeql(&again);
+        assert_eq!(typeql.matches("has tag").count(), 1, "{typeql}");
+        assert_eq!(r.run(again, read).await.unwrap()["value"], 1);
+    })
     .await;
 }

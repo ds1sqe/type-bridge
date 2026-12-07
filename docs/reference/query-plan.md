@@ -929,13 +929,18 @@ select $item; distinct;
 reduce $PlanCount = count;
 ```
 
-The count is 2 (3 without the `distinct`).
+The count is 2 (3 without the `distinct`). A value a `select` keeps is that
+binding afterwards: on the person family `select([score]).distinct()`
+answers 1 and 2, a count after it 2 and a sum 3, and no person is matched
+again.
 
 A handle that `select` or `delete` dropped and a later step names again
 is matched afresh there, as TypeQL binds the name anew. That later
 `match` runs on the rows left, each once: after `select([dearer])` the
 rows Mug, Coke, Coke are two rows to the match of `cheap`, which binds
-Pen and Mug again, so the count is 2 × 2 = 4.
+Pen and Mug again, so the count is 2 × 2 = 4. A thing the `select` kept
+still satisfies the conditions it was matched with: naming it again with a
+further condition matches only that one.
 
 <!-- rows-example: cheap-afresh -->
 ```rust
@@ -1346,20 +1351,26 @@ statement is refused with `query_plan_step_write_value`.
 
 A condition or a write value reads the value as stored where it is first
 used: before a write, the old value; first read after it, the written one.
-A value bound earlier (the same `Value` used again) keeps what it read. The
-answer's values are read after the last write.
+A value bound earlier (the same `Value` used again) keeps what it read,
+also as an answer column, a reducer input, a group key or a sort key: a sum
+of `score` after `set(score = score + 1)` adds the scores the set read, and
+a value a `select` kept is not read through its dropped owner again. An
+answer value not bound in scope is read after the last write.
 
 A select needs a required thing to supply its rows, either from a step,
 a model column, or a selected field whose owner is required.
 A column is a model, an optional model (TypeQL `try`, absent in rows
 where it does not match), a value or a collected list. An optional
 column's refinements of required things stay outside its `try`, and a
-thing the plan also requires is reported as required. A created thing is
+thing the plan also requires is reported as required. In a `select` that
+another step follows an optional column stays in its `try`; a later step
+that names its thing requires it there, as a later TypeQL `match` of it
+does. A created thing is
 there, not matched: an optional column of one is
 `query_plan_step_optional_created`.
 
-One trailing re-match supplies the answer's scalar columns, reducer inputs
-and collected members after the rows are fixed, including on a read without
+One trailing re-match supplies the answer's scalar columns and reducer
+inputs not bound in scope, and the collected members, after the rows are fixed, including on a read without
 a window and after the last write or its answer window. A field of a present
 owner is read directly when the schema or a mandatory condition guarantees
 it. An expression over guaranteed inputs is also direct. Other scalar reads
@@ -1388,15 +1399,16 @@ group after the window and writes have consumed their rows.
 A step's sort key is bound with `has` in the match where the sort is
 written, as a condition's value is: a thing without the field is not a row
 after that sort (`match $p isa person, has score $s; sort $s;`). A sort key
-that reads an optional column's thing is read in that column's `try`, so the
-row stays and an absent key sorts first ascending and last descending. Row
+that reads an optional column's thing is read in that column's `try`, in
+every sort before the answer's window, so the row stays and an absent key sorts first ascending and last descending. Row
 IIDs break ties after the authored keys. An optional model supplies its IID inside its own `try`.
 A limit counts rows even when that model is absent.
 
 A collected column (`Column::Collect(thing)`) gives each row of the other
 columns the distinct models of `thing` that match with it, in IID order,
 and an empty list when none does: it neither filters nor multiplies rows,
-so the window, `first` and `one` count the rows of the other columns. The
+so the window, `first`, `one`, a count and a `select` that another step
+follows see the rows of the other columns; only the answer reads it. The
 step records the window over the row's columns, then a later match with
 each collected thing (and what only its conditions reach) in a `try` of
 its own, then `select` of the row's columns and members, `distinct`:

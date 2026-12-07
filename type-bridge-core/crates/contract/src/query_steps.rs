@@ -414,9 +414,10 @@ pub enum Column {
     Value(Value),
     /// The distinct models of a thing that match with each row, in IID
     /// order; empty when none does. It neither filters nor multiplies
-    /// rows: a window, `first`, `one` and `count` count the rows of the
-    /// other columns. The thing, and what only its conditions reach, is
-    /// read by this column alone.
+    /// rows: a window, `first`, `one`, `count` and a [`select`] before
+    /// another step see the rows of the other columns, and only the answer
+    /// reads it. The thing, and what only its conditions reach, is read by
+    /// this column alone.
     Collect(Thing),
 }
 
@@ -599,7 +600,11 @@ impl Step {
         self.then(Some(Stage::Distinct), self.0.shape.clone())
     }
 
-    /// Order by single-valued terms, with row IIDs breaking ties. Absent values sort first ascending.
+    /// Order by single-valued terms, with row IIDs breaking ties. A key
+    /// binds its field with `has` where the sort is written, so a row whose
+    /// thing lacks it is not a row after the sort; a value already bound is
+    /// that binding. A key on an optional column's thing is read in its
+    /// `try` and keeps the row; there an absent key sorts first ascending.
     #[must_use]
     pub fn sort(&self, terms: Vec<(Value, OrderDirection)>) -> Self {
         self.then(Some(Stage::Sort(terms)), self.0.shape.clone())
@@ -968,8 +973,9 @@ pub const DEFAULT_ROWS: u64 = 100_000;
 struct Scope {
     /// Things declared here; a `not` or `or` keeps them to itself.
     things: Vec<usize>,
-    /// Conditions emitted here, by identity.
-    conditions: BTreeSet<usize>,
+    /// Conditions emitted here, by identity, with the thing whose
+    /// conditions they are.
+    conditions: BTreeMap<usize, usize>,
     local: bool,
 }
 
@@ -1001,6 +1007,8 @@ struct Flatten {
     closed: bool,
     /// The leading match's conditions are complete.
     conditions_ended: bool,
+    /// The thing whose conditions are being emitted.
+    owner: usize,
 }
 
 impl StepNode {
@@ -1178,6 +1186,7 @@ impl Flatten {
             deleted: Vec::new(),
             closed: false,
             conditions_ended: false,
+            owner: 0,
         }
     }
 
@@ -1188,6 +1197,12 @@ impl Flatten {
     /// A refinement matched, with its conditions, in the current scope.
     fn in_scope(&self, thing: &Thing) -> bool {
         self.things.contains_key(&identity(thing)) && self.refined.contains(&refinement(thing))
+    }
+
+    /// A value bound in scope: a later read of the same value is that
+    /// binding, and does not match its things again.
+    fn bound(&self, value: &Value) -> bool {
+        self.operands.contains_key(&value_key(value))
     }
 
     /// Before a pattern at the top level: after a write, window or `select`
@@ -1223,7 +1238,10 @@ impl Flatten {
         self.refined.retain(|(thing, _)| !dropped.contains(thing));
         let leading = &mut self.scopes[0];
         leading.things.retain(|thing| !dropped.contains(thing));
-        leading.conditions.clear();
+        // A kept thing's rows still satisfy its conditions.
+        leading
+            .conditions
+            .retain(|_, owner| !dropped.contains(owner));
     }
 
     /// Note a thing the statement mentions, in first-mention order; each
@@ -1638,7 +1656,7 @@ impl Flatten {
         if self
             .scopes
             .iter()
-            .any(|scope| scope.conditions.contains(&key))
+            .any(|scope| scope.conditions.contains_key(&key))
         {
             return Ok(());
         }
@@ -1646,7 +1664,7 @@ impl Flatten {
             .last_mut()
             .expect("the leading scope")
             .conditions
-            .insert(key);
+            .insert(key, self.owner);
         self.open();
         let fresh = std::mem::replace(&mut self.fresh, true);
         let emitted = self.condition(condition);
@@ -1680,10 +1698,13 @@ impl Flatten {
                 value?,
             );
         }
-        for condition in thing.conditions.iter() {
-            self.once(condition)?;
-        }
-        Ok(())
+        let owner = std::mem::replace(&mut self.owner, identity(thing));
+        let emitted = thing
+            .conditions
+            .iter()
+            .try_for_each(|condition| self.once(condition));
+        self.owner = owner;
+        emitted
     }
 
     fn columns(
@@ -1849,9 +1870,11 @@ impl Step {
             .filter(|thing| matches!(thing.root.as_ref(), Root::Matched { .. }))
             .collect();
         // The answer's things join where its `select` is written, else
-        // after the last stage.
-        // A sort neither filters nor repeats rows, so the answer joins
-        // before the sorts just ahead of it, which then order its rows.
+        // after the last stage, but before the sorts just ahead of it: a
+        // sort's key binding and the answer's match are both patterns on
+        // the same rows, so the order they apply in gives the same rows,
+        // and the sorts then order the answer's (a later match would not
+        // keep their order).
         let mut answer = node.answer_select.unwrap_or(node.stages.len());
         while answer > 0 && matches!(node.stages[answer - 1], Stage::Sort(_) | Stage::Match(_)) {
             answer -= 1;
@@ -1869,10 +1892,17 @@ impl Step {
                     .flatten()
                     .collect();
                 flatten.join(&ahead)?;
-                let next = node.stages[index..]
+                // Only windows follow: every sort key on an optional
+                // column's thing is read in its `try`.
+                let keys: Vec<Value> = node.stages[index..]
                     .iter()
-                    .find(|stage| !matches!(stage, Stage::Match(_) | Stage::Select(_)));
-                flatten.join_answer(node, writes, next)?;
+                    .filter_map(|stage| match stage {
+                        Stage::Sort(terms) => Some(terms.iter().map(|(value, _)| value.clone())),
+                        _ => None,
+                    })
+                    .flatten()
+                    .collect();
+                flatten.join_answer(node, writes, &keys)?;
             }
             if node.answer_select == Some(index) {
                 continue;
@@ -1883,15 +1913,17 @@ impl Step {
                 Stage::Select(columns) => {
                     for column in columns {
                         match column {
-                            Column::Model(thing)
-                            | Column::Optional(thing)
-                            | Column::Collect(thing) => things.push(thing.clone()),
-                            Column::Value(value) => owners(value, &mut things),
+                            Column::Model(thing) => things.push(thing.clone()),
+                            Column::Value(value) if !flatten.bound(value) => {
+                                owners(value, &mut things);
+                            }
+                            // Matched in its `try` below, or by the answer.
+                            Column::Optional(_) | Column::Collect(_) | Column::Value(_) => {}
                         }
                     }
                 }
                 Stage::Sort(terms) => {
-                    for (value, _) in terms {
+                    for (value, _) in terms.iter().filter(|(value, _)| !flatten.bound(value)) {
                         // An optional column's thing keeps its `try`.
                         visit_owners(value, &mut |owner, _| {
                             if !node.shape.optional_models().any(|t| t.same(owner)) {
@@ -1909,17 +1941,29 @@ impl Step {
             match stage {
                 Stage::Match(_) => {}
                 Stage::Select(columns) => {
+                    // Optional and collected columns keep rows; they make none.
+                    if flatten.things.is_empty() && flatten.operands.is_empty() {
+                        let code = ErrorCode::QUERY_PLAN_STEP_REQUIRED_THING;
+                        return Err(Diagnostic::new(code, code.message()));
+                    }
                     let mut selected = Vec::with_capacity(columns.len());
                     for column in columns {
-                        selected.push(match column {
-                            Column::Model(thing)
-                            | Column::Optional(thing)
-                            | Column::Collect(thing) => flatten.thing(thing)?,
-                            Column::Value(value) => binding_of(
+                        match column {
+                            Column::Model(thing) => selected.push(flatten.thing(thing)?),
+                            Column::Optional(thing) => {
+                                if !flatten.things.contains_key(&identity(thing)) {
+                                    flatten.optional(thing, &[])?;
+                                }
+                                selected.push(flatten.thing(thing)?);
+                            }
+                            Column::Value(value) => selected.push(binding_of(
                                 flatten.operand(value)?,
                                 "a selected value must read a thing",
-                            )?,
-                        });
+                            )?),
+                            // Read after the answer's window: rows are the
+                            // other columns'.
+                            Column::Collect(_) => {}
+                        }
                     }
                     flatten.builder.select(selected.clone());
                     flatten.drop_things(|binding| selected.contains(&binding));
@@ -2006,7 +2050,7 @@ impl Step {
             }
         }
         if answer == node.stages.len() {
-            flatten.join_answer(node, writes, None)?;
+            flatten.join_answer(node, writes, &[])?;
         }
         // A collected thing matched outside its column is read elsewhere.
         if let Shape::Rows(columns) = &node.shape
@@ -2198,7 +2242,6 @@ impl Flatten {
 struct Reads {
     things: Vec<Thing>,
     values: Vec<(Value, FieldRead)>,
-    literals: Vec<(Option<Thing>, OwnsFactId, Value)>,
 }
 
 impl Reads {
@@ -2244,13 +2287,9 @@ impl Reads {
         reads
     }
 
-    fn fields(&mut self, owner: Option<&Thing>, fields: &[(OwnsFactId, Value)]) {
-        for (field, value) in fields {
+    fn fields(&mut self, fields: &[(OwnsFactId, Value)]) {
+        for (_, value) in fields {
             self.values.push((value.clone(), FieldRead::Required));
-            if matches!(value.0.as_ref(), ValueNode::Literal(_)) {
-                self.literals
-                    .push((owner.cloned(), field.clone(), value.clone()));
-            }
         }
     }
 
@@ -2264,13 +2303,13 @@ impl Reads {
             ),
             Stage::Set(thing, fields) => {
                 reads.things.push(thing.clone());
-                reads.fields(Some(thing), fields);
+                reads.fields(fields);
             }
             Stage::Unset(thing, _) | Stage::Delete(thing) => reads.things.push(thing.clone()),
             Stage::Create {
                 fields, players, ..
             } => {
-                reads.fields(None, fields);
+                reads.fields(fields);
                 reads
                     .things
                     .extend(players.iter().map(|(_, thing)| thing.clone()));
@@ -2403,6 +2442,18 @@ impl Flatten {
 
     fn emit(&mut self, pending: &[Thing]) -> Result<(), Diagnostic> {
         for thing in pending {
+            // An optional column's thing that a later step names is
+            // required there, as a later TypeQL `match` of it is.
+            if let Root::Matched {
+                type_id, subtypes, ..
+            } = thing.root.as_ref()
+                && self.depth() == 0
+                && self.in_try.remove(&identity(thing))
+            {
+                let binding = self.things[&identity(thing)];
+                self.open();
+                self.builder.isa(binding, type_id.clone(), *subtypes);
+            }
             let created = matches!(thing.root.as_ref(), Root::Created { .. });
             if !created || self.things.contains_key(&identity(thing)) {
                 self.emit_conditions(thing)?;
@@ -2418,12 +2469,12 @@ impl Flatten {
     }
 
     /// Match the answer's things, its optional columns in their `try`
-    /// blocks with the sort keys of `next` that read them, and its crosses.
+    /// blocks with the sort `keys` that read them, and its crosses.
     fn join_answer(
         &mut self,
         node: &StepNode,
         writes: bool,
-        next: Option<&Stage>,
+        keys: &[Value],
     ) -> Result<(), Diagnostic> {
         let mut optional: Vec<Thing> = node.shape.optional_models().cloned().collect();
         // A counted or reduced write's thing is the written one: after its
@@ -2437,7 +2488,7 @@ impl Flatten {
             })
             .collect();
         let reads = Reads::result(&node.shape);
-        for value in reads.values() {
+        for value in reads.values().filter(|value| !self.bound(value)) {
             visit_owners(value, &mut |owner, _| {
                 if !optional.iter().any(|thing| thing.same(owner)) {
                     things.push(owner.clone());
@@ -2446,6 +2497,7 @@ impl Flatten {
         }
         if things.is_empty()
             && self.things.is_empty()
+            && self.operands.is_empty()
             && !writes
             && node
                 .stages
@@ -2465,7 +2517,8 @@ impl Flatten {
         let joining: Vec<Thing> = optional
             .iter()
             .filter(|thing| {
-                self.things.contains_key(&identity(thing))
+                (self.things.contains_key(&identity(thing))
+                    && !self.in_try.contains(&identity(thing)))
                     || pending.iter().any(|seen| seen.same(thing))
             })
             .cloned()
@@ -2480,36 +2533,8 @@ impl Flatten {
         // their conditions outside, and a thing the plan also requires is
         // required.
         optional.retain(|thing| !self.things.contains_key(&identity(thing)));
-        let keys: Vec<Value> = match next {
-            Some(Stage::Sort(terms)) => terms.iter().map(|(value, _)| value.clone()).collect(),
-            _ => vec![],
-        };
         for thing in &optional {
-            let mut inner = Vec::new();
-            self.mention(thing, &mut inner);
-            self.settle(&mut inner, &|flatten, thing| {
-                flatten.things.contains_key(&thing)
-            });
-            for other in &inner {
-                if !other.same(thing) && self.things.contains_key(&identity(other)) {
-                    self.emit_conditions(other)?;
-                }
-            }
-            self.nested(PlanBuilder::optional, false);
-            for other in &inner {
-                if matches!(other.root.as_ref(), Root::Matched { .. }) {
-                    self.emit_conditions(other)?;
-                }
-            }
-            for value in &keys {
-                let mut read = Vec::new();
-                owners(value, &mut read);
-                if read.iter().any(|owner| owner.same(thing)) {
-                    self.read_operand(value, FieldRead::Scalar)?;
-                }
-            }
-            self.end();
-            self.in_try.insert(identity(thing));
+            self.optional(thing, keys)?;
         }
         // A cross's things are its step's columns, matched where it is.
         for (left, right) in &node.crosses {
@@ -2520,6 +2545,37 @@ impl Flatten {
                 self.builder.cross(*left, *right);
             }
         }
+        Ok(())
+    }
+
+    /// Match an optional column's `thing` in a `try`, with what only its
+    /// conditions mention and the sort `keys` that read it.
+    fn optional(&mut self, thing: &Thing, keys: &[Value]) -> Result<(), Diagnostic> {
+        let mut inner = Vec::new();
+        self.mention(thing, &mut inner);
+        self.settle(&mut inner, &|flatten, thing| {
+            flatten.things.contains_key(&thing)
+        });
+        for other in &inner {
+            if !other.same(thing) && self.things.contains_key(&identity(other)) {
+                self.emit_conditions(other)?;
+            }
+        }
+        self.nested(PlanBuilder::optional, false);
+        for other in &inner {
+            if matches!(other.root.as_ref(), Root::Matched { .. }) {
+                self.emit_conditions(other)?;
+            }
+        }
+        for value in keys {
+            let mut read = Vec::new();
+            owners(value, &mut read);
+            if read.iter().any(|owner| owner.same(thing)) {
+                self.read_operand(value, FieldRead::Scalar)?;
+            }
+        }
+        self.end();
+        self.in_try.insert(identity(thing));
         Ok(())
     }
 
@@ -2567,9 +2623,9 @@ impl Flatten {
         {
             return Ok(());
         }
-        self.builder.rematch();
-        self.closed = false;
-        self.operands.clear();
+        // A value bound in scope is that binding; any other is read in a
+        // new match after the window.
+        self.closed = true;
         for (value, usage) in reads.values {
             self.read_operand(&value, usage)?;
         }

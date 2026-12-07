@@ -1459,6 +1459,119 @@ fn select_and_distinct_are_recorded_where_they_are_written() {
     );
 }
 
+/// A value bound in scope is that binding wherever it is read again: an
+/// answer column, a reduce input or a sort key after a `select` or a write
+/// reads it as first read, and matches no thing again.
+#[test]
+fn a_value_in_scope_is_read_as_it_was_bound() {
+    let account = Thing::exact(entity("account"));
+    let score = account.field(attribute("score"));
+    let scores = select(vec![Column::Value(score.clone())]).distinct();
+    assert_eq!(
+        stage_kinds(&build(&scores)),
+        ["match", "select", "distinct", "sort", "limit"]
+    );
+    assert_eq!(
+        stage_kinds(&build(&scores.count())),
+        ["match", "select", "distinct"]
+    );
+    assert_eq!(
+        stage_kinds(&build(
+            &scores.sort(vec![(score.clone(), OrderDirection::Ascending)])
+        )),
+        ["match", "select", "distinct", "sort", "limit"]
+    );
+    // The sum after a raise adds the scores the raise read.
+    let scored = account.and(account.has(attribute("score")));
+    let raise = scored.set(vec![(
+        field("score"),
+        Value::arith(ArithOp::Add, score.clone(), long(1)),
+    )]);
+    let summed = build(&raise.reduce(vec![], vec![(Reducer::Sum, Some(score.clone()))]));
+    assert_eq!(stage_kinds(&summed), ["match", "update", "reduce"]);
+    let grouped = build(&raise.reduce(vec![score], vec![(Reducer::Count, None)]));
+    assert_eq!(stage_kinds(&grouped), ["match", "update", "reduce"]);
+}
+
+/// An optional column in a `select` that another step follows stays in its
+/// `try`, and a collected column is not matched there: a count or
+/// `distinct` after it sees the rows of the other columns.
+#[test]
+fn optional_and_collected_columns_before_another_step_keep_the_rows() {
+    let (account, purchase) = account_purchases();
+    let optional = select(vec![
+        Column::Model(account.clone()),
+        Column::Optional(purchase.clone()),
+    ]);
+    let counted = build(&optional.count());
+    assert_eq!(stage_kinds(&counted), ["match", "select"]);
+    let tries = |plan: &QueryPlan| {
+        patterns(plan)
+            .iter()
+            .filter(|(_, pattern)| matches!(pattern, QueryPattern::Try { .. }))
+            .count()
+    };
+    assert_eq!(tries(&counted), 1);
+    let distinct = optional.distinct().record().unwrap();
+    assert!(
+        matches!(&distinct.result, StepResult::Rows(columns) if matches!(
+            columns.as_slice(),
+            [_, ResultColumn::Model { optional: true, .. }]
+        )),
+        "{:?}",
+        distinct.result
+    );
+    let collected = select(vec![Column::Model(account), Column::Collect(purchase)]);
+    let counted = build(&collected.count());
+    assert_eq!(stage_kinds(&counted), ["match", "select"]);
+    assert_eq!(stage_bindings(&counted.pipeline()[1]).len(), 1);
+    assert!(!links_role(&counted, "buyer"));
+    // Nothing else makes rows: refused as before.
+    let only = select(vec![Column::Optional(Thing::exact(purchase_type()))]);
+    assert_eq!(refusal(&only.count()), "query_plan_step_required_thing");
+}
+
+/// Two sorts on an optional column's thing read both keys in its `try`,
+/// as two keys of one sort do: no later match drops a row.
+#[test]
+fn two_sorts_on_an_optional_thing_read_their_keys_in_its_try() {
+    let (account, purchase) = account_purchases();
+    let id = || purchase.field(attribute("purchase-id"));
+    let rows = select(vec![
+        Column::Model(account),
+        Column::Optional(purchase.clone()),
+    ]);
+    let two = build(
+        &rows
+            .sort(vec![(id(), OrderDirection::Ascending)])
+            .sort(vec![(id(), OrderDirection::Descending)]),
+    );
+    assert_eq!(stage_kinds(&two), ["match", "sort", "sort", "limit"]);
+}
+
+/// After a `select`, a kept thing's rows still satisfy its conditions: a
+/// new refinement named later adds only its own, and a multi-valued field
+/// its first refinement bound does not multiply the rows again.
+#[test]
+fn a_kept_things_conditions_are_not_emitted_again() {
+    let account = Thing::exact(entity("account"));
+    let scored = account.and(account.has(attribute("score")));
+    let keyed = scored.and(account.has(attribute("id")));
+    let statement = build(
+        &plan(&[
+            scored.step(),
+            select(vec![Column::Model(account.clone())]),
+            keyed.step(),
+        ])
+        .count(),
+    );
+    assert_eq!(stage_kinds(&statement), ["match", "select", "match"]);
+    let Stage::Match { patterns } = &statement.pipeline()[2] else {
+        panic!("a later match")
+    };
+    assert_eq!(patterns.len(), 1, "{patterns:?}");
+}
+
 #[test]
 fn an_insert_of_created_players_only_answers_its_rows() {
     let (account, new_account) = insert(
