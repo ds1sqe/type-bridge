@@ -82,6 +82,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             Charge
                 | CopyBuyerStock
                 | SetBuyerBalance
+                | BalanceFromReadStock
                 | IncrementBuyerStock { .. }
                 | CopyStockToBalance
                 | Purchase
@@ -132,6 +133,8 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
     }
     let mut last = a.clone();
     let mut key = "item-id";
+    // The first write's stock read, which `BalanceFromReadStock` uses again.
+    let first_stock = a.field(attr("stock"));
     for (i, op) in c.ops.iter().enumerate() {
         let val = |r| match r {
             Read::Literal => number(70 + i as i64),
@@ -149,7 +152,11 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
                 } else {
                     ArithOp::Sub
                 },
-                a.field(attr("stock")),
+                if i == 0 {
+                    first_stock.clone()
+                } else {
+                    a.field(attr("stock"))
+                },
                 number(1),
             ),
         };
@@ -228,6 +235,11 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
                     "item-id",
                 )
             }
+            BalanceFromReadStock => (
+                b.set(vec![(owns("buyer", "balance"), first_stock.clone())]),
+                b.clone(),
+                "buyer-id",
+            ),
             CopyStockToBalance => (
                 b.set(vec![(owns("buyer", "balance"), b.field(attr("stock")))]),
                 b.clone(),
@@ -404,6 +416,10 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             }
         };
     }
+    if c.end == End::OptionalPriceOrder {
+        return select(vec![Column::Model(b.clone()), Column::Optional(a.clone())])
+            .sort(vec![(a.field(attr("price")), OrderDirection::Ascending)]);
+    }
     if c.ops.is_empty() && c.window != Window::Price {
         last = b.clone();
         key = "stock";
@@ -445,6 +461,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             .limit(1),
         End::UnsortedCount => a.step().offset(1).limit(1).count(),
         End::OptionalModel => select(vec![Column::Optional(last)]),
+        End::OptionalPriceOrder => unreachable!("handled above"),
         End::StockColumn => select(vec![Column::Value(last.field(attr("stock")))]),
         End::MixedStock => plan(&[
             s,

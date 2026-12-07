@@ -75,6 +75,9 @@ pub enum Value {
     Sum(Field, Field),
     Sub(Field, Field),
     Bonus(Var),
+    /// The same `Value` an earlier write read, used again: the binding
+    /// made in the match before write `.1`, not a new read.
+    Kept(Field, usize),
 }
 impl Value {
     // None means the function body, rather than its operands, determines the reads.
@@ -82,7 +85,7 @@ impl Value {
         Some(match self {
             Self::Bonus(_) => return None,
             Self::Literal(_) => vec![],
-            Self::Field(f) | Self::Add(f, _) => vec![f],
+            Self::Field(f) | Self::Add(f, _) | Self::Kept(f, _) => vec![f],
             Self::Sum(a, b) | Self::Sub(a, b) => vec![a, b],
         })
     }
@@ -258,6 +261,9 @@ pub struct Statement {
     pub before: Slice,
     pub after: Slice,
     pub answer: Answer,
+    /// Things only an optional column reads: each row takes every match,
+    /// or keeps the row without one.
+    pub optional: BTreeSet<Var>,
 }
 impl Case {
     pub fn describe(&self) -> Statement {
@@ -304,6 +310,7 @@ impl Case {
                     Write::Set(balance, field(bstock))
                 }
                 Op::SetBuyerBalance => Write::Set(balance, Value::Literal(7)),
+                Op::BalanceFromReadStock => Write::Set(balance, Value::Kept(stock, 0)),
                 Op::CopyBuyerStock | Op::CopyStockToBalance => Write::Set(balance, field(bstock)),
                 Op::IncrementBuyerStock { require_stock } => {
                     if require_stock {
@@ -446,6 +453,10 @@ impl Case {
             End::Models | End::Select | End::First | End::One => cols(last),
             End::SelectItem => cols(Item),
             End::OptionalModel => Answer::Columns(vec![Column::Optional(last)]),
+            End::OptionalPriceOrder => {
+                after.sort.push((field(price), false));
+                Answer::Columns(vec![Column::Model(Buyer), Column::Optional(Item)])
+            }
             End::Pair => Answer::Columns(vec![Column::Model(last), Column::Model(Item)]),
             End::Count => Answer::Count,
             End::BonusCondition => {
@@ -639,7 +650,17 @@ impl Case {
                 break resolved;
             }
         };
-        let sources = mentions.iter().map(|m| m.1).collect();
+        let sources: BTreeSet<_> = mentions.iter().map(|m| m.1).collect();
+        let optional = match &answer {
+            Answer::Columns(cols) => cols
+                .iter()
+                .filter_map(|c| match c {
+                    Column::Optional(v) if !sources.contains(v) => Some(*v),
+                    _ => None,
+                })
+                .collect(),
+            _ => BTreeSet::new(),
+        };
         Statement {
             writes,
             conditions,
@@ -648,6 +669,7 @@ impl Case {
             before,
             after,
             answer,
+            optional,
         }
     }
 }

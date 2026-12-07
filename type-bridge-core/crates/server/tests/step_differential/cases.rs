@@ -31,6 +31,9 @@ pub enum Op {
     CopyIdToPrice,
     ConditionalPrice,
     SetBuyerBalance,
+    /// Set the buyer's balance to the item stock the first write read,
+    /// with the same `Value`.
+    BalanceFromReadStock,
     StockFromAbstractBalance,
     StockWithEitherGuard,
     StockWithNegatedGuard,
@@ -62,6 +65,8 @@ pub enum Window {
 #[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum End {
     OptionalModel,
+    /// The buyers with an optional item, sorted by the item's price.
+    OptionalPriceOrder,
     Models,
     Select,
     SelectItem,
@@ -165,6 +170,16 @@ pub fn cases(n: usize) -> Vec<Case> {
         Witness("deleted-owner-answer", &[Delete], (Key, All), Option::None, None, Sum),
         Witness("write-group-optional", &[SetBuyerBalance], (All, All), Option::None, None, GroupStock),
         Witness("condition-after-write", &[Set(Literal), ConditionalPrice], (Key, All), Option::None, None, Count),
+        // Two buyers by two priced items are four rows; the charge leaves
+        // them, the delete drops the items, and the match that reads the
+        // balance for the note sees each buyer's rows once: two notes.
+        Witness("match-after-delete-sees-each-row-once", &[Charge, Delete, Insert(Other)], (All, All), Option::None, None, Count),
+        // Item 1's stock (10) is raised to 11; the buyer's balance takes
+        // the same `Value` the raise read, so 10, not 11.
+        Witness("value-kept-across-a-write", &[Set(Increment), BalanceFromReadStock], (Key, Key), Option::None, None, Count),
+        // Item 3 has no price; it is read in the optional column's `try`,
+        // so its rows stay: two buyers by three items.
+        Witness("sort-key-of-an-optional-column", &[], (All, All), Option::None, None, OptionalPriceOrder),
         Witness("multi-write-nullable-set", &[SetBuyerBalance, IncrementBuyerStock { require_stock: false }], (All, All), Option::None, None, Count),
         Witness("multi-write-stock-required", &[SetBuyerBalance, IncrementBuyerStock { require_stock: true }], (All, All), Option::None, None, Count),
         Witness("unguarded-insert-beside-set", &[Set(Literal), Insert(Own)], (All, All), Option::None, None, Count),

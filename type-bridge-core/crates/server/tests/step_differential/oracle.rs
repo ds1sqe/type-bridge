@@ -178,39 +178,77 @@ fn scalar(db: &Db, c: &Case, row: &Row, v: Value) -> Option<i64> {
     let get = |f| values(db, c, row, f).first().copied();
     Some(match v {
         Value::Literal(n) => n,
-        Value::Field(f) => get(f)?,
+        Value::Field(f) | Value::Kept(f, _) => get(f)?,
         Value::Add(f, n) => get(f)? + n,
         Value::Sum(a, b) => get(a)? + get(b)?,
         Value::Sub(a, b) => get(a)? - get(b)?,
         Value::Bonus(owner) => get(owner.field("stock"))? + 1,
     })
 }
+/// The fields the statement reads from `v`: a match binds each as a
+/// value, which stays in the row after `v` is deleted.
+fn read_fields(s: &Statement, v: Var) -> BTreeSet<&'static str> {
+    let conditions = s.conditions.iter().flat_map(|(_, cond)| cond.fields());
+    let values = s
+        .writes
+        .iter()
+        .filter_map(Write::value)
+        .chain(s.before.values())
+        .flat_map(|v| v.input_fields().unwrap_or_default());
+    conditions
+        .chain(values)
+        .filter(|f| f.0 == v)
+        .map(|f| f.1)
+        .collect()
+}
 /// Join the sources mentioned at `slot` that are not in scope, then keep
 /// the rows the slot's conditions hold for, on the database as it is.
+/// `reads` says the slot's match also binds a value read afresh there.
+#[allow(clippy::too_many_arguments)]
 fn join(
     c: &Case,
     s: &Statement,
     db: &Db,
+    deleted: &BTreeMap<usize, Model>,
     slot: usize,
+    reads: bool,
     scope: &mut BTreeSet<Var>,
     rows: &mut Vec<Row>,
 ) {
-    for &(_, v) in s.mentions.iter().filter(|m| m.0 == slot) {
-        if matches!(v, Var::Created(..)) || !scope.insert(v) {
-            continue;
-        }
-        // A match after a delete sees the rows without the deleted thing:
-        // rows equal on what is left are one row (measured on 3.16).
-        if rows
-            .iter()
-            .any(|r| r.keys().any(|k| !scope.contains(k) || *k == v))
-        {
-            let mut seen = BTreeSet::new();
-            rows.retain_mut(|r| {
-                r.retain(|k, _| scope.contains(k) && *k != v);
-                seen.insert(r.clone())
-            });
-        }
+    let fresh: Vec<Var> = s
+        .mentions
+        .iter()
+        .filter(|m| m.0 == slot && !matches!(m.1, Var::Created(..)) && !scope.contains(&m.1))
+        .map(|m| m.1)
+        .collect();
+    let conditions = s.conditions.iter().any(|(at, _)| *at == slot);
+    // TypeDB's rule: a `match` stage sees each distinct incoming row once
+    // (measured on 3.16: three persons by two items, `delete $i;` and a
+    // count is 6, with `match $q isa company;` after the delete 3; after
+    // `select $p` the same). Rows are distinct on their things until a
+    // delete drops one; what the statement read from the deleted thing
+    // stays in the row as values, and a window's row IIDs keep it apart.
+    if slot > 0 && (!fresh.is_empty() || conditions || reads) {
+        let windowed = !s.before.sort.is_empty();
+        let mut seen = BTreeSet::new();
+        rows.retain(|r| {
+            let key: Vec<_> = r
+                .iter()
+                .map(|(&k, &i)| {
+                    if scope.contains(&k) || windowed {
+                        (k, Ok(i))
+                    } else {
+                        let m = deleted.get(&i).expect("a dropped thing is deleted");
+                        let read = read_fields(s, k).into_iter().map(|f| numbers(m, f));
+                        (k, Err(read.collect::<Vec<_>>()))
+                    }
+                })
+                .collect();
+            seen.insert(key)
+        });
+    }
+    for v in fresh {
+        scope.insert(v);
         *rows = std::mem::take(rows)
             .into_iter()
             .flat_map(|r| {
@@ -256,10 +294,23 @@ fn join(
             })
     });
 }
-fn window<'a>(rows: &mut Vec<Row>, s: &Slice, db: &Db, c: &Case, iid: &impl Fn(&Model) -> &'a str) {
+fn window<'a>(
+    rows: &mut Vec<Row>,
+    s: &Slice,
+    optional: &BTreeSet<Var>,
+    db: &Db,
+    c: &Case,
+    iid: &impl Fn(&Model) -> &'a str,
+) {
     if !s.sort.is_empty() {
         // A sort binds its keys with `has`: a row without one drops out.
-        rows.retain(|r| s.sort.iter().all(|&(v, _)| scalar(db, c, r, v).is_some()));
+        // A key on an optional column's thing is read in that column's
+        // `try`: the row stays, and an absent key sorts first ascending.
+        rows.retain(|r| {
+            s.sort.iter().all(|&(v, _)| {
+                v.owners().iter().any(|o| optional.contains(o)) || scalar(db, c, r, v).is_some()
+            })
+        });
         rows.sort_by(|a, b| {
             for &(v, desc) in &s.sort {
                 let ord = scalar(db, c, a, v).cmp(&scalar(db, c, b, v));
@@ -291,28 +342,42 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
     let mut db: Db = initial.iter().cloned().map(Some).collect();
     let mut rows = vec![Row::new()];
     let mut scope = BTreeSet::new();
-    join(c, &s, &db, 0, &mut scope, &mut rows);
+    let mut deleted = BTreeMap::new();
+    join(c, &s, &db, &deleted, 0, false, &mut scope, &mut rows);
     // A window between writes is the statement's `before` slice, placed
     // after its first write.
     let between = c.window == Window::Between;
     if !between {
-        window(&mut rows, &s.before, &db, c, &iid);
+        window(&mut rows, &s.before, &s.optional, &db, c, &iid);
     }
-    let mut deleted = BTreeMap::new();
+    // The database as each write's match read it.
+    let mut matched: Vec<Db> = Vec::new();
     for (i, w) in s.writes.iter().enumerate() {
-        join(c, &s, &db, i + 1, &mut scope, &mut rows);
-        // A write value is bound in the match before the write, as
-        // TypeQL's `has`: it reads the database as the earlier writes left
-        // it, and a row whose thing lacks the field is not a row.
-        rows.retain(|r| w.value().is_none_or(|v| scalar(&db, c, r, v).is_some()));
+        // A value read afresh opens a match before the write; a literal
+        // or a value bound earlier does not.
+        let reads = w.value().is_some_and(|v| match v {
+            Value::Kept(..) => false,
+            v => v.input_fields().is_none_or(|f| !f.is_empty()),
+        });
+        join(c, &s, &db, &deleted, i + 1, reads, &mut scope, &mut rows);
+        matched.push(db.clone());
+        // A write value read afresh is bound in the match before the
+        // write, as TypeQL's `has`: it reads the database as the earlier
+        // writes left it, and a row whose thing lacks the field is not a
+        // row. The same `Value` used again is the binding it was first read
+        // as, before the writes after it.
+        let read = match w.value() {
+            Some(Value::Kept(_, at)) => &matched[at],
+            _ => &matched[i],
+        };
+        rows.retain(|r| w.value().is_none_or(|v| scalar(read, c, r, v).is_some()));
         // A put finds what was there before its stage, not what the same
         // stage put for an earlier row.
         let staged = db.clone();
-        let bound = db.clone();
         for r in &mut rows {
             let val = w
                 .value()
-                .map(|v| scalar(&bound, c, r, v).expect("bound write input"));
+                .map(|v| scalar(read, c, r, v).expect("bound write input"));
             let put = matches!(w, Write::Create { put: true, .. });
             match w {
                 Write::Set(f, _) | Write::Clear(f) => match (db[r[&f.0]].as_mut().unwrap(), f.1) {
@@ -398,7 +463,7 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
             _ => {}
         }
         if between && i == 0 {
-            window(&mut rows, &s.before, &db, c, &iid);
+            window(&mut rows, &s.before, &s.optional, &db, c, &iid);
         }
     }
     // Two sales with one ticket break its key: TypeDB fails the put.
@@ -415,9 +480,37 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
             committed: false,
         });
     }
-    join(c, &s, &db, s.writes.len() + 1, &mut scope, &mut rows);
-    window(&mut rows, &s.after, &db, c, &iid);
-    join(c, &s, &db, s.writes.len() + 2, &mut scope, &mut rows);
+    // The answer's match reads its values and sort keys afresh.
+    let reads = s
+        .answer
+        .values()
+        .into_iter()
+        .chain(s.after.values())
+        .any(|v| v.input_fields().is_none_or(|f| !f.is_empty()))
+        || matches!(&s.answer, spec::Answer::Reduce(groups, _) if !groups.is_empty());
+    let w = s.writes.len();
+    join(c, &s, &db, &deleted, w + 1, reads, &mut scope, &mut rows);
+    for &v in &s.optional {
+        rows = rows
+            .into_iter()
+            .flat_map(|r| {
+                let found: Vec<_> = candidates(&db, c, v).collect();
+                if found.is_empty() {
+                    return vec![r];
+                }
+                found
+                    .into_iter()
+                    .map(|i| {
+                        let mut r = r.clone();
+                        r.insert(v, i);
+                        r
+                    })
+                    .collect()
+            })
+            .collect();
+    }
+    window(&mut rows, &s.after, &s.optional, &db, c, &iid);
+    join(c, &s, &db, &deleted, w + 2, false, &mut scope, &mut rows);
     if c.end == End::One && rows.len() != 1 {
         return Decision::Run(Observation {
             state: initial,
@@ -436,16 +529,28 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
         spec::Answer::Exists => Answer::Exists(!rows.is_empty()),
         spec::Answer::Columns(cols) => {
             let model = |r: &Row, v| {
-                let i = r[&v];
+                let i = *r
+                    .get(&v)
+                    .expect("an absent optional model has no oracle cell");
                 (
                     deleted.get(&i).or(db[i].as_ref()).unwrap().clone(),
                     deleted.contains_key(&i),
                 )
             };
-            if cols.iter().all(|c| matches!(c, Column::Model(_))) {
+            if cols
+                .iter()
+                .all(|c| matches!(c, Column::Model(_) | Column::Optional(_)))
+            {
+                let vars: Vec<Var> = cols
+                    .iter()
+                    .filter_map(|c| match c {
+                        Column::Model(v) | Column::Optional(v) => Some(*v),
+                        Column::Value(_) => None,
+                    })
+                    .collect();
                 let mut result: Vec<_> = rows
                     .iter()
-                    .map(|r| s.answer.models().iter().map(|&v| model(r, v)).collect())
+                    .map(|r| vars.iter().map(|&v| model(r, v)).collect())
                     .collect();
                 result.sort();
                 Answer::Models(result)
