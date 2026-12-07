@@ -1559,6 +1559,8 @@ def run_shop_scenarios(
             )
             continue
         runnable = [sdk for sdk in programs if f"{sdk}.statement" not in story.get("waiting", {})]
+        if not runnable:
+            continue
         with writes_fixture(case, "scenarios", settings) as fixture:
             for sdk in runnable:
                 command, cwd, extra = programs[sdk]

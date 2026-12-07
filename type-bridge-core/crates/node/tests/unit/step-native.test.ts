@@ -118,7 +118,7 @@ function purchaseSteps(order: string): Step {
   return native.stepPlan([take, charge, record]);
 }
 
-/** The same purchase recorded call by call: each comparison reads its own field, and the writes share theirs. */
+/** The purchase as native steps, take, charge, record, lowers to one statement whose stages follow the steps. */
 test("the purchase as native steps runs its stages in order and explains offline", () => {
   const program = native.NodeStepProgram.withAuthority(authority, purchaseSteps("O1").count());
   assert.equal(program.planBytes().length, 1);

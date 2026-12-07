@@ -67,3 +67,21 @@ def drops_unstocked_items(_actor: str):
     item = Item.all()
     listing = Listing.all()
     return item.where(~(listing.product == item)).delete()
+
+
+def lists_each_drink_dearer_than_a_cheap_one(store: str):
+    # One row per pair (dearer, cheap): the insert runs once per row.
+    cheap = Drink.where(Drink.price < 10)
+    dearer = Drink.where(Drink.price > cheap.price)
+    return Listing.insert(stock=0, product=dearer, seller=Store.get(store))
+
+
+def puts_a_coke_listing(store: str):
+    return Listing.put(stock=0, product=Drink.get("coke"), seller=Store.get(store))
+
+
+def gives_the_first_customer_a_bonus(_store: str):
+    # The sort key binds the opening date: an account without one is not a row.
+    account = Account.all()
+    first = account.sort(account.opened_at).limit(1)
+    return first.set(balance=first.balance + 5)

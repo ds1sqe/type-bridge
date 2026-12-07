@@ -233,6 +233,9 @@ TOGETHER = "danial_and_jack_buy_at_the_same_moment"
 LAST_COKE = "the_last_coke"
 CHECKOUT = "a_checkout_that_fails_after_paying"
 PACKERS = "packers_take_the_open_orders"
+PER_ROW = "night_owl_lists_coke_once_for_each_cheaper_drink"
+PUT_BOTH = "a_put_answers_both_coke_listings_night_owl_has"
+BONUS = "the_first_customer_bonus_skips_an_account_without_an_opening_date"
 STORIES, SHOP_PLANS = COMPARE.load_scenarios()
 
 
@@ -684,6 +687,31 @@ def change_c_order_time(report: dict[str, Any]) -> None:
                 {"person": "jack", "balance": 81}
             ),
             "proxy",
+            "state",
+        ),
+        (
+            # The insert ran once per drink instead of once per row.
+            PER_ROW,
+            lambda report: report["scenarios"][PER_ROW]["direct"][1].pop(0),
+            "direct",
+            "answer",
+        ),
+        (
+            # The put inserted a third listing although two matched.
+            PUT_BOTH,
+            lambda report: report["scenarios"][PUT_BOTH]["state"]["proxy"]["shelf"].append(
+                {"store": "night-owl", "item": "coke", "stock": 0}
+            ),
+            "proxy",
+            "state",
+        ),
+        (
+            # Alice's missing opening date sorted first and she got the bonus.
+            BONUS,
+            lambda report: report["scenarios"][BONUS]["state"]["direct"]["balances"][0].update(
+                balance=15
+            ),
+            "direct",
             "state",
         ),
     ],

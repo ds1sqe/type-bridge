@@ -19,7 +19,7 @@
   "read_state": {
     "catalog": "match $item isa item, has sku $sku; $item isa! $type; sort $sku; fetch {\"type\": label($type), \"fields\": { $item.* }};",
     "balances": "match (holder: $person, held-account: $account) isa account-holding; $person has person-name $name; $account has balance $balance; sort $name; fetch {\"person\": $name, \"balance\": $balance};",
-    "shelf": "match (seller: $store, product: $item) isa listing, has stock $stock; $store has store-name $name; $item has sku $sku; sort $name, $sku; fetch {\"store\": $name, \"item\": $sku, \"stock\": $stock};",
+    "shelf": "match $listing isa listing, links (seller: $store, product: $item), has stock $stock; $store has store-name $name; $item has sku $sku; sort $name, $sku; fetch {\"store\": $name, \"item\": $sku, \"stock\": $stock};",
     "orders": "match $order isa order-line, has order-id $key; try { $order links (buyer: $buyer); $buyer has account-id $account; }; try { $order links (seller: $store); $store has store-name $name; }; try { $order links (product: $item); $item has sku $sku; }; try { $order has quantity $quantity; }; try { $order has placed-at $placed; }; sort $key; fetch {\"order\": $key, \"iid\": iid($order), \"buyer\": $account?, \"store\": $name?, \"item\": $sku?, \"quantity\": $quantity?, \"placed-at\": $placed?};"
   },
   "scenarios": {
@@ -338,6 +338,171 @@
       "waiting": {
         "rust.statement": "Rust has no accessor for the product of a bound listing.",
         "c.statement": "C requires a concrete product type when matching a listing."
+      }
+    },
+    "night_owl_lists_coke_once_for_each_cheaper_drink": {
+      "statement": "lists_each_drink_dearer_than_a_cheap_one",
+      "cast": ["night-owl"],
+      "given": "Water costs 2, iced tea 5 and Coke 19. Night Owl lists nothing.",
+      "when": "Night Owl lists, at stock 0, each drink dearer than a drink under 10.",
+      "then": "The match has three rows: iced tea over water, Coke over water and Coke over iced tea. Night Owl gets one iced tea listing and two Coke listings.",
+      "claim": "A write runs once per row of its match, so a drink dearer than two cheap drinks is listed twice.",
+      "fails_if": "Night Owl gets one Coke listing, a water listing, or any number of listings other than three.",
+      "givens": [
+        [
+          "insert $item isa drink, has sku \"water\", has price 2, has volume 500;"
+        ],
+        [
+          "insert $item isa drink, has sku \"iced-tea\", has price 5, has volume 500;"
+        ],
+        [
+          "insert $store isa store, has store-name \"night-owl\";"
+        ]
+      ],
+      "answer": ["models", [
+        {"type": "listing", "deleted": false, "fields": {"stock": 0}, "roles": {"seller": "night-owl", "product": "coke"}},
+        {"type": "listing", "deleted": false, "fields": {"stock": 0}, "roles": {"seller": "night-owl", "product": "coke"}},
+        {"type": "listing", "deleted": false, "fields": {"stock": 0}, "roles": {"seller": "night-owl", "product": "iced-tea"}}
+      ]],
+      "state": {
+        "catalog": [
+          {"type": "drink", "fields": {"sku": "coke", "price": 19, "volume": 330}},
+          {"type": "drink", "fields": {"sku": "iced-tea", "price": 5, "volume": 500}},
+          {"type": "drink", "fields": {"sku": "water", "price": 2, "volume": 500}}
+        ],
+        "balances": [
+          {"person": "alice", "balance": 10},
+          {"person": "danial", "balance": 100},
+          {"person": "jack", "balance": 100}
+        ],
+        "shelf": [
+          {"store": "b-bay", "item": "coke", "stock": 30},
+          {"store": "night-owl", "item": "coke", "stock": 0},
+          {"store": "night-owl", "item": "coke", "stock": 0},
+          {"store": "night-owl", "item": "iced-tea", "stock": 0}
+        ],
+        "orders": []
+      }
+    },
+    "night_owl_lists_each_dearer_drink_once_after_distinct": {
+      "statement": "lists_each_dearer_drink_once",
+      "setup_from": "night_owl_lists_coke_once_for_each_cheaper_drink",
+      "given": "Water costs 2, iced tea 5 and Coke 19. Night Owl lists nothing.",
+      "when": "Night Owl selects the drinks dearer than a drink under 10, keeps each once with distinct, and lists them at stock 0.",
+      "then": "Two rows reach the insert. Night Owl gets one iced tea listing and one Coke listing.",
+      "claim": "select(..).distinct() before a write makes it run once per thing.",
+      "fails_if": "Coke is listed twice or water is listed.",
+      "answer": ["models", [
+        {"type": "listing", "deleted": false, "fields": {"stock": 0}, "roles": {"seller": "night-owl", "product": "coke"}},
+        {"type": "listing", "deleted": false, "fields": {"stock": 0}, "roles": {"seller": "night-owl", "product": "iced-tea"}}
+      ]],
+      "state": {
+        "catalog": [
+          {"type": "drink", "fields": {"sku": "coke", "price": 19, "volume": 330}},
+          {"type": "drink", "fields": {"sku": "iced-tea", "price": 5, "volume": 500}},
+          {"type": "drink", "fields": {"sku": "water", "price": 2, "volume": 500}}
+        ],
+        "balances": [
+          {"person": "alice", "balance": 10},
+          {"person": "danial", "balance": 100},
+          {"person": "jack", "balance": 100}
+        ],
+        "shelf": [
+          {"store": "b-bay", "item": "coke", "stock": 30},
+          {"store": "night-owl", "item": "coke", "stock": 0},
+          {"store": "night-owl", "item": "iced-tea", "stock": 0}
+        ],
+        "orders": []
+      },
+      "waiting": {
+        "python.statement": "Python has no select or distinct step before a write.",
+        "node.statement": "TypeScript has no select or distinct step before a write.",
+        "rust.statement": "Rust has no select or distinct step before a write.",
+        "c.statement": "C has no select or distinct step before a write."
+      }
+    },
+    "a_put_answers_both_coke_listings_night_owl_has": {
+      "statement": "puts_a_coke_listing",
+      "cast": ["night-owl"],
+      "given": "Night Owl lists Coke twice, both at stock 0.",
+      "when": "Night Owl puts a Coke listing at stock 0.",
+      "then": "Both Coke listings come back, and no third one is inserted.",
+      "claim": "A put answers every thing its pattern matches and inserts nothing when one exists.",
+      "fails_if": "A third listing appears, the put answers one listing, or it fails because two match.",
+      "givens": [
+        [
+          "insert $store isa store, has store-name \"night-owl\";"
+        ],
+        [
+          "match $store isa store, has store-name \"night-owl\";",
+          "$coke isa drink, has sku \"coke\";",
+          "insert (seller: $store, product: $coke) isa listing, has stock 0;"
+        ],
+        [
+          "match $store isa store, has store-name \"night-owl\";",
+          "$coke isa drink, has sku \"coke\";",
+          "insert (seller: $store, product: $coke) isa listing, has stock 0;"
+        ]
+      ],
+      "answer": ["models", [
+        {"type": "listing", "deleted": false, "fields": {"stock": 0}, "roles": {"seller": "night-owl", "product": "coke"}},
+        {"type": "listing", "deleted": false, "fields": {"stock": 0}, "roles": {"seller": "night-owl", "product": "coke"}}
+      ]],
+      "state": {
+        "catalog": [
+          {"type": "drink", "fields": {"sku": "coke", "price": 19, "volume": 330}}
+        ],
+        "balances": [
+          {"person": "alice", "balance": 10},
+          {"person": "danial", "balance": 100},
+          {"person": "jack", "balance": 100}
+        ],
+        "shelf": [
+          {"store": "b-bay", "item": "coke", "stock": 30},
+          {"store": "night-owl", "item": "coke", "stock": 0},
+          {"store": "night-owl", "item": "coke", "stock": 0}
+        ],
+        "orders": []
+      }
+    },
+    "the_first_customer_bonus_skips_an_account_without_an_opening_date": {
+      "statement": "gives_the_first_customer_a_bonus",
+      "cast": ["b-bay"],
+      "given": "Danial’s account opened on 5 January 2026 and Jack’s on 1 March 2026. Alice’s account has no opening date.",
+      "when": "B-bay adds 5 to the balance of the account opened first: the accounts sorted by opening date, then the first.",
+      "then": "Danial gets the bonus and has 105. Alice, with no opening date, is not a row after the sort.",
+      "claim": "A sort key binds its field as has: a thing without the field is not a row after the sort.",
+      "fails_if": "Alice gets the bonus, as she would if a missing date sorted first, or nobody does.",
+      "givens": [
+        [
+          "match $account isa account, has account-id \"danial\";",
+          "insert $account has opened-at 2026-01-05T09:00:00;"
+        ],
+        [
+          "match $account isa account, has account-id \"jack\";",
+          "insert $account has opened-at 2026-03-01T09:00:00;"
+        ]
+      ],
+      "answer": ["models", [{
+        "type": "account",
+        "key": "danial",
+        "deleted": false,
+        "fields": {"account-id": "danial", "balance": 105, "opened-at": "2026-01-05T09:00:00"},
+        "roles": {}
+      }]],
+      "state": {
+        "catalog": [
+          {"type": "drink", "fields": {"sku": "coke", "price": 19, "volume": 330}}
+        ],
+        "balances": [
+          {"person": "alice", "balance": 10},
+          {"person": "danial", "balance": 105},
+          {"person": "jack", "balance": 100}
+        ],
+        "shelf": [
+          {"store": "b-bay", "item": "coke", "stock": 30}
+        ],
+        "orders": []
       }
     }
   }

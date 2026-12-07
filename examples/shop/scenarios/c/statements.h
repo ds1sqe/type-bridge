@@ -132,3 +132,60 @@ static type_bridge_status_t takes_the_oldest_open_order(type_bridge_plan_builder
   out->count = 1;
   return TYPE_BRIDGE_STATUS_OK;
 }
+
+static type_bridge_status_t lists_each_drink_dearer_than_a_cheap_one(
+    type_bridge_plan_builder_t *plan, const char *store_name, statements_t *out) {
+  /* One row per pair (dearer, cheap): the insert runs once per row. */
+  tb_writes_drink_handle_t cheap, dearer;
+  tb_writes_store_handle_t store;
+  TRY(tb_writes_drink_all(plan, &cheap));
+  TRY(tb_writes_drink_where(
+      plan, &cheap, tb_integer_64_lt(tb_writes_drink_plan_price(plan, cheap), tb_integer_64(10))));
+  TRY(tb_writes_drink_all(plan, &dearer));
+  TRY(tb_writes_drink_where(plan, &dearer,
+                            tb_integer_64_gt(tb_writes_drink_plan_price(plan, dearer),
+                                             tb_writes_drink_plan_price(plan, cheap))));
+  TRY(tb_writes_store_get(plan, store_name, &store));
+  tb_writes_listing_values_t listing = {.stock = 0, .product = {.drink = dearer}, .seller = store};
+  tb_step_t listed;
+  TRY(tb_writes_listing_insert(plan, &listing, &listed, NULL));
+  out->statements[0] = MODEL_ROWS(listed);
+  out->count = 1;
+  return TYPE_BRIDGE_STATUS_OK;
+}
+
+static type_bridge_status_t puts_a_coke_listing(type_bridge_plan_builder_t *plan,
+                                                const char *store_name, statements_t *out) {
+  tb_writes_drink_handle_t coke;
+  tb_writes_store_handle_t store;
+  TRY(tb_writes_drink_get(plan, "coke", &coke));
+  TRY(tb_writes_store_get(plan, store_name, &store));
+  tb_writes_listing_values_t listing = {.stock = 0, .product = {.drink = coke}, .seller = store};
+  tb_step_t put;
+  TRY(tb_writes_listing_put(plan, &listing, &put, NULL));
+  out->statements[0] = MODEL_ROWS(put);
+  out->count = 1;
+  return TYPE_BRIDGE_STATUS_OK;
+}
+
+static type_bridge_status_t gives_the_first_customer_a_bonus(type_bridge_plan_builder_t *plan,
+                                                             const char *store_name,
+                                                             statements_t *out) {
+  (void)store_name;
+  /* The sort key binds the opening date: an account without one is not a row. */
+  tb_step_t first, bonus;
+  tb_writes_account_handle_t account;
+  uint32_t opened_at, ascending = TYPE_BRIDGE_PLAN_STEP_ASCENDING;
+  TRY(tb_writes_account_all(plan, &account));
+  TRY(tb_writes_account_rows(plan, account, &first));
+  TRY(type_bridge_plan_datetime_step_value(plan, tb_writes_account_plan_opened_at(plan, account),
+                                           &opened_at));
+  TRY(type_bridge_plan_step_sort(plan, first, &opened_at, &ascending, 1, &first));
+  TRY(type_bridge_plan_step_limit(plan, first, 1, &first));
+  tb_writes_account_set_t raise = {
+      .balance = tb_integer_64_add(tb_writes_account_plan_balance(plan, account), tb_integer_64(5))};
+  TRY(tb_writes_account_set(plan, account, &raise, &bonus));
+  out->statements[0] = MODEL_ROWS(first, bonus);
+  out->count = 1;
+  return TYPE_BRIDGE_STATUS_OK;
+}

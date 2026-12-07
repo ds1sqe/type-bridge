@@ -70,3 +70,23 @@ pub fn takes_the_oldest_open_order(_packer: &str) -> ModelRows<OrderLine> {
         order.delete(),
     ))
 }
+
+pub fn lists_each_drink_dearer_than_a_cheap_one(store: &str) -> ModelRows<Listing> {
+    // One row per pair (dearer, cheap): the insert runs once per row.
+    let cheap = Drink::where_(Drink::PRICE.lt(10_i64));
+    let dearer = Drink::where_(Drink::PRICE.gt(cheap.price()));
+    plan((Listing::insert(0_i64, &dearer, &Store::get(store)),))
+}
+
+pub fn puts_a_coke_listing(store: &str) -> ModelRows<Listing> {
+    plan((Listing::put(0_i64, &Drink::get("coke"), &Store::get(store)),))
+}
+
+pub fn gives_the_first_customer_a_bonus(_store: &str) -> ModelRows<Account> {
+    // The sort key binds the opening date: an account without one is not a row.
+    let account = Account::all();
+    plan((
+        account.clone().sort(Account::OPENED_AT).limit(1),
+        account.set(Account::BALANCE, account.balance() + 5_i64),
+    ))
+}

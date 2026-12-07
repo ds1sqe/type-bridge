@@ -504,6 +504,126 @@ fn clears_its_sold_out_shelf(store: &str) -> Step {
         .delete(&shelf)
 }
 
+/// Night Owl's listing, at stock 0, of each drink dearer than a cheap one:
+/// the rows are pairs (dearer, cheap), so a drink dearer than two cheap
+/// drinks reaches the insert twice. With `once`, the dearer drinks are
+/// selected and made distinct first, so each is listed once.
+fn lists_dearer_drinks(store: &str, once: bool) -> Step {
+    use type_bridge_contract::{
+        id::{AttributeId, RoleId, TypeId, TypeKind},
+        migration_assertion::ValueComparator,
+        query_steps::{Column, Thing, Value, insert, plan, select},
+        schema::OwnsFactId,
+        value::{CanonicalString, CanonicalValue},
+    };
+    let price = || AttributeId::new("price").unwrap();
+    let drink = || Thing::subtypes(TypeId::new(TypeKind::Entity, "drink").unwrap());
+    let cheap = drink();
+    let cheap = cheap.and(cheap.field(price()).compare(
+        ValueComparator::Less,
+        &Value::literal(CanonicalValue::Long(10)),
+    ));
+    let dearer = drink();
+    let dearer = dearer.and(
+        dearer
+            .field(price())
+            .compare(ValueComparator::Greater, &cheap.field(price())),
+    );
+    let seller = Thing::get(
+        TypeId::new(TypeKind::Entity, "store").unwrap(),
+        AttributeId::new("store-name").unwrap(),
+        Value::literal(CanonicalValue::String(CanonicalString::new(store).unwrap())),
+    );
+    let listing = TypeId::new(TypeKind::Relation, "listing").unwrap();
+    let (listed, _) = insert(
+        listing.clone(),
+        vec![(
+            OwnsFactId::new(listing, AttributeId::new("stock").unwrap()).unwrap(),
+            Value::literal(CanonicalValue::Long(0)),
+        )],
+        vec![
+            (RoleId::new("listing", "product").unwrap(), dearer.clone()),
+            (RoleId::new("listing", "seller").unwrap(), seller),
+        ],
+    );
+    if once {
+        plan(&[
+            dearer.step(),
+            select(vec![Column::Model(dearer)]).distinct(),
+            listed,
+        ])
+    } else {
+        listed
+    }
+}
+
+/// A store puts a Coke listing at stock 0.
+fn puts_a_coke_listing(store: &str) -> Step {
+    use type_bridge_contract::{
+        id::{AttributeId, RoleId, TypeId, TypeKind},
+        query_steps::{Thing, Value, put},
+        schema::OwnsFactId,
+        value::{CanonicalString, CanonicalValue},
+    };
+    let text =
+        |word: &str| Value::literal(CanonicalValue::String(CanonicalString::new(word).unwrap()));
+    let coke = Thing::get(
+        TypeId::new(TypeKind::Entity, "drink").unwrap(),
+        AttributeId::new("sku").unwrap(),
+        text("coke"),
+    );
+    let seller = Thing::get(
+        TypeId::new(TypeKind::Entity, "store").unwrap(),
+        AttributeId::new("store-name").unwrap(),
+        text(store),
+    );
+    let listing = TypeId::new(TypeKind::Relation, "listing").unwrap();
+    put(
+        listing.clone(),
+        vec![(
+            OwnsFactId::new(listing, AttributeId::new("stock").unwrap()).unwrap(),
+            Value::literal(CanonicalValue::Long(0)),
+        )],
+        vec![
+            (RoleId::new("listing", "product").unwrap(), coke),
+            (RoleId::new("listing", "seller").unwrap(), seller),
+        ],
+    )
+    .0
+}
+
+/// The account opened first, by its opening date, gets 5 more.
+fn gives_the_first_customer_a_bonus() -> Step {
+    use type_bridge_contract::{
+        id::{AttributeId, TypeId, TypeKind},
+        query_plan::{ArithOp, OrderDirection},
+        query_steps::{Thing, Value},
+        schema::OwnsFactId,
+        value::CanonicalValue,
+    };
+    let type_id = TypeId::new(TypeKind::Entity, "account").unwrap();
+    let balance = AttributeId::new("balance").unwrap();
+    let account = Thing::subtypes(type_id.clone());
+    account
+        .step()
+        .sort(vec![(
+            account.field(AttributeId::new("opened-at").unwrap()),
+            OrderDirection::Ascending,
+        )])
+        .limit(1)
+        .set(
+            &account,
+            vec![(
+                OwnsFactId::new(type_id, balance.clone()).unwrap(),
+                Value::arith(
+                    ArithOp::Add,
+                    account.field(balance),
+                    Value::literal(CanonicalValue::Long(5)),
+                ),
+            )],
+        )
+}
+
 #[test]
 fn shop_plans_match_each_actors_recording() {
     for story in [
@@ -524,6 +644,21 @@ fn shop_plans_match_each_actors_recording() {
     check_shop_plan("b_bay_clears_its_sold_out_shelf", |store| {
         [clears_its_sold_out_shelf(store)]
     });
+    check_shop_plan(
+        "night_owl_lists_coke_once_for_each_cheaper_drink",
+        |store| [lists_dearer_drinks(store, false)],
+    );
+    check_shop_plan(
+        "night_owl_lists_each_dearer_drink_once_after_distinct",
+        |store| [lists_dearer_drinks(store, true)],
+    );
+    check_shop_plan("a_put_answers_both_coke_listings_night_owl_has", |store| {
+        [puts_a_coke_listing(store)]
+    });
+    check_shop_plan(
+        "the_first_customer_bonus_skips_an_account_without_an_opening_date",
+        |_| [gives_the_first_customer_a_bonus()],
+    );
 }
 
 #[test]

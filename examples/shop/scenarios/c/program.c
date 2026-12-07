@@ -60,6 +60,52 @@ static type_bridge_status_t print_orders(const type_bridge_rows_result_t *rows,
   return TYPE_BRIDGE_STATUS_OK;
 }
 
+static type_bridge_status_t print_listings(const type_bridge_rows_result_t *rows,
+                                           type_bridge_execution_diagnostics_t **diagnostics) {
+  size_t count;
+  TRY(type_bridge_rows_result_count(rows, &count, diagnostics));
+  fputs("[\"models\",[", stdout);
+  for (size_t index = 0; index < count; ++index) {
+    const tb_writes_listing_plan_view_t *listing;
+    TRY(tb_writes_listing_at(rows, index, 0, &listing, diagnostics));
+    if (index)
+      putchar(',');
+    const char *product_iid = listing->product->kind == tb_writes_drink_model.ordinal
+                                  ? listing->product->value.drink.iid
+                                  : listing->product->value.book.iid;
+    printf("{\"type\":\"listing\",\"iid\":\"%s\",\"deleted\":%s,\"fields\":{\"stock\":%" PRId64
+           "},\"roles\":{\"product\":\"%s\",\"seller\":\"%s\"}}",
+           listing->iid, listing->deleted ? "true" : "false", listing->stock, product_iid,
+           listing->seller->iid);
+  }
+  puts("]]");
+  fflush(stdout);
+  return TYPE_BRIDGE_STATUS_OK;
+}
+
+static type_bridge_status_t print_accounts(const type_bridge_rows_result_t *rows,
+                                           type_bridge_execution_diagnostics_t **diagnostics) {
+  size_t count;
+  TRY(type_bridge_rows_result_count(rows, &count, diagnostics));
+  fputs("[\"models\",[", stdout);
+  for (size_t index = 0; index < count; ++index) {
+    const tb_writes_account_plan_view_t *account;
+    TRY(tb_writes_account_at(rows, index, 0, &account, diagnostics));
+    if (index)
+      putchar(',');
+    printf("{\"type\":\"account\",\"iid\":\"%s\",\"deleted\":%s,\"fields\":{\"account-id\":",
+           account->iid, account->deleted ? "true" : "false");
+    json_string(account->account_id);
+    printf(",\"balance\":%" PRId64, account->balance);
+    if (account->has_opened_at)
+      printf(",\"opened-at\":\"%s\"", account->opened_at);
+    fputs("},\"roles\":{}}", stdout);
+  }
+  puts("]]");
+  fflush(stdout);
+  return TYPE_BRIDGE_STATUS_OK;
+}
+
 static type_bridge_status_t race(type_bridge_database_t *db, type_bridge_proxy_connection_t *proxy,
                                  type_bridge_plan_builder_t *plan, const statements_t *action,
                                  int racing, int wait, type_bridge_rows_result_t **rows,
@@ -154,6 +200,10 @@ static const struct {
     {"checks_out_a_coke", checks_out_a_coke, print_orders},
     {"cancels_an_order", cancels_an_order, print_orders},
     {"takes_the_oldest_open_order", takes_the_oldest_open_order, print_orders},
+    {"lists_each_drink_dearer_than_a_cheap_one", lists_each_drink_dearer_than_a_cheap_one,
+     print_listings},
+    {"puts_a_coke_listing", puts_a_coke_listing, print_listings},
+    {"gives_the_first_customer_a_bonus", gives_the_first_customer_a_bonus, print_accounts},
 };
 
 static type_bridge_status_t run(const char *name, const char *actor, const char *route, int racing,

@@ -62,3 +62,20 @@ export function drops_unstocked_items(_actor: string) {
   const listing = Listing.all();
   return item.where(listing.product.eq(item).not()).delete();
 }
+
+export function lists_each_drink_dearer_than_a_cheap_one(store: string) {
+  // One row per pair (dearer, cheap): the insert runs once per row.
+  const cheap = Drink.where(Drink.price.lt(10n));
+  const dearer = Drink.where(Drink.price.gt(cheap.price));
+  return Listing.insert({ stock: 0n, product: dearer, seller: Store.get(store) });
+}
+
+export function puts_a_coke_listing(store: string) {
+  return Listing.put({ stock: 0n, product: Drink.get("coke"), seller: Store.get(store) });
+}
+
+export function gives_the_first_customer_a_bonus(_store: string) {
+  // The sort key binds the opening date: an account without one is not a row.
+  const first = Account.all().sort(Account.openedAt).limit(1);
+  return first.set({ balance: first.balance.add(5n) });
+}
