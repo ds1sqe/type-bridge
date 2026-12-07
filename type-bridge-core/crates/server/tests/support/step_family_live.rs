@@ -1684,7 +1684,8 @@ async fn step_answer_reads_keep_fixed_rows() {
             let StepResult::Rows(cols) = program.result() else {
                 panic!("selected rows")
             };
-            assert_eq!(cols[1], ResultColumn::Value { optional: true });
+            // The cell is the sort key's binding: present in every row.
+            assert_eq!(cols[1], ResultColumn::Value { optional: false });
             let result = r.run(select.clone(), read).await.unwrap();
             assert_eq!(
                 result["rows"]

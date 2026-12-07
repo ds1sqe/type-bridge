@@ -1376,7 +1376,8 @@ owner is read directly when the schema or a mandatory condition guarantees
 it. An expression over guaranteed inputs is also direct. Other scalar reads
 use `try`. A missing field or function result preserves the row and gives
 a null cell. A scalar function cell and an expression over a nullable input report
-`optional: true`. A bare multi-valued field as a selected column or reducer
+`optional: true`, unless the same value is already bound in scope (a sort
+key, say), where it is present in every row. A bare multi-valued field as a selected column or reducer
 input is refused with `non_scalar_order_field`.
 
 A read or a sort before the first write binds its sort keys in the leading
