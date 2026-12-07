@@ -733,8 +733,9 @@ async fn step_reduces_count_rows_and_writes_run_once_per_match() {
                 entity item, owns id @key, plays purchase:item; relation purchase, relates buyer, relates item;";
             db.execute_raw(schema_text, TxType::Schema).await.unwrap();
             db.execute_raw(
-                "insert $a isa account, has id \"a1\", has tag \"r\", has tag \"s\", has tag \"t\"; $b isa account, has id \"a2\"; \
-                 $i isa item, has id \"i1\"; $j isa item, has id \"i2\"; $k isa item, has id \"i3\"; \
+                "insert $a isa account, has id \"alice\", has tag \"gold\", has tag \"student\", has tag \"newsletter\"; \
+                 $b isa account, has id \"danial\"; \
+                 $i isa item, has id \"pen\"; $j isa item, has id \"mug\"; $k isa item, has id \"coke\"; \
                  (buyer: $a, item: $i) isa purchase; (buyer: $a, item: $j) isa purchase; (buyer: $a, item: $k) isa purchase; \
                  (buyer: $b, item: $i) isa purchase;",
                 TxType::Write,
@@ -771,7 +772,8 @@ async fn step_reduces_count_rows_and_writes_run_once_per_match() {
                     outcome.unwrap().to_json()
                 }
             };
-            // Purchases per account: a1 bought three, a2 one.
+            // Purchases per account: Alice bought a pen, a mug and a coke,
+            // Danial a pen.
             let per_account = run(
                 paid.step()
                     .reduce(vec![id.clone()], vec![(Reducer::Count, None)]),
@@ -787,8 +789,8 @@ async fn step_reduces_count_rows_and_writes_run_once_per_match() {
             counts.sort();
             assert_eq!(counts.len(), 2, "{per_account}");
             assert!(
-                counts.iter().any(|row| row.contains("\"a1\"") && row.contains('3'))
-                    && counts.iter().any(|row| row.contains("\"a2\"") && row.contains('1')),
+                counts.iter().any(|row| row.contains("\"alice\"") && row.contains('3'))
+                    && counts.iter().any(|row| row.contains("\"danial\"") && row.contains('1')),
                 "{per_account}"
             );
             // A count and a count reduce of the same step agree: a row per
@@ -797,16 +799,21 @@ async fn step_reduces_count_rows_and_writes_run_once_per_match() {
             assert_eq!(run(buyers.count(), false).await["value"], 4);
             let reduced = run(buyers.reduce(vec![], vec![(Reducer::Count, None)]), false).await;
             assert!(reduced["rows"][0].to_string().contains("4"), "{reduced}");
-            let tag = account.field(AttributeId::new("tag").unwrap());
-            let tagged = Thing::get(account_t.clone(), AttributeId::new("id").unwrap(), text("a1"))
-                .and(tag.compare(ValueComparator::NotEqual, &text("x")))
-                .and(tag.compare(ValueComparator::NotEqual, &text("y")));
+            let alice = Thing::get(
+                account_t.clone(),
+                AttributeId::new("id").unwrap(),
+                text("alice"),
+            );
+            let tag = alice.field(AttributeId::new("tag").unwrap());
+            let tagged = alice
+                .and(tag.compare(ValueComparator::NotEqual, &text("banned")))
+                .and(tag.compare(ValueComparator::NotEqual, &text("closed")));
             let hits = vec![(
                 OwnsFactId::new(account_t, AttributeId::new("hits").unwrap()).unwrap(),
                 Value::literal(CanonicalValue::Long(0)),
             )];
-            // Each condition reads its own tag of a1's three: nine rows, and
-            // the set runs on each.
+            // Each condition reads its own tag of Alice's three, so her one
+            // account is 3 x 3 = nine rows, and the set runs on each.
             assert_eq!(run(tagged.step().count(), false).await["value"], 9);
             assert_eq!(run(tagged.set(hits).count(), true).await["value"], 9);
         }

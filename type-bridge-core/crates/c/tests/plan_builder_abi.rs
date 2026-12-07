@@ -2506,7 +2506,8 @@ fn c_step_rows_and_unset_build_and_explain_as_text() {
         let set =
             p.step(|b, out| type_bridge_plan_step_set(b, item, &mixed_fields[1], &price, 1, out));
         // A clear then a set of the same field run in that order, as
-        // TypeDB runs them (verdict A06).
+        // TypeDB runs them: `delete has $s of $p; insert $p has score 7;`
+        // leaves the 7.
         let cleared_then_set = explain_steps(&p, &[unset, set], STEP_ROWS);
         assert!(
             cleared_then_set.find("delete").unwrap() < cleared_then_set.find("update").unwrap(),

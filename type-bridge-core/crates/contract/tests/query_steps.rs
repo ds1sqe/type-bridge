@@ -2184,7 +2184,9 @@ fn a_function_condition_beside_a_write_builds() {
             .builder
             .build(&schema, semantics())
     };
-    // TypeDB accepts a schema function in a writing statement (A01, A02).
+    // TypeDB accepts a schema function in a condition beside a write:
+    // `let $v = bonus($p); $v > 2; update $p has score 10;` updates the one
+    // person it holds for.
     build(&[set.clone(), a.and(high.clone()).step()]).unwrap();
     let filtered = a.and(high.clone());
     build(&[filtered.step(), set, filtered.step()]).unwrap();
@@ -2196,7 +2198,7 @@ fn a_function_condition_beside_a_write_builds() {
 #[test]
 fn writes_typedb_accepts_build_without_added_stages() {
     let get = |ty, key| Thing::get(entity(ty), attribute("id"), Value::literal(text(key)));
-    let a = get("account", "A");
+    let alice = get("account", "alice");
     let all = Thing::subtypes(entity("account"));
     let item = Thing::exact(entity("item"));
     let set_score = |t: &Thing| t.set(vec![(field("score"), long(10))]);
@@ -2207,20 +2209,22 @@ fn writes_typedb_accepts_build_without_added_stages() {
     let (order, _) = insert(purchase_type(), vec![], vec![(buyer_role(), all.clone())]);
     let independent = insert(
         entity("account"),
-        vec![(field("id"), Value::literal(text("Z")))],
+        vec![(field("id"), Value::literal(text("danial")))],
         vec![],
     )
     .0;
     let other = Thing::exact(purchase_type());
     let other = other.and(other.links(buyer_role(), &all));
     for (case, statement) in [
-        // A set and a clear of one field, in either order (A05, A06).
-        plan(&[set_score(&a), a.unset(vec![field("score")])]),
-        plan(&[a.unset(vec![field("score")]), set_score(&a)]),
+        // A set and a clear of one field, in either order: TypeDB runs the
+        // stages in order, so a set then a clear leaves no score and a
+        // clear then a set leaves the set value.
+        plan(&[set_score(&alice), alice.unset(vec![field("score")])]),
+        plan(&[alice.unset(vec![field("score")]), set_score(&alice)]),
         // A set whose value reads another thing's field, or a field an
         // earlier stage wrote: the value is bound in a match before its
         // write, after the earlier one, and reads what it wrote.
-        plan(&[set_score(&all), copy(&a, &a)]),
+        plan(&[set_score(&all), copy(&alice, &alice)]),
         plan(&[
             cross(&all, &item),
             item.set(vec![(
@@ -2228,7 +2232,9 @@ fn writes_typedb_accepts_build_without_added_stages() {
                 all.field(attribute("balance")),
             )]),
         ]),
-        // Writes over different things of the rows (B06).
+        // Writes over different things of the rows: `match $p isa person;
+        // $k isa company; update $p ..; update $k ..;` runs both on each of
+        // the three rows.
         plan(&[cross(&all, &item), restock.clone(), order.clone()]),
         // A write that reads no matched thing: before the match it runs
         // once, and the match follows it; after it, once per row.
@@ -2243,7 +2249,9 @@ fn writes_typedb_accepts_build_without_added_stages() {
             )]),
         ]),
         // A put beside other writes, a window between writes, a write after a
-        // clear (A19, A20).
+        // clear: TypeDB runs each per row (a put per person, three rows;
+        // `limit 1` leaves the second update one row; a write after
+        // clearing two tags runs on both old tags' rows).
         plan(&[
             cross(&item, &all),
             restock.clone(),

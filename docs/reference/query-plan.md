@@ -779,8 +779,8 @@ or narrow the match itself.
 
 The steps are described in [Statements as steps](#statements-as-steps).
 The examples use two casts. The shop has the items Pen (price 2), Mug (5)
-and Coke (19), and the accounts a0, a1, a2 and b1, where a1 and b1 have
-one order each and a2 has two. The person family has the persons A (no
+and Coke (19), and the accounts of Alice, Danial, Jack and Mina, where
+Danial and Mina have one order each, Jack has two and Alice none. The person family has the persons A (no
 score), B (score 1) and C (score 2), and the company K. The examples spell
 the core steps; each is shown beside the first TypeQL statement it lowers
 to, where a literal travels as a `given` parameter (`$price` is the 10 of
@@ -833,7 +833,7 @@ A match gives a thing one row per binding of the other handles:
 
 - A comparison with another thing: Coke is dearer than Pen and than Mug,
   two rows (above).
-- A thing related to several others: a2 is the buyer of two orders, so
+- A thing related to several others: Jack is the buyer of two orders, so
   the accounts with an order are four rows over three accounts
   (`holdings`, below).
 - A field with several values: each value bound is a row. Clearing a
@@ -841,7 +841,7 @@ A match gives a thing one row per binding of the other handles:
   for that person ([below](#what-a-write-does-with-repeated-rows)).
 
 A holding inserted per row of the accounts with an order stores four
-holdings, one for a1, two for a2 and one for b1:
+holdings, one for Danial, two for Jack and one for Mina:
 
 <!-- rows-example: holdings -->
 ```rust
@@ -1092,8 +1092,8 @@ before the count, 2. To count things, select them and write `distinct`
 first.
 
 A `match` after a `delete` runs on the rows left, each once, as after a
-`select`. Deleting each account's orders leaves the rows a1, a2, a2 and
-b1 over the accounts alone; a later match of the three items runs on
+`select`. Deleting each account's orders leaves the rows Danial, Jack,
+Jack and Mina over the accounts alone; a later match of the three items runs on
 three of them, so the count is 3 × 3 = 9, not 12:
 
 <!-- rows-example: delete-orders -->

@@ -1548,8 +1548,9 @@ async fn step_set_then_clear_of_the_same_field_clears_it() {
                 Value::literal(CanonicalValue::Long(7)),
             )])
             .unset(&person, vec![score]);
-        // The stages run in order, as TypeDB runs them (verdict A05): B's
-        // score is set to 7, then cleared.
+        // The stages run in order, as TypeDB runs them: `update $p has
+        // score 7; match $p has score $s; delete has $s of $p;` leaves B
+        // without a score.
         r.run(update, TransactionKind::Write).await.unwrap();
         let stored = r#"match $p isa person, has code "B"; not { $p has score $s; }; select $p;"#;
         assert_eq!(super::row_count(r.db, stored).await, 1);
@@ -1883,7 +1884,8 @@ async fn step_put_answers_each_matched_or_inserted_thing_once() {
 
 /// The shop cast: Pen 2, Mug 5, Coke 19. Items dearer than some cheap item
 /// (under 10) are the rows (Mug, Pen), (Coke, Pen), (Coke, Mug): three
-/// rows, two items. Accounts a1, a2 and b1 have orders, a2 two of them.
+/// rows, two items. Danial and Mina have an order each, Jack two, and
+/// Alice none.
 const SHOP_YAML: &str = "format: typebridge.schema/v2
 attributes:
   name: {value: string}
@@ -1909,10 +1911,10 @@ const SHOP_RESET: &str = "match { $x isa item; } or { $x isa account; } or { $x 
 or { $x isa order; } or { $x isa holding; }; delete $x;";
 const SHOP_SEED: &str = r#"insert $pen isa item, has name "Pen", has price 2;
 $mug isa item, has name "Mug", has price 5; $coke isa item, has name "Coke", has price 19;
-$a0 isa account, has code "a0"; $a1 isa account, has code "a1";
-$a2 isa account, has code "a2"; $b1 isa account, has code "b1";
-$o1 isa order, links (buyer: $a1); $o2 isa order, links (buyer: $a2);
-$o3 isa order, links (buyer: $a2); $o4 isa order, links (buyer: $b1);"#;
+$alice isa account, has code "alice"; $danial isa account, has code "danial";
+$jack isa account, has code "jack"; $mina isa account, has code "mina";
+$o1 isa order, links (buyer: $danial); $o2 isa order, links (buyer: $jack);
+$o3 isa order, links (buyer: $jack); $o4 isa order, links (buyer: $mina);"#;
 
 impl Route<'_> {
     /// The statement's TypeQL, as `explain` renders it.
@@ -2043,7 +2045,7 @@ async fn a_collected_column_before_another_step_keeps_the_other_columns_rows() {
 }
 
 /// A write runs once per row: a restock note per dearer row stores three,
-/// and a holding per account with an order stores four (a2 has two
+/// and a holding per account with an order stores four (Jack has two
 /// orders). With `select` and `distinct` before the insert, once per
 /// thing: two notes, three holdings.
 #[tokio::test]
@@ -2419,8 +2421,9 @@ async fn each_write_runs_once_per_dearer_row() {
 /// A handle that a `select` or `delete` dropped is matched afresh where it
 /// is named again, and that match runs on the rows left, each once. After
 /// `select(dearer)` the rows Mug, Coke, Coke are two rows to the match of
-/// the cheap items (Pen, Mug): 4. After deleting the orders the rows a1,
-/// a2, a2, b1 are three rows to the match of the three items: 9.
+/// the cheap items (Pen, Mug): 4. After deleting the orders the rows
+/// Danial, Jack, Jack, Mina are three rows to the match of the three
+/// items: 9.
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
 async fn a_match_after_select_or_delete_runs_on_each_remaining_row_once() {
