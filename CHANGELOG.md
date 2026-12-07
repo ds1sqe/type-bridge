@@ -23,6 +23,62 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   an insert; `_FIRST` and `_ONE` narrow. Write `.one()` where one
   model is meant.
 
+- A step statement's rows are TypeDB's rows, stage for stage. The
+  library adds no `select`, `distinct` or merge of its own, and the
+  "Rows" section of the query-plan reference states what a row is and
+  what each step does with repeated rows, with measured examples.
+  - Stages run in order. A thing, a condition and a write's value are
+    matched where a step first mentions them, so a step after a write
+    opens a later match: `plan([persons.set(score=7),
+    get(person, "NOPE").step()]).count()` writes every score and
+    answers 0. Put the steps that check (a buyer who can pay) before the
+    first write. A write's value reads what earlier writes stored,
+    and the same value used again keeps what it first read. A match
+    stage sees each distinct incoming row once, as TypeDB's does.
+  - Every write runs once per row that reaches it. A match that
+    relates a thing to several others repeats it in several rows, so
+    an insert behind it inserts once per row.
+  - `select(columns)` is a stage. As the last step it is the answer,
+    as before, and a count, exists or reduce of it is over the rows
+    it answers; before another step it is TypeQL's `select`, keeping
+    every row and only the named handles, and it is no longer
+    `query_plan_step_result_early`. `step.distinct()` is TypeQL's
+    `distinct`, after any step. Write `select([x]).distinct()` to
+    read, count or write once per thing.
+  - A count counts the rows that reach it, with no `select` or
+    `distinct` added before `reduce $PlanCount = count;`: a count
+    over a join counts every row of the join.
+  - Clearing a field answers TypeDB's rows: one row per old value of
+    a field that holds several, so `.one()` on an update that
+    replaces a two-valued list field fails. Clearing two such fields
+    or roles in one statement reads the product of their old values,
+    and each later write runs once per row.
+  - After a `select` or a `delete`, a dropped thing named again is
+    matched afresh: `plan([b.delete(), b.step()])` answers no rows
+    where it answered the deleted snapshot, and `b.delete()` alone
+    still answers it. Reads after a delete are no longer refused
+    with `query_plan_step_write_value`.
+  - A thing read only by an answer value or a sort key, a `get`
+    lookup included, is matched like any other thing: a missing key
+    leaves no rows, so a selection answers `[]` and a count 0. Write
+    the thing as an optional column to keep the rows.
+  - A sort key binds its field as TypeQL's `has` does where the sort
+    is written: a thing without the field is not a row after the sort
+    (it used to sort first). A key read through an optional column
+    still sorts absent first.
+  - A value already bound in the statement (by a read, a write's
+    input, a `select` or a sort) is that binding when read again: a
+    sum after `set(score = score + 1)` adds the old scores, and
+    `select([score]).distinct()` answers each score once. An optional
+    column in a `select` that another step follows stays optional,
+    and a collected column there does not filter rows.
+  - The one exception left: a list put (`put_many`) still puts equal
+    rows once.
+  - Removed: the error codes `put_ambiguous_match` and
+    `query_plan_step_optional_value`; in the Rust contract crate,
+    `BuiltPlans::bulk_aliases` and
+    `QueryPlan::validate_single_row_put_answer`.
+
 - Generated Python packages are Pydantic models with typed steps. A
   statement is built from a model and fired on a connection:
   `db.read(Person.where(Person.code == "p1").first())`,
@@ -111,9 +167,8 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   in every SDK, so C's key lookups build the same plan as the others.
   A list put (`put_many`, C `insert_rows` with put) answers each
   distinct thing it matched or inserted once, as TypeDB's put does,
-  and a row that matches several stored things is no longer refused;
-  the manager `put_many` calls keep their positional answers and
-  `put_ambiguous_match`. An item budget is one budget for a staged
+  and a row that matches several stored things is no longer refused.
+  An item budget is one budget for a staged
   transaction, a reply over its byte ceiling is refused before commit
   (`response_byte_limit`), a zero item or byte budget is refused
   before any I/O (`query_remote_limits`), and a direct connection's
@@ -1502,16 +1557,16 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   refused with `projected_batch_statement_limit` when the call executes,
   where a keyless batch used to fail with `batch_statement_limit` when it was
   built.
-- A manager keyless put whose pattern matches more than one existing
-  instance fails with `put_ambiguous_match` (invalid input) before commit; in
-  the manager's `put_many` the whole call is refused and no row is committed.
-  Step puts answer every match instead. The same rule applies to
-  authored single-row put plans: `[Put, Fetch]` of one thing, or
-  `[Match, Put, Fetch]` whose match binds only the put's role players, each by
-  IID or by a key attribute equal to a literal or input value. Such a plan
-  that matches several instances now reports `put_ambiguous_match`; a
-  single-entity `[Put, Fetch]` plan previously reported
-  `query_remote_document_value`.
+- A put whose pattern matches several stored things answers each of
+  them and inserts nothing, as TypeDB's put does: a step put, the
+  manager's single put and `put_many`, and an authored `[Put, Fetch]`
+  or `[Match, Put, Fetch]` plan alike. `put_ambiguous_match` is
+  removed. A step put, single or over rows, answers the things TypeDB
+  answers in TypeDB's order and is not placed at input positions; the
+  manager's `put_many` keeps each row's place, with every match of a
+  row in it. A single put of an all-scalar entity that matches
+  several things no longer fails with `query_remote_document_value`.
+  Insert lists keep one model per input row in order.
 - ORM schema sync is removed; Split-YAML through reviewed migrations is the
   only way to create or change a schema. Rust
   `type_bridge_orm::_schema::SchemaManager::{sync_schema, register_entity,
@@ -1802,20 +1857,20 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   else is refused. The ORM builds a step list into a program that
   explains without a connection, traces the same program when staged,
   and runs alike directly and over a proxy. SDK surfaces follow.
-- A writing statement follows one rule. Its write stages run in order,
-  once per distinct combination of the matched things they read, and
-  every stage reads the same unpinned things; a stage that reads none
-  runs once, after the others. A thing is pinned by `get` on a `@key`
-  with a literal or an input, or by an IID literal; `get` on a field
-  that is not a key is refused (`query_plan_step_get_non_key`). Every
-  value a write reads is single, and a `set` value comes from a literal,
-  an input, its target or a pinned thing. A `put` is a statement of its
-  own; a field clear or an unlink is the last write. A window goes
-  before the first write or after the last. The statement answers the
-  models it wrote, read or created, `first`, `one`, a count (the rows it
-  ends with) or a reduce. Any other shape is refused when the plan is
-  built (`query_plan_step_write_multiplies`): split it into several
-  statements in one transaction. Over a proxy every result check that
+- A writing statement runs its stages in order, as TypeQL does. A
+  thing, a condition and a write's value are matched where a step
+  first mentions them, and each write runs once per row that reaches
+  it. A `put` runs among other writes, and a field clear or an unlink
+  need not be the last write. A window before the first write shapes
+  the rows the write sees; a window after the last shapes the answer.
+  `get` matches a `@key` equal to a literal or an input; `get` on a
+  field that is not a key is refused (`query_plan_step_get_non_key`).
+  Every value a write, a sort or a reducer reads is single: a
+  multi-valued field read by a write's value or by a writing
+  statement's sort is `query_plan_step_write_multiplies`. The
+  statement answers one row per row it ran on, with the models it
+  wrote, read or created, `first`, `one`, a count (the rows that
+  reach its end) or a reduce. Over a proxy every result check that
   can fail on data is proved before commit, so a statement commits,
   refuses and answers the same on both routes.
 - Steps gain `insert_many` and `put_many` rows (a list put answers each
@@ -1823,8 +1878,7 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   ending in a `select` of several models, optional values and optional
   model columns in reads, IID lookups (`query_plan_invalid_iid` for text
   that is not an IID), and a thing as a schema function's argument. A
-  step read matches its selection once and hydrates each model column
-  by IID. `execute(context, ..)` runs a program in a
+  step read hydrates each model column by IID. `execute(context, ..)` runs a program in a
   `TransactionContext` its caller owns, such as a migration callback's,
   and `ExecutionProgramExplanation::text()` gives the explanation as
   text; the native layers return the same text. In a raw plan, a
@@ -2543,10 +2597,9 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   bytes whatever order its conditions were added in. Plan variables are
   named from labels (`$item`, `$item_sku`), and comparison and function
   literals become parameters named after what they compare (`$sku`). A
-  count lowers to `select ...; distinct; reduce $PlanCount = count;` and
-  is computed on the server; over several input rows it counts once per
-  input row and match, as streamed rows did, and two identical input rows
-  count once. A window without a sort is ordered by the things' IIDs and
+  count lowers to `reduce $PlanCount = count;` over the rows that reach
+  it, with no `select` or `distinct` added, and is computed on the
+  server. A window without a sort is ordered by the things' IIDs and
   then by ordered root-ownership values. Statement text and plan
   fingerprints of reads change accordingly; answers do not.
 - A read whose matched things no condition connects is refused with
