@@ -2598,3 +2598,128 @@ async fn step_a_kept_thing_is_not_matched_on_its_conditions_again() {
     })
     .await;
 }
+
+/// The shop's purchase: Coke costs 19 and has 30 in stock; Alice has 10.
+const PURCHASE_YAML: &str = "format: typebridge.schema/v2
+attributes:
+  name: {value: string}
+  price: {value: integer}
+  stock: {value: integer}
+  code: {value: string}
+  balance: {value: integer}
+entities:
+  item: {owns: {name: {key: true}, price: {}, stock: {}}}
+  account: {owns: {code: {key: true}, balance: {}}}
+relations:
+  order: {relates: {buyer: {}, bought: {}}}
+plays:
+  item: {order: [bought]}
+  account: {order: [buyer]}
+";
+const PURCHASE_DEFINE: &str = "define attribute name, value string; attribute price, value integer;
+attribute stock, value integer; attribute code, value string; attribute balance, value integer;
+entity item, owns name @key, owns price, owns stock, plays order:bought;
+entity account, owns code @key, owns balance, plays order:buyer;
+relation order, relates buyer, relates bought;";
+const PURCHASE_RESET: &str =
+    "match { $x isa item; } or { $x isa account; } or { $x isa order; }; delete $x;";
+const PURCHASE_SEED: &str = r#"insert $coke isa item, has name "Coke", has price 19, has stock 30;
+$alice isa account, has code "alice", has balance 10;"#;
+
+/// A condition gates only the writes after the step that first mentions
+/// it. Alice (10) buys a Coke (19) written take, charge, record: the take
+/// runs on Coke's row, then the match of a buyer who can pay finds no row,
+/// so the stock stays taken (29), the balance stays 10 and no order is
+/// written; `match` Coke, `update` its stock, `match` Alice with balance
+/// >= price, `update`, `insert` does the same by hand. Written with the
+/// buyer first, the first match has no row and nothing is written.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn a_purchase_that_charges_after_taking_the_stock_keeps_the_stock_taken() {
+    use type_bridge_contract::{
+        migration_assertion::ValueComparator,
+        query_plan::ArithOp,
+        query_steps::{Value, insert, plan},
+        schema::OwnsFactId,
+        value::CanonicalValue,
+    };
+    each_route_in(
+        (PURCHASE_YAML, PURCHASE_DEFINE),
+        (PURCHASE_RESET, PURCHASE_SEED),
+        async |r| {
+            let get = |ty_name, key, value| {
+                Thing::get(
+                    ty(ty_name),
+                    attr(key),
+                    Value::literal(super::text(value).unwrap()),
+                )
+            };
+            let field = |owner, name| OwnsFactId::new(ty(owner), attr(name)).unwrap();
+            let minus = |a: Value, b: Value| Value::arith(ArithOp::Sub, a, b);
+            let coke = get("item", "name", "Coke");
+            let alice = get("account", "code", "alice");
+            let buyer = alice.and(
+                alice
+                    .field(attr("balance"))
+                    .compare(ValueComparator::GreaterOrEqual, &coke.field(attr("price"))),
+            );
+            let take = coke.set(vec![(
+                field("item", "stock"),
+                minus(
+                    coke.field(attr("stock")),
+                    Value::literal(CanonicalValue::Long(1)),
+                ),
+            )]);
+            let charge = buyer.set(vec![(
+                field("account", "balance"),
+                minus(buyer.field(attr("balance")), coke.field(attr("price"))),
+            )]);
+            let order = TypeId::new(TypeKind::Relation, "order").unwrap();
+            let role = |name| RoleId::new("order", name).unwrap();
+            let record = insert(
+                order,
+                vec![],
+                vec![
+                    (role("buyer"), buyer.clone()),
+                    (role("bought"), coke.clone()),
+                ],
+            )
+            .0;
+            let state = async || {
+                (
+                    super::row_count(
+                        r.db,
+                        r#"match $c isa item, has name "Coke", has stock $s; select $s;"#,
+                    )
+                    .await,
+                    super::row_count(r.db, r#"match $c isa item, has stock 29; select $c;"#).await,
+                    super::row_count(r.db, r#"match $a isa account, has balance 10; select $a;"#)
+                        .await,
+                    super::row_count(r.db, "match $o isa order; select $o;").await,
+                )
+            };
+            let write = TransactionKind::Write;
+            let taken_first = plan(&[take.clone(), charge.clone(), record.clone()]).count();
+            let typeql = r.typeql(&taken_first);
+            let updated = typeql.find("update").unwrap();
+            assert!(
+                typeql[updated..].contains(">= $item_price"),
+                "the buyer's check is matched after the take: {typeql}"
+            );
+            assert_eq!(r.run(taken_first, write).await.unwrap()["value"], 0);
+            // Coke has one stock value, 29; Alice keeps 10; no order.
+            assert_eq!(state().await, (1, 1, 1, 0));
+            r.db.execute_raw(PURCHASE_RESET, TxType::Write)
+                .await
+                .unwrap();
+            r.db.execute_raw(PURCHASE_SEED, TxType::Write)
+                .await
+                .unwrap();
+            let buyer_first = plan(&[buyer.step(), take, charge, record]).count();
+            assert_eq!(r.run(buyer_first, write).await.unwrap()["value"], 0);
+            // Coke keeps 30.
+            assert_eq!(state().await, (1, 0, 1, 0));
+        },
+    )
+    .await;
+}
