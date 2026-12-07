@@ -2891,6 +2891,11 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 - Every maintained lockfile resolves sha2 0.11.3 in place of 0.11.2,
   which was yanked from crates.io, so dependency audits pass again. No
   other crate moved.
+- Every maintained lockfile resolves serde_json 1.0.157 in place of
+  1.0.149, which fixes RUSTSEC-2026-0649 (deserializing a `RawValue`
+  from a map skipped JSON validation) and RUSTSEC-2026-0650 (parsing a
+  `Value` from untrusted input could overflow the stack). The native
+  dependency notices are regenerated; error wording is unchanged.
 
 ## [2.3.3] - 2026-10-27
 
