@@ -1203,7 +1203,8 @@ plan like any other:
   `distinct` and `reduce`. `plan(steps)` joins steps: their stages run in
   order and the last step is the result.
 - `select(columns)` with nothing but a window after it is the answer's
-  columns. Before another step, or `distinct`, it is TypeQL's `select`: it
+  columns, and a `count`, `exists` or `reduce` of it is over the rows it
+  answers. Before another step, or `distinct`, it is TypeQL's `select`: it
   keeps every row and only the named handles, and later steps see only
   those. `step.distinct()` is TypeQL's `distinct`: it removes equal rows,
   equal on every handle in scope or, after a `select`, on the selected
@@ -1406,7 +1407,11 @@ A step's sort key is bound with `has` in the match where the sort is
 written, as a condition's value is: a thing without the field is not a row
 after that sort (`match $p isa person, has score $s; sort $s;`). A sort key
 that reads an optional column's thing is read in that column's `try`, in
-every sort before the answer's window, so the row stays and an absent key sorts first ascending and last descending. Row
+every sort before the answer's window, so the row stays and an absent key
+sorts first ascending and last descending. This holds for the rows, a
+count, an exists and a reduce of the read: `select([account,
+Optional(item)]).sort(item.stock)` over two accounts and three items, one
+without a stock, answers six rows, and its count is 6. Row
 IIDs break ties after the authored keys. An optional model supplies its IID inside its own `try`.
 A limit counts rows even when that model is absent.
 

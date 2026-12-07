@@ -494,8 +494,9 @@ struct StepNode {
     /// result.
     is_result: bool,
     result_early: bool,
-    /// The `select` stage that is the answer: only a window follows it, so
-    /// the answer's columns stand for it.
+    /// The `select` stage that is the answer: only sorts and windows follow
+    /// it, so the answer's columns stand for it, also when a count, exists
+    /// or reduce ends the statement.
     answer_select: Option<usize>,
 }
 
@@ -561,7 +562,6 @@ impl Step {
         let node = Arc::get_mut(&mut step.0).expect("a fresh step");
         node.result_early |= self.0.is_result;
         node.is_result = is_result;
-        node.answer_select = None;
         step
     }
 
@@ -802,7 +802,8 @@ fn create(
 
 /// Select one or more columns (TypeQL `select`): every row, with only
 /// these columns. As the last step, with nothing but a window after it, the
-/// columns are the answer, a tuple per row. Before another step (or
+/// columns are the answer, a tuple per row; a count, exists or reduce of it
+/// is over those rows. Before another step (or
 /// [`Step::distinct`]) the later steps see only the selected handles, and
 /// [`Step::distinct`] then removes rows equal on them.
 #[must_use]

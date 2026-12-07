@@ -2563,6 +2563,53 @@ async fn step_an_optional_column_keeps_its_rows_before_another_step() {
     .await;
 }
 
+/// Alice and Danial each beside every item, sorted by the item's stock:
+/// Pen has 4, Mug 3, and Coke no stock count.
+const CATALOGUE_SEED: &str = r#"insert $pen isa item, has name "Pen", has price 2, has stock 4;
+$mug isa item, has name "Mug", has price 5, has stock 3;
+$coke isa item, has name "Coke", has price 19;
+$alice isa account, has code "alice", has balance 10;
+$danial isa account, has code "danial", has balance 100;"#;
+
+/// A count equals its read. The accounts with an optional item, sorted by
+/// the item's stock, read the stock in the item's `try`: six rows, Coke's
+/// two included. Their count says 6, and past the first four rows there
+/// are still rows (Pen's two), as TypeQL's `sort` before `reduce count` keeps them
+/// (`match $a isa account; try { $i isa item; try { $i has stock $s; };
+/// }; sort $s asc; reduce $c = count;` counts 6). Matching the stock
+/// again after a `select` stage counts 4 and finds no row past the
+/// fourth.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn step_a_count_of_a_sorted_read_counts_its_rows() {
+    each_route_in(
+        (PURCHASE_YAML, PURCHASE_DEFINE),
+        (PURCHASE_RESET, CATALOGUE_SEED),
+        async |r| {
+            let account = Thing::exact(ty("account"));
+            let item = Thing::exact(ty("item"));
+            let sorted = select(vec![Column::Model(account), Column::Optional(item.clone())])
+                .sort(vec![(item.field(attr("stock")), OrderDirection::Ascending)]);
+            let read = TransactionKind::Read;
+            let answer = r.run(sorted.clone(), read).await.unwrap();
+            // Coke's absent stock sorts first ascending, then Mug and Pen.
+            let items: Vec<_> = answer["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row[1][3].as_str().unwrap())
+                .collect();
+            assert_eq!(items, ["Coke", "Coke", "Mug", "Mug", "Pen", "Pen"]);
+            assert_eq!(r.run(sorted.count(), read).await.unwrap()["value"], 6);
+            assert_eq!(
+                r.run(sorted.offset(4).exists(), read).await.unwrap()["value"],
+                true
+            );
+        },
+    )
+    .await;
+}
+
 /// After a `select` keeps a person, the person's rows still satisfy the
 /// conditions it was matched with. B has the tags 1 and 2, so the tagged
 /// persons are two rows of B; selecting B and naming it again with a score

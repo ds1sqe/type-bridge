@@ -1505,8 +1505,8 @@ fn a_value_in_scope_is_read_as_it_was_bound() {
 }
 
 /// An optional column in a `select` that another step follows stays in its
-/// `try`, and a collected column is not matched there: a count or
-/// `distinct` after it sees the rows of the other columns.
+/// `try`, and a collected column is not matched there: a `distinct` after
+/// it, and a count of that, see the rows of the other columns.
 #[test]
 fn optional_and_collected_columns_before_another_step_keep_the_rows() {
     let (account, purchase) = account_purchases();
@@ -1514,8 +1514,8 @@ fn optional_and_collected_columns_before_another_step_keep_the_rows() {
         Column::Model(account.clone()),
         Column::Optional(purchase.clone()),
     ]);
-    let counted = build(&optional.count());
-    assert_eq!(stage_kinds(&counted), ["match", "select"]);
+    let counted = build(&optional.distinct().count());
+    assert_eq!(stage_kinds(&counted), ["match", "select", "distinct"]);
     let tries = |plan: &QueryPlan| {
         patterns(plan)
             .iter()
@@ -1533,8 +1533,8 @@ fn optional_and_collected_columns_before_another_step_keep_the_rows() {
         distinct.result
     );
     let collected = select(vec![Column::Model(account), Column::Collect(purchase)]);
-    let counted = build(&collected.count());
-    assert_eq!(stage_kinds(&counted), ["match", "select"]);
+    let counted = build(&collected.distinct().count());
+    assert_eq!(stage_kinds(&counted), ["match", "select", "distinct"]);
     assert_eq!(stage_bindings(&counted.pipeline()[1]).len(), 1);
     assert!(!links_role(&counted, "buyer"));
     // Nothing else makes rows: refused as before.
@@ -1558,6 +1558,40 @@ fn two_sorts_on_an_optional_thing_read_their_keys_in_its_try() {
             .sort(vec![(id(), OrderDirection::Descending)]),
     );
     assert_eq!(stage_kinds(&two), ["match", "sort", "sort", "limit"]);
+}
+
+/// A count, an exists or a reduce of a read counts the rows the read
+/// answers: a `select` followed only by sorts stays the read's answer, so
+/// the sort key on the optional purchase is read in its `try`, as for the
+/// rows, and none adds a `select` or a `distinct`. As a stage, the
+/// `select` would close the `try`, and a later match of the key would drop
+/// every account without a purchase.
+#[test]
+fn a_count_of_a_read_has_the_reads_match_and_sorts() {
+    let (account, purchase) = account_purchases();
+    let id = purchase.field(attribute("purchase-id"));
+    let sorted = select(vec![Column::Model(account), Column::Optional(purchase)])
+        .sort(vec![(id, OrderDirection::Ascending)]);
+    let rows = build(&sorted);
+    assert_eq!(stage_kinds(&rows), ["match", "sort", "limit"]);
+    let key_in_try = patterns(&rows).iter().any(|(depth, pattern)| {
+        *depth > 0
+            && matches!(pattern, QueryPattern::Has { attribute_id, .. }
+                if attribute_id == &attribute("purchase-id"))
+    });
+    assert!(key_in_try);
+    for (step, kinds) in [
+        (sorted.count(), vec!["match", "sort"]),
+        (sorted.exists(), vec!["match", "sort"]),
+        (
+            sorted.reduce(vec![], vec![(Reducer::Count, None)]),
+            vec!["match", "sort", "reduce"],
+        ),
+    ] {
+        let counted = build(&step);
+        assert_eq!(stage_kinds(&counted), kinds);
+        assert_eq!(patterns(&counted), patterns(&rows));
+    }
 }
 
 /// After a `select`, a kept thing's rows still satisfy its conditions: a
