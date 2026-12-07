@@ -859,7 +859,10 @@ reduce $PlanCount = count;
 Steps run in the order written, as the stages of a TypeQL pipeline do. A
 thing, a condition and a write value are matched where a step first
 mentions them: a step after a write opens a later `match`, which runs on
-every row so far and sees what the write stored. A window (`sort`,
+every row so far and sees what the write stored. A `match` stage sees each
+distinct row once, as TypeDB runs it: rows equal on every handle and value
+in scope are one row to it. Rows stay distinct until a `select` or a
+`delete` drops a handle ([below](#select-and-distinct)). A window (`sort`,
 `offset`, `limit`) before a write shapes the rows the write sees; one
 after the last write shapes the answer.
 
