@@ -1210,9 +1210,10 @@ plan like any other:
   select([dearer])])` reduced to the sum of the cheap prices is 9. Before
   another step, or `distinct`, it is TypeQL's `select`: it keeps every row
   and only the named handles, and later steps see only those, so a thing
-  it leaves out is matched afresh (with `.distinct()` the same sum is 14). `step.distinct()` is TypeQL's `distinct`: it removes equal rows,
-  equal on every handle in scope or, after a `select`, on the selected
-  ones. It can follow any step, a write too. Items dearer than some cheap
+  it leaves out is matched afresh (with `.distinct()` the same sum is 14).
+  `step.distinct()` is TypeQL's `distinct`: it removes equal rows, equal
+  on every handle in scope or, after a `select`, on the selected ones. It
+  can follow any step, a write too. Items dearer than some cheap
   item are three rows over two items: `plan([dearer.step(),
   select([dearer]).distinct()])` answers each item once, and a count after
   it counts 2.
@@ -1345,9 +1346,16 @@ A delete drops its thing from the rows: a later step that names it matches
 the name afresh, as TypeQL does. `plan([b.delete(), b.step()])` and
 `plan([b.delete(), select([Model(b)])])` answer no rows and count 0, and
 `plan([b.delete(), persons.step()])` counts and sums the persons left; the
-delete's own count, `b.delete().count()`, counts the rows it ran on. A sort after
-the deletion reads in a match of its own, after which the snapshot is out of
-place (`query_plan_fetch_not_last`).
+delete's own count, `b.delete().count()`, counts the rows it ran on. A reduce
+input that first reads a field of the deleted thing after its delete names it
+again, so it is matched afresh: with every person deleted,
+`persons.delete().reduce([], [Count, Sum(persons.score)])` answers 0 and 0
+while `persons.delete().count()` answers 3; to reduce over the deleted things'
+values, bind them before the delete with a sort or a `select` that reads them
+(a sort by score, the delete, then a score sum answers 3, as TypeQL with `$s`
+bound before `delete $p;` does). A sort after the deletion reads in a match
+of its own, after which the snapshot is out of place
+(`query_plan_fetch_not_last`).
 
 A write's `select` can return models its stages write, read or create.
 Selecting another model, returning models through an abstract relation, or

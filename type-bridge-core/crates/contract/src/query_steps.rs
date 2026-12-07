@@ -717,8 +717,10 @@ impl Step {
             Shape::Rows(columns) | Shape::Count(columns) | Shape::Exists(columns) => {
                 columns.clone()
             }
-            // A write's count or reduce is over the rows it ran on; it
-            // names no thing to match again.
+            // A write's count or reduce is over the rows it ran on: the
+            // shape names no thing to match again. A reduce input that
+            // reads the deleted thing still names it, so it is matched
+            // afresh.
             Shape::Written(_) | Shape::Created(_) | Shape::Reduce { .. } => vec![],
         }
     }
