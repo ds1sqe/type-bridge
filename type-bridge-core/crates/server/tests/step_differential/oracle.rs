@@ -96,12 +96,14 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
     if !s.writes.is_empty() && matches!(s.answer, spec::Answer::Exists) {
         refuse("13.5", "query_plan_builder_write_operation");
     }
-    // 13.4: the deleted snapshot is fetched right before its delete, after
-    // a read-only prefix, with only a window after the delete. A sort after
-    // it reads in a match of its own. Behind a write prefix, a deleted
-    // thing first matched after that write, with a narrowing window after
-    // the delete, leaves the fetch out of place as well.
-    if let Some(&v) = models.iter().find(|v| deleted.contains(v)) {
+    // 13.4: the deleted snapshot, the delete's own result, is fetched right
+    // before its delete, after a read-only prefix, with only a window after
+    // the delete. A sort after it reads in a match of its own. Behind a
+    // write prefix, a deleted thing first matched after that write, with a
+    // narrowing window after the delete, leaves the fetch out of place as
+    // well. A `select` naming the deleted thing matches it afresh instead.
+    let snapshot = matches!(c.end, End::Models | End::First | End::One);
+    if let Some(&v) = models.iter().find(|v| snapshot && deleted.contains(v)) {
         let narrowed = matches!(c.end, End::First | End::One);
         let at = s
             .writes

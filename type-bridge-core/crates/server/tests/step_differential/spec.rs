@@ -600,10 +600,22 @@ impl Case {
             w + 2
         };
         // A write answers the models it wrote, read or created: in scope,
-        // or its deleted snapshot.
-        if writes.is_empty() {
-            mentions.extend(answer.models().into_iter().map(|v| (w + 1, v)));
-        }
+        // or, as the delete's own result, its deleted snapshot. A `select`
+        // after the delete names the deleted thing again: it is matched
+        // afresh, as TypeQL does.
+        let select = matches!(self.end, End::Select | End::SelectItem | End::Pair);
+        let deleted = |v: &Var| {
+            writes
+                .iter()
+                .any(|write| matches!(write, Write::Delete(d) if d == v))
+        };
+        mentions.extend(
+            answer
+                .models()
+                .into_iter()
+                .filter(|v| writes.is_empty() || (select && deleted(v)))
+                .map(|v| (w + 1, v)),
+        );
         for v in answer
             .values()
             .into_iter()

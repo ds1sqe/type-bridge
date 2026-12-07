@@ -964,41 +964,51 @@ fn a_read_after_a_delete_matches_its_thing_afresh() {
 }
 
 #[test]
-fn selecting_the_deleted_model_uses_the_implicit_snapshot() {
+fn naming_the_deleted_model_again_matches_it_afresh() {
+    // The item with id A. Deleted on its own, the statement answers the
+    // item's snapshot, fetched before the delete. A later step naming the
+    // item again matches it afresh after the delete, as TypeQL does: on
+    // TypeDB 3.16, `match $p isa person; delete $p; match $p isa person;`
+    // answers no rows, and with only B deleted it answers A and C.
     let item = Thing::get(
         entity("item"),
         attribute("item-id"),
         Value::literal(text("A")),
     );
-    let selected = select(vec![Column::Model(item.clone())]);
     let set = item.set(vec![(owns(entity("item"), "stock"), long(7))]);
-    let snapshot = |step: &Step| {
+    let fetched = |step: &Step| {
         let mut recorded = step.record().unwrap();
         let Models::Written { thing, .. } = recorded.models else {
-            panic!("expected an in-place snapshot")
+            panic!("expected the written model fetched in place")
         };
-        let plan = recorded
+        recorded
             .builder
             .fetch_held(thing, vec![])
-            .build(&schema(), semantics());
-        (recorded.result, plan)
+            .build(&schema(), semantics())
     };
-    let (implicit_result, implicit_plan) = snapshot(&item.delete());
-    let (explicit_result, explicit_plan) = snapshot(&plan(&[item.delete(), selected.clone()]));
-    assert_eq!(explicit_result, implicit_result);
     assert_eq!(
-        explicit_plan.unwrap().canonical_bytes().unwrap(),
-        implicit_plan.unwrap().canonical_bytes().unwrap()
+        stage_kinds(&fetched(&item.delete()).unwrap()),
+        ["match", "fetch", "delete"]
     );
-    for step in [
-        plan(&[set.clone(), item.delete()]),
-        plan(&[set, item.delete(), selected]),
-    ] {
+    for again in [item.step(), select(vec![Column::Model(item.clone())])] {
         assert_eq!(
-            snapshot(&step).1.unwrap_err().code().as_str(),
-            "query_plan_fetch_delete_prefix"
+            stage_kinds(&fetched(&plan(&[item.delete(), again])).unwrap()),
+            ["match", "delete", "match", "fetch"]
         );
     }
+    // Only the snapshot needs a read-only prefix: after a set, ending on
+    // the delete is refused, and naming the item again reads it afresh.
+    assert_eq!(
+        fetched(&plan(&[set.clone(), item.delete()]))
+            .unwrap_err()
+            .code()
+            .as_str(),
+        "query_plan_fetch_delete_prefix"
+    );
+    assert_eq!(
+        stage_kinds(&fetched(&plan(&[set, item.delete(), item.step()])).unwrap()),
+        ["match", "update", "delete", "match", "fetch"]
+    );
 }
 
 #[test]
@@ -1363,6 +1373,7 @@ fn stage_kinds(plan: &QueryPlan) -> Vec<&'static str> {
             Stage::Sort { .. } => "sort",
             Stage::Limit { .. } => "limit",
             Stage::Reduce { .. } => "reduce",
+            Stage::Fetch(_) => "fetch",
             _ => "other",
         })
         .collect()

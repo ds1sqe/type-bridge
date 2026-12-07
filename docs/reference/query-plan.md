@@ -1330,17 +1330,19 @@ number of rows is rolled back (`query_model_exactly_one`): with the
 models on a direct or borrowed target, and by the server over a proxy,
 whose staged entry carries the row range (`answer_rows`).
 
-A deleting statement answers its count or its deleted models. For example,
-`plan([p.delete(), select([Model(p)])])` gives the same snapshot as
-`p.delete()`, including its IID, fields and players. Only the root is marked
-deleted. Both spellings require a read-only prefix (`query_plan_fetch_delete_prefix`).
+A deleting statement answers its count or, when it ends on the delete, its
+deleted models: `p.delete()` answers a snapshot of each, including its IID,
+fields and players. Only the root is marked deleted. The snapshot requires a
+read-only prefix (`query_plan_fetch_delete_prefix`).
 A window before deletion limits which things are deleted. A limit alone
 after deletion bounds the returned snapshots while all matched things are deleted.
-A delete drops its thing from the rows: a later read of it matches the
-name afresh, as TypeQL does, so `plan([b.delete(), persons.step()])` with a
-score sum reads the persons left. A sort after the deletion reads in a match
-of its own, after which the snapshot is out of place
-(`query_plan_fetch_not_last`).
+A delete drops its thing from the rows: a later step that names it matches
+the name afresh, as TypeQL does. `plan([b.delete(), b.step()])` and
+`plan([b.delete(), select([Model(b)])])` answer no rows, and
+`plan([b.delete(), persons.step()])` with a score sum reads the persons
+left. A sort after
+the deletion reads in a match of its own, after which the snapshot is out of
+place (`query_plan_fetch_not_last`).
 
 A write's `select` can return models its stages write, read or create.
 Selecting another model, returning models through an abstract relation, or

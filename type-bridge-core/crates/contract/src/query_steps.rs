@@ -645,7 +645,8 @@ impl Step {
     }
 
     /// Delete `thing` once per row. The answer is a count or, with a read-only
-    /// prefix, the deleted snapshots. Selecting only the target model also returns its snapshot.
+    /// prefix, the deleted snapshots. A later step that names `thing` again
+    /// matches it afresh, as TypeQL does.
     #[must_use]
     pub fn delete(&self, thing: &Thing) -> Self {
         self.replaced(
@@ -857,16 +858,7 @@ pub fn plan(steps: &[Step]) -> Step {
     let (shape, narrow) = steps
         .last()
         .map_or((Shape::Rows(vec![]), Narrow::All), |step| {
-            let shape = if let Shape::Rows(cols) = &step.0.shape
-                && let [Column::Model(model)] = cols.as_slice()
-                && let Some(Stage::Delete(target)) = stages.iter().rev().find(|s| s.writes())
-                && target.same(model)
-            {
-                Shape::Written(model.clone())
-            } else {
-                step.0.shape.clone()
-            };
-            (shape, step.0.narrow)
+            (step.0.shape.clone(), step.0.narrow)
         });
     Step(Arc::new(StepNode {
         stages,
