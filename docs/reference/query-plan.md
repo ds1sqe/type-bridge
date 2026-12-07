@@ -1339,9 +1339,9 @@ A window before deletion limits which things are deleted. A limit alone
 after deletion bounds the returned snapshots while all matched things are deleted.
 A delete drops its thing from the rows: a later step that names it matches
 the name afresh, as TypeQL does. `plan([b.delete(), b.step()])` and
-`plan([b.delete(), select([Model(b)])])` answer no rows, and
-`plan([b.delete(), persons.step()])` with a score sum reads the persons
-left. A sort after
+`plan([b.delete(), select([Model(b)])])` answer no rows and count 0, and
+`plan([b.delete(), persons.step()])` counts and sums the persons left; the
+delete's own count, `b.delete().count()`, counts the rows it ran on. A sort after
 the deletion reads in a match of its own, after which the snapshot is out of
 place (`query_plan_fetch_not_last`).
 

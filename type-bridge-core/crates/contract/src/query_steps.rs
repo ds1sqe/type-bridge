@@ -644,9 +644,10 @@ impl Step {
         )
     }
 
-    /// Delete `thing` once per row. The answer is a count or, with a read-only
-    /// prefix, the deleted snapshots. A later step that names `thing` again
-    /// matches it afresh, as TypeQL does.
+    /// Delete `thing` once per row. As the last step it answers, with a
+    /// read-only prefix, the deleted snapshots; its count counts the rows it
+    /// ran on. A later step that names `thing` again matches it afresh, as
+    /// TypeQL does, for rows, a count or a reduce alike.
     #[must_use]
     pub fn delete(&self, thing: &Thing) -> Self {
         self.replaced(
@@ -716,10 +717,9 @@ impl Step {
             Shape::Rows(columns) | Shape::Count(columns) | Shape::Exists(columns) => {
                 columns.clone()
             }
-            Shape::Written(thing) | Shape::Created(thing) => {
-                vec![Column::Model(thing.clone())]
-            }
-            Shape::Reduce { .. } => vec![],
+            // A write's count or reduce is over the rows it ran on; it
+            // names no thing to match again.
+            Shape::Written(_) | Shape::Created(_) | Shape::Reduce { .. } => vec![],
         }
     }
 }
@@ -992,8 +992,9 @@ struct Flatten {
     /// Refinements placed in a scope's pending list, and those emitted.
     planned: BTreeSet<(usize, usize)>,
     refined: BTreeSet<(usize, usize)>,
-    /// Things the statement deletes, by identity: out of scope after their
-    /// delete, but still the answer's snapshot.
+    /// Things the statement deletes, by identity, with their binding: out of
+    /// scope after their delete; a delete that is itself the answer fetches
+    /// that binding's snapshot.
     deleted: Vec<(usize, BindingId)>,
     /// A stage other than a match was recorded since the open match: the
     /// next pattern opens a new `match` stage.
@@ -2470,16 +2471,7 @@ impl Flatten {
         keys: &[Value],
     ) -> Result<(), Diagnostic> {
         let mut optional: Vec<Thing> = node.shape.optional_models().cloned().collect();
-        // A counted or reduced write's thing is the written one: after its
-        // delete it is the snapshot, not matched again.
-        let mut things: Vec<Thing> = shape_things(&node.shape)
-            .into_iter()
-            .filter(|thing| {
-                matches!(node.shape, Shape::Rows(_))
-                    || self.things.contains_key(&identity(thing))
-                    || !self.deleted.iter().any(|(t, _)| *t == identity(thing))
-            })
-            .collect();
+        let mut things: Vec<Thing> = shape_things(&node.shape);
         let reads = Reads::result(&node.shape);
         for value in reads.values().filter(|value| !self.bound(value)) {
             visit_owners(value, &mut |owner, _| {

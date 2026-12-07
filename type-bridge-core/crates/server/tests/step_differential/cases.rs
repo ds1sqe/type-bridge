@@ -174,6 +174,11 @@ pub fn cases(n: usize) -> Vec<Case> {
         // them, the delete drops the items, and the match that reads the
         // balance for the note sees each buyer's rows once: two notes.
         Witness("match-after-delete-sees-each-row-once", &[Charge, Delete, Insert(Other)], (All, All), Option::None, None, Count),
+        // The three items are deleted and a later step names them again
+        // (with a condition) before the count: matched afresh, none is
+        // left, so 0, as for the rows; counting the delete's rows instead
+        // gives 3.
+        Witness("delete-name-again-count", &[Delete], (All, All), Option::None, None, BonusCondition),
         // Item 1's stock (10) is raised to 11; the buyer's balance takes
         // the same `Value` the raise read, so 10, not 11.
         Witness("value-kept-across-a-write", &[Set(Increment), BalanceFromReadStock], (Key, Key), Option::None, None, Count),

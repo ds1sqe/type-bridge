@@ -1043,14 +1043,19 @@ async fn step_delete_returns_the_models_captured_before_commit() {
 }
 
 /// A step after a delete that names the deleted thing again matches it
-/// afresh, as TypeQL does. On TypeDB 3.16, deleting every person before
-/// `match $p isa person;` answers no rows, and with only B deleted it
-/// answers A and C (the persons left, read in
-/// `step_a_read_after_a_delete_sees_what_is_left`).
+/// afresh, as TypeQL does, for rows, a count or a reduce alike. On TypeDB
+/// 3.16, deleting every person before `match $p isa person;` answers no
+/// rows; with only B deleted it answers A and C, and a count there is 2;
+/// B matched again after its delete counts 0. Deleting the lowest-scored
+/// person (B, score 1) after `sort $s; limit 1;` and matching the persons
+/// again, `reduce count groupby $s` counts A and C in the group 1.
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
 async fn step_naming_the_deleted_model_again_matches_it_afresh() {
-    use type_bridge_contract::query_steps::{Value, plan};
+    use type_bridge_contract::{
+        query_plan::Reducer,
+        query_steps::{Value, plan},
+    };
     each_route(async |r| {
         let b = Thing::get(
             ty("person"),
@@ -1058,12 +1063,57 @@ async fn step_naming_the_deleted_model_again_matches_it_afresh() {
             Value::literal(super::text("B").unwrap()),
         );
         let persons = Thing::subtypes(ty("person"));
-        // B named again after its delete: B is gone, so no rows.
+        let score = persons.field(attr("score"));
+        let bring_back_b = async || {
+            r.db.execute_raw(
+                r#"insert $b isa person, has code "B", has score 1;"#,
+                TxType::Write,
+            )
+            .await
+            .unwrap();
+        };
+        // B named again after its delete: B is gone, so no rows and a
+        // count of 0.
         let again = r
             .run(plan(&[b.delete(), b.step()]), TransactionKind::Write)
             .await
             .unwrap();
         assert_eq!(again["rows"], json!([]));
+        bring_back_b().await;
+        let counted = r
+            .run(
+                plan(&[b.delete(), b.step()]).count(),
+                TransactionKind::Write,
+            )
+            .await
+            .unwrap();
+        assert_eq!(counted["value"], 0);
+        // The persons named after B's delete: A and C.
+        bring_back_b().await;
+        let left = r
+            .run(
+                plan(&[b.delete(), persons.step()]).count(),
+                TransactionKind::Write,
+            )
+            .await
+            .unwrap();
+        assert_eq!(left["value"], 2);
+        // The lowest-scored person deleted, the persons named again: A and
+        // C, each in the group of the deleted person's score.
+        bring_back_b().await;
+        let grouped = plan(&[
+            persons
+                .step()
+                .sort(vec![(score.clone(), OrderDirection::Ascending)])
+                .limit(1),
+            persons.delete(),
+            persons.step(),
+        ])
+        .reduce(vec![score], vec![(Reducer::Count, None)]);
+        assert_eq!(
+            r.run(grouped, TransactionKind::Write).await.unwrap()["rows"],
+            json!([["1", "2"]])
+        );
         // Every person deleted, then selected: none is left.
         let selected = r
             .run(

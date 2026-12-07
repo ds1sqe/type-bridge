@@ -1009,6 +1009,37 @@ fn naming_the_deleted_model_again_matches_it_afresh() {
         stage_kinds(&fetched(&plan(&[set, item.delete(), item.step()])).unwrap()),
         ["match", "update", "delete", "match", "fetch"]
     );
+    // A count or reduce is over the rows that reach it: the item named
+    // again is matched afresh for them too (on 3.16, a count after every
+    // person is deleted and matched again is 0, after only B is 2), while
+    // the delete's own count counts the rows it ran on.
+    assert_eq!(
+        stage_kinds(&build(&plan(&[item.delete(), item.step()]).count())),
+        ["match", "delete", "match"]
+    );
+    assert_eq!(
+        stage_kinds(&build(&item.delete().count())),
+        ["match", "delete"]
+    );
+    // The cheapest-stock item is deleted and the items are named again:
+    // each item left is a row of the group key bound by the sort (on 3.16,
+    // `sort $s; limit 1; delete $p; match $p isa person; reduce count
+    // groupby $s` counts the two persons left in the group).
+    let items = Thing::exact(entity("item"));
+    let stock = items.field(attribute("stock"));
+    let grouped = plan(&[
+        items
+            .step()
+            .sort(vec![(stock.clone(), OrderDirection::Ascending)])
+            .limit(1),
+        items.delete(),
+        items.step(),
+    ])
+    .reduce(vec![stock], vec![(Reducer::Count, None)]);
+    assert_eq!(
+        stage_kinds(&build(&grouped)),
+        ["match", "sort", "limit", "delete", "match", "reduce"]
+    );
 }
 
 #[test]
