@@ -1288,7 +1288,7 @@ fn a_write_runs_once_per_row_of_its_match() {
             .count(),
     );
     let kinds = stage_kinds(&built);
-    assert_eq!(&kinds[..2], ["match", "update"], "{kinds:?}");
+    assert_eq!(kinds, ["match", "update"]);
 }
 
 #[test]
