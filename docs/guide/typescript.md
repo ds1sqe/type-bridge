@@ -257,8 +257,8 @@ a relation accepts are checked against its `plays` facts at compile time.
 ## One statement: `plan(...)`
 
 In a [statement authored as steps](../reference/query-plan.md#how-often-a-write-runs),
-add a mandatory condition for each nullable field used in a write value.
-Here the stock and affordability checks guarantee the inputs to both updates:
+the plan names `buyer` first, so its match checks the stock and the balance
+before either update:
 
 ```ts
 import { plan } from "./generated/typescript/dist/index.js";
@@ -266,6 +266,7 @@ import { plan } from "./generated/typescript/dist/index.js";
 const item = Item.get("pen").where(Item.stock.gt(0n));
 const buyer = Account.get("A1").where(Account.balance.ge(item.price));
 const purchase = plan(
+  buyer,
   item.set({ stock: item.stock.sub(1n) }),
   buyer.set({ balance: buyer.balance.sub(item.price) }),
   OrderLine.insert({ orderId: "O1", quantity: 1n, buyer, item }),
@@ -278,9 +279,11 @@ const line = await db.write(purchase);
 `plan(step1, step2, last)` joins steps into one TypeQL statement on one
 snapshot. The steps run in order and the last one is the result; take
 `first()`, `one()` or `count()` from the plan it returns, since an earlier
-step cannot narrow. Every condition gates
-every write, so a plan that matches nothing writes nothing, and one plan is a
-complete conditional write. Which writes make it race-safe is in
+step cannot narrow. A binding and its conditions are matched where a step
+first mentions them, so a condition first mentioned after a write does not
+gate that write ([Rows](../reference/query-plan.md#stages-run-in-order)).
+With every check in a step before the first write, as `buyer` above, the
+plan writes all or nothing. Which writes make it race-safe is in
 [Concurrency and conditional writes](concurrency.md). Written models, with
 their players, are read back after the write. To return both updated models,
 end the plan with `select(buyer, item)`. Each row is an `[Account, Item]`

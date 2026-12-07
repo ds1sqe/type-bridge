@@ -244,12 +244,16 @@ as a player. Both models are read back in the same transaction.
 
 `plan((..))` joins up to eight steps into one statement that runs in one
 TypeDB transaction: its steps run in order and the last one's rows are the
-answer. A plan that matches no row writes nothing, so one plan is a
-complete conditional write. Which writes make it race-safe is in
+answer. A binding and its conditions are matched where a step first
+mentions them, so a condition first mentioned after a write does not gate
+that write ([Rows](../reference/query-plan.md#stages-run-in-order)). With
+every check in a step before the first write, the plan writes all or
+nothing. Which writes make it race-safe is in
 [Concurrency and conditional writes](concurrency.md).
 
 In this [purchase statement](../reference/query-plan.md#how-often-a-write-runs),
-the stock and affordability checks guarantee the inputs to both updates.
+the plan names `buyer` first, so its match checks the stock and the
+balance before either update.
 
 <!-- rust-plan-example:begin -->
 ```rust
@@ -261,6 +265,7 @@ fn purchase(order: &str) -> Rows<Purchase, Write, AppSchema> {
     let item = Item::get("I1").where_(Item::STOCK.gt(0));
     let buyer = Account::get("A1").where_(Account::BALANCE.ge(item.price()));
     plan((
+        buyer.clone(),
         item.set(Item::STOCK, item.stock() - 1),
         buyer.set(Account::BALANCE, buyer.balance() - item.price()),
         Purchase::insert().order_id(order).buyer(&buyer).item(&item),

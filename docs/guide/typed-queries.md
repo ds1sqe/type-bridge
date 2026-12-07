@@ -398,6 +398,10 @@ The following examples select inserted `Purchase` models. The
 keeps the outer recording's `Matched` marker instead, so its existing journey
 continues to measure affected rows.
 
+Steps run in order, and a condition first mentioned after a write does not
+gate that write ([Rows](../reference/query-plan.md#stages-run-in-order)), so
+each purchase names `buyer` first: its match checks the stock and the
+balance before any write.
 For the equivalent Python steps see [an atomic purchase](models.md#an-atomic-purchase).
 === "TypeScript"
 
@@ -405,6 +409,7 @@ For the equivalent Python steps see [an atomic purchase](models.md#an-atomic-pur
     const item = Item.where(Item.itemId.eq("I1"), Item.stock.gt(0n)); // Binding of Item
     const buyer = Account.where(Account.accountId.eq("A1"), Account.balance.ge(item.price)); // Binding of Account
     const order = plan( // Rows<Purchase, "write">
+      buyer, // matched first: its checks gate every write after it
       item.set({ stock: item.stock.sub(1n) }),
       buyer.set({ balance: buyer.balance.sub(item.price) }),
       Purchase.insert({ orderId: "O1", buyer, item }),
@@ -418,6 +423,7 @@ For the equivalent Python steps see [an atomic purchase](models.md#an-atomic-pur
     let item = Item::get("I1").where_(Item::STOCK.gt(0)); // Binding<Item>
     let buyer = Account::get("A1").where_(Account::BALANCE.ge(item.price()));
     let order = plan(( // Rows<Purchase, Write, AppSchema>
+        buyer.clone(), // matched first: its checks gate every write after it
         item.set(Item::STOCK, item.stock() - 1),
         buyer.set(Account::BALANCE, buyer.balance() - item.price()),
         Purchase::insert().order_id("O1").buyer(&buyer).item(&item),

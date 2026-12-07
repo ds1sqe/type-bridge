@@ -34,7 +34,11 @@ one of them commit; the other gets a conflict it can retry.
 
 Bind each item, check its stock and add its cost to the total. Check the
 buyer's balance against that total before updating stock and balance and
-inserting one order line per item. The Python example uses a two-line cart.
+inserting one order line per item. The steps run in order, and a condition
+first mentioned after a write does not gate that write
+([Rows](../reference/query-plan.md#stages-run-in-order)), so the plan names
+`buyer` first: its match holds every check. The Python example uses a
+two-line cart.
 
 ```python
 from shop import Account, Item, OrderLine, plan
@@ -44,6 +48,7 @@ books = Item.get("book").where(Item.stock >= 1)
 cost = pens.price * 2 + books.price
 buyer = Account.get("A1").where(Account.balance >= cost)
 checkout = plan(
+    buyer,
     pens.set(stock=pens.stock - 2),
     books.set(stock=books.stock - 1),
     buyer.set(balance=buyer.balance - cost),
@@ -111,9 +116,10 @@ Through the proxy, the whole transaction is one request.
 
 ## Read the answer
 
-If any item is out of stock or the balance is short, the match is empty and
-the commit writes nothing. The Python step above returns `None`; a successful
-checkout returns its last order line. The conformance programs below count
+Every check is in the first match, so if any item is out of stock or the
+balance is short, that match is empty and the commit writes nothing. The
+Python step above returns `None`; a successful checkout returns its last
+order line. The conformance programs below count
 the result as `Matched(0)` or `Matched(1)`.
 
 The program runs these steps, each in its own transaction:

@@ -240,7 +240,11 @@ including templates for steps that depend on earlier answers.
 ## An atomic purchase
 
 With a connected shop handle `db`, bind the item and the buyer, then fire
-one write. Both updates and the order line commit together.
+one write. The steps run in order, and a condition gates only the writes
+after the step that first mentions it, so the plan names `buyer` first:
+its match checks the stock and the balance before any write
+([Rows](../reference/query-plan.md#stages-run-in-order)). Both updates and
+the order line then commit together, or nothing is written.
 
 ```python
 from shop import Account, Item, OrderLine, plan
@@ -248,6 +252,7 @@ from shop import Account, Item, OrderLine, plan
 item = Item.get("I1").where(Item.stock > 0)
 buyer = Account.get("A1").where(Account.balance >= item.price)
 purchase = plan(
+    buyer,
     item.set(stock=item.stock - 1),
     buyer.set(balance=buyer.balance - item.price),
     OrderLine.insert(order_id="O1", quantity=1, buyer=buyer, item=item),

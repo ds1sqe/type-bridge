@@ -41,6 +41,7 @@ fn purchase(order: &str) -> Rows<Purchase, Write, Shop> {
     let item = Item::get("I1").where_(Item::STOCK.gt(0));
     let buyer = Account::get("A1").where_(Account::BALANCE.ge(item.price()));
     plan((
+        buyer.clone(),
         item.set(Item::STOCK, item.stock() - 1),
         buyer.set(Account::BALANCE, buyer.balance() - item.price()),
         Purchase::insert().order_id(order).buyer(&buyer).item(&item),
