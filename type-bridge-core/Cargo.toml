@@ -34,7 +34,7 @@ repository = "https://github.com/ds1sqe/type-bridge"
 authors = ["ds1sqe"]
 
 [workspace.dependencies]
-typeql = "=3.15.0"
+typeql = "=3.16.0-rc0"
 
 [workspace.lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage_nightly)', 'cfg(coverage)', 'cfg(type_bridge_test_plan_capture)'] }

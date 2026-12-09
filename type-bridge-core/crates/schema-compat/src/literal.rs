@@ -65,6 +65,10 @@ pub(crate) fn canonical_literal(
             ErrorCode::UNSUPPORTED_TYPEQL_STRUCT_LITERAL,
             "struct literals are not canonical scalar annotation values",
         )),
+        ValueLiteral::Vector(_) => Err(invalid(
+            "vector",
+            "vector literals are not canonical scalar annotation values",
+        )),
     }
 }
 

@@ -826,11 +826,12 @@ def test_release_workflow_binds_the_driver_cutoff_before_cargo_publication() -> 
 @pytest.mark.parametrize(
     ("typeql_versions", "message"),
     [
-        (["3.15.0"], None),
-        # The driver's line is not enough: typeql 3.14 cannot spell `if`.
-        (["3.14.0"], "resolves typeql 3.14.0, but the typeql series is 3.15"),
-        (["3.16.0"], "resolves typeql 3.16.0, but the typeql series is 3.15"),
-        (["3.15.0", "3.14.0"], "exactly one typeql package, found 2"),
+        (["3.16.0"], None),
+        # typeql 3.15 cannot spell a vector value type.
+        (["3.15.0"], "resolves typeql 3.15.0, but the typeql series is 3.16"),
+        (["3.17.0"], "resolves typeql 3.17.0, but the typeql series is 3.16"),
+        (["3.16.0-rc0"], None),
+        (["3.16.0", "3.15.0"], "exactly one typeql package, found 2"),
         ([], "exactly one typeql package, found 0"),
     ],
 )

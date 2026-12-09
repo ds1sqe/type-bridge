@@ -455,7 +455,7 @@ impl Collector {
     fn visit_named_type(&mut self, type_: &NamedType) {
         match type_ {
             NamedType::Label(label) => self.insert_label(label),
-            NamedType::BuiltinValueType(_) => {}
+            NamedType::BuiltinValueType(_) | NamedType::Vector(_) => {}
         }
     }
 

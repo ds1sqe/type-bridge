@@ -1800,7 +1800,7 @@ fn insert_released_annotations(
                     SchemaAnnotationValue::Meta(CanonicalValue::String(value)),
                 )
             }
-            Annotation::Cascade(_) | Annotation::Subkey(_) => {
+            Annotation::Cascade(_) | Annotation::Subkey(_) | Annotation::Index(_) => {
                 return Err(error(
                     ErrorCode::UNSUPPORTED_TYPEQL_ANNOTATION,
                     "TypeQL annotation has no portable V2 annotation identity",
@@ -1897,7 +1897,7 @@ fn annotation_identity_kind(
             AnnotationKindId::meta(key)
                 .map_err(|diagnostic| contract(diagnostic, annotation_span))?
         }
-        Annotation::Cascade(_) | Annotation::Subkey(_) => {
+        Annotation::Cascade(_) | Annotation::Subkey(_) | Annotation::Index(_) => {
             return Err(error(
                 ErrorCode::UNSUPPORTED_TYPEQL_ANNOTATION,
                 "TypeQL annotation has no portable V2 annotation identity",
@@ -1993,6 +1993,7 @@ fn named_value_type(named: &NamedType) -> Result<ValueTypeTag, String> {
         // alias table (`int`, `long`, `bool`); the strict grammar lexes
         // those as labels, and this compatibility front-end honors them.
         NamedType::Label(label) => value_type_from_token(&typeql_label(label)),
+        NamedType::Vector(vector) => Err(format!("unsupported TypeQL value type `{vector}`")),
     }
 }
 

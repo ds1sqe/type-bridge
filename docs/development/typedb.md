@@ -63,10 +63,11 @@ TypeDB's own fetch prints (`0.9` stored as float32 reads back as
 `0.8999999761581421`).
 
 The engine builds and parses TypeQL with the `typeql` crate, pinned to
-`=3.15.0`: the first line of the support window that can spell every query
-the library emits (the `if` write block exists from typeql 3.15). The driver
-does not depend on `typeql`, so the two pins move independently;
-`scripts/ci/validate_latest_typedb_driver_pin.py` enforces the `typeql` line.
+`=3.16.0-rc0`: the first line of the support window that can spell every
+query and schema the library emits (the vector value type exists from typeql
+3.16). The driver does not depend on `typeql`, so the two pins move
+independently; `scripts/ci/validate_latest_typedb_driver_pin.py` enforces the
+`typeql` line.
 
 The Python `typedb-driver` extra is independent of generated ORM execution. It
 exists for direct driver calls and accepts `typedb-driver>=3.16.0rc0,<3.17` on all

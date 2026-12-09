@@ -70,6 +70,7 @@ fn annotations(values: &[A], allowed: &[&str]) -> Result<Annotations, SchemaErro
             A::Regex(_) => "regex",
             A::Values(_) => "values",
             A::Range(_) => "range",
+            A::Index(_) => "index",
         };
         if !allowed.contains(&name) {
             return Err(unsupported("annotation on unsupported schema subject"));
@@ -129,6 +130,8 @@ fn annotations(values: &[A], allowed: &[&str]) -> Result<Annotations, SchemaErro
                 output.min = value.min.as_ref().map(ToString::to_string);
                 output.max = value.max.as_ref().map(ToString::to_string);
             }
+            // No subject allows `index` yet, so the check above refuses it.
+            A::Index(_) => {}
         }
     }
     Ok(output)
