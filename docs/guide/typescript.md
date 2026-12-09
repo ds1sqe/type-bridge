@@ -254,6 +254,29 @@ the number without reading models back. `link({ buyer })` and
 `unlink({ buyer })` add and remove players of matched relations. The players
 a relation accepts are checked against its `plays` facts at compile time.
 
+A model also travels as JSON: the object TypeDB's `fetch { $x.* }` prints,
+keyed by the schema's labels (`in-stock`, not `inStock`), with each value
+spelled as `fetch` spells it. `Item.fromJson(text)` loads a create value from
+that text and `Item.toJson(row)` prints a read model as it. The text goes to
+the core whole, so an integer never passes through a JavaScript `number`.
+Loading checks every rule the schema declares and throws a broken document's
+core code (for example `regex_constraint_violation`) before anything is sent.
+`insert` and `put` take an entity's loaded value or read model and write
+every field it holds:
+
+```ts
+// A supplier's feed for Coke.
+const feed = '{"price":3,"sku":"Coke","stock":19}';
+const coke = await db.write(Item.put(Item.fromJson(feed)).one()); // Item
+// Printed, the stored item is the feed again.
+const printed = Item.toJson(coke); // === feed
+// A read model is written again without naming its fields.
+const same = await db.write(Item.put(coke)); // Item[]
+```
+
+Role players are not read from or printed to JSON yet: relations keep their
+named inserts.
+
 ## One statement: `plan(...)`
 
 In a [statement authored as steps](../reference/query-plan.md#how-often-a-write-runs),

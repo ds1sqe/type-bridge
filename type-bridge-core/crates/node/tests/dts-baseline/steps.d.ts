@@ -242,9 +242,10 @@ export type Model<M, F, K extends keyof F | null, S, Concrete extends boolean> =
     all(): Binding<M, F, S>;
 } & (Concrete extends true ? BulkWrites<M, F> & {
     exact(): Binding<M, F, S>;
-    insert(values: AnyInput<F>): InsertedRows<M>;
+    /** Insert the named fields, or every field a loaded or read model of this exact type holds. */
+    insert(values: AnyInput<F> | S): InsertedRows<M>;
     /** Insert unless an equal thing exists (TypeQL `put`). */
-    put(values: AnyInput<F>): InsertedRows<M>;
+    put(values: AnyInput<F> | S): InsertedRows<M>;
 } : {}) & ([K] extends [null] ? {} : {
     get(key: InputOf<F[K & keyof F]>): Binding<M, F, S>;
 });
@@ -308,6 +309,8 @@ export interface StepPackage {
     attribute(typeKey: string, raw: unknown): unknown;
     /** A model cell. */
     model(cell: readonly unknown[]): object;
+    /** A complete model of `typeKey`, loaded or read, as the named fields it holds. */
+    fields(value: object, typeKey: string): Readonly<Record<string, unknown>>;
 }
 /** The generated factories and their derived handles retain the issuing package. */
 export declare const connectionPackages: WeakMap<object, StepPackage>;

@@ -2976,6 +2976,64 @@ test("generated step models hydrate concrete subtypes and role players directly 
   }
 });
 
+/**
+ * A supplier feed's JSON for the shop's Coke loads as a model, is put,
+ * read back, printed as the same JSON, and loads again; the loaded copy
+ * and the read model are put again without naming a field. A feed that
+ * breaks the name regex is refused while loading, with the core's code.
+ */
+test("a supplier feed's JSON for the shop's Coke is stored and printed back", { timeout: 360_000 }, async () => {
+  // What TypeDB's `fetch { $i.* }` prints for the stored Coke: keys sorted, tags in TypeDB's order.
+  const FEED = '{"in-stock":true,"made-on":"2026-12-09","name":"Coke","price":"1.25dec","shelf-life":"P1Y2M3DT4H5M6.789000000S","size":"small","sold-at":"2026-12-09T10:15:30.123456789+09:00","stock":19,"stocked-at":"2026-12-09T10:15:30.123456789","tag":["cold","fizzy"],"weight":0.5}';
+  const fixture = resolve(NODE_SOURCE_PACKAGE, "tests/fixtures/json-shop");
+  const stage = await mkdtemp(join(tmpdir(), "type-bridge-node-json-shop-"));
+  let database: ReturnType<typeof connectIntegration> | undefined;
+  try {
+    run("cargo", ["run", "--quiet", "--locked", "-p", "type-bridge-schema-codegen", "--example",
+      "emit_typescript_acceptance", "--", resolve(fixture, "schema.yaml"), stage], CORE);
+    const scope = resolve(stage, "node_modules/@type-bridge");
+    await mkdir(scope, { recursive: true });
+    await symlink(NODE_RUNTIME_PACKAGE, resolve(scope, "node"), process.platform === "win32" ? "junction" : "dir");
+    await copyFile(resolve(fixture, "check.ts"), resolve(stage, "src/check.ts"));
+    run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["-p", "tsconfig.json"], stage);
+    const { Item } = await import(pathToFileURL(resolve(stage, "dist/index.js")).href);
+    type StoredItem = { readonly iid: IidValue; readonly stock: { readonly value: bigint } };
+    database = connectIntegration();
+    database.resetDatabase();
+    await defineSchema(database, await readFile(resolve(fixture, "provider.tql"), "utf8"));
+
+    // The feed becomes a model, is put, and is read back.
+    const coke = Item.fromJson(FEED);
+    await database.write(Item.put(coke));
+    const stored = await database.read<StoredItem>(Item.get("Coke").one());
+    assert.equal(stored.stock.value, 19n);
+
+    // Printed, it is the feed again, and it loads again.
+    const printed = Item.toJson(stored);
+    assert.equal(printed, FEED);
+    const again = Item.fromJson(printed);
+
+    // The loaded copy and the read model are put again without naming a
+    // field; the put finds the same Coke each time.
+    for (const model of [again, stored]) {
+      const rows: StoredItem[] = await database.write(Item.put(model));
+      assert.deepEqual(rows.map((row) => row.iid.toString()), [stored.iid.toString()]);
+    }
+
+    // A feed that writes the name in lowercase breaks the schema's regex:
+    // it is refused while loading, with the core's code, and nothing is stored.
+    assert.throws(() => Item.fromJson(FEED.replace("Coke", "coke")), { code: "regex_constraint_violation" });
+    assert.equal(await database.read(Item.all().count()), 1n);
+  } finally {
+    try {
+      database?.deleteDatabase();
+    } finally {
+      database?.close();
+      await rm(stage, { recursive: true, force: true });
+    }
+  }
+});
+
 test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, { timeout: 360_000 }, async () => {
   const suppliedStage = process.env.TYPE_BRIDGE_GENERATED_NODE_STAGE;
   const stage = suppliedStage === undefined

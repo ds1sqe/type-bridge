@@ -3007,6 +3007,35 @@ impl NodeRuntimeProjection {
         record.encode().map(Buffer::from).map_err(diagnostic_error)
     }
 
+    /// Load one create value from a JSON object keyed by the schema's labels,
+    /// as `fetch { $x.* }` prints it, through the core loader; answers the
+    /// complete create wire `decodeCreateJson` answers.
+    #[napi(js_name = "createFromJson")]
+    pub fn create_from_json(&self, type_key: String, json: String) -> napi::Result<String> {
+        let id = manageable_type(self.package.as_ref(), &type_key)?;
+        let value =
+            type_bridge_orm::ProjectedCreate::try_from_json(&self.package.projection, id, &json)
+                .map_err(napi_sdk_diagnostic)?;
+        wire_json(&projected_create_wire(self.package.as_ref(), &value)?)
+    }
+
+    /// Print one hydrated model as the JSON object `fetch { $x.* }` prints.
+    #[napi(js_name = "snapshotToJson")]
+    pub fn snapshot_to_json(&self, type_key: String, value_json: String) -> napi::Result<String> {
+        let expected = manageable_type(self.package.as_ref(), &type_key)?;
+        let wire = parse_wire(&value_json)?;
+        let id = type_id_from_key(&wire.type_key)?;
+        self.require_snapshot_type(&expected, &id)?;
+        if wire.form != WireForm::Complete || wire.iid.is_none() {
+            return Err(invalid_error(
+                "snapshot wire must be complete and have an IID",
+            ));
+        }
+        project_thing_wire(self.package.as_ref(), &id, &wire)
+            .and_then(|thing| thing.to_json(&self.package.projection))
+            .map_err(napi_sdk_diagnostic)
+    }
+
     /// Decode canonical snapshot bytes through exact installed package authority.
     fn decode_snapshot_json_inner(&self, type_key: String, bytes: Buffer) -> napi::Result<String> {
         let expected = manageable_type(self.package.as_ref(), &type_key)?;

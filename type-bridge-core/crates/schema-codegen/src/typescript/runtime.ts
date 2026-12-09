@@ -2446,12 +2446,67 @@ export const __stepPackage: StepPackage = {
   value: (kind, raw) => stepScalar(kind === "integer" ? "long" : kind as ScalarValueType, raw),
   attribute: (typeKey, raw) => new (stepAttributeClass(typeKey))(raw),
   model: (cell) => new (stepModelClass(stepTypeKey(cell[0]), "root"))(cell),
+  fields: (value, typeKey) => {
+    const wire = lowerProjectedValue(value);
+    if (wire.typeKey !== typeKey || wire.form !== "complete") {
+      throw new TypeError("insert and put take a complete model of their own type");
+    }
+    const { fields, roles } = runtimeModels.get(typeKey)!.definition;
+    // A relation's players are named, never taken from a model: name them.
+    if (Object.keys(roles).length !== 0) throw new TypeError("insert and put take a whole model of an entity only");
+    const inputs: Record<string, unknown> = {};
+    for (const [name, member] of Object.entries(wire.values)) {
+      if (member === null || !Object.hasOwn(fields, name)) continue;
+      inputs[name] = Array.isArray(member) ? member.map(stepInput) : stepInput(member);
+    }
+    return inputs;
+  },
 };
+
+/** A field value's wire as the input a named field takes: an integer as a bigint, never a number. */
+function stepInput(member: unknown): unknown {
+  const scalar = (member as ProjectedWire).value as ScalarWire;
+  if (scalar.valueType === "long") return BigInt(scalar.value as string);
+  return scalar.value === "-0" ? -0 : scalar.value;
+}
+
+/** A step model's JSON form: the object `fetch { $x.* }` prints, keyed by the schema's labels. */
+export interface StepModelJson<Complete, Row> {
+  /** Load a create value from JSON as `fetch { $x.* }` prints it; the core checks the schema's rules. */
+  readonly fromJson: (json: string) => Complete;
+  /** Print a read model as `fetch { $x.* }` prints it. */
+  readonly toJson: (value: Row) => string;
+}
+
+function stepModelJson<Complete, Row>(token: object, typeKey: string): StepModelJson<Complete, Row> {
+  return {
+    fromJson(json: string): Complete {
+      if (typeof json !== "string") throw new TypeError("fromJson takes the JSON text");
+      const create = (token as { readonly create?: (input: unknown) => Complete }).create;
+      if (create === undefined) throw tableError("model_not_creatable");
+      const wire = parseProjectedWire(JSON.parse(requireProjection().createFromJson(typeKey, json)) as unknown);
+      const { createMembers } = runtimeModels.get(typeKey)!.definition;
+      const values: Record<string, unknown> = {};
+      for (const member of createMembers) {
+        values[member.name] = member.name in wire.values ? hydrateMemberValue(wire.values[member.name]) : undefined;
+      }
+      return create(values);
+    },
+    toJson(value: Row): string {
+      const wire = lowerProjectedValue(value);
+      if (wire.form !== "complete" || wire.iid === null) {
+        throw new TypeError("toJson requires a read model");
+      }
+      return requireProjection().snapshotToJson(typeKey, JSON.stringify(wire));
+    },
+  };
+}
 
 const MODEL_CODECS = ["create", "reference", "encodeCreate", "decodeCreate", "encodeReference", "decodeReference"] as const;
 
-/** A step model keeps exact create and reference codecs and snapshots its whole subtree. */
-export type StepModelCodecs<Token, Row> = Pick<Token, Extract<keyof Token, typeof MODEL_CODECS[number]>> & SnapshotCodecs<Row>;
+/** A step model keeps exact create and reference codecs, snapshots its whole subtree, and reads and prints fetch JSON. */
+export type StepModelCodecs<Token, Row> = Pick<Token, Extract<keyof Token, typeof MODEL_CODECS[number]>> & SnapshotCodecs<Row>
+  & StepModelJson<Token extends { readonly decodeCreate: (...args: never[]) => infer Complete } ? Complete : never, Row>;
 /** The canonical codec and factory of an attribute model. */
 export type StepAttributeCodecs<Token> = Pick<Token, Extract<keyof Token, "create" | "encodeAttribute" | "decodeAttribute">>;
 
@@ -2489,7 +2544,11 @@ export function __stepModel<Model, Fields, Token extends object, K extends (keyo
     const role = roleTokenStates.get(issued);
     if (role !== undefined) roles[name] = { role: role.role };
   }
-  const members = { ...tokenMembers(token, MODEL_CODECS), ...snapshotCodecs<Model>(entry.token.typeKey, false) };
+  const members = {
+    ...tokenMembers(token, MODEL_CODECS),
+    ...snapshotCodecs<Model>(entry.token.typeKey, false),
+    ...stepModelJson(token, entry.token.typeKey),
+  };
   return defineStepModel<Model, Fields, K, Self, Concrete>(__stepPackage, {
     type: entry.token.typeKey,
     key,

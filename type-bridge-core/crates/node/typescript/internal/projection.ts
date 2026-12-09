@@ -491,6 +491,8 @@ export interface NativeProjectionHandle {
   decodeReferenceJson(typeKey: string, bytes: Uint8Array): string;
   encodeSnapshotJson(typeKey: string, valueJson: string): Uint8Array;
   decodeSnapshotJson(typeKey: string, bytes: Uint8Array): string;
+  createFromJson(typeKey: string, json: string): string;
+  snapshotToJson(typeKey: string, valueJson: string): string;
   detachedSnapshotProof(): NativeProjectedFacadeProof;
   encodeStructJson(typeKey: string, valueJson: string): Uint8Array;
   decodeStructJson(typeKey: string, bytes: Uint8Array): string;
@@ -703,6 +705,16 @@ export class InstalledRuntimeProjection {
   /** @internal Decode one exact generated detached snapshot. */
   decodeSnapshotJson(typeKey: string, bytes: Uint8Array): string {
     return planNativeCall(() => this.#native.decodeSnapshotJson(typeKey, ownedByteSnapshot(bytes, loadNative().MAX_CANONICAL_BYTES)));
+  }
+
+  /** @internal Load one create wire from label-keyed fetch JSON through the core loader. */
+  createFromJson(typeKey: string, json: string): string {
+    return planNativeCall(() => this.#native.createFromJson(typeKey, json));
+  }
+
+  /** @internal Print one hydrated model wire as the JSON `fetch { $x.* }` prints. */
+  snapshotToJson(typeKey: string, valueJson: string): string {
+    return planNativeCall(() => this.#native.snapshotToJson(typeKey, valueJson));
   }
 
   /** @internal Return an opaque mutation fence for one decoded snapshot facade. */

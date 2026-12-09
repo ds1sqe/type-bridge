@@ -1,0 +1,30 @@
+format: typebridge.schema/v2
+attributes:
+  name:
+    value: { type: string, regex: '^[A-Z][a-z]+$' }
+  stock:
+    value: { type: integer, range: { min: 0 } }
+  size:
+    value: { type: string, values: [small, large] }
+  in-stock: { value: boolean }
+  weight: { value: double }
+  price: { value: decimal }
+  made-on: { value: date }
+  stocked-at: { value: datetime }
+  sold-at: { value: datetime-tz }
+  shelf-life: { value: duration }
+  tag: { value: string }
+entities:
+  item:
+    owns:
+      name: { key: true }
+      stock: { card: 1 }
+      size: {}
+      in-stock: {}
+      weight: {}
+      price: {}
+      made-on: {}
+      stocked-at: {}
+      sold-at: {}
+      shelf-life: {}
+      tag: { card: { min: 0, max: 2 } }

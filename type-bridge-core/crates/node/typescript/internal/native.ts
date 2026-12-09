@@ -867,6 +867,8 @@ interface NativeRuntimeProjectionHandle {
   decodeReferenceJson(typeKey: string, bytes: Uint8Array): string;
   encodeSnapshotJson(typeKey: string, valueJson: string): Uint8Array;
   decodeSnapshotJson(typeKey: string, bytes: Uint8Array): string;
+  createFromJson(typeKey: string, json: string): string;
+  snapshotToJson(typeKey: string, valueJson: string): string;
   detachedSnapshotProof(): NativeProjectedFacadeProof;
   encodeStructJson(typeKey: string, valueJson: string): Uint8Array;
   decodeStructJson(typeKey: string, bytes: Uint8Array): string;

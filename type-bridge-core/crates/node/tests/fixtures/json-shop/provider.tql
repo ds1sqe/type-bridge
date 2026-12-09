@@ -1,0 +1,11 @@
+define
+attribute name, value string @regex("^[A-Z][a-z]+$");
+attribute stock, value integer @range(0..);
+attribute size, value string @values("small", "large");
+attribute in-stock, value boolean; attribute weight, value double;
+attribute price, value decimal; attribute made-on, value date;
+attribute stocked-at, value datetime; attribute sold-at, value datetime-tz;
+attribute shelf-life, value duration; attribute tag, value string;
+entity item, owns name @key, owns stock @card(1..1), owns size, owns in-stock,
+  owns weight, owns price, owns made-on, owns stocked-at, owns sold-at,
+  owns shelf-life, owns tag @card(0..2);
