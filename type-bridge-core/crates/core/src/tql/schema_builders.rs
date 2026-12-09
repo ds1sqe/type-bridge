@@ -97,6 +97,18 @@ pub fn schema_meta(key: &str, value: &str) -> Result<SchemaAnnotation, TqlError>
         inner: a::Annotation::Meta(a::Meta::new(None, quoted(key)?, quoted(value)?)),
     })
 }
+pub fn schema_vector_index(
+    index: type_bridge_contract::schema::VectorIndex,
+) -> Result<SchemaAnnotation, TqlError> {
+    let spec = match index {
+        type_bridge_contract::schema::VectorIndex::HnswCosine => {
+            a::IndexSpec::Hnsw(token::HnswMetric::Cosine)
+        }
+    };
+    Ok(SchemaAnnotation {
+        inner: a::Annotation::Index(a::Index::new(None, vec![spec])),
+    })
+}
 pub fn schema_subkey(name: &str) -> Result<SchemaAnnotation, TqlError> {
     label(name)?;
     Ok(SchemaAnnotation {

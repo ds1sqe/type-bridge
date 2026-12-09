@@ -523,6 +523,15 @@ pub fn derive_safety_conditions_with_domain_index(
         {
             SafetyClass::SchemaMetadata
         }
+        // A vector's index goes with its attribute's value type, as that
+        // attribute's removal does.
+        Some(SchemaFact::Annotation(annotation))
+            if annotation.id().kind() == &AnnotationKindId::Index
+                && matches!(annotation.id().subject(), AnnotationSubjectId::Value(id)
+                if target_declared.fact(&SchemaFactId::Value(id.clone())).is_none()) =>
+        {
+            SafetyClass::Destructive
+        }
         _ => classify_schema_operation_safety(operation),
     };
     let mut conditions = Vec::new();

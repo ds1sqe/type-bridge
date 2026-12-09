@@ -17,7 +17,7 @@ use crate::schema::{
     FunctionFact, FunctionParameter, FunctionReturnElement, FunctionReturnMode, FunctionSignature,
     OwnsFact, OwnsFactId, PlaysFact, PlaysFactId, RegexPattern, RelatesFact, RelatesFactId,
     SchemaAnnotationValue, SchemaFact, SchemaFactId, StructFact, StructField, SubFact, SubFactId,
-    TypeFact, TypeReference, ValueFact, ValueFactId,
+    TypeFact, TypeReference, ValueFact, ValueFactId, VectorIndex,
 };
 use crate::schema_delta::{
     ManagedFactSelection, ManagedSchemaState, PatchFormatVersion, SchemaDelta, SchemaOperation,
@@ -469,6 +469,7 @@ enum AnnotationKindWire {
     Values,
     Doc,
     Meta(Label),
+    Index,
 }
 
 impl AnnotationKindWire {
@@ -484,6 +485,7 @@ impl AnnotationKindWire {
             Self::Range => AnnotationKindId::Range,
             Self::Values => AnnotationKindId::Values,
             Self::Doc => AnnotationKindId::Doc,
+            Self::Index => AnnotationKindId::Index,
             Self::Meta(key) => AnnotationKindId::meta(key.as_str().to_owned())?,
         })
     }
@@ -520,6 +522,7 @@ enum AnnotationValueWire {
     Values(Vec<CanonicalValueWire>),
     Doc(String),
     Meta(CanonicalValueWire),
+    Index(String),
 }
 
 impl AnnotationValueWire {
@@ -536,6 +539,7 @@ impl AnnotationValueWire {
                     .collect::<Result<Vec<_>, _>>()?,
             )?),
             Self::Doc(value) => SchemaAnnotationValue::Doc(DocText::new(value)?),
+            Self::Index(value) => SchemaAnnotationValue::Index(VectorIndex::parse(&value)?),
             Self::Meta(value) => SchemaAnnotationValue::Meta(value.rebuild()?),
         })
     }

@@ -690,6 +690,15 @@ fn classify_annotation(
     if annotation.id().kind() == &AnnotationKindId::Distinct {
         return unsupported(false);
     }
+    // A vector's index arrived after the v1 registry; it is classified here
+    // so the recorded profile bytes stay the same. TypeDB defines it with
+    // the value type and has no statement that changes or removes it.
+    if annotation.id().kind() == &AnnotationKindId::Index {
+        return match transition {
+            AnnotationTransition::Add => define(SafetyClass::Additive, false),
+            AnnotationTransition::Change | AnnotationTransition::Remove => unsupported(false),
+        };
+    }
     let subject = annotation_subject_kind(annotation.id().subject());
     let kind = annotation_kind(annotation.id().kind());
     let mut rule = annotation_transition_rule(subject, kind, transition);
@@ -730,8 +739,8 @@ fn annotation_kind(kind: &AnnotationKindId) -> AnnotationKind {
         AnnotationKindId::Independent => AnnotationKind::Independent,
         AnnotationKindId::Key => AnnotationKind::Key,
         AnnotationKindId::Unique => AnnotationKind::Unique,
-        AnnotationKindId::Distinct => {
-            unreachable!("distinct is classified as unsupported before the v1 annotation registry")
+        AnnotationKindId::Distinct | AnnotationKindId::Index => {
+            unreachable!("classified before the v1 annotation registry")
         }
         AnnotationKindId::Card => AnnotationKind::Card,
         AnnotationKindId::Regex => AnnotationKind::Regex,

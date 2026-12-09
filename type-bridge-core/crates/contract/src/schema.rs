@@ -465,6 +465,8 @@ pub enum AnnotationKindId {
     Doc,
     /// One independently identified `@meta` key.
     Meta(Label),
+    /// `@index` on a vector value type.
+    Index,
 }
 
 impl AnnotationKindId {
@@ -543,6 +545,36 @@ impl DocText {
     /// Return the documentation text.
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+/// The index a vector value type declares, spelled as TypeQL spells it.
+///
+/// TypeDB 3.16 parses one index, `hnsw:cosine`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub enum VectorIndex {
+    /// `hnsw:cosine`.
+    #[serde(rename = "hnsw:cosine")]
+    HnswCosine,
+}
+
+impl VectorIndex {
+    /// Parse TypeQL's spelling of the index.
+    pub fn parse(value: &str) -> Result<Self, Diagnostic> {
+        match value {
+            "hnsw:cosine" => Ok(Self::HnswCosine),
+            _ => Err(Diagnostic::new(
+                crate::error_code::ErrorCode::INVALID_ANNOTATION_PAYLOAD,
+                "a vector index is spelled hnsw:cosine",
+            )),
+        }
+    }
+
+    /// Return TypeQL's spelling of the index.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::HnswCosine => "hnsw:cosine",
+        }
     }
 }
 
@@ -826,6 +858,8 @@ pub enum SchemaAnnotationValue {
     Doc(DocText),
     /// A typed metadata value.
     Meta(CanonicalValue),
+    /// The index of a vector value type.
+    Index(VectorIndex),
 }
 
 /// Existence of an entity, relation, or attribute type.
@@ -1755,6 +1789,7 @@ fn validate_annotation(
                 AnnotationKindId::Meta(_),
                 SchemaAnnotationValue::Meta(CanonicalValue::String(_))
             )
+            | (AnnotationKindId::Index, SchemaAnnotationValue::Index(_))
     );
     if !payload_matches {
         return Err(Diagnostic::new(
@@ -1807,6 +1842,7 @@ fn validate_annotation(
                 | AnnotationSubjectId::Plays(_)
                 | AnnotationSubjectId::Function(_)
         ),
+        AnnotationKindId::Index => matches!(subject, AnnotationSubjectId::Value(_)),
     };
     if !subject_matches {
         return Err(Diagnostic::new(
@@ -1835,6 +1871,7 @@ fn validate_annotation_value_domains(
                 | AnnotationKindId::Regex
                 | AnnotationKindId::Range
                 | AnnotationKindId::Values
+                | AnnotationKindId::Index
         ) {
             continue;
         }
@@ -1869,6 +1906,9 @@ fn validate_annotation_value_domains(
             }
             (AnnotationKindId::Values, SchemaAnnotationValue::Values(values)) => {
                 values.iter().all(|value| value.value_type() == value_type)
+            }
+            (AnnotationKindId::Index, SchemaAnnotationValue::Index(_)) => {
+                value_type.vector_length().is_some()
             }
             _ => false,
         };

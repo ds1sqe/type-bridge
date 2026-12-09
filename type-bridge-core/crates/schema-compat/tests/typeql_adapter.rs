@@ -264,3 +264,52 @@ fn oversized_body_only_schema_references_reject_without_panicking() {
         "typeql_function_reference_invalid",
     );
 }
+
+/// TypeDB 3.16.0-rc0 exports the shop's embedding as below (measured). Both
+/// the strict and the released reader take it back to the facts the
+/// Split-YAML declares, the index included, so `migration verify` compares
+/// like with like.
+#[test]
+fn the_exported_shop_embedding_reads_back_as_its_split_yaml() {
+    let export = r#"define
+
+attribute embedding,
+ value vector(4, "float32") @index(hnsw:cosine);
+attribute name,
+ value string;
+entity item,
+  owns embedding @card(0..1),
+  owns name @key;
+"#;
+    let yaml = r#"format: typebridge.schema/v2
+attributes:
+  name: { value: string }
+  embedding: { value: { type: 'vector(4, "float32")', index: hnsw:cosine } }
+entities:
+  item:
+    owns:
+      name: { key: true }
+      embedding: { card: { min: 0, max: 1 } }
+"#;
+    let declared = type_bridge_schema::normalize_documents(
+        &type_bridge_schema::SchemaDocumentSet::parse([(
+            DocumentId::new("shop.yaml").unwrap(),
+            yaml,
+        )])
+        .unwrap(),
+    )
+    .unwrap();
+    for read_back in [
+        typeql_to_declared(document(), export).unwrap(),
+        released_typeql_to_declared_projection(document(), export).unwrap(),
+    ] {
+        assert_eq!(
+            read_back.declared_identity_fingerprint(),
+            declared.declared_identity_fingerprint()
+        );
+    }
+    assert!(declared.facts().any(|fact| matches!(
+        fact,
+        SchemaFact::Annotation(annotation) if annotation.id().kind() == &AnnotationKindId::Index
+    )));
+}

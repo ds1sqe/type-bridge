@@ -24,7 +24,7 @@ use crate::projection::{
 use crate::schema::{
     AnnotationFactId, AnnotationKindId, AnnotationSubjectId, CanonicalValueRange,
     CanonicalValueSet, CollectionMode, DocText, OwnsFactId, PlaysFactId, RegexPattern,
-    RelatesFactId, SchemaAnnotationValue, SchemaFactId, SubFactId, ValueFactId,
+    RelatesFactId, SchemaAnnotationValue, SchemaFactId, SubFactId, ValueFactId, VectorIndex,
 };
 use crate::schema_fingerprint::SemanticSchemaFingerprint;
 use crate::value::{CanonicalValue, Cardinality, ValueTypeTag};
@@ -385,6 +385,7 @@ enum AnnotationKindWire {
     Values,
     Doc,
     Meta(Label),
+    Index,
 }
 
 impl AnnotationKindWire {
@@ -400,6 +401,7 @@ impl AnnotationKindWire {
             Self::Range => AnnotationKindId::Range,
             Self::Values => AnnotationKindId::Values,
             Self::Doc => AnnotationKindId::Doc,
+            Self::Index => AnnotationKindId::Index,
             Self::Meta(value) => AnnotationKindId::Meta(value),
         }
     }
@@ -438,6 +440,7 @@ enum AnnotationValueWire {
     Values(Vec<CanonicalValue>),
     Doc(String),
     Meta(CanonicalValue),
+    Index(String),
 }
 
 impl AnnotationValueWire {
@@ -451,6 +454,7 @@ impl AnnotationValueWire {
             }
             Self::Values(values) => SchemaAnnotationValue::Values(CanonicalValueSet::new(values)?),
             Self::Doc(value) => SchemaAnnotationValue::Doc(DocText::new(value)?),
+            Self::Index(value) => SchemaAnnotationValue::Index(VectorIndex::parse(&value)?),
             Self::Meta(value) => SchemaAnnotationValue::Meta(value),
         })
     }

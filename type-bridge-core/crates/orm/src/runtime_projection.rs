@@ -584,7 +584,8 @@ fn validate_canonical_annotations<'a>(
             SchemaAnnotationValue::Presence
             | SchemaAnnotationValue::Cardinality(_)
             | SchemaAnnotationValue::Doc(_)
-            | SchemaAnnotationValue::Meta(_) => {}
+            | SchemaAnnotationValue::Meta(_)
+            | SchemaAnnotationValue::Index(_) => {}
         }
     }
     Ok(())

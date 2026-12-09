@@ -822,3 +822,58 @@ attributes:
         );
     }
 }
+
+/// The shop's `embedding` declares its vector index on the value, where
+/// TypeQL writes it. The index belongs only to a vector value: on the
+/// string `name` it is refused, and an ownership has no `index` key.
+/// TypeDB parses one index, `hnsw:cosine`. A vector without an index
+/// normalizes: TypeDB itself refuses it at commit (`SVL63`), as it refuses
+/// `@key` or `@unique` on a vector (`SVL26`, `SVL27`).
+#[test]
+fn the_shop_embedding_declares_its_vector_index_on_the_value() {
+    let shop = |name: &str, embedding: &str, owns: &str| {
+        format!(
+            "format: typebridge.schema/v2\nattributes:\n  name: {{ value: {name} }}\n  \
+             embedding: {{ value: {embedding} }}\nentities:\n  item:\n    owns:\n      \
+             name: {{ key: true }}\n      embedding: {owns}\n"
+        )
+    };
+    let indexed = r#"{ type: 'vector(4, "float32")', index: hnsw:cosine }"#;
+    let declared = normalize_documents(&documents(&shop("string", indexed, "{}")))
+        .expect("the shop with an embedding normalizes");
+    assert!(declared.facts().any(|fact| matches!(
+        fact,
+        SchemaFact::Annotation(annotation)
+            if annotation.id().kind() == &AnnotationKindId::Index
+                && matches!(annotation.id().subject(), AnnotationSubjectId::Value(value)
+                    if value.attribute().label().as_str() == "embedding")
+    )));
+
+    let unindexed = r#"'vector(4, "float32")'"#;
+    for (source, expected) in [
+        (
+            shop("{ type: string, index: hnsw:cosine }", unindexed, "{}"),
+            "invalid_annotation_value_domain",
+        ),
+        (
+            shop("string", unindexed, "{ index: hnsw:cosine }"),
+            "unknown_schema_document_key",
+        ),
+        (
+            shop(
+                "string",
+                r#"{ type: 'vector(4, "float32")', index: hnsw:l2 }"#,
+                "{}",
+            ),
+            "invalid_annotation_payload",
+        ),
+    ] {
+        let error = normalize_documents(&documents(&source)).expect_err(&source);
+        assert_eq!(
+            error.iter().next().unwrap().diagnostic().code().as_str(),
+            expected,
+            "{source}"
+        );
+    }
+    assert!(normalize_documents(&documents(&shop("string", unindexed, "{ key: true }"))).is_ok());
+}

@@ -50,6 +50,24 @@ and `values` constrain the value declaration. `doc` and `meta` attach provider
 documentation and metadata. `independent: true` permits an attribute instance
 to exist without an owner.
 
+### Vectors (TypeDB 3.16)
+
+A vector is TypeDB's `vector(N, "float32")`, spelled as TypeQL spells it. TypeDB
+requires each vector attribute to declare its index, `hnsw:cosine`, on the value:
+
+```yaml
+attributes:
+  embedding:
+    value: {type: 'vector(4, "float32")', index: hnsw:cosine}
+```
+
+The index belongs only to a vector value. TypeDB's own rules stay TypeDB's: a
+vector without an index fails at commit (`SVL63`), and `@key` or `@unique` on a
+vector ownership is refused (`SVL26`, `SVL27`). A migration defines the index
+with the value type, and removing the attribute removes its index. TypeDB has
+no statement that removes only the index, so `migration make` refuses that
+change. A new length is a value-type change, like any other.
+
 Run `type-bridge schema check` before generation. Invalid combinations,
 unsupported annotations, and scalar constraint mismatches fail in the Rust
 schema engine.

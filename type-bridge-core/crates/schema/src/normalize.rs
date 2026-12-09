@@ -14,7 +14,7 @@ use type_bridge_contract::schema::{
     OwnsFactId, PlaysFact, PlaysFactId, RegexPattern, RelatesFact, RelatesFactId,
     SchemaAnnotationValue, SchemaDiagnostic, SchemaDiagnostics, SchemaFact, SchemaFactId,
     SourceSpan, SourcedSchemaFact, StructFact, StructField, SubFact, SubFactId, TypeFact,
-    TypeReference, ValueFact, ValueFactId,
+    TypeReference, ValueFact, ValueFactId, VectorIndex,
 };
 use type_bridge_contract::temporal::{CanonicalDate, CanonicalDateTime, CanonicalDuration};
 use type_bridge_contract::value::{
@@ -339,7 +339,7 @@ impl Normalizer {
         let (value_type, source, annotations) = match node {
             YamlNode::Scalar(value) => (parse_value_type(value)?, value.span().clone(), None),
             YamlNode::Mapping(body) => {
-                check_keys(body, &["type", "regex", "range", "values"])?;
+                check_keys(body, &["type", "regex", "range", "values", "index"])?;
                 let value = required_entry(body, "type")?;
                 let value = scalar(value.value())?;
                 (parse_value_type(value)?, value.span().clone(), Some(body))
@@ -361,6 +361,13 @@ impl Normalizer {
         );
 
         if let Some(body) = annotations {
+            self.queue_if_present(
+                body,
+                "index",
+                AnnotationSubjectId::Value(value_id.clone()),
+                AnnotationKindId::Index,
+                PendingInput::Index,
+            )?;
             self.queue_value_annotations(body, AnnotationSubjectId::Value(value_id))?;
         }
         Ok(())
@@ -883,6 +890,7 @@ enum PendingInput {
     Values(YamlNode),
     Doc(YamlNode),
     Meta(YamlNode),
+    Index(YamlNode),
 }
 
 impl PendingAnnotation {
@@ -906,6 +914,10 @@ impl PendingAnnotation {
             }
             PendingInput::Doc(node) => SchemaAnnotationValue::Doc(contract(
                 DocText::new(scalar(&node)?.value()),
+                node.span(),
+            )?),
+            PendingInput::Index(node) => SchemaAnnotationValue::Index(contract(
+                VectorIndex::parse(scalar(&node)?.value()),
                 node.span(),
             )?),
             PendingInput::Meta(node) => {

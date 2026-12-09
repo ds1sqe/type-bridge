@@ -247,6 +247,12 @@ fn classify_annotation(
                 AnnotationTransition::Remove => SafetyClass::Additive,
             }
         }
+        // TypeDB has no statement that changes or removes a vector's index;
+        // it goes only with the attribute's value type.
+        AnnotationKindId::Index => match transition {
+            AnnotationTransition::Add => SafetyClass::Additive,
+            AnnotationTransition::Change | AnnotationTransition::Remove => SafetyClass::Unsupported,
+        },
         AnnotationKindId::Doc | AnnotationKindId::Meta(_) => {
             unreachable!("metadata annotations returned above")
         }
@@ -288,6 +294,7 @@ fn annotation_supported(subject: &AnnotationSubjectId, kind: &AnnotationKindId) 
             AnnotationKindId::Regex
                 | AnnotationKindId::Range
                 | AnnotationKindId::Values
+                | AnnotationKindId::Index
                 | AnnotationKindId::Doc
                 | AnnotationKindId::Meta(_)
         ),

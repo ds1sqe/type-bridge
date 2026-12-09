@@ -63,7 +63,7 @@ use type_bridge_contract::schema::{
     FunctionFact, FunctionParameter, FunctionReturnElement, FunctionReturnMode, FunctionSignature,
     OwnsFact, OwnsFactId, PlaysFactId, RegexPattern, RelatesFactId, SchemaAnnotationValue,
     SchemaDiagnostic, SchemaDiagnostics, SchemaFact, SourceSpan, StructFact, StructField, SubFact,
-    SubFactId, TypeFact, TypeReference, ValueFact, ValueFactId,
+    SubFactId, TypeFact, TypeReference, ValueFact, ValueFactId, VectorIndex,
 };
 use type_bridge_contract::value::{CanonicalString, CanonicalValue, Cardinality, ValueTypeTag};
 use type_bridge_schema::FactAssembler;
@@ -1800,7 +1800,19 @@ fn insert_released_annotations(
                     SchemaAnnotationValue::Meta(CanonicalValue::String(value)),
                 )
             }
-            Annotation::Cascade(_) | Annotation::Subkey(_) | Annotation::Index(_) => {
+            Annotation::Index(index) => {
+                let [spec] = index.specs.as_slice() else {
+                    return Err(error(
+                        ErrorCode::UNSUPPORTED_TYPEQL_ANNOTATION,
+                        "a vector index names exactly one index",
+                        Some(annotation_span),
+                    ));
+                };
+                let index = VectorIndex::parse(&spec.to_string())
+                    .map_err(|diagnostic| contract(diagnostic, annotation_span.clone()))?;
+                (AnnotationKindId::Index, SchemaAnnotationValue::Index(index))
+            }
+            Annotation::Cascade(_) | Annotation::Subkey(_) => {
                 return Err(error(
                     ErrorCode::UNSUPPORTED_TYPEQL_ANNOTATION,
                     "TypeQL annotation has no portable V2 annotation identity",
@@ -1885,6 +1897,7 @@ fn annotation_identity_kind(
         Annotation::Doc(_) => AnnotationKindId::Doc,
         Annotation::Range(_) => AnnotationKindId::Range,
         Annotation::Values(_) => AnnotationKindId::Values,
+        Annotation::Index(_) => AnnotationKindId::Index,
         Annotation::Meta(meta) => {
             validate_annotation_string(&meta.key, "meta_key", annotation_span.clone())?;
             let key = meta.key.unescape().map_err(|unescape_error| {
@@ -1897,7 +1910,7 @@ fn annotation_identity_kind(
             AnnotationKindId::meta(key)
                 .map_err(|diagnostic| contract(diagnostic, annotation_span))?
         }
-        Annotation::Cascade(_) | Annotation::Subkey(_) | Annotation::Index(_) => {
+        Annotation::Cascade(_) | Annotation::Subkey(_) => {
             return Err(error(
                 ErrorCode::UNSUPPORTED_TYPEQL_ANNOTATION,
                 "TypeQL annotation has no portable V2 annotation identity",
@@ -1993,7 +2006,8 @@ fn named_value_type(named: &NamedType) -> Result<ValueTypeTag, String> {
         // alias table (`int`, `long`, `bool`); the strict grammar lexes
         // those as labels, and this compatibility front-end honors them.
         NamedType::Label(label) => value_type_from_token(&typeql_label(label)),
-        NamedType::Vector(vector) => Err(format!("unsupported TypeQL value type `{vector}`")),
+        NamedType::Vector(vector) => ValueTypeTag::parse_vector(&vector.to_string())
+            .ok_or_else(|| format!("unsupported TypeQL value type `{vector}`")),
     }
 }
 

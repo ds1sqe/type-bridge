@@ -450,6 +450,18 @@ pub(crate) fn lower_schema_delta_with_verified_assertions(
     })
 }
 
+/// Whether the operation removes a vector's index together with the value
+/// type that carries it (the attribute's removal).
+fn index_goes_with_value_type(
+    operation: &SchemaOperation,
+    target_facts: &SchemaFactCatalog,
+) -> bool {
+    matches!(operation.undefined_fact(), Some(SchemaFact::Annotation(annotation))
+        if annotation.id().kind() == &AnnotationKindId::Index
+            && matches!(annotation.id().subject(), AnnotationSubjectId::Value(id)
+                if target_facts.get(&SchemaFactId::Value(id.clone())).is_none()))
+}
+
 fn lower_operation(
     operation_index: usize,
     operation: &SchemaOperation,
@@ -471,6 +483,9 @@ fn lower_operation(
             if target_facts.get(&SchemaFactId::Function(id.clone())).is_none())
     {
         classification.safety = SafetyClass::SchemaMetadata;
+    }
+    if index_goes_with_value_type(operation, target_facts) {
+        classification.safety = SafetyClass::Destructive;
     }
     let missing = classification
         .required_capabilities
@@ -592,6 +607,11 @@ fn render_operation_inner(
             if target_facts.get(&SchemaFactId::Function(id.clone())).is_none())
     {
         // Undefining the function removes its stored metadata as well.
+        return Ok(vec![]);
+    }
+    if index_goes_with_value_type(operation, target_facts) {
+        // TypeDB has no statement for the index alone; undefining the
+        // attribute type removes it.
         return Ok(vec![]);
     }
     match operation.kind() {
@@ -952,6 +972,12 @@ fn annotation_undefinition(
         AnnotationKindId::Values => ("values", None),
         AnnotationKindId::Doc => ("doc", None),
         AnnotationKindId::Meta(key) => ("meta", Some(key.as_str())),
+        AnnotationKindId::Index => {
+            return Err(RenderFailure {
+                code: ErrorCode::SCHEMA_LOWERING_UNSUPPORTED,
+                message: "TypeDB has no statement that removes a vector index",
+            });
+        }
     };
     Ok(tql::schema_undefine_annotation(
         category, key, &name, capability,
@@ -994,6 +1020,9 @@ fn annotation_node(annotation: &AnnotationFact) -> Result<tql::SchemaAnnotation,
             AnnotationKindId::Meta(key),
             SchemaAnnotationValue::Meta(CanonicalValue::String(value)),
         ) => tql::schema_meta(key.as_str(), value.as_str())?,
+        (AnnotationKindId::Index, SchemaAnnotationValue::Index(index)) => {
+            tql::schema_vector_index(*index)?
+        }
         _ => {
             return Err(RenderFailure {
                 code: ErrorCode::SCHEMA_LOWERING_UNSUPPORTED,
