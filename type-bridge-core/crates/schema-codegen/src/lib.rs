@@ -132,15 +132,9 @@ pub fn verify_projection_evidence(
     Ok(())
 }
 
-/// Refuse a projection that uses a vector value type: no generator spells
-/// a vector field yet.
-fn refuse_vector_values(projection: &RuntimeProjection) -> Result<(), Diagnostic> {
-    let scalar = |type_ref: &ProjectedTypeRef| {
-        matches!(
-            type_ref,
-            ProjectedTypeRef::Scalar(ValueTypeTag::Vector { .. })
-        )
-    };
+/// Refuse a projection with a vector attribute: this generator has no
+/// vector field yet.
+fn refuse_vector_attributes(projection: &RuntimeProjection) -> Result<(), Diagnostic> {
     let attribute = projection.models().iter().find_map(|(id, model)| {
         matches!(
             model.declaration().value_type(),
@@ -148,6 +142,21 @@ fn refuse_vector_values(projection: &RuntimeProjection) -> Result<(), Diagnostic
         )
         .then(|| id.label().as_str().to_owned())
     });
+    vector_refusal(
+        attribute,
+        "this generator has no field for a vector value type yet",
+    )
+}
+
+/// Refuse a projection whose schema functions or structs carry a vector
+/// value: no generator spells a vector there yet.
+fn refuse_vector_signatures(projection: &RuntimeProjection) -> Result<(), Diagnostic> {
+    let scalar = |type_ref: &ProjectedTypeRef| {
+        matches!(
+            type_ref,
+            ProjectedTypeRef::Scalar(ValueTypeTag::Vector { .. })
+        )
+    };
     let function = projection.functions().values().find_map(|function| {
         let elements = match function.returns() {
             FunctionReturnProjection::Scalar(element) => std::slice::from_ref(element),
@@ -168,13 +177,19 @@ fn refuse_vector_values(projection: &RuntimeProjection) -> Result<(), Diagnostic
             .any(|field| matches!(field.value_type(), ValueTypeTag::Vector { .. }))
             .then(|| structure.id().label().as_str().to_owned())
     });
-    match attribute.or(function).or(structure) {
+    vector_refusal(
+        function.or(structure),
+        "a vector value in a schema function or struct has no generated form yet",
+    )
+}
+
+fn vector_refusal(label: Option<String>, message: &'static str) -> Result<(), Diagnostic> {
+    match label {
         None => Ok(()),
-        Some(label) => Err(Diagnostic::new(
-            ErrorCode::VECTOR_VALUE_UNSUPPORTED,
-            "this generator has no field for a vector value type yet",
-        )
-        .with_detail("label", label)),
+        Some(label) => Err(
+            Diagnostic::new(ErrorCode::VECTOR_VALUE_UNSUPPORTED, message)
+                .with_detail("label", label),
+        ),
     }
 }
 

@@ -8,7 +8,9 @@ use type_bridge_contract::projection::{
 };
 use type_bridge_schema::{ResolvedSchema, VerifiedSchemaAuthority};
 
-use crate::{GeneratedPackage, embedded_authority, refuse_vector_values};
+use crate::{
+    GeneratedPackage, embedded_authority, refuse_vector_attributes, refuse_vector_signatures,
+};
 
 const PACKAGE_JSON: &[u8] = include_bytes!("package.json");
 const RUNTIME_SOURCE: &[u8] = include_bytes!("runtime.ts");
@@ -83,7 +85,8 @@ impl TypeScriptEmitter {
                 "projection target, handler, or resource evidence does not match this emitter",
             ));
         }
-        refuse_vector_values(projection)?;
+        refuse_vector_attributes(projection)?;
+        refuse_vector_signatures(projection)?;
         let authority = embedded_authority(projection, authority)?;
         render::render(
             projection,

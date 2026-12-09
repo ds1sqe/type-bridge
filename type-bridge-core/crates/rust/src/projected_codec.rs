@@ -842,6 +842,7 @@ fn hydrated_attribute_value(value: &EncodedScalar) -> AttributeValue {
             unreachable!("datetime-tz hydration retains its exact canonical evidence")
         }
         EncodedScalar::Duration(value) => AttributeValue::Duration(value.as_str().to_owned()),
+        EncodedScalar::Vector(value) => AttributeValue::Vector(value.clone()),
     }
 }
 
@@ -1001,7 +1002,7 @@ fn encoded_scalar(value: &CanonicalValue) -> Result<EncodedScalar> {
         CanonicalValue::Duration(value) => EncodedScalar::Duration(
             Duration::try_new(value.to_string()).map_err(hydration_scalar_error)?,
         ),
-        CanonicalValue::Vector(_) => return Err(crate::query::vector_unsupported()),
+        CanonicalValue::Vector(value) => EncodedScalar::Vector(value.elements().collect()),
     };
     Ok(mapped)
 }

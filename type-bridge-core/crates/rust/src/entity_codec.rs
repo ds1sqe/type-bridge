@@ -464,6 +464,11 @@ pub(crate) fn hydrate_scalar(
         (ValueTypeTag::Duration, AttributeValue::Duration(value)) => Duration::try_new(value)
             .map(EncodedScalar::Duration)
             .map_err(|source| map_scalar_validation(source, path)),
+        (ValueTypeTag::Vector { length }, AttributeValue::Vector(value))
+            if value.len() == usize::from(length) =>
+        {
+            Ok(EncodedScalar::Vector(value.clone()))
+        }
         _ => Err(validation(
             phase,
             ErrorCode::WRONG_SCALAR_DOMAIN,

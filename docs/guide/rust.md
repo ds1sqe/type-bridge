@@ -649,7 +649,26 @@ checking database state; a later query or rollback returns
 | `datetime` | Date/time components with nanosecond precision, no leap seconds |
 | `datetime-tz` | Local components, effective offset, and optional IANA zone; nanosecond precision |
 | `duration` | Canonical month/day/second/nanosecond components; writes require nonnegative values, `u32` months/days and `u64` total time nanoseconds |
+| `vector(N, "float32")` | `Vec<f32>` of exactly N finite elements; compares by equality only |
 
 Temporal values stay canonical through hydration, codecs, and writes. Scalar
 results retain their exact components without conversion through a narrower
 native date type.
+
+### Vectors
+
+A vector attribute (TypeDB 3.16, see [Attributes](attributes.md)) is a
+`Vec<f32>` field written, replaced and cleared like any other. The value reads
+back with the same float32 bits. TypeDB orders no vectors, so a vector field
+has `eq` and `ne` but no `lt`, `gt`, `max` or `min`. A vector of another length
+is another value type: the plan is refused with `query_plan_write_value_type`
+before anything is sent. The shop's story, run live on TypeDB 3.16:
+
+```rust,ignore
+db.write(Item::insert("Coke").embedding(vec![0.9_f32, 0.1, 0.0, 0.0])).await?;
+db.write(Item::get("Coke").set(Item::EMBEDDING, vec![0.0_f32, 1.0, 0.0, 0.0])).await?;
+let found = db.read(Item::where_(Item::EMBEDDING.eq(vec![0.0_f32, 1.0, 0.0, 0.0]))).await?;
+db.write(Item::get("Coke").set(Item::EMBEDDING, None)).await?; // cleared
+let refused = db.write(Item::get("Coke").set(Item::EMBEDDING, vec![1.0_f32, 0.0, 0.0])).await;
+assert_eq!(refused.unwrap_err().code().as_str(), "query_plan_write_value_type");
+```

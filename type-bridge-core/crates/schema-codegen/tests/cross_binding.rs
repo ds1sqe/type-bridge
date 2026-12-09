@@ -393,9 +393,9 @@ fn exact_split_yaml_docs_fixture_emits_every_binding_target() {
     assert!(c_package.get("src/models.c").is_some());
 }
 
-/// The shop's items carry an embedding. No generator spells a vector field
-/// yet, so each refuses the schema with one code instead of emitting a
-/// package that cannot carry the value.
+/// The shop's items carry an embedding. A generator that does not spell a
+/// vector field yet refuses the schema with one code instead of emitting a
+/// package that cannot carry the value; Rust spells it as `Vec<f32>`.
 #[test]
 fn every_generator_refuses_an_embedding_until_it_spells_vectors() {
     const SHOP: &str = r#"format: typebridge.schema/v2
@@ -439,15 +439,6 @@ entities:
             ),
             &authority,
         ),
-        rust.emit(
-            &projection(
-                BindingTarget::Rust,
-                &ProjectionConfig::rust(),
-                &rust.generator_handlers_for(&resolved),
-                &rust.code_resources_for(&resolved).unwrap(),
-            ),
-            &authority,
-        ),
         c.emit(
             &projection(
                 BindingTarget::C,
@@ -458,6 +449,24 @@ entities:
             &authority,
         ),
     ];
+    let rust = rust
+        .emit(
+            &project(
+                &resolved,
+                BindingTarget::Rust,
+                &ProjectionConfig::rust(),
+                &rust.generator_handlers_for(&resolved),
+                &rust.code_resources_for(&resolved).unwrap(),
+            )
+            .unwrap(),
+            &authority,
+        )
+        .unwrap();
+    let read = std::str::from_utf8(rust.get("src/read.rs").unwrap()).unwrap();
+    assert!(
+        read.contains("pub struct Embedding {\n  value: Vec<f32>,\n}"),
+        "{read}"
+    );
     for refusal in refusals {
         let error = refusal.unwrap_err();
         assert_eq!(

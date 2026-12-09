@@ -11,7 +11,7 @@ use type_bridge_schema::{ResolvedSchema, VerifiedSchemaAuthority};
 
 use crate::{
     GeneratedPackage, embedded_authority, projection_uses_ordered_collections,
-    refuse_vector_values, resolved_schema_uses_ordered_collections,
+    refuse_vector_signatures, resolved_schema_uses_ordered_collections,
 };
 
 const CARGO_TOML: &[u8] = include_bytes!("package.toml");
@@ -125,7 +125,7 @@ impl RustEmitter {
                 "projection target, config, handler, or resource evidence does not match this emitter",
             ));
         }
-        refuse_vector_values(projection)?;
+        refuse_vector_signatures(projection)?;
         let authority = embedded_authority(projection, authority)?;
         let runtime_source = runtime_source(ordered);
         render::render(projection, &authority, CARGO_TOML, &runtime_source)

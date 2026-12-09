@@ -565,6 +565,12 @@ impl IntoEncodedScalar for Duration {
     }
 }
 
+impl IntoEncodedScalar for Vec<f32> {
+    fn into_encoded_scalar(&self) -> EncodedScalar {
+        EncodedScalar::Vector(self.clone())
+    }
+}
+
 impl IntoEncodedScalar for EncodedScalar {
     fn into_encoded_scalar(&self) -> EncodedScalar {
         self.clone()
@@ -624,6 +630,9 @@ impl QueryValued for DateTimeTz {
 }
 impl QueryValued for Duration {
     type Domain = Duration;
+}
+impl QueryValued for Vec<f32> {
+    type Domain = Vec<f32>;
 }
 impl<T: QueryValued> QueryValued for &T {
     type Domain = T::Domain;
@@ -726,7 +735,7 @@ pub trait ReferenceModel: ThingModel {
     fn iid(&self) -> Option<&str>;
 }
 
-/// A closed client scalar value over all nine canonical domains.
+/// A closed client scalar value over the canonical domains.
 #[doc(hidden)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum EncodedScalar {
@@ -739,6 +748,7 @@ pub enum EncodedScalar {
     DateTime(DateTime),
     DateTimeTz(DateTimeTz),
     Duration(Duration),
+    Vector(Vec<f32>),
 }
 
 impl EncodedScalar {
@@ -805,6 +815,13 @@ impl EncodedScalar {
         }
     }
 
+    pub fn as_vector(&self) -> Option<&[f32]> {
+        match self {
+            Self::Vector(v) => Some(v),
+            _ => None,
+        }
+    }
+
     pub(crate) fn to_canonical_value(
         &self,
         path: &ValidationPath,
@@ -863,6 +880,9 @@ impl EncodedScalar {
                 .map_err(|_| {
                     ValidationError::new(path.path(), crate::ErrorCode::NONCANONICAL_DURATION)
                 }),
+            Self::Vector(v) => type_bridge_contract::value::CanonicalVector::new(v.iter().copied())
+                .map(CanonicalValue::Vector)
+                .map_err(|source| ValidationError::new(path.path(), source.code())),
         }
     }
 }

@@ -411,7 +411,7 @@ macro_rules! literals {
 }
 literals!(i64 => i64, bool => bool, f64 => CanonicalDouble, CanonicalDouble => CanonicalDouble,
     String => String, Decimal => Decimal, Date => Date, DateTime => DateTime,
-    DateTimeTz => DateTimeTz, Duration => Duration);
+    DateTimeTz => DateTimeTz, Duration => Duration, Vec<f32> => Vec<f32>);
 impl sealed::Sealed for str {}
 impl<S> Arg<String, S> for &str {
     type Card = One;

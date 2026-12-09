@@ -1,6 +1,7 @@
 //! Generated step plans against a live TypeDB (TYPEDB_ADDRESS /
 //! TYPEDB_HTTP_PORT): multi-valued inserts, decimal averages, families as
-//! role players. Run it explicitly with `-- --ignored`.
+//! role players, the shop's vector embedding (TypeDB 3.16). Run it
+//! explicitly with `-- --ignored`.
 
 use std::fs;
 use std::path::Path;
@@ -120,7 +121,8 @@ const DEFINE: &str = "define attribute person-id, value string; attribute nickna
     fun score-count($document: document) -> integer: match $document has score $score; return count;";
 const PROFILE: &str = "typedb-3.13.6/v1";
 
-const CONSUMER: &str = r##"use models::*;
+/// What every consumer shares: the connection and the proxy route.
+const PRELUDE: &str = r##"use models::*;
 use type_bridge::raw::TransactionKind;
 
 fn options() -> type_bridge::ConnectionOptions {
@@ -132,6 +134,18 @@ fn options() -> type_bridge::ConnectionOptions {
     type_bridge::ConnectionOptions::new(address, name).http_port(port.parse().unwrap())
 }
 
+async fn proxy(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<type_bridge::Connection<AppSchema>> {
+    let declared = type_bridge_contract::schema::decode_declared_schema(include_bytes!("declared.json")).unwrap();
+    let policy = staged_live::LivePolicy { vouch: true, ..Default::default() };
+    let proxy = staged_live::proxy_with(db.database_name(), policy, false, declared, "rust-step-live").await;
+    let remote = type_bridge::ProxyDatabase::connect(type_bridge::ProxyConnectionPolicy::with_exchange(
+        router_exchange::RouterExchange(proxy.router),
+    )).await?.with_schema(SCHEMA)?;
+    Ok(type_bridge::Connection::Proxy(remote))
+}
+"##;
+
+const CONSUMER: &str = r##"
 fn values<T>(values: &[T], value: impl Fn(&T) -> &String) -> Vec<String> {
     let mut values: Vec<_> = values.iter().map(|v| value(v).clone()).collect();
     values.sort();
@@ -342,16 +356,6 @@ async fn bulk(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()>
     Ok(())
 }
 
-async fn proxy(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<type_bridge::Connection<AppSchema>> {
-    let declared = type_bridge_contract::schema::decode_declared_schema(include_bytes!("declared.json")).unwrap();
-    let policy = staged_live::LivePolicy { vouch: true, ..Default::default() };
-    let proxy = staged_live::proxy_with(db.database_name(), policy, false, declared, "rust-step-live").await;
-    let remote = type_bridge::ProxyDatabase::connect(type_bridge::ProxyConnectionPolicy::with_exchange(
-        router_exchange::RouterExchange(proxy.router),
-    )).await?.with_schema(SCHEMA)?;
-    Ok(type_bridge::Connection::Proxy(remote))
-}
-
 async fn schema_functions(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()> {
     db.write(Letter::insert_many([
         Letter::insert("a").score(10), Letter::insert("b").score(30), Letter::insert("c"),
@@ -504,7 +508,79 @@ async fn main() -> type_bridge::Result<()> {
 }
 "##;
 
-fn write_consumer(root: &Path) {
+const SHOP_SOURCE: &str = r#"format: typebridge.schema/v2
+attributes:
+  name: { value: string }
+  embedding: { value: { type: 'vector(4, "float32")', index: hnsw:cosine } }
+entities:
+  item:
+    owns:
+      name: { key: true }
+      embedding: { card: { min: 0, max: 1 } }
+"#;
+const SHOP_DEFINE: &str = "define attribute name, value string; \
+    attribute embedding, value vector(4, \"float32\") @index(hnsw:cosine); \
+    entity item, owns name @key, owns embedding @card(0..1);";
+
+const SHOP_CONSUMER: &str = r##"
+fn bits(item: &Item) -> Option<Vec<u32>> {
+    item.embedding().map(|embedding| embedding.value().iter().map(|x| x.to_bits()).collect())
+}
+
+async fn embedding(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()> {
+    let coke = vec![0.9_f32, 0.1, 0.0, 0.0];
+    db.write(Item::insert("Coke").embedding(coke.clone())).await?;
+    db.write(Item::insert("Pen")).await?;
+    let read = db.read(Item::get("Coke").one()).await?;
+    assert_eq!(bits(&read), Some(coke.iter().map(|x| x.to_bits()).collect()));
+
+    // TypeDB takes no vector in a `let`: the value is written as it is.
+    let drink = vec![0.0_f32, 1.0, 0.0, 0.0];
+    let replace = Item::get("Coke").set(Item::EMBEDDING, drink.clone());
+    assert!(replace.explain()?.text().contains("update $item has embedding == $embedding;"));
+    db.write(replace).await?;
+    let read = db.read(Item::get("Coke").one()).await?;
+    assert_eq!(read.embedding().map(|e| e.value().clone()), Some(drink.clone()));
+    // A vector compares by equality: only Coke has this one.
+    let found = db.read(Item::where_(Item::EMBEDDING.eq(drink.clone()))).await?;
+    assert_eq!(found, [read]);
+
+    // A length-3 embedding is a different value type: refused before sending.
+    let refused = db
+        .write(Item::get("Coke").set(Item::EMBEDDING, vec![1.0_f32, 0.0, 0.0]))
+        .await
+        .expect_err("a length-3 embedding is refused");
+    assert_eq!(refused.code().as_str(), "query_plan_write_value_type", "{refused}");
+    assert_eq!(db.read(Item::get("Coke").one()).await?.embedding().map(|e| e.value().clone()), Some(drink));
+
+    db.write(Item::get("Coke").set(Item::EMBEDDING, None)).await?;
+    assert_eq!(bits(&db.read(Item::get("Coke").one()).await?), None);
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> type_bridge::Result<()> {
+    let unbound = type_bridge::Database::connect(options()).await?;
+    unbound.create_database().await?;
+    unbound.execute_query(DEFINE, TransactionKind::Schema).await?;
+    let db = unbound.with_schema(SCHEMA)?;
+    let case = std::env::args().nth(1);
+    let outcome = tokio::spawn(async move {
+        match case.as_deref() {
+            Some("embedding-direct") => embedding(type_bridge::Connection::Direct(db)).await?,
+            Some("embedding-proxy") => embedding(proxy(&db).await?).await?,
+            other => panic!("unknown case {other:?}"),
+        }
+        Ok::<_, type_bridge::Error>(())
+    }).await;
+    type_bridge::Database::connect(options()).await?.delete_database().await?;
+    outcome.unwrap()?;
+    println!("step plans answered");
+    Ok(())
+}
+"##;
+
+fn write_consumer(root: &Path, define: &str, consumer: &str) {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let rust = crates.join("rust");
     fs::create_dir_all(root.join("src")).unwrap();
@@ -542,7 +618,7 @@ serde_json = "1"
     fs::write(
         root.join("src/main.rs"),
         format!(
-            "#[path = {:?}] mod staged_live;\n#[path = {:?}] mod router_exchange;\nconst DEFINE: &str = {DEFINE:?};\n{CONSUMER}",
+            "#[path = {:?}] mod staged_live;\n#[path = {:?}] mod router_exchange;\nconst DEFINE: &str = {define:?};\n{PRELUDE}{consumer}",
             crates.join("server/tests/support/staged_live.rs"),
             rust.join("tests/support/router_exchange.rs"),
         ),
@@ -629,6 +705,17 @@ fn a_multi_valued_sort_key_answers_one_row_per_value() {
     run_consumer(&["multiple-sort"]);
 }
 
+/// The shop's Coke carries an embedding (TypeDB 3.16): written by an
+/// insert, read back with the same float32 bits, found by equality,
+/// replaced by `set` and cleared by `set(None)`, on both routes. A length-3
+/// embedding is refused before anything is sent.
+#[test]
+#[ignore = "requires a live TypeDB 3.16 (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+fn cokes_embedding_is_written_replaced_and_cleared_on_both_routes() {
+    run_shop(&["embedding-direct"]);
+    run_shop(&["embedding-proxy"]);
+}
+
 #[test]
 #[ignore = "waiting on 12.2d item 14: a parent put must reuse the stored subtype's inherited key"]
 fn put_reuses_stored_subtype_waiting_on_12_2d() {
@@ -636,17 +723,25 @@ fn put_reuses_stored_subtype_waiting_on_12_2d() {
 }
 
 fn run_consumer(args: &[&str]) {
+    run_package(SOURCE, DEFINE, CONSUMER, args);
+}
+
+fn run_shop(args: &[&str]) {
+    run_package(SHOP_SOURCE, SHOP_DEFINE, SHOP_CONSUMER, args);
+}
+
+fn run_package(source: &str, define: &str, body: &str, args: &[&str]) {
     let stage = Stage::new();
-    let authority = support::authority_with(SOURCE, "rust-step-live", PROFILE);
+    let authority = support::authority_with(source, "rust-step-live", PROFILE);
     let package = RustEmitter::new()
         .emit(
-            &support::rust_projection_on(SOURCE, "step-live.yaml", PROFILE),
+            &support::rust_projection_on(source, "step-live.yaml", PROFILE),
             &authority,
         )
         .expect("the live step package emits");
     write_package(&package, &stage.path().join("generated"));
     let consumer = stage.path().join("consumer");
-    write_consumer(&consumer);
+    write_consumer(&consumer, define, body);
     fs::write(
         consumer.join("src/declared.json"),
         type_bridge_contract::schema::encode_declared_schema(authority.declared_schema()).unwrap(),

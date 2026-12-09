@@ -72,17 +72,6 @@ fn schema_not_bound() -> Error {
     )
 }
 
-/// The Rust SDK has no vector value yet.
-pub(crate) fn vector_unsupported() -> Error {
-    Error::model_validation(
-        ModelValidationPhase::Hydration,
-        ErrorCode::VECTOR_VALUE_UNSUPPORTED,
-        vec![],
-        "the Rust SDK has no vector value yet",
-        None,
-    )
-}
-
 fn cross_session_handle() -> Error {
     Error::model_validation(
         ModelValidationPhase::Input,
@@ -1334,7 +1323,7 @@ fn encoded_group_scalar(value: &AttributeValue) -> Result<EncodedScalar> {
         AttributeValue::Duration(value) => crate::__codegen::Duration::try_new(value)
             .map(EncodedScalar::Duration)
             .map_err(map),
-        AttributeValue::Vector(_) => Err(vector_unsupported()),
+        AttributeValue::Vector(value) => Ok(EncodedScalar::Vector(value)),
     }
 }
 
@@ -1449,6 +1438,7 @@ fn encoded_query_operand(value: EncodedScalar) -> AttributeValue {
         EncodedScalar::DateTimeTz(value) => AttributeValue::DateTimeTZ(value.as_str().to_owned()),
         EncodedScalar::Decimal(value) => AttributeValue::Decimal(value.as_str().to_owned()),
         EncodedScalar::Duration(value) => AttributeValue::Duration(value.as_str().to_owned()),
+        EncodedScalar::Vector(value) => AttributeValue::Vector(value),
     }
 }
 

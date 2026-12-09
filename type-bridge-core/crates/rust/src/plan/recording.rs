@@ -18,7 +18,7 @@ use type_bridge_contract::query_plan::QueryOperand;
 use type_bridge_contract::query_plan::{
     ArithOp, Expr as CoreExpr, PlanBuilder as CoreBuilder, Site,
 };
-use type_bridge_contract::value::{CanonicalValue, ValueTypeTag};
+use type_bridge_contract::value::CanonicalValue;
 
 use crate::__codegen::{
     CanonicalDouble, Date, DateTime, DateTimeTz, Decimal, Duration, EncodedScalar,
@@ -73,33 +73,36 @@ mod sealed {
 /// A language scalar accepted by a generated plan field.
 pub trait Scalar: sealed::Sealed + Sized {
     #[doc(hidden)]
-    const VALUE_TYPE: ValueTypeTag;
-    #[doc(hidden)]
     fn into_plan_scalar(self) -> ScalarInput;
 }
 
 macro_rules! scalars {
-    ($($ty:ty => $tag:ident),* $(,)?) => {$(
+    ($($ty:ty),* $(,)?) => {$(
         impl sealed::Sealed for $ty {}
         impl Scalar for $ty {
-            const VALUE_TYPE: ValueTypeTag = ValueTypeTag::$tag;
             fn into_plan_scalar(self) -> ScalarInput { ScalarInput::Encoded(self.into_encoded_scalar()) }
         }
     )*};
 }
-scalars!(i64 => Long, bool => Boolean, CanonicalDouble => Double,
-    Decimal => Decimal, Date => Date, DateTime => DateTime, DateTimeTz => DateTimeTz,
-    Duration => Duration);
+scalars!(
+    i64,
+    bool,
+    CanonicalDouble,
+    Decimal,
+    Date,
+    DateTime,
+    DateTimeTz,
+    Duration,
+    Vec<f32>
+);
 impl sealed::Sealed for String {}
 impl Scalar for String {
-    const VALUE_TYPE: ValueTypeTag = ValueTypeTag::String;
     fn into_plan_scalar(self) -> ScalarInput {
         ScalarInput::Encoded(EncodedScalar::String(self))
     }
 }
 impl sealed::Sealed for f64 {}
 impl Scalar for f64 {
-    const VALUE_TYPE: ValueTypeTag = ValueTypeTag::Double;
     fn into_plan_scalar(self) -> ScalarInput {
         ScalarInput::Double(self)
     }
@@ -115,7 +118,7 @@ macro_rules! domains {
 }
 domains!(String => String, i64 => i64, bool => bool, CanonicalDouble => f64,
     Decimal => Decimal, Date => Date, DateTime => DateTime, DateTimeTz => DateTimeTz,
-    Duration => Duration);
+    Duration => Duration, Vec<f32> => Vec<f32>);
 
 struct Recorder {
     id: u64,

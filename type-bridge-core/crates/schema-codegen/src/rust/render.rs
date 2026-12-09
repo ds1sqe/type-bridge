@@ -544,6 +544,9 @@ fn decode_field_expr(
         "Duration" => Ok(format!(
             "{scalar_expr}.as_duration().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?.clone()"
         )),
+        "Vec<f32>" => Ok(format!(
+            "{scalar_expr}.as_vector().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?.to_vec()"
+        )),
         _ => {
             for id in projection.emission().model_shells() {
                 let m = model(projection, id)?;
@@ -578,9 +581,9 @@ fn decode_field_expr(
                         ValueTypeTag::Duration => format!(
                             "{scalar_expr}.as_duration().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?.clone()"
                         ),
-                        ValueTypeTag::Vector { .. } => {
-                            unreachable!("vector values are refused before rendering")
-                        }
+                        ValueTypeTag::Vector { .. } => format!(
+                            "{scalar_expr}.as_vector().ok_or_else(|| ValidationError::new({path_expr}.path(), type_bridge::ErrorCode::WRONG_SCALAR_DOMAIN))?.to_vec()"
+                        ),
                     };
                     return Ok(format!(
                         "{val_type}::try_new({inner}).map_err(|__tb_error| prefix_validation_path(__tb_error, &{path_expr}))?"
@@ -670,10 +673,7 @@ fn render_read(projection: &RuntimeProjection, ordered: bool) -> Result<String, 
                 | ValueTypeTag::Date
                 | ValueTypeTag::DateTime
                 | ValueTypeTag::DateTimeTz => &["OrderedValued"],
-                ValueTypeTag::Boolean | ValueTypeTag::Duration => &[],
-                ValueTypeTag::Vector { .. } => {
-                    unreachable!("vector values are refused before rendering")
-                }
+                ValueTypeTag::Boolean | ValueTypeTag::Duration | ValueTypeTag::Vector { .. } => &[],
             };
             for marker in domain_markers {
                 let _ = writeln!(output, "impl {marker} for {name} {{}}\n");
@@ -703,9 +703,7 @@ fn render_read(projection: &RuntimeProjection, ordered: bool) -> Result<String, 
                 ValueTypeTag::DateTime => "DateTime",
                 ValueTypeTag::DateTimeTz => "DateTimeTz",
                 ValueTypeTag::Duration => "Duration",
-                ValueTypeTag::Vector { .. } => {
-                    unreachable!("vector values are refused before rendering")
-                }
+                ValueTypeTag::Vector { .. } => "Vector",
             };
             let _ = writeln!(
                 output,
@@ -1917,7 +1915,9 @@ fn scalar_domain_name(tag: ValueTypeTag) -> &'static str {
         ValueTypeTag::DateTimeTz => "DateTimeTz",
         ValueTypeTag::Decimal => "Decimal",
         ValueTypeTag::Duration => "Duration",
-        ValueTypeTag::Vector { .. } => unreachable!("vector values are refused before rendering"),
+        ValueTypeTag::Vector { .. } => {
+            unreachable!("vector function signatures are refused before rendering")
+        }
     }
 }
 
@@ -1932,7 +1932,9 @@ fn scalar_domain_function_name(tag: ValueTypeTag) -> &'static str {
         ValueTypeTag::DateTimeTz => "date_time_tz",
         ValueTypeTag::Decimal => "decimal",
         ValueTypeTag::Duration => "duration",
-        ValueTypeTag::Vector { .. } => unreachable!("vector values are refused before rendering"),
+        ValueTypeTag::Vector { .. } => {
+            unreachable!("vector function signatures are refused before rendering")
+        }
     }
 }
 
@@ -2411,9 +2413,13 @@ fn scalar_literal_expr(
             "EncodedScalar::Duration(Duration::try_new({:?}).map_err(|__tb_error| prefix_validation_path(__tb_error, {path_expr}))?)",
             dur.to_string(),
         ),
-        type_bridge_contract::value::CanonicalValue::Vector(_) => {
-            unreachable!("vector values are refused before rendering")
-        }
+        type_bridge_contract::value::CanonicalValue::Vector(v) => format!(
+            "EncodedScalar::Vector(vec![{}])",
+            v.elements()
+                .map(|element| format!("f32::from_bits({}u32)", element.to_bits()))
+                .collect::<Vec<_>>()
+                .join(", "),
+        ),
     }
 }
 
@@ -2694,7 +2700,7 @@ pub(super) fn scalar_type(tag: ValueTypeTag) -> &'static str {
         ValueTypeTag::DateTimeTz => "DateTimeTz",
         ValueTypeTag::Decimal => "Decimal",
         ValueTypeTag::Duration => "Duration",
-        ValueTypeTag::Vector { .. } => unreachable!("vector values are refused before rendering"),
+        ValueTypeTag::Vector { .. } => "Vec<f32>",
     }
 }
 
