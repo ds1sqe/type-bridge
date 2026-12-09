@@ -2143,10 +2143,15 @@ async fn select_and_distinct_answer_each_dearer_item_once() {
 /// rows (Mug, Coke, Coke) give each item once, so a count says 2, as
 /// `select $item; distinct; reduce count;` does (a required match of the
 /// notes, none in the cast, would leave none), and the rows answer each
-/// item with its empty list of notes.
+/// item with its empty list of notes. A plan that zeroes the dearer stock
+/// and then collects is refused where it is recorded, and nothing is
+/// written: TypeDB answers it, but the model fetch reads a collected column
+/// with plans of their own, which would run the write again (the library's
+/// limit).
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
 async fn a_collected_column_before_another_step_keeps_the_other_columns_rows() {
+    use type_bridge_contract::{query_steps::Value, schema::OwnsFactId, value::CanonicalValue};
     each_route_in(
         (SHOP_YAML, SHOP_DEFINE),
         (SHOP_RESET, SHOP_SEED),
@@ -2154,7 +2159,7 @@ async fn a_collected_column_before_another_step_keeps_the_other_columns_rows() {
             let (_, dearer, _) = rows_reference::cheap_and_dearer();
             let note = Thing::exact(TypeId::new(TypeKind::Relation, "restock-note").unwrap());
             let note = note.and(note.links(RoleId::new("restock-note", "noted").unwrap(), &dearer));
-            let rows = select(vec![Column::Model(dearer), Column::Collect(note)]);
+            let rows = select(vec![Column::Model(dearer.clone()), Column::Collect(note)]);
             let read = TransactionKind::Read;
             let once = rows.distinct();
             assert_eq!(r.run(once.count(), read).await.unwrap()["value"], 2);
@@ -2163,6 +2168,17 @@ async fn a_collected_column_before_another_step_keeps_the_other_columns_rows() {
             for row in once["rows"].as_array().unwrap() {
                 assert_eq!(row[1], json!([]));
             }
+            let stock = OwnsFactId::new(ty("item"), attr("stock")).unwrap();
+            let zeroed = dearer.set(vec![(stock, Value::literal(CanonicalValue::Long(0)))]);
+            let collected = type_bridge_contract::query_steps::plan(&[zeroed, rows]);
+            assert_eq!(
+                r.run(collected, TransactionKind::Write).await.unwrap_err(),
+                "query_plan_step_collect_write"
+            );
+            assert_eq!(
+                super::row_count(r.db, "match $i isa item, has stock 0; select $i;").await,
+                0
+            );
         },
     )
     .await;
@@ -2525,9 +2541,18 @@ mod rows_reference {
 /// for Coke (the put does not see what its own stage put for an earlier
 /// row); a set per row leaves Coke the value of its last row; a delete or
 /// a clear of Coke in two rows does it once. Each counts the three rows.
+/// A write's `exists()` is whether it ran on any row: setting the price of
+/// the dearer rows answers true, and setting the stock of the items dearer
+/// than 100 matches none, answers false and writes nothing, as `match $i
+/// isa item, has price $p; $p > 100; update $i has stock == 0; reduce $n =
+/// count;` answers 0.
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
 async fn each_write_runs_once_per_dearer_row() {
+    use type_bridge_contract::{
+        migration_assertion::ValueComparator, query_steps::Value, schema::OwnsFactId,
+        value::CanonicalValue,
+    };
     each_route_in(
         (SHOP_YAML, SHOP_DEFINE),
         (SHOP_RESET, SHOP_SEED),
@@ -2573,6 +2598,24 @@ async fn each_write_runs_once_per_dearer_row() {
                     }
                 }
             }
+            r.db.execute_raw(SHOP_RESET, TxType::Write).await.unwrap();
+            r.db.execute_raw(SHOP_SEED, TxType::Write).await.unwrap();
+            let write = TransactionKind::Write;
+            let ran = rows_reference::example("set-price").exists();
+            assert_eq!(r.run(ran, write).await.unwrap()["value"], true);
+            let item = Thing::exact(ty("item"));
+            let long = |n| Value::literal(CanonicalValue::Long(n));
+            let rich = item.and(
+                item.field(attr("price"))
+                    .compare(ValueComparator::Greater, &long(100)),
+            );
+            let stock = OwnsFactId::new(ty("item"), attr("stock")).unwrap();
+            let none = rich.set(vec![(stock, long(0))]).exists();
+            assert_eq!(r.run(none, write).await.unwrap()["value"], false);
+            assert_eq!(
+                super::row_count(r.db, "match $i isa item, has stock 0; select $i;").await,
+                0
+            );
         },
     )
     .await;
@@ -2926,9 +2969,13 @@ async fn a_write_answers_things_it_did_not_write() {
 /// and 2, C the tag 1. With `t` one handle of the tag: `t == 1` and `t ==
 /// 2` hold for no row; `t == 1` and `not (t == 2)` hold for B's row with
 /// tag 1 and C's (2 rows, as `$p has tag $t; $t == 1; not { $t == 2; };`
-/// answers); `t == 1` and `any(t == 1, t == 2)` for the same two rows. With
-/// a second handle `u`, `t == 1` and `u == 2` hold for B, and `t == 1` and
-/// `not (u == 2)` for C alone, as `not { $p has tag $u; $u == 2; }` does.
+/// answers); `t == 1` and `any(t == 1, t == 2)` for the same two rows.
+/// Written in the other order, `not (t == 2)` before `t == 1` is still one
+/// variable and answers the same two rows, and `any(t == 2, t == 3)` before
+/// `t == 1` holds for none, as `$p has tag $t; { $t == 2; } or { $t == 3;
+/// }; $t == 1;` answers. With a second handle `u`, `t == 1` and `u == 2`
+/// hold for B, and `t == 1` and `not (u == 2)` for C alone, as `not { $p
+/// has tag $u; $u == 2; }` does.
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
 async fn one_handle_is_one_variable_inside_not_and_any() {
@@ -2962,6 +3009,15 @@ async fn one_handle_is_one_variable_inside_not_and_any() {
         assert_eq!(
             count(one.and(Condition::any(vec![is(&t, 1), is(&t, 2)]))).await,
             2
+        );
+        assert_eq!(count(p.and(is(&t, 2).not()).and(is(&t, 1))).await, 2);
+        assert_eq!(
+            count(
+                p.and(Condition::any(vec![is(&t, 2), is(&t, 3)]))
+                    .and(is(&t, 1))
+            )
+            .await,
+            0
         );
         assert_eq!(count(one.and(is(&u, 2))).await, 1);
         assert_eq!(count(one.and(is(&u, 2).not())).await, 1);

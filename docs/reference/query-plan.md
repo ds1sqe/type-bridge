@@ -263,7 +263,9 @@ One order rule is the format's own: `offset` and `limit` need a `sort` since
 the last match or reduce (`query_plan_unordered_truncation`). TypeDB accepts
 an unsorted window. A rows plan whose read stages after its last match or
 write are exactly `select; limit 1` needs no sort: it asks for any one witness
-row.
+row. Neither does a window over one row: one input row (no given rows, or
+one) and matches that only `let` constants (`match let $value = 1; select
+$value; limit 1;`).
 
 A match after the first stage requires `query.pipeline.rematch`. A `select`,
 `require`, `distinct`, `sort`, `offset` or `limit` directly before a write
@@ -769,9 +771,11 @@ The builder has no attach, players-deletion or iid call; such plans are construc
 ## Rows
 
 A statement built from steps lowers to one TypeQL pipeline and answers
-TypeDB's rows, stage for stage. The lowering adds no `select` or
-`distinct` that the steps do not write; the one exception is a collected
-column, whose rows and members are read once each. Its only added `limit`
+TypeDB's rows, stage for stage. The lowering adds no `distinct` that the
+steps do not write, and no `select` before a later stage; the answer ends
+in a `select` of its columns, which keeps every row. The one exception is
+a collected column, whose rows and members are read once each (`select
+...; distinct;`). Its only added `limit`
 is a read's answer bound (`limit 100001`, see
 [Result shapes](#result-shapes)). Where a match gives a thing several
 rows, each step after it sees every row. This section says what a
@@ -905,13 +909,15 @@ reduce $PlanCount = count;
 A `Value` handle is one TypeQL variable, bound where it is first read: in
 a condition, a write value, a sort key, an answer column or a reducer.
 The same handle used again in a later step is that binding, not a new
-read, so it keeps what it read before a write. Read at the top level and
-again inside `not`, `any` or a `try`, it is the top-level variable; first
-read inside one of them, it is bound there and stays inside. A thing a
-`delete` or a `select` dropped and a later step names again is matched
-afresh with its conditions, and those conditions read their handles on
+read, so it keeps what it read before a write. Read both at the
+top level of a match and inside a `not`, `any` or `try` of it, it is the
+top-level variable, whatever order the conditions are written in; read
+nowhere but inside one block, it is bound there and stays inside. A thing
+a `delete` or a `select` dropped and a later step names again is matched
+afresh with its conditions, and those conditions read its own handles on
 the new thing, not on the dropped row: with the dear items those over 3,
-`plan([dear.delete(), dear.step()]).count()` answers 0. A new handle of the field
+`plan([dear.delete(), dear.step()]).count()` answers 0. A handle of a
+thing the stage kept keeps what it read. A new handle of the field
 (`thing.field(attribute)` called again) first read after a write reads the
 written value. With B's score `s` (1), `plan([b.set(score = s + 10),
 k.set(score = s), c.set(score = b.field(score))])` leaves B at 11, K at 1
@@ -1406,7 +1412,10 @@ whose staged entry carries the row range (`answer_rows`).
 A deleting statement answers its count or, when it ends on the delete, its
 deleted models: `p.delete()` answers a snapshot of each, including its IID,
 fields and players. Only the root is marked deleted. The snapshot requires a
-read-only prefix (`query_plan_fetch_delete_prefix`).
+read-only prefix (`query_plan_fetch_delete_prefix`), the library's limit:
+TypeDB answers a count after a write and a delete, but not the deleted
+thing in the same pipeline, and a capture of its own would run the write
+again.
 A window before deletion limits which things are deleted. A limit alone
 after deletion bounds the returned snapshots while all matched things are deleted.
 A delete drops its thing from the rows: a later step that names it matches
@@ -1525,9 +1534,12 @@ members included, counts against the `collection_members` budget
 statement is refused (`collected_concept_limit`). The
 collected thing is read by its column alone: another column, a sort, an
 earlier step, or a member's join to a thing the window drops is refused
-(`query_plan_step_collect_scope`). A plan that writes collects after its
-write, and a row with no model column
-beside a collected one is `plan_returning_models_shape`. The fetch stack
+(`query_plan_step_collect_scope`). A plan that writes cannot collect yet
+(`query_plan_step_collect_write`, where it is recorded): TypeDB answers
+`update ...; match try { ... }; select ...; distinct;`, but the fetch
+stack reads each collected column with plans of its own, which would run
+the write again, so this is the library's limit. A row with no model
+column beside a collected one is `plan_returning_models_shape`. The fetch stack
 answers the rows as any read and fetches each collected column's members
 beside each row, proved as models of their own.
 
@@ -1536,19 +1548,23 @@ compared twice is one value. B has the tags 1 and 2 and C the tag 1:
 with one handle `t`, `t == 1` and `t == 2` hold for no row, and `t == 1`
 and `not (t == 2)` hold for B's tag-1 row and C's, as `$p has tag $t; $t
 == 1; not { $t == 2; };` does; with a second handle `u`, `t == 1` and
-`u == 2` hold for B, and `t == 1` and `not (u == 2)` for C alone. A thing read only inside `not` or `any` is matched there,
+`u == 2` hold for B, and `t == 1` and `not (u == 2)` for C alone. Written
+in the other order, `not (t == 2)` before `t == 1` is the same one
+variable and answers the same two rows. A thing read only inside `not` or
+`any` is matched there,
 so "items with no purchase" needs no cross join. Overlapping refinements
 add each condition once.
 
 ### Utilities and their expansions
 
 A statement's rows are TypeDB's rows ([Rows](#rows)). The utilities below
-shape only how an answer is read; none adds a `select` or a `distinct`
-the caller did not write.
+shape only how an answer is read. Each says what it adds; only a
+collected column adds a `distinct`.
 
 | Utility | Expansion |
 |---|---|
-| a model answer | the rows' things fetched by IID in the same transaction, one model per row (`fetch { "_iid": iid($item), ... }`, or a literal-IID fetch per column for several) |
+| a model answer | an IID tie-break and the answer's `select`, which keeps every row (`let $item_iid = iid($item); sort $item_iid asc; ... select $item;`), then the rows' things fetched by IID in the same transaction, one model per row (`fetch { "_iid": iid($item), ... }`, or a literal-IID fetch per column for several) |
+| a collected column | after the window, each collected thing in a `try` of its own, then `select` of the row's columns and members and `distinct`: `match try { $purchase isa! purchase, links (buyer: $account); }; select $account, $purchase; distinct;` |
 | a value column | read where first named, in a `try` when the field may be absent: `match try { $p has score $s; }; select $p, $s;` |
 | `thing.optional_field(attribute)` | `try { $p has score $s; };` where a step first reads it |
 | a read without a limit of its own | `limit 100001;`, and more than 100000 rows is `query_model_complete_rows_exceeded` |
@@ -1557,7 +1573,7 @@ the caller did not write.
 | `.count()` | `reduce $n = count;`; a writing statement answers the rows its pipeline produced |
 | `.exists()` | a read's exists; a writing statement's count above zero |
 | a delete that answers its models | the capture of the deleted things (`fetch`) over a read-only prefix, then the delete, in one transaction |
-| a constant value | `let $value = 1;` where it is first read |
+| a constant value | `let $value = 1;` where it is first read; constants alone are bound in the leading match, so a count, exists or window runs on the one row they make (`match let $value = 1; select $value; limit 1;`) |
 | `insert_many`, `put_many` | one `insert` or `put` per row of literals, one statement per field shape and chunk |
 
 ### Programs

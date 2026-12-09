@@ -519,6 +519,24 @@ impl Stage {
             .any(|s| matches!(s, Self::Sort { .. }))
     }
 
+    /// Whether `stages` make at most one row from one input row: their
+    /// matches only `let` constants (`match let $value = 1;`) and nothing
+    /// else adds a row, so a window over them needs no order.
+    fn stream_is_one_row(stages: &[Self]) -> bool {
+        stages.iter().all(|stage| match stage {
+            Self::Match { patterns } => patterns
+                .iter()
+                .all(|pattern| matches!(pattern, Pattern::Let { .. })),
+            Self::Select { .. }
+            | Self::Require { .. }
+            | Self::Distinct
+            | Self::Sort { .. }
+            | Self::Offset { .. }
+            | Self::Limit { .. } => true,
+            _ => false,
+        })
+    }
+
     /// Whether this stage mutates provider data.
     #[must_use]
     pub const fn is_write(&self) -> bool {
@@ -1460,6 +1478,7 @@ fn validate_stages(
                 limits.structural,
                 &scalar_types,
                 false,
+                one_input_row(spec),
             )?;
             if reduced {
                 reduced_dropped.extend(
@@ -2117,6 +2136,7 @@ fn validate_stages(
         limits.structural,
         &scalar_types,
         spec.operation == Operation::Rows,
+        one_input_row(spec),
     )?;
     reduced_scalar_types(
         &read_tail,
@@ -2194,6 +2214,11 @@ fn validate_stages(
     })
 }
 
+/// Whether the plan runs on one input row: no given rows, or one.
+fn one_input_row(spec: &PlanSpec) -> bool {
+    spec.given_rows.as_ref().is_none_or(|rows| rows.len() <= 1)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn validate_read_tail(
     pipeline: &[Stage],
@@ -2204,6 +2229,7 @@ fn validate_read_tail(
     limits: StructuralLimits,
     scalar_types: &BTreeMap<BindingId, ValueTypeTag>,
     allow_single_witness: bool,
+    one_input_row: bool,
 ) -> Result<(BTreeSet<BindingId>, BTreeSet<BindingId>), Diagnostic> {
     let (mandatory, optional) =
         validate_read_stages(read_tail, mandatory, optional, binding_count, limits)?;
@@ -2225,12 +2251,14 @@ fn validate_read_tail(
             [ReadStage::Select { .. }, ReadStage::Limit { rows: 1 }]
         );
     // The tail is the read stages ending `pipeline`, before a closing fetch;
-    // each offset and limit in it needs a sort since the last match or reduce.
+    // each offset and limit in it needs a sort since the last match or
+    // reduce, unless its rows are one row, which every order gives alike.
     let end = pipeline.len() - usize::from(matches!(pipeline.last(), Some(Stage::Fetch(_))));
     if !single_witness
         && (end - read_tail.len()..end).any(|index| {
             matches!(pipeline[index], Stage::Offset { .. } | Stage::Limit { .. })
                 && !Stage::stream_is_sorted(&pipeline[..index])
+                && !(one_input_row && Stage::stream_is_one_row(&pipeline[..index]))
         })
     {
         return Err(invalid(

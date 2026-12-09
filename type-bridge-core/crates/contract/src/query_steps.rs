@@ -120,7 +120,10 @@ impl Thing {
     }
 
     /// The value of the thing's `attribute`, bound with `has` where a step
-    /// first reads it: a row whose thing lacks it drops out there.
+    /// first reads it in a condition, a write value or a sort key: a row
+    /// whose thing lacks it drops out there. First read as an answer
+    /// column or a reducer input, it is read in a `try`: the row keeps its
+    /// place and the value is absent.
     #[must_use]
     pub fn field(&self, attribute: AttributeId) -> Value {
         Value(Arc::new(ValueNode::Field {
@@ -134,7 +137,12 @@ impl Thing {
     /// step first reads it: a row whose thing lacks it keeps its place and
     /// the value is absent. TypeDB reads an absent value as a sort key
     /// (first ascending), an answer cell, a group key and a reducer input;
-    /// it refuses a comparison or a computed value over it (`REP44`).
+    /// it refuses a comparison over it (`REP44`). The library refuses the
+    /// other shapes TypeDB refuses before sending them, with codes of its
+    /// own: a computed value over it (`query_plan_expression_binding`) and
+    /// a read inside `not` (`query_plan_try_not_root`), both `REP44`, and
+    /// a write value read from it (`query_plan_write_optional_operand`,
+    /// `REP252`).
     #[must_use]
     pub fn optional_field(&self, attribute: AttributeId) -> Value {
         Value(Arc::new(ValueNode::Field {
@@ -1008,6 +1016,11 @@ struct Flatten {
     dropped: BTreeSet<usize>,
     /// The leading match first; the innermost nested scope last.
     scopes: Vec<Scope>,
+    /// Handles read at the top level of the open match, by its stages or
+    /// its things' conditions: one read inside a `not` or `any` too is
+    /// bound at the top level before the block, whatever the order the
+    /// conditions are written in.
+    top: BTreeSet<usize>,
     /// Inside a condition a handle first read is bound with its own
     /// `has`, not shared with another handle of the same field: two
     /// handles of a multi-valued field are two of its values, and one
@@ -1015,6 +1028,8 @@ struct Flatten {
     fresh: bool,
     /// Optional columns' things matched inside their `try`.
     in_try: BTreeSet<usize>,
+    /// Bindings that `let` a value reading no thing: they make no row.
+    constants: BTreeSet<BindingId>,
     /// Things read inside a `not` or `any`, for refinements of matched
     /// things to join the scope that matches them.
     nested: Vec<Thing>,
@@ -1035,6 +1050,43 @@ struct Flatten {
 }
 
 impl StepNode {
+    /// The handles read at the top level of the match that opens at stage
+    /// `start`: by its stages up to the next stage that is not a mention,
+    /// by the things they mention, and by the answer's things when the
+    /// answer joins there.
+    fn segment_handles(&self, start: usize, answer: usize) -> BTreeSet<usize> {
+        let end = self.stages[start..]
+            .iter()
+            .position(|stage| !matches!(stage, Stage::Match(_)))
+            .map_or(self.stages.len(), |offset| start + offset + 1);
+        let mut things = Vec::new();
+        let mut values = Vec::new();
+        for (index, stage) in self.stages.iter().enumerate().take(end).skip(start) {
+            if self.answer_select == Some(index) {
+                continue;
+            }
+            things.extend(write_inputs(stage));
+            match stage {
+                Stage::Match(mentioned) => things.extend(mentioned.iter().cloned()),
+                Stage::Select(columns) => {
+                    things.extend(columns.iter().filter_map(|column| match column {
+                        Column::Model(thing) => Some(thing.clone()),
+                        _ => None,
+                    }))
+                }
+                _ => {}
+            }
+            values.extend(Reads::stage(stage).values().cloned());
+        }
+        // The answer joins at its index, or after the last stage while
+        // the match is open.
+        let open = end == start || matches!(self.stages[end - 1], Stage::Match(_));
+        if (start..end).contains(&answer) || answer == end && open {
+            things.extend(shape_things(&self.shape));
+        }
+        top_handles(things, values)
+    }
+
     /// A rows step, which is a statement of its own: its thing inserted or
     /// put once per row, its rows bound as literals.
     fn record_rows(&self) -> Result<Option<Recorded>, Diagnostic> {
@@ -1179,17 +1231,34 @@ fn iid_literal<'a>(iid: &'a Value, other: &'a Value) -> Option<(&'a Thing, &'a s
     }
 }
 
-/// Forget the bindings of `value` and the values it is computed from.
-fn forget(operands: &mut BTreeMap<usize, QueryOperand>, value: &Value) {
-    operands.remove(&value_key(value));
+/// Forget the bindings of `value` and the values it is computed from that
+/// read `thing`: the handles of other things keep theirs.
+fn forget(operands: &mut BTreeMap<usize, QueryOperand>, value: &Value, thing: usize) {
+    visit_values(value, &mut |value| {
+        let mut reads = false;
+        visit_owners(value, &mut |owner, _| reads |= identity(owner) == thing);
+        if reads {
+            operands.remove(&value_key(value));
+        }
+    });
+}
+
+/// A value's identity, as the operand cache keys it.
+fn value_key(value: &Value) -> usize {
+    Arc::as_ptr(&value.0) as *const () as usize
+}
+
+/// Visit `value` and the values it is computed from.
+fn visit_values<'a>(value: &'a Value, visit: &mut impl FnMut(&'a Value)) {
+    visit(value);
     match value.0.as_ref() {
         ValueNode::Arith { lhs, rhs, .. } => {
-            forget(operands, lhs);
-            forget(operands, rhs);
+            visit_values(lhs, visit);
+            visit_values(rhs, visit);
         }
         ValueNode::Call { args, .. } | ValueNode::Function { args, .. } => {
             for arg in args {
-                forget(operands, arg);
+                visit_values(arg, visit);
             }
         }
         ValueNode::Field { .. }
@@ -1199,9 +1268,64 @@ fn forget(operands: &mut BTreeMap<usize, QueryOperand>, value: &Value) {
     }
 }
 
-/// A value's identity, as the operand cache keys it.
-fn value_key(value: &Value) -> usize {
-    Arc::as_ptr(&value.0) as *const () as usize
+/// The handles read outside every `not` and `any`: by `values`, and by
+/// the conditions and keys of `things` and of the things those read at
+/// the top level.
+fn top_handles(things: Vec<Thing>, values: Vec<Value>) -> BTreeSet<usize> {
+    let mut handles = BTreeSet::new();
+    let mut things = things;
+    let mut add = |value: &Value, things: &mut Vec<Thing>| {
+        visit_values(value, &mut |value| {
+            if matches!(
+                value.0.as_ref(),
+                ValueNode::Field {
+                    optional: false,
+                    ..
+                }
+            ) {
+                handles.insert(value_key(value));
+            }
+        });
+        owners(value, things);
+    };
+    for value in &values {
+        add(value, &mut things);
+    }
+    let mut seen = BTreeSet::new();
+    while let Some(thing) = things.pop() {
+        if !seen.insert(refinement(&thing)) {
+            continue;
+        }
+        if let Root::Matched {
+            key: Some((_, value)),
+            ..
+        } = thing.root.as_ref()
+        {
+            add(value, &mut things);
+        }
+        for condition in thing.conditions.iter() {
+            let mut read = Vec::new();
+            let mut values = Vec::new();
+            condition.visit_reads(
+                false,
+                &mut |thing: &Thing, _, nested| {
+                    if !nested {
+                        read.push(thing.clone());
+                    }
+                },
+                &mut |value, nested, _| {
+                    if !nested {
+                        values.push(value.clone());
+                    }
+                },
+            );
+            things.extend(read);
+            for value in &values {
+                add(value, &mut things);
+            }
+        }
+    }
+    handles
 }
 
 impl Flatten {
@@ -1213,8 +1337,10 @@ impl Flatten {
             operands: BTreeMap::new(),
             dropped: BTreeSet::new(),
             scopes: vec![Scope::default()],
+            top: BTreeSet::new(),
             fresh: false,
             in_try: BTreeSet::new(),
+            constants: BTreeSet::new(),
             nested: Vec::new(),
             planned: BTreeSet::new(),
             refined: BTreeSet::new(),
@@ -1549,8 +1675,22 @@ impl Flatten {
     fn let_at(&mut self, site: Option<Site>, expr: Expr) -> BindingId {
         match site {
             Some(site) => self.builder.let_value(site, expr),
-            None => self.builder.let_fresh("value", expr),
+            None => {
+                let binding = self.builder.let_fresh("value", expr);
+                self.constants.insert(binding);
+                binding
+            }
         }
+    }
+
+    /// Whether the statement so far binds a thing or a value read from
+    /// one: constants alone make one row.
+    fn binds_rows(&self) -> bool {
+        !self.things.is_empty()
+            || self.operands.values().any(|operand| {
+                matches!(operand, QueryOperand::Binding { binding }
+                    if !self.constants.contains(binding))
+            })
     }
 
     /// The binding a value is read as. A constant is bound with `let` where
@@ -1566,6 +1706,7 @@ impl Flatten {
         }
         self.open();
         let binding = self.builder.let_fresh("value", Expr::Operand(operand));
+        self.constants.insert(binding);
         self.keep(value, QueryOperand::Binding { binding });
         binding
     }
@@ -1718,6 +1859,7 @@ impl Flatten {
                 }
             }
             ConditionNode::Any(conditions) => {
+                self.bind_top_reads(condition)?;
                 self.nested(PlanBuilder::or, true);
                 for (index, condition) in conditions.iter().enumerate() {
                     if index > 0 {
@@ -1728,10 +1870,30 @@ impl Flatten {
                 }
                 self.end();
             }
-            ConditionNode::Not(condition) => {
+            ConditionNode::Not(inner) => {
+                self.bind_top_reads(inner)?;
                 self.nested(PlanBuilder::not, true);
-                self.once(condition)?;
+                self.once(inner)?;
                 self.end();
+            }
+        }
+        Ok(())
+    }
+
+    /// Before a `not` or `any` at the top level, bind the handles it reads
+    /// that the open match also reads at the top level: one handle is one
+    /// variable, the top-level one.
+    fn bind_top_reads(&mut self, condition: &Condition) -> Result<(), Diagnostic> {
+        if self.depth() > 0 {
+            return Ok(());
+        }
+        let mut values = Vec::new();
+        condition.visit_reads(true, &mut |_, _, _| {}, &mut |value, _, _| {
+            visit_values(value, &mut |value| values.push(value.clone()));
+        });
+        for value in values {
+            if self.top.contains(&value_key(&value)) && !self.bound(&value) {
+                self.operand(&value)?;
             }
         }
         Ok(())
@@ -1767,12 +1929,13 @@ impl Flatten {
         }
         self.refined.insert(refinement(thing));
         // A dropped thing matched afresh: its conditions hold for the new
-        // thing, so the handles they read are bound afresh, not as on the
-        // dropped thing's row.
+        // thing, so its own handles they read are bound afresh, not as on
+        // the dropped thing's row. A handle of a kept thing keeps what it
+        // read.
         if self.dropped.contains(&identity(thing)) {
             for condition in thing.conditions.iter() {
                 condition.visit_reads(false, &mut |_, _, _| {}, &mut |value, _, _| {
-                    forget(&mut self.operands, value)
+                    forget(&mut self.operands, value, identity(thing))
                 });
             }
         }
@@ -1919,6 +2082,18 @@ impl Step {
             ));
         }
         let writes = node.stages.iter().any(Stage::writes);
+        // TypeDB answers a collect after a write, but the model fetch reads
+        // a collected column with plans of their own that would run the
+        // write again: the library's limit.
+        if writes
+            && matches!(&node.shape, Shape::Rows(columns)
+                if columns.iter().any(|column| matches!(column, Column::Collect(_))))
+        {
+            return Err(Diagnostic::new(
+                ErrorCode::QUERY_PLAN_STEP_COLLECT_WRITE,
+                "a collected column is read only by a plan that does not write",
+            ));
+        }
         // An optional column matches its thing in a `try`; a created thing
         // is not matched, it is there.
         if let Shape::Rows(columns) = &node.shape
@@ -1953,6 +2128,9 @@ impl Step {
         }
         let mut windowed = false;
         for (index, stage) in node.stages.iter().enumerate() {
+            if index == 0 || !matches!(node.stages[index - 1], Stage::Match(_)) {
+                flatten.top = node.segment_handles(index, answer);
+            }
             if index == answer {
                 // The mentions between the sorts join with the answer.
                 let ahead: Vec<Thing> = node.stages[index..node.answer_select.unwrap_or(index)]
@@ -2114,6 +2292,13 @@ impl Step {
             }
         }
         if answer == node.stages.len() {
+            if node
+                .stages
+                .last()
+                .is_none_or(|stage| !matches!(stage, Stage::Match(_)))
+            {
+                flatten.top = node.segment_handles(answer, answer);
+            }
             flatten.join_answer(node, &[])?;
         }
         // A collected thing matched outside its column is read elsewhere.
@@ -2152,11 +2337,9 @@ impl Flatten {
                     Some(rows) => {
                         self.builder.step_limit(rows);
                     }
-                    // A match that binds nothing yet makes one row.
-                    None if !windowed
-                        && !writes
-                        && (!self.things.is_empty() || !self.operands.is_empty()) =>
-                    {
+                    // A match that binds nothing yet, or constants
+                    // alone, makes one row.
+                    None if !windowed && !writes && self.binds_rows() => {
                         default_window = true;
                         self.builder.limit(DEFAULT_ROWS + 1);
                     }
@@ -2561,6 +2744,19 @@ impl Flatten {
         optional.retain(|thing| !self.things.contains_key(&identity(thing)));
         for thing in &optional {
             self.optional(thing, keys)?;
+        }
+        // Constants alone are bound where the answer joins: the window,
+        // count or exists after them runs on the one row their `let` makes.
+        if self.things.is_empty() && self.operands.is_empty() {
+            for column in node.shape.columns() {
+                if let Column::Value(value) = column {
+                    let mut read = Vec::new();
+                    owners(value, &mut read);
+                    if read.is_empty() {
+                        self.binding(value)?;
+                    }
+                }
+            }
         }
         // A cross's things are its step's columns, matched where it is.
         for (left, right) in &node.crosses {
