@@ -670,10 +670,10 @@ pub(crate) fn canonicalize_field_values(
         return Ok(());
     }
 
-    // Compatibility values have a representation identity for stable wire
-    // fingerprints and a semantic identity for released V1 scalar behavior.
-    // Sort by the latter, using the former only to choose one deterministic
-    // spelling before collapsing semantic duplicates.
+    // Sort by semantic order, then by representation for a deterministic
+    // order among values of the same instant. Only identical values
+    // collapse: TypeDB stores two zoned times of the same instant at
+    // different offsets as two values.
     for index in 1..values.len() {
         let mut current = index;
         while current > 0 {
@@ -693,7 +693,7 @@ pub(crate) fn canonicalize_field_values(
             current -= 1;
         }
     }
-    values.dedup_by(|left, right| left.semantic_cmp_same_domain(right) == Some(Ordering::Equal));
+    values.dedup();
     Ok(())
 }
 

@@ -68,8 +68,13 @@ has shelf-life P1Y2M3DT4H5M6.789S, has tag "fizzy", has tag "cold";"#;
 pub const COKE_FETCH: &str = r#"{"in-stock":true,"made-on":"2026-12-09","name":"Coke","price":"1.25dec","shelf-life":"P1Y2M3DT4H5M6.789000000S","size":"small","sold-at":"2026-12-09T10:15:30.123456789+09:00","stock":19,"stocked-at":"2026-12-09T10:15:30.123456789","tag":["cold","fizzy"],"weight":0.5}"#;
 
 pub fn installed() -> InstalledRuntimeProjection {
+    installed_for(SOURCE)
+}
+
+/// The installed Rust projection of one schema document.
+pub fn installed_for(source: &str) -> InstalledRuntimeProjection {
     let documents =
-        SchemaDocumentSet::parse([(DocumentId::new("json-shop.yaml").unwrap(), SOURCE)]).unwrap();
+        SchemaDocumentSet::parse([(DocumentId::new("json-shop.yaml").unwrap(), source)]).unwrap();
     let resolved = resolve(
         &normalize_documents(&documents).unwrap(),
         &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),

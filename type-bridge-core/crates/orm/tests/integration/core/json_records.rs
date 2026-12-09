@@ -7,10 +7,12 @@ use std::net::TcpStream;
 use std::time::Duration;
 
 use serde_json::value::RawValue;
-use type_bridge_orm::{ProjectedCreate, ProjectedCrudExecutor, TxType};
+use type_bridge_orm::{InstalledRuntimeProjection, ProjectedCreate, ProjectedCrudExecutor, TxType};
 
 use crate::common::rust_binding::setup_db;
-use crate::json_shop::{COKE_FETCH, COKE_INSERT, SCHEMA_TYPEQL, installed, item};
+use type_bridge_contract::id::{TypeId, TypeKind};
+
+use crate::json_shop::{COKE_FETCH, COKE_INSERT, SCHEMA_TYPEQL, installed, installed_for, item};
 
 const DEADLINE: Duration = Duration::from_secs(30);
 
@@ -18,37 +20,88 @@ const DEADLINE: Duration = Duration::from_secs(30);
 #[ignore = "requires a live TypeDB server"]
 async fn cokes_fetch_document_loads_and_its_read_back_prints_the_same_live() {
     let _guard = crate::common::integration_test_guard().await;
+    let fetched = stored_and_read_back(
+        SCHEMA_TYPEQL,
+        COKE_INSERT,
+        r#"match $i isa item, has name "Coke";"#,
+        &installed(),
+        &item(),
+    )
+    .await;
+    assert_eq!(fetched, COKE_FETCH, "3.16.0-rc0 still prints Coke this way");
+}
+
+/// A box holds four zoned times; two are the same instant at different
+/// offsets. TypeDB stores and prints all four, and so does the library's
+/// read of the box.
+#[tokio::test]
+#[ignore = "requires a live TypeDB server"]
+async fn a_read_keeps_two_zoned_times_of_the_same_instant_live() {
+    let _guard = crate::common::integration_test_guard().await;
+    let source = "format: typebridge.schema/v2
+attributes:
+  label: { value: string }
+  zt: { value: datetime-tz }
+entities:
+  box:
+    owns:
+      label: { key: true }
+      zt: { card: { min: 0, max: 4 } }
+";
+    let fetched = stored_and_read_back(
+        "define attribute label, value string; attribute zt, value datetime-tz;
+         entity box, owns label @key, owns zt @card(0..4);",
+        "insert $b isa box, has label \"B1\", has zt 2026-12-09T10:15:30+09:00,
+         has zt 2026-12-09T01:15:30Z, has zt 2026-12-09T10:15:30-05:00,
+         has zt 2026-12-09T10:15:30.5+00:00;",
+        r#"match $i isa box, has label "B1";"#,
+        &installed_for(source),
+        &TypeId::new(TypeKind::Entity, "box").unwrap(),
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&fetched).unwrap()["zt"]
+            .as_array()
+            .map(Vec::len),
+        Some(4),
+        "TypeDB prints all four: {fetched}"
+    );
+}
+
+/// Insert one thing in TypeQL, fetch it over HTTP, check the document
+/// loads, read the thing back by IID and check it prints the same
+/// document. Answers the fetched document.
+async fn stored_and_read_back(
+    schema: &str,
+    insert: &str,
+    matched: &str,
+    installed: &InstalledRuntimeProjection,
+    type_id: &TypeId,
+) -> String {
     let stale = setup_db().await;
     tokio::time::timeout(DEADLINE, stale.delete_database())
         .await
         .unwrap()
         .unwrap();
     let database = setup_db().await;
-    tokio::time::timeout(
-        DEADLINE,
-        database.execute_raw(SCHEMA_TYPEQL, TxType::Schema),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    tokio::time::timeout(DEADLINE, database.execute_raw(COKE_INSERT, TxType::Write))
+    tokio::time::timeout(DEADLINE, database.execute_raw(schema, TxType::Schema))
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(DEADLINE, database.execute_raw(insert, TxType::Write))
         .await
         .unwrap()
         .unwrap();
 
     let fetched = fetch_one(
         database.database_name(),
-        r#"match $i isa item, has name "Coke"; fetch { $i.* };"#,
+        &format!("{matched} fetch {{ $i.* }};"),
     );
-    assert_eq!(fetched, COKE_FETCH, "3.16.0-rc0 still prints Coke this way");
-
-    let installed = installed();
-    let loaded = ProjectedCreate::try_from_json(&installed, item(), &fetched);
-    assert!(loaded.is_ok(), "{loaded:?}");
+    let loaded = ProjectedCreate::try_from_json(installed, type_id.clone(), &fetched);
 
     let iid_document = fetch_one(
         database.database_name(),
-        r#"match $i isa item, has name "Coke"; fetch { "iid": iid($i) };"#,
+        &format!(r#"{matched} fetch {{ "iid": iid($i) }};"#),
     );
     let iid = serde_json::from_str::<serde_json::Value>(&iid_document).unwrap()["iid"]
         .as_str()
@@ -56,18 +109,21 @@ async fn cokes_fetch_document_loads_and_its_read_back_prints_the_same_live() {
         .to_owned();
     let read = tokio::time::timeout(
         DEADLINE,
-        ProjectedCrudExecutor::new(&installed).get_entity_by_iid(&database, &item(), &iid),
+        ProjectedCrudExecutor::new(installed).get_entity_by_iid(&database, type_id, &iid),
     )
     .await
     .unwrap()
     .unwrap()
-    .expect("Coke is stored");
-    assert_eq!(read.to_json(&installed).unwrap(), fetched);
+    .expect("the thing is stored");
+    let printed = read.to_json(installed).unwrap();
 
     tokio::time::timeout(DEADLINE, database.delete_database())
         .await
         .unwrap()
         .unwrap();
+    assert!(loaded.is_ok(), "{loaded:?}");
+    assert_eq!(printed, fetched);
+    fetched
 }
 
 /// The one answer of a read `fetch`, as TypeDB's HTTP endpoint prints it.
