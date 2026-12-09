@@ -119,6 +119,7 @@ def test_generated_notice_covers_locked_compound_and_platform_licenses() -> None
         "Apache-2.0",
         "MPL-2.0",
         "BSD-3-Clause",
+        "BSD-2-Clause",
         "ISC",
         "Unicode-3.0",
         "Apache-2.0 WITH LLVM-exception",

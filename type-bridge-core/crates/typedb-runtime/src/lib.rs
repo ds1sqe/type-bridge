@@ -739,6 +739,9 @@ pub enum GivenValue {
         /// Absolute nanoseconds.
         nanos: u64,
     },
+    /// TypeQL `vector(N, "float32")`: the elements, in order. The length
+    /// is checked by the server against the declared `given` type.
+    Vector(Vec<f32>),
 }
 
 /// Input rows for a `given`-stage query: a variable header plus value rows.
@@ -761,7 +764,7 @@ pub const PINNED_DRIVER_VERSION: &str = PINNED_DRIVER_VERSION_B9;
 /// The compile-pinned upstream band-9 `typedb-driver` version.
 ///
 /// Refresh this with the dependency; `tests::cargo_lock_pin_b9` checks the lock.
-pub const PINNED_DRIVER_VERSION_B9: &str = "3.14.0";
+pub const PINNED_DRIVER_VERSION_B9: &str = "3.16.0-rc0";
 
 /// Protocol bands this build embeds a driver for, derived from the compiled-in
 /// band features.  This is the `embedded_bands` argument to
@@ -3317,19 +3320,20 @@ macro_rules! define_driver_json_conversion {
                 Leaf::Empty => Ok(serde_json::Value::Null),
                 Leaf::Concept(concept) => match concept {
                     Concept::EntityType(_) => {
-                        Ok(document_type_to_json("entity", concept.get_label()))
+                        Ok(document_type_to_json("entity", &concept.get_label()))
                     }
                     Concept::RelationType(_) => {
-                        Ok(document_type_to_json("relation", concept.get_label()))
+                        Ok(document_type_to_json("relation", &concept.get_label()))
                     }
                     Concept::RoleType(_) => {
-                        Ok(document_type_to_json("relation:role", concept.get_label()))
+                        Ok(document_type_to_json("relation:role", &concept.get_label()))
                     }
                     Concept::AttributeType(_) => {
                         let value_type = concept.try_get_value_type();
+                        let value_type = value_type.as_ref().map(|value_type| value_type.name());
                         Ok(document_attribute_type_to_json(
-                            concept.get_label(),
-                            value_type.as_ref().map(|value_type| value_type.name()),
+                            &concept.get_label(),
+                            value_type.as_deref(),
                         ))
                     }
                     Concept::Attribute(_) | Concept::Value(_) => {
@@ -3345,7 +3349,7 @@ macro_rules! define_driver_json_conversion {
                     )),
                 },
                 Leaf::ValueType(value_type) => {
-                    Ok(serde_json::Value::String(value_type.name().to_owned()))
+                    Ok(serde_json::Value::String(value_type.name().into_owned()))
                 }
                 Leaf::Kind(kind) => Ok(serde_json::Value::String(kind.name().to_owned())),
             }
@@ -3428,6 +3432,15 @@ macro_rules! define_driver_json_conversion {
                         serde_json::Value::Object(fields),
                     )]))
                 }
+                // Widening each float32 element to f64 is exact, so the array
+                // prints the same numbers as TypeDB's own fetch answer
+                // (`0.9` stored as float32 reads back as 0.8999999761581421).
+                Value::Vector(elements) => serde_json::Value::Array(
+                    elements
+                        .iter()
+                        .map(|element| serde_json::Value::from(f64::from(*element)))
+                        .collect(),
+                ),
             };
             Ok(converted)
         }
@@ -3536,6 +3549,9 @@ fn given_entry_b9(column: &str, value: GivenValue) -> Result<typedb_driver::give
             days,
             nanos,
         } => GivenRowEntry::from(Duration::new(months, days, nanos)),
+        GivenValue::Vector(elements) => {
+            GivenRowEntry::Value(typedb_driver::concept::Value::Vector(elements))
+        }
     })
 }
 
@@ -4250,6 +4266,46 @@ mod tests {
         document_node_to_json_b9,
         driver_b9::concept::value::Decimal::from_parts(1234, 5_600_000_000_000_000_000)
     );
+
+    /// A vector reads as a JSON array of its float32 elements widened to f64,
+    /// in a row and in a fetch document alike, and a `given` vector reaches
+    /// the driver unchanged.
+    #[cfg(feature = "band9")]
+    #[test]
+    fn vectors_cross_rows_documents_and_given_inputs_unchanged() {
+        use driver_b9::answer::concept_document::{Leaf, Node};
+        use driver_b9::concept::{Concept, Value};
+
+        let stored = vec![0.9_f32, 0.1, 0.0, -1.0];
+        let printed = serde_json::json!([0.8999999761581421, 0.10000000149011612, 0.0, -1.0]);
+
+        let row = concept_to_json_b9(
+            &Concept::Value(Value::Vector(stored.clone())),
+            ScalarJsonEncoding::Canonical,
+        )
+        .unwrap();
+        assert_eq!(row["value"], printed);
+        assert_eq!(row["value_type"], "vector(4, \"float32\")");
+
+        let document = Node::Leaf(Some(Leaf::Concept(Concept::Value(Value::Vector(
+            stored.clone(),
+        )))));
+        let mut collection_members = 0;
+        let document = document_node_to_json_b9(
+            &document,
+            &mut collection_members,
+            u64::MAX,
+            ScalarJsonEncoding::DriverDisplay,
+        )
+        .unwrap();
+        assert_eq!(document, printed);
+
+        let entry = given_entry_b9("q", GivenValue::Vector(stored.clone())).unwrap();
+        assert!(matches!(
+            entry,
+            typedb_driver::given::GivenRowEntry::Value(Value::Vector(elements)) if elements == stored
+        ));
+    }
 
     macro_rules! datetime_tz_evidence_regression {
         ($feature:literal, $name:ident, $driver:ident, $concept_fn:ident, $leaf_fn:ident) => {
