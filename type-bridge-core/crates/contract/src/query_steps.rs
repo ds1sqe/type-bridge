@@ -3547,8 +3547,11 @@ impl Flatten {
                     .filter(bound)
                     .or_else(|| anchors.iter().find(bound))
                     .cloned();
+                // TypeDB evaluates no expression over a vector (CEX21), so
+                // a vector is written as it is, not through a `let`.
+                let vector = matches!(literal, CanonicalValue::Vector(_));
                 match site {
-                    Some(site) if !self.closed => {
+                    Some(site) if !self.closed && !vector => {
                         let site =
                             Site::new(self.thing(&site)?, field.attribute().label().as_str());
                         let binding = self.builder.let_value(

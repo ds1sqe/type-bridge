@@ -1743,7 +1743,13 @@ fn decode_document(
                         let domain = shape
                             .attribute_domain(role, type_label, name)
                             .ok_or_else(staged_answer_shape)?;
-                        let field = if let Some(values) = values.as_array() {
+                        // A vector is itself an array of numbers; its list
+                        // is an array of arrays.
+                        let list = values.as_array().filter(|values| {
+                            !matches!(domain, ValueTypeTag::Vector { .. })
+                                || values.iter().all(serde_json::Value::is_array)
+                        });
+                        let field = if let Some(values) = list {
                             RemoteFieldValue::List {
                                 values: values
                                     .iter()

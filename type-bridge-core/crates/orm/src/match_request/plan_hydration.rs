@@ -595,8 +595,12 @@ pub(crate) fn decode_attribute_values(
         None => Vec::new(),
         Some(raw) if raw.is_null() => Vec::new(),
         Some(raw) => {
+            // A vector is itself an array of numbers; its list is an array
+            // of arrays.
+            let vector = matches!(field.value_type(), ValueTypeTag::Vector { .. });
             let raw_values = raw
                 .as_array()
+                .filter(|values| !vector || values.iter().all(JsonValue::is_array))
                 .map_or_else(|| vec![raw], |values| values.iter().collect());
             raw_values
                 .into_iter()
@@ -667,6 +671,13 @@ pub(crate) fn canonicalize_field_values(
     values: &mut Vec<ModelValue>,
 ) -> ExecResult<()> {
     if field.ordered() {
+        return Ok(());
+    }
+    // TypeDB orders no vectors: they keep the representation order and
+    // compare by equality.
+    if matches!(field.value_type(), ValueTypeTag::Vector { .. }) {
+        values.sort();
+        values.dedup();
         return Ok(());
     }
 
