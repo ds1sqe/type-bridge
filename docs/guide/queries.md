@@ -13,8 +13,8 @@ page = db.read(adults.sort(Person.person_id).offset(0).limit(25))
 
 A [sort key](../reference/query-plan.md#result-shapes) binds its field as
 TypeQL's `has` does: a person without an age is not a row after
-`.sort(Person.age)`. A multi-valued field is not a sort key
-(`non_scalar_order_field`).
+`.sort(Person.age)`. A multi-valued field as a sort key binds one row
+per value, as TypeQL's `has` does.
 
 ## Comparison and string predicates
 

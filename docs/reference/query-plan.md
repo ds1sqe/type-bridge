@@ -1251,7 +1251,8 @@ plan like any other:
   adds its conditions to the one variable; two roots are two variables.
   A parent binding exposes only its model's fields even after `is`, so
   bind the subtype to read a subtype-only field.
-- A `Value` is a field (`thing.field(attribute)`), an IID, a literal,
+- A `Value` is a field (`thing.field(attribute)`, bound with `has`, or
+  `thing.optional_field(attribute)`, bound in a `try` of its own), an IID, a literal,
   arithmetic, a builtin or a schema function result; `value.compare(..)`,
   `relation.links(role, player)`, `has`, `lacks`, `is`, `Condition::all`,
   `any`, `not` and `reachable` are conditions. `Value::thing(thing)` is
@@ -1309,8 +1310,10 @@ of a read or write if it holds and none otherwise.
 A reduction counts the rows of its input step, so purchases grouped by
 account count purchases. Bindings follow first mention in the statement. Using a created
 thing before its `insert` or `put` is `query_plan_step_not_created`.
-A sorted, selected, grouped, reduced or computed value must read a thing
-(`query_plan_step_value_unbound`).
+A constant, or a value computed from constants, read as a column, a sort
+key, a group key or a reducer input is bound with `let` where it is first
+read (`match let $value = 1; select $value;`), and a statement that binds
+nothing before its answer makes that one row.
 
 ### How often a write runs
 
@@ -1326,12 +1329,12 @@ shows each rule with a measured example.
 2. Each write stage runs once per row that reaches it. A match that
    relates a thing to several others repeats it in several rows; write
    `select([x]).distinct()` before the write to run it once per thing.
-3. Every value used by a write, sort or reducer must be single.
-   Literals, inputs and fields with at most one value per owner qualify,
-   as do scalar expressions over them. A field read by a `set`, `insert`
-   or `put` value is bound in the match before that write, as TypeQL's
-   `has`: a thing that lacks the field is not a row, so no write runs
-   for it.
+3. A field read by a `set`, `insert` or `put` value is bound in the
+   match before that write, as TypeQL's `has`: a thing that lacks the
+   field is not a row, so no write runs for it, and a multi-valued field
+   binds one row per value, so the write runs once per value (a set of
+   one field from two tags runs twice and keeps the value of the last
+   row).
 4. Like `insert`, a `put` writes exactly the named type, so a stored
    subtype holding the same key causes a key conflict, while a put
    through a keyless parent inserts a separate thing if only a subtype
@@ -1344,10 +1347,8 @@ shows each rule with a measured example.
    reduce over single values. A relation with several players of one role includes
    those players in the same model.
 
-**Refused.** A multi-valued field read by a write's value or by a writing
-statement's sort is `query_plan_step_write_multiplies`, `exists` after a
-write is `query_plan_builder_write_operation`, and a `get` on a field that
-is not a declared `@key` is `query_plan_step_get_non_key`.
+**Refused.** A `get` on a field that is not a declared `@key` is
+`query_plan_step_get_non_key`.
 
 Only the last step decides the result: a count, exists or reduce before
 another step is refused (`query_plan_step_result_early`). A
@@ -1378,7 +1379,7 @@ The last step decides what the statement answers (`StepResult`):
 | `.first()` | `limit 1` | `Optional` |
 | `.one()` | `limit 2` | `One`; zero or two rows is `query_model_exactly_one` |
 | `.count()` | a read count or, for a writing statement, a [write count](#write-counts) (`Write { Matched }`) | `Count` |
-| `.exists()` | a read exists | `Exists` |
+| `.exists()` | a read exists or, for a writing statement, its write count above zero | `Exists` |
 | `.reduce(groups, reducers)` | `reduce`, returning groups then reducers | `Values` |
 | `set`, `unset`, `delete`, `link` | the write, then a fetch of the written thing (a snapshot before a delete) | `Rows` of its model |
 | `insert` or `put` | the write and its fetch | `Rows` of its model |
@@ -1441,9 +1442,9 @@ of `score` after `set(score = score + 1)` adds the scores the set read, and
 a value a `select` kept is not read through its dropped owner again. An
 answer value not bound in scope is read after the last write.
 
-A select needs a required thing to supply its rows, either from a step,
-a model column, or a selected field whose owner is required.
-A column is a model, an optional model (TypeQL `try`, absent in rows
+A select of only optional, collected or constant columns answers the
+rows its `try` blocks make, as TypeDB does: `select([Optional(item)])`
+over no item answers one row with the item absent. A column is a model, an optional model (TypeQL `try`, absent in rows
 where it does not match), a value or a collected list. An optional
 column's refinements of required things stay outside its `try`, and a
 thing the plan also requires is reported as required. In a `select` that
@@ -1461,8 +1462,10 @@ it. An expression over guaranteed inputs is also direct. Other scalar reads
 use `try`. A missing field or function result preserves the row and gives
 a null cell. A scalar function cell and an expression over a nullable input report
 `optional: true`, unless the same value is already bound in scope (a sort
-key, say), where it is present in every row. A bare multi-valued field as a selected column or reducer
-input is refused with `non_scalar_order_field`.
+key, say), where it is present in every row. A multi-valued field as a
+selected column or a reducer input binds one row per value in its `try`:
+a person with the tags 4 and 5 is two rows, and one without tags one
+row with the cell absent.
 
 A read or a sort before the first write binds its sort keys in the leading
 match. A sort after the last write binds them in a match before that sort.
@@ -1476,17 +1479,21 @@ transaction. The response preserves window order and a missing score gives
 a null cell.
 
 Group keys are required in the trailing match. A missing key contributes
-no group. A reduce may group by one multi-valued field alongside any
-number of single-valued keys. A second multi-valued field is refused with
-`non_scalar_order_field` at build. Each distinct value contributes to its
-group after the window and writes have consumed their rows.
+no group. A multi-valued key binds one row per value, so each value
+contributes to its group, and two multi-valued keys group every pair of
+values, after the window and writes have consumed their rows.
 
 A step's sort key is bound with `has` in the match where the sort is
 written, as a condition's value is: a thing without the field is not a row
 after that sort (`match $p isa person, has score $s; sort $s;`). A sort key
 that reads an optional column's thing is read in that column's `try`, in
 every sort before the answer's window, so the row stays and an absent key
-sorts first ascending and last descending. This holds for the rows, a
+sorts first ascending and last descending; written after a `select`
+stage, such a key is read in a `try` of its own and keeps the rows the
+same way. A key written as `thing.optional_field(attribute)` is read in
+a `try` too: `match $p isa person; try { $p has score $s; }; sort $s;`
+answers A without a score first, then B and C. A multi-valued key binds
+one row per value. This holds for the rows, a
 count, an exists and a reduce of the read: `select([account,
 Optional(item)]).sort(item.stock)` over two accounts and three items, one
 without a stock, answers six rows, and its count is 6. Row
@@ -1517,8 +1524,8 @@ members included, counts against the `collection_members` budget
 statement is refused (`collected_concept_limit`). The
 collected thing is read by its column alone: another column, a sort, an
 earlier step, or a member's join to a thing the window drops is refused
-(`query_plan_step_collect_scope`). A plan that writes has no collected
-column (`query_plan_step_collect_write`), and a row with no model column
+(`query_plan_step_collect_scope`). A plan that writes collects after its
+write, and a row with no model column
 beside a collected one is `plan_returning_models_shape`. The fetch stack
 answers the rows as any read and fetches each collected column's members
 beside each row, proved as models of their own.
@@ -1531,6 +1538,26 @@ and `not (t == 2)` hold for B's tag-1 row and C's, as `$p has tag $t; $t
 `u == 2` hold for B, and `t == 1` and `not (u == 2)` for C alone. A thing read only inside `not` or `any` is matched there,
 so "items with no purchase" needs no cross join. Overlapping refinements
 add each condition once.
+
+### Utilities and their expansions
+
+A statement's rows are TypeDB's rows ([Rows](#rows)). The utilities below
+shape only how an answer is read; none adds a `select` or a `distinct`
+the caller did not write.
+
+| Utility | Expansion |
+|---|---|
+| a model answer | the rows' things fetched by IID in the same transaction, one model per row (`fetch { "_iid": iid($item), ... }`, or a literal-IID fetch per column for several) |
+| a value column | read where first named, in a `try` when the field may be absent: `match try { $p has score $s; }; select $p, $s;` |
+| `thing.optional_field(attribute)` | `try { $p has score $s; };` where a step first reads it |
+| a read without a limit of its own | `limit 100001;`, and more than 100000 rows is `query_model_complete_rows_exceeded` |
+| `.first()` | `limit 1;`, answering at most one row |
+| `.one()` | `limit 2;`, answering exactly one row or `query_model_exactly_one` |
+| `.count()` | `reduce $n = count;`; a writing statement answers the rows its pipeline produced |
+| `.exists()` | a read's exists; a writing statement's count above zero |
+| a delete that answers its models | the capture of the deleted things (`fetch`) over a read-only prefix, then the delete, in one transaction |
+| a constant value | `let $value = 1;` where it is first read |
+| `insert_many`, `put_many` | one `insert` or `put` per row of literals, one statement per field shape and chunk |
 
 ### Programs
 

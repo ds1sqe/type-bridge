@@ -1894,11 +1894,9 @@ impl Step {
     /// # Errors
     ///
     /// Refuses `first` or `one` before another step
-    /// (`query_plan_step_narrowed_early`), a thing used before the step that
-    /// creates it (`query_plan_step_not_created`), or a sorted, selected,
-    /// grouped, reduced or computed value that reads no thing
-    /// (`query_plan_step_value_unbound`); plan validation runs when the
-    /// recording is built.
+    /// (`query_plan_step_narrowed_early`) or a thing used before the step
+    /// that creates it (`query_plan_step_not_created`); plan validation runs
+    /// when the recording is built.
     pub fn record(&self) -> Result<Recorded, Diagnostic> {
         let node = self.0.as_ref();
         if matches!(&node.shape, Shape::Rows(columns) if columns.is_empty()) {
