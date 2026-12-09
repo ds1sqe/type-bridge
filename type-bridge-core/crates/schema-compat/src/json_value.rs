@@ -108,21 +108,30 @@ fn literal(value_type: ValueTypeTag, text: &str) -> Result<CanonicalValue, Diagn
     cast(value_type, value)
 }
 
-/// The library's offset-and-zone form, `<local><offset>[<zone>]`, exactly
-/// as [`print_json_value`] writes it; the older driver displays are not
-/// read here.
+/// The library's offset-and-zone form, `<local><offset>[<zone>]`, as
+/// [`print_json_value`] writes it. The offset is any fixed-offset TypeQL
+/// literal TypeDB stores (`Z` or `+00:00` alike); the older driver
+/// displays are not read here.
 fn zoned(text: &str) -> Result<CanonicalDateTimeTz, Diagnostic> {
-    let fixed = text
-        .strip_suffix(']')
-        .and_then(|body| body.rsplit_once('['))
-        .and_then(|(fixed, _)| fixed.parse::<CanonicalDateTimeTz>().ok());
-    if fixed.is_none() {
-        return Err(invalid(
+    let wanted = || {
+        invalid(
             ValueTypeTag::DateTimeTz,
             "a bracketed zone needs the offset-and-zone form <local><offset>[<zone>]",
-        ));
-    }
-    type_bridge_schema::parse_provider_datetime_tz_evidence(text)
+        )
+    };
+    let (fixed, zone) = text
+        .strip_suffix(']')
+        .and_then(|body| body.rsplit_once('['))
+        .ok_or_else(wanted)?;
+    let fixed = match literal(ValueTypeTag::DateTimeTz, fixed) {
+        Ok(CanonicalValue::DateTimeTz(fixed))
+            if !matches!(fixed.zone(), TimeZoneDesignator::Named(_)) =>
+        {
+            fixed
+        }
+        _ => return Err(wanted()),
+    };
+    type_bridge_schema::parse_provider_datetime_tz_evidence(&format!("{fixed}[{zone}]"))
 }
 
 /// The casts TypeDB applies when a literal of one value type is written to

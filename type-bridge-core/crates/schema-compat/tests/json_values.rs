@@ -260,15 +260,10 @@ const REFUSED: &[(ValueTypeTag, &str, &str)] = &[
     (Decimal, r#""5dec #c""#, "json_value_invalid"),
     (Decimal, r##""#c\n5dec""##, "json_value_invalid"),
     (Date, r#""2026-12-09\n""#, "json_value_invalid"),
-    // Older driver displays in brackets: no offset, or zeros fetch drops.
+    // An older driver display: a bracketed zone without an offset.
     (
         DateTimeTz,
         r#""2026-12-09T10:15:30[Asia/Seoul]""#,
-        "json_value_invalid",
-    ),
-    (
-        DateTimeTz,
-        r#""2026-12-09T10:15:30.000000000+09:00[Asia/Seoul]""#,
         "json_value_invalid",
     ),
 ];
@@ -342,6 +337,21 @@ fn a_named_zone_prints_its_offset_beside_the_zone() {
     // The library's form, too, takes the zone in any case.
     assert_eq!(
         load(DateTimeTz, r#""2026-12-09T10:15:30+09:00[asia/SEOUL]""#),
+        load(DateTimeTz, r#""2026-12-09T10:15:30 Asia/Seoul""#)
+    );
+
+    // The offset beside the zone is any fixed-offset TypeQL literal: TypeDB
+    // stores `+00:00` and `Z` as one value, and prints a fixed offset's
+    // seconds with nine digits.
+    assert_eq!(
+        load(DateTimeTz, r#""2026-12-09T10:15:30+00:00[Europe/London]""#),
+        load(DateTimeTz, r#""2026-12-09T10:15:30Z[Europe/London]""#)
+    );
+    assert_eq!(
+        load(
+            DateTimeTz,
+            r#""2026-12-09T10:15:30.000000000+09:00[Asia/Seoul]""#
+        ),
         load(DateTimeTz, r#""2026-12-09T10:15:30 Asia/Seoul""#)
     );
 
