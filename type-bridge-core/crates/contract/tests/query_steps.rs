@@ -766,6 +766,25 @@ fn a_sort_binds_its_key_and_an_answer_reads_it_optionally() {
             field == "score"
         );
     }
+    // Read with `optional_field`, the key is bound in a `try`, as `match $a
+    // isa account; try { $a has score $s; }; sort $s;` does: an account
+    // without a score keeps its row, first ascending. The reducer reads
+    // the same handle, so nothing is matched again.
+    let score = account.optional_field(attribute("score"));
+    let plan = build(
+        &account
+            .step()
+            .sort(vec![(score.clone(), OrderDirection::Ascending)])
+            .reduce(vec![], vec![(Reducer::Count, Some(score))]),
+    );
+    assert_eq!(stage_kinds(&plan), ["match", "sort", "reduce"]);
+    let score_reads: Vec<usize> = patterns(&plan)
+        .into_iter()
+        .filter(|(_, p)| matches!(p, QueryPattern::Has { attribute_id, .. } if *attribute_id == attribute("score")))
+        .map(|(depth, _)| depth)
+        .collect();
+    assert_eq!(score_reads, [1]);
+
     for (thing, optional) in [
         (account.and(account.has(attribute("score"))), false),
         (account.and(account.lacks(attribute("score"))), true),
@@ -1568,6 +1587,29 @@ fn optional_and_collected_columns_before_another_step_keep_the_rows() {
         "{:?}",
         distinct.result
     );
+    // A sort after the `select` stage reads the purchase's id in a `try`
+    // of its own, as `select $a, $p; distinct; match try { $p has
+    // purchase-id $id; }; sort $id;` does: no account without a purchase
+    // drops out.
+    let id = purchase.field(attribute("purchase-id"));
+    let sorted = build(
+        &optional
+            .distinct()
+            .sort(vec![(id, OrderDirection::Ascending)]),
+    );
+    assert_eq!(
+        stage_kinds(&sorted),
+        ["match", "select", "distinct", "match", "sort", "limit"]
+    );
+    let Stage::Match { patterns: later } = &sorted.pipeline()[3] else {
+        panic!("a later match")
+    };
+    assert!(matches!(
+        later.as_slice(),
+        [type_bridge_contract::query_plan::Pattern::Read(
+            QueryPattern::Try { .. }
+        )]
+    ));
     let collected = select(vec![Column::Model(account), Column::Collect(purchase)]);
     let counted = build(&collected.distinct().count());
     assert_eq!(stage_kinds(&counted), ["match", "select", "distinct"]);

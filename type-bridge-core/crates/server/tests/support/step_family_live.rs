@@ -490,6 +490,34 @@ async fn a_sort_binds_its_key_and_drops_the_rows_without_it() {
                 .unwrap()["rows"],
             json!([["2"], ["3"]])
         );
+        // Read with `optional_field`, the score is bound in a `try`, as
+        // `match $p isa person; try { $p has score $s; }; sort $s;`: A keeps
+        // its row without a score, first ascending and last descending.
+        let maybe = p.optional_field(attr("score"));
+        let by_maybe = |direction| {
+            select(vec![
+                Column::Value(p.field(attr("code"))),
+                Column::Value(maybe.clone()),
+            ])
+            .sort(vec![(maybe.clone(), direction)])
+        };
+        let typeql = r.typeql(&by_maybe(OrderDirection::Ascending));
+        assert!(
+            typeql.contains("try { $person has score $person_score;"),
+            "{typeql}"
+        );
+        assert_eq!(
+            r.run(by_maybe(OrderDirection::Ascending), read)
+                .await
+                .unwrap()["rows"],
+            json!([["A", null], ["B", "1"], ["C", "2"]])
+        );
+        assert_eq!(
+            r.run(by_maybe(OrderDirection::Descending), read)
+                .await
+                .unwrap()["rows"],
+            json!([["C", "2"], ["B", "1"], ["A", null]])
+        );
         // Sorted by the score it lacks, A is no row for the write after it.
         let field = OwnsFactId::new(ty("person"), attr("score")).unwrap();
         let absent = p.and(p.lacks(attr("score")));
@@ -2729,7 +2757,18 @@ async fn step_an_optional_column_keeps_its_rows_before_another_step() {
             StepResult::Rows(columns)
                 if matches!(columns.as_slice(), [_, ResultColumn::Model { optional: true, .. }])
         ));
-        assert_eq!(employees(&r.run(distinct, read).await.unwrap()), (3, 1));
+        assert_eq!(
+            employees(&r.run(distinct.clone(), read).await.unwrap()),
+            (3, 1)
+        );
+        // Sorted after the `select` stage, the employee's score is read in a
+        // `try` of its own, as `select $p, $e; distinct; match try { $e has
+        // score $s; }; sort $s;` does: the two persons who are not
+        // employees keep their rows, first.
+        let by_score = distinct.sort(vec![(e.field(attr("score")), OrderDirection::Ascending)]);
+        let answer = r.run(by_score, read).await.unwrap();
+        assert_eq!(employees(&answer), (3, 1));
+        assert!(!answer["rows"][2][1].is_null());
         let key = |name: &str| (e.field(attr(name)), OrderDirection::Ascending);
         let two_sorts = rows.sort(vec![key("score")]).sort(vec![key("nick")]);
         let one_sort = rows.sort(vec![key("score"), key("nick")]);

@@ -119,12 +119,28 @@ impl Thing {
         Arc::ptr_eq(&self.root, &other.root)
     }
 
-    /// The value of the thing's `attribute`.
+    /// The value of the thing's `attribute`, bound with `has` where a step
+    /// first reads it: a row whose thing lacks it drops out there.
     #[must_use]
     pub fn field(&self, attribute: AttributeId) -> Value {
         Value(Arc::new(ValueNode::Field {
             thing: self.clone(),
             attribute,
+            optional: false,
+        }))
+    }
+
+    /// The value of the thing's `attribute`, bound in a TypeQL `try` where a
+    /// step first reads it: a row whose thing lacks it keeps its place and
+    /// the value is absent. TypeDB reads an absent value as a sort key
+    /// (first ascending), an answer cell, a group key and a reducer input;
+    /// it refuses a comparison or a computed value over it (`REP44`).
+    #[must_use]
+    pub fn optional_field(&self, attribute: AttributeId) -> Value {
+        Value(Arc::new(ValueNode::Field {
+            thing: self.clone(),
+            attribute,
+            optional: true,
         }))
     }
 
@@ -207,6 +223,8 @@ enum ValueNode {
     Field {
         thing: Thing,
         attribute: AttributeId,
+        /// Bound in a `try`.
+        optional: bool,
     },
     Literal(CanonicalValue),
     Iid(Thing),
@@ -604,7 +622,9 @@ impl Step {
     /// binds its field with `has` where the sort is written, so a row whose
     /// thing lacks it is not a row after the sort; a value already bound is
     /// that binding. A key on an optional column's thing is read in its
-    /// `try` and keeps the row; there an absent key sorts first ascending.
+    /// `try`, or after a `select` stage in a `try` of its own, and keeps the
+    /// row; an absent key sorts first ascending. A key written with
+    /// [`Thing::optional_field`] keeps the row the same way.
     #[must_use]
     pub fn sort(&self, terms: Vec<(Value, OrderDirection)>) -> Self {
         self.then(Some(Stage::Sort(terms)), self.0.shape.clone())
@@ -1092,7 +1112,9 @@ fn owners(value: &Value, out: &mut Vec<Thing>) {
 
 fn visit_owners<'a>(value: &'a Value, visit: &mut impl FnMut(&'a Thing, Option<&'a AttributeId>)) {
     match value.0.as_ref() {
-        ValueNode::Field { thing, attribute } => visit(thing, Some(attribute)),
+        ValueNode::Field {
+            thing, attribute, ..
+        } => visit(thing, Some(attribute)),
         ValueNode::Iid(thing) | ValueNode::Thing(thing) => visit(thing, None),
         ValueNode::Literal(_) => {}
         ValueNode::Arith { lhs, rhs, .. } => {
@@ -1414,10 +1436,16 @@ impl Flatten {
             ValueNode::Literal(value) => QueryOperand::Literal {
                 value: value.clone(),
             },
-            ValueNode::Field { thing, attribute } => {
+            ValueNode::Field {
+                thing,
+                attribute,
+                optional,
+            } => {
                 let owner = self.thing(thing)?;
                 QueryOperand::Binding {
-                    binding: if self.fresh {
+                    binding: if *optional {
+                        self.optional_field(owner, attribute)
+                    } else if self.fresh {
                         self.builder.field(owner, attribute.clone())
                     } else {
                         self.builder.field_value(owner, attribute.clone())
@@ -1491,9 +1519,9 @@ impl Flatten {
     fn site(&mut self, value: &Value) -> Result<Site, Diagnostic> {
         fn first(value: &Value) -> Option<(Thing, String)> {
             match value.0.as_ref() {
-                ValueNode::Field { thing, attribute } => {
-                    Some((thing.clone(), attribute.label().as_str().to_owned()))
-                }
+                ValueNode::Field {
+                    thing, attribute, ..
+                } => Some((thing.clone(), attribute.label().as_str().to_owned())),
                 ValueNode::Iid(thing) | ValueNode::Thing(thing) => {
                     Some((thing.clone(), "iid".to_owned()))
                 }
@@ -2551,7 +2579,12 @@ impl Flatten {
         if let Some(operand) = self.operands.get(&key) {
             return Ok(operand.clone());
         }
-        if usage == FieldRead::GroupKey || matches!(value.0.as_ref(), ValueNode::Literal(_)) {
+        if usage == FieldRead::GroupKey
+            || matches!(
+                value.0.as_ref(),
+                ValueNode::Literal(_) | ValueNode::Field { optional: true, .. }
+            )
+        {
             return self.operand(value);
         }
         self.nested(PlanBuilder::optional, true);
@@ -2566,13 +2599,38 @@ impl Flatten {
         Ok(operand)
     }
 
+    /// A field read in a `try` of its own: the row keeps its place when the
+    /// thing lacks it.
+    fn optional_field(&mut self, owner: BindingId, attribute: &AttributeId) -> BindingId {
+        self.nested(PlanBuilder::optional, true);
+        let binding = self.builder.field(owner, attribute.clone());
+        self.end();
+        binding
+    }
+
     /// A sort key is bound in the match where the sort is written, as a
     /// condition's value is: a row without it is not a row after the sort.
-    /// A key an optional column's `try` already read stays optional.
+    /// A key an optional column's `try` already read stays optional, and a
+    /// key of an optional column's thing read after that `try` closed is
+    /// read as [`Thing::optional_field`].
     fn sort(&mut self, terms: &[(Value, OrderDirection)]) -> Result<(), Diagnostic> {
         let mut keys = Vec::with_capacity(terms.len());
         for (value, direction) in terms {
-            let key = binding_of(self.operand(value)?, "a sort key must read a thing")?;
+            let operand = match value.0.as_ref() {
+                ValueNode::Field {
+                    thing, attribute, ..
+                } if !self.bound(value) && self.in_try.contains(&identity(thing)) => {
+                    let owner = self.thing(thing)?;
+                    self.open();
+                    let operand = QueryOperand::Binding {
+                        binding: self.optional_field(owner, attribute),
+                    };
+                    self.operands.insert(value_key(value), operand.clone());
+                    operand
+                }
+                _ => self.operand(value)?,
+            };
+            let key = binding_of(operand, "a sort key must read a thing")?;
             keys.push(OrderTerm::new(key, *direction));
         }
         self.builder.step_sort(keys);
