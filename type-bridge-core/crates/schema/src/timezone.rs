@@ -121,6 +121,34 @@ pub fn parse_provider_datetime_tz_evidence(value: &str) -> Result<CanonicalDateT
     })
 }
 
+/// Format the exact datetime-tz evidence that
+/// [`parse_provider_datetime_tz_evidence`] reads back.
+///
+/// A named zone keeps its effective offset beside the name,
+/// `<local><offset>[<name>]` (`2026-10-25T01:30:00+01:00[Europe/London]`),
+/// so both sides of a daylight-saving overlap stay distinct. UTC and fixed
+/// offsets use their canonical spelling.
+pub fn format_provider_datetime_tz_evidence(value: &CanonicalDateTimeTz) -> String {
+    let TimeZoneDesignator::Named(name) = value.zone() else {
+        return value.to_string();
+    };
+    let seconds = value.effective_offset_seconds();
+    if seconds == 0 {
+        return format!("{}Z[{name}]", value.local());
+    }
+    let sign = if seconds < 0 { '-' } else { '+' };
+    let absolute = seconds.unsigned_abs();
+    let (hours, minutes, seconds) = (absolute / 3_600, absolute % 3_600 / 60, absolute % 60);
+    if seconds == 0 {
+        format!("{}{sign}{hours:02}:{minutes:02}[{name}]", value.local())
+    } else {
+        format!(
+            "{}{sign}{hours:02}:{minutes:02}:{seconds:02}[{name}]",
+            value.local()
+        )
+    }
+}
+
 /// Parse local datetime evidence emitted by released driver bands.
 ///
 /// This intentionally lives only on the provider-evidence compatibility path.

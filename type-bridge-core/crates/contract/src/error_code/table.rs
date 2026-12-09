@@ -680,6 +680,7 @@ codes! {
     INVALID_TYPEQL_STRING = "invalid_typeql_string", InvalidContract, "A TypeQL string literal is outside its canonical domain";
     INVALID_TYPESCRIPT_PROJECTION_IDENTIFIER = "invalid_typescript_projection_identifier", InvalidContract, "projected TypeScript name is not a bounded non-keyword identifier";
     INVALID_UNSIGNED_INTEGER = "invalid_unsigned_integer", InvalidContract, "value must be an unsigned integer";
+    JSON_VALUE_INVALID = "json_value_invalid", InvalidInput, "A JSON value does not spell a value of its value type as TypeDB writes or reads it";
     KEY_ANNOTATION_CONFLICT = "key_annotation_conflict", InvalidContract, "key cannot be combined with unique or cardinality";
     LEGACY_WRITER_DATA_PLAN_SHAPE = "legacy_writer_data_plan_shape", InvalidContract, "legacy writer guard contradicts its frozen schema";
     LIFECYCLE_HOOK_FAILED = "lifecycle_hook_failed", Internal, "A lifecycle hook failed";
@@ -2065,6 +2066,8 @@ codes! {
     // Several sites use this code with different texts.
     REACHABLE_RELATION_NOT_RELATION = "reachable_relation_not_relation", InvalidPlan, "Reachable relation not relation";
     REACHABLE_ROLE_OWNER_MISMATCH = "reachable_role_owner_mismatch", InvalidPlan, "bounded reachability roles must be owned by its exact relation descriptor";
+    RECORD_JSON_MALFORMED = "record_json_malformed", InvalidInput, "A record JSON document is not one JSON object";
+    RECORD_JSON_UNKNOWN_KEY = "record_json_unknown_key", InvalidInput, "A record JSON key is not the label of a field of the model";
     RECORDING_CALL_OVERFLOW = "recording_call_overflow", ResourceLimit, "recording executor call counter overflowed";
     RECORDING_RESPONSE_MISSING = "recording_response_missing", Provider, "recording executor has no queued provider response";
     REDUCE_COUNT_BINDING_MISMATCH = "reduce_count_binding_mismatch", InvalidPlan, "count must name the query's selected root binding";

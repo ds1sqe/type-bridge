@@ -3051,6 +3051,11 @@
       "message": "value must be an unsigned integer"
     },
     {
+      "category": "invalid_input",
+      "code": "json_value_invalid",
+      "message": "A JSON value does not spell a value of its value type as TypeDB writes or reads it"
+    },
+    {
       "category": "invalid_contract",
       "code": "key_annotation_conflict",
       "message": "key cannot be combined with unique or cardinality"
@@ -9039,6 +9044,16 @@
       "category": "invalid_plan",
       "code": "reachable_role_owner_mismatch",
       "message": "bounded reachability roles must be owned by its exact relation descriptor"
+    },
+    {
+      "category": "invalid_input",
+      "code": "record_json_malformed",
+      "message": "A record JSON document is not one JSON object"
+    },
+    {
+      "category": "invalid_input",
+      "code": "record_json_unknown_key",
+      "message": "A record JSON key is not the label of a field of the model"
     },
     {
       "category": "resource_limit",

@@ -10,6 +10,7 @@
 mod adopted_genesis;
 mod descriptor;
 mod function_references;
+mod json_value;
 mod literal;
 mod live_authority;
 mod released_syntax;
@@ -20,6 +21,7 @@ pub use adopted_genesis::{
     parse_adopted_genesis_authority_with_internal,
 };
 pub use function_references::{FunctionBodyReferences, SchemaReference, TypeqlDeclaredSchema};
+pub use json_value::{parse_json_value, print_json_value};
 pub use live_authority::{
     LiveLegacyLedgerPresence, LiveQueryAuthorityState, LiveQueryControlPresence,
     MANAGED_FENCE_SCHEMA_TYPEQL, import_legacy_fence_schema_presence,
