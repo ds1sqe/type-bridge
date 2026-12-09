@@ -1592,8 +1592,14 @@ impl ReadPlan {
                 .to_owned(),
             _ => "value".into(),
         };
-        let later = self
+        // A reduce drops every plan input (TypeDB `REP44`), so a literal
+        // after one stays inline.
+        let reduced = self
             .stages
+            .iter()
+            .position(|stage| matches!(stage, Stage::Reduce { .. }))
+            .unwrap_or(self.stages.len());
+        let later = self.stages[..reduced]
             .iter_mut()
             .filter_map(|stage| match stage {
                 Stage::Match { patterns } => Some(patterns),
@@ -1615,7 +1621,7 @@ impl ReadPlan {
             }
         }
         if writes {
-            for stage in &mut self.stages {
+            for stage in &mut self.stages[..reduced] {
                 stage_operands(stage, &mut parameter);
             }
         }

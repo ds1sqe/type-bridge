@@ -471,6 +471,11 @@ impl Case {
                 Answer::Count
             }
             End::Exists => Answer::Exists,
+            End::Shelf => {
+                mentions.insert((0, Item));
+                mentions.insert((0, Buyer));
+                Answer::Count
+            }
             End::Reduce => Answer::Reduce(vec![], vec![Count]),
             End::Sum => sum(field(key())),
             End::SumPinnedStock => sum(field(Second.field("stock"))),

@@ -33,7 +33,8 @@
 //! column `try`, it is bound there; read anywhere else too, it is bound at
 //! the top level of the first match that reads it, whatever order the
 //! conditions are written in. It is live from its first read until a
-//! `select` drops its binding; read again after that, it is read afresh. A
+//! `select` drops its binding or a `reduce` does not group by it; read
+//! again after that, it is read afresh. A
 //! `delete` does not end it: a value read before the delete keeps what it
 //! read. A dropped thing matched afresh reads the handles of its own
 //! conditions afresh, on the new thing. A live handle names no thing.
@@ -263,6 +264,9 @@ enum ValueNode {
         function: FunctionId,
         args: Vec<Value>,
     },
+    /// An output of a reduce: the variable its reducer assigns, read only
+    /// by the steps after the reduce.
+    Output,
 }
 
 /// An expression over things: a field, a literal, arithmetic, a builtin or
@@ -289,9 +293,10 @@ impl Value {
         Self(Arc::new(ValueNode::Call { func, args }))
     }
 
-    /// `thing` itself, for a schema function that takes a thing: valid
-    /// only among [`Value::function`]'s arguments
-    /// (`query_plan_step_thing_value` elsewhere).
+    /// `thing` itself: a reduce's group ([`Step::reduce`]), or the
+    /// argument of a schema function that takes a thing
+    /// ([`Value::function`]); anywhere else it is refused
+    /// (`query_plan_step_thing_value`).
     #[must_use]
     pub fn thing(thing: &Thing) -> Self {
         Self(Arc::new(ValueNode::Thing(thing.clone())))
@@ -439,6 +444,9 @@ enum Stage {
         player: Thing,
         unlink: bool,
     },
+    /// TypeQL's `reduce` before another step: one row per group, keeping
+    /// only the groups and the outputs.
+    Reduce(Reduce),
     /// A standalone insert or put over literal rows.
     CreateRows {
         thing: Thing,
@@ -452,14 +460,69 @@ enum Shape {
     Rows(Vec<Column>),
     Written(Thing),
     Created(Thing),
-    Count(Vec<Column>),
+    /// The rows counted, and the count's output when a step follows.
+    Count(Vec<Column>, Value),
     Exists(Vec<Column>),
     Reduce {
         /// What the reduced step returned: each of its rows is counted.
         columns: Vec<Column>,
-        groups: Vec<Value>,
-        reducers: Vec<(Reducer, Option<Value>)>,
+        reduce: Reduce,
     },
+}
+
+/// A reduce's groups, its reducers and the handles of their outputs.
+#[derive(Clone, Debug)]
+struct Reduce {
+    groups: Vec<Value>,
+    reducers: Vec<(Reducer, Option<Value>)>,
+    outputs: Vec<Value>,
+}
+
+fn output() -> Value {
+    Value(Arc::new(ValueNode::Output))
+}
+
+impl Reduce {
+    fn new(groups: Vec<Value>, reducers: Vec<(Reducer, Option<Value>)>) -> Self {
+        let outputs = reducers.iter().map(|_| output()).collect();
+        Self {
+            groups,
+            reducers,
+            outputs,
+        }
+    }
+
+    /// The rows after the reduce: its groups, a thing as its model, then
+    /// its outputs.
+    fn columns(&self) -> Vec<Column> {
+        self.groups
+            .iter()
+            .map(|group| match group.0.as_ref() {
+                ValueNode::Thing(thing) => Column::Model(thing.clone()),
+                _ => Column::Value(group.clone()),
+            })
+            .chain(self.outputs.iter().cloned().map(Column::Value))
+            .collect()
+    }
+
+    fn inputs(&self) -> impl Iterator<Item = &Value> {
+        self.reducers.iter().filter_map(|(_, value)| value.as_ref())
+    }
+
+    /// Its group things, and the group values and inputs that read things.
+    fn reads(&self, reads: &mut Reads) {
+        for group in &self.groups {
+            match group.0.as_ref() {
+                ValueNode::Thing(thing) => reads.things.push(thing.clone()),
+                _ => reads.values.push((group.clone(), FieldRead::GroupKey)),
+            }
+        }
+        reads.values.extend(
+            self.inputs()
+                .cloned()
+                .map(|value| (value, FieldRead::Value)),
+        );
+    }
 }
 
 /// How a result's rows are narrowed: all of them, at most one, or exactly
@@ -480,9 +543,9 @@ struct StepNode {
     /// A `first` or `one` that another step follows: refused, since the
     /// narrowing would be lost.
     narrowed_early: bool,
-    /// The step is a result (a count, exists or reduce), and one that
-    /// another step follows: refused, since only the last step decides the
-    /// result.
+    /// The step is an `exists`, and one that another step follows:
+    /// refused, since only the last step decides the result. A count or
+    /// reduce another step follows is a reduce stage.
     is_result: bool,
     result_early: bool,
     /// The `select` stage that is the answer: only sorts and windows follow
@@ -495,7 +558,7 @@ impl Shape {
     fn columns(&self) -> &[Column] {
         match self {
             Self::Rows(cols)
-            | Self::Count(cols)
+            | Self::Count(cols, _)
             | Self::Exists(cols)
             | Self::Reduce { columns: cols, .. } => cols,
             _ => &[],
@@ -560,6 +623,34 @@ impl Step {
         self.narrowed(stage, shape, Narrow::All)
     }
 
+    /// This step before another: a count or reduce is TypeQL's `reduce`
+    /// stage, after which the rows are its groups and outputs.
+    fn staged(&self) -> Self {
+        let reduce = match &self.0.shape {
+            Shape::Reduce { reduce, .. } => reduce.clone(),
+            Shape::Count(_, output) => Reduce {
+                groups: vec![],
+                reducers: vec![(Reducer::Count, None)],
+                outputs: vec![output.clone()],
+            },
+            _ => return self.clone(),
+        };
+        let mut stages = self.0.stages.clone();
+        stages.extend(mention(shape_things(&self.0.shape)));
+        let shape = Shape::Rows(reduce.columns());
+        stages.push(Stage::Reduce(reduce));
+        Self(Arc::new(StepNode {
+            stages,
+            shape,
+            narrow: Narrow::All,
+            crosses: self.0.crosses.clone(),
+            narrowed_early: self.0.narrowed_early || self.0.narrow != Narrow::All,
+            is_result: false,
+            result_early: self.0.result_early,
+            answer_select: None,
+        }))
+    }
+
     fn narrowed(&self, stage: Option<Stage>, shape: Shape, narrow: Narrow) -> Self {
         let answer_select = self.0.answer_select.filter(|_| {
             stage.as_ref().is_none_or(|stage| {
@@ -588,7 +679,8 @@ impl Step {
     /// It can follow any step, a write too.
     #[must_use]
     pub fn distinct(&self) -> Self {
-        self.then(Some(Stage::Distinct), self.0.shape.clone())
+        let base = self.staged();
+        base.then(Some(Stage::Distinct), base.0.shape.clone())
     }
 
     /// Order by single-valued terms, with row IIDs breaking ties. A key
@@ -600,26 +692,29 @@ impl Step {
     /// [`Thing::optional_field`] keeps the row the same way.
     #[must_use]
     pub fn sort(&self, terms: Vec<(Value, OrderDirection)>) -> Self {
-        self.then(Some(Stage::Sort(terms)), self.0.shape.clone())
+        let base = self.staged();
+        base.then(Some(Stage::Sort(terms)), base.0.shape.clone())
     }
 
     /// Skip `rows` rows.
     #[must_use]
     pub fn offset(&self, rows: u64) -> Self {
-        self.then(Some(Stage::Offset(rows)), self.0.shape.clone())
+        let base = self.staged();
+        base.then(Some(Stage::Offset(rows)), base.0.shape.clone())
     }
 
     /// Keep at most `rows` rows.
     #[must_use]
     pub fn limit(&self, rows: u64) -> Self {
-        self.then(Some(Stage::Limit(rows)), self.0.shape.clone())
+        let base = self.staged();
+        base.then(Some(Stage::Limit(rows)), base.0.shape.clone())
     }
 
     /// Write `fields` on `thing` once per row; the plan answers the models
     /// it wrote.
     #[must_use]
     pub fn set(&self, thing: &Thing, fields: Vec<(OwnsFactId, Value)>) -> Self {
-        self.replaced(
+        self.staged().replaced(
             Some(Stage::Set(thing.clone(), fields)),
             Shape::Written(thing.clone()),
             false,
@@ -630,7 +725,7 @@ impl Step {
     /// models it wrote.
     #[must_use]
     pub fn unset(&self, thing: &Thing, fields: Vec<OwnsFactId>) -> Self {
-        self.replaced(
+        self.staged().replaced(
             Some(Stage::Unset(thing.clone(), fields)),
             Shape::Written(thing.clone()),
             false,
@@ -643,7 +738,7 @@ impl Step {
     /// TypeQL does, for rows, a count or a reduce alike.
     #[must_use]
     pub fn delete(&self, thing: &Thing) -> Self {
-        self.replaced(
+        self.staged().replaced(
             Some(Stage::Delete(thing.clone())),
             Shape::Written(thing.clone()),
             false,
@@ -653,7 +748,7 @@ impl Step {
     /// Link (or unlink) `player` in `relation`'s `role` once per row.
     #[must_use]
     pub fn link(&self, relation: &Thing, role: RoleId, player: &Thing, unlink: bool) -> Self {
-        self.replaced(
+        self.staged().replaced(
             Some(Stage::Link {
                 relation: relation.clone(),
                 role,
@@ -679,36 +774,62 @@ impl Step {
         self.narrowed(None, self.0.shape.clone(), Narrow::One)
     }
 
-    /// The number of rows the statement ends with, after its window.
+    /// The number of rows the statement ends with, after its window. As the
+    /// last step it answers that number (`reduce $n = count;`); before
+    /// another step it is TypeQL's `reduce` stage, and its output, read
+    /// through [`Step::outputs`], is the count.
     #[must_use]
     pub fn count(&self) -> Self {
-        self.replaced(None, Shape::Count(self.columns()), true)
+        let base = self.staged();
+        base.replaced(None, Shape::Count(base.columns(), output()), false)
     }
 
     /// Whether the statement ends with any row: a read's match, or the
-    /// rows a write ran on (its count above zero).
+    /// rows a write ran on (its count above zero). Only the last step of a
+    /// plan answers it (`query_plan_step_result_early`).
     #[must_use]
     pub fn exists(&self) -> Self {
-        self.replaced(None, Shape::Exists(self.columns()), true)
+        let base = self.staged();
+        base.replaced(None, Shape::Exists(base.columns()), true)
     }
 
     /// Reduce the rows: one row without `groups`, one per group with them.
+    /// A group is a value, or a thing as [`Value::thing`]. As the last
+    /// step it answers the groups and the reducers' outputs. Before another
+    /// step it is TypeQL's `reduce` stage: the rows after it are its groups
+    /// and outputs, each output a handle ([`Step::outputs`]) a later step
+    /// reads as any value. Every other handle ends there, as TypeQL drops
+    /// its variable: read again, a handle is read afresh, and a thing that
+    /// is not a group is matched afresh where a later step names it.
     #[must_use]
     pub fn reduce(&self, groups: Vec<Value>, reducers: Vec<(Reducer, Option<Value>)>) -> Self {
-        self.replaced(
+        let base = self.staged();
+        base.replaced(
             None,
             Shape::Reduce {
-                columns: self.columns(),
-                groups,
-                reducers,
+                columns: base.columns(),
+                reduce: Reduce::new(groups, reducers),
             },
-            true,
+            false,
         )
+    }
+
+    /// The outputs of a [`Step::count`] or [`Step::reduce`], one per
+    /// reducer: the variables a later step reads. Read outside the steps
+    /// after the reduce, an output is refused
+    /// (`query_plan_reduce_dropped_binding`). Any other step has none.
+    #[must_use]
+    pub fn outputs(&self) -> Vec<Value> {
+        match &self.0.shape {
+            Shape::Count(_, output) => vec![output.clone()],
+            Shape::Reduce { reduce, .. } => reduce.outputs.clone(),
+            _ => vec![],
+        }
     }
 
     fn columns(&self) -> Vec<Column> {
         match &self.0.shape {
-            Shape::Rows(columns) | Shape::Count(columns) | Shape::Exists(columns) => {
+            Shape::Rows(columns) | Shape::Count(columns, _) | Shape::Exists(columns) => {
                 columns.clone()
             }
             // A write's count or reduce is over the rows it ran on: the
@@ -840,6 +961,11 @@ pub fn plan(steps: &[Step]) -> Step {
     let mut result_early = false;
     let mut answer_select = None;
     for (index, step) in steps.iter().enumerate() {
+        let step = &if index + 1 < steps.len() {
+            step.staged()
+        } else {
+            step.clone()
+        };
         let start = stages.len();
         answer_select = step.0.answer_select.map(|i| start + i);
         stages.extend(step.0.stages.iter().cloned());
@@ -1116,8 +1242,9 @@ struct Flatten {
     thing_places: BTreeMap<usize, Place>,
     keyed: BTreeSet<usize>,
     /// Live handles, by value identity: a handle is one variable from its
-    /// first read until a `select` drops its binding, or until its dropped
-    /// thing is matched afresh with the conditions that read it.
+    /// first read until a `select` or `reduce` drops its binding, or until
+    /// its dropped thing is matched afresh with the conditions that read
+    /// it.
     handles: BTreeMap<usize, Handle>,
     /// How many live ranges of each handle have ended.
     ranges: BTreeMap<usize, usize>,
@@ -1160,6 +1287,8 @@ struct Flatten {
     conditions_ended: bool,
     /// The thing whose conditions are being emitted.
     owner: usize,
+    /// Cross pairs recorded, by binding.
+    crossed: BTreeSet<(BindingId, BindingId)>,
 }
 
 impl StepNode {
@@ -1251,7 +1380,7 @@ fn visit_owners<'a>(value: &'a Value, visit: &mut impl FnMut(&'a Thing, Option<&
             thing, attribute, ..
         } => visit(thing, Some(attribute)),
         ValueNode::Iid(thing) | ValueNode::Thing(thing) => visit(thing, None),
-        ValueNode::Literal(_) => {}
+        ValueNode::Literal(_) | ValueNode::Output => {}
         ValueNode::Arith { lhs, rhs, .. } => {
             visit_owners(lhs, visit);
             visit_owners(rhs, visit);
@@ -1297,7 +1426,8 @@ fn condition_values(condition: &Condition, visit: &mut impl FnMut(&Value)) {
             ValueNode::Field { .. }
             | ValueNode::Literal(_)
             | ValueNode::Iid(_)
-            | ValueNode::Thing(_) => {}
+            | ValueNode::Thing(_)
+            | ValueNode::Output => {}
         }
     }
     match condition.0.as_ref() {
@@ -1351,6 +1481,7 @@ impl Flatten {
             closed: false,
             conditions_ended: false,
             owner: 0,
+            crossed: BTreeSet::new(),
         }
     }
 
@@ -1465,7 +1596,7 @@ impl Flatten {
             ValueNode::Field { thing, .. } | ValueNode::Iid(thing) | ValueNode::Thing(thing) => {
                 out.push(thing.clone())
             }
-            ValueNode::Literal(_) => {}
+            ValueNode::Literal(_) | ValueNode::Output => {}
             ValueNode::Arith { lhs, rhs, .. } => {
                 self.unread_owners(lhs, out);
                 self.unread_owners(rhs, out);
@@ -1543,6 +1674,7 @@ impl Flatten {
             | Stage::Sort(_)
             | Stage::Offset(_)
             | Stage::Limit(_)
+            | Stage::Reduce(_)
             | Stage::CreateRows { .. } => {}
         }
         things
@@ -1575,8 +1707,8 @@ impl Flatten {
         }
     }
 
-    /// Forget the things a `select` or `delete` drops: a later mention
-    /// matches them afresh, with their conditions.
+    /// Forget the things a `select`, `delete` or `reduce` drops: a later
+    /// mention matches them afresh, with their conditions.
     fn drop_things(&mut self, keep: impl Fn(BindingId) -> bool) {
         let dropped: BTreeSet<usize> = self
             .things
@@ -1586,6 +1718,7 @@ impl Flatten {
             .collect();
         self.things.retain(|thing, _| !dropped.contains(thing));
         self.keyed.retain(|thing| !dropped.contains(thing));
+        self.in_try.retain(|thing| !dropped.contains(thing));
         self.dropped.extend(dropped.iter().copied());
         self.planned.retain(|(thing, _)| !dropped.contains(thing));
         self.refined.retain(|(thing, _)| !dropped.contains(thing));
@@ -1818,7 +1951,15 @@ impl Flatten {
             ValueNode::Thing(_) => {
                 return Err(Diagnostic::new(
                     ErrorCode::QUERY_PLAN_STEP_THING_VALUE,
-                    "a thing is a value only as a schema function's argument",
+                    "a thing is a value only as a reduce's group or a schema function's argument",
+                ));
+            }
+            // Live, an output is its reduce's variable: here it is read
+            // outside the steps after its reduce.
+            ValueNode::Output => {
+                return Err(Diagnostic::new(
+                    ErrorCode::QUERY_PLAN_REDUCE_DROPPED_BINDING,
+                    "a reduce's output is read only by the steps after its reduce",
                 ));
             }
             ValueNode::Iid(_) | ValueNode::Arith { .. } | ValueNode::Call { .. } => {
@@ -1924,7 +2065,7 @@ impl Flatten {
                 ValueNode::Call { args, .. } | ValueNode::Function { args, .. } => {
                     args.iter().find_map(first)
                 }
-                ValueNode::Literal(_) => None,
+                ValueNode::Literal(_) | ValueNode::Output => None,
             }
         }
         let Some((thing, field)) = first(value) else {
@@ -2279,7 +2420,7 @@ impl Step {
         if node.result_early {
             return Err(Diagnostic::new(
                 ErrorCode::QUERY_PLAN_STEP_RESULT_EARLY,
-                "a count, exists or reduce decides the result only as the last step of a plan",
+                "an exists decides the result only as the last step of a plan",
             ));
         }
         let writes = node.stages.iter().any(Stage::writes);
@@ -2403,6 +2544,16 @@ impl StepNode {
                         }
                     }
                 }
+                // Its group things and the things its values read are
+                // matched, required, before it.
+                Stage::Reduce(reduce) => {
+                    let mut reads = Reads::default();
+                    reduce.reads(&mut reads);
+                    for value in reads.values() {
+                        flatten.unread_owners(value, &mut things);
+                    }
+                    things.splice(0..0, reads.things);
+                }
                 Stage::Sort(terms) => {
                     for (value, _) in terms {
                         let mut read = Vec::new();
@@ -2517,6 +2668,10 @@ impl StepNode {
                     } else {
                         flatten.builder.link(relation, role.clone(), player);
                     }
+                }
+                Stage::Reduce(reduce) => {
+                    flatten.cross(&node.crosses);
+                    flatten.reduce_stage(reduce)?
                 }
                 Stage::CreateRows { .. } => unreachable!("rows are a statement of their own"),
             }
@@ -2648,7 +2803,7 @@ impl Flatten {
                     },
                 )
             }
-            Shape::Count(_) => {
+            Shape::Count(..) => {
                 self.builder.count();
                 (StepResult::Count, Models::None)
             }
@@ -2661,31 +2816,20 @@ impl Flatten {
                 self.builder.exists();
                 (StepResult::Exists, Models::None)
             }
-            Shape::Reduce {
-                groups, reducers, ..
-            } => {
+            Shape::Reduce { reduce, .. } => {
                 self.read_answer(&node.shape)?;
-                let groups = groups
-                    .iter()
-                    .map(|value| self.binding(value))
-                    .collect::<Result<Vec<_>, Diagnostic>>()?;
-                let inputs = reducers
-                    .iter()
-                    .map(|(reducer, value)| {
-                        let input = match value {
-                            Some(value) => Some(self.binding(value)?),
-                            None => None,
-                        };
-                        Ok((*reducer, input))
-                    })
-                    .collect::<Result<Vec<_>, Diagnostic>>()?;
+                let (groups, outputs) = self.reduce(reduce)?;
                 let mut columns = groups.clone();
-                columns.extend(self.builder.reduce(groups.clone(), &inputs));
+                columns.extend(outputs);
                 self.builder.returning(columns);
                 (
                     StepResult::Values {
                         groups: groups.len(),
-                        reducers: reducers.iter().map(|(reducer, _)| *reducer).collect(),
+                        reducers: reduce
+                            .reducers
+                            .iter()
+                            .map(|(reducer, _)| *reducer)
+                            .collect(),
                     },
                     Models::None,
                 )
@@ -2729,24 +2873,22 @@ impl Reads {
         let mut reads = Self::default();
         match shape {
             Shape::Written(thing) | Shape::Created(thing) => reads.things.push(thing.clone()),
-            Shape::Rows(cols) | Shape::Count(cols) | Shape::Exists(cols) => reads.columns(cols),
-            Shape::Reduce {
-                columns,
-                groups,
-                reducers,
-            } => {
+            Shape::Rows(cols) | Shape::Count(cols, _) | Shape::Exists(cols) => reads.columns(cols),
+            Shape::Reduce { columns, reduce } => {
+                let mut own = Reads::default();
+                reduce.reads(&mut own);
+                reads.things.extend(own.things);
                 reads.values.extend(
-                    groups
+                    own.values
                         .iter()
-                        .cloned()
-                        .map(|value| (value, FieldRead::GroupKey)),
+                        .filter(|(_, usage)| *usage == FieldRead::GroupKey)
+                        .cloned(),
                 );
                 reads.columns(columns);
                 reads.values.extend(
-                    reducers
-                        .iter()
-                        .filter_map(|(_, value)| value.clone())
-                        .map(|value| (value, FieldRead::Value)),
+                    own.values
+                        .into_iter()
+                        .filter(|(_, usage)| *usage != FieldRead::GroupKey),
                 );
             }
         }
@@ -2792,6 +2934,7 @@ impl Reads {
                         _ => None,
                     }))
             }
+            Stage::Reduce(reduce) => reduce.reads(&mut reads),
             Stage::Match(_) | Stage::Distinct | Stage::Limit(_) | Stage::Offset(_) => {}
             Stage::CreateRows { .. } => unreachable!("standalone rows"),
         }
@@ -2809,6 +2952,7 @@ impl Stage {
                 | Stage::Sort(_)
                 | Stage::Limit(_)
                 | Stage::Offset(_)
+                | Stage::Reduce(_)
         )
     }
 }
@@ -2948,6 +3092,11 @@ impl Flatten {
         let mut optional: Vec<Thing> = node.shape.optional_models().cloned().collect();
         let mut things: Vec<Thing> = shape_things(&node.shape);
         let reads = Reads::result(&node.shape);
+        if let Shape::Reduce { reduce, .. } = &node.shape {
+            let mut own = Reads::default();
+            reduce.reads(&mut own);
+            things.extend(own.things);
+        }
         for value in reads.values() {
             let mut read = Vec::new();
             self.unread_owners(value, &mut read);
@@ -2998,16 +3147,22 @@ impl Flatten {
                 }
             }
         }
-        // A cross's things are its step's columns, matched where it is.
-        for (left, right) in &node.crosses {
+        self.cross(&node.crosses);
+        Ok(())
+    }
+
+    /// A cross's things are its step's columns: once both are matched,
+    /// before a reduce stage or the answer, the pair is a row.
+    fn cross(&mut self, crosses: &[(Thing, Thing)]) {
+        for (left, right) in crosses {
             if let (Some(left), Some(right)) = (
-                self.things.get(&identity(left)),
-                self.things.get(&identity(right)),
-            ) {
-                self.builder.cross(*left, *right);
+                self.things.get(&identity(left)).copied(),
+                self.things.get(&identity(right)).copied(),
+            ) && self.crossed.insert((left, right))
+            {
+                self.builder.cross(left, right);
             }
         }
-        Ok(())
     }
 
     /// Match an optional column's `thing` in a `try`, with what only its
@@ -3109,6 +3264,57 @@ impl Flatten {
             keys.push(OrderTerm::new(key, *direction));
         }
         self.builder.step_sort(keys);
+        Ok(())
+    }
+
+    /// Record `reduce` over the bindings in scope: its groups' bindings
+    /// and its outputs'.
+    fn reduce(&mut self, reduce: &Reduce) -> Result<(Vec<BindingId>, Vec<BindingId>), Diagnostic> {
+        let groups = reduce
+            .groups
+            .iter()
+            .map(|group| match group.0.as_ref() {
+                ValueNode::Thing(thing) => self.thing(thing),
+                _ => self.binding(group),
+            })
+            .collect::<Result<Vec<_>, Diagnostic>>()?;
+        let inputs = reduce
+            .reducers
+            .iter()
+            .map(|(reducer, value)| {
+                let input = match value {
+                    Some(value) => Some(self.binding(value)?),
+                    None => None,
+                };
+                Ok((*reducer, input))
+            })
+            .collect::<Result<Vec<_>, Diagnostic>>()?;
+        let outputs = self.builder.reduce(groups.clone(), &inputs);
+        Ok((groups, outputs))
+    }
+
+    /// A reduce stage: its group keys are read as a stage reads, its inputs
+    /// each in a `try`, as a reducer's input is. After it only its groups
+    /// and outputs are in scope, as in TypeQL: every other handle ends, and
+    /// each output is a live handle bound to its variable.
+    fn reduce_stage(&mut self, reduce: &Reduce) -> Result<(), Diagnostic> {
+        for group in &reduce.groups {
+            if !matches!(group.0.as_ref(), ValueNode::Thing(_)) {
+                self.read_operand(group, FieldRead::GroupKey)?;
+            }
+        }
+        for value in reduce.inputs() {
+            self.read_operand(value, FieldRead::Value)?;
+        }
+        let (groups, outputs) = self.reduce(reduce)?;
+        self.drop_things(|binding| groups.contains(&binding));
+        self.end_handles(|handle| {
+            !matches!(handle.operand, QueryOperand::Binding { binding }
+                if groups.contains(&binding))
+        });
+        for (output, binding) in reduce.outputs.iter().zip(outputs) {
+            self.keep(output, QueryOperand::Binding { binding });
+        }
         Ok(())
     }
 

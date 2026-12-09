@@ -779,7 +779,7 @@ def test_composed_steps_report_invalid_scopes(generated: ModuleType) -> None:
         with pytest.raises(TypeError):
             make()
     for make, code in (
-        (lambda: m.plan(items.count(), items).explain(), "query_plan_step_result_early"),
+        (lambda: m.plan(items.exists(), items).explain(), "query_plan_step_result_early"),
         (lambda: m.plan(items.first(), items).explain(), "query_plan_step_narrowed_early"),
         (lambda: m.select(), "query_plan_output_limit"),
         (lambda: items.group_by(5).reduce(m.count()), "query_plan_step_value_unbound"),

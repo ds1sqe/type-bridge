@@ -1696,25 +1696,125 @@ fn select_requires_at_least_one_column() {
     }
 }
 
+/// Only an `exists` must end the statement. A count or a reduce before
+/// another step is TypeQL's `reduce` stage, and the step after it reads
+/// its rows: its groups and outputs.
 #[test]
-fn a_result_before_another_step_is_refused() {
+fn only_an_exists_before_another_step_is_refused() {
     let item = Thing::exact(entity("item"));
     let account = Thing::exact(entity("account"));
-    let stock = || item.field(attribute("stock"));
-    for step in [
-        plan(&[item.step().count(), account.step()]),
-        plan(&[item.step().exists(), account.step()]),
-        plan(&[
-            item.step()
-                .reduce(vec![], vec![(Reducer::Sum, Some(stock()))]),
-            item.step(),
-        ]),
-        item.step()
-            .count()
-            .set(&item, vec![(owns(entity("item"), "stock"), long(1))]),
-    ] {
-        assert_eq!(refusal(&step), "query_plan_step_result_early");
-    }
+    assert_eq!(
+        refusal(&plan(&[item.step().exists(), account.step()])),
+        "query_plan_step_result_early"
+    );
+    // `match $item isa! item; reduce $n = count; match $account isa!
+    // account;`: one row per account.
+    let counted = build(&plan(&[item.step().count(), account.step()]).count());
+    assert_eq!(stage_kinds(&counted), ["match", "reduce", "match"]);
+    // The count is the stock written on every item, matched afresh.
+    let items = item.step().count();
+    let n = items.outputs()[0].clone();
+    let restocked = build(&items.set(&item, vec![(owns(entity("item"), "stock"), n)]));
+    assert_eq!(
+        stage_kinds(&restocked),
+        ["match", "reduce", "match", "update"]
+    );
+    let Some(Stage::Reduce { assignments, .. }) = restocked
+        .pipeline()
+        .iter()
+        .find(|stage| matches!(stage, Stage::Reduce { .. }))
+    else {
+        panic!("a reduce stage")
+    };
+    let Some(Stage::Update { sets }) = restocked.pipeline().last() else {
+        panic!("an update")
+    };
+    assert!(
+        format!("{sets:?}").contains(&format!(
+            "operand: Binding {{ binding: {:?} }}",
+            assignments[0].assigned()
+        )),
+        "{sets:?}"
+    );
+}
+
+/// Each buyer's purchases, a reduce grouped by the buyer: as TypeQL's
+/// `reduce $n = count, $most = max($stock) groupby $account;` it keeps the
+/// buyer and the two outputs, and every other handle ends there.
+#[test]
+fn a_reduce_stage_keeps_its_groups_and_outputs() {
+    let account = Thing::exact(entity("account"));
+    let item = Thing::exact(entity("item"));
+    let purchase = Thing::exact(purchase_type());
+    let purchase = purchase
+        .and(purchase.links(buyer_role(), &account))
+        .and(purchase.links(item_role(), &item));
+    let stock = item.field(attribute("stock"));
+    let per_buyer = purchase.step().reduce(
+        vec![Value::thing(&account)],
+        vec![(Reducer::Count, None), (Reducer::Max, Some(stock.clone()))],
+    );
+    let [bought, most] = <[Value; 2]>::try_from(per_buyer.outputs()).unwrap();
+    let balance = owns(entity("account"), "balance");
+    // The buyer who bought the most stocked item gets its purchase count
+    // as its balance: an output is the sort key, the other the value
+    // written on the group.
+    let busiest = build(
+        &per_buyer
+            .sort(vec![(most.clone(), OrderDirection::Descending)])
+            .limit(1)
+            .set(&account, vec![(balance.clone(), bought.clone())]),
+    );
+    assert_eq!(
+        stage_kinds(&busiest),
+        ["match", "reduce", "sort", "limit", "update"]
+    );
+    let Some(Stage::Reduce {
+        assignments,
+        groups,
+    }) = busiest
+        .pipeline()
+        .iter()
+        .find(|stage| matches!(stage, Stage::Reduce { .. }))
+    else {
+        panic!("a reduce stage")
+    };
+    let Some(Stage::Update { sets }) = busiest.pipeline().last() else {
+        panic!("an update")
+    };
+    assert_eq!(
+        format!("{sets:?}"),
+        format!(
+            "{:?}",
+            [type_bridge_contract::query_plan::Set::Field {
+                optional: false,
+                owner: groups[0],
+                field: balance.clone(),
+                operand: QueryOperand::Binding {
+                    binding: assignments[0].assigned()
+                },
+            }]
+        )
+    );
+    // The item is no group: named again it is matched afresh, as TypeDB
+    // matches `match $item isa! item;` after the reduce.
+    let afresh = build(&plan(&[per_buyer.clone(), item.step()]).count());
+    assert_eq!(stage_kinds(&afresh), ["match", "reduce", "match"]);
+    // The stock the reducer read ends at the reduce: read again it is
+    // read afresh, on the item matched afresh.
+    let restock = build(&plan(&[
+        per_buyer.clone(),
+        item.set(vec![(owns(entity("item"), "stock"), stock.clone())]),
+    ]));
+    assert_eq!(
+        stage_kinds(&restock),
+        ["match", "reduce", "match", "update"]
+    );
+    // An output is a variable of its reduce alone.
+    assert_eq!(
+        refusal(&account.set(vec![(balance, bought)])),
+        "query_plan_reduce_dropped_binding"
+    );
 }
 
 /// The shop cast: Pen 2, Mug 5, Coke 19. Items dearer than some cheap item

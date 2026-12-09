@@ -173,6 +173,41 @@ pub fn shelf(declared: &DeclaredSchema, semantics: ManagedSemanticSchemaFingerpr
     plan.build(declared, semantics).unwrap()
 }
 
+/// The shelf written as steps: of B-bay's sold-out listings of items with
+/// a price, delete the two whose item is cheapest. The reduce is a stage,
+/// its output the sort key, its group the listing deleted. A reducer reads
+/// its input in a `try`, so without `item.has(price)` the gift card's
+/// listing would form a group with no price, sort first and go.
+pub fn shelf_steps() -> type_bridge_contract::query_steps::Step {
+    use type_bridge_contract::query_steps::{Thing, Value};
+    let bay = Thing::get(
+        entity("store"),
+        attribute("name"),
+        Value::literal(CanonicalValue::String(
+            CanonicalString::new("B-bay").unwrap(),
+        )),
+    );
+    let item = Thing::exact(entity("item"));
+    let item = item.and(item.has(attribute("price")));
+    let listing = Thing::exact(listing_type());
+    let listing = listing
+        .and(listing.links(role("seller"), &bay))
+        .and(listing.links(role("product"), &item))
+        .and(listing.field(attribute("stock")).compare(
+            ValueComparator::Equal,
+            &Value::literal(CanonicalValue::Long(0)),
+        ));
+    let shelf = listing.step().reduce(
+        vec![Value::thing(&listing)],
+        vec![(Reducer::Min, Some(item.field(attribute("price"))))],
+    );
+    let cheapest = shelf.outputs()[0].clone();
+    shelf
+        .sort(vec![(cheapest, OrderDirection::Ascending)])
+        .limit(2)
+        .delete(&listing)
+}
+
 /// The cheapest price per B-bay listing; a gift card has none.
 pub fn cheapest_per_listing(
     declared: &DeclaredSchema,

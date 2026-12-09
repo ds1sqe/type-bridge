@@ -4,7 +4,7 @@ use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::ValueComparator::*;
 use type_bridge_contract::query_plan::{ArithOp, OrderDirection, Reducer};
 use type_bridge_contract::query_steps::{
-    Column, Condition, Step, Thing, Value, insert, plan, put, select,
+    Column, Condition, Step, Thing, Value, cross, insert, plan, put, select,
 };
 use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
@@ -520,6 +520,14 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
         End::Models | End::Select | End::SelectItem | End::Pair => s,
         End::Count => s.count(),
         End::CountAfterBuyerStep => plan(&[s, b.step()]).count(),
+        End::Shelf => {
+            let per_buyer =
+                cross(&a, &b).reduce(vec![Value::thing(&b)], vec![(Reducer::Count, None)]);
+            let n = per_buyer.outputs()[0].clone();
+            per_buyer
+                .set(&b, vec![(owns("buyer", "balance"), n)])
+                .count()
+        }
         End::Exists => s.exists(),
         End::First => s.first(),
         End::One => s.one(),

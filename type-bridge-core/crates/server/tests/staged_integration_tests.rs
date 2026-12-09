@@ -2989,14 +2989,16 @@ async fn step_missing_database_refuses_reads_and_writes_on_both_routes() {
 /// The shelf story, on the direct route and over the proxy: the cheapest
 /// price per B-bay listing is absent for the gift card, and the shelf
 /// statement (a delete after a reduce, a match on its group, a sort by the
-/// reduced price and a limit) deletes the iced-tea and Paperback listings;
-/// a write from a grouped sum then restocks Coke.
+/// reduced price and a limit) deletes the iced-tea and Paperback listings,
+/// as does the same shelf written as steps (`shop::shelf_steps`, whose
+/// reduce is a stage); a write from a grouped sum then restocks Coke.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 async fn shelf_deletes_the_two_cheapest_sold_out_listings_on_both_routes() {
     use type_bridge_orm::session::staged::TransactionKind;
     let declared = shop::declared();
-    for proxied in [false, true] {
+    // The shelf as a plan builds it, then as steps: the same listings go.
+    for (proxied, as_steps) in [(false, false), (true, false), (false, true), (true, true)] {
         let name = staged_live::database_name("shelf");
         let db = staged_live::connect(&name).await;
         db.create_database().await.unwrap();
@@ -3062,10 +3064,18 @@ async fn shelf_deletes_the_two_cheapest_sold_out_listings_on_both_routes() {
             "proxied: {proxied}"
         );
 
+        let shelf = if as_steps {
+            shop::shelf_steps()
+                .record()
+                .unwrap()
+                .builder
+                .build(&declared, proxy.semantics.clone())
+                .unwrap()
+        } else {
+            shop::shelf(&declared, proxy.semantics.clone())
+        };
         let mut write = route(TransactionKind::Write);
-        write
-            .stage_plan(&shop::shelf(&declared, proxy.semantics.clone()))
-            .unwrap();
+        write.stage_plan(&shelf).unwrap();
         write.commit().await.unwrap();
         let listed = |store: &str, item: &str| {
             format!(
@@ -3083,7 +3093,7 @@ async fn shelf_deletes_the_two_cheapest_sold_out_listings_on_both_routes() {
             assert_eq!(
                 staged_live::row_count(&db, &listed(store, item)).await,
                 left,
-                "{store} {item}, proxied: {proxied}"
+                "{store} {item}, proxied: {proxied}, as steps: {as_steps}"
             );
         }
 

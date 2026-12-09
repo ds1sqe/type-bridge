@@ -1884,10 +1884,10 @@ codes! {
     QUERY_PLAN_STEP_NOT_CREATED = "query_plan_step_not_created", InvalidPlan, "a step uses a thing before the step that inserts or puts it";
     QUERY_PLAN_STEP_OPTIONAL_CREATED = "query_plan_step_optional_created", InvalidPlan, "an optional column's thing is matched; select a created thing as a model";
     QUERY_PLAN_STEP_REFINEMENT_SCOPE = "query_plan_step_refinement_scope", InvalidPlan, "a refinement of a thing matched in an enclosing not or any must be read in that scope";
-    QUERY_PLAN_STEP_RESULT_EARLY = "query_plan_step_result_early", InvalidPlan, "a count, exists or reduce decides the result only as the last step of a plan";
+    QUERY_PLAN_STEP_RESULT_EARLY = "query_plan_step_result_early", InvalidPlan, "an exists decides the result only as the last step of a plan";
     QUERY_PLAN_STEP_ROWS_ALONE = "query_plan_step_rows_alone", InvalidPlan, "insert_many and put_many are a statement of their own";
     QUERY_PLAN_STEP_ROWS_LITERAL = "query_plan_step_rows_literal", InvalidPlan, "insert_many and put_many rows hold literal fields only";
-    QUERY_PLAN_STEP_THING_VALUE = "query_plan_step_thing_value", InvalidPlan, "a thing is a value only as a schema function's argument";
+    QUERY_PLAN_STEP_THING_VALUE = "query_plan_step_thing_value", InvalidPlan, "a thing is a value only as a reduce's group or a schema function's argument";
     QUERY_PLAN_STEP_VALUE_UNBOUND = "query_plan_step_value_unbound", InvalidPlan, "a sorted, selected, grouped, reduced or computed value must read a thing";
     // Several sites use this code with different texts.
     QUERY_PLAN_TRY_BINDING_SHARED = "query_plan_try_binding_shared", InvalidPlan, "Query plan try binding shared";

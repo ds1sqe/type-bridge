@@ -490,6 +490,24 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
             window(&mut rows, &s.before, &s.optional, &db, c, &iid);
         }
     }
+    // A reduce grouped by the buyer, then a write of its count on the
+    // buyer: one row per buyer after it.
+    if c.end == End::Shelf {
+        let mut groups = BTreeMap::<usize, i64>::new();
+        for r in &rows {
+            *groups.entry(r[&Slot::Thing(Var::Buyer)]).or_default() += 1;
+        }
+        for (&i, &n) in &groups {
+            let Some(Model::Buyer { balance, .. }) = db[i].as_mut() else {
+                unreachable!()
+            };
+            *balance = n;
+        }
+        rows = groups
+            .keys()
+            .map(|&i| Row::from([(Slot::Thing(Var::Buyer), i)]))
+            .collect();
+    }
     // Two sales with one ticket break its key: TypeDB fails the put.
     let mut tickets = BTreeSet::new();
     if db

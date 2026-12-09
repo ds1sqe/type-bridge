@@ -922,8 +922,9 @@ every read of the handle while it is live:
   any order, another block, a later match, a sort key, an answer column, a
   group key, a reducer's input, a write's value), it is bound at the top
   level of the match that first reads it, and every read is that variable;
-- it is live from its first read until a `select` that does not keep it;
-  read after that, it is read afresh by the same rules. A `delete` does not
+- it is live from its first read until a `select` that does not keep it,
+  or a `reduce` that does not group by it; read after that, it is read
+  afresh by the same rules. A `delete` does not
   end it: a value read before the delete keeps what it read, as TypeQL keeps
   a variable bound before `delete $item;`;
 - a thing a `select` or `delete` dropped and a later match names again is
@@ -975,6 +976,8 @@ place:
 | a group key after a `delete`, its thing named again | `plan([item.step().sort(price).limit(1), item.delete(), item.step()]).reduce([price], count)` | `... sort $p; limit 1; delete $item; match $item_2 isa! item; reduce $n = count groupby $p;` | 2: 2 (Pen deleted; Mug and Coke in its group) |
 | a sum after a sort and a `delete` | `plan([item.step().sort(price), item.delete()]).reduce([], sum(price))` | `... sort $p; delete $item; reduce $s = sum($p);` | 26 |
 | an optional column of the matched thing | `select([Model(item), Optional(dear)])` | `$item has price $p; $p > 3; select $item, $item;` | Mug and Coke, each twice in its row |
+| a count's output, after its reduce | `let n = item.step().count(); n.set(item, stock = n.outputs()[0])` | `match $item isa! item; reduce $n = count; match $item_2 isa! item; update $item_2 has stock == $n;` | 3 writes; every item has stock 3 |
+| a handle read after a reduce | `plan([item.and(t == "red").step().count(), item.and(t == "blue").step()]).count()` | `... $t == "red"; reduce $n = count; match $item_2 isa! item; $item_2 has tag $t2; $t2 == "blue"; reduce $c = count;` | 1 (Pen); TypeDB refuses `$t` there (`REP44`) |
 | an optional field, sorted | `select([Model(item), Value(maybe)]).sort(maybe)` | `try { $item has tag $m; }; sort $m;` | Coke (none), Pen blue, then the two reds |
 | an optional field, counted | `item.step().reduce([], count(maybe))` | `match try { $item has tag $m; }; reduce $c = count($m);` | 3 |
 | an optional field, compared | `item.and(maybe == "red").step().count()` | `$m == "red"; try { $item has tag $m; };` | refused by TypeDB (`REP44`), `provider_operation_failed` |
@@ -1353,6 +1356,36 @@ plan like any other:
   item are three rows over two items: `plan([dearer.step(),
   select([dearer]).distinct()])` answers each item once, and a count after
   it counts 2.
+- `reduce(groups, reducers)` and `count()` as the last step answer the
+  groups and outputs, or the number of rows. Before another step each is
+  TypeQL's `reduce` stage: the rows after it are its groups and its
+  outputs. A group is a value, or a thing as `Value::thing(thing)`, which
+  stays matched for later steps. `step.outputs()` gives the outputs, one
+  per reducer (a count has one): each is a handle, the variable its
+  reducer assigns, read by a later step as any value is, in a sort, a
+  condition or a write. Every other handle ends at the reduce, as TypeQL
+  drops its variable: read again it is read afresh, and a thing that is
+  not a group is matched afresh where a later step names it. An output
+  read outside the steps after its reduce is refused
+  (`query_plan_reduce_dropped_binding`). B-bay's sold-out shelf, its
+  listings grouped with the cheapest price of their item, the two
+  cheapest deleted:
+
+  ```rust
+  let shelf = listing.step().reduce(vec![Value::thing(&listing)], vec![(Min, Some(item.field(price)))]);
+  let cheapest = shelf.outputs()[0].clone();
+  shelf.sort(vec![(cheapest, Ascending)]).limit(2).delete(&listing)
+  ```
+
+  ```typeql
+  match ...; reduce $min_item_price = min($item_price) groupby $listing;
+  sort $min_item_price asc; limit 2; delete $listing;
+  ```
+
+  It deletes the iced-tea and Paperback listings. A reducer reads its
+  input in a `try`, so the listing requires its item's price
+  (`item.has(price)`): without it the gift card's listing, with no price,
+  would form a group whose minimum is absent and sorts first.
 - `insert_many(type, rows)` and `put_many(type, rows)` take rows of literal
   fields. Inserts answer one model per input row in order. Puts answer each
   distinct matched or inserted model once. Both run one statement per field
@@ -1420,8 +1453,8 @@ shows each rule with a measured example.
 **Refused.** A `get` on a field that is not a declared `@key` is
 `query_plan_step_get_non_key`.
 
-Only the last step decides the result: a count, exists or reduce before
-another step is refused (`query_plan_step_result_early`). A
+Only an `exists` must be the last step: before another step it is refused
+(`query_plan_step_result_early`). A
 refinement read only inside a `not`, an `any` branch or an optional
 column joins the scope that matches its thing, as the union rule says; a
 refinement of a thing matched in an enclosing `not` or `any` but read in
@@ -1451,6 +1484,7 @@ The last step decides what the statement answers (`StepResult`):
 | `.count()` | a read count or, for a writing statement, a [write count](#write-counts) (`Write { Matched }`) | `Count` |
 | `.exists()` | a read exists or, for a writing statement, its write count above zero | `Exists` |
 | `.reduce(groups, reducers)` | `reduce`, returning groups then reducers | `Values` |
+| `.count()` or `.reduce(..)` before another step | the `reduce` stage, then the later steps over its groups and outputs | the later steps' |
 | `set`, `unset`, `delete`, `link` | the write, then a fetch of the written thing (a snapshot before a delete) | `Rows` of its model |
 | `insert` or `put` | the write and its fetch | `Rows` of its model |
 | a literal `insert` behind a match | the write, once per row, and its fetch | `Rows` of its model, one per row |
@@ -1636,7 +1670,7 @@ collected column adds a `distinct`.
 | a read without a limit of its own | `limit 100001;`, and more than 100000 rows is `query_model_complete_rows_exceeded` |
 | `.first()` | `limit 1;`, answering at most one row |
 | `.one()` | `limit 2;`, answering exactly one row or `query_model_exactly_one` |
-| `.count()` | `reduce $n = count;`; a writing statement answers the rows its pipeline produced |
+| `.count()` | `reduce $n = count;`; a writing statement answers the rows its pipeline produced; before another step the same `reduce` is a stage, its output `$n` read through `outputs()` |
 | `.exists()` | a read's exists; a writing statement's count above zero |
 | a delete that answers its models | the capture of the deleted things (`fetch`) over a read-only prefix, then the delete, in one transaction |
 | a constant value | `let $value = 1;` where it is first read; constants alone are bound in the leading match, so a count, exists or window runs on the one row they make (`match let $value = 1; select $value; limit 1;`) |

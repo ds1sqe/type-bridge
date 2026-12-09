@@ -3187,6 +3187,29 @@ async fn one_handle_is_one_variable() {
                     .all(|row| row[0] == row[1]),
                 "{rows}"
             );
+            // A count before another step is a reduce stage: its output,
+            // the number of items, is written on every item, matched
+            // afresh after it (`reduce $n = count; match $item_2 isa! item;
+            // update $item_2 has stock == $n;`).
+            let items = item.step().count();
+            let n = items.outputs()[0].clone();
+            assert_eq!(
+                count(items.set(&item, vec![(stock.clone(), n)]), write).await,
+                3
+            );
+            assert_eq!(
+                super::row_count(r.db, "match $i isa item, has stock 3; select $i;").await,
+                3
+            );
+            reset().await;
+            // A handle ends at a reduce: the tag read again after it is
+            // read afresh, on the item matched afresh, as `$t2 == "blue"`
+            // (TypeDB refuses the one variable `$t` there, REP44): Pen.
+            let afresh = plan(&[
+                item.and(is(&t, "red")).step().count(),
+                item.and(is(&t, "blue")).step(),
+            ]);
+            assert_eq!(count(afresh, read).await, 1);
             // An optional field is the caller's `try`: a sort key keeps
             // Coke, absent, first; a count counts the tags present; a
             // comparison over it TypeDB refuses (REP44).

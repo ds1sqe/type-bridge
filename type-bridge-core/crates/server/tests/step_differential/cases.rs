@@ -106,6 +106,10 @@ pub enum End {
     Count,
     Exists,
     Reduce,
+    /// Every buyer's rows with the items, counted by a reduce grouped by
+    /// the buyer; the count is written as the buyer's balance, a write
+    /// after a reduce stage, and the statement counts the groups.
+    Shelf,
 }
 #[derive(serde::Serialize, Clone, Debug)]
 pub struct Case {
@@ -200,6 +204,8 @@ pub fn cases(n: usize) -> Vec<Case> {
         Witness("tie-reduce", &[], (All, All), Option::None, Price, Sum),
         Witness("tie-write", &[Set(Literal)], (All, All), Option::None, Price, Count),
         Witness("sort-ties", &[], (All, All), Option::None, None, TiedCount),
+        Witness("shelf", &[], (All, All), Option::None, None, Shelf),
+        Witness("shelf-pinned-item", &[], (Key, All), Option::None, None, Shelf),
         Witness("descending-tie-multiple-terms", &[], (All, All), Option::None, None, TiedPrices),
         Witness("unsorted-window", &[], (All, All), Option::None, None, UnsortedCount),
         Witness("subtype-reduce", &[], (All, All), Option::None, None, SubtypeAmounts),

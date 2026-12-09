@@ -8273,7 +8273,7 @@
     {
       "category": "invalid_plan",
       "code": "query_plan_step_result_early",
-      "message": "a count, exists or reduce decides the result only as the last step of a plan"
+      "message": "an exists decides the result only as the last step of a plan"
     },
     {
       "category": "invalid_plan",
@@ -8288,7 +8288,7 @@
     {
       "category": "invalid_plan",
       "code": "query_plan_step_thing_value",
-      "message": "a thing is a value only as a schema function's argument"
+      "message": "a thing is a value only as a reduce's group or a schema function's argument"
     },
     {
       "category": "invalid_plan",

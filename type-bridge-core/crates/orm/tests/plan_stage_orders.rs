@@ -66,6 +66,33 @@ fn shelf_deletes_after_a_reduce_and_a_match_on_its_group() {
     );
 }
 
+/// The shelf as steps: the reduce is a stage, its output the sort key and
+/// its group the listing the delete removes, with no match between them
+/// (measured on TypeDB 3.16: it deletes two listings).
+#[test]
+fn the_shelf_written_as_steps_reduces_then_sorts_and_deletes_its_group() {
+    let declared = declared();
+    let plan = shop::shelf_steps()
+        .record()
+        .unwrap()
+        .builder
+        .build(&declared, semantics(&declared))
+        .unwrap();
+    lowers_to(
+        &plan,
+        &["match", "reduce", "sort", "limit", "delete"],
+        concat!(
+            "given $stock: integer, $name: string; match $store isa store; $item isa! item; ",
+            "$listing has stock $listing_stock; $store has name $store_name; ",
+            "$item has price $item_price; $item has price $item_price_2; ",
+            "$listing isa! listing, links (product: $item, seller: $store); ",
+            "$listing_stock == $stock; $store_name == $name; ",
+            "reduce $min_item_price = min($item_price) groupby $listing; ",
+            "sort $min_item_price asc; limit 2; delete $listing; reduce $PlanCount = count;",
+        ),
+    );
+}
+
 #[test]
 fn a_read_sorts_windows_and_matches_again_in_its_own_order() {
     // The three last items by name, then cheapest first, each name once:
