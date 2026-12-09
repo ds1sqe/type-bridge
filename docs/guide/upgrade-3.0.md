@@ -141,7 +141,8 @@ A scalar field on a keyed binding has its generated attribute type. A
 scan field or a multi-valued ownership produces `Many[A]` in a plan. Import
 `Many` from `type_bridge.model_values` for annotations.
 Selecting the field returns an `A` cell, and a loaded multi-valued
-ownership holds a list. A `set` source must be single-valued. To increment
+ownership holds a list. A multi-valued `set` source gives one row per value,
+and the write runs once per row. To increment
 each target’s own field, use the class field, as in
 `Employee.where(Employee.n.present()).set(n=Employee.n + 1)`. For raw TypeQL on a direct
 database, use `execute_query` or `raw_transaction`.

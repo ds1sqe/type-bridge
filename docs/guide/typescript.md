@@ -145,9 +145,9 @@ conditions with `and`, `or` and `not`, and compute values with `add`, `sub`,
 `bigint` for an integer field, a `string` for a string field.
 
 A multi-valued field supports element comparisons such as `Person.aliases.eq("Ada")`
-and presence checks such as `Person.aliases.isPresent()`. Use a single-valued
-field as a sort key, a scalar selection column, or the source of a scalar `set`,
-even when the binding matches several rows.
+and presence checks such as `Person.aliases.isPresent()`. As a sort key, a
+selection column or the source of a `set` it gives one row per value, as
+TypeQL's `has` binds it, and a write runs once per row.
 
 A field of the model (`Item.price`) inside `Item.where(..)` reads the binding
 being built; a field of a binding (`pen.price`) reads that binding, which

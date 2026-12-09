@@ -154,8 +154,9 @@ An `ItemQuery` from `get` exposes `item.stock` as `Stock`. On a scan it is
 `Many[Stock]`. Both are references until the query runs. A loaded
 optional stock is `Stock | None`. A multi-valued field such as `Person.tag` has
 type `Many[Tag]` on the class and on every binding. A loaded person holds a
-`list[Tag]`. Sort rows by a single-valued field on the scan or a joined binding,
-for example `people.sort(people.code.desc())` or `lines.sort(items.sku)`.
+`list[Tag]`. Sort rows by a field on the scan or a joined binding, for
+example `people.sort(people.code.desc())` or `lines.sort(items.sku)`. A
+multi-valued sort key gives one row per value, as TypeQL's `has` binds it.
 Operators on loaded attributes use Python
 semantics on their `.value` operands, so comparisons can be used in an `if`.
 
@@ -199,7 +200,8 @@ detach = OrderLine.all().unlink(item=item)
 remove = item.delete()
 ```
 
-Use `set` for scalar non-key fields. Its source must be single-valued.
+Use `set` for scalar non-key fields. A multi-valued source gives one row per
+value, as TypeQL's `has` binds it, and the write runs once per row.
 Pass `None` to clear an optional field, as in `employee.set(name=None)`.
 You can set and clear fields in one call. Omitted fields keep their values.
 A write value that reads an optional field skips the things that lack it, as
