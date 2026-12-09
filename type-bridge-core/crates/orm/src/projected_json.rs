@@ -93,18 +93,18 @@ impl ProjectedCreate {
                         u64::try_from(index).unwrap_or(u64::MAX),
                     ));
                 }
-                let value = parse_json_value(value_type, text).map_err(|_| {
-                    diagnostic_at(
-                        ErrorCode::JSON_VALUE_INVALID,
-                        "The JSON value does not spell a value of the field's value type",
-                        path.clone(),
-                    )
-                    .try_with_detail(
-                        SdkDiagnosticName::new("expected_value_type")
-                            .expect("the static detail name is canonical"),
-                        SdkDiagnosticDetailValue::ValueType(value_type),
-                    )
-                    .expect("one static detail fits the contract")
+                // The SDK diagnostic carries no free text: the core's code is the reason.
+                let value = parse_json_value(value_type, text).map_err(|error| {
+                    SdkExecutionDiagnostic::from_code(error.code())
+                        .try_with_path_prefix(path.clone())
+                        .and_then(|diagnostic| {
+                            diagnostic.try_with_detail(
+                                SdkDiagnosticName::new("expected_value_type")
+                                    .expect("the static detail name is canonical"),
+                                SdkDiagnosticDetailValue::ValueType(value_type),
+                            )
+                        })
+                        .expect("a field path and one detail fit the SDK contract")
                 })?;
                 let value =
                     ProjectedAttributeValue::try_new(installed, attribute_type.clone(), value)

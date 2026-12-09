@@ -90,6 +90,12 @@ fn a_broken_rule_is_refused_with_the_cores_code_at_the_field() {
             "json_value_invalid",
             "stock",
         ),
+        // A value the codec refuses keeps the core's reason as its code.
+        (
+            r#"{"name":"Pen","stock":2,"sold-at":"2026-10-25T01:30:00 Europe/London"}"#,
+            "ambiguous_named_timezone_local_datetime",
+            "sold-at",
+        ),
     ] {
         let error = refused(json);
         assert_eq!(error.code().as_str(), code, "{json}");
