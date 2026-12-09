@@ -50,8 +50,11 @@ static type_bridge_status_t coke_at_b_bay(type_bridge_plan_builder_t *plan, cons
 
   tb_writes_listing_set_t take = {
       .stock = tb_integer_64_sub(tb_writes_listing_plan_stock(plan, shelf), tb_integer_64(1))};
+  // The payment reads the price with a new handle, as the other SDKs do:
+  // reusing `price` would be the condition's variable.
   tb_writes_account_set_t pay = {
-      .balance = tb_integer_64_sub(tb_writes_account_plan_balance(plan, account), price)};
+      .balance = tb_integer_64_sub(tb_writes_account_plan_balance(plan, account),
+                                   tb_writes_drink_plan_price(plan, coke))};
   TRY(tb_writes_listing_set(plan, shelf, &take, &shop->take));
   TRY(tb_writes_account_set(plan, account, &pay, &shop->pay));
   shop->funded = account;
