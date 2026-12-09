@@ -41,8 +41,8 @@ pub enum TypeBridgeValueKind {
     Thing = 11,
 }
 
-fn kind(domain: ValueTypeTag) -> TypeBridgeValueKind {
-    match domain {
+fn kind(domain: ValueTypeTag) -> Result<TypeBridgeValueKind, TypeBridgeStatus> {
+    Ok(match domain {
         ValueTypeTag::String => TypeBridgeValueKind::String,
         ValueTypeTag::Long => TypeBridgeValueKind::Long,
         ValueTypeTag::Double => TypeBridgeValueKind::Double,
@@ -52,7 +52,9 @@ fn kind(domain: ValueTypeTag) -> TypeBridgeValueKind {
         ValueTypeTag::DateTimeTz => TypeBridgeValueKind::DateTimeTz,
         ValueTypeTag::Decimal => TypeBridgeValueKind::Decimal,
         ValueTypeTag::Duration => TypeBridgeValueKind::Duration,
-    }
+        // The C SDK has no vector value yet.
+        ValueTypeTag::Vector { .. } => return Err(TypeBridgeStatus::Unsupported),
+    })
 }
 
 fn named_kind(name: &str) -> Result<TypeBridgeValueKind, TypeBridgeStatus> {
@@ -66,6 +68,9 @@ fn named_kind(name: &str) -> Result<TypeBridgeValueKind, TypeBridgeStatus> {
         "datetime_tz" | "datetime-tz" => TypeBridgeValueKind::DateTimeTz,
         "decimal" => TypeBridgeValueKind::Decimal,
         "duration" => TypeBridgeValueKind::Duration,
+        name if ValueTypeTag::parse_vector(name).is_some() => {
+            return Err(TypeBridgeStatus::Unsupported);
+        }
         _ => return Err(INVALID),
     })
 }
@@ -319,8 +324,8 @@ impl TypeBridgeDocument {
             .and_then(|shape| {
                 shape.attribute_domain(self.role, self.raw().get(&self.type_key)?.as_str()?, label)
             })
-            .map(kind)
             .ok_or(INVALID)
+            .and_then(kind)
     }
 
     fn attribute(&self, label: &str, index: usize) -> Result<Scalar<'_>, TypeBridgeStatus> {

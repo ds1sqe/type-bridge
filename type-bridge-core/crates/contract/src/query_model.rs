@@ -186,7 +186,7 @@ impl ModelValue {
 
     /// Return the scalar domain claimed by this literal.
     #[must_use]
-    pub const fn value_type(&self) -> ValueTypeTag {
+    pub fn value_type(&self) -> ValueTypeTag {
         match &self.inner {
             ModelValueInner::Canonical(value) => value.value_type(),
             ModelValueInner::Released { kind, .. } => kind.value_type(),
@@ -261,7 +261,8 @@ impl ModelValue {
             | ValueTypeTag::Long
             | ValueTypeTag::Double
             | ValueTypeTag::Boolean
-            | ValueTypeTag::Date => None,
+            | ValueTypeTag::Date
+            | ValueTypeTag::Vector { .. } => None,
         }
     }
 
@@ -326,7 +327,8 @@ fn compatibility_value_text(value: &ModelValue) -> Option<String> {
             CanonicalValue::Long(_)
             | CanonicalValue::Double(_)
             | CanonicalValue::Boolean(_)
-            | CanonicalValue::Date(_) => None,
+            | CanonicalValue::Date(_)
+            | CanonicalValue::Vector(_) => None,
         },
     }
 }

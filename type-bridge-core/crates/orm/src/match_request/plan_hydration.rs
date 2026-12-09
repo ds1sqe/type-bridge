@@ -978,7 +978,7 @@ pub(crate) fn compatibility_value_from_json(
     value: &JsonValue,
     expected: ValueTypeTag,
 ) -> ExecResult<ModelValue> {
-    let value = AttributeValue::from_json(value, value_type_label(expected)).ok_or_else(|| {
+    let value = AttributeValue::from_json(value, &value_type_label(expected)).ok_or_else(|| {
         evidence_error(
             ErrorCode::QUERY_MODEL_HYDRATION_VALUE_TYPE,
             "hydration attribute value does not match its validated scalar domain",
@@ -987,18 +987,8 @@ pub(crate) fn compatibility_value_from_json(
     adapt_value(&value).map_err(PlanExecutionError::Validation)
 }
 
-pub(crate) const fn value_type_label(value_type: ValueTypeTag) -> &'static str {
-    match value_type {
-        ValueTypeTag::String => "string",
-        ValueTypeTag::Long => "long",
-        ValueTypeTag::Double => "double",
-        ValueTypeTag::Boolean => "boolean",
-        ValueTypeTag::Date => "date",
-        ValueTypeTag::DateTime => "datetime",
-        ValueTypeTag::DateTimeTz => "datetime-tz",
-        ValueTypeTag::Decimal => "decimal",
-        ValueTypeTag::Duration => "duration",
-    }
+pub(crate) fn value_type_label(value_type: ValueTypeTag) -> std::borrow::Cow<'static, str> {
+    crate::_attribute::ValueType::from(value_type).as_str()
 }
 
 pub(crate) fn validate_wire_kind(kind: WireThingKind, expected: TypeKind) -> ExecResult<()> {

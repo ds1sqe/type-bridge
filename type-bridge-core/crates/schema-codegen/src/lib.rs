@@ -20,11 +20,13 @@ use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::TypeId;
 use type_bridge_contract::projection::{
-    BindingTarget, ModelProjection, ProjectedAnnotation, ProjectionConfig, RuntimeProjection,
+    BindingTarget, FunctionReturnProjection, ModelProjection, ProjectedAnnotation,
+    ProjectedTypeRef, ProjectionConfig, RuntimeProjection,
 };
 use type_bridge_contract::schema::{
     AnnotationFactId, AnnotationKindId, SchemaAnnotationValue, encode_declared_schema,
 };
+use type_bridge_contract::value::ValueTypeTag;
 use type_bridge_schema::{
     ResolvedSchema, VerifiedSchemaAuthority, encode_schema_authority, project,
 };
@@ -128,6 +130,52 @@ pub fn verify_projection_evidence(
         ));
     }
     Ok(())
+}
+
+/// Refuse a projection that uses a vector value type: no generator spells
+/// a vector field yet.
+fn refuse_vector_values(projection: &RuntimeProjection) -> Result<(), Diagnostic> {
+    let scalar = |type_ref: &ProjectedTypeRef| {
+        matches!(
+            type_ref,
+            ProjectedTypeRef::Scalar(ValueTypeTag::Vector { .. })
+        )
+    };
+    let attribute = projection.models().iter().find_map(|(id, model)| {
+        matches!(
+            model.declaration().value_type(),
+            Some(ValueTypeTag::Vector { .. })
+        )
+        .then(|| id.label().as_str().to_owned())
+    });
+    let function = projection.functions().values().find_map(|function| {
+        let elements = match function.returns() {
+            FunctionReturnProjection::Scalar(element) => std::slice::from_ref(element),
+            FunctionReturnProjection::Tuple(elements)
+            | FunctionReturnProjection::Stream(elements) => elements.as_slice(),
+        };
+        (function
+            .parameters()
+            .iter()
+            .any(|parameter| scalar(parameter.type_ref()))
+            || elements.iter().any(|element| scalar(element.type_ref())))
+        .then(|| function.id().label().as_str().to_owned())
+    });
+    let structure = projection.structs().values().find_map(|structure| {
+        structure
+            .fields()
+            .iter()
+            .any(|field| matches!(field.value_type(), ValueTypeTag::Vector { .. }))
+            .then(|| structure.id().label().as_str().to_owned())
+    });
+    match attribute.or(function).or(structure) {
+        None => Ok(()),
+        Some(label) => Err(Diagnostic::new(
+            ErrorCode::VECTOR_VALUE_UNSUPPORTED,
+            "this generator has no field for a vector value type yet",
+        )
+        .with_detail("label", label)),
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

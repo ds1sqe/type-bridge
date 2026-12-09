@@ -438,7 +438,10 @@ pub(crate) fn textual_value(value: &AttributeValue) -> Option<&str> {
         | AttributeValue::DateTimeTZ(value)
         | AttributeValue::Decimal(value)
         | AttributeValue::Duration(value) => Some(value),
-        AttributeValue::Long(_) | AttributeValue::Double(_) | AttributeValue::Boolean(_) => None,
+        AttributeValue::Long(_)
+        | AttributeValue::Double(_)
+        | AttributeValue::Boolean(_)
+        | AttributeValue::Vector(_) => None,
     }
 }
 
@@ -974,6 +977,10 @@ pub(crate) fn adapt_value(value: &AttributeValue) -> Result<ModelValue, Diagnost
             Ok(value) => Some(CanonicalValue::Duration(value)),
             Err(_) => return ModelValue::released_duration(value.clone()),
         },
+        AttributeValue::Vector(elements) => Some(CanonicalValue::Vector(
+            type_bridge_contract::value::CanonicalVector::new(elements.iter().copied())
+                .map_err(|_| malformed())?,
+        )),
     };
     Ok(ModelValue::canonical(canonical.ok_or_else(|| {
         Diagnostic::new(

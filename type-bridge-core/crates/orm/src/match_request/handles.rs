@@ -1109,18 +1109,8 @@ fn require_function_comparison_operator(
     }
 }
 
-const fn handle_value_type_tag(value: ValueType) -> ValueTypeTag {
-    match value {
-        ValueType::String => ValueTypeTag::String,
-        ValueType::Long => ValueTypeTag::Long,
-        ValueType::Double => ValueTypeTag::Double,
-        ValueType::Boolean => ValueTypeTag::Boolean,
-        ValueType::Date => ValueTypeTag::Date,
-        ValueType::DateTime => ValueTypeTag::DateTime,
-        ValueType::DateTimeTz => ValueTypeTag::DateTimeTz,
-        ValueType::Decimal => ValueTypeTag::Decimal,
-        ValueType::Duration => ValueTypeTag::Duration,
-    }
+fn handle_value_type_tag(value: ValueType) -> ValueTypeTag {
+    value.into()
 }
 
 fn descriptor_id_from_type(id: &TypeId) -> Option<DescriptorId> {

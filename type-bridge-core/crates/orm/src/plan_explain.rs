@@ -139,10 +139,9 @@ pub(crate) fn describe_query(
             .map(|input| ExplainedInput {
                 public_name: input.public_name().as_str().to_owned(),
                 value_type: match input.value_type() {
-                    type_bridge_contract::value::ValueTypeTag::Long => "integer",
-                    domain => domain.as_str(),
-                }
-                .to_owned(),
+                    type_bridge_contract::value::ValueTypeTag::Long => "integer".to_owned(),
+                    domain => domain.as_str().into_owned(),
+                },
                 optional: input.optional(),
             })
             .collect(),

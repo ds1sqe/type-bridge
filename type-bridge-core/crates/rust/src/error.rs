@@ -753,7 +753,9 @@ fn flatten_sdk_detail(value: &SdkDiagnosticDetailValue) -> ErrorDetail {
                 .map_or_else(|_| ErrorDetail::Text(value.to_string()), ErrorDetail::Long)
         }
         SdkDiagnosticDetailValue::Capability(value) => ErrorDetail::Text(value.as_str().to_owned()),
-        SdkDiagnosticDetailValue::ValueType(value) => ErrorDetail::Text(value.as_str().to_owned()),
+        SdkDiagnosticDetailValue::ValueType(value) => {
+            ErrorDetail::Text(value.as_str().into_owned())
+        }
         SdkDiagnosticDetailValue::Type(value) => {
             ErrorDetail::Text(value.label().as_str().to_owned())
         }

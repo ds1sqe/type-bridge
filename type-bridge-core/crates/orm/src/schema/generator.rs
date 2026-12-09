@@ -318,7 +318,7 @@ pub fn attribute_node(
         )?);
     }
     capabilities.push(tql::schema_value(
-        typedb_value_type(&attribute.value_type),
+        &typedb_value_type(&attribute.value_type),
         values,
     )?);
     tql::schema_type(
@@ -328,17 +328,10 @@ pub fn attribute_node(
         capabilities,
     )
 }
-fn typedb_value_type(value_type: &ValueType) -> &'static str {
+fn typedb_value_type(value_type: &ValueType) -> std::borrow::Cow<'static, str> {
     match value_type {
-        ValueType::String => "string",
-        ValueType::Long => "integer",
-        ValueType::Double => "double",
-        ValueType::Boolean => "boolean",
-        ValueType::Date => "date",
-        ValueType::DateTime => "datetime",
-        ValueType::DateTimeTz => "datetime-tz",
-        ValueType::Decimal => "decimal",
-        ValueType::Duration => "duration",
+        ValueType::Long => "integer".into(),
+        other => other.as_str(),
     }
 }
 

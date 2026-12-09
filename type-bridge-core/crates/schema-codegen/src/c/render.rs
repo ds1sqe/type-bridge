@@ -779,6 +779,7 @@ fn attribute_abi(value_type: ValueTypeTag) -> AttributeAbi {
         ValueTypeTag::Duration => {
             lexical_attribute_abi("type_bridge_projected_value_duration_open")
         }
+        ValueTypeTag::Vector { .. } => unreachable!("vector values are refused before rendering"),
     }
 }
 

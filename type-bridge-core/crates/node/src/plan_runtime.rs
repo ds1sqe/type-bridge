@@ -30,6 +30,14 @@ pub(crate) fn napi_error(diagnostic: &Diagnostic) -> napi::Error {
     napi::Error::from_reason(diagnostic.error_json().to_string())
 }
 
+/// The TypeScript SDK has no vector value yet.
+pub(crate) fn vector_unsupported() -> napi::Error {
+    napi_error(&Diagnostic::new(
+        ErrorCode::VECTOR_VALUE_UNSUPPORTED,
+        "the TypeScript SDK has no vector value yet",
+    ))
+}
+
 /// The error form of a table code, for TypeScript host code to throw;
 /// `message` replaces the table text when the site has a more specific one.
 #[napi]
@@ -484,6 +492,7 @@ pub(crate) fn node_scalar(
     value: Unknown,
 ) -> napi::Result<CanonicalValue> {
     let input = match value_type {
+        ValueTypeTag::Vector { .. } => return Err(vector_unsupported()),
         ValueTypeTag::String
         | ValueTypeTag::Date
         | ValueTypeTag::DateTime

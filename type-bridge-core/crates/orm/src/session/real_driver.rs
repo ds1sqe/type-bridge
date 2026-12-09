@@ -1069,6 +1069,7 @@ fn runtime_given_value(value: GivenValue) -> runtime::GivenValue {
             days,
             nanos,
         },
+        GivenValue::Vector(elements) => runtime::GivenValue::Vector(elements),
     }
 }
 

@@ -66,6 +66,7 @@ and cannot be derived from plan bytes.
 | datetime | `{"kind":"datetime","value":"2026-10-15T12:00:00"}` |
 | datetime_tz | `{"kind":"datetime_tz","value":{"effective_offset_seconds":0,"local":"2026-10-15T12:00:00","zone":{"kind":"utc"}}}` |
 | duration | `{"kind":"duration","value":"P1DT7200S"}` |
+| vector(N, "float32") | `{"kind":"vector","value":[0.8999999761581421,0.10000000149011612,0.0,0.0]}`; N finite float32 elements |
 
 Longs have no leading plus or redundant zeros. Decimal strings have no exponent,
 `dec` suffix or redundant leading/trailing zeros; zero is `0`. At most 19
@@ -76,6 +77,12 @@ preserve negative zero; NaN and infinity fail. Dates are Gregorian in years -262
 years. Month/day are two digits. Datetimes append `T` and `HH:MM:SS`, optionally
 1..9 fractional second digits with no trailing zero; hours are 0..23 and minutes
 and seconds 0..59. There are no leap seconds.
+
+A vector carries 1 to 65535 finite float32 elements; its value type is TypeDB's
+`vector(N, "float32")`, so two lengths are two value types and a value of the
+wrong length is refused by the same domain check as any other mismatch. Each
+element is written as the double it widens to, as TypeDB prints it; a double
+read in rounds to the nearest float32, as TypeDB rounds it.
 
 Datetime-tz's value is an object with `local`, `zone` and
 `effective_offset_seconds`. Zone is `{"kind":"utc"}` (effective offset zero),

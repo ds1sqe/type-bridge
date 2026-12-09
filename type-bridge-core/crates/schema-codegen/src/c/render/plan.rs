@@ -45,6 +45,7 @@ fn domain(
         ValueTypeTag::DateTimeTz => "datetime_tz",
         ValueTypeTag::Decimal => "decimal",
         ValueTypeTag::Duration => "duration",
+        ValueTypeTag::Vector { .. } => unreachable!("vector values are refused before rendering"),
     })
 }
 fn writable(field: &FieldTokenProjection) -> bool {
@@ -388,6 +389,9 @@ pub(super) fn render_legacy(
                         ValueTypeTag::DateTimeTz => "DATETIME_TZ",
                         ValueTypeTag::Decimal => "DECIMAL",
                         ValueTypeTag::Duration => "DURATION",
+                        ValueTypeTag::Vector { .. } => {
+                            unreachable!("vector values are refused before rendering")
+                        }
                     };
                     let presence = if create.multiplicity().required() {
                         "SIZE_MAX".to_owned()

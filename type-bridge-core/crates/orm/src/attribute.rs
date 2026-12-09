@@ -8,9 +8,9 @@ use crate::value::AttributeValue;
 /// TypeDB value type enum for type-safe metadata.
 ///
 /// Mirrors the TypeDB value type system: `string`, `long`, `double`, `boolean`,
-/// `date`, `datetime`, `datetime-tz`, `decimal`, `duration`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+/// `date`, `datetime`, `datetime-tz`, `decimal`, `duration` and
+/// `vector(N, "float32")`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ValueType {
     /// UTF-8 string value.
     String,
@@ -23,15 +23,18 @@ pub enum ValueType {
     /// Calendar date (ISO 8601).
     Date,
     /// Date and time without timezone (ISO 8601).
-    #[serde(rename = "datetime")]
     DateTime,
     /// Date and time with timezone (ISO 8601).
-    #[serde(rename = "datetime-tz")]
     DateTimeTz,
     /// Arbitrary-precision decimal number.
     Decimal,
     /// ISO 8601 duration.
     Duration,
+    /// `length` finite float32 elements; two lengths are two value types.
+    Vector {
+        /// The number of elements every value carries.
+        length: u16,
+    },
 }
 
 type_bridge_contract::enum_spellings!(ValueType, "value_type", canonical {
@@ -44,12 +47,28 @@ type_bridge_contract::enum_spellings!(ValueType, "value_type", canonical {
     "datetime-tz" => DateTimeTz,
     "decimal" => Decimal,
     "duration" => Duration,
-});
+}, family Vector => |value| ValueTypeTag::parse_vector(value).map(Self::from));
 
 impl ValueType {
     /// Convert to the TypeDB value type string.
-    pub const fn as_str(&self) -> &'static str {
-        self.spelling()
+    pub fn as_str(&self) -> std::borrow::Cow<'static, str> {
+        match self.scalar_spelling() {
+            Some(spelling) => spelling.into(),
+            None => ValueTypeTag::from(*self).as_str(),
+        }
+    }
+}
+
+impl Serialize for ValueType {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for ValueType {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = std::borrow::Cow::<str>::deserialize(deserializer)?;
+        value.parse().map_err(serde::de::Error::custom)
     }
 }
 
@@ -65,6 +84,7 @@ impl From<ValueTypeTag> for ValueType {
             ValueTypeTag::DateTimeTz => Self::DateTimeTz,
             ValueTypeTag::Decimal => Self::Decimal,
             ValueTypeTag::Duration => Self::Duration,
+            ValueTypeTag::Vector { length } => Self::Vector { length },
         }
     }
 }
@@ -81,13 +101,14 @@ impl From<ValueType> for ValueTypeTag {
             ValueType::DateTimeTz => Self::DateTimeTz,
             ValueType::Decimal => Self::Decimal,
             ValueType::Duration => Self::Duration,
+            ValueType::Vector { length } => Self::Vector { length },
         }
     }
 }
 
 impl std::fmt::Display for ValueType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
+        f.write_str(&self.as_str())
     }
 }
 

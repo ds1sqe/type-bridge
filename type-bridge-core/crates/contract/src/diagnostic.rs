@@ -119,6 +119,11 @@ impl From<&str> for DiagnosticDetailValue {
         Self::Text(value.to_owned())
     }
 }
+impl From<std::borrow::Cow<'_, str>> for DiagnosticDetailValue {
+    fn from(value: std::borrow::Cow<'_, str>) -> Self {
+        Self::Text(value.into_owned())
+    }
+}
 impl From<String> for DiagnosticDetailValue {
     fn from(value: String) -> Self {
         Self::Text(value)

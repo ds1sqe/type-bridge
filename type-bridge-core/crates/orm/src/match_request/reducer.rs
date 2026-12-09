@@ -257,6 +257,7 @@ const fn attribute_domain_rank(value: &AttributeValue) -> u8 {
         AttributeValue::DateTimeTZ(_) => 6,
         AttributeValue::Decimal(_) => 7,
         AttributeValue::Duration(_) => 8,
+        AttributeValue::Vector(_) => 9,
     }
 }
 

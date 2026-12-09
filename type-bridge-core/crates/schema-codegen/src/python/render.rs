@@ -847,6 +847,7 @@ fn scalar_tag(tag: ValueTypeTag) -> &'static str {
         ValueTypeTag::DateTimeTz => "datetime_tz",
         ValueTypeTag::Decimal => "decimal",
         ValueTypeTag::Duration => "duration",
+        ValueTypeTag::Vector { .. } => unreachable!("vector values are refused before rendering"),
     }
 }
 
@@ -1383,6 +1384,7 @@ fn scalar_domain_name(tag: ValueTypeTag) -> &'static str {
         ValueTypeTag::DateTimeTz => "DateTimeTz",
         ValueTypeTag::Decimal => "Decimal",
         ValueTypeTag::Duration => "Duration",
+        ValueTypeTag::Vector { .. } => unreachable!("vector values are refused before rendering"),
     }
 }
 
@@ -1397,6 +1399,7 @@ fn scalar_domain_function_name(tag: ValueTypeTag) -> &'static str {
         ValueTypeTag::DateTimeTz => "date_time_tz",
         ValueTypeTag::Decimal => "decimal",
         ValueTypeTag::Duration => "duration",
+        ValueTypeTag::Vector { .. } => unreachable!("vector values are refused before rendering"),
     }
 }
 
@@ -1423,6 +1426,7 @@ fn python_attribute_base(tag: ValueTypeTag) -> &'static str {
         | ValueTypeTag::DateTimeTz
         | ValueTypeTag::Decimal => "_OrderedAttribute",
         ValueTypeTag::Duration => "_DurationAttribute",
+        ValueTypeTag::Vector { .. } => unreachable!("vector values are refused before rendering"),
     }
 }
 
@@ -1604,6 +1608,7 @@ fn scalar_type(tag: ValueTypeTag) -> &'static str {
         ValueTypeTag::DateTime | ValueTypeTag::DateTimeTz => "datetime",
         ValueTypeTag::Decimal => "Decimal",
         ValueTypeTag::Duration => "timedelta",
+        ValueTypeTag::Vector { .. } => unreachable!("vector values are refused before rendering"),
     }
 }
 

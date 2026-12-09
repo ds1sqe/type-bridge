@@ -77,6 +77,7 @@ fn scalar_suffix(domain: ValueTypeTag) -> &'static str {
         ValueTypeTag::DateTimeTz => "datetime_tz",
         ValueTypeTag::Decimal => "decimal",
         ValueTypeTag::Duration => "duration",
+        ValueTypeTag::Vector { .. } => unreachable!("vector values are refused before rendering"),
     }
 }
 

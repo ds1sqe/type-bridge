@@ -16,7 +16,7 @@ use type_bridge_contract::schema::DeclaredSchema;
 use type_bridge_contract::schema_delta::ManagedSchemaState;
 use type_bridge_contract::temporal::{CanonicalDate, CanonicalDateTime, CanonicalDuration};
 use type_bridge_contract::value::{
-    CanonicalDouble, CanonicalString, CanonicalValue, DecimalValue, ValueTypeTag,
+    CanonicalDouble, CanonicalString, CanonicalValue, CanonicalVector, DecimalValue, ValueTypeTag,
 };
 #[cfg(test)]
 use type_bridge_core_lib::__internal as tql;
@@ -636,7 +636,7 @@ pub(crate) fn provider_value_type(value: &str) -> Option<ValueTypeTag> {
         "datetime-tz" => Some(ValueTypeTag::DateTimeTz),
         "decimal" => Some(ValueTypeTag::Decimal),
         "duration" => Some(ValueTypeTag::Duration),
-        _ => None,
+        other => ValueTypeTag::parse_vector(other),
     }
 }
 
@@ -688,6 +688,18 @@ pub(crate) fn parse_provider_value(
             .and_then(|value| DecimalValue::new(value).map_err(|_| malformed_value()))
             .map(CanonicalValue::Decimal),
         ValueTypeTag::Duration => parse_text::<CanonicalDuration>(value, CanonicalValue::Duration),
+        ValueTypeTag::Vector { length } => value
+            .as_array()
+            .filter(|elements| elements.len() == usize::from(length))
+            .and_then(|elements| {
+                elements
+                    .iter()
+                    .map(|element| element.as_f64().map(|element| element as f32))
+                    .collect::<Option<Vec<_>>>()
+            })
+            .and_then(|elements| CanonicalVector::new(elements).ok())
+            .map(CanonicalValue::Vector)
+            .ok_or_else(malformed_value),
     }
 }
 
@@ -778,8 +790,7 @@ fn type_mismatch(
         "expected_value_type",
         allowed
             .value_type()
-            .map(ValueTypeTag::as_str)
-            .unwrap_or("<none>"),
+            .map_or("<none>".into(), ValueTypeTag::as_str),
     )
 }
 

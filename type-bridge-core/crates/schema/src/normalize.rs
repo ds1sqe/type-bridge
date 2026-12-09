@@ -1151,6 +1151,11 @@ fn canonical_value(
             spelling.parse::<CanonicalDuration>(),
             scalar.span(),
         )?)),
+        ValueTypeTag::Vector { .. } => Err(error(
+            ErrorCode::INVALID_ANNOTATION_VALUE_DOMAIN,
+            "a vector attribute takes no range or values annotation",
+            Some(scalar.span().clone()),
+        )),
     }
 }
 
@@ -1165,11 +1170,13 @@ fn parse_value_type(value: &YamlScalar) -> Result<ValueTypeTag, SchemaDiagnostic
         "datetime-tz" => Ok(ValueTypeTag::DateTimeTz),
         "decimal" => Ok(ValueTypeTag::Decimal),
         "duration" => Ok(ValueTypeTag::Duration),
-        _ => Err(error(
-            ErrorCode::UNKNOWN_SCHEMA_VALUE_TYPE,
-            "value type must use a canonical TypeQL value-type token",
-            Some(value.span().clone()),
-        )),
+        other => ValueTypeTag::parse_vector(other).ok_or_else(|| {
+            error(
+                ErrorCode::UNKNOWN_SCHEMA_VALUE_TYPE,
+                "value type must use a canonical TypeQL value-type token",
+                Some(value.span().clone()),
+            )
+        }),
     }
 }
 

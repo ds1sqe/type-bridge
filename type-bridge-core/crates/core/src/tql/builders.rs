@@ -124,6 +124,17 @@ pub fn literal(value: &CanonicalValue) -> Result<Expr, TqlError> {
         },
         CanonicalValue::Decimal(value) => format!("{}dec", value.as_str()),
         CanonicalValue::Duration(value) => value.to_string(),
+        // Each element as the exact double it widens to, as TypeDB prints
+        // it; the debug form keeps the sign of zero and uses an exponent
+        // where TypeQL's double literal takes one.
+        CanonicalValue::Vector(value) => format!(
+            "vector([{}], \"float32\")",
+            value
+                .elements()
+                .map(|element| format!("{:?}", f64::from(element)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     };
     let inner = typeql::parse_value(&source).map_err(|_| TqlError::InvalidLiteral)?;
     Ok(Expr {
@@ -1333,13 +1344,22 @@ fn builtin_value_type(domain: ValueTypeTag) -> NamedTypeAny {
 
 pub(super) fn builtin_named_type(domain: ValueTypeTag) -> NamedType {
     let spelling = match domain {
-        ValueTypeTag::Long => "integer",
-        ValueTypeTag::DateTimeTz => "datetime-tz",
+        ValueTypeTag::Long => "integer".into(),
+        ValueTypeTag::DateTimeTz => "datetime-tz".into(),
+        ValueTypeTag::Vector { length } => {
+            return NamedType::Vector(type_::VectorType::new(
+                None,
+                value::IntegerLiteral {
+                    value: length.to_string(),
+                },
+                token::VectorPrecision::Float32,
+            ));
+        }
         other => other.as_str(),
     };
     NamedType::BuiltinValueType(type_::BuiltinValueType::new(
         None,
-        token::ValueType::from(spelling),
+        token::ValueType::from(&*spelling),
     ))
 }
 

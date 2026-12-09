@@ -270,7 +270,8 @@ pub fn validate_provider_temporal_value(value: &CanonicalValue) -> Result<(), Di
         | CanonicalValue::Boolean(_)
         | CanonicalValue::Date(_)
         | CanonicalValue::DateTime(_)
-        | CanonicalValue::Decimal(_) => Ok(()),
+        | CanonicalValue::Decimal(_)
+        | CanonicalValue::Vector(_) => Ok(()),
     }
 }
 

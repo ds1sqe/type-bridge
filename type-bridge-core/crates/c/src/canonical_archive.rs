@@ -238,6 +238,7 @@ impl TypeBridgeProjectedStructMember {
             CanonicalValue::DateTimeTz(_) => TypeBridgeProjectedValueKind::DateTimeTz,
             CanonicalValue::Decimal(_) => TypeBridgeProjectedValueKind::Decimal,
             CanonicalValue::Duration(_) => TypeBridgeProjectedValueKind::Duration,
+            CanonicalValue::Vector(_) => unreachable!("generated packages refuse vector values"),
         }
     }
 
@@ -252,9 +253,10 @@ impl TypeBridgeProjectedStructMember {
                 .canonical_text
                 .as_ref()
                 .map(InlineCanonicalText::as_bytes),
-            CanonicalValue::Long(_) | CanonicalValue::Double(_) | CanonicalValue::Boolean(_) => {
-                None
-            }
+            CanonicalValue::Long(_)
+            | CanonicalValue::Double(_)
+            | CanonicalValue::Boolean(_)
+            | CanonicalValue::Vector(_) => None,
         }
     }
 

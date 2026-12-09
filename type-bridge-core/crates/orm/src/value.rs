@@ -1,6 +1,7 @@
 //! Typed attribute values corresponding to TypeDB value types.
 
 use serde::{Deserialize, Serialize};
+use type_bridge_contract::value::ValueTypeTag;
 
 /// A typed TypeDB attribute value.
 ///
@@ -26,6 +27,8 @@ pub enum AttributeValue {
     Decimal(String),
     /// TypeDB `duration` value (ISO 8601 duration, e.g. `"P1Y2M3D"`).
     Duration(String),
+    /// TypeDB `vector(N, "float32")` value, its elements in order.
+    Vector(Vec<f32>),
 }
 
 impl AttributeValue {
@@ -40,21 +43,24 @@ impl AttributeValue {
             Self::Long(value) => (*value).into(),
             Self::Double(value) => serde_json::json!(value),
             Self::Boolean(value) => (*value).into(),
+            Self::Vector(elements) => serde_json::json!(elements),
         }
     }
 
-    /// The TypeQL value type name (e.g. `"string"`, `"long"`, `"double"`).
-    pub fn value_type_name(&self) -> &'static str {
+    /// The TypeQL value type name (e.g. `"string"`, `"long"`,
+    /// `vector(4, "float32")`).
+    pub fn value_type_name(&self) -> std::borrow::Cow<'static, str> {
         match self {
-            Self::String(_) => "string",
-            Self::Long(_) => "long",
-            Self::Double(_) => "double",
-            Self::Boolean(_) => "boolean",
-            Self::Date(_) => "date",
-            Self::DateTime(_) => "datetime",
-            Self::DateTimeTZ(_) => "datetime-tz",
-            Self::Decimal(_) => "decimal",
-            Self::Duration(_) => "duration",
+            Self::String(_) => "string".into(),
+            Self::Long(_) => "long".into(),
+            Self::Double(_) => "double".into(),
+            Self::Boolean(_) => "boolean".into(),
+            Self::Date(_) => "date".into(),
+            Self::DateTime(_) => "datetime".into(),
+            Self::DateTimeTZ(_) => "datetime-tz".into(),
+            Self::Decimal(_) => "decimal".into(),
+            Self::Duration(_) => "duration".into(),
+            Self::Vector(elements) => format!("vector({}, \"float32\")", elements.len()).into(),
         }
     }
 
@@ -75,7 +81,15 @@ impl AttributeValue {
             "datetime-tz" => json.as_str().map(|s| Self::DateTimeTZ(s.to_string())),
             "decimal" => json.as_str().map(|s| Self::Decimal(s.to_string())),
             "duration" => json.as_str().map(|s| Self::Duration(s.to_string())),
-            _ => None,
+            _ => {
+                let length = ValueTypeTag::parse_vector(value_type)?.vector_length()?;
+                let elements = json
+                    .as_array()?
+                    .iter()
+                    .map(|element| element.as_f64().map(|element| element as f32))
+                    .collect::<Option<Vec<_>>>()?;
+                (elements.len() == usize::from(length)).then_some(Self::Vector(elements))
+            }
         }
     }
 }

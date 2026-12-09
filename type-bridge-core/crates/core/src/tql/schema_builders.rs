@@ -61,6 +61,9 @@ fn reference(name: &str, list: bool) -> Result<TypeRefAny, TqlError> {
     })
 }
 fn named_type(name: &str) -> Result<NamedType, TqlError> {
+    if let Some(vector) = type_bridge_contract::value::ValueTypeTag::parse_vector(name) {
+        return Ok(super::builders::builtin_named_type(vector));
+    }
     Ok(if token::ValueType::NAMES.contains(&name) {
         NamedType::BuiltinValueType(type_::BuiltinValueType::new(
             None,

@@ -848,6 +848,7 @@ pub(crate) fn attribute_value_from_js(
         ValueType::Duration => Ok(AttributeValue::Duration(required_value_string(
             raw, "duration",
         )?)),
+        ValueType::Vector { .. } => Err(crate::plan_runtime::vector_unsupported()),
     }
 }
 
@@ -862,6 +863,7 @@ pub(crate) fn attribute_value_to_json(value: &AttributeValue) -> Value {
         AttributeValue::DateTimeTZ(value) => serde_json::json!({ "DateTimeTZ": value }),
         AttributeValue::Decimal(value) => serde_json::json!({ "Decimal": value }),
         AttributeValue::Duration(value) => serde_json::json!({ "Duration": value }),
+        AttributeValue::Vector(value) => serde_json::json!({ "Vector": value }),
     }
 }
 

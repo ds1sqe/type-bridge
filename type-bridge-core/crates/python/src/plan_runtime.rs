@@ -294,11 +294,20 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
+/// The Python SDK has no vector value yet.
+pub(crate) fn vector_unsupported() -> PyErr {
+    crate::errors::contract_error(&type_bridge_contract::diagnostic::Diagnostic::new(
+        ErrorCode::VECTOR_VALUE_UNSUPPORTED,
+        "the Python SDK has no vector value yet",
+    ))
+}
+
 pub(crate) fn python_scalar(
     value_type: ValueTypeTag,
     value: &Bound<'_, PyAny>,
 ) -> PyResult<CanonicalValue> {
     let input = match value_type {
+        ValueTypeTag::Vector { .. } => return Err(vector_unsupported()),
         ValueTypeTag::String
         | ValueTypeTag::Date
         | ValueTypeTag::DateTime

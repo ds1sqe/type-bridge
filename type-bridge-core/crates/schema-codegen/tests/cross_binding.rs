@@ -392,3 +392,79 @@ fn exact_split_yaml_docs_fixture_emits_every_binding_target() {
     assert!(c_package.get("include/docs_fixture/models.h").is_some());
     assert!(c_package.get("src/models.c").is_some());
 }
+
+/// The shop's items carry an embedding. No generator spells a vector field
+/// yet, so each refuses the schema with one code instead of emitting a
+/// package that cannot carry the value.
+#[test]
+fn every_generator_refuses_an_embedding_until_it_spells_vectors() {
+    const SHOP: &str = r#"format: typebridge.schema/v2
+attributes:
+  name: { value: string }
+  embedding: { value: 'vector(4, "float32")' }
+entities:
+  item:
+    owns: { name: { key: true }, embedding: {} }
+"#;
+    let documents =
+        SchemaDocumentSet::parse([(DocumentId::new("shop.yaml").unwrap(), SHOP)]).unwrap();
+    let declared = normalize_documents(&documents).unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
+    let resolved = resolve(&declared, &profile).unwrap();
+    let authority = support::authority(SHOP);
+    let projection = |target, config: &ProjectionConfig, handlers, resources: &[_]| {
+        project(&resolved, target, config, handlers, resources).unwrap()
+    };
+
+    let python = PythonEmitter::new();
+    let typescript = TypeScriptEmitter::new();
+    let rust = RustEmitter::new();
+    let c = CEmitter::new();
+    let refusals = [
+        python.emit(
+            &projection(
+                BindingTarget::Python,
+                &ProjectionConfig::python(),
+                &python.generator_handlers_for(&resolved),
+                &python.code_resources_for(&resolved).unwrap(),
+            ),
+            &authority,
+        ),
+        typescript.emit(
+            &projection(
+                BindingTarget::TypeScript,
+                &ProjectionConfig::typescript(),
+                &typescript.generator_handlers_for(&resolved),
+                &typescript.code_resources_for(&resolved).unwrap(),
+            ),
+            &authority,
+        ),
+        rust.emit(
+            &projection(
+                BindingTarget::Rust,
+                &ProjectionConfig::rust(),
+                &rust.generator_handlers_for(&resolved),
+                &rust.code_resources_for(&resolved).unwrap(),
+            ),
+            &authority,
+        ),
+        c.emit(
+            &projection(
+                BindingTarget::C,
+                &ProjectionConfig::c(CSymbolPrefix::new("shop").unwrap()),
+                &c.generator_handlers_for(&resolved),
+                &c.code_resources_for(&resolved).unwrap(),
+            ),
+            &authority,
+        ),
+    ];
+    for refusal in refusals {
+        let error = refusal.unwrap_err();
+        assert_eq!(
+            error.code().as_str(),
+            "vector_value_unsupported",
+            "{error:?}"
+        );
+        assert_eq!(error.details().get("label"), Some(&"embedding".into()));
+    }
+}

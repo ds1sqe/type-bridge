@@ -10956,6 +10956,11 @@
       "message": "Values violation"
     },
     {
+      "category": "unsupported_capability",
+      "code": "vector_value_unsupported",
+      "message": "this SDK has no vector value yet"
+    },
+    {
       "category": "invalid_plan",
       "code": "window_overflow",
       "message": "window offset plus limit exceeds the canonical unsigned range"

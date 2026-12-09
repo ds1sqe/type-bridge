@@ -217,6 +217,9 @@ fn every_canonical_scalar_uses_its_exact_typeql_literal_domain() {
         CanonicalValue::DateTimeTz(named),
         CanonicalValue::Decimal(DecimalValue::new("0.1000000000000000001").unwrap()),
         CanonicalValue::Duration("PT1.123456789S".parse().unwrap()),
+        CanonicalValue::Vector(
+            type_bridge_contract::value::CanonicalVector::new([0.9, -0.0, 1e-40, 3.4e38]).unwrap(),
+        ),
     ];
     for value in values {
         let query = tql::pipeline(vec![tql::match_stage(vec![
@@ -224,6 +227,15 @@ fn every_canonical_scalar_uses_its_exact_typeql_literal_domain() {
         ])]);
         let source = tql::render(&query).unwrap();
         tql::parse(&source).unwrap();
+        // A float32 element prints as the exact double TypeDB prints.
+        if matches!(value, CanonicalValue::Vector(_)) {
+            assert!(
+                source.contains(
+                    r#"vector([0.8999999761581421, -0.0, 9.99994610111476e-41, 3.3999999521443642e38], "float32")"#
+                ),
+                "{source}"
+            );
+        }
         if matches!(value, CanonicalValue::DateTimeTz(_)) {
             assert!(source.contains("12:30:00.123456789 Europe/London"));
             let parsed = typeql::parse_query(&source)

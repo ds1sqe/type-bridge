@@ -362,6 +362,8 @@ pub enum GivenValue {
         /// Absolute nanoseconds.
         nanos: u64,
     },
+    /// TypeQL `vector(N, "float32")`, its elements in order.
+    Vector(Vec<f32>),
 }
 
 /// The TypeQL value type a binding declares for one `given` column; it
@@ -511,6 +513,7 @@ fn given_value_from_canonical(
                 nanos,
             }
         }
+        CanonicalValue::Vector(value) => GivenValue::Vector(value.elements().collect()),
     })
 }
 

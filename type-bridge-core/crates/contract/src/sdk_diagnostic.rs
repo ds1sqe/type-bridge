@@ -1320,7 +1320,7 @@ impl Serialize for DetailJson<'_> {
                 tagged(serializer, "text", value.as_str())
             }
             SdkDiagnosticDetailValue::ValueType(value) => {
-                tagged(serializer, "text", value.as_str())
+                tagged(serializer, "text", &*value.as_str())
             }
             SdkDiagnosticDetailValue::Type(value) => tagged(serializer, "text", value),
             SdkDiagnosticDetailValue::Field(value) => tagged(serializer, "text", value),

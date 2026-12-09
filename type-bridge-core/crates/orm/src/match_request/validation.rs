@@ -1391,7 +1391,10 @@ fn validate_operation(
                     .at(MatchErrorPathSegment::Field(field.field.clone())));
                 }
                 if term.reduction.requires_input()
-                    && !matches!(attribute.value_type.as_str(), "long" | "integer" | "double")
+                    && !matches!(
+                        &*attribute.value_type.as_str(),
+                        "long" | "integer" | "double"
+                    )
                 {
                     return Err(MatchError::new(
                         ErrorCode::REDUCE_INPUT_DOMAIN,
@@ -1662,6 +1665,7 @@ fn validate_safe_value(value: &AttributeValue) -> Result<(), MatchError> {
         AttributeValue::DateTimeTZ(value) => valid_datetime(value, true),
         AttributeValue::Decimal(value) => parse_decimal(value).is_some(),
         AttributeValue::Duration(value) => valid_duration(value),
+        AttributeValue::Vector(elements) => elements.iter().all(|element| element.is_finite()),
         AttributeValue::String(_) | AttributeValue::Long(_) | AttributeValue::Boolean(_) => true,
     };
     if valid {

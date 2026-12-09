@@ -535,7 +535,7 @@ fn dynamic_attributes(
             .map(|items| items.iter().collect::<Vec<_>>())
             .unwrap_or_else(|| vec![value]);
         for value in values {
-            let attribute = AttributeValue::from_json(value, descriptor.value_type.as_str())
+            let attribute = AttributeValue::from_json(value, &descriptor.value_type.as_str())
                 .ok_or_else(|| OrmError::Hydration {
                     type_name: type_name.to_string(),
                     message: format!(
@@ -559,15 +559,16 @@ fn dynamic_attributes_from_document(
         return dynamic_attributes(type_name, descriptors, &flat);
     };
 
-    let known_value_types: std::collections::HashMap<&str, &str> = descriptors
-        .iter()
-        .map(|descriptor| {
-            (
-                descriptor.attr_name.as_str(),
-                descriptor.value_type.as_str(),
-            )
-        })
-        .collect();
+    let known_value_types: std::collections::HashMap<&str, std::borrow::Cow<'static, str>> =
+        descriptors
+            .iter()
+            .map(|descriptor| {
+                (
+                    descriptor.attr_name.as_str(),
+                    descriptor.value_type.as_str(),
+                )
+            })
+            .collect();
 
     let mut attributes = Vec::new();
     for descriptor in descriptors {
@@ -584,7 +585,7 @@ fn dynamic_attributes_from_document(
             type_name,
             &descriptor.attr_name,
             value,
-            Some(descriptor.value_type.as_str()),
+            Some(&descriptor.value_type.as_str()),
             &mut attributes,
         )? == 0
             && !descriptor.is_optional
@@ -647,7 +648,7 @@ fn dynamic_relation_attributes_from_document(
             &descriptor.type_name,
             &field.attr_name,
             value,
-            Some(field.value_type.as_str()),
+            Some(&field.value_type.as_str()),
             &mut parsed,
         )?;
         if count < min as usize {

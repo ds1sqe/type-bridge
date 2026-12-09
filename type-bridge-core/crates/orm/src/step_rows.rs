@@ -13,7 +13,8 @@
 //!   reference keys); the role's projection says which.
 //! - a value: a string, a decimal string for an integer, a number for a
 //!   double (`"-0"` for negative zero), a boolean, or the canonical string
-//!   of a decimal, date, datetime or duration. `null` is an empty column.
+//!   of a decimal, date, datetime or duration, or a vector's elements as
+//!   an array of numbers. `null` is an empty column.
 //! - a collected column: a list of model cells, in IID order; empty when
 //!   no member matches the row.
 //!
@@ -286,6 +287,14 @@ fn scalar(value: &CanonicalValue) -> Json {
         | AttributeValue::DateTimeTZ(value)
         | AttributeValue::Decimal(value)
         | AttributeValue::Duration(value) => Json::String(value),
+        // TypeDB prints a vector as an array of its float32 elements.
+        AttributeValue::Vector(elements) => Json::Array(
+            elements
+                .into_iter()
+                .filter_map(|element| serde_json::Number::from_f64(f64::from(element)))
+                .map(Json::Number)
+                .collect(),
+        ),
     }
 }
 

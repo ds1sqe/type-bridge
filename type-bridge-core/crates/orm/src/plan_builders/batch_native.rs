@@ -10,7 +10,9 @@ use type_bridge_contract::migration_assertion::BindingId;
 use type_bridge_contract::query_plan::{Expr, Operation, Pattern, Stage, WriteReturns};
 use type_bridge_contract::query_plan::{InputRow, QueryOperand, QueryOutput, QueryPattern};
 use type_bridge_contract::temporal::{CanonicalDateTimeTz, CanonicalDuration, TimeZoneDesignator};
-use type_bridge_contract::value::{CanonicalDouble, CanonicalString, CanonicalValue, ValueTypeTag};
+use type_bridge_contract::value::{
+    CanonicalDouble, CanonicalString, CanonicalValue, CanonicalVector, ValueTypeTag,
+};
 
 pub(crate) struct BatchDraft {
     pub(crate) draft: PlanDraft,
@@ -145,5 +147,6 @@ pub(crate) fn canonical(value: GivenValue) -> Result<Option<CanonicalValue>, Dia
             nanos / 1_000_000_000,
             (nanos % 1_000_000_000) as u32,
         )?),
+        GivenValue::Vector(elements) => CanonicalValue::Vector(CanonicalVector::new(elements)?),
     }))
 }

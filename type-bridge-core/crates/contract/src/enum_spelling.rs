@@ -164,28 +164,47 @@ pub fn normalize_spelling(value: &str, folded: bool) -> std::borrow::Cow<'_, str
 /// makes the parser trim surrounding whitespace and ignore ASCII case
 /// (canonical spellings and aliases must then be lowercase); a rejected
 /// spelling is still reported exactly as given.
+///
+/// For a parameterised value type, `family Variant => parser` adds a
+/// parser returning `Option<Self>` after the fixed spellings. `ACCEPTED`
+/// lists only the fixed spellings and `scalar_spelling` returns `None`
+/// for the family in place of the closed enum's `spelling` method.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! enum_spellings {
+    (@spelling { $($spelling:literal => $variant:ident),+ }) => {
+        /// The canonical spelling of this value.
+        #[must_use]
+        pub const fn spelling(self) -> &'static str {
+            match self {
+                $(Self::$variant => $spelling,)+
+            }
+        }
+    };
+    (@spelling { $($spelling:literal => $variant:ident),+ }, $family:ident) => {
+        /// The canonical scalar spelling, or none for a parameterised type.
+        #[must_use]
+        pub const fn scalar_spelling(self) -> Option<&'static str> {
+            match self {
+                $(Self::$variant => Some($spelling),)+
+                Self::$family { .. } => None,
+            }
+        }
+    };
     (
         @impl $ty:ty, $kind:literal, $folded:literal,
         canonical { $($spelling:literal => $variant:ident),+ }
         $(, aliases { $($alias:literal => $alias_variant:ident),+ })?
+        $(, family $family:ident => $parse:expr)?
     ) => {
         impl $ty {
             /// Stable enum kind name used in `unknown_enum_value` details.
             pub const KIND: &'static str = $kind;
-            /// Every accepted spelling: canonical spellings, then aliases.
+            /// Every fixed spelling: canonical spellings, then aliases.
             pub const ACCEPTED: &'static [&'static str] =
                 &[$($spelling,)+ $($($alias,)+)?];
 
-            /// The canonical spelling of this value.
-            #[must_use]
-            pub const fn spelling(self) -> &'static str {
-                match self {
-                    $(Self::$variant => $spelling,)+
-                }
-            }
+            $crate::enum_spellings!(@spelling { $($spelling => $variant),+ } $(, $family)?);
         }
 
         impl ::core::str::FromStr for $ty {
@@ -195,11 +214,16 @@ macro_rules! enum_spellings {
                 match $crate::enum_spelling::normalize_spelling(value, $folded).as_ref() {
                     $($spelling => Ok(Self::$variant),)+
                     $($($alias => Ok(Self::$alias_variant),)+)?
-                    _ => Err($crate::enum_spelling::UnknownEnumValue::new(
-                        $kind,
-                        value,
-                        Self::ACCEPTED,
-                    )),
+                    _ => {
+                        $(if let Some(parsed) = ($parse)(value) {
+                            return Ok(parsed);
+                        })?
+                        Err($crate::enum_spelling::UnknownEnumValue::new(
+                            $kind,
+                            value,
+                            Self::ACCEPTED,
+                        ))
+                    }
                 }
             }
         }
@@ -218,12 +242,14 @@ macro_rules! enum_spellings {
     (
         $ty:ty, $kind:literal,
         canonical { $($spelling:literal => $variant:ident),+ $(,)? }
-        $(, aliases { $($alias:literal => $alias_variant:ident),+ $(,)? })? $(,)?
+        $(, aliases { $($alias:literal => $alias_variant:ident),+ $(,)? })?
+        $(, family $family:ident => $parse:expr)? $(,)?
     ) => {
         $crate::enum_spellings!(
             @impl $ty, $kind, false,
             canonical { $($spelling => $variant),+ }
             $(, aliases { $($alias => $alias_variant),+ })?
+            $(, family $family => $parse)?
         );
     };
 }

@@ -1001,6 +1001,7 @@ fn encoded_scalar(value: &CanonicalValue) -> Result<EncodedScalar> {
         CanonicalValue::Duration(value) => EncodedScalar::Duration(
             Duration::try_new(value.to_string()).map_err(hydration_scalar_error)?,
         ),
+        CanonicalValue::Vector(_) => return Err(crate::query::vector_unsupported()),
     };
     Ok(mapped)
 }

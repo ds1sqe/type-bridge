@@ -214,10 +214,13 @@ fn assert_projection_contract(projection: &RuntimeProjection, package: &Generate
         .models()
         .values()
         .filter_map(|model| model.declaration().value_type())
-        .map(|value| value.as_str())
+        .map(|value| value.as_str().into_owned())
         .collect::<BTreeSet<_>>();
     assert_eq!(
-        scalar_domains,
+        scalar_domains
+            .iter()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>(),
         BTreeSet::from([
             "boolean",
             "date",

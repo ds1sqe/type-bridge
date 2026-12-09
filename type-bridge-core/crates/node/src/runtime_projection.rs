@@ -6334,6 +6334,7 @@ fn attribute_json_value(value: &AttributeValue) -> Value {
         AttributeValue::Long(value) => serde_json::json!(value),
         AttributeValue::Double(value) => serde_json::json!(value),
         AttributeValue::Boolean(value) => serde_json::json!(value),
+        AttributeValue::Vector(elements) => serde_json::json!(elements),
     }
 }
 
@@ -6478,7 +6479,7 @@ fn write_canonical_duration(
 
 fn write_projected_scalar(output: &mut FallibleJsonWriter, value: &CanonicalValue) -> fmt::Result {
     output.write_str("{\"valueType\":")?;
-    write_json_string(output, value.value_type().as_str())?;
+    write_json_string(output, &value.value_type().as_str())?;
     output.write_str(",\"value\":")?;
     match value {
         CanonicalValue::String(value) => write_json_string(output, value.as_str())?,
@@ -6521,6 +6522,16 @@ fn write_projected_scalar(output: &mut FallibleJsonWriter, value: &CanonicalValu
             output.write_char('"')?;
             write_canonical_duration(output, *value)?;
             output.write_char('"')?;
+        }
+        CanonicalValue::Vector(value) => {
+            output.write_char('[')?;
+            for (index, element) in value.elements().enumerate() {
+                if index != 0 {
+                    output.write_char(',')?;
+                }
+                write!(output, "{}", f64::from(element))?;
+            }
+            output.write_char(']')?;
         }
     }
     output.write_char('}')
@@ -6897,6 +6908,7 @@ fn canonical_struct_scalar(value: &AttributeValue) -> napi::Result<CanonicalValu
             .parse::<CanonicalDuration>()
             .map(CanonicalValue::Duration)
             .map_err(diagnostic_error),
+        AttributeValue::Vector(_) => Err(crate::plan_runtime::vector_unsupported()),
     }
 }
 
@@ -6949,6 +6961,7 @@ fn canonical_struct_attribute(value: &CanonicalValue) -> AttributeValue {
         }
         CanonicalValue::Decimal(value) => AttributeValue::Decimal(value.as_str().to_owned()),
         CanonicalValue::Duration(value) => AttributeValue::Duration(value.to_string()),
+        CanonicalValue::Vector(value) => AttributeValue::Vector(value.elements().collect()),
     }
 }
 
@@ -7440,6 +7453,7 @@ fn scalar_to_attribute(wire: &ScalarWire, expected: ValueType) -> napi::Result<A
         ValueType::Duration => {
             canonical_temporal::<CanonicalDuration>(text()?, AttributeValue::Duration)
         }
+        ValueType::Vector { .. } => Err(crate::plan_runtime::vector_unsupported()),
     }
 }
 
@@ -7549,18 +7563,8 @@ fn attribute_to_scalar(value: &AttributeValue, expected: ValueType) -> napi::Res
     Ok(ScalarWire { value_type, value })
 }
 
-const fn value_type_tag(value: ValueType) -> ValueTypeTag {
-    match value {
-        ValueType::String => ValueTypeTag::String,
-        ValueType::Long => ValueTypeTag::Long,
-        ValueType::Double => ValueTypeTag::Double,
-        ValueType::Boolean => ValueTypeTag::Boolean,
-        ValueType::Date => ValueTypeTag::Date,
-        ValueType::DateTime => ValueTypeTag::DateTime,
-        ValueType::DateTimeTz => ValueTypeTag::DateTimeTz,
-        ValueType::Decimal => ValueTypeTag::Decimal,
-        ValueType::Duration => ValueTypeTag::Duration,
-    }
+fn value_type_tag(value: ValueType) -> ValueTypeTag {
+    value.into()
 }
 
 fn descriptor_cardinality(descriptor: &OwnedAttributeDescriptor) -> (u32, Option<u32>) {

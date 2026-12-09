@@ -153,6 +153,7 @@ fn value_bytes(value: &GivenValue) -> usize {
             local, named_zone, ..
         } => local.len() + named_zone.as_ref().map_or(0, String::len) + 4,
         GivenValue::Duration { .. } => 16,
+        GivenValue::Vector(elements) => 4 * elements.len(),
     }
 }
 

@@ -805,14 +805,15 @@ impl PyValidatedMatchAttributeHandle {
         Ok(self.proof.attribute(self.path)?.values().len())
     }
 
-    fn value_type(&self, index: usize) -> PyResult<&'static str> {
+    fn value_type(&self, index: usize) -> PyResult<String> {
         Ok(self
             .proof
             .attribute(self.path)?
             .values()
             .get(index)
             .ok_or_else(|| index_error("attribute value", index))?
-            .value_type_name())
+            .value_type_name()
+            .into_owned())
     }
 
     fn value(&self, py: Python<'_>, index: usize) -> PyResult<Py<PyAny>> {
@@ -923,6 +924,7 @@ fn attribute_value_to_py(py: Python<'_>, value: &AttributeValue) -> PyResult<Py<
         AttributeValue::Long(value) => pythonize(py, value),
         AttributeValue::Double(value) => pythonize(py, value),
         AttributeValue::Boolean(value) => pythonize(py, value),
+        AttributeValue::Vector(_) => return Err(crate::plan_runtime::vector_unsupported()),
     }
     .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
     Ok(value.unbind())

@@ -2727,6 +2727,12 @@ impl NodeValidatedMatchResultHandle {
             type_bridge_orm::AttributeValue::DateTimeTZ(value) => ("datetime_tz", json!(value)),
             type_bridge_orm::AttributeValue::Decimal(value) => ("decimal", json!(value)),
             type_bridge_orm::AttributeValue::Duration(value) => ("duration", json!(value)),
+            type_bridge_orm::AttributeValue::Vector(_) => {
+                return Err(result_decode_error(
+                    ErrorCode::VECTOR_VALUE_UNSUPPORTED,
+                    "the TypeScript SDK has no vector value yet",
+                ));
+            }
         };
         serde_json::to_string(&json!({ "valueType": value_type, "value": value })).map_err(
             |error| {
@@ -2770,6 +2776,9 @@ impl NodeValidatedMatchResultHandle {
                     }
                     type_bridge_orm::AttributeValue::Decimal(value) => ("decimal", json!(value)),
                     type_bridge_orm::AttributeValue::Duration(value) => ("duration", json!(value)),
+                    type_bridge_orm::AttributeValue::Vector(_) => {
+                        unreachable!("generated packages refuse vector values")
+                    }
                 };
                 json!({ "valueType": value_type, "value": value })
             })

@@ -2807,7 +2807,7 @@ fn validate_written_players(
                         name == field
                             && crate::value::AttributeValue::from_json(
                                 actual,
-                                value.value_type_name(),
+                                &value.value_type_name(),
                             )
                             .as_ref()
                             .is_some_and(|actual| {

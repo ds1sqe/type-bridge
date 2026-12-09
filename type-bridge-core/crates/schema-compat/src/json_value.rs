@@ -88,6 +88,10 @@ pub fn print_json_value(value: &CanonicalValue) -> String {
         CanonicalValue::DateTime(value) => quoted(&fetch_datetime(*value)),
         CanonicalValue::DateTimeTz(value) => quoted(&fetch_datetime_tz(value)),
         CanonicalValue::Duration(value) => quoted(&fetch_duration(*value)),
+        CanonicalValue::Vector(value) => {
+            serde_json::to_string(&value.elements().map(f64::from).collect::<Vec<_>>())
+                .expect("finite vector elements serialize to JSON")
+        }
     }
 }
 

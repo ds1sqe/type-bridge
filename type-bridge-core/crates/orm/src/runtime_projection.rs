@@ -17,7 +17,7 @@ use type_bridge_contract::sdk_diagnostic::{
 };
 use type_bridge_contract::temporal::{CanonicalDate, CanonicalDateTime, CanonicalDuration};
 use type_bridge_contract::value::{
-    CanonicalDouble, CanonicalString, CanonicalValue, Cardinality, DecimalValue,
+    CanonicalDouble, CanonicalString, CanonicalValue, CanonicalVector, Cardinality, DecimalValue,
 };
 
 use crate::_attribute::ValueType;
@@ -719,6 +719,9 @@ pub(crate) fn canonical_attribute_value(
             .parse::<CanonicalDuration>()
             .map(CanonicalValue::Duration)
             .map_err(|_| ErrorCode::WRONG_SCALAR_DOMAIN),
+        AttributeValue::Vector(elements) => CanonicalVector::new(elements.iter().copied())
+            .map(CanonicalValue::Vector)
+            .map_err(|_| ErrorCode::WRONG_SCALAR_DOMAIN),
     }
 }
 
@@ -735,6 +738,7 @@ pub(crate) fn attribute_value_from_canonical(value: &CanonicalValue) -> Attribut
         ),
         CanonicalValue::Decimal(value) => AttributeValue::Decimal(value.as_str().to_owned()),
         CanonicalValue::Duration(value) => AttributeValue::Duration(value.to_string()),
+        CanonicalValue::Vector(value) => AttributeValue::Vector(value.elements().collect()),
     }
 }
 
@@ -782,7 +786,7 @@ fn decode_role_player_attributes(
             value => std::slice::from_ref(value),
         };
         for value in values {
-            let value = AttributeValue::from_json(value, descriptor.value_type.as_str())
+            let value = AttributeValue::from_json(value, &descriptor.value_type.as_str())
                 .ok_or_else(|| OrmError::Hydration {
                     type_name: id.label().as_str().to_owned(),
                     message: "role-player attribute has the wrong provider value type".into(),

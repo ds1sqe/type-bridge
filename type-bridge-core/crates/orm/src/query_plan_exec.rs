@@ -1464,6 +1464,9 @@ fn inline_placeholder(domain: ValueTypeTag) -> Result<CanonicalValue, Diagnostic
         ValueTypeTag::DateTimeTz => CanonicalValue::DateTimeTz("1970-01-01T00:00:00Z".parse()?),
         ValueTypeTag::Decimal => CanonicalValue::Decimal(DecimalValue::new("0dec")?),
         ValueTypeTag::Duration => CanonicalValue::Duration("P0D".parse()?),
+        ValueTypeTag::Vector { length } => CanonicalValue::Vector(
+            type_bridge_contract::value::CanonicalVector::new(vec![0.0; usize::from(length)])?,
+        ),
     })
 }
 
@@ -1821,6 +1824,7 @@ pub(crate) fn scalar_json(
         | AttributeValue::DateTimeTZ(value)
         | AttributeValue::Decimal(value)
         | AttributeValue::Duration(value) => value.into(),
+        AttributeValue::Vector(elements) => serde_json::json!(elements),
     })
 }
 

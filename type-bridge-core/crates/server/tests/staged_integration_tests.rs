@@ -5826,3 +5826,148 @@ async fn step_optional_columns_answer_absent_rows_on_every_target() {
 
 #[path = "support/step_family_live.rs"]
 mod step_family_live;
+
+/// Coke's embedding, on the direct route and over the proxy: a plan writes
+/// `[0.9, 0.1, 0.0, 0.0]` as a `given` input and reads back the same float32
+/// bits; a plan matching the stored value as a literal finds Coke; a
+/// length-3 embedding is a different value type and is refused when the
+/// plan is built, before anything is sent (TypeDB would answer `DVL15`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB 3.16 (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn coke_embedding_reads_back_with_the_same_bits_on_both_routes() {
+    use type_bridge_contract::migration_assertion::ValueComparator;
+    use type_bridge_contract::query_plan::{PlanBuilder, QueryOperand, Site};
+    use type_bridge_contract::schema::{DocumentId, OwnsFactId};
+    use type_bridge_contract::value::CanonicalVector;
+    use type_bridge_orm::session::staged::TransactionKind;
+    use type_bridge_schema::{SchemaDocumentSet, normalize_documents};
+
+    const SOURCE: &str = r#"format: typebridge.schema/v2
+attributes:
+  name: { value: string }
+  embedding: { value: 'vector(4, "float32")' }
+entities:
+  item:
+    owns: { name: { key: true }, embedding: {} }
+"#;
+    const SCHEMA_TYPEQL: &str = r#"define
+attribute name, value string;
+attribute embedding, value vector(4, "float32") @index(hnsw:cosine);
+entity item, owns name @key, owns embedding @card(0..1);"#;
+    let documents =
+        SchemaDocumentSet::parse([(DocumentId::new("shop.yaml").unwrap(), SOURCE)]).unwrap();
+    let declared = normalize_documents(&documents).unwrap();
+    let embedding = |elements: &[f32]| {
+        CanonicalValue::Vector(CanonicalVector::new(elements.iter().copied()).unwrap())
+    };
+    let coke_embedding = embedding(&[0.9, 0.1, 0.0, 0.0]);
+    // Coke, its name bound as an input: `match $item isa! item, has name
+    // $item_name; $item_name == "Coke";`.
+    let coke = |plan: &mut PlanBuilder| {
+        let item = plan.exact(shop::entity("item"));
+        let name = plan.field(item, shop::attribute("name"));
+        let coke = plan.bind_value(Site::new(item, "name"), text("Coke").unwrap());
+        plan.compare(shop::value(name), ValueComparator::Equal, coke);
+        item
+    };
+    let owns_embedding =
+        OwnsFactId::new(shop::entity("item"), shop::attribute("embedding")).unwrap();
+    let write = |value: CanonicalValue, semantics| {
+        let mut plan = PlanBuilder::new();
+        let item = coke(&mut plan);
+        let value = plan.bind_value(Site::new(item, "embedding"), value);
+        plan.update(item, owns_embedding.clone(), value);
+        plan.build(&declared, semantics)
+    };
+
+    for proxied in [false, true] {
+        let name = staged_live::database_name("embedding");
+        let db = staged_live::connect(&name).await;
+        db.create_database().await.unwrap();
+        db.execute_raw(SCHEMA_TYPEQL, TxType::Schema).await.unwrap();
+        db.execute_raw(
+            r#"insert $p isa item, has name "Pen"; $c isa item, has name "Coke";"#,
+            TxType::Write,
+        )
+        .await
+        .unwrap();
+        let proxy = staged_live::proxy_with(
+            &name,
+            LivePolicy::default(),
+            true,
+            declared.clone(),
+            &format!("server-live-{name}"),
+        )
+        .await;
+        let route = |kind| {
+            let options = TransactionOptions::default().with_kind(kind);
+            if proxied {
+                proxy.transaction(options)
+            } else {
+                db.transaction(options)
+            }
+        };
+
+        let mut tx = route(TransactionKind::Write);
+        tx.stage_plan(&write(coke_embedding.clone(), proxy.semantics.clone()).unwrap())
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut plan = PlanBuilder::new();
+        let item = coke(&mut plan);
+        let stored = plan.field(item, shop::attribute("embedding"));
+        plan.returning(vec![stored]);
+        let read_back = plan.build(&declared, proxy.semantics.clone()).unwrap();
+        let mut tx = route(TransactionKind::Read);
+        let answer = tx.stage_plan(&read_back).unwrap();
+        tx.commit().await.unwrap();
+        let rows = answer
+            .get()
+            .unwrap()
+            .optional_scalar_rows(&read_back)
+            .unwrap();
+        // CanonicalVector compares float32 bits.
+        assert_eq!(
+            rows,
+            [vec![Some(coke_embedding.clone())]],
+            "proxied: {proxied}"
+        );
+
+        // The stored value matched as a literal finds Coke and not Pen.
+        let mut plan = PlanBuilder::new();
+        let item = plan.exact(shop::entity("item"));
+        let stored = plan.field(item, shop::attribute("embedding"));
+        plan.compare(
+            shop::value(stored),
+            ValueComparator::Equal,
+            QueryOperand::Literal {
+                value: coke_embedding.clone(),
+            },
+        );
+        let name = plan.field(item, shop::attribute("name"));
+        plan.returning(vec![name]);
+        let by_value = plan.build(&declared, proxy.semantics.clone()).unwrap();
+        let mut tx = route(TransactionKind::Read);
+        let answer = tx.stage_plan(&by_value).unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            answer
+                .get()
+                .unwrap()
+                .optional_scalar_rows(&by_value)
+                .unwrap(),
+            [vec![text("Coke")]],
+            "proxied: {proxied}"
+        );
+
+        // A length-3 embedding is another value type: refused at build.
+        let error = write(embedding(&[0.9, 0.1, 0.0]), proxy.semantics.clone()).unwrap_err();
+        assert_eq!(
+            error.code().as_str(),
+            "query_plan_write_value_type",
+            "{error:?}"
+        );
+        drop(proxy);
+        drop_database(db).await;
+    }
+}

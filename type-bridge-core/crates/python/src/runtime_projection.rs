@@ -5660,6 +5660,7 @@ impl ProjectedScalarHydration {
                     .map(Bound::unbind)
             }
             CanonicalValue::Duration(value) => self.duration_from_canonical(py, *value),
+            CanonicalValue::Vector(_) => Err(crate::plan_runtime::vector_unsupported()),
         }
     }
 
@@ -8474,6 +8475,7 @@ fn attribute_value_from_py(
             python_decimal_fixed_text(value).map(AttributeValue::Decimal)
         }
         ValueType::Duration => canonical_duration_from_py(py, value).map(AttributeValue::Duration),
+        ValueType::Vector { .. } => Err(crate::plan_runtime::vector_unsupported()),
     }
 }
 
@@ -8554,6 +8556,7 @@ fn canonical_projected_value_from_py_at(
         ValueType::Duration => canonical_projected_duration(py, value, hydration)
             .map(CanonicalValue::Duration)
             .map_err(|_| wrong()),
+        ValueType::Vector { .. } => Err(crate::plan_runtime::vector_unsupported()),
     }
 }
 
@@ -9142,6 +9145,7 @@ fn attribute_value_to_py(
                 .map(Bound::unbind)
         }
         AttributeValue::Duration(value) => duration_to_py(py, value),
+        AttributeValue::Vector(_) => Err(crate::plan_runtime::vector_unsupported()),
     }
 }
 
@@ -9162,6 +9166,7 @@ fn canonical_struct_value_to_py(
         ),
         CanonicalValue::Decimal(value) => AttributeValue::Decimal(value.to_string()),
         CanonicalValue::Duration(value) => AttributeValue::Duration(value.to_string()),
+        CanonicalValue::Vector(value) => AttributeValue::Vector(value.elements().collect()),
     };
     attribute_value_to_py(py, &value, named_zone_marker)
 }
@@ -9196,6 +9201,7 @@ fn canonical_struct_scalar(value: AttributeValue) -> PyResult<CanonicalValue> {
             .parse::<CanonicalDuration>()
             .map(CanonicalValue::Duration)
             .map_err(py_diagnostic),
+        AttributeValue::Vector(_) => Err(crate::plan_runtime::vector_unsupported()),
     }
 }
 

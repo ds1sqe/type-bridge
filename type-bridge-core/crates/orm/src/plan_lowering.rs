@@ -60,16 +60,8 @@ pub(crate) fn given_rows_spec(
 ) -> Result<crate::session::backend::GivenRowsSpec, Diagnostic> {
     let variables = inputs
         .iter()
-        .map(|column| {
-            if given_type_keyword(column.value_type()).is_none() {
-                return Err(Diagnostic::new(
-                    ErrorCode::QUERY_GIVEN_VALUE_UNSUPPORTED,
-                    "this input value type has no proven given transport",
-                ));
-            }
-            Ok(column.public_name().as_str().to_owned())
-        })
-        .collect::<Result<Vec<_>, Diagnostic>>()?;
+        .map(|column| column.public_name().as_str().to_owned())
+        .collect();
     let rows = rows
         .iter()
         .map(|row| {
@@ -88,26 +80,6 @@ pub(crate) fn given_rows_spec(
         })
         .collect::<Result<Vec<_>, Diagnostic>>()?;
     Ok(crate::session::backend::GivenRowsSpec { variables, rows })
-}
-
-const fn given_type_keyword(
-    tag: type_bridge_contract::value::ValueTypeTag,
-) -> Option<&'static str> {
-    use type_bridge_contract::value::ValueTypeTag;
-    match tag {
-        ValueTypeTag::Boolean => Some("boolean"),
-        ValueTypeTag::Long => Some("integer"),
-        ValueTypeTag::Double => Some("double"),
-        ValueTypeTag::String => Some("string"),
-        ValueTypeTag::Date => Some("date"),
-        ValueTypeTag::DateTime => Some("datetime"),
-        ValueTypeTag::DateTimeTz => Some("datetime-tz"),
-        ValueTypeTag::Decimal => Some("decimal"),
-        // Provider-domain durations cross `given` as exact components after
-        // shared temporal preflight has rejected negative or overflowing
-        // values.
-        ValueTypeTag::Duration => Some("duration"),
-    }
 }
 
 fn given_value(
@@ -147,6 +119,7 @@ fn given_value(
                 nanos,
             })
         }
+        CanonicalValue::Vector(value) => Some(GivenValue::Vector(value.elements().collect())),
     }
 }
 

@@ -223,7 +223,7 @@ impl InstalledPackage {
                 .ok_or_else(step_cell_shape)?;
             let cell = items.next().ok_or_else(step_cell_shape)?;
             let value = step_member(py, cell, token.multiplicity(), |scalar| {
-                self.step_scalar(py, scalar, domain.as_str(), class)
+                self.step_scalar(py, scalar, &domain.as_str(), class)
             })?;
             values.set_item(token.target_name().as_str(), value)
         };

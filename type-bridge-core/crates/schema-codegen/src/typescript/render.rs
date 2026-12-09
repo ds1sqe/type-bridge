@@ -954,7 +954,8 @@ fn step_kind(tag: ValueTypeTag) -> &'static str {
     if tag == ValueTypeTag::Long {
         "integer"
     } else {
-        tag.as_str()
+        tag.scalar_spelling()
+            .unwrap_or_else(|| unreachable!("vector values are refused before rendering"))
     }
 }
 
@@ -969,6 +970,7 @@ fn scalar_domain_name(tag: ValueTypeTag) -> &'static str {
         ValueTypeTag::DateTimeTz => "DateTimeTz",
         ValueTypeTag::Decimal => "Decimal",
         ValueTypeTag::Duration => "Duration",
+        ValueTypeTag::Vector { .. } => unreachable!("vector values are refused before rendering"),
     }
 }
 
@@ -983,6 +985,7 @@ fn scalar_domain_function_name(tag: ValueTypeTag) -> &'static str {
         ValueTypeTag::DateTimeTz => "dateTimeTz",
         ValueTypeTag::Decimal => "decimal",
         ValueTypeTag::Duration => "duration",
+        ValueTypeTag::Vector { .. } => unreachable!("vector values are refused before rendering"),
     }
 }
 
@@ -1248,6 +1251,7 @@ fn scalar_type(tag: ValueTypeTag) -> &'static str {
         ValueTypeTag::Boolean => "boolean",
         ValueTypeTag::Date | ValueTypeTag::DateTime | ValueTypeTag::DateTimeTz => "Date",
         ValueTypeTag::Decimal | ValueTypeTag::Duration => "string",
+        ValueTypeTag::Vector { .. } => unreachable!("vector values are refused before rendering"),
     }
 }
 

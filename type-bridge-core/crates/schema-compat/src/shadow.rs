@@ -742,7 +742,7 @@ fn project_v2(schema: &ResolvedSchema) -> SchemaProjection {
                 .contains_key(&AnnotationKindId::Independent);
             let value_type = resolved
                 .value_type()
-                .map(|value| v2_value_type(value.value_type()).to_owned());
+                .map(|value| v2_value_type(value.value_type()).into_owned());
             insert_v2_doc_meta(
                 &mut documentation_and_metadata,
                 format!("type {}", id.label().as_str()),
@@ -1309,7 +1309,7 @@ fn project_v2_function(function: &type_bridge_contract::schema::FunctionFact) ->
 
 fn type_reference(reference: &TypeReference) -> String {
     match reference {
-        TypeReference::Value(value) => v2_value_type(*value).to_owned(),
+        TypeReference::Value(value) => v2_value_type(*value).into_owned(),
         TypeReference::Schema(label) => label.as_str().to_owned(),
     }
 }
@@ -1345,8 +1345,8 @@ fn normalize_v1_value_type(value: &str) -> Option<String> {
     Some(normalized.to_owned())
 }
 
-const fn v2_value_type(value: ValueTypeTag) -> &'static str {
-    match value {
+fn v2_value_type(value: ValueTypeTag) -> std::borrow::Cow<'static, str> {
+    let token = match value {
         ValueTypeTag::String => "string",
         ValueTypeTag::Long => "integer",
         ValueTypeTag::Double => "double",
@@ -1356,5 +1356,7 @@ const fn v2_value_type(value: ValueTypeTag) -> &'static str {
         ValueTypeTag::DateTimeTz => "datetime-tz",
         ValueTypeTag::Decimal => "decimal",
         ValueTypeTag::Duration => "duration",
-    }
+        ValueTypeTag::Vector { .. } => return value.as_str(),
+    };
+    token.into()
 }

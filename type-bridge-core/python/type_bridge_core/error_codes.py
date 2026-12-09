@@ -2211,6 +2211,7 @@ type ErrorCode = Literal[
     "values_annotation_member_limit_exceeded",
     "values_constraint_violation",
     "values_violation",
+    "vector_value_unsupported",
     "window_overflow",
     "workspace_adopted_genesis_not_regular",
     "workspace_adopted_genesis_not_utf8",

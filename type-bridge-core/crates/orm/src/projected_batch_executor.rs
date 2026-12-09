@@ -989,7 +989,7 @@ fn compile_field_routes(
         .filter(|field| field.multiplicity().collection_mode().is_unordered())
         .enumerate()
     {
-        field_typeql_type(installed, field.token())?;
+        require_field_domain(installed, field.token())?;
         routes.push(FieldRoute {
             field: field.token().clone(),
             variable: format!("field-{index}"),
@@ -1179,7 +1179,7 @@ fn compile_reference_routes(
         let key_variable = match &key {
             ReferenceRouteKey::Iid(_, _) => None,
             ReferenceRouteKey::Key(_, _, field) => {
-                field_typeql_type(installed, field)?;
+                require_field_domain(installed, field)?;
                 Some(format!("reference-key-{index}"))
             }
         };
@@ -2536,12 +2536,12 @@ pub(crate) fn given_rows_bytes(
     Ok(writer.0)
 }
 
-fn field_typeql_type(
+fn require_field_domain(
     installed: &InstalledRuntimeProjection,
     field: &OwnsFactId,
-) -> std::result::Result<&'static str, SdkExecutionDiagnostic> {
+) -> std::result::Result<(), SdkExecutionDiagnostic> {
     let attribute = attribute_type(field);
-    let tag = installed
+    installed
         .projection()
         .models()
         .get(&attribute)
@@ -2554,17 +2554,7 @@ fn field_typeql_type(
                 field,
             )
         })?;
-    Ok(match tag {
-        ValueTypeTag::String => "string",
-        ValueTypeTag::Long => "integer",
-        ValueTypeTag::Double => "double",
-        ValueTypeTag::Boolean => "boolean",
-        ValueTypeTag::Date => "date",
-        ValueTypeTag::DateTime => "datetime",
-        ValueTypeTag::DateTimeTz => "datetime-tz",
-        ValueTypeTag::Decimal => "decimal",
-        ValueTypeTag::Duration => "duration",
-    })
+    Ok(())
 }
 
 fn given_from_canonical(
@@ -2630,6 +2620,7 @@ fn given_from_canonical(
                 nanos,
             }
         }
+        CanonicalValue::Vector(value) => GivenValue::Vector(value.elements().collect()),
     })
 }
 

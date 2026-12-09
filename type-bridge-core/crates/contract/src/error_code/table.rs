@@ -2490,6 +2490,7 @@ codes! {
     VALUES_ANNOTATION_MEMBER_LIMIT_EXCEEDED = "values_annotation_member_limit_exceeded", ResourceLimit, "Values annotation member limit exceeded";
     VALUES_CONSTRAINT_VIOLATION = "values_constraint_violation", InvalidInput, "The canonical scalar is absent from the projected allowed values";
     VALUES_VIOLATION = "values_violation", InvalidInput, "Values violation";
+    VECTOR_VALUE_UNSUPPORTED = "vector_value_unsupported", UnsupportedCapability, "this SDK has no vector value yet";
     WINDOW_OVERFLOW = "window_overflow", InvalidPlan, "window offset plus limit exceeds the canonical unsigned range";
     WORKSPACE_ADOPTED_GENESIS_NOT_REGULAR = "workspace_adopted_genesis_not_regular", Integrity, "adopted-genesis artifact must be a regular file";
     WORKSPACE_ADOPTED_GENESIS_NOT_UTF8 = "workspace_adopted_genesis_not_utf8", InvalidContract, "adopted-genesis artifact is not valid UTF-8";

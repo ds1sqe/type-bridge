@@ -229,7 +229,8 @@ pub(crate) fn check_projected_attribute_value_ranges(
         | CanonicalValue::Date(_)
         | CanonicalValue::DateTime(_)
         | CanonicalValue::DateTimeTz(_)
-        | CanonicalValue::Duration(_) => Ok(()),
+        | CanonicalValue::Duration(_)
+        | CanonicalValue::Vector(_) => Ok(()),
     }
 }
 

@@ -183,7 +183,7 @@ fn validate_reduction_rows(
                 for ((value, value_type), group) in
                     values.iter().zip(&field_value_types).zip(groups)
                 {
-                    if value_type != value.value_type_name() || !safe_value(value) {
+                    if *value_type != value.value_type_name() || !safe_value(value) {
                         return Err(result_error(
                             ErrorCode::FIELD_TUPLE_REDUCTION_GROUP_VALUE_TYPE,
                             "tuple-field-grouped reduction value does not fit its projected field",
@@ -292,7 +292,7 @@ fn reduction_group_field_value_type(
     descriptor_attributes(&descriptor)
         .iter()
         .find(|field| field.field_name == group.field.name)
-        .map(|field| field.value_type.as_str().to_owned())
+        .map(|field| field.value_type.as_str().into_owned())
         .ok_or_else(|| {
             result_error(
                 ErrorCode::FIELD_REDUCTION_FIELD_MISSING,
@@ -322,6 +322,13 @@ fn reduction_group_value_key(value: &AttributeValue) -> Result<String, MatchErro
         AttributeValue::DateTimeTZ(value) => format!("datetime-tz:{value}"),
         AttributeValue::Decimal(value) => format!("decimal:{value}"),
         AttributeValue::Duration(value) => format!("duration:{value}"),
+        AttributeValue::Vector(elements) => format!(
+            "vector:{}",
+            elements
+                .iter()
+                .map(|element| format!("{:08x}", element.to_bits()))
+                .collect::<String>()
+        ),
     })
 }
 
@@ -1105,6 +1112,7 @@ pub(crate) fn released_attribute_value(value: &ModelValue) -> Result<AttributeVa
             }
             CanonicalValue::Decimal(value) => AttributeValue::Decimal(value.to_string()),
             CanonicalValue::Duration(value) => AttributeValue::Duration(value.to_string()),
+            CanonicalValue::Vector(value) => AttributeValue::Vector(value.elements().collect()),
         }
     } else {
         let text = value.released_text().ok_or_else(|| {
@@ -1511,6 +1519,7 @@ fn safe_value(value: &AttributeValue) -> bool {
         AttributeValue::DateTimeTZ(value) => parse_datetime(value, true).is_some(),
         AttributeValue::Decimal(value) => parse_decimal(value).is_some(),
         AttributeValue::Duration(value) => parse_duration(value).is_some(),
+        AttributeValue::Vector(elements) => elements.iter().all(|element| element.is_finite()),
         AttributeValue::String(_) | AttributeValue::Long(_) | AttributeValue::Boolean(_) => true,
     }
 }
@@ -1802,6 +1811,7 @@ fn attribute_value_bytes(value: &AttributeValue) -> usize {
         | AttributeValue::Duration(value) => value.len(),
         AttributeValue::Long(_) | AttributeValue::Double(_) => std::mem::size_of::<u64>(),
         AttributeValue::Boolean(_) => 1,
+        AttributeValue::Vector(elements) => std::mem::size_of_val(elements.as_slice()),
     }
 }
 
