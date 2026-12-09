@@ -744,6 +744,8 @@ pub fn c_model_suffixes(kind: TypeKind) -> impl Iterator<Item = String> {
                 "at",
                 "collect_at",
                 "exact",
+                "values_from_json",
+                "view_to_json",
             ],
         ],
         _ => &[],

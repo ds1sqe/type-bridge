@@ -1,0 +1,119 @@
+/* The shop's Coke from a supplier feed's JSON to a stored item and back,
+ * through the generated C step layer. The feed is what TypeDB's
+ * fetch { $x.* } prints for the item, without the many-valued tag the
+ * other SDKs' stories carry: C's values struct holds single values only. */
+#include <shop/models.h>
+#include "step_checks.h"
+
+static const char FEED[] =
+    "{\"in-stock\":true,\"made-on\":\"2026-12-09\",\"name\":\"Coke\",\"price\":\"1.25dec\","
+    "\"shelf-life\":\"P1Y2M3DT4H5M6.789000000S\",\"size\":\"small\","
+    "\"sold-at\":\"2026-12-09T10:15:30.123456789+09:00\",\"stock\":19,"
+    "\"stocked-at\":\"2026-12-09T10:15:30.123456789\",\"weight\":0.5}";
+static const char LOWERCASE_FEED[] =
+    "{\"in-stock\":true,\"made-on\":\"2026-12-09\",\"name\":\"coke\",\"price\":\"1.25dec\","
+    "\"shelf-life\":\"P1Y2M3DT4H5M6.789000000S\",\"size\":\"small\","
+    "\"sold-at\":\"2026-12-09T10:15:30.123456789+09:00\",\"stock\":19,"
+    "\"stocked-at\":\"2026-12-09T10:15:30.123456789\",\"weight\":0.5}";
+
+int main(int argc, char **argv) {
+  int failed = 1;
+  type_bridge_execution_diagnostics_t *diagnostics = NULL;
+  type_bridge_runtime_t *runtime = NULL;
+  type_bridge_schema_package_t *package = NULL;
+  type_bridge_database_t *database = NULL;
+  type_bridge_plan_builder_t *p = NULL;
+  type_bridge_record_json_t *record = NULL;
+  type_bridge_rows_result_t *stored = NULL, *again = NULL, *counted = NULL;
+  type_bridge_canonical_bytes_t *printed = NULL;
+  type_bridge_runtime_config_v1_t runtime_config;
+  type_bridge_database_config_t config;
+  shop_item_values_t coke;
+  shop_item_handle_t item;
+  tb_step_t step;
+  const shop_item_plan_view_t *coke_read = NULL, *answered = NULL;
+  type_bridge_byte_view_t text;
+  int64_t items = 0;
+  if (argc != 4) return 2;
+
+  memset(&runtime_config, 0, sizeof(runtime_config));
+  runtime_config.struct_size = sizeof(runtime_config);
+  runtime_config.version = 1u;
+  runtime_config.worker_threads = 1u;
+  CHECK(type_bridge_runtime_open_v1(&runtime_config, &runtime, &diagnostics));
+  CHECK(shop_schema_package_open(&package, &diagnostics));
+  memset(&config, 0, sizeof(config));
+  config.struct_size = sizeof(config);
+  config.version = TYPE_BRIDGE_DATABASE_CONFIG_VERSION;
+  config.address = view(argv[1]);
+  config.database = view(argv[3]);
+  config.username = view("admin");
+  config.password = view("password");
+  config.http_port = (uint32_t)strtoul(argv[2], NULL, 10);
+  config.tls_mode = TYPE_BRIDGE_TLS_DISABLED;
+  CHECK(type_bridge_database_open(runtime, package, &config, NULL, &database, &diagnostics));
+  CHECK(shop_plan_open(NULL, &p, &diagnostics));
+
+  /* The feed becomes a values struct and is put. The struct's strings borrow
+     the record, which put copies, so the record closes right after. */
+  CHECK(shop_item_values_from_json(package, view(FEED), &coke, &record, &diagnostics));
+  EXPECT(strcmp(coke.name, "Coke") == 0 && coke.stock == 19 && coke.has_weight && coke.weight == 0.5);
+  CHECK(shop_item_put(p, &coke, &step, NULL));
+  type_bridge_record_json_close(&record);
+  CHECK(type_bridge_database_write(database, p, &step, 1u, TYPE_BRIDGE_PLAN_STEP_ROWS, &again,
+                                   &diagnostics));
+  type_bridge_rows_result_free(&again);
+
+  /* Read back and printed from its view, it is the feed again. */
+  CHECK(shop_item_get(p, "Coke", &item));
+  CHECK(shop_item_rows(p, item, &step));
+  CHECK(type_bridge_database_read(database, p, &step, 1u, TYPE_BRIDGE_PLAN_STEP_ONE, &stored,
+                                  &diagnostics));
+  CHECK(shop_item_at(stored, 0, 0, &coke_read, &diagnostics));
+  EXPECT(coke_read->stock == 19);
+  CHECK(shop_item_view_to_json(stored, coke_read, &printed, &diagnostics));
+  CHECK(type_bridge_canonical_bytes_view(printed, &text));
+  if (text.length != strlen(FEED) || memcmp(text.data, FEED, text.length) != 0)
+    fprintf(stderr, "printed %.*s\n", (int)text.length, (const char *)text.data);
+  EXPECT(text.length == strlen(FEED) && memcmp(text.data, FEED, text.length) == 0);
+
+  /* The printed read view loads again and is put without naming a field;
+     the put finds the same Coke. */
+  CHECK(shop_item_values_from_json(package, text, &coke, &record, &diagnostics));
+  CHECK(shop_item_put(p, &coke, &step, NULL));
+  type_bridge_record_json_close(&record);
+  CHECK(type_bridge_database_write(database, p, &step, 1u, TYPE_BRIDGE_PLAN_STEP_ROWS, &again,
+                                   &diagnostics));
+  CHECK(shop_item_at(again, 0, 0, &answered, &diagnostics));
+  EXPECT(strcmp(answered->iid, coke_read->iid) == 0);
+
+  /* A feed that writes the name in lowercase breaks the schema's regex: it
+     is refused while loading, with the core's code, and no record is left. */
+  EXPECT(shop_item_values_from_json(package, view(LOWERCASE_FEED), &coke, &record,
+                                    &diagnostics) != TYPE_BRIDGE_STATUS_OK);
+  if (!has_code(diagnostics, "regex_constraint_violation")) report(diagnostics);
+  EXPECT(has_code(diagnostics, "regex_constraint_violation") && record == NULL);
+  type_bridge_execution_diagnostics_close(&diagnostics);
+  CHECK(shop_item_all(p, &item));
+  CHECK(shop_item_rows(p, item, &step));
+  CHECK(type_bridge_database_read(database, p, &step, 1u, TYPE_BRIDGE_PLAN_STEP_COUNT, &counted,
+                                  &diagnostics));
+  CHECK(type_bridge_rows_result_integer_64(counted, 0, 0, &items, &diagnostics));
+  EXPECT(items == 1);
+  failed = 0;
+cleanup:
+  type_bridge_record_json_close(&record);
+  type_bridge_canonical_bytes_close(&printed);
+  type_bridge_rows_result_free(&stored);
+  type_bridge_rows_result_free(&again);
+  type_bridge_rows_result_free(&counted);
+  type_bridge_plan_builder_free(&p);
+  type_bridge_execution_diagnostics_close(&diagnostics);
+  if (database && type_bridge_database_close(&database, &diagnostics) != TYPE_BRIDGE_STATUS_OK)
+    failed = 1;
+  type_bridge_execution_diagnostics_close(&diagnostics);
+  type_bridge_schema_package_close(&package);
+  if (runtime && type_bridge_runtime_close(&runtime, &diagnostics) != TYPE_BRIDGE_STATUS_OK) failed = 1;
+  type_bridge_execution_diagnostics_close(&diagnostics);
+  return failed;
+}

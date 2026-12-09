@@ -88,6 +88,7 @@ pub(crate) enum AllocationSite {
     CanonicalArchiveEncodeBytes,
     CanonicalArchiveHandle,
     QueryStagedPendingHandle,
+    RecordJsonHandle,
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -2353,6 +2353,66 @@ type_bridge_canonical_bytes_view(
     type_bridge_byte_view_t *out_view);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_canonical_bytes_close(type_bridge_canonical_bytes_t **bytes);
+
+/*
+ * Record JSON: one thing as TypeDB's `fetch { $x.* }` prints it, a JSON
+ * object keyed by the schema's labels. Generated <model>_values_from_json
+ * and <model>_view_to_json wrap these calls.
+ *
+ * record_json_load_v1 reads `json` (UTF-8, borrowed for the call) for the
+ * generated `model` token through the core loader. A document that breaks a
+ * schema rule is refused with the core's code (regex_constraint_violation,
+ * record_json_unknown_key, ...) and no record; nothing is sent anywhere.
+ * The record owns what it loaded; close it with type_bridge_record_json_close.
+ *
+ * Each reader names a field token of that model and sets *out_present, false
+ * where the document left the field out. integer_64, double_64 and bool read
+ * those value types; text reads every other one as the NUL-terminated
+ * spelling model views use, borrowed from the record until it closes. A
+ * reader of another kind, or a field holding more than one value, is refused
+ * with plan_cell_kind_mismatch.
+ *
+ * rows_result_view_json prints the read model behind `view`, a view that
+ * model_view or collect_view gave from `result` for `model`, as `fetch`
+ * prints it: keys sorted, empty fields left out. The caller owns the bytes,
+ * which outlive the result; close them with type_bridge_canonical_bytes_close.
+ */
+typedef struct type_bridge_record_json type_bridge_record_json_t;
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_record_json_load_v1(
+    const type_bridge_schema_package_t *package,
+    const type_bridge_projected_token_v1_t *model,
+    type_bridge_byte_view_t json,
+    type_bridge_record_json_t **out_record,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_record_json_integer_64(
+    const type_bridge_record_json_t *record,
+    const type_bridge_projected_token_v1_t *field, bool *out_present,
+    int64_t *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_record_json_double_64(
+    const type_bridge_record_json_t *record,
+    const type_bridge_projected_token_v1_t *field, bool *out_present,
+    double *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_record_json_bool(
+    const type_bridge_record_json_t *record,
+    const type_bridge_projected_token_v1_t *field, bool *out_present,
+    bool *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_record_json_text(
+    const type_bridge_record_json_t *record,
+    const type_bridge_projected_token_v1_t *field, bool *out_present,
+    const char **out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_record_json_close(type_bridge_record_json_t **record);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_rows_result_view_json(
+    const type_bridge_rows_result_t *result,
+    const type_bridge_projected_token_v1_t *model, const void *view,
+    type_bridge_canonical_bytes_t **out_json,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
 /* Raw results own provider JSON bytes. The view returned by raw_result_json
  * stays valid until raw_result_close. Numeric JSON tokens retain full precision.
  * Raw errors reuse diagnostics_json/diagnostics_close: an array containing the

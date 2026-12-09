@@ -318,6 +318,48 @@ A reader of another cell kind or domain refuses with
 `plan_cell_kind_mismatch`; a view of another model refuses with
 `plan_cell_model_mismatch`.
 
+## JSON records
+
+A thing's JSON is what TypeDB's `fetch { $x.* }` prints for it: an object
+keyed by the schema's labels (`in-stock`, not `in_stock`). The core reads
+and prints it, with the same rules and codes in every SDK.
+
+- `<m>_values_from_json(package, json, &values, &record, &diagnostics)`
+  fills `<m>_values_t` from JSON text. It exists where `<m>_values_t` does:
+  for entities whose fields all hold one value. A document that breaks a
+  schema rule is refused here with the core's code
+  (`regex_constraint_violation`, `record_json_unknown_key`, ...), before
+  anything is sent. The text is borrowed for the call. The strings in
+  `values` borrow `record`: close it with `type_bridge_record_json_close`
+  after the last use of `values`. `put` and `insert` copy what they read.
+- `<m>_view_to_json(rows, view, &json, &diagnostics)` prints any read entity
+  view as that JSON. The caller owns `json`, which outlives `rows`: close it
+  with `type_bridge_canonical_bytes_close`.
+
+A read view goes back to values through its JSON, so it is written again
+without naming its fields. This stores a supplier's feed for Coke, reads it
+back, and puts the printed view again:
+
+```c
+type_bridge_record_json_t *record = NULL;
+type_bridge_canonical_bytes_t *json = NULL;
+type_bridge_byte_view_t text;
+shop_item_values_t coke;
+const shop_item_plan_view_t *stored;
+
+OK(shop_item_values_from_json(package, feed, &coke, &record, &diagnostics));
+OK(shop_item_put(p, &coke, &step, NULL));
+type_bridge_record_json_close(&record);
+/* write the step, then read `Coke` back into `rows` */
+OK(shop_item_at(rows, 0, 0, &stored, &diagnostics));
+OK(shop_item_view_to_json(rows, stored, &json, &diagnostics));
+OK(type_bridge_canonical_bytes_view(json, &text)); /* the feed, byte for byte */
+OK(shop_item_values_from_json(package, text, &coke, &record, &diagnostics));
+OK(shop_item_put(p, &coke, &step, NULL)); /* the same Coke */
+type_bridge_record_json_close(&record);
+type_bridge_canonical_bytes_close(&json);
+```
+
 ## Connections and limits
 
 A direct database opens with `type_bridge_database_config_t`. Its

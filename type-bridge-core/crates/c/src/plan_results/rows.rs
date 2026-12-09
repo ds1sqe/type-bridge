@@ -790,6 +790,61 @@ pub unsafe extern "C" fn type_bridge_rows_result_collect_view(
     }
 }
 
+/// Print the read model behind `view` (given by `model_view` or
+/// `collect_view` of this result for `token`) as TypeDB's `fetch { $x.* }`
+/// prints it, through the core dumper, into owned UTF-8 bytes.
+/// # Safety
+/// Result/token are live; output and diagnostics are writable and disjoint from inputs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_rows_result_view_json(
+    result: *const TypeBridgeRowsResult,
+    token: *const TypeBridgeProjectedTokenV1,
+    view: *const c_void,
+    output: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+    diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: forwarded result/token/output contract; `view` is only compared.
+    unsafe {
+        read(
+            result,
+            token,
+            output,
+            ptr::null_mut(),
+            diagnostics,
+            |state| {
+                let declared = crate::projected_token::resolve_model_token(&state.package, token)?;
+                let (column, thing) = state
+                    .models
+                    .iter()
+                    .map(|models| &**models)
+                    .chain(state.members.iter().map(|member| &member.models))
+                    .find_map(|models| models.thing_at_view(view))
+                    .ok_or_else(|| {
+                        invalid(
+                            ErrorCode::PLAN_ROW_OUT_OF_RANGE,
+                            "The view is not a model view of this result",
+                        )
+                    })?;
+                if column != &declared {
+                    return Err(invalid(
+                        ErrorCode::PLAN_CELL_MODEL_MISMATCH,
+                        "The selected model column has another declared model type",
+                    ));
+                }
+                let json = thing.to_json(&state.package.installed_projection)?;
+                crate::allocation::try_box(
+                    crate::allocation::AllocationSite::CanonicalBytesHandle,
+                    crate::canonical_archive::TypeBridgeCanonicalBytes {
+                        bytes: json.into_bytes(),
+                    },
+                )
+                .map(Box::into_raw)
+                .map_err(|_| crate::allocation::allocation_exhausted())
+            },
+        )
+    }
+}
+
 // Model row views exist only on the native C view ABI target; elsewhere
 // type_bridge_plan_builder_new_with_layout refuses with c_plan_view_abi_unsupported.
 #[cfg(all(

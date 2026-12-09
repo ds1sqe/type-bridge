@@ -37,7 +37,7 @@ pub(crate) struct ModelResultState {
     /// The declared model of a single-model terminal (`plan_result_view`).
     model: Option<TypeId>,
     proof: Arc<OwnedPlanFetchResult>,
-    _projected: ProjectedQueryValue,
+    projected: ProjectedQueryValue,
     models: Vec<Vec<ModelViewData>>,
     views: Option<views::ViewStorage>,
     retained_index: OnceLock<Result<RetainedRangeIndex, TypeBridgeStatus>>,
@@ -53,7 +53,8 @@ struct ModelViewData {
     fields: BTreeMap<OwnsFactId, Vec<Scalar>>,
     roles: BTreeMap<RoleId, Vec<ModelViewData>>,
 }
-enum Scalar {
+/// One field value in the C spelling model views and loaded records share.
+pub(crate) enum Scalar {
     Long(i64),
     Double(f64),
     Boolean(bool),
@@ -83,7 +84,8 @@ fn c_string(bytes: &[u8]) -> Result<CString, SdkExecutionDiagnostic> {
         )
     })
 }
-fn fields(
+/// Field values in their C spellings, strings NUL-terminated.
+pub(crate) fn scalar_fields(
     values: &BTreeMap<OwnsFactId, Vec<ProjectedAttributeValue>>,
 ) -> Result<BTreeMap<OwnsFactId, Vec<Scalar>>, SdkExecutionDiagnostic> {
     values
@@ -109,7 +111,7 @@ impl ModelViewData {
             type_id: thing.type_id().clone(),
             iid: c_string(thing.iid().as_bytes())?,
             deleted: thing.is_deleted(),
-            fields: fields(thing.fields())?,
+            fields: scalar_fields(thing.fields())?,
             roles: thing
                 .roles()
                 .iter()
@@ -129,7 +131,7 @@ impl ModelViewData {
         package: &Arc<SchemaPackageState>,
         player: &ProjectedRolePlayer,
     ) -> Result<Self, SdkExecutionDiagnostic> {
-        let mut values = fields(player.fields())?;
+        let mut values = scalar_fields(player.fields())?;
         for (field, value) in player.keys() {
             if !values.contains_key(field) {
                 values.insert(field.clone(), vec![Scalar::new(value.value())?]);
@@ -254,11 +256,24 @@ impl ModelResultState {
             package: Arc::clone(source.package),
             model,
             proof,
-            _projected: projected,
+            projected,
             models,
             views,
             retained_index: OnceLock::new(),
         })
+    }
+    /// The read thing whose root view starts at `view`, with the model its
+    /// column declares, if this result holds that view.
+    fn thing_at_view(&self, view: *const std::ffi::c_void) -> Option<(&TypeId, &ProjectedThing)> {
+        let views = self.views.as_ref()?;
+        let (row, slot) = views.locate(view)?;
+        let ProjectedQueryValue::Rows { rows } = &self.projected else {
+            return None;
+        };
+        match rows.get(row)?.slots().get(slot)?.value() {
+            ProjectedQuerySlotValue::One(thing) => Some((views.slot_model(slot)?, thing)),
+            _ => None,
+        }
     }
     pub(crate) fn fence(&self, outputs: &DirectOutputPreflight) -> Result<(), TypeBridgeStatus> {
         outputs.check_package_borrowed_ranges(&self.package)?;
@@ -631,7 +646,7 @@ mod tests {
                 TypeBridgeStatus::Ok
             );
             assert!(Arc::ptr_eq(&(*first).state, &(*second).state));
-            let ProjectedQueryValue::Rows { rows } = &(&*first).state._projected else {
+            let ProjectedQueryValue::Rows { rows } = &(&*first).state.projected else {
                 panic!("model rows")
             };
             let ProjectedQuerySlotValue::One(thing) = rows[0].slots()[0].value() else {

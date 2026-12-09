@@ -2913,6 +2913,155 @@ fn compiled_c_step_family_many_column() {
     compiled_c_steps_live(Some("many_column"));
 }
 
+/// Stage the generated package in `stage` and compile `support/{program}.c`
+/// with it as a strict C17 program on the step layer, against the shared
+/// library; under ASan and UBSan with `sanitize`.
+#[cfg(unix)]
+fn compile_step_program(
+    library: &Path,
+    stage: &Path,
+    fixture: &PurchasePackage,
+    program: &str,
+    sanitize: bool,
+) -> PathBuf {
+    for (path, bytes) in fixture.package.files() {
+        let target = stage.join(path);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(target, bytes).unwrap();
+    }
+    let support = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support");
+    let directory = library.parent().unwrap();
+    let executable = stage.join(program);
+    let mut compile = Command::new("cc");
+    compile.args([
+        "-std=c17",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-pedantic-errors",
+        "-g",
+    ]);
+    if sanitize {
+        compile.args([
+            "-fsanitize=address,undefined",
+            "-fno-sanitize-recover=undefined",
+            "-fno-omit-frame-pointer",
+        ]);
+    }
+    let compiled = compile
+        .arg("-I")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("include"))
+        .arg("-I")
+        .arg(stage.join("include"))
+        .arg(support.join(format!("{program}.c")))
+        .arg(stage.join("src/models.c"))
+        .arg("-L")
+        .arg(directory)
+        .arg("-ltype_bridge_c")
+        .arg(format!("-Wl,-rpath,{}", directory.display()))
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .expect("a C compiler is required");
+    assert!(
+        compiled.status.success(),
+        "the C program {program} failed to build:\n{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    executable
+}
+
+/// The shop's item without its many-valued tag: C's values struct holds
+/// single values only, so `<m>_values_from_json` exists for this item.
+const JSON_SHOP_SOURCE: &str = "format: typebridge.schema/v2
+attributes:
+  name:
+    value: { type: string, regex: '^[A-Z][a-z]+$' }
+  stock:
+    value: { type: integer, range: { min: 0 } }
+  size:
+    value: { type: string, values: [small, large] }
+  in-stock: { value: boolean }
+  weight: { value: double }
+  price: { value: decimal }
+  made-on: { value: date }
+  stocked-at: { value: datetime }
+  sold-at: { value: datetime-tz }
+  shelf-life: { value: duration }
+entities:
+  item:
+    owns:
+      name: { key: true }
+      stock: { card: 1 }
+      size: {}
+      in-stock: {}
+      weight: {}
+      price: {}
+      made-on: {}
+      stocked-at: {}
+      sold-at: {}
+      shelf-life: {}
+";
+const JSON_SHOP_DEFINE: &str = r#"define
+attribute name, value string @regex("^[A-Z][a-z]+$");
+attribute stock, value integer @range(0..);
+attribute size, value string @values("small", "large");
+attribute in-stock, value boolean; attribute weight, value double;
+attribute price, value decimal; attribute made-on, value date;
+attribute stocked-at, value datetime; attribute sold-at, value datetime-tz;
+attribute shelf-life, value duration;
+entity item, owns name @key, owns stock @card(1..1), owns size, owns in-stock,
+  owns weight, owns price, owns made-on, owns stocked-at, owns sold-at,
+  owns shelf-life;"#;
+
+/// A supplier feed's JSON for the shop's Coke becomes a C values struct,
+/// is put, read back, printed from its read view as exactly the feed, and
+/// that text loads and is put again without naming a field, answering the
+/// same Coke. A feed that writes the name in lowercase is refused while
+/// loading with `regex_constraint_violation`, and nothing is stored. The
+/// program (`support/json_shop.c`) runs under ASan and UBSan with
+/// `TYPE_BRIDGE_C_SANITIZE=1`.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires live TypeDB and the C shared library"]
+fn the_cokes_feed_json_is_stored_and_printed_back() {
+    let library = native_library().expect("set TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1");
+    let address = std::env::var("TYPEDB_ADDRESS").expect("TYPEDB_ADDRESS");
+    let http_port: u32 = std::env::var("TYPEDB_HTTP_PORT")
+        .expect("TYPEDB_HTTP_PORT")
+        .parse()
+        .unwrap();
+    let prefix =
+        std::env::var("TB_STAGED_DATABASE_PREFIX").unwrap_or_else(|_| "type_bridge_".to_owned());
+    let sanitize = std::env::var("TYPE_BRIDGE_C_SANITIZE").as_deref() == Ok("1");
+    let fixture = purchase_package::package_from_source(JSON_SHOP_SOURCE, "shop");
+    let stage = TempDirectory::new("json_shop");
+    let executable = compile_step_program(&library, stage.path(), &fixture, "json_shop", sanitize);
+    let name = format!("{prefix}c_json_shop_{}", std::process::id());
+    let setup = tokio::runtime::Runtime::new().unwrap();
+    let admin = setup.block_on(live_database(
+        &address,
+        http_port,
+        &name,
+        JSON_SHOP_DEFINE,
+        "match $x isa item; limit 0;",
+    ));
+    let run = Command::new(&executable)
+        .args([address.as_str(), &http_port.to_string(), &name])
+        .env("ASAN_OPTIONS", "detect_leaks=1:halt_on_error=1")
+        .env("UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1")
+        .output()
+        .expect("the C JSON story runs");
+    let items = setup.block_on(finish_database(admin, "item"));
+    assert!(
+        run.status.success(),
+        "the C JSON story failed with {}:\n{}",
+        run.status,
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(items, 1, "only the feed's Coke is stored");
+}
+
 #[cfg(unix)]
 fn compiled_c_steps_live(case: Option<&str>) {
     let library = native_library().expect("set TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1");
@@ -2940,56 +3089,13 @@ fn compiled_c_steps_live(case: Option<&str>) {
     };
     let fixture = purchase_package::package_from_source(source, package);
     let stage = TempDirectory::new(program);
-    for (path, bytes) in fixture.package.files() {
-        let target = stage.path().join(path);
-        fs::create_dir_all(target.parent().unwrap()).unwrap();
-        fs::write(target, bytes).unwrap();
-    }
+    let executable = compile_step_program(&library, stage.path(), &fixture, program, sanitize);
     let authority = stage.path().join("authority.bin");
     fs::write(
         &authority,
         type_bridge_schema::encode_schema_authority(&fixture.authority),
     )
     .unwrap();
-    let support = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support");
-    let directory = library.parent().unwrap();
-    let executable = stage.path().join(program);
-    let mut compile = Command::new("cc");
-    compile.args([
-        "-std=c17",
-        "-Wall",
-        "-Wextra",
-        "-Werror",
-        "-pedantic-errors",
-        "-g",
-    ]);
-    if sanitize {
-        compile.args([
-            "-fsanitize=address,undefined",
-            "-fno-sanitize-recover=undefined",
-            "-fno-omit-frame-pointer",
-        ]);
-    }
-    let compiled = compile
-        .arg("-I")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("include"))
-        .arg("-I")
-        .arg(stage.path().join("include"))
-        .arg(support.join(format!("{program}.c")))
-        .arg(stage.path().join("src/models.c"))
-        .arg("-L")
-        .arg(directory)
-        .arg("-ltype_bridge_c")
-        .arg(format!("-Wl,-rpath,{}", directory.display()))
-        .arg("-o")
-        .arg(&executable)
-        .output()
-        .expect("a C compiler is required");
-    assert!(
-        compiled.status.success(),
-        "the C step purchase failed to build:\n{}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
     if case.is_none() {
         let offline = Command::new(&executable).arg("offline").output().unwrap();
         assert!(

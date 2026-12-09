@@ -117,6 +117,15 @@ impl ViewStorage {
         }
         .get(start..end)
     }
+    /// The row and slot of the root view that starts at `view`.
+    pub(super) fn locate(&self, view: *const std::ffi::c_void) -> Option<(usize, usize)> {
+        let offset = (view as usize).checked_sub(self.data.as_ptr() as usize)?;
+        self.roots.iter().enumerate().find_map(|(slot, root)| {
+            let within = offset.checked_sub(root.base)?;
+            (root.size != 0 && within % root.size == 0 && within / root.size < root.rows)
+                .then_some((within / root.size, slot))
+        })
+    }
     pub(super) fn slot_model(&self, slot: usize) -> Option<&TypeId> {
         self.roots.get(slot).map(|root| &root.declared)
     }

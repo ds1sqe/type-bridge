@@ -89,6 +89,12 @@ pub(super) fn symbols(
         if key(projection, model)?.is_some() {
             symbols.push(name(model, "get")?);
         }
+        if model.id().kind() == TypeKind::Entity {
+            symbols.push(name(model, "view_to_json")?);
+        }
+        if has_values(model) {
+            symbols.push(name(model, "values_from_json")?);
+        }
         if has_step_insert(model) {
             symbols.push(name(model, "insert")?);
             symbols.push(name(model, "put")?);
@@ -296,6 +302,12 @@ static inline type_bridge_status_t {at}(const type_bridge_rows_result_t *rows, s
 /* The `index`-th model of a collected cell, in IID order
  * (type_bridge_rows_result_collect_count gives how many). */
 static inline type_bridge_status_t {collect_at}(const type_bridge_rows_result_t *rows, size_t row, size_t column, size_t index, const {view} **out, type_bridge_execution_diagnostics_t **diagnostics) {{ return type_bridge_rows_result_collect_view(rows, row, column, index, &{token}, (const void **)out, diagnostics); }}", collect_at = name(model, "collect_at")?);
+        if model.id().kind() == TypeKind::Entity {
+            render_view_to_json(output, projection, model)?;
+        }
+        if has_values(model) {
+            render_values_from_json(output, projection, model, prefix)?;
+        }
         if has_step_insert(model) {
             for put in [false, true] {
                 render_create(output, projection, model, prefix, &opened, put)?;
@@ -306,6 +318,86 @@ static inline type_bridge_status_t {collect_at}(const type_bridge_rows_result_t 
         }
         render_links(output, projection, model, prefix, &handle_step)?;
     }
+    Ok(())
+}
+
+/// `<m>_view_to_json`: a read model printed as TypeDB's `fetch { $x.* }`
+/// prints it, by the core's dumper.
+fn render_view_to_json(
+    output: &mut String,
+    projection: &CProjection<'_>,
+    model: &ModelProjection,
+) -> Result<(), Diagnostic> {
+    let function = name(model, "view_to_json")?;
+    let view = name(model, "plan_view_t")?;
+    let token = model_token_symbol(projection, model.id())?;
+    let _ = writeln!(output, "/* Print the {label} behind `view` ({at} or {collect_at} on `rows`) as TypeDB's
+ * fetch {{ $x.* }} prints it. The caller owns *out_json, which outlives `rows`:
+ * close it with type_bridge_canonical_bytes_close. */
+static inline type_bridge_status_t {function}(const type_bridge_rows_result_t *rows, const {view} *view, type_bridge_canonical_bytes_t **out_json, type_bridge_execution_diagnostics_t **diagnostics) {{ return type_bridge_rows_result_view_json(rows, &{token}, view, out_json, diagnostics); }}",
+        label = model.id().label().as_str(),
+        at = name(model, "at")?,
+        collect_at = name(model, "collect_at")?,
+    );
+    Ok(())
+}
+
+/// `<m>_values_from_json`: the values struct filled from fetch JSON by the
+/// core's loader, which checks every schema rule; the struct borrows the
+/// loaded record's strings.
+fn render_values_from_json(
+    output: &mut String,
+    projection: &CProjection<'_>,
+    model: &ModelProjection,
+    prefix: &str,
+) -> Result<(), Diagnostic> {
+    let [add, preflight] = generated_alias_helper_symbols(prefix)?;
+    let function = name(model, "values_from_json")?;
+    let values = name(model, "values_t")?;
+    let token = model_token_symbol(projection, model.id())?;
+    let label = model.id().label().as_str();
+    let _ = writeln!(output, "/* Fill `out` from `json`, the JSON TypeDB's fetch {{ $x.* }} prints for one
+ * {label}, through the core loader: a document that breaks a schema rule is
+ * refused here with the core's code, before anything is sent. `json` is
+ * borrowed for the call. On success *out_record owns the strings `out`
+ * points to: close it with type_bridge_record_json_close after the last use
+ * of `out` (put and insert copy what they read). */
+static inline type_bridge_status_t {function}(const type_bridge_schema_package_t *package, type_bridge_byte_view_t json, {values} *out, type_bridge_record_json_t **out_record, type_bridge_execution_diagnostics_t **diagnostics) {{
+type_bridge_generated_opaque_input_v1_t inputs[2]; size_t count = 0u; type_bridge_status_t status; bool present = false;
+{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_SCHEMA_PACKAGE, package, 1u);
+{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, json.data, json.length);
+if (out == NULL) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+status = {preflight}(inputs, count, out, sizeof(*out), out_record, out_record == NULL ? 0u : sizeof(*out_record)); if (status != TYPE_BRIDGE_STATUS_OK) return status;
+memset(out, 0, sizeof(*out));
+status = type_bridge_record_json_load_v1(package, &{token}, json, out_record, diagnostics);
+if (status != TYPE_BRIDGE_STATUS_OK) return status;");
+    for create in model.create().fields() {
+        let field = &model.query_tokens().fields()[create.token()];
+        let member = member(prefix, field)?;
+        let reader = match query::field_domain(projection, field)? {
+            ValueTypeTag::Long => "integer_64",
+            ValueTypeTag::Double => "double_64",
+            ValueTypeTag::Boolean => "bool",
+            _ => "text",
+        };
+        let field_token = field_token_symbol(projection, model.id(), create.token())?;
+        let _ = writeln!(
+            output,
+            "status = type_bridge_record_json_{reader}(*out_record, &{field_token}, &present, &out->{member}, diagnostics); if (status != TYPE_BRIDGE_STATUS_OK) goto failed;"
+        );
+        if !create.multiplicity().required() {
+            let _ = writeln!(output, "out->has_{member} = present;");
+        }
+    }
+    let _ = writeln!(
+        output,
+        "(void)present;
+return TYPE_BRIDGE_STATUS_OK;
+failed:
+type_bridge_record_json_close(out_record); memset(out, 0, sizeof(*out));
+return status;
+}}"
+    );
     Ok(())
 }
 
