@@ -332,6 +332,10 @@ and prints it, with the same rules and codes in every SDK.
   anything is sent. The text is borrowed for the call. The strings in
   `values` borrow `record`: close it with `type_bridge_record_json_close`
   after the last use of `values`. `put` and `insert` copy what they read.
+  A datetime-tz with a named zone reads as `<local>[<zone>]`, as in every
+  C view; in a fall-back hour, where that local time names two instants,
+  the offset stays beside the zone
+  (`2026-10-25T01:30:00+01:00[Europe/London]`), and `put` takes that text.
 - `<m>_view_to_json(rows, view, &json, &diagnostics)` prints any read entity
   view as that JSON. The caller owns `json`, which outlives `rows`: close it
   with `type_bridge_canonical_bytes_close`.

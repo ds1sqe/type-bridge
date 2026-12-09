@@ -11,7 +11,10 @@ use type_bridge_contract::temporal::{
     TimeZoneDesignator,
 };
 use type_bridge_contract::value::{CanonicalDouble, CanonicalString, CanonicalValue, DecimalValue};
-use type_bridge_schema::parse_provider_datetime_tz;
+use type_bridge_schema::{
+    format_provider_datetime_tz_evidence, parse_provider_datetime_tz,
+    parse_provider_datetime_tz_evidence,
+};
 
 use crate::abi::{
     SchemaPackageState, TypeBridgeByteView, TypeBridgeSchemaPackage, TypeBridgeStatus,
@@ -140,6 +143,13 @@ fn write_datetime(output: &mut InlineCanonicalText, value: CanonicalDateTime) ->
 }
 
 fn write_datetime_tz(output: &mut InlineCanonicalText, value: &CanonicalDateTimeTz) -> fmt::Result {
+    if let TimeZoneDesignator::Named(name) = value.zone()
+        && !names_one_instant(value, name)
+    {
+        // In a fall-back hour the local time names two instants; the offset
+        // beside the zone keeps the one this value is.
+        return output.write_str(&format_provider_datetime_tz_evidence(value));
+    }
     write_datetime(output, value.local())?;
     match value.zone() {
         TimeZoneDesignator::Utc => output.write_char('Z'),
@@ -160,6 +170,21 @@ fn write_datetime_tz(output: &mut InlineCanonicalText, value: &CanonicalDateTime
             Ok(())
         }
     }
+}
+
+fn names_one_instant(value: &CanonicalDateTimeTz, name: &str) -> bool {
+    parse_provider_datetime_tz(&format!("{}[{name}]", value.local())).is_ok()
+}
+
+/// Read a timezone-aware date-time in the spelling C prints it: the
+/// canonical `<local>[<zone>]`, `Z` or fixed offset, and `<local><offset>[<zone>]`
+/// only where the local time alone names two instants.
+pub(crate) fn parse_datetime_tz(text: &str) -> Option<CanonicalDateTimeTz> {
+    parse_provider_datetime_tz(text).ok().or_else(|| {
+        let value = parse_provider_datetime_tz_evidence(text).ok()?;
+        let printed = InlineCanonicalText::new(&CanonicalValue::DateTimeTz(value.clone()))?;
+        (printed.as_bytes() == text.as_bytes()).then_some(value)
+    })
 }
 
 fn write_duration(output: &mut InlineCanonicalText, value: CanonicalDuration) -> fmt::Result {
@@ -571,9 +596,9 @@ pub unsafe extern "C" fn type_bridge_projected_value_datetime_tz_open(
             out_diagnostics,
             || {
                 let text = copied_text(input)?;
-                parse_provider_datetime_tz(&text)
+                parse_datetime_tz(&text)
                     .map(CanonicalValue::DateTimeTz)
-                    .map_err(|_| {
+                    .ok_or_else(|| {
                         SdkExecutionDiagnostic::new(ErrorCode::C_PROJECTED_VALUE_DATETIME_TZ_INVALID, message("The projected timezone-aware date-time must use canonical lexical form"))
                     })
             },

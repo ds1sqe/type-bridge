@@ -64,6 +64,7 @@ type Builder = c_void;
 type Plan = c_void;
 type TypeBridgeSchemaPackage = c_void;
 type TypeBridgeExecutionDiagnostics = c_void;
+type Record = c_void;
 
 const ENTITY: u32 = 1;
 const RELATION: u32 = 2;
@@ -337,6 +338,22 @@ unsafe extern "C" {
         out_plan: *mut *mut Plan,
         out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     ) -> TypeBridgeStatus;
+
+    fn type_bridge_record_json_load_v1(
+        package: *const TypeBridgeSchemaPackage,
+        model: *const type_bridge_c::TypeBridgeProjectedTokenV1,
+        json: TypeBridgeByteView,
+        out_record: *mut *mut Record,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_record_json_text(
+        record: *const Record,
+        field: *const type_bridge_c::TypeBridgeProjectedTokenV1,
+        out_present: *mut bool,
+        out_value: *mut *const std::ffi::c_char,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_record_json_close(record: *mut *mut Record) -> TypeBridgeStatus;
 }
 
 fn view(bytes: &[u8]) -> TypeBridgeByteView {
@@ -1496,15 +1513,35 @@ fn typed_lazy_arithmetic_has_stable_depth_first_bytes_and_reuses_nodes() {
 fn item_model_token(fixture: &PurchasePackage) -> type_bridge_c::TypeBridgeProjectedTokenV1 {
     use type_bridge_contract::id::{TypeId, TypeKind};
     use type_bridge_contract::projection::ProjectedTokenIdentity;
+    token(
+        fixture,
+        ProjectedTokenIdentity::Model(TypeId::new(TypeKind::Entity, "item").unwrap()),
+    )
+}
+
+fn item_field_token(
+    fixture: &PurchasePackage,
+    attribute: &str,
+) -> type_bridge_c::TypeBridgeProjectedTokenV1 {
+    use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
+    use type_bridge_contract::projection::ProjectedTokenIdentity;
+    use type_bridge_contract::schema::OwnsFactId;
+    let owner = TypeId::new(TypeKind::Entity, "item").unwrap();
+    let field = OwnsFactId::new(owner.clone(), AttributeId::new(attribute).unwrap()).unwrap();
+    token(fixture, ProjectedTokenIdentity::Field { owner, field })
+}
+
+fn token(
+    fixture: &PurchasePackage,
+    identity: type_bridge_contract::projection::ProjectedTokenIdentity,
+) -> type_bridge_c::TypeBridgeProjectedTokenV1 {
     type_bridge_c::TypeBridgeProjectedTokenV1 {
         struct_size: size_of::<type_bridge_c::TypeBridgeProjectedTokenV1>() as u32,
         version: 1,
-        kind: 1,
+        kind: identity.kind().as_u32(),
         ordinal: fixture
             .projection
-            .projected_token_ordinal(&ProjectedTokenIdentity::Model(
-                TypeId::new(TypeKind::Entity, "item").unwrap(),
-            ))
+            .projected_token_ordinal(&identity)
             .unwrap(),
         projection_digest: fixture
             .projection
@@ -3013,6 +3050,70 @@ attribute shelf-life, value duration;
 entity item, owns name @key, owns stock @card(1..1), owns size, owns in-stock,
   owns weight, owns price, owns made-on, owns stocked-at, owns sold-at,
   owns shelf-life;"#;
+
+/// The two instants of London's fall-back hour, 01:30 at +01:00 and again
+/// at UTC, load from a feed's JSON as two different texts, each keeping its
+/// offset beside the zone, and the put's value constructor takes each one.
+/// A time that names one instant keeps the plain `<local>[<zone>]` text.
+#[test]
+fn a_fall_back_hour_keeps_its_instant_from_json_to_the_put() {
+    let fixture = purchase_package::package_from_source(JSON_SHOP_SOURCE, "shop");
+    let package = OpenPackage::new(&fixture);
+    let item = item_model_token(&fixture);
+    let sold_at = item_field_token(&fixture, "sold-at");
+    let sold_at_text = |sold: &str| {
+        let feed = format!(r#"{{"name":"Coke","sold-at":"{sold}","stock":19}}"#);
+        let (mut record, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+        let (mut present, mut text) = (false, ptr::null());
+        // SAFETY: live package and tokens; every output slot is writable and distinct.
+        unsafe {
+            assert_eq!(
+                type_bridge_record_json_load_v1(
+                    package.handle,
+                    &item,
+                    view(feed.as_bytes()),
+                    &mut record,
+                    &mut diagnostics,
+                ),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(
+                type_bridge_record_json_text(
+                    record,
+                    &sold_at,
+                    &mut present,
+                    &mut text,
+                    &mut diagnostics
+                ),
+                TypeBridgeStatus::Ok
+            );
+            assert!(present);
+            let owned = std::ffi::CStr::from_ptr(text).to_str().unwrap().to_owned();
+            type_bridge_record_json_close(&mut record);
+            owned
+        }
+    };
+    let first = sold_at_text("2026-10-25T01:30:00+01:00[Europe/London]");
+    let second = sold_at_text("2026-10-25T01:30:00Z[Europe/London]");
+    assert_eq!(first, "2026-10-25T01:30:00+01:00[Europe/London]");
+    assert_eq!(second, "2026-10-25T01:30:00Z[Europe/London]");
+    assert_eq!(
+        sold_at_text("2026-12-09T10:15:30+09:00[Asia/Seoul]"),
+        "2026-12-09T10:15:30[Asia/Seoul]"
+    );
+    for text in [first, second] {
+        let p = B::new();
+        // SAFETY (every call below): a live builder, valid views, one slot.
+        unsafe {
+            p.id(|b, out| type_bridge_plan_builder_value_datetime_tz(b, p.text(&text), out));
+            let item_type =
+                p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("item"), out));
+            let item = p.id(|b, out| type_bridge_plan_builder_exact(b, item_type, out));
+            p.ok(|b| type_bridge_plan_builder_returning(b, [item].as_ptr(), 1));
+        }
+        assert!(p.build(&package).is_ok(), "{text} is a value the put takes");
+    }
+}
 
 /// A supplier feed's JSON for the shop's Coke becomes a C values struct,
 /// is put, read back and printed from its read view as exactly the feed.

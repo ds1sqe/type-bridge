@@ -1,19 +1,21 @@
 /* The shop's Coke from a supplier feed's JSON to a stored item and back,
  * through the generated C step layer. The feed is what TypeDB's
  * fetch { $x.* } prints for the item, without the many-valued tag the
- * other SDKs' stories carry: C's values struct holds single values only. */
+ * other SDKs' stories carry: C's values struct holds single values only.
+ * Coke was sold at 01:30 in London's fall-back hour, the first of the two
+ * 01:30s, so the offset beside the zone must survive the round trip. */
 #include <shop/models.h>
 #include "step_checks.h"
 
 static const char FEED[] =
     "{\"in-stock\":true,\"made-on\":\"2026-12-09\",\"name\":\"Coke\",\"price\":\"1.25dec\","
     "\"shelf-life\":\"P1Y2M3DT4H5M6.789000000S\",\"size\":\"small\","
-    "\"sold-at\":\"2026-12-09T10:15:30.123456789+09:00\",\"stock\":19,"
+    "\"sold-at\":\"2026-10-25T01:30:00+01:00[Europe/London]\",\"stock\":19,"
     "\"stocked-at\":\"2026-12-09T10:15:30.123456789\",\"weight\":0.5}";
 static const char LOWERCASE_FEED[] =
     "{\"in-stock\":true,\"made-on\":\"2026-12-09\",\"name\":\"coke\",\"price\":\"1.25dec\","
     "\"shelf-life\":\"P1Y2M3DT4H5M6.789000000S\",\"size\":\"small\","
-    "\"sold-at\":\"2026-12-09T10:15:30.123456789+09:00\",\"stock\":19,"
+    "\"sold-at\":\"2026-10-25T01:30:00+01:00[Europe/London]\",\"stock\":19,"
     "\"stocked-at\":\"2026-12-09T10:15:30.123456789\",\"weight\":0.5}";
 
 int main(int argc, char **argv) {
@@ -57,6 +59,7 @@ int main(int argc, char **argv) {
      the record, which put copies, so the record closes right after. */
   CHECK(shop_item_values_from_json(package, view(FEED), &coke, &record, &diagnostics));
   EXPECT(strcmp(coke.name, "Coke") == 0 && coke.stock == 19 && coke.has_weight && coke.weight == 0.5);
+  EXPECT(coke.has_sold_at && strcmp(coke.sold_at, "2026-10-25T01:30:00+01:00[Europe/London]") == 0);
   CHECK(shop_item_put(p, &coke, &step, NULL));
   type_bridge_record_json_close(&record);
   CHECK(type_bridge_database_write(database, p, &step, 1u, TYPE_BRIDGE_PLAN_STEP_ROWS, &again,

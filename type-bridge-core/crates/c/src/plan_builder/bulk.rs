@@ -91,8 +91,7 @@ unsafe fn scalar(
                     ValueTypeTag::DateTime => CanonicalDateTime::from_str(text)
                         .ok()
                         .map(CanonicalValue::DateTime),
-                    ValueTypeTag::DateTimeTz => parse_provider_datetime_tz(text)
-                        .ok()
+                    ValueTypeTag::DateTimeTz => crate::projected_value::parse_datetime_tz(text)
                         .map(CanonicalValue::DateTimeTz),
                     ValueTypeTag::Decimal => DecimalValue::new(text)
                         .ok()

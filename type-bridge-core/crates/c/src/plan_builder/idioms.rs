@@ -1427,9 +1427,7 @@ text_scalar!(
     TypeBridgePlanDateTimeTz,
     type_bridge_plan_datetime_tz_literal,
     type_bridge_plan_datetime_tz_field,
-    |text, _limits| parse_provider_datetime_tz(text)
-        .ok()
-        .map(CanonicalValue::DateTimeTz)
+    |text, _limits| crate::projected_value::parse_datetime_tz(text).map(CanonicalValue::DateTimeTz)
 );
 text_scalar!(
     TypeBridgePlanDecimal,

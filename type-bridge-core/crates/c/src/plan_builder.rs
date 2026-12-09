@@ -42,7 +42,6 @@ use type_bridge_contract::temporal::{CanonicalDate, CanonicalDateTime, Canonical
 use type_bridge_contract::value::{
     CanonicalDouble, CanonicalString, CanonicalValue, DecimalValue, ValueTypeTag,
 };
-use type_bridge_schema::parse_provider_datetime_tz;
 
 use crate::abi::{TypeBridgeByteView, TypeBridgeSchemaPackage, TypeBridgeStatus, guarded};
 use crate::execution_diagnostic::{TypeBridgeExecutionDiagnostics, return_execution_error};
@@ -1319,9 +1318,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_value_datetime_tz(
     // SAFETY: forwarded pointer contract.
     unsafe {
         text_value(builder, input, out_value, |text, _limits| {
-            parse_provider_datetime_tz(text)
-                .ok()
-                .map(CanonicalValue::DateTimeTz)
+            crate::projected_value::parse_datetime_tz(text).map(CanonicalValue::DateTimeTz)
         })
     }
 }
