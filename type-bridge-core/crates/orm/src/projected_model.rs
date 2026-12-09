@@ -2840,7 +2840,7 @@ fn with_path(
     diagnostic
 }
 
-pub(crate) fn sdk_message(value: &'static str) -> SdkDiagnosticMessage {
+fn sdk_message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static projected-model diagnostic message is valid")
 }
 

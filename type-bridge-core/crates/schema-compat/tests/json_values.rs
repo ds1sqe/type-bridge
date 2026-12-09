@@ -219,8 +219,9 @@ fn what_typedb_refused_is_refused() {
     }
 }
 
-/// Mug 5's stock comes as JSON's number, not a string; `fetch` prints a
-/// string for neither.
+/// A value spelled in another JSON type than `fetch` prints for its value
+/// type is refused: Mug's stock `"5"` as a string, a boolean or a double
+/// as a string, a date as a number, a string as a number.
 #[test]
 fn a_value_keeps_the_json_type_fetch_prints() {
     for (value_type, json) in [

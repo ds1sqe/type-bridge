@@ -39,13 +39,21 @@ impl ProjectedCreate {
         json: &str,
     ) -> Result<Self, SdkExecutionDiagnostic> {
         let model = require_creatable_thing_model(installed, &type_id)?;
-        let object: BTreeMap<String, &RawValue> = serde_json::from_str(json).map_err(|_| {
+        let malformed = || {
             diagnostic_at(
                 ErrorCode::RECORD_JSON_MALFORMED,
-                "The record JSON is not one JSON object",
+                "The record JSON is not one JSON object with distinct keys",
                 vec![SdkDiagnosticPathSegment::Type(type_id.clone())],
             )
-        })?;
+        };
+        let Entries(entries) = serde_json::from_str(json).map_err(|_| malformed())?;
+        // `fetch` never prints a key twice; keeping either value would drop the other.
+        let mut object = BTreeMap::new();
+        for (key, value) in entries {
+            if object.insert(key, value).is_some() {
+                return Err(malformed());
+            }
+        }
         let mut fields = Vec::new();
         for (key, json) in object {
             let Some(field_id) = model
@@ -171,4 +179,30 @@ fn unknown_key(type_id: &TypeId, key: &str) -> SdkExecutionDiagnostic {
         "The record JSON key is not the label of a field of the model",
         path,
     )
+}
+
+/// A JSON object's members in document order, duplicates kept.
+struct Entries<'a>(Vec<(String, &'a RawValue)>);
+
+impl<'de: 'a, 'a> serde::Deserialize<'de> for Entries<'a> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Entries<'de>;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a JSON object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut entries = Vec::new();
+                while let Some(entry) = map.next_entry()? {
+                    entries.push(entry);
+                }
+                Ok(Entries(entries))
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
 }

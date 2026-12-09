@@ -101,9 +101,6 @@ fn cast(value_type: ValueTypeTag, value: CanonicalValue) -> Result<CanonicalValu
     match (value_type, value) {
         (value_type, value) if value.value_type() == value_type => Ok(value),
         (ValueTypeTag::Double, CanonicalValue::Long(value)) => double(value_type, value as f64),
-        (ValueTypeTag::Double, CanonicalValue::Decimal(value)) => {
-            double(value_type, value.as_str().parse().map_err(|_| refused())?)
-        }
         (ValueTypeTag::Decimal, CanonicalValue::Long(value)) => {
             DecimalValue::new(value.to_string())
                 .map(CanonicalValue::Decimal)

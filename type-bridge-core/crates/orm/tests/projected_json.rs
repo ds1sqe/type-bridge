@@ -90,11 +90,6 @@ fn a_broken_rule_is_refused_with_the_cores_code_at_the_field() {
             "json_value_invalid",
             "stock",
         ),
-        (
-            r#"{"name":"Pen","stock":2,"price":"2.5"}"#,
-            "json_value_invalid",
-            "price",
-        ),
     ] {
         let error = refused(json);
         assert_eq!(error.code().as_str(), code, "{json}");
@@ -102,7 +97,8 @@ fn a_broken_rule_is_refused_with_the_cores_code_at_the_field() {
     }
 }
 
-/// Python's field name `in_stock` is not a label; `in-stock` is.
+/// Python's field name `in_stock` is not a label; `in-stock` is. A
+/// document that is not one object, or names a key twice, is malformed.
 #[test]
 fn a_key_that_is_not_a_label_is_refused_by_name() {
     let error = refused(r#"{"name":"Mug","stock":5,"in_stock":true}"#);
@@ -115,6 +111,13 @@ fn a_key_that_is_not_a_label_is_refused_by_name() {
     );
     assert_eq!(
         refused(r#"[{"name":"Mug","stock":5}]"#).code().as_str(),
+        "record_json_malformed"
+    );
+    // Pen or Mug: a key given twice keeps neither.
+    assert_eq!(
+        refused(r#"{"name":"Pen","name":"Mug","stock":2}"#)
+            .code()
+            .as_str(),
         "record_json_malformed"
     );
 }
