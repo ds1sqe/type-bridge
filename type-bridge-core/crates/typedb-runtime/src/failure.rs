@@ -236,6 +236,23 @@ fn other_transport_kind(message: &str) -> TransportKind {
         .unwrap_or(TransportKind::Other)
 }
 
+/// The server's refusal of the driver's network protocol, as the driver
+/// passes it on in `Error::Other`. Only the server's fixed sentence, which
+/// names driver and protocol versions and nothing of the caller's, is kept.
+#[cfg(feature = "band10")]
+pub(crate) fn protocol_refusal(error: &crate::driver_b10::Error) -> Option<String> {
+    const MAX_MESSAGE_BYTES: usize = 512;
+    let crate::driver_b10::Error::Other(message) = error else {
+        return None;
+    };
+    let message = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    (message.len() <= MAX_MESSAGE_BYTES
+        && message.starts_with("Incompatible driver version. This '")
+        && message.contains(" implements protocol version ")
+        && message.contains(" network protocol version "))
+    .then_some(message)
+}
+
 pub(crate) trait ProviderError {
     fn provider_code(&self) -> String;
     fn transport_kind(&self) -> Option<TransportKind>;
@@ -754,6 +771,41 @@ mod tests {
             .code(),
             Some("CXN06")
         );
+    }
+}
+
+#[cfg(all(test, feature = "band10"))]
+mod protocol_refusal_tests {
+    use super::*;
+    use crate::driver_b10::Error;
+
+    /// What driver 3.16.0-rc0 passes on from a TypeDB 3.14.0 server.
+    const SERVER_3_14_REFUSAL: &str = "
+                    Incompatible driver version. This 'rust' driver version '3.16.0-rc0' implements protocol version 8.3,
+                    while the server supports network protocol version 8.2. Please use an older driver that is compatible with this server.
+                    ";
+
+    #[test]
+    fn the_servers_protocol_refusal_is_kept_whole() {
+        assert_eq!(
+            protocol_refusal(&Error::Other(SERVER_3_14_REFUSAL.to_owned())).as_deref(),
+            Some(
+                "Incompatible driver version. This 'rust' driver version '3.16.0-rc0' \
+                 implements protocol version 8.3, while the server supports network protocol \
+                 version 8.2. Please use an older driver that is compatible with this server."
+            )
+        );
+    }
+
+    #[test]
+    fn other_driver_text_is_not_a_protocol_refusal() {
+        for error in [
+            Error::Other("transport error: SECRET_SENTINEL".to_owned()),
+            Error::Other(format!("{SERVER_3_14_REFUSAL}{}", "x".repeat(600))),
+            Error::Other("Incompatible driver version. This 'rust' driver".to_owned()),
+        ] {
+            assert_eq!(protocol_refusal(&error), None, "{error:?}");
+        }
     }
 }
 

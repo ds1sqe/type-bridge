@@ -47,7 +47,8 @@ fn lower_orm_error_base(
             VersionError::Unsupported { .. }
             | VersionError::BandMismatch { .. }
             | VersionError::EmbeddedUnavailable { .. }
-            | VersionError::FeatureUnsupported { .. } => SdkExecutionDiagnostic::new(
+            | VersionError::FeatureUnsupported { .. }
+            | VersionError::ProtocolRefused { .. } => SdkExecutionDiagnostic::new(
                 ErrorCode::PROVIDER_VERSION_UNSUPPORTED,
                 sdk_message("The provider version is outside the supported execution window"),
             ),

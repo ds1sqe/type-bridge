@@ -1875,6 +1875,16 @@ pub enum VersionError {
         /// Feature-specific remediation appended to the error message.
         remediation: &'static str,
     },
+    /// The server refused the embedded driver's network protocol at connect.
+    ///
+    /// Reached when a declared server version names a line the server is not
+    /// on; detection reads the real version and refuses earlier.
+    ProtocolRefused {
+        /// The embedded driver's version.
+        driver: Version,
+        /// The server's own refusal, whitespace-normalized.
+        server_message: String,
+    },
 }
 
 /// Human-readable admission range used consistently in error messages.
@@ -1969,6 +1979,15 @@ impl fmt::Display for VersionError {
                      {remediation}"
                 )
             }
+            VersionError::ProtocolRefused {
+                driver,
+                server_message,
+            } => write!(
+                f,
+                "the server does not speak the network protocol of driver {driver}; \
+                 the server said: \"{server_message}\" Declare the server's real \
+                 version, or leave it undeclared so it is read from the server"
+            ),
         }
     }
 }

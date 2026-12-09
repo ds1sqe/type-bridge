@@ -80,7 +80,8 @@ pub(crate) fn sanitize_prepared_connect_error(error: runtime::SecureConnectError
             error @ (VersionError::Unsupported { .. }
             | VersionError::BandMismatch { .. }
             | VersionError::EmbeddedUnavailable { .. }
-            | VersionError::FeatureUnsupported { .. }),
+            | VersionError::FeatureUnsupported { .. }
+            | VersionError::ProtocolRefused { .. }),
         )) => PipelineError::UnsupportedVersion(error),
         _ => PipelineError::Connection(
             "secure prepared connection failed [typedb_prepared_connect_failed]; inspect provider logs"

@@ -1056,7 +1056,8 @@ impl SecureConnectError {
                 error @ (core_version::VersionError::Unsupported { .. }
                 | core_version::VersionError::BandMismatch { .. }
                 | core_version::VersionError::EmbeddedUnavailable { .. }
-                | core_version::VersionError::FeatureUnsupported { .. }),
+                | core_version::VersionError::FeatureUnsupported { .. }
+                | core_version::VersionError::ProtocolRefused { .. }),
             )) => Some(format!("Unsupported version: {error}")),
             Self::Runtime(
                 RuntimeError::UnsupportedVersion(
@@ -1950,8 +1951,17 @@ async fn connect_band10_driver(
         meter.control(),
     )
     .await?;
-    result.map_err(|e| {
-        RuntimeError::Connection(redact_provider_error(&e, "Failed to connect")).into()
+    result.map_err(|e| match failure::protocol_refusal(&e) {
+        Some(server_message) => {
+            RuntimeError::UnsupportedVersion(core_version::VersionError::ProtocolRefused {
+                driver: PINNED_DRIVER_VERSION_B10
+                    .parse()
+                    .expect("the pinned driver version parses"),
+                server_message,
+            })
+            .into()
+        }
+        None => RuntimeError::Connection(redact_provider_error(&e, "Failed to connect")).into(),
     })
 }
 
