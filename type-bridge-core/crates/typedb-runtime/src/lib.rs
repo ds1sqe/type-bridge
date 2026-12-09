@@ -195,18 +195,21 @@ fn commit_failure(
 
 // Concept finalise and validation errors occur before the snapshot commit.
 // Exact spellings keep new server codes conservative until their phase is known.
+// TypeDB 3.16 adds three vector validations, measured on 3.16.0-rc0: SVL62 (an
+// index on a non-vector value type), SVL63 (a vector attribute without an
+// index, raised at schema commit) and DVL23 (a non-finite vector element).
 const DEFINITE_COMMIT_REJECTION_CODES: &[&str] = &[
     "STC2", "STC4", "TSV2", "DCT1", "DCT2", "DCT3", "SCT1", "SCT2", "COW1", "COW2", "COW3", "COW4",
     "COW5", "COW6", "COW7", "COW8", "COW9", "COW10", "COW11", "COW12", "CNT1", "CNT2", "CNT3",
     "CNT4", "CNT5", "CNT6", "CNT7", "CNT8", "CNT9", "CNT10", "DVL1", "DVL2", "DVL3", "DVL4",
     "DVL5", "DVL6", "DVL7", "DVL8", "DVL9", "DVL10", "DVL11", "DVL12", "DVL13", "DVL14", "DVL15",
-    "DVL16", "DVL17", "DVL18", "DVL19", "DVL20", "DVL21", "DVL22", "SVL1", "SVL2", "SVL3", "SVL4",
-    "SVL5", "SVL6", "SVL7", "SVL8", "SVL9", "SVL10", "SVL11", "SVL12", "SVL13", "SVL14", "SVL15",
-    "SVL16", "SVL17", "SVL18", "SVL19", "SVL20", "SVL21", "SVL22", "SVL23", "SVL24", "SVL25",
-    "SVL26", "SVL27", "SVL28", "SVL29", "SVL30", "SVL31", "SVL32", "SVL33", "SVL34", "SVL35",
-    "SVL36", "SVL37", "SVL38", "SVL39", "SVL40", "SVL41", "SVL42", "SVL43", "SVL44", "SVL45",
-    "SVL46", "SVL47", "SVL48", "SVL49", "SVL50", "SVL51", "SVL52", "SVL53", "SVL54", "SVL55",
-    "SVL56", "SVL57", "SVL58", "SVL59", "SVL60", "SVL61",
+    "DVL16", "DVL17", "DVL18", "DVL19", "DVL20", "DVL21", "DVL22", "DVL23", "SVL1", "SVL2", "SVL3",
+    "SVL4", "SVL5", "SVL6", "SVL7", "SVL8", "SVL9", "SVL10", "SVL11", "SVL12", "SVL13", "SVL14",
+    "SVL15", "SVL16", "SVL17", "SVL18", "SVL19", "SVL20", "SVL21", "SVL22", "SVL23", "SVL24",
+    "SVL25", "SVL26", "SVL27", "SVL28", "SVL29", "SVL30", "SVL31", "SVL32", "SVL33", "SVL34",
+    "SVL35", "SVL36", "SVL37", "SVL38", "SVL39", "SVL40", "SVL41", "SVL42", "SVL43", "SVL44",
+    "SVL45", "SVL46", "SVL47", "SVL48", "SVL49", "SVL50", "SVL51", "SVL52", "SVL53", "SVL54",
+    "SVL55", "SVL56", "SVL57", "SVL58", "SVL59", "SVL60", "SVL61", "SVL62", "SVL63",
 ];
 
 fn server_commit_certainty(code: &str) -> CommitFailureCertainty {
@@ -322,7 +325,7 @@ mod commit_failure_tests {
     fn unknown_or_post_commit_codes_remain_unknown() {
         for code in [
             "STC1", "STC3", "STC5", "STC6", "DUC1", "DUC2", "DUC3", "DCT5", "SCT3", "SCT4", "SCT5",
-            "SCT6", "SCT7", "NEW999", "CNT11", "DVL23", "SVL62", "COW13", "STC02", "",
+            "SCT6", "SCT7", "NEW999", "CNT11", "DVL24", "SVL64", "COW13", "STC02", "",
         ] {
             assert_eq!(
                 server_commit_certainty(code),
@@ -348,7 +351,7 @@ mod commit_failure_tests {
     fn pre_commit_and_validation_roots_are_definite_rejections() {
         for code in [
             "STC2", "STC4", "TSV2", "DCT1", "DCT2", "DCT3", "SCT1", "SCT2", "COW1", "COW12",
-            "CNT4", "CNT9", "DVL1", "DVL22", "SVL1", "SVL61",
+            "CNT4", "CNT9", "DVL1", "DVL22", "DVL23", "SVL1", "SVL61", "SVL62", "SVL63",
         ] {
             assert_eq!(
                 server_commit_certainty(code),
@@ -356,6 +359,30 @@ mod commit_failure_tests {
                 "{code}"
             );
         }
+    }
+
+    /// TypeDB 3.16.0-rc0's answer to committing `define attribute emb, value
+    /// vector(4, "float32");`: the schema never committed.
+    #[cfg(feature = "band10")]
+    #[test]
+    fn a_vector_attribute_without_an_index_is_refused_at_commit() {
+        let answer = "[SVL63] Attribute type 'emb' with a vector value type must declare an \
+            index annotation, e.g. @index(hnsw:cosine).\nCaused: [COW4] Concept write failed \
+            due to a schema validation error.\nCaused: [SCT2] Schema commit error.";
+        let failure =
+            band10_commit_failure(driver_b10::Error::from(fixture_status("SVL63", answer)));
+        assert!(matches!(
+            &failure,
+            RuntimeCommitError::Driver {
+                certainty: CommitFailureCertainty::DefinitelyAborted,
+                ..
+            }
+        ));
+        assert!(failure.failure().retry_safe());
+        assert_eq!(
+            failure.into_runtime_error().to_string(),
+            "Transaction error: Commit failed: [SVL63] TypeDB commit rejected"
+        );
     }
 
     #[test]

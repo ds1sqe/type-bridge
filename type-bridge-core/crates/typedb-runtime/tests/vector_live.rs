@@ -5,7 +5,8 @@
 //! fetch document, a search whose query vector is a `given` input finds it,
 //! and replacing and then deleting the embedding is what the next search
 //! sees. A vector reads as its float32 elements widened to f64, the numbers
-//! TypeDB's own fetch prints.
+//! TypeDB's own fetch prints. A vector attribute declared without an index is
+//! refused when the schema commits, as TypeDB refuses it.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -46,11 +47,9 @@ fn documents(result: QueryResult) -> Vec<Value> {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn coke_embedding_is_written_read_searched_replaced_and_deleted() {
-    let Ok(address) = std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_ADDRESS") else {
-        return;
-    };
+/// A runtime on the live server and a fresh database under the caller's prefix.
+async fn live_database() -> Option<(TypeDBRuntime, String)> {
+    let address = std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_ADDRESS").ok()?;
     let runtime = TypeDBRuntime::connect(
         &address,
         &std::env::var("TYPEDB_USERNAME").unwrap_or_else(|_| "admin".into()),
@@ -78,6 +77,40 @@ async fn coke_embedding_is_written_read_searched_replaced_and_deleted() {
         .unwrap_or_else(|_| "tb_vector_".into());
     let database = format!("{prefix}{}_{nonce}", std::process::id());
     runtime.create_database(&database).await.unwrap();
+    Some((runtime, database))
+}
+
+/// TypeDB 3.16 requires an index on a vector attribute and checks it when the
+/// schema commits: `[SVL63]`, a definite rejection, so nothing was committed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_vector_attribute_without_an_index_is_refused_at_commit() {
+    let Some((runtime, database)) = live_database().await else {
+        return;
+    };
+    let outcome = async {
+        let mut schema = runtime.open_transaction(&database, TxType::Schema).await?;
+        schema
+            .query(r#"define attribute embedding, value vector(4, "float32");"#)
+            .await?;
+        Ok::<_, RuntimeError>(schema.commit_classified().await)
+    }
+    .await;
+    runtime.delete_database(&database).await.unwrap();
+    runtime.force_close().unwrap();
+    let failure = outcome.unwrap().expect_err("TypeDB refuses the schema");
+
+    assert!(failure.failure().retry_safe(), "{failure:?}");
+    assert_eq!(
+        failure.into_runtime_error().to_string(),
+        "Transaction error: Commit failed: [SVL63] TypeDB commit rejected"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn coke_embedding_is_written_read_searched_replaced_and_deleted() {
+    let Some((runtime, database)) = live_database().await else {
+        return;
+    };
 
     let story = async {
         let mut schema = runtime.open_transaction(&database, TxType::Schema).await?;
