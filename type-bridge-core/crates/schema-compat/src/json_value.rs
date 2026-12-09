@@ -109,9 +109,11 @@ fn literal(value_type: ValueTypeTag, text: &str) -> Result<CanonicalValue, Diagn
 }
 
 /// The library's offset-and-zone form, `<local><offset>[<zone>]`, as
-/// [`print_json_value`] writes it. The offset is any fixed-offset TypeQL
-/// literal TypeDB stores (`Z` or `+00:00` alike); the older driver
-/// displays are not read here.
+/// [`print_json_value`] writes it. The part before the zone is any
+/// fixed-offset TypeQL literal TypeDB stores (`Z` or `+00:00` alike, with
+/// or without fraction digits), so the older drivers' offset-and-zone
+/// display `2026-12-09T10:15:30.000000000+09:00[Asia/Seoul]` loads as the
+/// same value.
 fn zoned(text: &str) -> Result<CanonicalDateTimeTz, Diagnostic> {
     let wanted = || {
         invalid(

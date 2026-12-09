@@ -336,9 +336,11 @@ and prints it, with the same rules and codes in every SDK.
   C view; in a fall-back hour, where that local time names two instants,
   the offset stays beside the zone
   (`2026-10-25T01:30:00+01:00[Europe/London]`), and `put` takes that text.
-- `<m>_view_to_json(rows, view, &json, &diagnostics)` prints any read entity
-  view as that JSON. The caller owns `json`, which outlives `rows`: close it
-  with `type_bridge_canonical_bytes_close`.
+- `<m>_view_to_json(rows, view, &json, &diagnostics)` prints an entity view
+  that `<m>_at` or `<m>_collect_at` returned from `rows` as that JSON; a
+  view nested in another view, such as a relation's role player, is
+  refused with `plan_row_out_of_range`. The caller owns `json`, which
+  outlives `rows`: close it with `type_bridge_canonical_bytes_close`.
 
 A read view goes back to values through its JSON, so it is written again
 without naming its fields. This stores a supplier's feed for Coke, reads it
