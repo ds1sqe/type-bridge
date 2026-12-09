@@ -3,6 +3,7 @@ mod attributes;
 mod counted_rows;
 mod entities;
 mod filters;
+mod json_records;
 mod migration_assertion_v2;
 mod multivalue_attributes;
 mod mutations;

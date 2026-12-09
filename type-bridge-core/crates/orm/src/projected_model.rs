@@ -2199,7 +2199,7 @@ fn validate_hydrated_thing_identity<'a>(
     Ok(model)
 }
 
-fn require_creatable_thing_model<'a>(
+pub(crate) fn require_creatable_thing_model<'a>(
     installed: &'a InstalledRuntimeProjection,
     type_id: &TypeId,
 ) -> Result<&'a ModelProjection, SdkExecutionDiagnostic> {
@@ -2675,7 +2675,7 @@ fn combined_size(
     Ok(combined)
 }
 
-fn attribute_type_for_field(field_id: &OwnsFactId) -> TypeId {
+pub(crate) fn attribute_type_for_field(field_id: &OwnsFactId) -> TypeId {
     TypeId::new(TypeKind::Attribute, field_id.attribute().label().as_str())
         .expect("an ownership fact always carries a validated attribute label")
 }
@@ -2806,7 +2806,7 @@ fn diagnostic_for_origin(
     }
 }
 
-fn diagnostic_at(
+pub(crate) fn diagnostic_at(
     code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
@@ -2840,7 +2840,7 @@ fn with_path(
     diagnostic
 }
 
-fn sdk_message(value: &'static str) -> SdkDiagnosticMessage {
+pub(crate) fn sdk_message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static projected-model diagnostic message is valid")
 }
 
@@ -2859,7 +2859,7 @@ fn argument_path(type_id: &TypeId, name: &'static str) -> Vec<SdkDiagnosticPathS
     ]
 }
 
-fn field_path(type_id: &TypeId, field_id: &OwnsFactId) -> Vec<SdkDiagnosticPathSegment> {
+pub(crate) fn field_path(type_id: &TypeId, field_id: &OwnsFactId) -> Vec<SdkDiagnosticPathSegment> {
     vec![
         SdkDiagnosticPathSegment::Type(type_id.clone()),
         SdkDiagnosticPathSegment::Field(field_id.clone()),

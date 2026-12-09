@@ -73,6 +73,7 @@ pub mod projected_batch;
 mod projected_batch_executor;
 pub mod projected_codec;
 pub mod projected_crud;
+mod projected_json;
 mod projected_manager_filter;
 pub mod projected_model;
 mod projected_query;
