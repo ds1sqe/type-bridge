@@ -223,14 +223,14 @@ fn canonical_timezone(value: &TimeZone) -> Result<TimeZoneDesignator, LiteralCon
                     "ISO timezone offsets must contain ASCII digits and separators",
                 ));
             }
+            // The grammar also admits `±HH`; TypeDB refuses it (`LIT8`).
             let (hours, minutes) = match body.len() {
-                2 => (&body[..2], "0"),
                 4 => (&body[..2], &body[2..]),
                 5 if &body[2..3] == ":" => (&body[..2], &body[3..]),
                 _ => {
                     return Err(invalid(
                         "datetime_tz",
-                        "ISO timezone must use HH, HHMM, or HH:MM",
+                        "ISO timezone must use HHMM or HH:MM",
                     ));
                 }
             };
@@ -687,7 +687,7 @@ mod tests {
                 second: None,
                 second_fraction: None,
             },
-            timezone: TimeZone::ISO("+09".to_owned()),
+            timezone: TimeZone::ISO("+09:00".to_owned()),
         });
         let value = canonical_literal(&Literal {
             span: None,
@@ -699,6 +699,7 @@ mod tests {
         };
         assert_eq!(value.to_string(), "2024-01-02T03:04:00+09:00");
         assert!(canonical_timezone(&TimeZone::ISO("+é".to_owned())).is_err());
+        assert!(canonical_timezone(&TimeZone::ISO("+09".to_owned())).is_err());
 
         let named = ValueLiteral::DateTimeTz(DateTimeTZLiteral {
             date: DateFragment {
