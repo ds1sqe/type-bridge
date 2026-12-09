@@ -8267,11 +8267,6 @@
     },
     {
       "category": "invalid_plan",
-      "code": "query_plan_step_required_thing",
-      "message": "a select needs a required thing. Add it as a step or a non-optional select column"
-    },
-    {
-      "category": "invalid_plan",
       "code": "query_plan_step_result_early",
       "message": "a count, exists or reduce decides the result only as the last step of a plan"
     },

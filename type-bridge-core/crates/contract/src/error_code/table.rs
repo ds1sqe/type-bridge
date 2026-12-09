@@ -1883,7 +1883,6 @@ codes! {
     QUERY_PLAN_STEP_NOT_CREATED = "query_plan_step_not_created", InvalidPlan, "a step uses a thing before the step that inserts or puts it";
     QUERY_PLAN_STEP_OPTIONAL_CREATED = "query_plan_step_optional_created", InvalidPlan, "an optional column's thing is matched; select a created thing as a model";
     QUERY_PLAN_STEP_REFINEMENT_SCOPE = "query_plan_step_refinement_scope", InvalidPlan, "a refinement of a thing matched in an enclosing not or any must be read in that scope";
-    QUERY_PLAN_STEP_REQUIRED_THING = "query_plan_step_required_thing", InvalidPlan, "a select needs a required thing. Add it as a step or a non-optional select column";
     QUERY_PLAN_STEP_RESULT_EARLY = "query_plan_step_result_early", InvalidPlan, "a count, exists or reduce decides the result only as the last step of a plan";
     QUERY_PLAN_STEP_ROWS_ALONE = "query_plan_step_rows_alone", InvalidPlan, "insert_many and put_many are a statement of their own";
     QUERY_PLAN_STEP_ROWS_LITERAL = "query_plan_step_rows_literal", InvalidPlan, "insert_many and put_many rows hold literal fields only";

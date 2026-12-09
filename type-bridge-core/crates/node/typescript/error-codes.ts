@@ -1667,7 +1667,6 @@ export type ErrorCode =
   | "query_plan_step_not_created"
   | "query_plan_step_optional_created"
   | "query_plan_step_refinement_scope"
-  | "query_plan_step_required_thing"
   | "query_plan_step_result_early"
   | "query_plan_step_rows_alone"
   | "query_plan_step_rows_literal"
