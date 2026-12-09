@@ -25,7 +25,8 @@ use crate::schema::PlanSchema;
 ///
 /// Load one from a supplier's or a client's JSON with
 /// [`Create::from_json`] or `serde_json::from_str`, then write it with the
-/// generated `put_from` or `insert_from`:
+/// generated `put_from` or `insert_from` (the example is ignored because it
+/// needs a generated package and a live database):
 ///
 /// ```ignore
 /// let coke: type_bridge::Create<Item> = serde_json::from_str(feed)?;
