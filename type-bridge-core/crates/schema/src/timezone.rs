@@ -338,7 +338,7 @@ fn resolve_named(
     };
     CanonicalDateTimeTz::new_named_resolved(
         local,
-        authored_name,
+        timezone.name(),
         resolved.offset().fix().local_minus_utc(),
     )
 }
@@ -375,9 +375,11 @@ fn resolve_named_evidence(
             effective_offset_seconds.to_string(),
         ));
     }
-    CanonicalDateTimeTz::new_named_resolved(local, authored_name, effective_offset_seconds)
+    CanonicalDateTimeTz::new_named_resolved(local, timezone.name(), effective_offset_seconds)
 }
 
+/// TypeDB matches a zone name in any case and stores the database's own
+/// spelling (`Europe/LONDON` is stored as `Europe/London`).
 fn named_timezone(authored_name: &str) -> Result<chrono_tz::Tz, Diagnostic> {
     chrono_tz::TZ_VARIANTS
         .iter()
@@ -431,14 +433,14 @@ mod tests {
     }
 
     #[test]
-    fn pinned_policy_resolves_case_insensitively_and_preserves_authored_name() {
+    fn pinned_policy_resolves_case_insensitively_to_the_database_spelling() {
         let value = resolve_provider_datetime_tz(
             local("2024-07-01T12:00:00"),
             TimeZoneDesignator::Named("europe/paris".to_owned()),
         )
         .expect("ordinary local datetime resolves");
         assert_eq!(value.effective_offset_seconds(), 7_200);
-        assert_eq!(value.to_string(), "2024-07-01T12:00:00[europe/paris]");
+        assert_eq!(value.to_string(), "2024-07-01T12:00:00[Europe/Paris]");
     }
 
     #[test]

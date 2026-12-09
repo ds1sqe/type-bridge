@@ -723,7 +723,11 @@ fn is_released_annotation_projection_failure(annotation: &str, code: &str) -> bo
         | "invalid_typeql_datetime"
         | "invalid_typeql_datetime_tz"
         | "invalid_typeql_duration"
-        | "invalid_typeql_literal" => is_literal_collection,
+        | "invalid_typeql_literal"
+        | "unknown_named_timezone"
+        | "ambiguous_named_timezone_local_datetime"
+        | "nonexistent_named_timezone_local_datetime"
+        | "provider_datetime_tz_out_of_range" => is_literal_collection,
         "key_annotation_conflict" => annotation == "key",
         _ => false,
     }

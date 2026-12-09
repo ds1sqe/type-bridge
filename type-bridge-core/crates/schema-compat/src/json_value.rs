@@ -19,31 +19,37 @@ use crate::literal::canonical_literal;
 /// Parse one JSON value for a field whose value type is `value_type`.
 ///
 /// The JSON type is the one `fetch` prints for the value type: a boolean, a
-/// number for integer and double, a string for the others. Its text is any
-/// TypeQL literal TypeDB stores in that value type, so `fetch`'s own text
-/// loads (`"1.25dec"`, `"P1Y2M3DT4H5M6.789000000S"`) and so does `"P5W"` or
-/// `"2026-12-09T10:15:30Z"`. TypeDB's casts apply: an integer is stored in
-/// a double or a decimal, a date in a datetime at midnight. A named-zone
-/// datetime also loads in the offset-and-zone form [`print_json_value`]
-/// writes. Numbers are parsed from their JSON digits, never through `f64`
-/// first, so every `i64` is exact.
+/// number for integer and double, a string for the others. Its text is
+/// `fetch`'s own (`"1.25dec"`, `"P1Y2M3DT4H5M6.789000000S"`) or any TypeQL
+/// literal TypeDB stores in that value type (`"P5W"`,
+/// `"2026-12-09T10:15:30Z"`), with nothing around it: no whitespace and no
+/// comment. TypeDB's casts apply: an integer is stored in a double or a
+/// decimal, a date in a datetime at midnight; a zone name is matched in
+/// any case and kept in the zone database's spelling; duration seconds are
+/// truncated to nanoseconds. A named-zone datetime also loads in the
+/// offset-and-zone form [`print_json_value`] writes. Numbers are parsed
+/// from their JSON digits, never through `f64` first, so every `i64` is
+/// exact. A value outside the range TypeDB's driver carries (a duration
+/// past `u64` nanoseconds, say) is refused here.
+///
+/// A refusal carries the core's code for the reason (`invalid_typeql_date`,
+/// `ambiguous_named_timezone_local_datetime`, ...); `json_value_invalid`
+/// means the JSON type or the text is not a value of this value type.
 pub fn parse_json_value(
     value_type: ValueTypeTag,
     json: &RawValue,
 ) -> Result<CanonicalValue, Diagnostic> {
     let text = json.get();
-    match (value_type, text.as_bytes().first()) {
-        (ValueTypeTag::Boolean, Some(b't' | b'f')) => Ok(CanonicalValue::Boolean(text == "true")),
+    let value = match (value_type, text.as_bytes().first()) {
+        (ValueTypeTag::Boolean, Some(b't' | b'f')) => CanonicalValue::Boolean(text == "true"),
         (ValueTypeTag::Long | ValueTypeTag::Double, Some(b'-' | b'0'..=b'9')) => {
-            literal(value_type, text)
+            literal(value_type, text)?
         }
-        (ValueTypeTag::String, Some(b'"')) => CanonicalString::new(json_string(value_type, json)?)
-            .map(CanonicalValue::String)
-            .map_err(|error| invalid(value_type, error.message())),
+        (ValueTypeTag::String, Some(b'"')) => {
+            CanonicalValue::String(CanonicalString::new(json_string(value_type, json)?)?)
+        }
         (ValueTypeTag::DateTimeTz, Some(b'"')) if text.ends_with("]\"") => {
-            type_bridge_schema::parse_provider_datetime_tz_evidence(&json_string(value_type, json)?)
-                .map(CanonicalValue::DateTimeTz)
-                .map_err(|error| invalid(value_type, error.message()))
+            CanonicalValue::DateTimeTz(zoned(&json_string(value_type, json)?)?)
         }
         (
             ValueTypeTag::Decimal
@@ -52,12 +58,16 @@ pub fn parse_json_value(
             | ValueTypeTag::DateTimeTz
             | ValueTypeTag::Duration,
             Some(b'"'),
-        ) => literal(value_type, &json_string(value_type, json)?),
-        _ => Err(invalid(
-            value_type,
-            "the JSON type is not the one fetch prints for this value type",
-        )),
-    }
+        ) => literal(value_type, &json_string(value_type, json)?)?,
+        _ => {
+            return Err(invalid(
+                value_type,
+                "the JSON type is not the one fetch prints for this value type",
+            ));
+        }
+    };
+    type_bridge_schema::validate_provider_temporal_value(&value)?;
+    Ok(value)
 }
 
 /// Print one value as the JSON `fetch` prints for it.
@@ -82,11 +92,37 @@ pub fn print_json_value(value: &CanonicalValue) -> String {
 }
 
 fn literal(value_type: ValueTypeTag, text: &str) -> Result<CanonicalValue, Diagnostic> {
+    // TypeQL skips whitespace and comments around a literal and after its
+    // sign; `fetch` never prints them, and the literal is the whole text.
+    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
+    if unsigned.starts_with(char::is_whitespace)
+        || text.ends_with(char::is_whitespace)
+        || text.contains(['#', '\t', '\n', '\r'])
+    {
+        return Err(invalid(value_type, "the text holds more than one literal"));
+    }
     let inner = typeql::parse_value(text)
         .map_err(|_| invalid(value_type, "the text is not a TypeQL literal"))?;
     let value = canonical_literal(&Literal { span: None, inner })
-        .map_err(|error| invalid(value_type, error.message()))?;
+        .map_err(|error| Diagnostic::new(error.code(), error.message()))?;
     cast(value_type, value)
+}
+
+/// The library's offset-and-zone form, `<local><offset>[<zone>]`, exactly
+/// as [`print_json_value`] writes it; the older driver displays are not
+/// read here.
+fn zoned(text: &str) -> Result<CanonicalDateTimeTz, Diagnostic> {
+    let fixed = text
+        .strip_suffix(']')
+        .and_then(|body| body.rsplit_once('['))
+        .and_then(|(fixed, _)| fixed.parse::<CanonicalDateTimeTz>().ok());
+    if fixed.is_none() {
+        return Err(invalid(
+            ValueTypeTag::DateTimeTz,
+            "a bracketed zone needs the offset-and-zone form <local><offset>[<zone>]",
+        ));
+    }
+    type_bridge_schema::parse_provider_datetime_tz_evidence(text)
 }
 
 /// The casts TypeDB applies when a literal of one value type is written to
@@ -100,7 +136,7 @@ fn cast(value_type: ValueTypeTag, value: CanonicalValue) -> Result<CanonicalValu
     };
     match (value_type, value) {
         (value_type, value) if value.value_type() == value_type => Ok(value),
-        (ValueTypeTag::Double, CanonicalValue::Long(value)) => double(value_type, value as f64),
+        (ValueTypeTag::Double, CanonicalValue::Long(value)) => double(value as f64),
         (ValueTypeTag::Decimal, CanonicalValue::Long(value)) => {
             DecimalValue::new(value.to_string())
                 .map(CanonicalValue::Decimal)
@@ -113,10 +149,8 @@ fn cast(value_type: ValueTypeTag, value: CanonicalValue) -> Result<CanonicalValu
     }
 }
 
-fn double(value_type: ValueTypeTag, value: f64) -> Result<CanonicalValue, Diagnostic> {
-    CanonicalDouble::new(value)
-        .map(CanonicalValue::Double)
-        .map_err(|error| invalid(value_type, error.message()))
+fn double(value: f64) -> Result<CanonicalValue, Diagnostic> {
+    CanonicalDouble::new(value).map(CanonicalValue::Double)
 }
 
 fn json_string(value_type: ValueTypeTag, json: &RawValue) -> Result<String, Diagnostic> {

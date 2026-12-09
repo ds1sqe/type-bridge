@@ -54,9 +54,11 @@ pub(crate) fn canonical_literal(
         ValueLiteral::DateTimeTz(value) => {
             let local = canonical_datetime(&value.date, &value.time)?;
             let zone = canonical_timezone(&value.timezone)?;
+            // The zone's own code says why (`unknown_named_timezone`,
+            // `ambiguous_named_timezone_local_datetime`, ...).
             type_bridge_schema::resolve_provider_datetime_tz(local, zone)
                 .map(CanonicalValue::DateTimeTz)
-                .map_err(|error| invalid("datetime_tz", error.to_string()))
+                .map_err(|error| LiteralConversionError::new(error.code(), error.message()))
         }
         ValueLiteral::Duration(value) => canonical_duration(value).map(CanonicalValue::Duration),
         ValueLiteral::Struct(_) => Err(LiteralConversionError::new(
@@ -492,11 +494,16 @@ fn decimal_seconds(value: &str) -> Result<(u64, u32), LiteralConversionError> {
         .checked_neg()
         .and_then(|places| u32::try_from(places).ok())
         .ok_or_else(|| invalid("duration", "duration fractional scale overflow"))?;
+    // TypeDB truncates seconds to nanoseconds (`PT0.1234567899S` is stored
+    // as `PT0.123456789S`).
+    let mut scale = scale;
     if fractional_places > 9 {
-        return Err(invalid(
-            "duration",
-            "duration seconds are not exactly representable as nanoseconds",
-        ));
+        let dropped = usize::try_from(fractional_places - 9).unwrap_or(usize::MAX);
+        digits.truncate(digits.len().saturating_sub(dropped));
+        scale = -9;
+        if digits.is_empty() {
+            return Ok((0, 0));
+        }
     }
     let split = (digits.len() as i64)
         .checked_add(scale)
@@ -724,7 +731,8 @@ mod tests {
             panic!("expected named timezone datetime")
         };
         assert_eq!(value.effective_offset_seconds(), 7_200);
-        assert_eq!(value.to_string(), "2024-07-01T12:00:00[europe/paris]");
+        // TypeDB stores the zone database's spelling.
+        assert_eq!(value.to_string(), "2024-07-01T12:00:00[Europe/Paris]");
     }
 
     #[test]
@@ -749,7 +757,11 @@ mod tests {
             panic!("expected duration")
         };
         assert_eq!(value.components(), (false, 0, 0, 0, 1));
-        assert!(duration("1.2e-9").is_err());
+        // TypeDB truncates past nanoseconds.
+        let CanonicalValue::Duration(value) = duration("1.2e-9").unwrap() else {
+            panic!("expected duration")
+        };
+        assert_eq!(value.components(), (false, 0, 0, 0, 1));
     }
 
     trait CanonicalValueTestDisplay {

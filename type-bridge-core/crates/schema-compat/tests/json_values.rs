@@ -8,8 +8,6 @@
 //! loads, `fetch`'s text loads to the same value, and printing that value
 //! gives `fetch`'s text byte for byte. A literal TypeDB refused is refused.
 
-use std::collections::BTreeMap;
-
 use serde_json::value::RawValue;
 use type_bridge_contract::value::{CanonicalValue, ValueTypeTag};
 use type_bridge_schema_compat::{parse_json_value, print_json_value};
@@ -48,6 +46,7 @@ const STORED: &[(ValueTypeTag, &str, &str)] = &[
     (Double, "1234567890123456.7", "1234567890123456.8"),
     (Double, "12345678901234567890.0", "1.2345678901234567e+19"),
     (Double, "1.7976931348623157e308", "1.7976931348623157e+308"),
+    (Double, "0.1", "0.1"),
     (Double, "0.0001", "0.0001"),
     (Double, "0.00001", "0.00001"),
     (Double, "0.000001", "1e-6"),
@@ -88,6 +87,8 @@ const STORED: &[(ValueTypeTag, &str, &str)] = &[
     (Date, r#""2026-12-09""#, r#""2026-12-09""#),
     (Date, r#""-0005-03-01""#, r#""-0005-03-01""#),
     (Date, r#""0000-01-01""#, r#""0000-01-01""#),
+    (Date, r#""0001-01-01""#, r#""0001-01-01""#),
+    (Date, r#""9999-12-31""#, r#""9999-12-31""#),
     (Date, r#""+10000-01-01""#, r#""+10000-01-01""#),
     (
         DateTime,
@@ -148,6 +149,9 @@ const STORED: &[(ValueTypeTag, &str, &str)] = &[
     (Duration, r#""P14M""#, r#""P1Y2M""#),
     (Duration, r#""P12M""#, r#""P1Y""#),
     (Duration, r#""P400D""#, r#""P400D""#),
+    (Duration, r#""P35D""#, r#""P35D""#),
+    (Duration, r#""P1M""#, r#""P1M""#),
+    (Duration, r#""PT0S""#, r#""PT0S""#),
     (Duration, r#""P1W""#, r#""P7D""#),
     (Duration, r#""P1Y1D""#, r#""P1Y1D""#),
     (Duration, r#""PT3600S""#, r#""PT1H""#),
@@ -163,6 +167,15 @@ const STORED: &[(ValueTypeTag, &str, &str)] = &[
     (Duration, r#""PT0.5S""#, r#""PT0.500000000S""#),
     (Duration, r#""PT3600.5S""#, r#""PT1H0.500000000S""#),
     (Duration, r#""PT0.000000001S""#, r#""PT0.000000001S""#),
+    // TypeDB truncates seconds past nine fraction digits.
+    (Duration, r#""PT0.1234567899S""#, r#""PT0.123456789S""#),
+    (Duration, r#""PT1.9999999999S""#, r#""PT1.999999999S""#),
+    (Duration, r#""PT0.0000000009S""#, r#""PT0S""#),
+    (
+        Duration,
+        r#""P1DT0.12345678912345S""#,
+        r#""P1DT0.123456789S""#,
+    ),
     (
         Duration,
         r#""P1Y2M3DT4H5M6.789S""#,
@@ -189,33 +202,83 @@ fn what_the_shop_stored_loads_and_prints_as_fetch_printed_it() {
     }
 }
 
-/// (value type, the literal written; TypeDB refused it with the code noted)
-const REFUSED: &[(ValueTypeTag, &str)] = &[
-    (Long, "9223372036854775808"),                                 // LIT11
-    (Long, "1.0"),                                                 // DVL15
-    (Long, "1e3"),                                                 // DVL15
-    (Double, "1e400"),                                             // LIT11
-    (Decimal, r#""1.25""#),                                        // DVL15
-    (Decimal, r#""1e2dec""#),                                      // TQL03
-    (Decimal, r#""1.12345678901234567891dec""#),                   // LIT1
-    (Decimal, r#""-9223372036854775808.0000000000000000001dec""#), // LIT1
-    (Date, r#""2026-12-09T00:00:00""#),                            // DVL15
-    (DateTime, r#""2026-12-09T10:15:30Z""#),                       // DVL15
-    (DateTimeTz, r#""2026-12-09T10:15:30""#),                      // DVL15
-    (DateTimeTz, r#""2026-12-09""#),                               // DVL15
-    (DateTimeTz, r#""2026-12-09T10:15:30+05""#),                   // LIT8
-    (DateTimeTz, r#""2026-12-09T10:15:30 asia/seoul""#),           // TQL03
-    (DateTimeTz, r#""2026-10-25T01:30:00 Europe/London""#),        // LIT9, ambiguous
-    (DateTimeTz, r#""2026-03-29T01:30:00 Europe/London""#),        // LIT10, skipped hour
-    (Duration, r#""PT1.5M""#),                                     // TQL03
+/// (value type, the text, the core's code). The comment is TypeDB's answer
+/// to the same literal; a row without a TypeDB code is one TypeDB stores
+/// and the loader refuses, as noted.
+const REFUSED: &[(ValueTypeTag, &str, &str)] = &[
+    (Long, "9223372036854775808", "invalid_typeql_integer"), // LIT11
+    (Long, "1.0", "json_value_invalid"),                     // DVL15
+    (Long, "1e3", "json_value_invalid"),                     // DVL15
+    (Double, "1e400", "invalid_typeql_double"),              // LIT11
+    (Decimal, r#""1.25""#, "json_value_invalid"),            // DVL15
+    (Decimal, r#""1e2dec""#, "json_value_invalid"),          // TQL03
+    (
+        Decimal,
+        r#""1.12345678901234567891dec""#,
+        "invalid_typeql_decimal",
+    ), // LIT1
+    (
+        Decimal,
+        r#""-9223372036854775808.0000000000000000001dec""#,
+        "invalid_typeql_decimal",
+    ), // LIT1
+    (Date, r#""2026-12-09T00:00:00""#, "json_value_invalid"), // DVL15
+    (DateTime, r#""2026-12-09T10:15:30Z""#, "json_value_invalid"), // DVL15
+    (DateTimeTz, r#""2026-12-09T10:15:30""#, "json_value_invalid"), // DVL15
+    (DateTimeTz, r#""2026-12-09""#, "json_value_invalid"),   // DVL15
+    (
+        DateTimeTz,
+        r#""2026-12-09T10:15:30+05""#,
+        "invalid_typeql_datetime_tz",
+    ), // LIT8
+    (
+        DateTimeTz,
+        r#""2026-12-09T10:15:30 asia/seoul""#,
+        "json_value_invalid",
+    ), // TQL03
+    (
+        DateTimeTz,
+        r#""2026-10-25T01:30:00 Europe/London""#,
+        "ambiguous_named_timezone_local_datetime",
+    ), // LIT9
+    (
+        DateTimeTz,
+        r#""2026-03-29T01:30:00 Europe/London""#,
+        "nonexistent_named_timezone_local_datetime",
+    ), // LIT10
+    (Duration, r#""PT1.5M""#, "json_value_invalid"),         // TQL03
+    // Stored as PT0.290448384S: TypeDB wraps past u64 nanoseconds.
+    (
+        Duration,
+        r#""PT18446744074S""#,
+        "provider_duration_out_of_range",
+    ),
+    // Stored as -5.0dec and 5.0dec: TypeQL skips whitespace and comments
+    // around a literal; fetch never prints them.
+    (Decimal, r#""- 5dec""#, "json_value_invalid"),
+    (Decimal, r#"" 5dec""#, "json_value_invalid"),
+    (Decimal, r#""5dec #c""#, "json_value_invalid"),
+    (Decimal, r##""#c\n5dec""##, "json_value_invalid"),
+    (Date, r#""2026-12-09\n""#, "json_value_invalid"),
+    // Older driver displays in brackets: no offset, or zeros fetch drops.
+    (
+        DateTimeTz,
+        r#""2026-12-09T10:15:30[Asia/Seoul]""#,
+        "json_value_invalid",
+    ),
+    (
+        DateTimeTz,
+        r#""2026-12-09T10:15:30.000000000+09:00[Asia/Seoul]""#,
+        "json_value_invalid",
+    ),
 ];
 
 #[test]
-fn what_typedb_refused_is_refused() {
-    for &(value_type, written) in REFUSED {
+fn what_typedb_refused_is_refused_with_the_cores_code() {
+    for &(value_type, written, code) in REFUSED {
         let error = parse_json_value(value_type, &raw(written))
             .expect_err(&format!("{value_type:?} {written} should be refused"));
-        assert_eq!(error.code().as_str(), "json_value_invalid", "{written}");
+        assert_eq!(error.code().as_str(), code, "{written}");
     }
 }
 
@@ -236,18 +299,53 @@ fn a_value_keeps_the_json_type_fetch_prints() {
     }
 }
 
-/// Pen 2 was sold in Seoul. `fetch` prints `<local> <zone>`, which loads;
-/// the library prints the offset beside the zone, so the two instants of
-/// London's fall-back hour stay apart, and that form loads too.
+/// (the literal written, what fetch printed, what the library prints).
+/// `fetch` prints `<local> <zone>`, which loads; the library prints the
+/// offset beside the zone, and that form loads too. TypeDB matches a zone
+/// name in any case and stores the zone database's spelling.
+const NAMED: &[(&str, &str, &str)] = &[
+    (
+        r#""2026-12-09T10:15:30 Asia/Seoul""#,
+        r#""2026-12-09T10:15:30.000000000 Asia/Seoul""#,
+        r#""2026-12-09T10:15:30+09:00[Asia/Seoul]""#,
+    ),
+    (
+        r#""2026-06-09T10:15:30 Europe/London""#,
+        r#""2026-06-09T10:15:30.000000000 Europe/London""#,
+        r#""2026-06-09T10:15:30+01:00[Europe/London]""#,
+    ),
+    (
+        r#""2026-12-09T10:15:30 Europe/LONDON""#,
+        r#""2026-12-09T10:15:30.000000000 Europe/London""#,
+        r#""2026-12-09T10:15:30Z[Europe/London]""#,
+    ),
+    (
+        r#""2026-12-09T10:15:30 EUROPE/LONDON""#,
+        r#""2026-12-09T10:15:30.000000000 Europe/London""#,
+        r#""2026-12-09T10:15:30Z[Europe/London]""#,
+    ),
+    (
+        r#""2026-12-09T10:15:30 US/Eastern""#,
+        r#""2026-12-09T10:15:30.000000000 US/Eastern""#,
+        r#""2026-12-09T10:15:30-05:00[US/Eastern]""#,
+    ),
+];
+
 #[test]
 fn a_named_zone_prints_its_offset_beside_the_zone() {
-    let seoul = load(DateTimeTz, r#""2026-12-09T10:15:30.000000000 Asia/Seoul""#);
+    for &(written, fetched, printed) in NAMED {
+        let value = load(DateTimeTz, fetched);
+        assert_eq!(load(DateTimeTz, written), value, "{written}");
+        assert_eq!(print_json_value(&value), printed, "{written}");
+        assert_eq!(load(DateTimeTz, printed), value, "{written}");
+    }
+    // The library's form, too, takes the zone in any case.
     assert_eq!(
-        print_json_value(&seoul),
-        r#""2026-12-09T10:15:30+09:00[Asia/Seoul]""#
+        load(DateTimeTz, r#""2026-12-09T10:15:30+09:00[asia/SEOUL]""#),
+        load(DateTimeTz, r#""2026-12-09T10:15:30 Asia/Seoul""#)
     );
-    assert_eq!(load(DateTimeTz, &print_json_value(&seoul)), seoul);
 
+    // London's fall-back hour: the two instants stay apart.
     let summer = load(DateTimeTz, r#""2026-10-25T01:30:00+01:00[Europe/London]""#);
     let winter = load(DateTimeTz, r#""2026-10-25T01:30:00Z[Europe/London]""#);
     assert_ne!(summer, winter);
@@ -259,66 +357,4 @@ fn a_named_zone_prints_its_offset_beside_the_zone() {
         print_json_value(&winter),
         r#""2026-10-25T01:30:00Z[Europe/London]""#
     );
-}
-
-/// The shop's whole `fetch` answer, measured on 3.16.0-rc0 after
-/// `insert $i isa item, has name "Coke", has in-stock true, has stock 19,
-/// has weight 0.5, has price 1.25dec, has made-on 2026-12-09, has
-/// stocked-at 2026-12-09T10:15:30.123456789, has sold-at
-/// 2026-12-09T10:15:30.123456789+09:00, has shelf-life P1Y2M3DT4H5M6.789S,
-/// has tag "a", has tag "b";` and the same for Pen, Mug and Ink, read by
-/// `match $i isa item; fetch { "item": { $i.* } };`.
-const SHOP_FETCH: &str = r#"[{"item":{"in-stock":true,"made-on":"2026-12-09","name":"Coke","price":"1.25dec","shelf-life":"P1Y2M3DT4H5M6.789000000S","sold-at":"2026-12-09T10:15:30.123456789+09:00","stock":19,"stocked-at":"2026-12-09T10:15:30.123456789","tag":["a","b"],"weight":0.5}},{"item":{"in-stock":false,"made-on":"0001-01-01","name":"Pen","price":"9223372036854775807.9999999999999999999dec","shelf-life":"PT0S","sold-at":"2026-12-09T10:15:30.000000000 Asia/Seoul","stock":9007199254740993,"stocked-at":"2026-12-09T10:15:30.000000000","tag":["a","b"],"weight":-0.0}},{"item":{"in-stock":true,"made-on":"-0005-03-01","name":"Mug","price":"-0.000000000000000001dec","shelf-life":"P35D","sold-at":"2026-12-09T10:15:30.000000000+00:00","stock":-9223372036854775808,"stocked-at":"2026-12-09T00:00:00.000000001","tag":["a","b"],"weight":1e+300}},{"item":{"in-stock":true,"made-on":"9999-12-31","name":"Ink","price":"0.0dec","shelf-life":"P1M","sold-at":"2026-06-09T10:15:30.000000000 Europe/London","stock":9223372036854775807,"stocked-at":"2026-12-09T10:15:30.500000000","tag":["a","b"],"weight":0.1}},{"item":{"name":"Quote \"x\" é \n"}}]"#;
-
-/// Every value of the shop's answer prints back byte for byte, except the
-/// two named zones, which print the library's offset-and-zone form.
-#[test]
-fn the_shop_fetch_answer_prints_back_byte_for_byte() {
-    let value_type = |key: &str| match key {
-        "in-stock" => Boolean,
-        "made-on" => Date,
-        "name" | "tag" => Text,
-        "price" => Decimal,
-        "shelf-life" => Duration,
-        "sold-at" => DateTimeTz,
-        "stock" => Long,
-        "stocked-at" => DateTime,
-        "weight" => Double,
-        other => panic!("the shop has no attribute {other}"),
-    };
-    let print = |key: &str, json: &RawValue| {
-        print_json_value(&parse_json_value(value_type(key), json).unwrap())
-    };
-    let answers: Vec<BTreeMap<String, BTreeMap<String, Box<RawValue>>>> =
-        serde_json::from_str(SHOP_FETCH).unwrap();
-    let mut printed = Vec::new();
-    for answer in &answers {
-        let fields = answer["item"]
-            .iter()
-            .map(|(key, json)| {
-                let value = match serde_json::from_str::<Vec<Box<RawValue>>>(json.get()) {
-                    Ok(list) => format!(
-                        "[{}]",
-                        list.iter()
-                            .map(|json| print(key, json))
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    ),
-                    Err(_) => print(key, json),
-                };
-                format!("{}:{value}", serde_json::to_string(key).unwrap())
-            })
-            .collect::<Vec<_>>();
-        printed.push(format!(r#"{{"item":{{{}}}}}"#, fields.join(",")));
-    }
-    let expected = SHOP_FETCH
-        .replace(
-            "2026-12-09T10:15:30.000000000 Asia/Seoul",
-            "2026-12-09T10:15:30+09:00[Asia/Seoul]",
-        )
-        .replace(
-            "2026-06-09T10:15:30.000000000 Europe/London",
-            "2026-06-09T10:15:30+01:00[Europe/London]",
-        );
-    assert_eq!(format!("[{}]", printed.join(",")), expected);
 }
