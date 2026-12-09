@@ -24,5 +24,5 @@ def test_interpreter_selected_driver_native_constructors() -> None:
     assert options is not None
 
     version = tuple(int(part) for part in driver_version().split(".")[:2])
-    assert version == (3, 14)
+    assert version == (3, 16)
     assert typedb is not None

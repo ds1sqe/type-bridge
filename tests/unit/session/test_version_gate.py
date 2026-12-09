@@ -238,9 +238,20 @@ class TestDriverVersion:
         result = driver_version()
         assert re.match(r"\d+\.\d+", result), f"Not a version string: {result!r}"
 
-    def test_matches_importlib_metadata(self):
-        """driver_version() is a tautological wiring smoke: matches importlib.metadata."""
-        assert driver_version() == importlib.metadata.version("typedb-driver")
+    @pytest.mark.parametrize(
+        ("installed", "expected"),
+        [("3.16.0rc0", "3.16.0-rc0"), ("3.16.0", "3.16.0")],
+    )
+    def test_spells_the_installed_version_as_semver(
+        self, monkeypatch: pytest.MonkeyPatch, installed: str, expected: str
+    ):
+        """The installed PEP 440 version reads as the SemVer the version gate parses."""
+        monkeypatch.setattr(
+            importlib.metadata,
+            "version",
+            lambda name: installed if name == "typedb-driver" else pytest.fail(name),
+        )
+        assert driver_version() == expected
 
 
 # ---------------------------------------------------------------------------
