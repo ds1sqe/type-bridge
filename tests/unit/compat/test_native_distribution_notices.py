@@ -37,16 +37,16 @@ def test_notice_pins_official_sources_and_complete_license_texts() -> None:
     normalized_notice = " ".join(notice.split())
 
     for identity in (
-        "official `typedb-driver` 3.14.0",
-        "official `typedb-protocol` 3.14.0",
+        "official `typedb-driver` 3.16.0-rc0",
+        "official `typedb-protocol` 3.16.0-rc0",
         "`ed25519-dalek` | 3.0.0",
         "`curve25519-dalek` | 5.1.0",
     ):
         assert identity in notice
 
     for official_source in (
-        "https://crates.io/crates/typedb-driver/3.14.0",
-        "https://crates.io/crates/typedb-protocol/3.14.0",
+        "https://crates.io/crates/typedb-driver/3.16.0-rc0",
+        "https://crates.io/crates/typedb-protocol/3.16.0-rc0",
     ):
         assert official_source in notice
 

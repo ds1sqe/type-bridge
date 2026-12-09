@@ -1095,7 +1095,15 @@ def validate_typedb_runtime_driver_pins(package: CargoPackage) -> str:
         raise ValidationError(
             "TypeDB runtime source must define the band-9 upstream pin exactly once"
         )
-    pinned_version = stable_version(matches[0], label="TypeDB runtime pinned driver version")
+    label = "TypeDB runtime pinned driver version"
+    candidate = semantic_version(matches[0], label=label)
+    try:
+        pinned_version = stable_version(candidate, label=label)
+    except ValidationError as error:
+        series = ".".join(candidate.split(".")[:2])
+        raise ValidationError(
+            f"{error}; a stable release waits for a final typedb-driver {series} release"
+        ) from error
     expected_requirement = f"={pinned_version}"
     requirement = specification.get("version")
     if requirement != expected_requirement:
@@ -1358,14 +1366,14 @@ def validate_native_band9_provenance(
     }
     for component in components:
         component_rows = re.findall(
-            rf"^\| 9 \(default\) \| official `{re.escape(component.name)}` "
+            rf"^\| 10 \(default\) \| official `{re.escape(component.name)}` "
             r"([^ |`]+) \| ([^|]+) \| ([^|]+) \|$",
             notice,
             re.MULTILINE,
         )
         if len(component_rows) != 1:
             raise ValidationError(
-                f"Native notice must contain exactly one band-9 {component.name} row"
+                f"Native notice must contain exactly one band-10 {component.name} row"
             )
         documented_version, source_cell, license_cell = (
             value.strip() for value in component_rows[0]
@@ -1401,7 +1409,7 @@ def validate_native_band9_provenance(
         expected_archive = (component.version, component.checksum)
         if archive_rows != [expected_archive]:
             raise ValidationError(
-                f"Native notice {component.name} band-9 archive provenance disagrees with "
+                f"Native notice {component.name} band-10 archive provenance disagrees with "
                 f"Cargo.lock: actual={archive_rows!r}, expected={[expected_archive]!r}"
             )
 
@@ -1430,12 +1438,12 @@ def validate_native_band9_provenance(
         if phrase not in compact_vendor_readme:
             raise ValidationError(f"Vendor provenance is missing: {phrase!r}")
     band9_rows = re.findall(
-        r"^\| 9 \| ([^|]+) \| ([^|]+) \| ([^|]+) \|$",
+        r"^\| 10 \| ([^|]+) \| ([^|]+) \| ([^|]+) \|$",
         vendor_readme,
         re.MULTILINE,
     )
     if len(band9_rows) != 1:
-        raise ValidationError("Vendor provenance must contain exactly one band-9 package row")
+        raise ValidationError("Vendor provenance must contain exactly one band-10 package row")
     identity_cell, source_cell, disposition_cell = (value.strip() for value in band9_rows[0])
     if driver.version == protocol.version:
         expected_identities = {f"official `typedb-driver` and `typedb-protocol` {driver.version}"}
@@ -1445,15 +1453,17 @@ def validate_native_band9_provenance(
         }
     if identity_cell not in expected_identities:
         raise ValidationError(
-            "Vendor provenance band-9 versions disagree with Cargo.lock: "
+            "Vendor provenance band-10 versions disagree with Cargo.lock: "
             f"actual={identity_cell!r}, expected={sorted(expected_identities)!r}"
         )
     if source_cell != "official crates.io packages":
         raise ValidationError(
-            f"Vendor provenance band-9 source is not official crates.io: {source_cell!r}"
+            f"Vendor provenance band-10 source is not official crates.io: {source_cell!r}"
         )
     if disposition_cell != "consume upstream directly; never publish a TypeBridge fork":
-        raise ValidationError(f"Vendor provenance band-9 disposition drifted: {disposition_cell!r}")
+        raise ValidationError(
+            f"Vendor provenance band-10 disposition drifted: {disposition_cell!r}"
+        )
     return components
 
 

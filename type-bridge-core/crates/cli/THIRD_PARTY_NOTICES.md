@@ -21,8 +21,8 @@ table.
 
 | Runtime band | Included component | Exact upstream source | License and downstream status |
 | --- | --- | --- | --- |
-| 9 (default) | official `typedb-driver` 3.14.0 | TypeDB official crates.io package [3.14.0](https://crates.io/crates/typedb-driver/3.14.0) | Apache-2.0, unmodified official package |
-| 9 (default) | official `typedb-protocol` 3.14.0 | TypeDB official crates.io package [3.14.0](https://crates.io/crates/typedb-protocol/3.14.0) | MPL-2.0, unmodified official package |
+| 10 (default) | official `typedb-driver` 3.16.0-rc0 | TypeDB official crates.io package [3.16.0-rc0](https://crates.io/crates/typedb-driver/3.16.0-rc0) | Apache-2.0, unmodified official package |
+| 10 (default) | official `typedb-protocol` 3.16.0-rc0 | TypeDB official crates.io package [3.16.0-rc0](https://crates.io/crates/typedb-protocol/3.16.0-rc0) | MPL-2.0, unmodified official package |
 
 ## Included cryptography components
 
@@ -31,9 +31,9 @@ table.
 | `ed25519-dalek` | 3.0.0 | BSD-3-Clause; exact upstream license text reproduced below |
 | `curve25519-dalek` | 5.1.0 | BSD-3-Clause; exact upstream license text reproduced below |
 
-The official 3.14.0 Rust driver is currently the newest non-yanked stable
-3.14.x release and is exercised against TypeDB Server 3.14.0. There is no
-active, consumed, or release-input TypeBridge band-9 driver or protocol fork.
+The official 3.16.0-rc0 Rust driver is a pre-release of the 3.16 series and
+is exercised against TypeDB Server 3.16.0-rc0. There is no active, consumed,
+or release-input TypeBridge band-9 driver or protocol fork.
 The runtime consumes the exact official upstream packages listed above.
 
 ## Corresponding source and archive provenance
@@ -42,8 +42,8 @@ The official upstream source archives are:
 
 | Component archive | SHA-256 |
 | --- | --- |
-| <https://static.crates.io/crates/typedb-driver/typedb-driver-3.14.0.crate> | `dc7d34c9252d3d1ff047ad5e33bd1a4cf35207340c8f6a158e17ad807e0e4960` |
-| <https://static.crates.io/crates/typedb-protocol/typedb-protocol-3.14.0.crate> | `f1035e56786c61fe39c662d270fb5a6243ec87ba2302810486bd95a87465f810` |
+| <https://static.crates.io/crates/typedb-driver/typedb-driver-3.16.0-rc0.crate> | `ee1bafcc7055e3c79a89e648d7cbe3edfc0348fd56aa2221528e1db0fb1ae586` |
+| <https://static.crates.io/crates/typedb-protocol/typedb-protocol-3.16.0-rc0.crate> | `6754c57bff76a632e80444213230d1c76fbec5e8376238eca4f64c5bbefff799` |
 
 The MPL-2.0 protocol source form is available from the exact crates.io
 archives above. If any link becomes unavailable, contact the TypeBridge

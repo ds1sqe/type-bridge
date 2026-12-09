@@ -30,14 +30,44 @@ def load_module(name: str, path: Path) -> ModuleType:
 
 validator = load_module("validate_release_identity", VALIDATOR_PATH)
 
+# The gate refuses a pre-release driver pin for a stable release. The tests
+# below exercise the gate's logic, so they run on a copy of the workspace whose
+# driver pin is spelled as its final release; one test states what the gate
+# answers for the repository's own pin.
+REPOSITORY_DRIVER_PIN = validator.TYPEDB_RUNTIME_BAND9_PIN_PATTERN.findall(
+    (ROOT / "type-bridge-core/crates/typedb-runtime/src/lib.rs").read_text()
+)[0]
+STABLE_DRIVER_PIN = REPOSITORY_DRIVER_PIN.partition("+")[0].partition("-")[0]
+DRIVER_PIN_FILES = (
+    "Cargo.lock",
+    "crates/typedb-runtime/Cargo.toml",
+    "crates/typedb-runtime/src/lib.rs",
+    "python/type_bridge_core/THIRD_PARTY_NOTICES.md",
+    "crates/node/THIRD_PARTY_NOTICES.md",
+    "vendor/README.md",
+)
+_MAJOR, _MINOR, _PATCH = STABLE_DRIVER_PIN.split(".")
+PIN = STABLE_DRIVER_PIN
+NEXT_PIN = f"{_MAJOR}.{_MINOR}.{int(_PATCH) + 1}"
+OTHER_PIN = f"{_MAJOR}.{_MINOR}.{int(_PATCH) + 9}"
+STABLE_WORKSPACE_MANIFEST: Path | None = None
+
+
+@pytest.fixture(scope="module", autouse=True)
+def stable_workspace(tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Build the stable-pin workspace copy that ``validate`` uses by default."""
+    global STABLE_WORKSPACE_MANIFEST
+    STABLE_WORKSPACE_MANIFEST = copy_workspace_manifests(tmp_path_factory.mktemp("stable-pin"))
+
 
 def validate(**overrides: object) -> dict[str, Any]:
-    """Run the gate against repository authorities by default."""
+    """Run the gate against the stable-pin workspace and repository authorities."""
+    assert STABLE_WORKSPACE_MANIFEST is not None
     arguments: dict[str, object] = {
         "tag": "v3.0.0",
         "artifact_contract": validator.ARTIFACT_CONTRACT_CARGO_INCLUSIVE,
         "release_channel": validator.RELEASE_CHANNEL_STABLE,
-        "workspace_manifest": ROOT / "type-bridge-core/Cargo.toml",
+        "workspace_manifest": STABLE_WORKSPACE_MANIFEST,
         "root_python_manifest": ROOT / "pyproject.toml",
         "core_python_manifest": ROOT / "type-bridge-core/pyproject.toml",
         "node_package": ROOT / "type-bridge-core/crates/node/package.json",
@@ -94,7 +124,26 @@ def copy_workspace_manifests(tmp_path: Path) -> Path:
         target_root / "crates/node/THIRD_PARTY_NOTICES.md",
     )
     shutil.copyfile(source_root / "vendor/README.md", target_root / "vendor/README.md")
+    for relative in DRIVER_PIN_FILES:
+        path = target_root / relative
+        path.write_bytes(
+            path.read_bytes().replace(REPOSITORY_DRIVER_PIN.encode(), STABLE_DRIVER_PIN.encode())
+        )
     return target_root / "Cargo.toml"
+
+
+def locked_component(name: str) -> dict[str, str]:
+    """Read one TypeDB component's checksum and source from the repository lock."""
+    lock = tomllib.loads((ROOT / "type-bridge-core/Cargo.lock").read_text())
+    (package,) = [row for row in lock["package"] if row["name"] == name]
+    return {
+        "checksum": package["checksum"],
+        "source": package["source"],
+        "version": STABLE_DRIVER_PIN,
+    }
+
+
+DRIVER_CHECKSUM = locked_component("typedb-driver")["checksum"]
 
 
 def copy_release_graph_authorities(tmp_path: Path) -> tuple[Path, Path, Path]:
@@ -161,24 +210,35 @@ def test_repository_cargo_inclusive_stable_identity_is_complete() -> None:
         "MPL-2.0",
     }
     assert "typedb_runtime_band7_driver_pin" not in report
-    assert report["typedb_runtime_driver_pin"] == "3.14.0"
-    assert report["typedb_runtime_band9_driver_pin"] == "3.14.0"
+    assert report["typedb_runtime_driver_pin"] == STABLE_DRIVER_PIN
+    assert report["typedb_runtime_band9_driver_pin"] == STABLE_DRIVER_PIN
     assert report["typedb_runtime_band9_components"] == {
-        "typedb-driver": {
-            "checksum": "dc7d34c9252d3d1ff047ad5e33bd1a4cf35207340c8f6a158e17ad807e0e4960",
-            "source": "registry+https://github.com/rust-lang/crates.io-index",
-            "version": "3.14.0",
-        },
-        "typedb-protocol": {
-            "checksum": "f1035e56786c61fe39c662d270fb5a6243ec87ba2302810486bd95a87465f810",
-            "source": "registry+https://github.com/rust-lang/crates.io-index",
-            "version": "3.14.0",
-        },
+        "typedb-driver": locked_component("typedb-driver"),
+        "typedb-protocol": locked_component("typedb-protocol"),
     }
     assert report["historical_band9_quarantine"] == [
         "type-bridge-typedb-driver-b9",
         "type-bridge-typedb-protocol-b9",
     ]
+
+
+def test_repository_driver_pin_is_refused_while_it_is_a_prerelease() -> None:
+    """A stable 3.0 release waits for a final driver of the pinned series."""
+    repository = ROOT / "type-bridge-core/Cargo.toml"
+    if REPOSITORY_DRIVER_PIN == STABLE_DRIVER_PIN:
+        assert validate(workspace_manifest=repository)["typedb_runtime_driver_pin"] == (
+            REPOSITORY_DRIVER_PIN
+        )
+        return
+    series = re.escape(".".join(REPOSITORY_DRIVER_PIN.split(".")[:2]))
+    with pytest.raises(
+        validator.ValidationError,
+        match=(
+            rf"prerelease version: '{re.escape(REPOSITORY_DRIVER_PIN)}'; "
+            rf"a stable release waits for a final typedb-driver {series} release"
+        ),
+    ):
+        validate(workspace_manifest=repository)
 
 
 def test_repository_cargo_graph_is_complete_and_ordered() -> None:
@@ -1034,7 +1094,7 @@ def test_band9_driver_requirement_must_exactly_match_runtime_constant(
     manifest = workspace.parent / "crates/typedb-runtime/Cargo.toml"
     manifest.write_text(
         manifest.read_text().replace(
-            'typedb-driver = { version = "=3.14.0", optional = true }',
+            f'typedb-driver = {{ version = "={PIN}", optional = true }}',
             'typedb-driver = { version = "3", optional = true }',
             1,
         )
@@ -1052,15 +1112,15 @@ def test_band9_runtime_constant_drift_hard_fails(tmp_path: Path) -> None:
     source = workspace.parent / "crates/typedb-runtime/src/lib.rs"
     source.write_text(
         source.read_text().replace(
-            'pub const PINNED_DRIVER_VERSION_B10: &str = "3.14.0";',
-            'pub const PINNED_DRIVER_VERSION_B10: &str = "3.14.1";',
+            f'pub const PINNED_DRIVER_VERSION_B10: &str = "{PIN}";',
+            f'pub const PINNED_DRIVER_VERSION_B10: &str = "{NEXT_PIN}";',
             1,
         )
     )
 
     with pytest.raises(
         validator.ValidationError,
-        match="actual='=3.14.0', expected='=3.14.1'",
+        match=f"actual='={PIN}', expected='={NEXT_PIN}'",
     ):
         validate(workspace_manifest=workspace)
 
@@ -1083,29 +1143,29 @@ def test_band9_pin_refresh_cannot_leave_native_provenance_stale(tmp_path: Path) 
     manifest = workspace.parent / "crates/typedb-runtime/Cargo.toml"
     manifest.write_text(
         manifest.read_text().replace(
-            'typedb-driver = { version = "=3.14.0", optional = true }',
-            'typedb-driver = { version = "=3.14.1", optional = true }',
+            f'typedb-driver = {{ version = "={PIN}", optional = true }}',
+            f'typedb-driver = {{ version = "={NEXT_PIN}", optional = true }}',
             1,
         )
     )
     runtime_source = workspace.parent / "crates/typedb-runtime/src/lib.rs"
     runtime_source.write_text(
         runtime_source.read_text().replace(
-            'pub const PINNED_DRIVER_VERSION_B10: &str = "3.14.0";',
-            'pub const PINNED_DRIVER_VERSION_B10: &str = "3.14.1";',
+            f'pub const PINNED_DRIVER_VERSION_B10: &str = "{PIN}";',
+            f'pub const PINNED_DRIVER_VERSION_B10: &str = "{NEXT_PIN}";',
             1,
         )
     )
     replace_lock_package_text(
         workspace,
         "typedb-driver",
-        'version = "3.14.0"',
-        'version = "3.14.1"',
+        f'version = "{PIN}"',
+        f'version = "{NEXT_PIN}"',
     )
     replace_lock_package_text(
         workspace,
         "typedb-driver",
-        "dc7d34c9252d3d1ff047ad5e33bd1a4cf35207340c8f6a158e17ad807e0e4960",
+        DRIVER_CHECKSUM,
         "1" * 64,
     )
 
@@ -1119,7 +1179,7 @@ def test_band9_lockfile_must_bind_driver_to_audited_protocol(tmp_path: Path) -> 
         workspace,
         "typedb-driver",
         ' "typedb-protocol",',
-        ' "typedb-protocol 3.14.9",',
+        f' "typedb-protocol {OTHER_PIN}",',
     )
 
     with pytest.raises(validator.ValidationError, match="audited official typedb-protocol"):
@@ -1131,7 +1191,7 @@ def test_band9_lockfile_checksum_must_match_packaged_notices(tmp_path: Path) -> 
     replace_lock_package_text(
         workspace,
         "typedb-driver",
-        "dc7d34c9252d3d1ff047ad5e33bd1a4cf35207340c8f6a158e17ad807e0e4960",
+        DRIVER_CHECKSUM,
         "0" * 64,
     )
 
@@ -1143,8 +1203,8 @@ def test_band9_notice_version_must_match_resolved_protocol(tmp_path: Path) -> No
     workspace = copy_workspace_manifests(tmp_path)
     replace_both_native_notices(
         workspace,
-        "official `typedb-protocol` 3.14.0",
-        "official `typedb-protocol` 3.14.9",
+        f"official `typedb-protocol` {PIN}",
+        f"official `typedb-protocol` {OTHER_PIN}",
     )
 
     with pytest.raises(validator.ValidationError, match="protocol version disagrees"):
@@ -1157,8 +1217,8 @@ def test_band9_notice_source_must_name_exact_official_crates_io_package(
     workspace = copy_workspace_manifests(tmp_path)
     replace_both_native_notices(
         workspace,
-        "TypeDB official crates.io package [3.14.0](https://crates.io/crates/typedb-driver/3.14.0)",
-        "TypeDB tag [3.14.0]"
+        f"TypeDB official crates.io package [{PIN}](https://crates.io/crates/typedb-driver/{PIN})",
+        f"TypeDB tag [{PIN}]"
         "(https://github.com/typedb/typedb-driver/tree/0000000000000000000000000000000000000000)",
     )
 
@@ -1266,8 +1326,8 @@ def test_vendor_provenance_band9_versions_must_match_lockfile(tmp_path: Path) ->
     readme = workspace.parent / "vendor/README.md"
     readme.write_text(
         readme.read_text().replace(
-            "official `typedb-driver` and `typedb-protocol` 3.14.0",
-            "official `typedb-driver` 3.14.9 and `typedb-protocol` 3.14.0",
+            f"official `typedb-driver` and `typedb-protocol` {PIN}",
+            f"official `typedb-driver` {OTHER_PIN} and `typedb-protocol` {PIN}",
             1,
         )
     )
@@ -1281,8 +1341,8 @@ def test_vendor_provenance_current_driver_prose_tracks_resolved_pin(tmp_path: Pa
     readme = workspace.parent / "vendor/README.md"
     readme.write_text(
         readme.read_text().replace(
-            "currently that is 3.14.0, exercised",
-            "currently that is 3.14.9, exercised",
+            f"currently that is {PIN}, exercised",
+            f"currently that is {OTHER_PIN}, exercised",
             1,
         )
     )

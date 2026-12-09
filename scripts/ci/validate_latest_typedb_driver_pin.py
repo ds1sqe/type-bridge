@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Require band 10 to bind the newest stable official driver and protocol.
 
-The band-10 driver series is ``EXPECTED_SERIES``. The check also fails when crates.io publishes a stable ``typedb-driver`` on a newer minor line, so a new
-TypeDB minor is noticed and reviewed (window, semantic profile, driver series)
-instead of silently ignored.
+The band-10 driver series is ``EXPECTED_SERIES``, the series the runtime pin
+is in. A pre-release pin on that series is refused: a stable release waits for
+the series' final driver. The check also fails when crates.io publishes a
+stable ``typedb-driver`` on a newer minor line, so a new TypeDB minor is
+noticed and reviewed (window, semantic profile, driver series) instead of
+silently ignored.
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ from typing import Any
 
 CRATE_NAME = "typedb-driver"
 PROTOCOL_CRATE_NAME = "typedb-protocol"
-EXPECTED_SERIES = (3, 14)
+EXPECTED_SERIES = (3, 16)
 SERIES_TEXT = f"{EXPECTED_SERIES[0]}.{EXPECTED_SERIES[1]}.x"
 # typeql is on the first line of the support window that can spell what the
 # library emits: the `if` write block exists from typeql 3.15. The driver does
@@ -193,6 +196,12 @@ def _manifest_pin(path: Path) -> tuple[str, tuple[int, int, int]]:
         )
     version = requirement[1:]
     parsed = _stable_tuple(version)
+    series = f"{EXPECTED_SERIES[0]}.{EXPECTED_SERIES[1]}"
+    if parsed is None and version.startswith(f"{series}.") and "-" in version:
+        raise ValidationError(
+            f"band 10 pins the pre-release {CRATE_NAME} {requirement!r}; a stable release "
+            f"waits for a final {CRATE_NAME} {series} release"
+        )
     if parsed is None or parsed[:2] != EXPECTED_SERIES:
         raise ValidationError(
             f"band 10 must exact-pin a stable {SERIES_TEXT} {CRATE_NAME} release, not {requirement!r}"
