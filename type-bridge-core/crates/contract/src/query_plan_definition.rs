@@ -2505,6 +2505,15 @@ fn reduced_scalar_types(
                     .copied()
                     .or_else(|| types.get(&input).and_then(|ts| index.scalar_domain(ts)))
             });
+            if let Some(input) = input
+                && !reducer_takes(assignment.reducer(), input)
+            {
+                // TypeDB refuses it with QUA15 (unsupported value type).
+                return Err(invalid(
+                    ErrorCode::QUERY_PLAN_REDUCE_INPUT_TYPE,
+                    "the reducer does not take the input's value type: sum, mean, median and std take integer, double or decimal; min and max take those, string, date, datetime and datetime-tz",
+                ));
+            }
             let domain = match assignment.reducer() {
                 Reducer::Count => Some(ValueTypeTag::Long),
                 Reducer::Sum | Reducer::Min | Reducer::Max => input,
@@ -2524,6 +2533,21 @@ fn reduced_scalar_types(
         }
     }
     Ok(())
+}
+
+/// The input value types TypeDB takes for each reducer (3.14 and 3.16).
+fn reducer_takes(reducer: Reducer, input: ValueTypeTag) -> bool {
+    use ValueTypeTag::{Date, DateTime, DateTimeTz, Decimal, Double, Long, String};
+    match reducer {
+        Reducer::Count => true,
+        Reducer::Sum | Reducer::Mean | Reducer::Median | Reducer::Std => {
+            matches!(input, Long | Double | Decimal)
+        }
+        Reducer::Min | Reducer::Max => matches!(
+            input,
+            Long | Double | Decimal | String | Date | DateTime | DateTimeTz
+        ),
+    }
 }
 
 /// What a binding is for the whole plan, TypeDB's variable category: an

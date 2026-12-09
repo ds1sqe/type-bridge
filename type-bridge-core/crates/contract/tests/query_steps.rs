@@ -1533,6 +1533,60 @@ fn a_reduce_counts_the_rows_of_the_step_it_reduces() {
     );
 }
 
+/// TypeDB 3.14 and 3.16 refuse a reducer of a value type it does not take
+/// with QUA15; the plan refuses the same reducers before it is sent.
+#[test]
+fn a_reducer_takes_the_value_types_typedb_takes_qua15() {
+    let item = Thing::exact(entity("item"));
+    let code = || item.field(attribute("item-id"));
+    let doctor = Thing::exact(entity("doctor"));
+    let on_call = doctor.field(attribute("on-call"));
+    let reduce = |step: Step, reducer, input: &Value| {
+        step.reduce(vec![], vec![(reducer, Some(input.clone()))])
+    };
+    // The min or max of the item codes is the first or last code, and a
+    // count of them counts the items: each records its reducer.
+    for reducer in [Reducer::Min, Reducer::Max, Reducer::Count] {
+        let built = build(&reduce(item.step(), reducer, &code()));
+        let reducers: Vec<_> = built
+            .pipeline()
+            .iter()
+            .filter_map(|stage| match stage {
+                Stage::Reduce { assignments, .. } => {
+                    Some(assignments.iter().map(|a| a.reducer()).collect::<Vec<_>>())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(reducers, [vec![reducer]]);
+    }
+    // A sum, mean, median or std of the codes, and any reducer but count
+    // of whether a doctor is on call, are refused as TypeDB refuses them.
+    for reducer in [Reducer::Sum, Reducer::Mean, Reducer::Median, Reducer::Std] {
+        assert_eq!(
+            refusal(&reduce(item.step(), reducer, &code())),
+            "query_plan_reduce_input_type"
+        );
+    }
+    for reducer in [Reducer::Min, Reducer::Max, Reducer::Sum] {
+        assert_eq!(
+            refusal(&reduce(doctor.step(), reducer, &on_call)),
+            "query_plan_reduce_input_type"
+        );
+    }
+    // A duration has no order, so not even min or max takes it.
+    let account = Thing::exact(entity("account"));
+    let shift = account.field(attribute("shift"));
+    let longest = reduce(account.step(), Reducer::Max, &shift);
+    let error = longest
+        .record()
+        .unwrap()
+        .builder
+        .build(&schema_with_duration(), semantics())
+        .unwrap_err();
+    assert_eq!(error.code().as_str(), "query_plan_reduce_input_type");
+}
+
 #[test]
 fn a_write_runs_once_per_row_of_its_match() {
     // Each comparison reads its own score value; the update runs on every

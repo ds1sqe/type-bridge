@@ -1643,6 +1643,7 @@ type ErrorCode = Literal[
     "query_plan_read_only",
     "query_plan_reduce_assigned_bound",
     "query_plan_reduce_dropped_binding",
+    "query_plan_reduce_input_type",
     "query_plan_reduce_missing_input",
     "query_plan_reduce_requires_groups",
     "query_plan_reduce_term_limit",

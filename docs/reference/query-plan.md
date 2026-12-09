@@ -462,15 +462,19 @@ with an absent key. A reduce without groups answers one row even over no
 rows. Bare `count` counts rows, and reducers with an input skip its absent
 values. Duplicate selected/output bindings and sort terms fail.
 
-Reduce outputs take TypeDB's types, at a later write, match or output:
+Reduce outputs take TypeDB's types, at a later write, match or output, and
+each reducer takes the input value types TypeDB takes:
 
-| Reducer | May be absent | Type |
-| --- | --- | --- |
-| `count` | never (zero over no rows) | integer |
-| `sum` | never (zero over no rows) | its input's |
-| `min`, `max` | in every reduce, grouped or not | its input's |
-| `mean`, `median` | in every reduce | double; decimal for a decimal input |
-| `std` | in every reduce | double |
+| Reducer | Takes | May be absent | Type |
+| --- | --- | --- | --- |
+| `count` | any input | never (zero over no rows) | integer |
+| `sum` | integer, double, decimal | never (zero over no rows) | its input's |
+| `min`, `max` | integer, double, decimal, string, date, datetime, datetime-tz | in every reduce, grouped or not | its input's |
+| `mean`, `median` | integer, double, decimal | in every reduce | double; decimal for a decimal input |
+| `std` | integer, double, decimal | in every reduce | double |
+
+Any other input, a boolean or a duration among them, fails with
+`query_plan_reduce_input_type` (TypeDB's `QUA15`).
 
 A sort may name an output that may be absent. A write may read one only in
 an optional item. A sort term on a duration binding fails

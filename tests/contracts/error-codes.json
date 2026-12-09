@@ -8117,6 +8117,11 @@
     },
     {
       "category": "invalid_plan",
+      "code": "query_plan_reduce_input_type",
+      "message": "the reducer does not take the input's value type: sum, mean, median and std take integer, double or decimal; min and max take those, string, date, datetime and datetime-tz"
+    },
+    {
+      "category": "invalid_plan",
       "code": "query_plan_reduce_missing_input",
       "message": "this reducer consumes an input binding"
     },
