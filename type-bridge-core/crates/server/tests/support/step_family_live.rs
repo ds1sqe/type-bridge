@@ -3137,9 +3137,10 @@ async fn one_handle_is_one_variable() {
                 alike.step(),
             ]);
             assert_eq!(count(dropped_thing, read).await, 2);
-            // A delete ends the handles of its thing: read again, the
-            // price is Pen's, once per deleted row, and the group keys
-            // are the prices of the items left.
+            // A delete does not end a handle: the price read before it is
+            // the deleted items' price, in a column, as a group key after
+            // the items are named again (Pen deleted; Mug and Coke are in
+            // its group), and in a sum after a sort.
             let prices = r
                 .run(
                     plan(&[dear.delete(), select(vec![Column::Value(price.clone())])]),
@@ -3147,7 +3148,7 @@ async fn one_handle_is_one_variable() {
                 )
                 .await
                 .unwrap();
-            assert_eq!(prices["rows"], json!([["2"], ["2"]]));
+            assert_eq!(prices["rows"], json!([["5"], ["19"]]));
             reset().await;
             let regrouped = plan(&[
                 item.step()
@@ -3157,12 +3158,18 @@ async fn one_handle_is_one_variable() {
                 item.step(),
             ])
             .reduce(vec![price.clone()], vec![(Reducer::Count, None)]);
-            let mut groups = r.run(regrouped, write).await.unwrap()["rows"]
-                .as_array()
-                .unwrap()
-                .clone();
-            groups.sort_by_key(|row| row[0].as_str().unwrap().len());
-            assert_eq!(json!(groups), json!([["5", "1"], ["19", "1"]]));
+            assert_eq!(
+                r.run(regrouped, write).await.unwrap()["rows"],
+                json!([["2", "2"]])
+            );
+            reset().await;
+            let summed = plan(&[
+                item.step()
+                    .sort(vec![(price.clone(), OrderDirection::Ascending)]),
+                item.delete(),
+            ])
+            .reduce(vec![], vec![(Reducer::Sum, Some(price.clone()))]);
+            assert_eq!(r.run(summed, write).await.unwrap()["rows"], json!([["26"]]));
             reset().await;
             // An optional field is the caller's `try`: a sort key keeps
             // Coke, absent, first; a count counts the tags present; a

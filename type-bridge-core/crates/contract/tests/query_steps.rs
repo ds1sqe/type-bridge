@@ -846,13 +846,24 @@ fn one_handle_is_one_variable() {
         })
         .count();
     assert_eq!(matched, 1);
-    // A delete ends the handles of its thing: the price column and the
-    // group key after it are read on the item matched again.
+    // A delete does not end a handle: the price column after it reads the
+    // deleted prices, and the group key after the items are named again is
+    // still the price the sort read. Each reads the one price `has`.
+    let price_reads = |plan: &QueryPlan| {
+        crate::patterns(plan)
+            .into_iter()
+            .filter(|(_, pattern)| {
+                matches!(pattern, QueryPattern::Has { attribute_id, .. }
+                    if attribute_id.label().as_str() == "price")
+            })
+            .count()
+    };
     let column = build(&plan(&[
         dear.delete(),
         select(vec![Column::Value(price.clone())]),
     ]));
-    assert_eq!(stage_kinds(&column), ["match", "delete", "match", "match"]);
+    assert_eq!(stage_kinds(&column), ["match", "delete"]);
+    assert_eq!(price_reads(&column), 1);
     let regrouped = build(
         &plan(&[
             item.step()
@@ -865,10 +876,9 @@ fn one_handle_is_one_variable() {
     );
     assert_eq!(
         stage_kinds(&regrouped),
-        [
-            "match", "sort", "limit", "delete", "match", "match", "reduce"
-        ]
+        ["match", "sort", "limit", "delete", "match", "reduce"]
     );
+    assert_eq!(price_reads(&regrouped), 1);
     // An optional field is bound in its own `try`, read there by a sort
     // key and a reducer.
     let maybe = item.optional_field(attribute("tag"));

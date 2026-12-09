@@ -33,9 +33,10 @@
 //! column `try`, it is bound there; read anywhere else too, it is bound at
 //! the top level of the first match that reads it, whatever order the
 //! conditions are written in. It is live from its first read until a
-//! `select` drops its binding, a `delete` drops a thing it reads, or such a
-//! dropped thing is matched afresh; read again after that, it is read
-//! afresh. A live handle names no thing.
+//! `select` drops its binding; read again after that, it is read afresh. A
+//! `delete` does not end it: a value read before the delete keeps what it
+//! read. A dropped thing matched afresh reads the handles of its own
+//! conditions afresh, on the new thing. A live handle names no thing.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -1115,8 +1116,8 @@ struct Flatten {
     thing_places: BTreeMap<usize, Place>,
     keyed: BTreeSet<usize>,
     /// Live handles, by value identity: a handle is one variable from its
-    /// first read until a `select` drops its binding, a `delete` drops a
-    /// thing it reads, or a thing it reads is matched afresh.
+    /// first read until a `select` drops its binding, or until its dropped
+    /// thing is matched afresh with the conditions that read it.
     handles: BTreeMap<usize, Handle>,
     /// How many live ranges of each handle have ended.
     ranges: BTreeMap<usize, usize>,
@@ -1278,6 +1279,45 @@ fn value_key(value: &Value) -> usize {
     Arc::as_ptr(&value.0) as *const () as usize
 }
 
+/// Every value a condition compares, with the values each is computed
+/// from.
+fn condition_values(condition: &Condition, visit: &mut impl FnMut(&Value)) {
+    fn values(value: &Value, visit: &mut impl FnMut(&Value)) {
+        visit(value);
+        match value.0.as_ref() {
+            ValueNode::Arith { lhs, rhs, .. } => {
+                values(lhs, visit);
+                values(rhs, visit);
+            }
+            ValueNode::Call { args, .. } | ValueNode::Function { args, .. } => {
+                for arg in args {
+                    values(arg, visit);
+                }
+            }
+            ValueNode::Field { .. }
+            | ValueNode::Literal(_)
+            | ValueNode::Iid(_)
+            | ValueNode::Thing(_) => {}
+        }
+    }
+    match condition.0.as_ref() {
+        ConditionNode::Compare { left, right, .. } => {
+            values(left, visit);
+            values(right, visit);
+        }
+        ConditionNode::All(conditions) | ConditionNode::Any(conditions) => {
+            for condition in conditions {
+                condition_values(condition, visit);
+            }
+        }
+        ConditionNode::Not(condition) => condition_values(condition, visit),
+        ConditionNode::Links { .. }
+        | ConditionNode::Has { .. }
+        | ConditionNode::Is { .. }
+        | ConditionNode::Reachable { .. } => {}
+    }
+}
+
 /// Whether `value` reads `thing`, directly or through the values it is
 /// computed from.
 fn reads_thing(value: &Value, thing: usize) -> bool {
@@ -1392,12 +1432,28 @@ impl Flatten {
         }
     }
 
-    /// A dropped thing matched afresh: the handles that read it are read
-    /// afresh, on the new thing.
-    fn afresh(&mut self, thing: usize) {
-        if self.dropped.remove(&thing) {
-            self.end_handles(|handle| reads_thing(&handle.value, thing));
+    /// Dropped things matched afresh, each named by its refinements here:
+    /// the handles of the thing that its own conditions read are read
+    /// afresh, on the new thing. Any other handle keeps what it read, as a
+    /// TypeQL variable outlives the `delete` or `select` of its owner.
+    fn afresh(&mut self, refinements: &[&Thing]) {
+        let mut reread = BTreeSet::new();
+        for thing in refinements {
+            if !self.dropped.contains(&identity(thing)) {
+                continue;
+            }
+            for condition in thing.conditions.iter() {
+                condition_values(condition, &mut |value| {
+                    if reads_thing(value, identity(thing)) {
+                        reread.insert(value_key(value));
+                    }
+                });
+            }
         }
+        for thing in refinements {
+            self.dropped.remove(&identity(thing));
+        }
+        self.end_handles(|handle| reread.contains(&value_key(&handle.value)));
     }
 
     /// The things `value` reads through handles that are not live.
@@ -1590,7 +1646,7 @@ impl Flatten {
             ));
         };
         self.open();
-        self.afresh(identity(thing));
+        self.afresh(&[thing]);
         let binding = if *subtypes {
             self.builder.subtypes(type_id.clone())
         } else {
@@ -2420,8 +2476,6 @@ impl StepNode {
                     flatten.builder.delete(binding);
                     flatten.deleted.push((identity(thing), binding));
                     flatten.drop_things(|kept| kept != binding);
-                    let deleted = identity(thing);
-                    flatten.end_handles(|handle| reads_thing(&handle.value, deleted));
                 }
                 Stage::Create {
                     thing,
@@ -2855,11 +2909,11 @@ impl Flatten {
         // read in the match of a handle that reads it is read on the new
         // thing, whatever order the conditions are written in.
         if self.depth() == 0 {
-            for thing in pending {
-                if !self.things.contains_key(&identity(thing)) {
-                    self.afresh(identity(thing));
-                }
-            }
+            let named: Vec<&Thing> = pending
+                .iter()
+                .filter(|thing| !self.things.contains_key(&identity(thing)))
+                .collect();
+            self.afresh(&named);
         }
         for thing in pending {
             // An optional column's thing that a later step names is

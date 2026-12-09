@@ -922,10 +922,13 @@ every read of the handle while it is live:
   any order, another block, a later match, a sort key, an answer column, a
   group key, a reducer's input, a write's value), it is bound at the top
   level of the match that first reads it, and every read is that variable;
-- it is live from its first read until a `select` that does not keep it,
-  or the `delete` of a thing it reads, or a later match that names that
-  thing again after a `select` or `delete` dropped it; read after that, it
-  is read afresh by the same rules, on the thing matched afresh;
+- it is live from its first read until a `select` that does not keep it;
+  read after that, it is read afresh by the same rules. A `delete` does not
+  end it: a value read before the delete keeps what it read, as TypeQL keeps
+  a variable bound before `delete $item;`;
+- a thing a `select` or `delete` dropped and a later match names again is
+  matched afresh with its conditions: the handles its own conditions read
+  are read afresh, on the new thing; every other handle keeps its variable;
 - reading a live handle names no thing: a `select` that keeps a value but
   drops its thing leaves the thing out of later matches;
 - two handles of one field (`thing.field(attribute)` called twice) are two
@@ -968,8 +971,9 @@ place:
 | a kept value; its thing named again | `plan([select([Value(price)]), dear.set(stock = 0)]).count()` | `$item has price $p; select $p; match $item_2 isa! item; $item_2 has price $p2; $p2 > 3; update $item_2 has stock == 0; reduce $n = count;` | 6; Pen keeps 3 |
 | a kept value of a kept thing; another thing named again | `plan([select([item, t, alike]), select([item, t]), select([t, alike])]).count()` | `$item has tag $t; $alike has tag $a; $a == $t; select $item, $alike, $t; select $item, $t; match $alike_2 isa! item; $alike_2 has tag $a2; $a2 == $t; reduce $n = count;` | 5 |
 | a kept value of a dropped thing | `plan([item.and(t == "red").step(), alike.step(), select([Value(t)]), alike.step()]).count()` | `... $t == "red"; $a == $t; select $t; match $alike_2 isa! item; $alike_2 has tag $a2; $a2 == $t; reduce $n = count;` | 2 |
-| a value column after a `delete` of its thing | `plan([dear.delete(), select([Value(price)])])` | `... delete $item; match $item_2 isa! item; try { $item_2 has price $p2; }; select $p2;` | 2 and 2: Pen's price, once per deleted row |
-| a group key after a `delete` of its thing | `plan([item.step().sort(price).limit(1), item.delete(), item.step()]).reduce([price], count)` | `... sort $p; limit 1; delete $item; match $item_2 isa! item; $item_2 has price $p2; reduce $n = count groupby $p2;` | 5: 1, 19: 1 |
+| a value column after a `delete` of its thing | `plan([dear.delete(), select([Value(price)])])` | `$item has price $p; $p > 3; delete $item; select $p;` | 5 and 19, the deleted prices |
+| a group key after a `delete`, its thing named again | `plan([item.step().sort(price).limit(1), item.delete(), item.step()]).reduce([price], count)` | `... sort $p; limit 1; delete $item; match $item_2 isa! item; reduce $n = count groupby $p;` | 2: 2 (Pen deleted; Mug and Coke in its group) |
+| a sum after a sort and a `delete` | `plan([item.step().sort(price), item.delete()]).reduce([], sum(price))` | `... sort $p; delete $item; reduce $s = sum($p);` | 26 |
 | an optional field, sorted | `select([Model(item), Value(maybe)]).sort(maybe)` | `try { $item has tag $m; }; sort $m;` | Coke (none), Pen blue, then the two reds |
 | an optional field, counted | `item.step().reduce([], count(maybe))` | `match try { $item has tag $m; }; reduce $c = count($m);` | 3 |
 | an optional field, compared | `item.and(maybe == "red").step().count()` | `$m == "red"; try { $item has tag $m; };` | refused by TypeDB (`REP44`), `provider_operation_failed` |
@@ -1481,12 +1485,15 @@ the name afresh, as TypeQL does. `plan([b.delete(), b.step()])` and
 `plan([b.delete(), select([Model(b)])])` answer no rows and count 0, and
 `plan([b.delete(), persons.step()])` counts and sums the persons left; the
 delete's own count, `b.delete().count()`, counts the rows it ran on. A
-delete ends the handles of its thing ([Stages run in order](#stages-run-in-order)):
-a reduce input, a column or a sort key that reads a field of the deleted
-thing after its delete names it again, so it is matched afresh, also when
-a sort or a condition read the same handle before the delete. With every
-person deleted, `persons.delete().reduce([], [Count, Sum(persons.score)])`
-answers 0 and 0 while `persons.delete().count()` answers 3. A sort after
+delete does not end a handle ([Stages run in order](#stages-run-in-order)):
+a field of the deleted thing read before the delete keeps what it read, as
+a TypeQL variable bound before `delete $item;` does. A sort by price, the
+delete of every item, then a price sum answers 26 on the shop (2 + 5 + 19).
+A reduce input, a column or a sort key that first reads a field of the
+deleted thing after its delete names it again, so it is matched afresh:
+with every person deleted, `persons.delete().reduce([], [Count,
+Sum(persons.score)])` answers 0 and 0 while `persons.delete().count()`
+answers 3. A sort after
 the deletion reads in a match of its own, after which the snapshot is out
 of place (`query_plan_fetch_not_last`).
 
