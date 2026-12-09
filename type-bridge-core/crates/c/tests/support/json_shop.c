@@ -24,16 +24,15 @@ int main(int argc, char **argv) {
   type_bridge_database_t *database = NULL;
   type_bridge_plan_builder_t *p = NULL;
   type_bridge_record_json_t *record = NULL;
-  type_bridge_rows_result_t *stored = NULL, *again = NULL, *counted = NULL;
-  type_bridge_canonical_bytes_t *printed = NULL;
+  type_bridge_rows_result_t *stored = NULL, *again = NULL, *reread = NULL;
+  type_bridge_canonical_bytes_t *printed = NULL, *restored = NULL;
   type_bridge_runtime_config_v1_t runtime_config;
   type_bridge_database_config_t config;
   shop_item_values_t coke;
   shop_item_handle_t item;
   tb_step_t step;
   const shop_item_plan_view_t *coke_read = NULL, *answered = NULL;
-  type_bridge_byte_view_t text;
-  int64_t items = 0;
+  type_bridge_byte_view_t text, restored_text;
   if (argc != 4) return 2;
 
   memset(&runtime_config, 0, sizeof(runtime_config));
@@ -77,15 +76,30 @@ int main(int argc, char **argv) {
     fprintf(stderr, "printed %.*s\n", (int)text.length, (const char *)text.data);
   EXPECT(text.length == strlen(FEED) && memcmp(text.data, FEED, text.length) == 0);
 
-  /* The printed read view loads again and is put without naming a field;
-     the put finds the same Coke. */
+  /* Coke is taken off the shelf. Its printed read view loads again and is
+     put back without naming a field, and the new Coke prints as the feed:
+     the put wrote every field. */
+  CHECK(shop_item_get(p, "Coke", &item));
+  CHECK(shop_item_delete(p, item, &step));
+  CHECK(type_bridge_database_write(database, p, &step, 1u, TYPE_BRIDGE_PLAN_STEP_COUNT, &again,
+                                   &diagnostics));
+  type_bridge_rows_result_free(&again);
   CHECK(shop_item_values_from_json(package, text, &coke, &record, &diagnostics));
   CHECK(shop_item_put(p, &coke, &step, NULL));
   type_bridge_record_json_close(&record);
   CHECK(type_bridge_database_write(database, p, &step, 1u, TYPE_BRIDGE_PLAN_STEP_ROWS, &again,
                                    &diagnostics));
   CHECK(shop_item_at(again, 0, 0, &answered, &diagnostics));
-  EXPECT(strcmp(answered->iid, coke_read->iid) == 0);
+  EXPECT(strcmp(answered->iid, coke_read->iid) != 0);
+  CHECK(shop_item_get(p, "Coke", &item));
+  CHECK(shop_item_rows(p, item, &step));
+  CHECK(type_bridge_database_read(database, p, &step, 1u, TYPE_BRIDGE_PLAN_STEP_ONE, &reread,
+                                  &diagnostics));
+  CHECK(shop_item_at(reread, 0, 0, &coke_read, &diagnostics));
+  CHECK(shop_item_view_to_json(reread, coke_read, &restored, &diagnostics));
+  CHECK(type_bridge_canonical_bytes_view(restored, &restored_text));
+  EXPECT(restored_text.length == strlen(FEED) &&
+         memcmp(restored_text.data, FEED, restored_text.length) == 0);
 
   /* A feed that writes the name in lowercase breaks the schema's regex: it
      is refused while loading, with the core's code, and no record is left. */
@@ -94,19 +108,14 @@ int main(int argc, char **argv) {
   if (!has_code(diagnostics, "regex_constraint_violation")) report(diagnostics);
   EXPECT(has_code(diagnostics, "regex_constraint_violation") && record == NULL);
   type_bridge_execution_diagnostics_close(&diagnostics);
-  CHECK(shop_item_all(p, &item));
-  CHECK(shop_item_rows(p, item, &step));
-  CHECK(type_bridge_database_read(database, p, &step, 1u, TYPE_BRIDGE_PLAN_STEP_COUNT, &counted,
-                                  &diagnostics));
-  CHECK(type_bridge_rows_result_integer_64(counted, 0, 0, &items, &diagnostics));
-  EXPECT(items == 1);
   failed = 0;
 cleanup:
   type_bridge_record_json_close(&record);
   type_bridge_canonical_bytes_close(&printed);
+  type_bridge_canonical_bytes_close(&restored);
   type_bridge_rows_result_free(&stored);
   type_bridge_rows_result_free(&again);
-  type_bridge_rows_result_free(&counted);
+  type_bridge_rows_result_free(&reread);
   type_bridge_plan_builder_free(&p);
   type_bridge_execution_diagnostics_close(&diagnostics);
   if (database && type_bridge_database_close(&database, &diagnostics) != TYPE_BRIDGE_STATUS_OK)

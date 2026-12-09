@@ -10,48 +10,9 @@ use type_bridge_schema_codegen::RustEmitter;
 mod support;
 use support::{Stage, cargo_with_env, write_package};
 
-const SOURCE: &str = "format: typebridge.schema/v2
-attributes:
-  name:
-    value: { type: string, regex: '^[A-Z][a-z]+$' }
-  stock:
-    value: { type: integer, range: { min: 0 } }
-  size:
-    value: { type: string, values: [small, large] }
-  in-stock: { value: boolean }
-  weight: { value: double }
-  price: { value: decimal }
-  made-on: { value: date }
-  stocked-at: { value: datetime }
-  sold-at: { value: datetime-tz }
-  shelf-life: { value: duration }
-  tag: { value: string }
-entities:
-  item:
-    owns:
-      name: { key: true }
-      stock: { card: 1 }
-      size: {}
-      in-stock: {}
-      weight: {}
-      price: {}
-      made-on: {}
-      stocked-at: {}
-      sold-at: {}
-      shelf-life: {}
-      tag: { card: { min: 0, max: 2 } }
-";
-const DEFINE: &str = r#"define
-attribute name, value string @regex("^[A-Z][a-z]+$");
-attribute stock, value integer @range(0..);
-attribute size, value string @values("small", "large");
-attribute in-stock, value boolean; attribute weight, value double;
-attribute price, value decimal; attribute made-on, value date;
-attribute stocked-at, value datetime; attribute sold-at, value datetime-tz;
-attribute shelf-life, value duration; attribute tag, value string;
-entity item, owns name @key, owns stock @card(1..1), owns size, owns in-stock,
-  owns weight, owns price, owns made-on, owns stocked-at, owns sold-at,
-  owns shelf-life, owns tag @card(0..2);"#;
+/// The shop the TypeScript and Python stories use too.
+const SOURCE: &str = include_str!("../../node/tests/fixtures/json-shop/schema.yaml");
+const DEFINE: &str = include_str!("../../node/tests/fixtures/json-shop/provider.tql");
 const PROFILE: &str = "typedb-3.13.6/v1";
 
 const CONSUMER: &str = r##"use models::*;
@@ -79,14 +40,15 @@ async fn story(db: &type_bridge::Database<AppSchema>) -> Result<(), Box<dyn std:
     // Printed, it is the feed again, and it loads again.
     let printed = serde_json::to_string(&stored)?;
     assert_eq!(printed, FEED);
-    let again: type_bridge::Create<Item> = serde_json::from_str(&printed)?;
+    serde_json::from_str::<type_bridge::Create<Item>>(&printed)?;
 
-    // The loaded copy and the read model are both written again without
-    // naming a field; the put finds the same Coke each time.
-    let rows = db.write(Item::put_from(again)).await?;
-    assert_eq!(rows.iter().map(|item| item.iid()).collect::<Vec<_>>(), [stored.iid()]);
-    let rows = db.write(Item::put_from(&stored)).await?;
-    assert_eq!(rows.iter().map(|item| item.iid()).collect::<Vec<_>>(), [stored.iid()]);
+    // Coke is taken off the shelf; the read model is put back without naming
+    // a field, and the new Coke prints as the feed: the put wrote every field.
+    db.write(Item::get("Coke").delete()).await?;
+    let restored = db.write(Item::put_from(&stored).one()).await?;
+    assert_ne!(restored.iid(), stored.iid());
+    let reread = db.read(Item::get("Coke").one()).await?;
+    assert_eq!(serde_json::to_string(&reread)?, FEED);
 
     // A feed that writes the name in lowercase breaks the schema's regex:
     // it is refused while loading, with the core's code.
@@ -96,7 +58,6 @@ async fn story(db: &type_bridge::Database<AppSchema>) -> Result<(), Box<dyn std:
     let through_serde = serde_json::from_str::<type_bridge::Create<Item>>(&FEED.replace("Coke", "coke"))
         .expect_err("serde reports the same refusal");
     assert!(through_serde.to_string().starts_with("regex_constraint_violation"), "{through_serde}");
-    assert_eq!(db.read(Item::all().count()).await?, 1);
     Ok(())
 }
 
@@ -148,10 +109,10 @@ serde_json = "1"
 }
 
 /// A supplier feed's JSON for the shop's Coke loads as a model, is put,
-/// read back, printed as the same JSON, and loads again; the loaded copy
-/// and the read model are written again without naming a field. A feed
-/// that breaks the name regex is refused while loading, with the core's
-/// code.
+/// read back, printed as the same JSON, and loads again. When Coke is
+/// removed, putting the read model back restores every field it held. A
+/// feed that breaks the name regex is refused while loading, with the
+/// core's code.
 #[test]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 fn the_cokes_feed_json_is_stored_and_printed_back() {

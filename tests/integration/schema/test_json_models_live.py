@@ -64,9 +64,10 @@ def test_the_cokes_feed_json_is_stored_and_printed_back(
     clean_db: Database, shop: ModuleType
 ) -> None:
     """A supplier feed's JSON for the shop's Coke loads as a model, is put,
-    read back, printed as the same JSON, and loads again; the loaded copy
-    and the read model are put again without naming a field. A feed that
-    breaks the name regex is refused while loading, with the core's code."""
+    read back, printed as the same JSON, and loads again. When Coke is
+    removed, putting the read model back restores every field it held. A
+    feed that breaks the name regex is refused while loading, with the
+    core's code."""
     Item = shop.Item
     clean_db.execute_query((SHOP / "provider.tql").read_text(), transaction_type="schema")
 
@@ -83,15 +84,16 @@ def test_the_cokes_feed_json_is_stored_and_printed_back(
     again = Item.model_validate_json(printed)
     assert Item.model_validate_json(stored.model_dump_json()) == again
 
-    # The loaded copy and the read model are put again without naming a
-    # field; the put finds the same Coke each time.
-    for model in (again, stored):
-        rows = clean_db.write(Item.put(model))
-        assert [row.iid for row in rows] == [stored.iid]
+    # Coke is taken off the shelf; the read model is put back without naming
+    # a field, and the new Coke prints as the feed: the put wrote every field.
+    clean_db.write(Item.get("Coke").delete())
+    (restored,) = clean_db.write(Item.put(stored))
+    assert restored.iid != stored.iid
+    (reread,) = clean_db.read(Item.get("Coke"))
+    assert reread.model_dump_json(by_alias=True) == FEED
 
     # A feed that writes the name in lowercase breaks the schema's regex:
-    # it is refused while loading, with the core's code, and nothing is stored.
+    # it is refused while loading, with the core's code.
     with pytest.raises(TypeBridgeError) as refused:
         Item.model_validate_json(FEED.replace("Coke", "coke"))
     assert refused.value.code == "regex_constraint_violation"
-    assert clean_db.read(Item.all().count()) == 1

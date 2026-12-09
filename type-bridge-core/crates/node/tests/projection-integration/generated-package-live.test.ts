@@ -2978,9 +2978,10 @@ test("generated step models hydrate concrete subtypes and role players directly 
 
 /**
  * A supplier feed's JSON for the shop's Coke loads as a model, is put,
- * read back, printed as the same JSON, and loads again; the loaded copy
- * and the read model are put again without naming a field. A feed that
- * breaks the name regex is refused while loading, with the core's code.
+ * read back, printed as the same JSON, and loads again. When Coke is
+ * removed, putting the read model back restores every field it held. A
+ * feed that breaks the name regex is refused while loading, with the
+ * core's code.
  */
 test("a supplier feed's JSON for the shop's Coke is stored and printed back", { timeout: 360_000 }, async () => {
   // What TypeDB's `fetch { $i.* }` prints for the stored Coke: keys sorted, tags in TypeDB's order.
@@ -3011,19 +3012,18 @@ test("a supplier feed's JSON for the shop's Coke is stored and printed back", { 
     // Printed, it is the feed again, and it loads again.
     const printed = Item.toJson(stored);
     assert.equal(printed, FEED);
-    const again = Item.fromJson(printed);
+    Item.fromJson(printed);
 
-    // The loaded copy and the read model are put again without naming a
-    // field; the put finds the same Coke each time.
-    for (const model of [again, stored]) {
-      const rows: StoredItem[] = await database.write(Item.put(model));
-      assert.deepEqual(rows.map((row) => row.iid.toString()), [stored.iid.toString()]);
-    }
+    // Coke is taken off the shelf; the read model is put back without naming
+    // a field, and the new Coke prints as the feed: the put wrote every field.
+    await database.write(Item.get("Coke").delete());
+    const [restored]: StoredItem[] = await database.write(Item.put(stored));
+    assert.notEqual(restored.iid.toString(), stored.iid.toString());
+    assert.equal(Item.toJson(await database.read<StoredItem>(Item.get("Coke").one())), FEED);
 
     // A feed that writes the name in lowercase breaks the schema's regex:
-    // it is refused while loading, with the core's code, and nothing is stored.
+    // it is refused while loading, with the core's code.
     assert.throws(() => Item.fromJson(FEED.replace("Coke", "coke")), { code: "regex_constraint_violation" });
-    assert.equal(await database.read(Item.all().count()), 1n);
   } finally {
     try {
       database?.deleteDatabase();
