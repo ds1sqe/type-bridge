@@ -147,6 +147,42 @@ each target’s own field, use the class field, as in
 database, use `execute_query` or `raw_transaction`.
 [Model values, write steps and connections](models.md#python-model-values)
 
+### Model JSON follows `fetch`
+
+A generated model's JSON mode reads and prints each value as TypeDB's
+`fetch { $x.* }` spells it, and every attribute field also answers to its
+label. For an existing caller:
+
+- `model_json_schema()` names the properties by label (`in-stock`, not
+  `in_stock`).
+- `model_dump_json(by_alias=True)` prints the labels as keys. FastAPI
+  serializes a response model by alias by default
+  (`response_model_by_alias=True`), so an endpoint that returns a generated
+  model answers with labels and `fetch`'s value text.
+- `model_dump_json()` and `model_dump(mode="json")` print these values
+  differently; a named-zone datetime
+  (`"2026-12-09T10:15:30+09:00[Asia/Seoul]"`) prints as before:
+
+  | Value type | Before | Now |
+  | --- | --- | --- |
+  | decimal | `"1.25"` | `"1.25dec"` |
+  | duration | `"P14M3DT14706.789S"` | `"P1Y2M3DT4H5M6.789000000S"` |
+  | datetime | `"2026-12-09T10:15:30"` | `"2026-12-09T10:15:30.000000000"` |
+  | datetime-tz with an offset | `"2026-12-09T10:15:30Z"` | `"2026-12-09T10:15:30.000000000+00:00"` |
+
+- `model_validate_json` raises `TypeBridgeError` `json_value_invalid` for
+  two older texts: a decimal without its `dec` suffix (`"1.25"`, which
+  TypeDB refuses as a decimal literal) and a bracketed zone without an
+  offset (`"2026-12-09T10:15:30[Asia/Seoul]"`). Every other text the
+  previous version printed loads as the same value.
+- A document that names a field twice now raises `TypeBridgeError`
+  `record_json_malformed`; pydantic kept the last value. An unknown key
+  and a missing field still raise pydantic's `ValidationError`.
+- Python mode reads and prints values as before (`model_validate`,
+  constructors, `model_dump()`).
+
+[JSON as `fetch` prints it](models.md#python-model-values)
+
 ## Key lookups and inserts answer lists
 
 Every 3.0 statement answers a list with one entry per row, as TypeDB

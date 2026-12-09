@@ -64,10 +64,21 @@ your generated duration attribute.
 A model also travels as the object TypeDB's `fetch { $x.* }` prints: a
 field answers to its attribute's label (`in-stock`) beside its Python name
 (`in_stock`), and `model_dump_json(by_alias=True)` prints the labels.
+`model_json_schema()` names its properties by label too.
 `model_validate_json` reads `fetch`'s text and checks every rule the schema
-declares, raising a broken document's core code (for example
-`regex_constraint_violation`). `insert` and `put` take one entity model,
-loaded or read, and write every field it holds:
+declares. What it raises for a broken document:
+
+| The document | Raises |
+| --- | --- |
+| is not JSON text, or not one object | pydantic `ValidationError` (`json_invalid`, `model_type`) |
+| has a key no field answers to | pydantic `ValidationError` (`extra_forbidden`) |
+| leaves out a required field | pydantic `ValidationError` (`missing`) |
+| names a field twice, by name or by label | `TypeBridgeError` `record_json_malformed` |
+| spells a value in another JSON type or text than `fetch` does | `TypeBridgeError` `json_value_invalid` |
+| breaks a schema rule | `TypeBridgeError` with the rule's code, such as `regex_constraint_violation` |
+
+`insert` and `put` take one entity model, loaded or read, and write every
+field it holds:
 
 ```python
 # A supplier's feed for item I1.
