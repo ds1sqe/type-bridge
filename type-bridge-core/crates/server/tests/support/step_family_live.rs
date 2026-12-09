@@ -1093,10 +1093,7 @@ async fn step_delete_returns_the_models_captured_before_commit() {
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
 async fn step_naming_the_deleted_model_again_matches_it_afresh() {
-    use type_bridge_contract::{
-        query_plan::Reducer,
-        query_steps::{Value, plan},
-    };
+    use type_bridge_contract::query_steps::{Value, plan};
     each_route(async |r| {
         let b = Thing::get(
             ty("person"),
@@ -1104,7 +1101,6 @@ async fn step_naming_the_deleted_model_again_matches_it_afresh() {
             Value::literal(super::text("B").unwrap()),
         );
         let persons = Thing::subtypes(ty("person"));
-        let score = persons.field(attr("score"));
         let bring_back_b = async || {
             r.db.execute_raw(
                 r#"insert $b isa person, has code "B", has score 1;"#,
@@ -1139,22 +1135,7 @@ async fn step_naming_the_deleted_model_again_matches_it_afresh() {
             .await
             .unwrap();
         assert_eq!(left["value"], 2);
-        // The lowest-scored person deleted, the persons named again: A and
-        // C, each in the group of the deleted person's score.
         bring_back_b().await;
-        let grouped = plan(&[
-            persons
-                .step()
-                .sort(vec![(score.clone(), OrderDirection::Ascending)])
-                .limit(1),
-            persons.delete(),
-            persons.step(),
-        ])
-        .reduce(vec![score], vec![(Reducer::Count, None)]);
-        assert_eq!(
-            r.run(grouped, TransactionKind::Write).await.unwrap()["rows"],
-            json!([["1", "2"]])
-        );
         // Every person deleted, then selected: none is left.
         let selected = r
             .run(
@@ -1989,8 +1970,9 @@ attributes:
   price: {value: integer}
   stock: {value: integer}
   code: {value: string}
+  tag: {value: string}
 entities:
-  item: {owns: {name: {key: true}, price: {}, stock: {}}}
+  item: {owns: {name: {key: true}, price: {}, stock: {}, tag: {card: {min: 0, max: 3}}}}
   account: {owns: {code: {key: true}}}
 relations:
   restock-note: {relates: {noted: {}}}
@@ -2001,14 +1983,15 @@ plays:
   account: {order: [buyer], holding: [held]}
 ";
 const SHOP_DEFINE: &str = "define attribute name, value string; attribute price, value integer;
-attribute stock, value integer; attribute code, value string;
-entity item, owns name @key, owns price, owns stock, plays restock-note:noted;
+attribute stock, value integer; attribute code, value string; attribute tag, value string;
+entity item, owns name @key, owns price, owns stock, owns tag @card(0..3), plays restock-note:noted;
 entity account, owns code @key, plays order:buyer, plays holding:held;
 relation restock-note, relates noted; relation order, relates buyer; relation holding, relates held;";
 const SHOP_RESET: &str = "match { $x isa item; } or { $x isa account; } or { $x isa restock-note; }
 or { $x isa order; } or { $x isa holding; }; delete $x;";
-const SHOP_SEED: &str = r#"insert $pen isa item, has name "Pen", has price 2, has stock 3;
-$mug isa item, has name "Mug", has price 5, has stock 4;
+const SHOP_SEED: &str = r#"insert $pen isa item, has name "Pen", has price 2, has stock 3,
+has tag "red", has tag "blue";
+$mug isa item, has name "Mug", has price 5, has stock 4, has tag "red";
 $coke isa item, has name "Coke", has price 19, has stock 9;
 $alice isa account, has code "alice"; $danial isa account, has code "danial";
 $jack isa account, has code "jack"; $mina isa account, has code "mina";
@@ -2964,80 +2947,19 @@ async fn a_write_answers_things_it_did_not_write() {
     .await;
 }
 
-/// One handle is one TypeQL variable, also inside `not` and `any`; two
-/// handles of a multi-valued field are two of its values. B has the tags 1
-/// and 2, C the tag 1. With `t` one handle of the tag: `t == 1` and `t ==
-/// 2` hold for no row; `t == 1` and `not (t == 2)` hold for B's row with
-/// tag 1 and C's (2 rows, as `$p has tag $t; $t == 1; not { $t == 2; };`
-/// answers); `t == 1` and `any(t == 1, t == 2)` for the same two rows.
-/// Written in the other order, `not (t == 2)` before `t == 1` is still one
-/// variable and answers the same two rows, and `any(t == 2, t == 3)` before
-/// `t == 1` holds for none, as `$p has tag $t; { $t == 2; } or { $t == 3;
-/// }; $t == 1;` answers. With a second handle `u`, `t == 1` and `u == 2`
-/// hold for B, and `t == 1` and `not (u == 2)` for C alone, as `not { $p
-/// has tag $u; $u == 2; }` does.
+/// One handle is one TypeQL variable, the reference's handle table row by
+/// row ("Stages run in order"). Pen has the tags red and blue, Mug red,
+/// Coke none; the dear items are those over 3 (Mug 5, Coke 19). `t` is one
+/// handle of an item's tag and `u` a second one; `alike` is a second item
+/// with a tag equal to `t`. Each answer is the one TypeDB gives the
+/// one-variable TypeQL the reference shows.
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
-async fn one_handle_is_one_variable_inside_not_and_any() {
+async fn one_handle_is_one_variable() {
     use type_bridge_contract::{
-        migration_assertion::ValueComparator,
-        query_steps::{Condition, Value},
-        value::CanonicalValue,
-    };
-    each_route(async |r| {
-        r.db.execute_raw(
-            r#"match $b isa person, has code "B"; $c isa person, has code "C";
-            insert $b has tag 1; $b has tag 2; $c has tag 1;"#,
-            TxType::Write,
-        )
-        .await
-        .unwrap();
-        let p = Thing::subtypes(ty("person"));
-        let tag = |n| Value::literal(CanonicalValue::Long(n));
-        let is = |v: &Value, n| v.compare(ValueComparator::Equal, &tag(n));
-        let t = p.field(attr("tag"));
-        let u = p.field(attr("tag"));
-        let count = async |thing: Thing| {
-            r.run(thing.step().count(), TransactionKind::Read)
-                .await
-                .unwrap()["value"]
-                .clone()
-        };
-        let one = p.and(is(&t, 1));
-        assert_eq!(count(one.and(is(&t, 2))).await, 0);
-        assert_eq!(count(one.and(is(&t, 2).not())).await, 2);
-        assert_eq!(
-            count(one.and(Condition::any(vec![is(&t, 1), is(&t, 2)]))).await,
-            2
-        );
-        assert_eq!(count(p.and(is(&t, 2).not()).and(is(&t, 1))).await, 2);
-        assert_eq!(
-            count(
-                p.and(Condition::any(vec![is(&t, 2), is(&t, 3)]))
-                    .and(is(&t, 1))
-            )
-            .await,
-            0
-        );
-        assert_eq!(count(one.and(is(&u, 2))).await, 1);
-        assert_eq!(count(one.and(is(&u, 2).not())).await, 1);
-    })
-    .await;
-}
-
-/// The dear items are those over 3: Mug 5 and Coke 19. Deleted and then
-/// named again, they are matched afresh with their condition: none is
-/// left, a count of 0, as `... delete $i; match $i2 isa item, has price
-/// $p2; $p2 > 3; reduce $n = count;` answers (reading the deleted row's
-/// price counted Pen twice). After a `select` of every item's price,
-/// setting the dear items' stock to 0 runs on the two dear items for each
-/// of the three rows (6) and leaves Pen's 3.
-#[tokio::test]
-#[ignore = "requires a live TypeDB"]
-async fn a_thing_named_again_after_its_drop_holds_its_conditions() {
-    use type_bridge_contract::{
-        migration_assertion::ValueComparator,
-        query_steps::{Value, plan},
+        migration_assertion::ValueComparator::{Equal, Greater},
+        query_plan::Reducer,
+        query_steps::{Condition, Value, plan},
         schema::OwnsFactId,
         value::CanonicalValue,
     };
@@ -3045,39 +2967,226 @@ async fn a_thing_named_again_after_its_drop_holds_its_conditions() {
         (SHOP_YAML, SHOP_DEFINE),
         (SHOP_RESET, SHOP_SEED),
         async |r| {
-            let write = TransactionKind::Write;
             let item = Thing::exact(ty("item"));
+            let t = item.field(attr("tag"));
+            let u = item.field(attr("tag"));
             let price = item.field(attr("price"));
-            let dear = item.and(price.compare(
-                ValueComparator::Greater,
-                &Value::literal(CanonicalValue::Long(3)),
-            ));
-            let again = plan(&[dear.delete(), dear.step()]).count();
-            assert_eq!(r.run(again, write).await.unwrap()["value"], 0);
+            let tag = |s: &str| Value::literal(super::text(s).unwrap());
+            let is = |v: &Value, s: &str| v.compare(Equal, &tag(s));
+            let dear = item.and(price.compare(Greater, &Value::literal(CanonicalValue::Long(3))));
+            let alike = Thing::exact(ty("item"));
+            let alike = alike.and(alike.field(attr("tag")).compare(Equal, &t));
+            let stock = OwnsFactId::new(ty("item"), attr("stock")).unwrap();
+            let zero = || vec![(stock.clone(), Value::literal(CanonicalValue::Long(0)))];
+            let read = TransactionKind::Read;
+            let write = TransactionKind::Write;
+            let count =
+                async |step: Step, kind| r.run(step.count(), kind).await.unwrap()["value"].clone();
+            let reset = async || {
+                r.db.execute_raw(SHOP_RESET, TxType::Write).await.unwrap();
+                r.db.execute_raw(SHOP_SEED, TxType::Write).await.unwrap();
+            };
+            let stocks = async || {
+                let mut rows = Vec::new();
+                for name in ["Pen", "Mug", "Coke"] {
+                    let query =
+                        format!(r#"match $i isa item, has name "{name}", has stock 0; select $i;"#);
+                    rows.push(super::row_count(r.db, &query).await);
+                }
+                rows
+            };
+            let not_blue = item.and(is(&t, "blue").not());
+            // Read only inside one `not`: bound there.
+            assert_eq!(count(not_blue.step(), read).await, 2);
+            // Read at the top level and in blocks, in any order: one
+            // top-level variable.
             assert_eq!(
-                super::row_count(r.db, "match $i isa item; select $i;").await,
+                count(item.and(is(&t, "red")).and(is(&t, "blue")).step(), read).await,
+                0
+            );
+            assert_eq!(
+                count(
+                    item.and(is(&t, "red")).and(is(&t, "blue").not()).step(),
+                    read
+                )
+                .await,
+                2
+            );
+            assert_eq!(
+                count(
+                    item.and(is(&t, "red").not()).and(is(&t, "blue")).step(),
+                    read
+                )
+                .await,
                 1
             );
-            r.db.execute_raw(SHOP_RESET, TxType::Write).await.unwrap();
-            r.db.execute_raw(SHOP_SEED, TxType::Write).await.unwrap();
-            let stock = OwnsFactId::new(ty("item"), attr("stock")).unwrap();
-            let zeroed = plan(&[
-                select(vec![Column::Value(price.clone())]),
-                dear.set(vec![(stock, Value::literal(CanonicalValue::Long(0)))]),
-            ])
-            .count();
-            assert_eq!(r.run(zeroed, write).await.unwrap()["value"], 6);
+            let any = |a, b| Condition::any(vec![is(&t, a), is(&t, b)]);
             assert_eq!(
-                super::row_count(
-                    r.db,
-                    r#"match $i isa item, has name "Pen", has stock 3; select $i;"#
+                count(
+                    item.and(any("red", "green")).and(is(&t, "blue")).step(),
+                    read
+                )
+                .await,
+                0
+            );
+            assert_eq!(
+                count(item.and(any("red", "x")).and(any("blue", "y")).step(), read).await,
+                0
+            );
+            assert_eq!(
+                count(
+                    item.and(is(&t, "red").not())
+                        .and(is(&t, "blue").not())
+                        .step(),
+                    read
+                )
+                .await,
+                0
+            );
+            // Two handles are two variables: the item with a red tag and no
+            // blue one, and the item with neither.
+            assert_eq!(
+                count(
+                    item.and(is(&t, "red")).and(is(&u, "blue").not()).step(),
+                    read
                 )
                 .await,
                 1
             );
             assert_eq!(
-                super::row_count(r.db, "match $i isa item, has stock 0; select $i;").await,
-                2
+                count(
+                    item.and(is(&t, "red").not())
+                        .and(is(&u, "blue").not())
+                        .step(),
+                    read
+                )
+                .await,
+                1
+            );
+            // Read in a `not` and by a later stage: the top-level variable.
+            let column = r
+                .run(
+                    plan(&[
+                        not_blue.step(),
+                        select(vec![Column::Model(item.clone()), Column::Value(t.clone())]),
+                    ]),
+                    read,
+                )
+                .await
+                .unwrap();
+            assert_eq!(item_names(&column), ["Mug", "Pen"]);
+            assert!(
+                column["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|row| row[1] == "red")
+            );
+            let grouped = not_blue
+                .step()
+                .reduce(vec![t.clone()], vec![(Reducer::Count, None)]);
+            assert_eq!(
+                r.run(grouped, read).await.unwrap()["rows"],
+                json!([["red", "2"]])
+            );
+            let sorted = not_blue
+                .step()
+                .sort(vec![(t.clone(), OrderDirection::Ascending)]);
+            assert_eq!(
+                item_names(&r.run(sorted, read).await.unwrap()),
+                ["Mug", "Pen"]
+            );
+            let later = plan(&[not_blue.set(zero()), item.and(is(&t, "red")).step()]);
+            assert_eq!(count(later, write).await, 2);
+            assert_eq!(stocks().await, [1, 1, 0]);
+            reset().await;
+            // Read in an optional column's `try` and by a sort key: Coke,
+            // without a tag, is no row.
+            let other = Thing::exact(ty("item"));
+            let other = other.and(other.field(attr("tag")).compare(Equal, &t));
+            let optional = select(vec![Column::Model(item.clone()), Column::Optional(other)])
+                .sort(vec![(t.clone(), OrderDirection::Ascending)]);
+            assert_eq!(
+                item_names(&r.run(optional, read).await.unwrap()),
+                ["Mug", "Mug", "Pen", "Pen", "Pen"]
+            );
+            // A dropped thing named again is matched afresh with its
+            // conditions; a live handle names no thing again.
+            assert_eq!(count(plan(&[dear.delete(), dear.step()]), write).await, 0);
+            reset().await;
+            let kept = plan(&[select(vec![Column::Value(price.clone())]), dear.set(zero())]);
+            assert_eq!(count(kept, write).await, 6);
+            assert_eq!(stocks().await, [0, 1, 1]);
+            reset().await;
+            let kept_thing = plan(&[
+                select(vec![
+                    Column::Model(item.clone()),
+                    Column::Value(t.clone()),
+                    Column::Model(alike.clone()),
+                ]),
+                select(vec![Column::Model(item.clone()), Column::Value(t.clone())]),
+                select(vec![Column::Value(t.clone()), Column::Model(alike.clone())]),
+            ]);
+            assert_eq!(count(kept_thing, read).await, 5);
+            let dropped_thing = plan(&[
+                item.and(is(&t, "red")).step(),
+                alike.step(),
+                select(vec![Column::Value(t.clone())]),
+                alike.step(),
+            ]);
+            assert_eq!(count(dropped_thing, read).await, 2);
+            // A delete ends the handles of its thing: read again, the
+            // price is Pen's, once per deleted row, and the group keys
+            // are the prices of the items left.
+            let prices = r
+                .run(
+                    plan(&[dear.delete(), select(vec![Column::Value(price.clone())])]),
+                    write,
+                )
+                .await
+                .unwrap();
+            assert_eq!(prices["rows"], json!([["2"], ["2"]]));
+            reset().await;
+            let regrouped = plan(&[
+                item.step()
+                    .sort(vec![(price.clone(), OrderDirection::Ascending)])
+                    .limit(1),
+                item.delete(),
+                item.step(),
+            ])
+            .reduce(vec![price.clone()], vec![(Reducer::Count, None)]);
+            let mut groups = r.run(regrouped, write).await.unwrap()["rows"]
+                .as_array()
+                .unwrap()
+                .clone();
+            groups.sort_by_key(|row| row[0].as_str().unwrap().len());
+            assert_eq!(json!(groups), json!([["5", "1"], ["19", "1"]]));
+            reset().await;
+            // An optional field is the caller's `try`: a sort key keeps
+            // Coke, absent, first; a count counts the tags present; a
+            // comparison over it TypeDB refuses (REP44).
+            let maybe = item.optional_field(attr("tag"));
+            let by_tag = select(vec![
+                Column::Model(item.clone()),
+                Column::Value(maybe.clone()),
+            ])
+            .sort(vec![(maybe.clone(), OrderDirection::Ascending)]);
+            let rows = r.run(by_tag, read).await.unwrap()["rows"].clone();
+            let tags: Vec<_> = rows
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row[1].clone())
+                .collect();
+            assert_eq!(json!(tags), json!([null, "blue", "red", "red"]));
+            let counted = item
+                .step()
+                .reduce(vec![], vec![(Reducer::Count, Some(maybe.clone()))]);
+            assert_eq!(r.run(counted, read).await.unwrap()["rows"], json!([["3"]]));
+            let compared = item.and(is(&maybe, "red")).step().count();
+            assert_eq!(
+                r.run(compared, read).await.unwrap_err(),
+                "provider_operation_failed"
             );
         },
     )

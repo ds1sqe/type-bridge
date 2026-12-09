@@ -664,55 +664,225 @@ fn patterns(plan: &QueryPlan) -> Vec<(usize, QueryPattern)> {
     out
 }
 
+/// The reference's handle table ("Stages run in order"), row by row, as
+/// lowerings: one handle is one variable, bound in the innermost block
+/// that holds every read of it while it is live, whatever order the
+/// conditions are written in. Each row lists where the item's tag `has`
+/// patterns sit (0 the top level of a match, 1 inside one block); the live
+/// story `one_handle_is_one_variable` states what TypeDB answers.
 #[test]
-fn each_comparison_reads_its_own_value() {
-    // Two comparisons of one attribute are about two of its values.
-    let account = Thing::exact(entity("account"));
-    let both = account
-        .and(
-            account
-                .field(attribute("score"))
-                .compare(ValueComparator::Equal, &long(1)),
-        )
-        .and(
-            account
-                .field(attribute("score"))
-                .compare(ValueComparator::Equal, &long(2)),
-        );
-    let scores = patterns(&build(&both.step()))
-        .into_iter()
-        .filter(|(_, pattern)| {
-            matches!(pattern, QueryPattern::Has { attribute_id, .. } if attribute_id.label().as_str() == "score")
-        })
-        .count();
-    assert_eq!(scores, 2);
-}
-
-/// One handle read inside `not` or `any` and at the top level of the same
-/// match is the top-level variable, whatever order the conditions are
-/// written in: `$account has score $s; $s == 2; not { $s == 1; };`. A
-/// handle read nowhere but inside the block is bound there.
-#[test]
-fn a_handle_read_inside_a_block_and_at_the_top_level_is_the_top_level_variable() {
-    let account = Thing::exact(entity("account"));
-    let score = account.field(attribute("score"));
-    let is = |n| score.compare(ValueComparator::Equal, &long(n));
-    let depths = |thing: Thing| {
-        patterns(&build(&thing.step()))
+fn one_handle_is_one_variable() {
+    let item = Thing::exact(entity("item"));
+    let t = item.field(attribute("tag"));
+    let u = item.field(attribute("tag"));
+    let price = item.field(attribute("price"));
+    let tag = |s: &str| Value::literal(text(s));
+    let is = |v: &Value, s: &str| v.compare(ValueComparator::Equal, &tag(s));
+    let any = |a, b| Condition::any(vec![is(&t, a), is(&t, b)]);
+    let not_blue = item.and(is(&t, "blue").not());
+    let other = Thing::exact(entity("item"));
+    let other = other.and(
+        other
+            .field(attribute("tag"))
+            .compare(ValueComparator::Equal, &t),
+    );
+    let zero = || vec![(owns(entity("item"), "stock"), long(0))];
+    let tag_depths = |step: &Step| {
+        patterns(&build(step))
             .into_iter()
             .filter(|(_, pattern)| {
-                matches!(pattern, QueryPattern::Has { attribute_id, .. } if attribute_id.label().as_str() == "score")
+                matches!(pattern, QueryPattern::Has { attribute_id, .. }
+                    if attribute_id.label().as_str() == "tag")
             })
             .map(|(depth, _)| depth)
             .collect::<Vec<_>>()
     };
-    assert_eq!(depths(account.and(is(2)).and(is(1).not())), [0]);
-    assert_eq!(depths(account.and(is(1).not()).and(is(2))), [0]);
-    assert_eq!(
-        depths(account.and(Condition::any(vec![is(1), is(3)])).and(is(2))),
-        [0]
+    for (step, depths) in [
+        // Read only inside one `not`: bound there.
+        (not_blue.step().count(), vec![1]),
+        // Read at the top level and in blocks, in any order.
+        (item.and(is(&t, "red")).and(is(&t, "blue")).step(), vec![0]),
+        (
+            item.and(is(&t, "red")).and(is(&t, "blue").not()).step(),
+            vec![0],
+        ),
+        (
+            item.and(is(&t, "red").not()).and(is(&t, "blue")).step(),
+            vec![0],
+        ),
+        (
+            item.and(any("red", "green")).and(is(&t, "blue")).step(),
+            vec![0],
+        ),
+        (
+            item.and(any("red", "x")).and(any("blue", "y")).step(),
+            vec![0],
+        ),
+        (
+            item.and(is(&t, "red").not())
+                .and(is(&t, "blue").not())
+                .step(),
+            vec![0],
+        ),
+        // Two handles are two variables.
+        (
+            item.and(is(&t, "red")).and(is(&u, "blue").not()).step(),
+            vec![0, 1],
+        ),
+        // Read in a block and by a later stage or match.
+        (
+            plan(&[
+                not_blue.step(),
+                select(vec![Column::Model(item.clone()), Column::Value(t.clone())]),
+            ]),
+            vec![0],
+        ),
+        (
+            not_blue
+                .step()
+                .reduce(vec![t.clone()], vec![(Reducer::Count, None)]),
+            vec![0],
+        ),
+        (
+            not_blue
+                .step()
+                .sort(vec![(t.clone(), OrderDirection::Ascending)]),
+            vec![0],
+        ),
+        (
+            plan(&[not_blue.set(zero()), item.and(is(&t, "red")).step()]).count(),
+            vec![0],
+        ),
+        // Read in an optional column's `try` and by a sort key: the item's
+        // tag at the top level, the other item's inside its `try`.
+        (
+            select(vec![Column::Model(item.clone()), Column::Optional(other)])
+                .sort(vec![(t.clone(), OrderDirection::Ascending)]),
+            vec![0, 1],
+        ),
+    ] {
+        assert_eq!(tag_depths(&step), depths, "{step:?}");
+    }
+
+    // A dropped thing named again is matched afresh, its condition reading
+    // the price on the new item; a live handle names no thing again.
+    let dear = item.and(price.compare(ValueComparator::Greater, &long(3)));
+    let reads_its_own_price = |plan: &QueryPlan, after: usize| {
+        let Stage::Match { patterns } = &plan.pipeline()[after] else {
+            panic!("a match after the drop: {:?}", stage_kinds(plan))
+        };
+        let reads: Vec<&QueryPattern> = patterns
+            .iter()
+            .filter_map(|pattern| match pattern {
+                type_bridge_contract::query_plan::Pattern::Read(read) => Some(read),
+                _ => None,
+            })
+            .collect();
+        let matched = reads.iter().find_map(|read| match read {
+            QueryPattern::Isa { binding, .. } => Some(*binding),
+            _ => None,
+        });
+        let bound = reads.iter().find_map(|read| match read {
+            QueryPattern::Has {
+                attribute, owner, ..
+            } if Some(*owner) == matched => Some(*attribute),
+            _ => None,
+        });
+        reads.iter().any(|read| {
+            matches!(read, QueryPattern::Value { left: QueryOperand::Binding { binding }, .. }
+                if Some(*binding) == bound)
+        })
+    };
+    let deleted = build(&plan(&[dear.delete(), dear.step()]).count());
+    assert_eq!(stage_kinds(&deleted), ["match", "delete", "match"]);
+    assert!(reads_its_own_price(&deleted, 2));
+    let kept =
+        build(&plan(&[select(vec![Column::Value(price.clone())]), dear.set(zero())]).count());
+    assert_eq!(stage_kinds(&kept), ["match", "select", "match", "update"]);
+    assert!(reads_its_own_price(&kept, 2));
+    // The kept tag is read once; the alike item, dropped and named again,
+    // reads its own tag again: three tag reads.
+    let alike = Thing::exact(entity("item"));
+    let alike = alike.and(
+        alike
+            .field(attribute("tag"))
+            .compare(ValueComparator::Equal, &t),
     );
-    assert_eq!(depths(account.and(is(1).not())), [1]);
+    let kept_thing = plan(&[
+        select(vec![
+            Column::Model(item.clone()),
+            Column::Value(t.clone()),
+            Column::Model(alike.clone()),
+        ]),
+        select(vec![Column::Model(item.clone()), Column::Value(t.clone())]),
+        select(vec![Column::Value(t.clone()), Column::Model(alike.clone())]),
+    ])
+    .count();
+    assert_eq!(tag_depths(&kept_thing), [0, 0, 0]);
+    // The red tag kept alone: the alike item named again matches no item
+    // for the tag's dropped thing.
+    let dropped_thing = build(
+        &plan(&[
+            item.and(is(&t, "red")).step(),
+            alike.step(),
+            select(vec![Column::Value(t.clone())]),
+            alike.step(),
+        ])
+        .count(),
+    );
+    let Stage::Match { patterns } = &dropped_thing.pipeline()[2] else {
+        panic!(
+            "the match after the select: {:?}",
+            stage_kinds(&dropped_thing)
+        )
+    };
+    let matched = patterns
+        .iter()
+        .filter(|pattern| {
+            matches!(
+                pattern,
+                type_bridge_contract::query_plan::Pattern::Read(QueryPattern::Isa { .. })
+            )
+        })
+        .count();
+    assert_eq!(matched, 1);
+    // A delete ends the handles of its thing: the price column and the
+    // group key after it are read on the item matched again.
+    let column = build(&plan(&[
+        dear.delete(),
+        select(vec![Column::Value(price.clone())]),
+    ]));
+    assert_eq!(stage_kinds(&column), ["match", "delete", "match", "match"]);
+    let regrouped = build(
+        &plan(&[
+            item.step()
+                .sort(vec![(price.clone(), OrderDirection::Ascending)])
+                .limit(1),
+            item.delete(),
+            item.step(),
+        ])
+        .reduce(vec![price.clone()], vec![(Reducer::Count, None)]),
+    );
+    assert_eq!(
+        stage_kinds(&regrouped),
+        [
+            "match", "sort", "limit", "delete", "match", "match", "reduce"
+        ]
+    );
+    // An optional field is bound in its own `try`, read there by a sort
+    // key and a reducer.
+    let maybe = item.optional_field(attribute("tag"));
+    for step in [
+        select(vec![
+            Column::Model(item.clone()),
+            Column::Value(maybe.clone()),
+        ])
+        .sort(vec![(maybe.clone(), OrderDirection::Ascending)]),
+        item.step()
+            .reduce(vec![], vec![(Reducer::Count, Some(maybe.clone()))]),
+    ] {
+        assert_eq!(tag_depths(&step), [1], "{step:?}");
+    }
 }
 
 #[test]
@@ -1015,30 +1185,6 @@ fn a_read_after_a_delete_matches_its_thing_afresh() {
     ] {
         assert_eq!(stage_kinds(&build(&step)), stages);
     }
-    // So does a value column first read after the delete: the account is
-    // matched again, and the score is read on that new account.
-    let column = build(&plan(&[
-        p.delete(),
-        select(vec![Column::Value(score.clone())]),
-    ]));
-    assert_eq!(stage_kinds(&column), ["match", "delete", "match", "match"]);
-    let isa = |stage: &Stage| match stage {
-        Stage::Match { patterns } => patterns.iter().find_map(|pattern| match pattern {
-            type_bridge_contract::query_plan::Pattern::Read(QueryPattern::Isa {
-                binding, ..
-            }) => Some(*binding),
-            _ => None,
-        }),
-        _ => None,
-    };
-    let (deleted, again) = (isa(&column.pipeline()[0]), isa(&column.pipeline()[2]));
-    assert!(again.is_some() && again != deleted);
-    let Stage::Match { patterns } = &column.pipeline()[3] else {
-        panic!("the answer's match")
-    };
-    assert!(patterns.iter().any(|pattern| matches!(pattern,
-        type_bridge_contract::query_plan::Pattern::Read(QueryPattern::Try { patterns })
-            if patterns.iter().any(|p| matches!(p, QueryPattern::Has { owner, .. } if Some(*owner) == again)))));
     // A count counts the deleted rows; a window before the delete keeps
     // its place.
     assert_eq!(
@@ -1112,115 +1258,6 @@ fn naming_the_deleted_model_again_matches_it_afresh() {
         stage_kinds(&build(&item.delete().count())),
         ["match", "delete"]
     );
-    // The item with the least stock is deleted and the items are named
-    // again: the later match stays before the reduce, so each item left
-    // is a row in the group of the stock the sort bound before the delete.
-    let items = Thing::exact(entity("item"));
-    let stock = items.field(attribute("stock"));
-    let grouped = plan(&[
-        items
-            .step()
-            .sort(vec![(stock.clone(), OrderDirection::Ascending)])
-            .limit(1),
-        items.delete(),
-        items.step(),
-    ])
-    .reduce(vec![stock], vec![(Reducer::Count, None)]);
-    assert_eq!(
-        stage_kinds(&build(&grouped)),
-        ["match", "sort", "limit", "delete", "match", "reduce"]
-    );
-}
-
-/// A thing a `delete` or a `select` dropped and a later step names again is
-/// matched afresh with its conditions: the condition reads the new thing's
-/// field, not the dropped row's variable. On the shop (Pen 2, Mug 5, Coke
-/// 19), with the dear items those over 3, `plan([dear.delete(),
-/// dear.step()]).count()` lowers to `... delete $item; match $item_2 isa!
-/// item; $item_2 has price $p2; $p2 > 3; ...` and TypeDB answers 0, where
-/// reading the dropped row's price answered 2 (Pen once per deleted row).
-/// After `select([Value(price)])`, setting the dear items' stock leaves
-/// Pen's alone. Only the dropped thing's own handles are read afresh: an
-/// account richer than an item's price, with the item and its price kept
-/// by a `select` and the account dropped, compares the account matched
-/// afresh with the kept price, not with the item's price read again.
-#[test]
-fn a_thing_named_after_its_drop_holds_its_conditions_afresh() {
-    let item = Thing::exact(entity("item"));
-    let price = item.field(attribute("price"));
-    let dear = item.and(price.compare(ValueComparator::Greater, &long(3)));
-    // The comparison in the match after the drop reads a price that match
-    // binds on the item it matches.
-    let reads_its_own_price = |plan: &QueryPlan, after: usize| {
-        let Stage::Match { patterns } = &plan.pipeline()[after] else {
-            panic!("a match after the drop: {:?}", stage_kinds(plan))
-        };
-        let reads: Vec<&QueryPattern> = patterns
-            .iter()
-            .filter_map(|pattern| match pattern {
-                type_bridge_contract::query_plan::Pattern::Read(read) => Some(read),
-                _ => None,
-            })
-            .collect();
-        let matched = reads.iter().find_map(|read| match read {
-            QueryPattern::Isa { binding, .. } => Some(*binding),
-            _ => None,
-        });
-        let bound = reads.iter().find_map(|read| match read {
-            QueryPattern::Has {
-                attribute, owner, ..
-            } if Some(*owner) == matched => Some(*attribute),
-            _ => None,
-        });
-        reads.iter().any(|read| {
-            matches!(read, QueryPattern::Value { left: QueryOperand::Binding { binding }, .. }
-                if Some(*binding) == bound)
-        })
-    };
-    let deleted = build(&plan(&[dear.delete(), dear.step()]).count());
-    assert_eq!(stage_kinds(&deleted), ["match", "delete", "match"]);
-    assert!(reads_its_own_price(&deleted, 2));
-    let selected = build(
-        &plan(&[
-            select(vec![Column::Value(price.clone())]),
-            dear.set(vec![(owns(entity("item"), "stock"), long(0))]),
-        ])
-        .count(),
-    );
-    assert_eq!(
-        stage_kinds(&selected),
-        ["match", "select", "match", "update"]
-    );
-    assert!(reads_its_own_price(&selected, 2));
-
-    let richer = Thing::exact(entity("account"));
-    let richer = richer.and(
-        richer
-            .field(attribute("score"))
-            .compare(ValueComparator::Greater, &price),
-    );
-    let kept = build(
-        &plan(&[
-            select(vec![
-                Column::Model(item.clone()),
-                Column::Value(price.clone()),
-                Column::Model(richer.clone()),
-            ]),
-            select(vec![
-                Column::Model(item.clone()),
-                Column::Value(price.clone()),
-            ]),
-            select(vec![Column::Value(price.clone()), Column::Model(richer)]),
-        ])
-        .count(),
-    );
-    let prices = patterns(&kept)
-        .into_iter()
-        .filter(|(_, pattern)| {
-            matches!(pattern, QueryPattern::Has { attribute_id, .. } if attribute_id.label().as_str() == "price")
-        })
-        .count();
-    assert_eq!(prices, 1, "the kept price is read once");
 }
 
 #[test]
@@ -2850,9 +2887,13 @@ fn get_checks_the_inherited_key_and_answers_rows() {
 
 #[test]
 fn branch_local_arithmetic_suggests_a_separate_read() {
+    // The stock is read in one branch only, so it is bound in that branch;
+    // read in both, it would be one top-level variable.
     let p = Thing::subtypes(entity("item"));
     let stock = p.field(attribute("stock"));
-    let plain = stock.compare(ValueComparator::Greater, &long(1));
+    let plain = p
+        .field(attribute("price"))
+        .compare(ValueComparator::Greater, &long(1));
     let computed =
         Value::arith(ArithOp::Add, stock, long(1)).compare(ValueComparator::Greater, &long(1));
     for branch in [

@@ -202,6 +202,7 @@ pub fn schema_facts() -> Vec<SchemaFact> {
                 ("item-id", ValueTypeTag::String, true),
                 ("stock", ValueTypeTag::Long, false),
                 ("price", ValueTypeTag::Long, false),
+                ("tag", ValueTypeTag::String, false),
             ],
         ),
         (

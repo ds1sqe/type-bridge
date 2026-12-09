@@ -26,6 +26,16 @@
 //! after a write reads the written value. A `select` keeps only the handles
 //! it names and a `delete` drops its thing; a thing mentioned after that is
 //! matched afresh.
+//!
+//! A value handle is one TypeQL variable, bound in the innermost block that
+//! holds every read of it while it is live, as TypeQL written with one
+//! variable must bind it: read only inside one `not`, `or` branch or
+//! column `try`, it is bound there; read anywhere else too, it is bound at
+//! the top level of the first match that reads it, whatever order the
+//! conditions are written in. It is live from its first read until a
+//! `select` drops its binding, a `delete` drops a thing it reads, or such a
+//! dropped thing is matched afresh; read again after that, it is read
+//! afresh. A live handle names no thing.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -119,11 +129,11 @@ impl Thing {
         Arc::ptr_eq(&self.root, &other.root)
     }
 
-    /// The value of the thing's `attribute`, bound with `has` where a step
-    /// first reads it in a condition, a write value or a sort key: a row
-    /// whose thing lacks it drops out there. First read as an answer
-    /// column or a reducer input, it is read in a `try`: the row keeps its
-    /// place and the value is absent.
+    /// The value of the thing's `attribute`, bound with `has` where the
+    /// handle rule (see the module) binds it when a condition, a write value,
+    /// a sort key or a group key reads it: a row whose thing lacks it drops
+    /// out there. Read only as answer columns or reducer inputs, it is read
+    /// in a `try`: the row keeps its place and the value is absent.
     #[must_use]
     pub fn field(&self, attribute: AttributeId) -> Value {
         Value(Arc::new(ValueNode::Field {
@@ -133,9 +143,10 @@ impl Thing {
         }))
     }
 
-    /// The value of the thing's `attribute`, bound in a TypeQL `try` where a
-    /// step first reads it: a row whose thing lacks it keeps its place and
-    /// the value is absent. TypeDB reads an absent value as a sort key
+    /// The value of the thing's `attribute`, bound in a TypeQL `try` of its
+    /// own where the handle rule (see the module) binds it, and read there
+    /// by every step that reads it: a row whose thing lacks it keeps its
+    /// place and the value is absent. TypeDB reads an absent value as a sort key
     /// (first ascending), an answer cell, a group key and a reducer input;
     /// it refuses a comparison over it (`REP44`). The library refuses the
     /// other shapes TypeDB refuses before sending them, with codes of its
@@ -342,53 +353,6 @@ enum ConditionNode {
 pub struct Condition(Arc<ConditionNode>);
 
 impl Condition {
-    /// Visit direct thing reads and comparison operands in their pattern scope.
-    fn visit_reads<'a, V>(
-        &'a self,
-        nested: bool,
-        visit: &mut V,
-        value: &mut impl FnMut(&'a Value, bool, &mut V),
-    ) where
-        V: FnMut(&'a Thing, Option<&'a AttributeId>, bool),
-    {
-        match self.0.as_ref() {
-            ConditionNode::Compare { left, right, .. } => {
-                value(left, nested, visit);
-                value(right, nested, visit);
-            }
-            ConditionNode::Links {
-                relation: source,
-                player: target,
-                ..
-            }
-            | ConditionNode::Reachable { source, target, .. } => {
-                visit(source, None, nested);
-                visit(target, None, nested);
-            }
-            ConditionNode::Has {
-                thing, attribute, ..
-            } => visit(thing, Some(attribute), nested),
-            ConditionNode::Is { thing, .. } => visit(thing, None, nested),
-            ConditionNode::All(conditions) | ConditionNode::Any(conditions) => {
-                let nested = nested || matches!(self.0.as_ref(), ConditionNode::Any(_));
-                for condition in conditions {
-                    condition.visit_reads(nested, visit, value);
-                }
-            }
-            ConditionNode::Not(condition) => condition.visit_reads(true, visit, value),
-        }
-    }
-
-    fn visit_things<'a>(&'a self, mut visit: impl FnMut(&'a Thing, bool)) {
-        self.visit_reads(
-            false,
-            &mut |thing, _, nested| visit(thing, nested),
-            &mut |value, nested, visit| {
-                visit_owners(value, &mut |thing, field| visit(thing, field, nested))
-            },
-        );
-    }
-
     /// Every condition holds.
     #[must_use]
     pub fn all(conditions: Vec<Condition>) -> Self {
@@ -991,6 +955,145 @@ pub struct Recorded {
 /// one more row so that a truncated answer is refused.
 pub const DEFAULT_ROWS: u64 = 100_000;
 
+/// A pattern block a value can be read in: a `not`, one branch of an
+/// `or`, or a `try` that matches a thing (an optional or collected
+/// column's). The `try` the library writes around one value it binds is
+/// not a block: nothing else is read in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Block {
+    Not(usize),
+    Branch(usize, usize),
+    Try(usize),
+}
+
+impl Block {
+    /// The pattern that opens the block: one `or` opens all its branches.
+    fn opener(self) -> (u8, usize) {
+        match self {
+            Self::Not(id) => (0, id),
+            Self::Branch(id, _) => (1, id),
+            Self::Try(id) => (2, id),
+        }
+    }
+}
+
+/// Where a value is read or bound: the match it belongs to, counted by
+/// the stages before it, and the blocks around it there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Place {
+    stage: usize,
+    blocks: Vec<Block>,
+}
+
+impl Place {
+    /// Whether a variable bound here is in scope at `read`, as TypeQL
+    /// scopes it: a `not` or an `or` branch keeps its variables to itself,
+    /// a `try` keeps them for what follows it, and a later match sees the
+    /// earlier matches' variables.
+    fn sees(&self, read: &Place) -> bool {
+        let mut scope = self.blocks.as_slice();
+        while let [outer @ .., Block::Try(_)] = scope {
+            scope = outer;
+        }
+        if self.stage == read.stage {
+            read.blocks.starts_with(scope)
+        } else {
+            self.stage < read.stage && scope.is_empty()
+        }
+    }
+}
+
+/// A live value handle: its binding and where it was bound.
+struct Handle {
+    value: Value,
+    operand: QueryOperand,
+    place: Place,
+}
+
+/// One read of a handle, in reading order.
+struct Read {
+    value: Value,
+    /// Which live range of the handle it reads.
+    range: usize,
+    place: Place,
+    /// Where the field's thing is matched, when that is inside a `try`.
+    pinned: Option<Place>,
+}
+
+/// A handle's binding moved out of the block its first read is in.
+#[derive(Clone)]
+struct Hoist {
+    value: Value,
+    /// Where it is bound.
+    place: Place,
+    /// The block, directly inside `place`, that holds its first read: it
+    /// is bound just before that block opens.
+    opens: Block,
+    /// Its first read's position in the reads, for a stable order.
+    order: usize,
+}
+
+/// For every handle read in more than one place, where TypeQL with one
+/// variable must bind it: in the innermost block that holds every read of
+/// its live range, in the first match that reads it. A field of a thing
+/// matched inside a `try` stays inside that `try`, where its thing is.
+/// Only bindings that move out of their first read's block are listed.
+fn hoists(reads: &[Read]) -> BTreeMap<(usize, usize), Hoist> {
+    let mut ranges: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+    for (index, read) in reads.iter().enumerate() {
+        ranges
+            .entry((value_key(&read.value), read.range))
+            .or_default()
+            .push(index);
+    }
+    let mut hoists = BTreeMap::new();
+    for (key, indices) in ranges {
+        let first = &reads[indices[0]];
+        let mut place = first.place.clone();
+        for read in indices[1..].iter().map(|index| &reads[*index]) {
+            let shared = if read.place.stage == place.stage {
+                place
+                    .blocks
+                    .iter()
+                    .zip(&read.place.blocks)
+                    .take_while(|(a, b)| a == b)
+                    .count()
+            } else {
+                0
+            };
+            place.blocks.truncate(shared);
+        }
+        if let Some(pinned) = indices
+            .iter()
+            .find_map(|index| reads[*index].pinned.as_ref())
+            && pinned.stage == place.stage
+            && let Some(last) = pinned
+                .blocks
+                .iter()
+                .rposition(|block| matches!(block, Block::Try(_)))
+            && pinned.blocks[..=last].starts_with(&place.blocks)
+        {
+            place.blocks = pinned.blocks[..=last].to_vec();
+        }
+        if first.place.stage == place.stage
+            && first.place.blocks.len() > place.blocks.len()
+            && first.place.blocks.starts_with(&place.blocks)
+        {
+            let opens = first.place.blocks[place.blocks.len()];
+            hoists.insert(
+                key,
+                Hoist {
+                    value: first.value.clone(),
+                    place,
+                    opens,
+                    order: indices[0],
+                },
+            );
+        }
+    }
+    hoists
+}
+
 /// One pattern scope: the leading match, or a nested `not`, `or` branch or
 /// `try`.
 #[derive(Default)]
@@ -1000,27 +1103,36 @@ struct Scope {
     /// Conditions emitted here, by identity, with the thing whose
     /// conditions they are.
     conditions: BTreeMap<usize, usize>,
-    /// Handles first read here; a `not` or `or` keeps them to itself.
-    operands: Vec<usize>,
     local: bool,
+    /// The block this scope is, if values are read in it.
+    block: Option<Block>,
 }
 
 struct Flatten {
     builder: PlanBuilder,
     things: BTreeMap<usize, BindingId>,
+    /// Where each thing was matched.
+    thing_places: BTreeMap<usize, Place>,
     keyed: BTreeSet<usize>,
-    /// Operands reusable in the current match, keyed by value identity.
-    operands: BTreeMap<usize, QueryOperand>,
+    /// Live handles, by value identity: a handle is one variable from its
+    /// first read until a `select` drops its binding, a `delete` drops a
+    /// thing it reads, or a thing it reads is matched afresh.
+    handles: BTreeMap<usize, Handle>,
+    /// How many live ranges of each handle have ended.
+    ranges: BTreeMap<usize, usize>,
+    /// Every read of a handle, logged for [`hoists`].
+    reads: Vec<Read>,
+    logging: bool,
+    /// The bindings [`hoists`] moved out of their first read's block.
+    hoists: BTreeMap<(usize, usize), Hoist>,
+    /// The match the next pattern belongs to, counted by the stages
+    /// recorded before it.
+    stage: usize,
     /// Things a `select` or `delete` dropped: named again, each is
-    /// matched afresh, and its conditions read their handles afresh.
+    /// matched afresh, and the handles that read it are read afresh.
     dropped: BTreeSet<usize>,
     /// The leading match first; the innermost nested scope last.
     scopes: Vec<Scope>,
-    /// Handles read at the top level of the open match, by its stages or
-    /// its things' conditions: one read inside a `not` or `any` too is
-    /// bound at the top level before the block, whatever the order the
-    /// conditions are written in.
-    top: BTreeSet<usize>,
     /// Inside a condition a handle first read is bound with its own
     /// `has`, not shared with another handle of the same field: two
     /// handles of a multi-valued field are two of its values, and one
@@ -1050,43 +1162,6 @@ struct Flatten {
 }
 
 impl StepNode {
-    /// The handles read at the top level of the match that opens at stage
-    /// `start`: by its stages up to the next stage that is not a mention,
-    /// by the things they mention, and by the answer's things when the
-    /// answer joins there.
-    fn segment_handles(&self, start: usize, answer: usize) -> BTreeSet<usize> {
-        let end = self.stages[start..]
-            .iter()
-            .position(|stage| !matches!(stage, Stage::Match(_)))
-            .map_or(self.stages.len(), |offset| start + offset + 1);
-        let mut things = Vec::new();
-        let mut values = Vec::new();
-        for (index, stage) in self.stages.iter().enumerate().take(end).skip(start) {
-            if self.answer_select == Some(index) {
-                continue;
-            }
-            things.extend(write_inputs(stage));
-            match stage {
-                Stage::Match(mentioned) => things.extend(mentioned.iter().cloned()),
-                Stage::Select(columns) => {
-                    things.extend(columns.iter().filter_map(|column| match column {
-                        Column::Model(thing) => Some(thing.clone()),
-                        _ => None,
-                    }))
-                }
-                _ => {}
-            }
-            values.extend(Reads::stage(stage).values().cloned());
-        }
-        // The answer joins at its index, or after the last stage while
-        // the match is open.
-        let open = end == start || matches!(self.stages[end - 1], Stage::Match(_));
-        if (start..end).contains(&answer) || answer == end && open {
-            things.extend(shape_things(&self.shape));
-        }
-        top_handles(things, values)
-    }
-
     /// A rows step, which is a statement of its own: its thing inserted or
     /// put once per row, its rows bound as literals.
     fn record_rows(&self) -> Result<Option<Recorded>, Diagnostic> {
@@ -1188,39 +1263,6 @@ fn visit_owners<'a>(value: &'a Value, visit: &mut impl FnMut(&'a Thing, Option<&
     }
 }
 
-/// Stage targets, players and value owners in first-mention order.
-fn write_inputs(stage: &Stage) -> Vec<Thing> {
-    let mut things = Vec::new();
-    match stage {
-        Stage::Set(thing, fields) => {
-            things.push(thing.clone());
-            for (_, value) in fields {
-                owners(value, &mut things);
-            }
-        }
-        Stage::Unset(thing, _) | Stage::Delete(thing) => things.push(thing.clone()),
-        Stage::Create {
-            fields, players, ..
-        } => {
-            for (_, value) in fields {
-                owners(value, &mut things);
-            }
-            things.extend(players.iter().map(|(_, player)| player.clone()));
-        }
-        Stage::Link {
-            relation, player, ..
-        } => things.extend([relation.clone(), player.clone()]),
-        Stage::Match(_)
-        | Stage::Select(_)
-        | Stage::Distinct
-        | Stage::Sort(_)
-        | Stage::Offset(_)
-        | Stage::Limit(_)
-        | Stage::CreateRows { .. } => {}
-    }
-    things
-}
-
 /// The thing and IID text of `iid` compared to the literal `other`.
 fn iid_literal<'a>(iid: &'a Value, other: &'a Value) -> Option<(&'a Thing, &'a str)> {
     match (iid.0.as_ref(), other.0.as_ref()) {
@@ -1231,113 +1273,34 @@ fn iid_literal<'a>(iid: &'a Value, other: &'a Value) -> Option<(&'a Thing, &'a s
     }
 }
 
-/// Forget the bindings of `value` and the values it is computed from that
-/// read `thing`: the handles of other things keep theirs.
-fn forget(operands: &mut BTreeMap<usize, QueryOperand>, value: &Value, thing: usize) {
-    visit_values(value, &mut |value| {
-        let mut reads = false;
-        visit_owners(value, &mut |owner, _| reads |= identity(owner) == thing);
-        if reads {
-            operands.remove(&value_key(value));
-        }
-    });
-}
-
-/// A value's identity, as the operand cache keys it.
+/// A value's identity, as the handles are keyed.
 fn value_key(value: &Value) -> usize {
     Arc::as_ptr(&value.0) as *const () as usize
 }
 
-/// Visit `value` and the values it is computed from.
-fn visit_values<'a>(value: &'a Value, visit: &mut impl FnMut(&'a Value)) {
-    visit(value);
-    match value.0.as_ref() {
-        ValueNode::Arith { lhs, rhs, .. } => {
-            visit_values(lhs, visit);
-            visit_values(rhs, visit);
-        }
-        ValueNode::Call { args, .. } | ValueNode::Function { args, .. } => {
-            for arg in args {
-                visit_values(arg, visit);
-            }
-        }
-        ValueNode::Field { .. }
-        | ValueNode::Literal(_)
-        | ValueNode::Iid(_)
-        | ValueNode::Thing(_) => {}
-    }
-}
-
-/// The handles read outside every `not` and `any`: by `values`, and by
-/// the conditions and keys of `things` and of the things those read at
-/// the top level.
-fn top_handles(things: Vec<Thing>, values: Vec<Value>) -> BTreeSet<usize> {
-    let mut handles = BTreeSet::new();
-    let mut things = things;
-    let mut add = |value: &Value, things: &mut Vec<Thing>| {
-        visit_values(value, &mut |value| {
-            if matches!(
-                value.0.as_ref(),
-                ValueNode::Field {
-                    optional: false,
-                    ..
-                }
-            ) {
-                handles.insert(value_key(value));
-            }
-        });
-        owners(value, things);
-    };
-    for value in &values {
-        add(value, &mut things);
-    }
-    let mut seen = BTreeSet::new();
-    while let Some(thing) = things.pop() {
-        if !seen.insert(refinement(&thing)) {
-            continue;
-        }
-        if let Root::Matched {
-            key: Some((_, value)),
-            ..
-        } = thing.root.as_ref()
-        {
-            add(value, &mut things);
-        }
-        for condition in thing.conditions.iter() {
-            let mut read = Vec::new();
-            let mut values = Vec::new();
-            condition.visit_reads(
-                false,
-                &mut |thing: &Thing, _, nested| {
-                    if !nested {
-                        read.push(thing.clone());
-                    }
-                },
-                &mut |value, nested, _| {
-                    if !nested {
-                        values.push(value.clone());
-                    }
-                },
-            );
-            things.extend(read);
-            for value in &values {
-                add(value, &mut things);
-            }
-        }
-    }
-    handles
+/// Whether `value` reads `thing`, directly or through the values it is
+/// computed from.
+fn reads_thing(value: &Value, thing: usize) -> bool {
+    let mut reads = false;
+    visit_owners(value, &mut |owner, _| reads |= identity(owner) == thing);
+    reads
 }
 
 impl Flatten {
-    fn new() -> Self {
+    fn new(hoists: BTreeMap<(usize, usize), Hoist>) -> Self {
         Self {
             builder: PlanBuilder::new(),
             things: BTreeMap::new(),
+            thing_places: BTreeMap::new(),
             keyed: BTreeSet::new(),
-            operands: BTreeMap::new(),
+            handles: BTreeMap::new(),
+            ranges: BTreeMap::new(),
+            reads: Vec::new(),
+            logging: true,
+            hoists,
+            stage: 0,
             dropped: BTreeSet::new(),
             scopes: vec![Scope::default()],
-            top: BTreeSet::new(),
             fresh: false,
             in_try: BTreeSet::new(),
             constants: BTreeSet::new(),
@@ -1360,10 +1323,173 @@ impl Flatten {
         self.things.contains_key(&identity(thing)) && self.refined.contains(&refinement(thing))
     }
 
-    /// A value bound in scope: a later read of the same value is that
-    /// binding, and does not match its things again.
-    fn bound(&self, value: &Value) -> bool {
-        self.operands.contains_key(&value_key(value))
+    /// Where the next pattern goes.
+    fn place(&self) -> Place {
+        Place {
+            stage: self.stage,
+            blocks: self.scopes.iter().filter_map(|scope| scope.block).collect(),
+        }
+    }
+
+    /// A live handle: it is its binding, and names its things no more.
+    fn live(&self, value: &Value) -> bool {
+        self.handles.contains_key(&value_key(value))
+    }
+
+    fn range(&self, key: usize) -> usize {
+        self.ranges.get(&key).copied().unwrap_or(0)
+    }
+
+    /// The binding of a live handle, where it is in scope.
+    fn visible(&self, key: usize) -> Option<QueryOperand> {
+        let place = self.place();
+        self.handles
+            .get(&key)
+            .filter(|handle| handle.place.sees(&place))
+            .map(|handle| handle.operand.clone())
+    }
+
+    /// A read of a live handle in scope: its binding.
+    fn reuse(&mut self, value: &Value) -> Option<QueryOperand> {
+        let operand = self.visible(value_key(value))?;
+        self.log(value);
+        Some(operand)
+    }
+
+    /// Log a read of a handle here.
+    fn log(&mut self, value: &Value) {
+        if !self.logging || matches!(value.0.as_ref(), ValueNode::Literal(_)) {
+            return;
+        }
+        let pinned = match value.0.as_ref() {
+            ValueNode::Field { thing, .. } => self
+                .thing_places
+                .get(&identity(thing))
+                .filter(|place| place.blocks.iter().any(|b| matches!(b, Block::Try(_))))
+                .cloned(),
+            _ => None,
+        };
+        self.reads.push(Read {
+            value: value.clone(),
+            range: self.range(value_key(value)),
+            place: self.place(),
+            pinned,
+        });
+    }
+
+    /// End the live ranges of the handles `ends` picks: read again, each
+    /// is read afresh.
+    fn end_handles(&mut self, ends: impl Fn(&Handle) -> bool) {
+        let ended: Vec<usize> = self
+            .handles
+            .iter()
+            .filter(|(_, handle)| ends(handle))
+            .map(|(key, _)| *key)
+            .collect();
+        for key in ended {
+            self.handles.remove(&key);
+            *self.ranges.entry(key).or_default() += 1;
+        }
+    }
+
+    /// A dropped thing matched afresh: the handles that read it are read
+    /// afresh, on the new thing.
+    fn afresh(&mut self, thing: usize) {
+        if self.dropped.remove(&thing) {
+            self.end_handles(|handle| reads_thing(&handle.value, thing));
+        }
+    }
+
+    /// The things `value` reads through handles that are not live.
+    fn unread_owners(&self, value: &Value, out: &mut Vec<Thing>) {
+        if self.live(value) {
+            return;
+        }
+        match value.0.as_ref() {
+            ValueNode::Field { thing, .. } | ValueNode::Iid(thing) | ValueNode::Thing(thing) => {
+                out.push(thing.clone())
+            }
+            ValueNode::Literal(_) => {}
+            ValueNode::Arith { lhs, rhs, .. } => {
+                self.unread_owners(lhs, out);
+                self.unread_owners(rhs, out);
+            }
+            ValueNode::Call { args, .. } | ValueNode::Function { args, .. } => {
+                for arg in args {
+                    self.unread_owners(arg, out);
+                }
+            }
+        }
+    }
+
+    /// The things a condition reads, in order, each with whether it is
+    /// read inside a `not` or `any`.
+    fn condition_things(&self, condition: &Condition, nested: bool, out: &mut Vec<(Thing, bool)>) {
+        match condition.0.as_ref() {
+            ConditionNode::Compare { left, right, .. } => {
+                let mut read = Vec::new();
+                self.unread_owners(left, &mut read);
+                self.unread_owners(right, &mut read);
+                out.extend(read.into_iter().map(|thing| (thing, nested)));
+            }
+            ConditionNode::Links {
+                relation: source,
+                player: target,
+                ..
+            }
+            | ConditionNode::Reachable { source, target, .. } => {
+                out.push((source.clone(), nested));
+                out.push((target.clone(), nested));
+            }
+            ConditionNode::Has { thing, .. } | ConditionNode::Is { thing, .. } => {
+                out.push((thing.clone(), nested))
+            }
+            ConditionNode::All(conditions) => {
+                for condition in conditions {
+                    self.condition_things(condition, nested, out);
+                }
+            }
+            ConditionNode::Any(conditions) => {
+                for condition in conditions {
+                    self.condition_things(condition, true, out);
+                }
+            }
+            ConditionNode::Not(condition) => self.condition_things(condition, true, out),
+        }
+    }
+
+    /// Stage targets, players and the things write values read, in
+    /// first-mention order.
+    fn write_inputs(&self, stage: &Stage) -> Vec<Thing> {
+        let mut things = Vec::new();
+        match stage {
+            Stage::Set(thing, fields) => {
+                things.push(thing.clone());
+                for (_, value) in fields {
+                    self.unread_owners(value, &mut things);
+                }
+            }
+            Stage::Unset(thing, _) | Stage::Delete(thing) => things.push(thing.clone()),
+            Stage::Create {
+                fields, players, ..
+            } => {
+                for (_, value) in fields {
+                    self.unread_owners(value, &mut things);
+                }
+                things.extend(players.iter().map(|(_, player)| player.clone()));
+            }
+            Stage::Link {
+                relation, player, ..
+            } => things.extend([relation.clone(), player.clone()]),
+            Stage::Match(_)
+            | Stage::Select(_)
+            | Stage::Distinct
+            | Stage::Sort(_)
+            | Stage::Offset(_)
+            | Stage::Limit(_)
+            | Stage::CreateRows { .. } => {}
+        }
+        things
     }
 
     /// Before a pattern at the top level: after a write, window or `select`
@@ -1372,6 +1498,15 @@ impl Flatten {
         if self.closed && self.depth() == 0 {
             self.builder.rematch();
             self.closed = false;
+        }
+    }
+
+    /// A stage other than a match was recorded: the next pattern opens a
+    /// new `match`.
+    fn close_match(&mut self) {
+        if !self.closed {
+            self.closed = true;
+            self.stage += 1;
         }
     }
 
@@ -1455,12 +1590,14 @@ impl Flatten {
             ));
         };
         self.open();
+        self.afresh(identity(thing));
         let binding = if *subtypes {
             self.builder.subtypes(type_id.clone())
         } else {
             self.builder.exact(type_id.clone())
         };
         self.things.insert(identity(thing), binding);
+        self.thing_places.insert(identity(thing), self.place());
         self.scopes
             .last_mut()
             .expect("the leading scope")
@@ -1470,10 +1607,10 @@ impl Flatten {
         Ok(binding)
     }
 
-    /// Mention a value's things.
+    /// Mention the things a value reads through handles not yet live.
     fn mention_value(&mut self, value: &Value, pending: &mut Vec<Thing>) {
         let mut things = Vec::new();
-        owners(value, &mut things);
+        self.unread_owners(value, &mut things);
         for thing in &things {
             self.mention(thing, pending);
         }
@@ -1481,13 +1618,15 @@ impl Flatten {
 
     /// A thing first read inside a `not` or `any` is matched there.
     fn mention_condition(&mut self, condition: &Condition, pending: &mut Vec<Thing>) {
-        condition.visit_things(|thing, nested| {
-            if nested {
+        let mut things = Vec::new();
+        self.condition_things(condition, false, &mut things);
+        for (thing, nested) in &things {
+            if *nested {
                 self.mention_nested(thing);
             } else {
                 self.mention(thing, pending);
             }
-        });
+        }
     }
 
     fn mention_nested(&mut self, thing: &Thing) {
@@ -1498,8 +1637,12 @@ impl Flatten {
         {
             return;
         }
+        let mut read = Vec::new();
         for condition in thing.conditions.iter() {
-            condition.visit_things(|t, _| self.mention_nested(t));
+            self.condition_things(condition, true, &mut read);
+        }
+        for (t, _) in &read {
+            self.mention_nested(t);
         }
         if let Root::Matched {
             key: Some((_, value)),
@@ -1566,12 +1709,11 @@ impl Flatten {
 
     /// The operand a value reads: a field, a literal, or a `let` over them.
     fn operand(&mut self, value: &Value) -> Result<QueryOperand, Diagnostic> {
-        let key = value_key(value);
-        // One handle is one variable, as in TypeQL: bound where it is first
-        // read, and that variable wherever it is read again, inside a
-        // `not`, `any` or `try` too.
-        if let Some(operand) = self.operands.get(&key) {
-            return Ok(operand.clone());
+        // One handle is one variable, as in TypeQL: bound where its live
+        // range is first read (or before the block, when [`hoists`] moved
+        // it out), and that variable wherever it is read again.
+        if let Some(operand) = self.reuse(value) {
+            return Ok(operand);
         }
         if !matches!(value.0.as_ref(), ValueNode::Literal(_)) {
             self.open();
@@ -1632,21 +1774,21 @@ impl Flatten {
             }
         };
         self.keep(value, operand.clone());
+        self.log(value);
         Ok(operand)
     }
 
-    /// Keep `operand` as the binding of handle `value` in the current
-    /// scope.
+    /// Keep `operand` as the binding of handle `value`, bound here.
     fn keep(&mut self, value: &Value, operand: QueryOperand) {
-        let key = value_key(value);
-        self.operands.insert(key, operand);
-        if self.depth() > 0 {
-            self.scopes
-                .last_mut()
-                .expect("a nested scope")
-                .operands
-                .push(key);
-        }
+        let place = self.place();
+        self.handles.insert(
+            value_key(value),
+            Handle {
+                value: value.clone(),
+                operand,
+                place,
+            },
+        );
     }
 
     fn expr(&mut self, value: &Value) -> Result<Expr, Diagnostic> {
@@ -1687,9 +1829,9 @@ impl Flatten {
     /// one: constants alone make one row.
     fn binds_rows(&self) -> bool {
         !self.things.is_empty()
-            || self.operands.values().any(|operand| {
-                matches!(operand, QueryOperand::Binding { binding }
-                    if !self.constants.contains(binding))
+            || self.handles.values().any(|handle| {
+                matches!(handle.operand, QueryOperand::Binding { binding }
+                    if !self.constants.contains(&binding))
             })
     }
 
@@ -1744,19 +1886,50 @@ impl Flatten {
         });
     }
 
-    /// Forget what the current scope declared: at its end, or at the next
-    /// branch of an `or`.
+    /// Open `block`, after binding the handles [`hoists`] placed here
+    /// whose first read is inside it.
+    fn block(
+        &mut self,
+        open: fn(&mut PlanBuilder) -> &mut PlanBuilder,
+        local: bool,
+        block: Block,
+    ) -> Result<(), Diagnostic> {
+        self.open();
+        let here = self.place();
+        let mut due: Vec<&Hoist> = self
+            .hoists
+            .iter()
+            .filter(|((key, range), hoist)| {
+                hoist.place == here
+                    && hoist.opens.opener() == block.opener()
+                    && self.range(*key) == *range
+                    && self.visible(*key).is_none()
+            })
+            .map(|(_, hoist)| hoist)
+            .collect();
+        due.sort_by_key(|hoist| hoist.order);
+        let due: Vec<Value> = due.into_iter().map(|hoist| hoist.value.clone()).collect();
+        // Binding before the block is not a read.
+        let logging = std::mem::replace(&mut self.logging, false);
+        let bound = due
+            .iter()
+            .try_for_each(|value| self.operand(value).map(drop));
+        self.logging = logging;
+        bound?;
+        self.nested(open, local);
+        self.scopes.last_mut().expect("the block").block = Some(block);
+        Ok(())
+    }
+
+    /// Forget the things the current scope declared: at its end, or at
+    /// the next branch of an `or`.
     fn clear_scope(&mut self) {
         let scope = self.scopes.last_mut().expect("a nested scope");
         let things = std::mem::take(&mut scope.things);
-        let operands = std::mem::take(&mut scope.operands);
         scope.conditions.clear();
         for thing in things {
             self.things.remove(&thing);
             self.keyed.remove(&thing);
-        }
-        for key in operands {
-            self.operands.remove(&key);
         }
     }
 
@@ -1771,7 +1944,6 @@ impl Flatten {
         {
             outer.things.extend(scope.things);
             outer.conditions.extend(scope.conditions);
-            outer.operands.extend(scope.operands);
         }
         self.builder.end();
     }
@@ -1821,7 +1993,8 @@ impl Flatten {
                 if *present {
                     self.builder.field(owner, attribute.clone());
                 } else {
-                    self.nested(PlanBuilder::not, true);
+                    let block = Block::Not(condition_identity(condition));
+                    self.block(PlanBuilder::not, true, block)?;
                     self.builder.field(owner, attribute.clone());
                     self.end();
                 }
@@ -1859,41 +2032,24 @@ impl Flatten {
                 }
             }
             ConditionNode::Any(conditions) => {
-                self.bind_top_reads(condition)?;
-                self.nested(PlanBuilder::or, true);
+                let id = condition_identity(condition);
+                self.block(PlanBuilder::or, true, Block::Branch(id, 0))?;
                 for (index, condition) in conditions.iter().enumerate() {
                     if index > 0 {
                         self.builder.or_branch();
                         self.clear_scope();
+                        self.scopes.last_mut().expect("the or").block =
+                            Some(Block::Branch(id, index));
                     }
                     self.once(condition)?;
                 }
                 self.end();
             }
             ConditionNode::Not(inner) => {
-                self.bind_top_reads(inner)?;
-                self.nested(PlanBuilder::not, true);
+                let block = Block::Not(condition_identity(condition));
+                self.block(PlanBuilder::not, true, block)?;
                 self.once(inner)?;
                 self.end();
-            }
-        }
-        Ok(())
-    }
-
-    /// Before a `not` or `any` at the top level, bind the handles it reads
-    /// that the open match also reads at the top level: one handle is one
-    /// variable, the top-level one.
-    fn bind_top_reads(&mut self, condition: &Condition) -> Result<(), Diagnostic> {
-        if self.depth() > 0 {
-            return Ok(());
-        }
-        let mut values = Vec::new();
-        condition.visit_reads(true, &mut |_, _, _| {}, &mut |value, _, _| {
-            visit_values(value, &mut |value| values.push(value.clone()));
-        });
-        for value in values {
-            if self.top.contains(&value_key(&value)) && !self.bound(&value) {
-                self.operand(&value)?;
             }
         }
         Ok(())
@@ -1928,17 +2084,6 @@ impl Flatten {
             return Ok(());
         }
         self.refined.insert(refinement(thing));
-        // A dropped thing matched afresh: its conditions hold for the new
-        // thing, so its own handles they read are bound afresh, not as on
-        // the dropped thing's row. A handle of a kept thing keeps what it
-        // read.
-        if self.dropped.contains(&identity(thing)) {
-            for condition in thing.conditions.iter() {
-                condition.visit_reads(false, &mut |_, _, _| {}, &mut |value, _, _| {
-                    forget(&mut self.operands, value, identity(thing))
-                });
-            }
-        }
         let owner = self.thing(thing)?;
         if let Root::Matched {
             key: Some((attribute, value)),
@@ -2034,7 +2179,7 @@ impl Flatten {
             self.settle(&mut inner, &|flatten, thing| {
                 flatten.things.contains_key(&thing)
             });
-            self.nested(PlanBuilder::optional, false);
+            self.block(PlanBuilder::optional, false, Block::Try(identity(thing)))?;
             for other in &inner {
                 if matches!(other.root.as_ref(), Root::Matched { .. }) {
                     self.emit_conditions(other)?;
@@ -2107,8 +2252,43 @@ impl Step {
                 "an optional column's thing is matched; select a created thing as a model",
             ));
         }
+        // The first recording logs where each handle is read; when one is
+        // read outside the block its first read is in, the statement is
+        // recorded again with that handle bound where every read sees it.
+        // A binding moved out can move its thing out, and with it the
+        // reads of that thing's conditions, so the log is checked again.
+        let mut hoisted = BTreeMap::new();
+        for _ in 0..4 {
+            let (recorded, reads) = node.lower(writes, hoisted.clone())?;
+            let mut moved = false;
+            for (key, hoist) in hoists(&reads) {
+                let known = hoisted.get(&key).is_some_and(|known: &Hoist| {
+                    known.place == hoist.place && known.opens == hoist.opens
+                });
+                if !known {
+                    hoisted.insert(key, hoist);
+                    moved = true;
+                }
+            }
+            if !moved {
+                return Ok(recorded);
+            }
+        }
+        Ok(node.lower(writes, hoisted)?.0)
+    }
+}
 
-        let mut flatten = Flatten::new();
+impl StepNode {
+    /// Record the statement once, binding the handles `hoists` moves out
+    /// of their first read's block where it places them; returns the
+    /// recording and every handle read it made.
+    fn lower(
+        &self,
+        writes: bool,
+        hoists: BTreeMap<(usize, usize), Hoist>,
+    ) -> Result<(Recorded, Vec<Read>), Diagnostic> {
+        let node = self;
+        let mut flatten = Flatten::new(hoists);
         flatten.declare_reads(node);
         // A literal write value is a `let` on a matched thing's row.
         let anchors: Vec<Thing> = std::iter::once(Reads::result(&node.shape))
@@ -2128,9 +2308,6 @@ impl Step {
         }
         let mut windowed = false;
         for (index, stage) in node.stages.iter().enumerate() {
-            if index == 0 || !matches!(node.stages[index - 1], Stage::Match(_)) {
-                flatten.top = node.segment_handles(index, answer);
-            }
             if index == answer {
                 // The mentions between the sorts join with the answer.
                 let ahead: Vec<Thing> = node.stages[index..node.answer_select.unwrap_or(index)]
@@ -2157,29 +2334,29 @@ impl Step {
             if node.answer_select == Some(index) {
                 continue;
             }
-            let mut things = write_inputs(stage);
+            let mut things = flatten.write_inputs(stage);
             match stage {
                 Stage::Match(mentioned) => things.extend(mentioned.iter().cloned()),
                 Stage::Select(columns) => {
                     for column in columns {
                         match column {
                             Column::Model(thing) => things.push(thing.clone()),
-                            Column::Value(value) if !flatten.bound(value) => {
-                                owners(value, &mut things);
-                            }
+                            Column::Value(value) => flatten.unread_owners(value, &mut things),
                             // Matched in its `try` below, or by the answer.
-                            Column::Optional(_) | Column::Collect(_) | Column::Value(_) => {}
+                            Column::Optional(_) | Column::Collect(_) => {}
                         }
                     }
                 }
                 Stage::Sort(terms) => {
-                    for (value, _) in terms.iter().filter(|(value, _)| !flatten.bound(value)) {
+                    for (value, _) in terms {
+                        let mut read = Vec::new();
+                        flatten.unread_owners(value, &mut read);
                         // An optional column's thing keeps its `try`.
-                        visit_owners(value, &mut |owner, _| {
-                            if !node.shape.optional_models().any(|t| t.same(owner)) {
-                                things.push(owner.clone());
-                            }
-                        });
+                        things.extend(
+                            read.into_iter().filter(|owner| {
+                                !node.shape.optional_models().any(|t| t.same(owner))
+                            }),
+                        );
                     }
                 }
                 _ => {}
@@ -2209,9 +2386,9 @@ impl Step {
                     }
                     flatten.builder.select(selected.clone());
                     flatten.drop_things(|binding| selected.contains(&binding));
-                    flatten.operands.retain(|_, operand| match operand {
-                        QueryOperand::Binding { binding } => selected.contains(binding),
-                        _ => true,
+                    flatten.end_handles(|handle| {
+                        matches!(handle.operand, QueryOperand::Binding { binding }
+                            if !selected.contains(&binding))
                     });
                 }
                 Stage::Distinct => {
@@ -2243,6 +2420,8 @@ impl Step {
                     flatten.builder.delete(binding);
                     flatten.deleted.push((identity(thing), binding));
                     flatten.drop_things(|kept| kept != binding);
+                    let deleted = identity(thing);
+                    flatten.end_handles(|handle| reads_thing(&handle.value, deleted));
                 }
                 Stage::Create {
                     thing,
@@ -2288,17 +2467,10 @@ impl Step {
                 Stage::CreateRows { .. } => unreachable!("rows are a statement of their own"),
             }
             if !matches!(stage, Stage::Match(_)) {
-                flatten.closed = true;
+                flatten.close_match();
             }
         }
         if answer == node.stages.len() {
-            if node
-                .stages
-                .last()
-                .is_none_or(|stage| !matches!(stage, Stage::Match(_)))
-            {
-                flatten.top = node.segment_handles(answer, answer);
-            }
             flatten.join_answer(node, &[])?;
         }
         // A collected thing matched outside its column is read elsewhere.
@@ -2324,7 +2496,7 @@ impl Flatten {
         node: &StepNode,
         writes: bool,
         windowed: bool,
-    ) -> Result<Recorded, Diagnostic> {
+    ) -> Result<(Recorded, Vec<Read>), Diagnostic> {
         let narrow_rows = |narrow: Narrow| match narrow {
             Narrow::All => None,
             Narrow::First => Some(1),
@@ -2465,12 +2637,15 @@ impl Flatten {
                 )
             }
         };
-        Ok(Recorded {
-            builder: self.builder,
-            result,
-            models,
-            default_window,
-        })
+        Ok((
+            Recorded {
+                builder: self.builder,
+                result,
+                models,
+                default_window,
+            },
+            self.reads,
+        ))
     }
 }
 
@@ -2626,8 +2801,8 @@ impl Flatten {
             let ValueNode::Literal(literal) = value.0.as_ref() else {
                 continue;
             };
-            let operand = if let Some(operand) = self.operands.get(&value_key(value)) {
-                operand.clone()
+            let operand = if let Some(operand) = self.reuse(value) {
+                operand
             } else {
                 let bound = |thing: &&Thing| self.things.contains_key(&identity(thing));
                 let site = owner
@@ -2646,7 +2821,7 @@ impl Flatten {
                             }),
                         );
                         let operand = QueryOperand::Binding { binding };
-                        self.operands.insert(value_key(value), operand.clone());
+                        self.keep(value, operand.clone());
                         operand
                     }
                     _ => QueryOperand::Literal {
@@ -2676,6 +2851,16 @@ impl Flatten {
     }
 
     fn emit(&mut self, pending: &[Thing]) -> Result<(), Diagnostic> {
+        // A dropped thing this match names again is matched afresh: every
+        // read in the match of a handle that reads it is read on the new
+        // thing, whatever order the conditions are written in.
+        if self.depth() == 0 {
+            for thing in pending {
+                if !self.things.contains_key(&identity(thing)) {
+                    self.afresh(identity(thing));
+                }
+            }
+        }
         for thing in pending {
             // An optional column's thing that a later step names is
             // required there, as a later TypeQL `match` of it is.
@@ -2709,12 +2894,13 @@ impl Flatten {
         let mut optional: Vec<Thing> = node.shape.optional_models().cloned().collect();
         let mut things: Vec<Thing> = shape_things(&node.shape);
         let reads = Reads::result(&node.shape);
-        for value in reads.values().filter(|value| !self.bound(value)) {
-            visit_owners(value, &mut |owner, _| {
-                if !optional.iter().any(|thing| thing.same(owner)) {
-                    things.push(owner.clone());
-                }
-            });
+        for value in reads.values() {
+            let mut read = Vec::new();
+            self.unread_owners(value, &mut read);
+            things.extend(
+                read.into_iter()
+                    .filter(|owner| !optional.iter().any(|thing| thing.same(owner))),
+            );
         }
         let mut pending = Vec::new();
         for thing in &things {
@@ -2747,7 +2933,7 @@ impl Flatten {
         }
         // Constants alone are bound where the answer joins: the window,
         // count or exists after them runs on the one row their `let` makes.
-        if self.things.is_empty() && self.operands.is_empty() {
+        if self.things.is_empty() && self.handles.is_empty() {
             for column in node.shape.columns() {
                 if let Column::Value(value) = column {
                     let mut read = Vec::new();
@@ -2783,7 +2969,7 @@ impl Flatten {
                 self.emit_conditions(other)?;
             }
         }
-        self.nested(PlanBuilder::optional, false);
+        self.block(PlanBuilder::optional, false, Block::Try(identity(thing)))?;
         for other in &inner {
             if matches!(other.root.as_ref(), Root::Matched { .. }) {
                 self.emit_conditions(other)?;
@@ -2806,9 +2992,8 @@ impl Flatten {
         value: &Value,
         usage: FieldRead,
     ) -> Result<QueryOperand, Diagnostic> {
-        let key = value_key(value);
-        if let Some(operand) = self.operands.get(&key) {
-            return Ok(operand.clone());
+        if let Some(operand) = self.reuse(value) {
+            return Ok(operand);
         }
         if usage == FieldRead::GroupKey
             || matches!(
@@ -2847,19 +3032,24 @@ impl Flatten {
     fn sort(&mut self, terms: &[(Value, OrderDirection)]) -> Result<(), Diagnostic> {
         let mut keys = Vec::with_capacity(terms.len());
         for (value, direction) in terms {
-            let operand = match value.0.as_ref() {
-                ValueNode::Field {
-                    thing, attribute, ..
-                } if !self.bound(value) && self.in_try.contains(&identity(thing)) => {
+            let operand = match (self.reuse(value), value.0.as_ref()) {
+                (Some(operand), _) => operand,
+                (
+                    None,
+                    ValueNode::Field {
+                        thing, attribute, ..
+                    },
+                ) if self.in_try.contains(&identity(thing)) => {
                     let owner = self.thing(thing)?;
                     self.open();
                     let operand = QueryOperand::Binding {
                         binding: self.optional_field(owner, attribute),
                     };
                     self.keep(value, operand.clone());
+                    self.log(value);
                     operand
                 }
-                _ => self.operand(value)?,
+                (None, _) => self.operand(value)?,
             };
             let key = self.bind_operand(value, operand);
             keys.push(OrderTerm::new(key, *direction));
@@ -2878,8 +3068,8 @@ impl Flatten {
         // A value bound in scope is that binding; any other is read in a
         // new match after the window, or in the leading match when nothing
         // is matched yet.
-        if !self.things.is_empty() || !self.operands.is_empty() {
-            self.closed = true;
+        if !self.things.is_empty() || !self.handles.is_empty() {
+            self.close_match();
         }
         for (value, usage) in reads.values {
             self.read_operand(&value, usage)?;

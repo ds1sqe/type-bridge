@@ -910,18 +910,72 @@ reduce $PlanCount = count;
 | the set, then the lookup | 0 | A, B and C have score 7 |
 | the lookup, then the set | 0 | none |
 
-A `Value` handle is one TypeQL variable, bound where it is first read: in
-a condition, a write value, a sort key, an answer column or a reducer.
-The same handle used again in a later step is that binding, not a new
-read, so it keeps what it read before a write. Read both at the
-top level of a match and inside a `not`, `any` or `try` of it, it is the
-top-level variable, whatever order the conditions are written in; read
-nowhere but inside one block, it is bound there and stays inside. A thing
-a `delete` or a `select` dropped and a later step names again is matched
-afresh with its conditions, and those conditions read its own handles on
-the new thing, not on the dropped row: with the dear items those over 3,
-`plan([dear.delete(), dear.step()]).count()` answers 0. A handle of a
-thing the stage kept keeps what it read. A new handle of the field
+A `Value` handle is one TypeQL variable, as a person writing the
+statement's TypeQL with one variable for it would bind it. The library
+writes the `has` (or `let`) that binds it in the innermost block that holds
+every read of the handle while it is live:
+
+- read only inside one `not`, one `any` branch or one optional or
+  collected column's `try`, it is bound there, and the variable stays
+  inside;
+- read there and anywhere else while it is live (a top-level condition in
+  any order, another block, a later match, a sort key, an answer column, a
+  group key, a reducer's input, a write's value), it is bound at the top
+  level of the match that first reads it, and every read is that variable;
+- it is live from its first read until a `select` that does not keep it,
+  or the `delete` of a thing it reads, or a later match that names that
+  thing again after a `select` or `delete` dropped it; read after that, it
+  is read afresh by the same rules, on the thing matched afresh;
+- reading a live handle names no thing: a `select` that keeps a value but
+  drops its thing leaves the thing out of later matches;
+- two handles of one field (`thing.field(attribute)` called twice) are two
+  variables in conditions. Two handles of one thing's field that only
+  stages read in one match (columns, sort keys, group keys, write values)
+  still share one `has`, a limit of the current builder.
+
+The order the conditions are written in never changes the TypeQL. Where the
+one-variable TypeQL is one TypeDB refuses, the statement is refused by
+TypeDB, with its error mapped as other server errors are. An optional field
+(`Thing::optional_field`) is the caller's own `try`: it is bound in a `try`
+of its own where the rules above place it, and a sort key, an answer cell
+or a reducer reads that optional variable; a comparison over it is one
+TypeDB refuses (`REP44`). A field of an optional column's thing is bound
+inside that thing's `try`, since the thing can be bound nowhere else, and a
+later sort key reads it there as optional.
+
+On the shop cast, with the tags Pen red and blue, Mug red, Coke none, `t`
+one handle of an item's tag, `u` another, the dear items those over 3 and
+`alike` a second item whose tag equals `t`; given values are written in
+place:
+
+| Shape | Steps | TypeQL | TypeDB answers |
+|---|---|---|---|
+| read inside one `not` only | `item.and(not(t == "blue")).step().count()` | `match $item isa! item; not { $item has tag $t; $t == "blue"; }; reduce $n = count;` | 2 (Mug, Coke) |
+| two comparisons | `item.and(t == "red").and(t == "blue")` | `$item has tag $t; $t == "red"; $t == "blue";` | no item |
+| a comparison, then `not` | `item.and(t == "red").and(not(t == "blue"))` | `$item has tag $t; $t == "red"; not { $t == "blue"; };` | Pen, Mug |
+| `not` first, then a comparison | `item.and(not(t == "red")).and(t == "blue")` | `$item has tag $t; $t == "blue"; not { $t == "red"; };` | Pen (its blue tag) |
+| `any` first, then a comparison | `item.and(any(t == "red", t == "green")).and(t == "blue")` | `$item has tag $t; $t == "blue"; { $t == "red"; } or { $t == "green"; };` | no item |
+| two `any` | `item.and(any(t == "red", t == "x")).and(any(t == "blue", t == "y"))` | `$item has tag $t; { $t == "red"; } or { $t == "x"; }; { $t == "blue"; } or { $t == "y"; };` | no item |
+| two `not` | `item.and(not(t == "red")).and(not(t == "blue"))` | `$item has tag $t; not { $t == "red"; }; not { $t == "blue"; };` | no item: no tag is neither |
+| two handles | `item.and(t == "red").and(not(u == "blue"))` | `$item has tag $t; $t == "red"; not { $item has tag $u; $u == "blue"; };` | Mug |
+| two handles in two `not` | `item.and(not(t == "red")).and(not(u == "blue"))` | `not { $item has tag $t; $t == "red"; }; not { $item has tag $u; $u == "blue"; };` | Coke |
+| `not`, then an answer column | `plan([item.and(not(t == "blue")).step(), select([Model(item), Value(t)])])` | `$item has tag $t; not { $t == "blue"; }; select $item, $t;` | Pen red, Mug red |
+| `not`, then a group key | `item.and(not(t == "blue")).step().reduce([t], count)` | `$item has tag $t; not { $t == "blue"; }; reduce $n = count groupby $t;` | red: 2 |
+| `not`, then a sort key | `item.and(not(t == "blue")).step().sort(t)` | `$item has tag $t; not { $t == "blue"; }; sort $t;` | Pen, Mug |
+| `not`, a write, a later match | `plan([item.and(not(t == "blue")).set(stock = 0), item.and(t == "red").step()]).count()` | `$item has tag $t; not { $t == "blue"; }; update $item has stock == 0; match $t == "red"; reduce $n = count;` | 2; Pen and Mug have stock 0 |
+| an optional column's `try`, then a sort key | `select([Model(item), Optional(other.and(other.tag == t))]).sort(t)` | `$item has tag $t; try { $other isa! item; $other has tag $o; $o == $t; }; sort $t;` | 5 rows: Pen with Pen (blue); Pen and Mug each with Pen and Mug (red); no Coke |
+| a dropped thing named again | `plan([dear.delete(), dear.step()]).count()` | `$item has price $p; $p > 3; delete $item; match $item_2 isa! item; $item_2 has price $p2; $p2 > 3; reduce $n = count;` | 0 |
+| a kept value; its thing named again | `plan([select([Value(price)]), dear.set(stock = 0)]).count()` | `$item has price $p; select $p; match $item_2 isa! item; $item_2 has price $p2; $p2 > 3; update $item_2 has stock == 0; reduce $n = count;` | 6; Pen keeps 3 |
+| a kept value of a kept thing; another thing named again | `plan([select([item, t, alike]), select([item, t]), select([t, alike])]).count()` | `$item has tag $t; $alike has tag $a; $a == $t; select $item, $alike, $t; select $item, $t; match $alike_2 isa! item; $alike_2 has tag $a2; $a2 == $t; reduce $n = count;` | 5 |
+| a kept value of a dropped thing | `plan([item.and(t == "red").step(), alike.step(), select([Value(t)]), alike.step()]).count()` | `... $t == "red"; $a == $t; select $t; match $alike_2 isa! item; $alike_2 has tag $a2; $a2 == $t; reduce $n = count;` | 2 |
+| a value column after a `delete` of its thing | `plan([dear.delete(), select([Value(price)])])` | `... delete $item; match $item_2 isa! item; try { $item_2 has price $p2; }; select $p2;` | 2 and 2: Pen's price, once per deleted row |
+| a group key after a `delete` of its thing | `plan([item.step().sort(price).limit(1), item.delete(), item.step()]).reduce([price], count)` | `... sort $p; limit 1; delete $item; match $item_2 isa! item; $item_2 has price $p2; reduce $n = count groupby $p2;` | 5: 1, 19: 1 |
+| an optional field, sorted | `select([Model(item), Value(maybe)]).sort(maybe)` | `try { $item has tag $m; }; sort $m;` | Coke (none), Pen blue, then the two reds |
+| an optional field, counted | `item.step().reduce([], count(maybe))` | `match try { $item has tag $m; }; reduce $c = count($m);` | 3 |
+| an optional field, compared | `item.and(maybe == "red").step().count()` | `$m == "red"; try { $item has tag $m; };` | refused by TypeDB (`REP44`), `provider_operation_failed` |
+
+A handle keeps what it read before a write: the same handle used in a
+later step is that variable, not a new read. A new handle of the field
 (`thing.field(attribute)` called again) first read after a write reads the
 written value. With B's score `s` (1), `plan([b.set(score = s + 10),
 k.set(score = s), c.set(score = b.field(score))])` leaves B at 11, K at 1
@@ -1426,16 +1480,15 @@ A delete drops its thing from the rows: a later step that names it matches
 the name afresh, as TypeQL does. `plan([b.delete(), b.step()])` and
 `plan([b.delete(), select([Model(b)])])` answer no rows and count 0, and
 `plan([b.delete(), persons.step()])` counts and sums the persons left; the
-delete's own count, `b.delete().count()`, counts the rows it ran on. A reduce
-input that first reads a field of the deleted thing after its delete names it
-again, so it is matched afresh: with every person deleted,
-`persons.delete().reduce([], [Count, Sum(persons.score)])` answers 0 and 0
-while `persons.delete().count()` answers 3; to reduce over the deleted things'
-values, bind them before the delete with a sort or a `select` that reads them
-(a sort by score, the delete, then a score sum answers 3, as TypeQL with `$s`
-bound before `delete $p;` does). A sort after the deletion reads in a match
-of its own, after which the snapshot is out of place
-(`query_plan_fetch_not_last`).
+delete's own count, `b.delete().count()`, counts the rows it ran on. A
+delete ends the handles of its thing ([Stages run in order](#stages-run-in-order)):
+a reduce input, a column or a sort key that reads a field of the deleted
+thing after its delete names it again, so it is matched afresh, also when
+a sort or a condition read the same handle before the delete. With every
+person deleted, `persons.delete().reduce([], [Count, Sum(persons.score)])`
+answers 0 and 0 while `persons.delete().count()` answers 3. A sort after
+the deletion reads in a match of its own, after which the snapshot is out
+of place (`query_plan_fetch_not_last`).
 
 A write's `select` answers what its rows bind, as TypeDB does: a model or
 a value column, where a thing or value the answer names first is matched
@@ -1450,8 +1503,9 @@ same transaction. This requires `query.stage.hydration-v1` over a proxy
 
 A condition or a write value reads the value as stored where it is first
 used: before a write, the old value; first read after it, the written one.
-A value bound earlier (the same `Value` used again) keeps what it read,
-also as an answer column, a reducer input, a group key or a sort key: a sum
+A value bound earlier (the same `Value` used again) keeps what it read
+while it is live, also as an answer column, a reducer input, a group key or
+a sort key: a sum
 of `score` after `set(score = score + 1)` adds the scores the set read, and
 a value a `select` kept is not read through its dropped owner again. An
 answer value not bound in scope is read after the last write.
@@ -1570,7 +1624,7 @@ collected column adds a `distinct`.
 | a model answer | an IID tie-break and the answer's `select`, which keeps every row (`let $item_iid = iid($item); sort $item_iid asc; ... select $item;`), then the rows' things fetched by IID in the same transaction, one model per row (`fetch { "_iid": iid($item), ... }`, or a literal-IID fetch per column for several) |
 | a collected column | after the window, each collected thing in a `try` of its own, then `select` of the row's columns and members and `distinct`: `match try { $purchase isa! purchase, links (buyer: $account); }; select $account, $purchase; distinct;` |
 | a value column | read where first named, in a `try` when the field may be absent: `match try { $p has score $s; }; select $p, $s;` |
-| `thing.optional_field(attribute)` | `try { $p has score $s; };` where a step first reads it |
+| `thing.optional_field(attribute)` | `try { $p has score $s; };` where the handle rule binds it |
 | a read without a limit of its own | `limit 100001;`, and more than 100000 rows is `query_model_complete_rows_exceeded` |
 | `.first()` | `limit 1;`, answering at most one row |
 | `.one()` | `limit 2;`, answering exactly one row or `query_model_exactly_one` |
