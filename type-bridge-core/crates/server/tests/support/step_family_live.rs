@@ -2027,7 +2027,7 @@ async fn select_and_distinct_answer_each_dearer_item_once() {
         (SHOP_YAML, SHOP_DEFINE),
         (SHOP_RESET, SHOP_SEED),
         async |r| {
-            let (cheap, dearer) = rows_reference::cheap_and_dearer();
+            let (cheap, dearer, _) = rows_reference::cheap_and_dearer();
             let read = TransactionKind::Read;
             let per_row = dearer.step();
             let per_item = plan(&[
@@ -2101,7 +2101,7 @@ async fn a_collected_column_before_another_step_keeps_the_other_columns_rows() {
         (SHOP_YAML, SHOP_DEFINE),
         (SHOP_RESET, SHOP_SEED),
         async |r| {
-            let (_, dearer) = rows_reference::cheap_and_dearer();
+            let (_, dearer, _) = rows_reference::cheap_and_dearer();
             let note = Thing::exact(TypeId::new(TypeKind::Relation, "restock-note").unwrap());
             let note = note.and(note.links(RoleId::new("restock-note", "noted").unwrap(), &dearer));
             let rows = select(vec![Column::Model(dearer), Column::Collect(note)]);
@@ -2130,7 +2130,7 @@ async fn select_and_distinct_before_an_insert_write_once_per_thing() {
         (SHOP_YAML, SHOP_DEFINE),
         (SHOP_RESET, SHOP_SEED),
         async |r| {
-            let (_, dearer) = rows_reference::cheap_and_dearer();
+            let (_, dearer, _) = rows_reference::cheap_and_dearer();
             let (note, _) = insert(
                 TypeId::new(TypeKind::Relation, "restock-note").unwrap(),
                 vec![],
@@ -2191,6 +2191,7 @@ async fn select_and_distinct_before_an_insert_write_once_per_thing() {
 mod rows_reference {
     use super::*;
     use type_bridge_contract::{
+        query_plan::Reducer,
         query_steps::{Value, insert, plan, put},
         schema::OwnsFactId,
         value::CanonicalValue,
@@ -2212,17 +2213,16 @@ mod rows_reference {
             Value::literal(super::super::text(code).unwrap()),
         )
     }
-    pub(super) fn cheap_and_dearer() -> (Thing, Thing) {
+    /// The cheap items, the items dearer than one of them, and the
+    /// dearer item's price as its condition reads it.
+    pub(super) fn cheap_and_dearer() -> (Thing, Thing, Value) {
         use type_bridge_contract::migration_assertion::ValueComparator::{Greater, Less};
         let cheap = Thing::exact(ty("item"));
         let cheap = cheap.and(cheap.field(attr("price")).compare(Less, &long(10)));
         let dearer = Thing::exact(ty("item"));
-        let dearer = dearer.and(
-            dearer
-                .field(attr("price"))
-                .compare(Greater, &cheap.field(attr("price"))),
-        );
-        (cheap, dearer)
+        let dearer_price = dearer.field(attr("price"));
+        let dearer = dearer.and(dearer_price.compare(Greater, &cheap.field(attr("price"))));
+        (cheap, dearer, dearer_price)
     }
     fn account_with_order() -> (Thing, Thing) {
         let account = Thing::exact(ty("account"));
@@ -2246,7 +2246,7 @@ mod rows_reference {
     /// Each example's name, the core spelling the reference shows, whether
     /// it runs on the shop cast (else the person family), and the statement.
     pub(super) fn examples() -> Vec<(&'static str, &'static str, bool, Step)> {
-        let (cheap, dearer) = cheap_and_dearer();
+        let (cheap, dearer, dearer_price) = cheap_and_dearer();
         let (account, order) = account_with_order();
         let (note, put_note) = note(&dearer);
         let once = |thing: &Thing| select(vec![Column::Model(thing.clone())]).distinct();
@@ -2349,6 +2349,23 @@ mod rows_reference {
                 "plan(&[person(\"NOPE\").step(), persons.set(score = 7)]).count()",
                 false,
                 plan(&[person("NOPE").step(), set_seven]).count(),
+            ),
+            (
+                "kept-prices",
+                "dearer.set(price = 1).reduce(sum dearer_price)",
+                true,
+                dearer
+                    .set(vec![(price(), long(1))])
+                    .reduce(vec![], vec![(Reducer::Sum, Some(dearer_price))]),
+            ),
+            (
+                "new-prices",
+                "dearer.set(price = 1).reduce(sum dearer.field(price))",
+                true,
+                dearer.set(vec![(price(), long(1))]).reduce(
+                    vec![],
+                    vec![(Reducer::Sum, Some(dearer.field(attr("price"))))],
+                ),
             ),
             (
                 "score-column",
@@ -2579,6 +2596,33 @@ async fn step_a_value_in_scope_is_the_binding_it_was_first_read_as() {
         groups.sort_by_key(|row| row[0].as_str().unwrap().to_owned());
         assert_eq!(json!(groups), json!([["2", "1"], ["3", "1"]]));
     })
+    .await;
+}
+
+/// A `Value` handle is one TypeQL variable, also when a condition reads it
+/// first. The dearer rows (Mug, Coke, Coke) set every price to 1: summed
+/// through the handle their condition compared, the prices are those the
+/// condition read, 5 + 19 + 19 = 43, as `match ... $d has price $dp; $dp >
+/// $cp; update $d has price 1; reduce $s = sum($dp);` answers; through a new
+/// handle of the price, read after the set, 3, as `... update $d has price
+/// 1; match $d has price $dp2; reduce $s = sum($dp2);` answers.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn a_handle_keeps_what_it_first_read_and_a_new_handle_reads_the_write() {
+    each_route_in(
+        (SHOP_YAML, SHOP_DEFINE),
+        (SHOP_RESET, SHOP_SEED),
+        async |r| {
+            let write = TransactionKind::Write;
+            for (name, sum) in [("kept-prices", "43"), ("new-prices", "3")] {
+                r.db.execute_raw(SHOP_RESET, TxType::Write).await.unwrap();
+                r.db.execute_raw(SHOP_SEED, TxType::Write).await.unwrap();
+                let step = rows_reference::example(name);
+                let answer = r.run(step, write).await.unwrap();
+                assert_eq!(answer["rows"], json!([[sum]]), "{name}");
+            }
+        },
+    )
     .await;
 }
 

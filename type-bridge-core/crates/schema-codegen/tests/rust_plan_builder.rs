@@ -345,7 +345,13 @@ fn purchase_steps(buyer: &str, staged: bool) -> [Step; 4] {
     )]);
     let pay = funded.set(vec![(
         owns(funded.type_id(), "balance"),
-        Value::arith(ArithOp::Sub, funded.field(attribute("balance")), price),
+        // A new handle of the price, as each SDK spells every field read: the
+        // condition's `price` would be the condition's variable.
+        Value::arith(
+            ArithOp::Sub,
+            funded.field(attribute("balance")),
+            coke.field(attribute("price")),
+        ),
     )]);
     let matched = funded.step();
     let (purchase, _) = insert(

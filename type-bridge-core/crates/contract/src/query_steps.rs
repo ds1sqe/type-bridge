@@ -1401,7 +1401,9 @@ impl Flatten {
     /// The operand a value reads: a field, a literal, or a `let` over them.
     fn operand(&mut self, value: &Value) -> Result<QueryOperand, Diagnostic> {
         let key = Arc::as_ptr(&value.0) as *const () as usize;
-        let cached = self.depth() == 0 && !self.fresh;
+        // One handle is one variable in the leading scope, also when a
+        // condition binds it first.
+        let cached = self.depth() == 0;
         if cached && let Some(operand) = self.operands.get(&key) {
             return Ok(operand.clone());
         }

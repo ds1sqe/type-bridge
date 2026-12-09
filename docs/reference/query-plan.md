@@ -790,7 +790,8 @@ to, where a literal travels as a `given` parameter (`$price` is the 10 of
 let cheap = Thing::exact(item);
 let cheap = cheap.and(cheap.field(price).compare(Less, &literal(10)));
 let dearer = Thing::exact(item);
-let dearer = dearer.and(dearer.field(price).compare(Greater, &cheap.field(price)));
+let dearer_price = dearer.field(price);
+let dearer = dearer.and(dearer_price.compare(Greater, &cheap.field(price)));
 let account = Thing::exact(account_type);
 let order = Thing::exact(order_type);
 let order = order.and(order.links(buyer, &account));
@@ -899,12 +900,51 @@ reduce $PlanCount = count;
 | the set, then the lookup | 0 | A, B and C have score 7 |
 | the lookup, then the set | 0 | none |
 
-A value bound before a write keeps what it read: the same `Value` used
-again in a later step is that binding, not a new read. A field read
-afresh after a write reads the written value. With B's score `s` (1),
-`plan([b.set(score = s + 10), k.set(score = s), c.set(score =
-b.field(score))])` leaves B at 11, K at 1 (the `s` read before the raise)
-and C at 11 (B's score read after it).
+A `Value` handle is one TypeQL variable, bound where it is first read: in
+a condition, a write value, a sort key, an answer column or a reducer.
+The same handle used again in a later step is that binding, not a new
+read, so it keeps what it read before a write. A new handle of the field
+(`thing.field(attribute)` called again) first read after a write reads the
+written value. With B's score `s` (1), `plan([b.set(score = s + 10),
+k.set(score = s), c.set(score = b.field(score))])` leaves B at 11, K at 1
+(the `s` read before the raise) and C at 11 (B's score read after it).
+
+The dearer items' condition reads their price through `dearer_price`.
+Setting every dearer price to 1 and summing that handle adds the prices
+the condition compared, 5 + 19 + 19 = 43; summing a new handle of the
+price reads the written ones, 3 (`$price` is the 1 here, `$price_2` the
+10 of "cheap"):
+
+<!-- rows-example: kept-prices -->
+```rust
+dearer.set(price = 1).reduce(sum dearer_price)
+```
+
+```typeql
+given $price: integer, $price_2: integer;
+match $item isa! item; $item_2 isa! item; $item has price $item_price;
+  $item_2 has price $item_2_price; $item_2 has price $item_2_price_2;
+  $item_price > $item_2_price; $item_2_price_2 < $price_2;
+  let $item_price_2 = $price;
+update $item has price == $item_price_2;
+reduce $sum_item_price = sum($item_price); select $sum_item_price;
+```
+
+<!-- rows-example: new-prices -->
+```rust
+dearer.set(price = 1).reduce(sum dearer.field(price))
+```
+
+```typeql
+given $price: integer, $price_2: integer;
+match $item isa! item; $item_2 isa! item; $item has price $item_price;
+  $item_2 has price $item_2_price; $item_2 has price $item_2_price_2;
+  $item_price > $item_2_price; $item_2_price_2 < $price_2;
+  let $item_price_2 = $price;
+update $item has price == $item_price_2;
+match $item has price $item_price_3;
+reduce $sum_item_price_3 = sum($item_price_3); select $sum_item_price_3;
+```
 
 So a check belongs before the first write. A purchase that matches the
 buyer who can pay first writes nothing for a buyer who cannot; written

@@ -1502,7 +1502,8 @@ fn select_and_distinct_are_recorded_where_they_are_written() {
 
 /// A value bound in scope is that binding wherever it is read again: an
 /// answer column, a reduce input or a sort key after a `select` or a write
-/// reads it as first read, and matches no thing again.
+/// reads it as first read, also when a condition first read it, and
+/// matches no thing again.
 #[test]
 fn a_value_in_scope_is_read_as_it_was_bound() {
     let account = Thing::exact(entity("account"));
@@ -1530,8 +1531,13 @@ fn a_value_in_scope_is_read_as_it_was_bound() {
     )]);
     let summed = build(&raise.reduce(vec![], vec![(Reducer::Sum, Some(score.clone()))]));
     assert_eq!(stage_kinds(&summed), ["match", "update", "reduce"]);
-    let grouped = build(&raise.reduce(vec![score], vec![(Reducer::Count, None)]));
+    let grouped = build(&raise.reduce(vec![score.clone()], vec![(Reducer::Count, None)]));
     assert_eq!(stage_kinds(&grouped), ["match", "update", "reduce"]);
+    // The sum after a reset adds the scores the condition compared.
+    let positive = account.and(score.compare(ValueComparator::Greater, &long(0)));
+    let reset = positive.set(vec![(field("score"), long(0))]);
+    let summed = build(&reset.reduce(vec![], vec![(Reducer::Sum, Some(score))]));
+    assert_eq!(stage_kinds(&summed), ["match", "update", "reduce"]);
 }
 
 /// An optional column in a `select` that another step follows stays in its
