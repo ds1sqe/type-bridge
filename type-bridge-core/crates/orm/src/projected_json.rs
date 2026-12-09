@@ -28,7 +28,7 @@ impl ProjectedCreate {
     /// Each key is the label of an attribute the model owns, as `fetch`
     /// prints it (`in-stock`, not `in_stock`). A value is one JSON value or
     /// an array of them, spelled as
-    /// [`parse_json_value`](type_bridge_schema_compat::parse_json_value)
+    /// [`parse_json_value`]
     /// reads it; `null` is the same as leaving the key out. A document from
     /// `fetch { $x.* }` loads as it is. Unknown keys and values that do not
     /// spell their field's value type are refused here, naming the key or
@@ -129,7 +129,7 @@ impl ProjectedThing {
     ///
     /// Keys are sorted, a field with no value is left out, and a field
     /// that may hold more than one value prints an array. Values print as
-    /// [`print_json_value`](type_bridge_schema_compat::print_json_value)
+    /// [`print_json_value`]
     /// prints them. [`ProjectedCreate::try_from_json`] loads the result.
     pub fn to_json(
         &self,
