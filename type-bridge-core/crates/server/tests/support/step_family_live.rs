@@ -1422,14 +1422,23 @@ async fn step_a_later_match_runs_after_the_write_before_it() {
             0
         );
         assert_eq!(super::row_count(r.db, stored).await, 3);
-        // The set neither reads, writes nor creates the final pin's model.
+        // Answering the pin's model instead of a count, it answers no row.
         assert_eq!(
-            r.run(written_first, write).await.unwrap_err(),
-            "plan_returning_models_after_write"
+            r.run(written_first, write).await.unwrap()["rows"],
+            json!([])
         );
-        // Each of the three updated persons' rows joins A: three rows.
-        let hit = plan(&[set, person("A").step()]).count();
-        assert_eq!(r.run(hit, write).await.unwrap()["value"], 3);
+        // Each of the three updated persons' rows joins A: three rows, each
+        // answering A.
+        let hit = plan(&[set, person("A").step()]);
+        assert_eq!(r.run(hit.count(), write).await.unwrap()["value"], 3);
+        let answered = r.run(hit, write).await.unwrap();
+        let codes = answered["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row[0][3].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(codes, [json!("A"), json!("A"), json!("A")]);
     })
     .await;
 }
@@ -1931,7 +1940,7 @@ async fn step_put_answers_each_matched_or_inserted_thing_once() {
     .await;
 }
 
-/// The shop cast: Pen 2, Mug 5, Coke 19. Items dearer than some cheap item
+/// The shop cast: Pen 2, Mug 5, Coke 19, with 3, 4 and 9 in stock. Items dearer than some cheap item
 /// (under 10) are the rows (Mug, Pen), (Coke, Pen), (Coke, Mug): three
 /// rows, two items. Danial and Mina have an order each, Jack two, and
 /// Alice none.
@@ -1939,9 +1948,10 @@ const SHOP_YAML: &str = "format: typebridge.schema/v2
 attributes:
   name: {value: string}
   price: {value: integer}
+  stock: {value: integer}
   code: {value: string}
 entities:
-  item: {owns: {name: {key: true}, price: {}}}
+  item: {owns: {name: {key: true}, price: {}, stock: {}}}
   account: {owns: {code: {key: true}}}
 relations:
   restock-note: {relates: {noted: {}}}
@@ -1952,14 +1962,15 @@ plays:
   account: {order: [buyer], holding: [held]}
 ";
 const SHOP_DEFINE: &str = "define attribute name, value string; attribute price, value integer;
-attribute code, value string;
-entity item, owns name @key, owns price, plays restock-note:noted;
+attribute stock, value integer; attribute code, value string;
+entity item, owns name @key, owns price, owns stock, plays restock-note:noted;
 entity account, owns code @key, plays order:buyer, plays holding:held;
 relation restock-note, relates noted; relation order, relates buyer; relation holding, relates held;";
 const SHOP_RESET: &str = "match { $x isa item; } or { $x isa account; } or { $x isa restock-note; }
 or { $x isa order; } or { $x isa holding; }; delete $x;";
-const SHOP_SEED: &str = r#"insert $pen isa item, has name "Pen", has price 2;
-$mug isa item, has name "Mug", has price 5; $coke isa item, has name "Coke", has price 19;
+const SHOP_SEED: &str = r#"insert $pen isa item, has name "Pen", has price 2, has stock 3;
+$mug isa item, has name "Mug", has price 5, has stock 4;
+$coke isa item, has name "Coke", has price 19, has stock 9;
 $alice isa account, has code "alice"; $danial isa account, has code "danial";
 $jack isa account, has code "jack"; $mina isa account, has code "mina";
 $o1 isa order, links (buyer: $danial); $o2 isa order, links (buyer: $jack);
@@ -2191,7 +2202,7 @@ async fn select_and_distinct_before_an_insert_write_once_per_thing() {
 mod rows_reference {
     use super::*;
     use type_bridge_contract::{
-        query_plan::Reducer,
+        query_plan::{ArithOp, Reducer},
         query_steps::{Value, insert, plan, put},
         schema::OwnsFactId,
         value::CanonicalValue,
@@ -2366,6 +2377,25 @@ mod rows_reference {
                     vec![],
                     vec![(Reducer::Sum, Some(dearer.field(attr("price"))))],
                 ),
+            ),
+            (
+                "sell-one",
+                "plan(&[items.set(stock = old - 1), select(vec![Column::Model(items), Column::Value(old), Column::Value(items.field(stock))])])",
+                true,
+                {
+                    let items = Thing::subtypes(ty("item"));
+                    let old = items.field(attr("stock"));
+                    let stock = OwnsFactId::new(ty("item"), attr("stock")).unwrap();
+                    let sold = Value::arith(ArithOp::Sub, old.clone(), long(1));
+                    plan(&[
+                        items.set(vec![(stock, sold)]),
+                        select(vec![
+                            Column::Model(items.clone()),
+                            Column::Value(old),
+                            Column::Value(items.field(attr("stock"))),
+                        ]),
+                    ])
+                },
             ),
             (
                 "score-column",
@@ -2605,7 +2635,10 @@ async fn step_a_value_in_scope_is_the_binding_it_was_first_read_as() {
 /// condition read, 5 + 19 + 19 = 43, as `match ... $d has price $dp; $dp >
 /// $cp; update $d has price 1; reduce $s = sum($dp);` answers; through a new
 /// handle of the price, read after the set, 3, as `... update $d has price
-/// 1; match $d has price $dp2; reduce $s = sum($dp2);` answers.
+/// 1; match $d has price $dp2; reduce $s = sum($dp2);` answers. Selling one
+/// of each item answers each item with the stock the set read and, through
+/// a new handle, the stock it left: Pen 3 and 2, Mug 4 and 3, Coke 9 and 8,
+/// as the TypeQL the reference shows answers.
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
 async fn a_handle_keeps_what_it_first_read_and_a_new_handle_reads_the_write() {
@@ -2621,6 +2654,37 @@ async fn a_handle_keeps_what_it_first_read_and_a_new_handle_reads_the_write() {
                 let answer = r.run(step, write).await.unwrap();
                 assert_eq!(answer["rows"], json!([[sum]]), "{name}");
             }
+            r.db.execute_raw(SHOP_RESET, TxType::Write).await.unwrap();
+            r.db.execute_raw(SHOP_SEED, TxType::Write).await.unwrap();
+            let sold = r
+                .run(rows_reference::example("sell-one"), write)
+                .await
+                .unwrap();
+            let mut stocks = sold["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    (
+                        item_names(&json!({"rows": [row]}))[0].clone(),
+                        row[1].clone(),
+                        row[2].clone(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            stocks.sort_by_key(|row| row.1.as_str().unwrap().to_owned());
+            assert_eq!(
+                json!(stocks),
+                json!([["Pen", "3", "2"], ["Mug", "4", "3"], ["Coke", "9", "8"]])
+            );
+            assert_eq!(
+                super::row_count(
+                    r.db,
+                    r#"match $i isa item, has name "Coke", has stock 8; select $i;"#
+                )
+                .await,
+                1
+            );
         },
     )
     .await;

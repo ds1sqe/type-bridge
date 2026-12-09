@@ -85,13 +85,6 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
             deleted.insert(*v);
         }
     }
-    // 13.4: a write answers the models it read back, not a value read before it.
-    if !s.writes.is_empty()
-        && matches!(&s.answer, spec::Answer::Columns(cols)
-            if cols.iter().any(|col| matches!(col, Column::Value(_))))
-    {
-        refuse("13.4", "query_plan_step_write_value");
-    }
     // 13.5: a write plan answers its rows or their count, not exists.
     if !s.writes.is_empty() && matches!(s.answer, spec::Answer::Exists) {
         refuse("13.5", "query_plan_builder_write_operation");
@@ -526,6 +519,7 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
         by_iid = Some(0);
     }
     // 14.2, 14.7 and 14.8: cells preserve the fixed rows. Only group keys select groups.
+    // A value column read first by the answer reads what the writes stored.
     let answer = match &s.answer {
         spec::Answer::Count => Answer::Count(rows.len()),
         spec::Answer::Exists => Answer::Exists(!rows.is_empty()),

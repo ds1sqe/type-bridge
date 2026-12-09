@@ -254,7 +254,6 @@ fn build_decisions_match_the_oracle() {
             "query_plan_step_get_non_key",
             "query_plan_step_required_thing",
             "query_plan_step_write_multiplies",
-            "query_plan_step_write_value",
             "query_plan_undeclared_owns",
         ])
     );

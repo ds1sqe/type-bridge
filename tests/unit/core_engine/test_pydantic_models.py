@@ -792,10 +792,6 @@ def test_composed_steps_report_invalid_scopes(generated: ModuleType) -> None:
             "query_plan_step_collect_scope",
         ),
         (lambda: m.select(m.Item.stock), "query_plan_step_value_unbound"),
-        (
-            lambda: m.plan(items, m.Item.insert(sku="new", stock=1), items).explain(),
-            "plan_returning_models_after_write",
-        ),
     ):
         with pytest.raises(TypeBridgeError) as caught:
             make()

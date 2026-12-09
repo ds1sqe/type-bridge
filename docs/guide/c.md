@@ -192,7 +192,7 @@ ids[1] = lines.binding;
 OK(type_bridge_plan_step_select(p, kinds, ids, 2, &step));
 ```
 
-A write can end in a select of several models it wrote, read or created.
+A write can end in a select of several models, as its rows bind them.
 Append a `type_bridge_plan_step_select` to the write steps. Pass
 `TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL` for each selected handle, for example
 `item.binding` and `buyer.binding`. Fire with `TYPE_BRIDGE_PLAN_STEP_ROWS`

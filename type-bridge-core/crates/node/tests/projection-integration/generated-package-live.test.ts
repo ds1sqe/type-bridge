@@ -2612,15 +2612,16 @@ test("generated step values read, write and stage directly and over the proxy", 
       assert.deepEqual(groupedRows, [[updatedActor, members], [p2, []]]);
       assert.deepEqual(groupedRows[0][1].map((m: typeof interaction) => m.iid.toString()), members.map(m => m.iid.toString()));
       assert.deepEqual(await target.read(grouped.limit(1)), groupedRows.slice(0, 1));
-      for (const [selection, code] of [
-        [select(actor, Person.get(second)), "plan_returning_models_after_write"],
-        [select(actor, actor.score), "query_plan_step_write_value"],
-      ] as const) {
-        const refused = plan(actor.set({ score: 99n }), recorded.set({ nickname: "refused" }), selection);
-        await assert.rejects(target.write(refused), { code });
-        assert.equal((await target.read(actor.one())).score.value, 5n);
-        assert.equal((await target.read(recorded.one())).nickname.value, "updated");
-      }
+      // A write answers what its rows bind, as TypeDB does: the second
+      // person, matched after the write, and the actor's score read by a new
+      // handle after it.
+      const [[raised, other, raisedScore]] = await target.write(
+        plan(actor.set({ score: 99n }), select(actor, Person.get(second), actor.score)),
+      );
+      assert.ok(raised.iid.equals(p1.iid));
+      assert.equal(other.identifier.value, second);
+      assert.equal(raisedScore, 99n);
+      await target.write(actor.set({ score: 5n }));
 
       // A page and its total in one read transaction.
       const [page, total] = await target.read((tx: any) => [

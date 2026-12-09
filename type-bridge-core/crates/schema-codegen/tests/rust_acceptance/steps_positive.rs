@@ -50,8 +50,8 @@ fn main() {
     let _: PhantomData<Person> = out(&person.clone().one());
     explained(&person);
     explained(&select((&person, count_(&person), select_())));
-    let after_write = plan((person.set(Person::SCORE, 3), select((&person, person.identifier()))));
-    assert_eq!(after_write.explain().unwrap_err().code().as_str(), "query_plan_step_write_value");
+    // A write answers a value its rows bind, as TypeDB does.
+    explained(&plan((person.set(Person::SCORE, 3), select((&person, person.identifier())))));
     let score = qualifying_score(&person, 1);
     explained(&person.clone().where_(score.clone().gt(1).and(Person::SCORE.gt(0))));
     let disjunction = person.clone().where_(Person::SCORE.gt(0).or(score.clone().eq(1)));
@@ -140,8 +140,8 @@ fn main() {
     explained(&employee);
     let rows = plan((&employee, select((&employee, &person))));
     let _: PhantomData<Vec<(Employee, Person)>> = out(&rows);
-    let error = rows.explain().expect_err("the employee insert does not read the person");
-    assert_eq!(error.code().as_str(), "plan_returning_models_after_write");
+    // The person, first named by the answer, is matched after the insert.
+    explained(&rows);
     let hires = Employee::insert_many([employee.clone()]);
     let _: PhantomData<Vec<Employee>> = out(&hires);
     explained(&hires);

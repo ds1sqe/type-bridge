@@ -946,6 +946,25 @@ match $item has price $item_price_3;
 reduce $sum_item_price_3 = sum($item_price_3); select $sum_item_price_3;
 ```
 
+A write's answer can carry both. The items have 3 (Pen), 4 (Mug) and 9
+(Coke) in stock; selling one of each answers every item with `old`, the
+stock the set read, and a new handle's stock, the one it left: Pen 3 and
+2, Mug 4 and 3, Coke 9 and 8.
+
+<!-- rows-example: sell-one -->
+```rust
+plan(&[items.set(stock = old - 1), select(vec![Column::Model(items), Column::Value(old), Column::Value(items.field(stock))])])
+```
+
+```typeql
+given $stock: integer;
+match $item isa item; $item has stock $item_stock;
+  let $item_stock_2 = ($item_stock - $stock);
+update $item has stock == $item_stock_2;
+match try { $item has stock $item_stock_3; };
+select $item, $item_stock, $item_stock_3;
+```
+
 So a check belongs before the first write. A purchase that matches the
 buyer who can pay first writes nothing for a buyer who cannot; written
 after the stock update, the buyer's match runs after the stock is taken
@@ -1313,10 +1332,10 @@ shows each rule with a measured example.
    matches its values. A put finds what was stored before its stage, so
    two rows that put equal values insert twice. `set(stock=3,
    price=None)` sets stock and then clears price.
-5. A write answers one row per row it ran on, with the models of the
-   things it wrote, read or created. It can narrow that answer with
-   `first` or `one`, [count its rows](#write-counts), or reduce over
-   single values. A relation with several players of one role includes
+5. A write answers one row per row that reaches its end, with the
+   columns its `select` names, models or values. It can narrow that
+   answer with `first` or `one`, [count its rows](#write-counts), or
+   reduce over single values. A relation with several players of one role includes
    those players in the same model.
 
 **Refused.** A multi-valued field read by a write's value or by a writing
@@ -1359,7 +1378,7 @@ The last step decides what the statement answers (`StepResult`):
 | `insert` or `put` | the write and its fetch | `Rows` of its model |
 | a literal `insert` behind a match | the write, once per row, and its fetch | `Rows` of its model, one per row |
 | a write, then `select` of just the created model | an in-place fetch | `Rows` |
-| a write, then `select` of several models | the write answering their columns as rows, then each column's models by literal IID | `Rows` of the columns |
+| a write, then `select` of several columns | the write answering its columns as rows, then each model column's models by literal IID | `Rows` of the columns |
 
 Only the caller's `.first()` and `.one()` narrow. Every other statement
 answers a list with one entry per row, a pinned model lookup included: a
@@ -1397,15 +1416,16 @@ bound before `delete $p;` does). A sort after the deletion reads in a match
 of its own, after which the snapshot is out of place
 (`query_plan_fetch_not_last`).
 
-A write's `select` can return models its stages write, read or create.
-Selecting another model, returning models through an abstract relation, or
-fetching a relation whose subtype declares a role of its own and is included
-in the in-place fetch is `plan_returning_models_after_write`.
+A write's `select` answers what its rows bind, as TypeDB does: a model or
+a value column, where a thing or value the answer names first is matched
+after the write ([Stages run in order](#stages-run-in-order)). Returning
+models through an abstract relation, or fetching a relation whose subtype
+declares a role of its own and is included in the in-place fetch, is
+`plan_returning_models_after_write`.
 A single model is fetched in place.
-For several models, each column is hydrated by literal IID in the same
-transaction. This requires `query.stage.hydration-v1` over a proxy
-(`staged_proxy_unsupported`). A selected value column in a writing
-statement is refused with `query_plan_step_write_value`.
+For several columns, each model column is hydrated by literal IID in the
+same transaction. This requires `query.stage.hydration-v1` over a proxy
+(`staged_proxy_unsupported`).
 
 A condition or a write value reads the value as stored where it is first
 used: before a write, the old value; first read after it, the written one.

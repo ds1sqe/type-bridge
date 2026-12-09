@@ -8307,11 +8307,6 @@
     },
     {
       "category": "invalid_plan",
-      "code": "query_plan_step_write_value",
-      "message": "a write cannot select a value column or read a field after writing it"
-    },
-    {
-      "category": "invalid_plan",
       "code": "query_plan_try_binding_shared",
       "message": "Query plan try binding shared"
     },

@@ -1892,7 +1892,6 @@ codes! {
     QUERY_PLAN_STEP_THING_VALUE = "query_plan_step_thing_value", InvalidPlan, "a thing is a value only as a schema function's argument";
     QUERY_PLAN_STEP_VALUE_UNBOUND = "query_plan_step_value_unbound", InvalidPlan, "a sorted, selected, grouped, reduced or computed value must read a thing";
     QUERY_PLAN_STEP_WRITE_MULTIPLIES = "query_plan_step_write_multiplies", InvalidPlan, "split the statement into several statements in one transaction";
-    QUERY_PLAN_STEP_WRITE_VALUE = "query_plan_step_write_value", InvalidPlan, "a write cannot select a value column or read a field after writing it";
     // Several sites use this code with different texts.
     QUERY_PLAN_TRY_BINDING_SHARED = "query_plan_try_binding_shared", InvalidPlan, "Query plan try binding shared";
     QUERY_PLAN_TRY_BODY_UNSUPPORTED = "query_plan_try_body_unsupported", InvalidPlan, "the first optional vocabulary admits only isa, has, links, and value patterns";

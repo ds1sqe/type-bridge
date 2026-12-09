@@ -1846,19 +1846,6 @@ impl Step {
             ));
         }
 
-        if writes && let Shape::Rows(columns) = &node.shape {
-            let written: Vec<_> = node.stages.iter().flat_map(write_inputs).collect();
-            if columns.iter().any(|column| {
-                matches!(column, Column::Model(thing) | Column::Optional(thing)
-                    if matches!(thing.root.as_ref(), Root::Matched { .. })
-                        && !written.iter().any(|input| input.same(thing)))
-            }) {
-                return Err(Diagnostic::new(
-                    ErrorCode::PLAN_RETURNING_MODELS_AFTER_WRITE,
-                    "a write answers only the things its steps write, read or create",
-                ));
-            }
-        }
         let mut flatten = Flatten::new();
         flatten.declare_reads(node);
         // A literal write value is a `let` on a matched thing's row.
@@ -2082,19 +2069,6 @@ impl Flatten {
         let mut default_window = false;
         let (result, models) = match &node.shape {
             Shape::Rows(columns) => {
-                if writes {
-                    // Its models are read back after it; a value would be
-                    // the one read before it.
-                    if columns
-                        .iter()
-                        .any(|column| matches!(column, Column::Value(_)))
-                    {
-                        return Err(Diagnostic::new(
-                            ErrorCode::QUERY_PLAN_STEP_WRITE_VALUE,
-                            ErrorCode::QUERY_PLAN_STEP_WRITE_VALUE.message(),
-                        ));
-                    }
-                }
                 match narrow_rows(node.narrow) {
                     Some(rows) => {
                         self.builder.step_limit(rows);

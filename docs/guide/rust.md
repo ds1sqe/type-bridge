@@ -236,8 +236,8 @@ A single scalar column, such as `select((item.price(),))`, returns one-element
 tuples. A required field has cell type `T`. An optional field or the result
 of `+` or `-` has cell type `Option<T>`. Selecting any `optional(..)` model makes
 every scalar cell `Option<T>`. Multi-valued fields are available on the
-hydrated model. Selecting a scalar after a write reports
-`query_plan_step_write_value`.
+hydrated model. A scalar selected after a write is read as its handle was
+bound: a field first read by the selection reads the written value.
 
 Generated schema functions take a binding by reference for a thing parameter
 and a literal or expression for a scalar parameter. A binding of a subtype

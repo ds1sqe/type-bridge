@@ -5394,26 +5394,6 @@ async fn step_purchase_selecting_its_item_and_buyer_answers_both_written() {
     let (installed, declared) = step_projection();
     let registry = installed.manager_registry().unwrap();
     let (mut steps, item, buyer) = purchase_steps("O8");
-    // Another purchase of the buyer is not the write's: it would make the
-    // write run once per purchase the buyer has.
-    let other = type_bridge_contract::query_steps::Thing::exact(
-        type_bridge_contract::id::TypeId::new(
-            type_bridge_contract::id::TypeKind::Relation,
-            "purchase",
-        )
-        .unwrap(),
-    );
-    let other = other.and(other.links(
-        type_bridge_contract::id::RoleId::new("purchase", "buyer").unwrap(),
-        &buyer,
-    ));
-    let mut multiplied = steps.clone();
-    multiplied.push(select(vec![
-        Column::Model(item.clone()),
-        Column::Optional(other),
-    ]));
-    let refused = plan(&multiplied).record().map(|_| ()).unwrap_err();
-    assert_eq!(refused.code().as_str(), "plan_returning_models_after_write");
     steps.push(select(vec![Column::Model(item), Column::Model(buyer)]));
     let program = StepProgram::new(Arc::clone(&registry), plan(&steps).record().unwrap()).unwrap();
     let explanation: serde_json::Value =

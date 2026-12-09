@@ -1681,7 +1681,6 @@ type ErrorCode = Literal[
     "query_plan_step_thing_value",
     "query_plan_step_value_unbound",
     "query_plan_step_write_multiplies",
-    "query_plan_step_write_value",
     "query_plan_try_binding_shared",
     "query_plan_try_body_unsupported",
     "query_plan_try_not_root",

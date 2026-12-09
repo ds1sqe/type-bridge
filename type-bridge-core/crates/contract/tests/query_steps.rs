@@ -940,13 +940,13 @@ fn a_read_after_a_delete_matches_its_thing_afresh() {
     ] {
         assert_eq!(stage_kinds(&build(&step)), stages);
     }
-    // A value answered beside a write is the one read before it.
+    // So does a value column first read after the delete.
     assert_eq!(
-        refusal(&plan(&[
+        stage_kinds(&build(&plan(&[
             p.delete(),
             select(vec![Column::Value(score.clone())])
-        ])),
-        "query_plan_step_write_value"
+        ]))),
+        ["match", "delete", "match", "match"]
     );
     // A count counts the deleted rows; a window before the delete keeps
     // its place.
@@ -2185,10 +2185,10 @@ fn rows_of_literals_are_a_statement_of_their_own() {
     assert_eq!(refusal(&read), "query_plan_step_rows_literal");
 }
 
+/// A write answers any thing its rows bind, as TypeDB does: a thing first
+/// named by the answer is matched after the write.
 #[test]
-fn a_write_answers_only_the_things_it_writes_reads_or_creates() {
-    // Another purchase of the buyer would make the insert run once per
-    // purchase the buyer already has.
+fn a_write_answers_the_things_its_rows_bind() {
     let (item, buyer) = purchase_things();
     let (order, created) = insert(
         purchase_type(),
@@ -2200,6 +2200,8 @@ fn a_write_answers_only_the_things_it_writes_reads_or_creates() {
     );
     let other = Thing::exact(purchase_type());
     let other = other.and(other.links(buyer_role(), &buyer));
+    // The buyer's purchases, the new one among them, are matched after the
+    // insert: the answer has a row per purchase.
     for selected in [
         vec![
             Column::Model(created.clone()),
@@ -2207,17 +2209,13 @@ fn a_write_answers_only_the_things_it_writes_reads_or_creates() {
         ],
         vec![Column::Model(created.clone()), Column::Model(other.clone())],
     ] {
-        assert_eq!(
-            refusal(&plan(&[order.clone(), select(selected)])),
-            "plan_returning_models_after_write"
-        );
+        let answered = build(&plan(&[order.clone(), select(selected)]));
+        assert_eq!(stage_kinds(&answered), ["match", "insert", "match"]);
     }
-    // One model is fetched in place: the same refusal.
+    // One model is fetched in place, after its match.
     let restock = item.set(vec![(owns(entity("item"), "stock"), long(1))]);
-    assert_eq!(
-        refusal(&plan(&[restock, select(vec![Column::Model(other)])])),
-        "plan_returning_models_after_write"
-    );
+    let fetched = build(&plan(&[restock, select(vec![Column::Model(other)])]));
+    assert_eq!(stage_kinds(&fetched), ["match", "update", "match"]);
     // What the insert creates and reads it answers.
     let both = plan(&[
         order,
@@ -2419,25 +2417,29 @@ fn key_annotation(field: OwnsFactId) -> SchemaFact {
     )
 }
 
+/// A write answers a value column as TypeDB does: the handle the take
+/// read is the stock before it, a new handle of the stock, read in a
+/// match after the write, the stock it left.
 #[test]
-fn a_write_answers_read_back_models_and_no_value() {
-    // The item's model is read back after the write; its stock as a value
-    // would be the one read before it.
+fn a_write_answers_the_values_its_rows_bind() {
     let (item, buyer) = purchase_things();
-    let mut steps = purchase_steps_of(item.clone(), buyer.clone());
-    steps.push(select(vec![
-        Column::Model(item.clone()),
-        Column::Value(item.field(attribute("stock"))),
+    let stock = item.field(attribute("stock"));
+    let take = item.set(vec![(
+        owns(entity("item"), "stock"),
+        Value::arith(ArithOp::Sub, stock.clone(), long(1)),
+    )]);
+    let answered = build(&plan(&[
+        take,
+        select(vec![
+            Column::Model(item.clone()),
+            Column::Value(stock),
+            Column::Value(item.field(attribute("stock"))),
+        ]),
     ]));
-    assert_eq!(refusal(&plan(&steps)), "query_plan_step_write_value");
-    let restock = item.set(vec![(owns(entity("item"), "stock"), long(1))]);
-    assert_eq!(
-        refusal(&plan(&[
-            restock,
-            select(vec![Column::Value(item.field(attribute("stock")))])
-        ])),
-        "query_plan_step_write_value"
-    );
+    assert_eq!(stage_kinds(&answered), ["match", "update", "match"]);
+    let mut steps = purchase_steps_of(item.clone(), buyer);
+    steps.push(select(vec![Column::Value(item.field(attribute("stock")))]));
+    build(&plan(&steps));
 }
 
 #[test]
