@@ -222,6 +222,31 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
             r#"match $a isa person, has pid "A"; insert $r isa receipt, links (owner: $a); match $p isa person; update $p has status "updated";"#,
             "rows=2 receipts=1 notes=2 updated=2 a-tags=2 n-peers=1 note-x=0",
         ),
+        // A multi-valued field binds one row per value (verdict H07c): A's
+        // two tags give two receipts, each with its tag as status.
+        (
+            "multi-valued",
+            receipt(&p, None, Some(p.field(attr("tag")))),
+            r#"match $p isa person, has pid "A", has tag $t; insert $r isa receipt, links (owner: $p), has status == $t;"#,
+            "rows=2 receipts=2 notes=2 updated=0 a-tags=2 n-peers=1 note-x=0",
+        ),
+        // A's status is set once per tag: two rows, and the last row's tag
+        // stays.
+        (
+            "set-from-multi-valued-field",
+            p.set(vec![(field("person", "status"), p.field(attr("tag")))]),
+            r#"match $p isa person, has pid "A", has tag $t; update $p has status == $t;"#,
+            "rows=2 receipts=0 notes=2 updated=0 a-tags=2 n-peers=1 note-x=0",
+        ),
+        // Both persons are updated; the sort after the write reads one row
+        // per tag: 3.
+        (
+            "multi-valued-sort",
+            set.clone()
+                .sort(vec![(other.field(attr("tag")), OrderDirection::Ascending)]),
+            r#"match $p isa person; update $p has status "updated"; match $p has tag $t; sort $t;"#,
+            "rows=3 receipts=0 notes=2 updated=2 a-tags=2 n-peers=1 note-x=0",
+        ),
     ] {
         reset(db).await?;
         let program = build(step).expect(shape);
@@ -245,38 +270,41 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
             "{shape} by hand"
         );
     }
-    // A multi-valued field binds one row per value and a write's exists
-    // is its count above zero; TypeDB runs each shape (verdicts H05, H07
-    // on 3.16), so each builds.
+    // A write's exists is its count above zero (verdict H05): the set ran
+    // on both persons. A sort on the multi-valued tag reads one row per tag
+    // (A's x and y, B's x: 3), as `match $p isa person, has tag $t; sort
+    // $t;` does (verdict H07a), and its count counts them.
+    reset(db).await?;
+    let ran = db
+        .write_step(&build(set.clone().exists()).unwrap(), Default::default())
+        .await
+        .unwrap();
+    assert!(matches!(ran, StepOutcome::Exists(true)), "{ran:?}");
+    assert_eq!(
+        stored(db).await,
+        "receipts=0 notes=2 updated=2 a-tags=2 n-peers=1 note-x=0"
+    );
     let sorted = other
         .step()
         .sort(vec![(other.field(attr("tag")), OrderDirection::Ascending)]);
-    for (shape, step) in [
-        (
-            "multi-valued",
-            receipt(&p, None, Some(p.field(attr("tag")))),
-        ),
-        (
-            "set-from-multi-valued-field",
-            get("person", "A").set(vec![(
-                field("person", "status"),
-                get("person", "A").field(attr("tag")),
-            )]),
-        ),
-        (
-            "multi-valued-sort",
-            set.clone()
-                .sort(vec![(other.field(attr("tag")), OrderDirection::Ascending)]),
-        ),
-        ("exists", set.clone().exists()),
-        ("multi-valued-read-sort", sorted.clone()),
-        ("multi-valued-read-sort-count", sorted.count()),
-    ] {
-        build(step).expect(shape);
-    }
-    // TypeDB cannot answer a thing after the delete of it in one pipeline
-    // (`REP18`, `FER5`, verdict H06), and the snapshot's capture would run
-    // the write prefix twice.
+    let rows = db
+        .read_step(&build(sorted.clone()).unwrap(), Default::default())
+        .await
+        .unwrap();
+    assert!(
+        matches!(&rows, StepOutcome::Models(m) if m.row_count() == 3),
+        "{rows:?}"
+    );
+    let counted = db
+        .read_step(&build(sorted.count()).unwrap(), Default::default())
+        .await
+        .unwrap();
+    assert!(matches!(counted, StepOutcome::Count(3)), "{counted:?}");
+    reset(db).await?;
+    // The library's limit: TypeDB answers a count after the write and the
+    // delete, but not the deleted thing in the same pipeline (`REP18`,
+    // `FER5`, verdict H06), and the snapshot's capture in a pipeline of its
+    // own would run the write prefix twice.
     let deleted = build(plan(&[set.clone(), other.delete()]))
         .err()
         .expect("a deletion snapshot requires a read-only prefix");

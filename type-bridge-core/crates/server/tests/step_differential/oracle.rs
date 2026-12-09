@@ -95,7 +95,14 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
     }
 }
 
-type Row = BTreeMap<Var, usize>;
+/// A row's thing for each variable, and a value for each multi-valued
+/// field it binds, one row per value, as TypeQL's `has` binds it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum Slot {
+    Thing(Var),
+    Value(Field),
+}
+type Row = BTreeMap<Slot, usize>;
 type Db = Vec<Option<Model>>;
 fn ty(m: &Model) -> &'static str {
     match m {
@@ -136,7 +143,7 @@ fn candidates<'a>(db: &'a Db, c: &'a Case, v: Var) -> impl Iterator<Item = usize
 }
 fn values(db: &Db, c: &Case, row: &Row, f: Field) -> Vec<i64> {
     let idx = row
-        .get(&f.0)
+        .get(&Slot::Thing(f.0))
         .copied()
         .or_else(|| candidates(db, c, f.0).next());
     idx.and_then(|i| db[i].as_ref())
@@ -171,7 +178,7 @@ fn bind_values(db: &Db, c: &Case, rows: Vec<Row>, reads: &[Field], optional: boo
                     .into_iter()
                     .map(|v| {
                         let mut r = r.clone();
-                        r.insert(Var::Bound, usize::try_from(v).expect("a small tag"));
+                        r.insert(Slot::Value(f), usize::try_from(v).expect("a small tag"));
                         r
                     })
                     .collect()
@@ -183,7 +190,7 @@ fn bind_values(db: &Db, c: &Case, rows: Vec<Row>, reads: &[Field], optional: boo
 fn scalar(db: &Db, c: &Case, row: &Row, v: Value) -> Option<i64> {
     let get = |f: Field| {
         if multi(f) {
-            return row.get(&Var::Bound).map(|v| *v as i64);
+            return row.get(&Slot::Value(f)).map(|v| *v as i64);
         }
         values(db, c, row, f).first().copied()
     };
@@ -245,14 +252,13 @@ fn join(
         rows.retain(|r| {
             let key: Vec<_> = r
                 .iter()
-                .map(|(&k, &i)| {
-                    if scope.contains(&k) || windowed || k == Var::Bound {
-                        (k, Ok(i))
-                    } else {
+                .map(|(&slot, &i)| match slot {
+                    Slot::Thing(k) if !scope.contains(&k) && !windowed => {
                         let m = deleted.get(&i).expect("a dropped thing is deleted");
                         let read = read_fields(s, k).into_iter().map(|f| numbers(m, f));
-                        (k, Err(read.collect::<Vec<_>>()))
+                        (slot, Err(read.collect::<Vec<_>>()))
                     }
+                    _ => (slot, Ok(i)),
                 })
                 .collect();
             seen.insert(key)
@@ -265,7 +271,7 @@ fn join(
             .flat_map(|r| {
                 candidates(db, c, v).map(move |i| {
                     let mut r = r.clone();
-                    r.insert(v, i);
+                    r.insert(Slot::Thing(v), i);
                     r
                 })
             })
@@ -279,7 +285,7 @@ fn join(
                 let val = |v| scalar(db, c, r, v);
                 match *cond {
                     Condition::Is(owner, kind) => {
-                        schema::is_a(ty(db[r[&owner]].as_ref().unwrap()), kind)
+                        schema::is_a(ty(db[r[&Slot::Thing(owner)]].as_ref().unwrap()), kind)
                     }
                     Condition::NotPresent(f) => values(db, c, r, f).is_empty(),
                     Condition::EitherPresent(a, b) => {
@@ -293,7 +299,7 @@ fn join(
                         val(Value::Field(a)).zip(val(b)).is_some_and(|(a, b)| a > b)
                     }
                     Condition::Links(rel, role, player) => {
-                        let Some(Model::Sale { goods, .. }) = &db[r[&rel]] else {
+                        let Some(Model::Sale { goods, .. }) = &db[r[&Slot::Thing(rel)]] else {
                             unreachable!()
                         };
                         role == "goods"
@@ -332,7 +338,7 @@ fn window<'a>(
             // 14.6: numeric keys may tie; TypeDB's last key is row identity.
             let ids = |r: &Row| {
                 r.iter()
-                    .filter(|(k, _)| **k != Var::Bound)
+                    .filter(|(k, _)| matches!(k, Slot::Thing(_)))
                     .filter_map(|(_, i)| db[*i].as_ref().map(iid))
                     .collect::<Vec<_>>()
             };
@@ -395,14 +401,16 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
                 .map(|v| scalar(read, c, r, v).expect("bound write input"));
             let put = matches!(w, Write::Create { put: true, .. });
             match w {
-                Write::Set(f, _) | Write::Clear(f) => match (db[r[&f.0]].as_mut().unwrap(), f.1) {
-                    (Model::Item { stock, .. } | Model::Buyer { stock, .. }, "stock") => {
-                        *stock = val
+                Write::Set(f, _) | Write::Clear(f) => {
+                    match (db[r[&Slot::Thing(f.0)]].as_mut().unwrap(), f.1) {
+                        (Model::Item { stock, .. } | Model::Buyer { stock, .. }, "stock") => {
+                            *stock = val
+                        }
+                        (Model::Item { price, .. }, "price") => *price = val,
+                        (Model::Buyer { balance, .. }, "balance") => *balance = val.unwrap(),
+                        _ => unreachable!(),
                     }
-                    (Model::Item { price, .. }, "price") => *price = val,
-                    (Model::Buyer { balance, .. }, "balance") => *balance = val.unwrap(),
-                    _ => unreachable!(),
-                },
+                }
                 Write::Create {
                     result,
                     field,
@@ -432,10 +440,10 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
                             db.push(Some(m));
                             db.len() - 1
                         });
-                    r.insert(*result, idx);
+                    r.insert(Slot::Thing(*result), idx);
                 }
                 Write::Delete(v) => {
-                    let idx = r[v];
+                    let idx = r[&Slot::Thing(*v)];
                     // A thing in two rows is deleted once.
                     let Some(m) = db[idx].take() else {
                         continue;
@@ -454,7 +462,8 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
                     unlink,
                 } => {
                     let k = values(&db, c, r, player.key())[0];
-                    let Some(Model::Sale { goods, .. }) = &mut db[r[relation]] else {
+                    let Some(Model::Sale { goods, .. }) = &mut db[r[&Slot::Thing(*relation)]]
+                    else {
                         unreachable!()
                     };
                     if *unlink {
@@ -517,7 +526,7 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
                     .into_iter()
                     .map(|i| {
                         let mut r = r.clone();
-                        r.insert(v, i);
+                        r.insert(Slot::Thing(v), i);
                         r
                     })
                     .collect()
@@ -554,7 +563,7 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
         spec::Answer::Columns(cols) => {
             let model = |r: &Row, v| {
                 let i = *r
-                    .get(&v)
+                    .get(&Slot::Thing(v))
                     .expect("an absent optional model has no oracle cell");
                 (
                     deleted.get(&i).or(db[i].as_ref()).unwrap().clone(),

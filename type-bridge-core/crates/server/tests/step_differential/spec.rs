@@ -16,9 +16,6 @@ pub enum Var {
     Account,
     Notes,
     Named,
-    /// Not a thing: the value of a multi-valued field a row binds, one row
-    /// per value, as TypeQL's `has` binds it.
-    Bound,
 }
 use Var::*;
 impl Var {
@@ -32,7 +29,6 @@ impl Var {
             Account => "account",
             Notes => "note",
             Named => "named-note",
-            Bound => "value",
         }
     }
     pub fn field(self, name: &'static str) -> Field {
