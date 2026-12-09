@@ -18,6 +18,7 @@ pub mod __steps;
 mod aggregate;
 mod canonical_codec;
 mod connection;
+mod create;
 #[allow(dead_code)]
 mod entity_codec;
 mod entity_manager;
@@ -66,6 +67,9 @@ pub use __legacy::{
 
 pub use canonical_codec::{CanonicalCodecLimits, CanonicalCodecOptions};
 pub use connection::{Connection, ConnectionPolicy};
+#[doc(hidden)]
+pub use create::__serialize_model;
+pub use create::{Create, IntoCreate};
 pub use error::{
     CommitFailure, Error, ErrorCategory, ErrorCode, ErrorDetail, ErrorPathSegment,
     QueryDiagnosticPathKind, Result,
@@ -79,6 +83,8 @@ pub use migration::{
 pub use raw::RawTransaction;
 pub use remote::{ProxyConnectionPolicy, ProxyDatabase, ProxyExchange};
 pub use schema::{PlanSchema, Schema, SchemaAuthority, SchemaPackage, Unbound};
+#[doc(hidden)]
+pub use serde as __serde;
 pub use session::{ConnectionOptions, Database, DatabaseCreateOutcome, DatabaseDeleteOutcome};
 #[cfg(feature = "typedb")]
 pub use session::{

@@ -177,7 +177,7 @@ fn write_consumer(root: &Path, source: &str) {
     fs::write(
         root.join("Cargo.toml"),
         format!(
-            "[package]\nname = \"rust-plan-guide\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[features]\nconstraints = []\n\n[dependencies]\nmodels = {{ package = \"type-bridge-generated-schema\", path = \"../generated\" }}\ntype-bridge = {{ path = \"{rust}\" }}\ntype-bridge-contract = {{ path = \"{contract}\" }}\n\n[patch.crates-io]\ntype-bridge = {{ path = \"{rust}\" }}\n\n[workspace]\n"
+            "[package]\nname = \"rust-plan-guide\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[features]\nconstraints = []\n\n[dependencies]\nmodels = {{ package = \"type-bridge-generated-schema\", path = \"../generated\" }}\ntype-bridge = {{ path = \"{rust}\" }}\ntype-bridge-contract = {{ path = \"{contract}\" }}\nserde_json = \"1\"\n\n[patch.crates-io]\ntype-bridge = {{ path = \"{rust}\" }}\n\n[workspace]\n"
         ),
     )
     .unwrap();

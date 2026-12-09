@@ -1276,6 +1276,32 @@ impl<M: ThingModel, V: Verb> Insert<M, One, V> {
         Self::build(Vec::new(), Vec::new(), fault, Vec::new())
     }
 
+    /// An insert of every field a create value holds; generated
+    /// `insert_from` and `put_from`. It writes what the named setters
+    /// would write.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __from_create(value: impl crate::IntoCreate<M>) -> Self {
+        let (_, mut fault) = type_of::<M>();
+        let mut fields = Vec::new();
+        match value.__create() {
+            Ok(create) => {
+                for (owns, values) in create.fields() {
+                    for value in values {
+                        fields.push((owns.clone(), Value::literal(value.value().clone())));
+                    }
+                }
+            }
+            Err(error) => {
+                fault = fault.and(&Fault::of(Diagnostic::new(
+                    error.code(),
+                    error.message().to_owned(),
+                )));
+            }
+        }
+        Self::build(fields, Vec::new(), fault, Vec::new())
+    }
+
     /// Register required list fields by identity JSON and generated name.
     /// Explaining or staging the insert checks that each received a value.
     #[doc(hidden)]

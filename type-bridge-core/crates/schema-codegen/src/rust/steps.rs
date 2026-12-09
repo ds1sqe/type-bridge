@@ -428,6 +428,12 @@ fn render_creates(
             "/// Build a `{method}` for `{name}`. {members_doc} It answers the models it writes, one per row.\n#[allow(clippy::type_complexity, clippy::too_many_arguments)]\npub fn {method}{generics}({}) -> type_bridge::step::Insert<{name}, {card}, type_bridge::step::{verb}{unset}>{bounds} {{ {body} }}",
             params.join(", ")
         );
+        if model.id().kind() == TypeKind::Entity {
+            let _ = writeln!(
+                output,
+                "/// Build a `{method}` for `{name}` of every field `value` holds: a [`type_bridge::Create`] loaded from JSON, or a read `{name}`. It writes what `{method}` with those fields named writes.\npub fn {method}_from(value: impl type_bridge::IntoCreate<{name}>) -> type_bridge::step::Insert<{name}, type_bridge::step::One, type_bridge::step::{verb}> {{ type_bridge::step::Insert::__from_create(value) }}"
+            );
+        }
         if model.id().kind() == TypeKind::Entity && crate::supports_scalar_plan_writes(model) {
             let (action, answers) = if method == "put" {
                 ("Put", "each distinct matched or inserted model once")

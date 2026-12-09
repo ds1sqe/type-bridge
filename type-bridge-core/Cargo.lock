@@ -3195,6 +3195,7 @@ dependencies = [
  "axum 0.8.8",
  "http-body-util",
  "regex",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "thiserror",

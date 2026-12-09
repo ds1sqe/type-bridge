@@ -33,7 +33,8 @@ type-bridge-schema-migration-typedb = { path = "../schema-migration-typedb", ver
 thiserror = "2"
 tracing = "0.1"
 regex = "1"
-serde_json = "1"
+serde = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 tokio = { version = "1", features = ["sync", "time"] }
 
 [[test]]

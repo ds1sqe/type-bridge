@@ -925,6 +925,13 @@ fn render_read(projection: &RuntimeProjection, ordered: bool) -> Result<String, 
                 "impl IntoHydratedSnapshot for {name} {{\n  fn into_hydrated_snapshot(self) -> Result<HydratedRow, ValidationError> {{\n    let __tb_fields = {snapshot_fields};\n    let __tb_values = {snapshot_roles};\n    Ok(HydratedRow::new(Self::TYPE_ID_JSON, self.iid().to_string(), __tb_fields, __tb_values))\n  }}\n}}\n"
             );
 
+            if model.id().kind() == TypeKind::Entity {
+                let _ = writeln!(
+                    output,
+                    "/// Prints the model as TypeDB's `fetch {{ $x.* }}` prints it: keys are the schema's labels.\nimpl type_bridge::__serde::Serialize for {name} {{\n  fn serialize<__TbS: type_bridge::__serde::Serializer>(&self, __tb_serializer: __TbS) -> Result<__TbS::Ok, __TbS::Error> {{ type_bridge::__serialize_model(self, __tb_serializer) }}\n}}\n"
+                );
+            }
+
             if let Some(reference_name) = model.reference_read().target_name() {
                 let ref_name = reference_name.as_str();
                 let mut ref_args = vec![

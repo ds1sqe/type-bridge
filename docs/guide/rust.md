@@ -166,6 +166,30 @@ let updated: Vec<Item> = db.write(item.set(Item::STOCK, 3).set(Item::PRICE, None
 let gone: u64 = db.write(Item::where_(Item::STOCK.eq(0)).delete().count()).await?;
 ```
 
+A model also travels as JSON: the object TypeDB's `fetch { $x.* }` prints,
+keyed by the schema's labels (`item-id`, not `item_id`), with each value
+spelled as `fetch` spells it. `type_bridge::Create<M>` is a create value of
+`M` loaded from that text with `serde_json` (or `Create::from_json`); an
+entity model prints it with `serde_json`. Loading checks every rule the
+schema declares and refuses a broken document with the core's code (for
+example `regex_constraint_violation`) before anything is sent; through serde
+the code begins the error's message. `put_from` and `insert_from` write a
+loaded value, or a read model, with every field it holds:
+
+```rust
+// A supplier's feed for Coke.
+let feed = r#"{"item-id":"Coke","price":3,"stock":19}"#;
+let coke: type_bridge::Create<Item> = serde_json::from_str(feed)?;
+let stored: Item = db.write(Item::put_from(coke).one()).await?;
+// Printed, the stored item is the feed again.
+assert_eq!(serde_json::to_string(&stored)?, feed);
+// A read model is written again without naming its fields.
+let same: Vec<Item> = db.write(Item::put_from(&stored)).await?;
+```
+
+Role players are not read from or printed to JSON yet: relations keep their
+named inserts.
+
 Selections answer tuples, one per row:
 
 ```rust
