@@ -170,7 +170,9 @@ A model also travels as JSON: the object TypeDB's `fetch { $x.* }` prints,
 keyed by the schema's labels (`item-id`, not `item_id`), with each value
 spelled as `fetch` spells it. `type_bridge::Create<M>` is a create value of
 `M` loaded from that text with `serde_json` (or `Create::from_json`); an
-entity model prints it with `serde_json`. Loading checks every rule the
+entity model prints it with `serde_json`. Both impls are for `serde_json`
+only: serde cannot tell an impl which format called it, so another format
+fails to load and prints `serde_json`'s private raw-value wrapper. Loading checks every rule the
 schema declares and refuses a broken document with the core's code (for
 example `regex_constraint_violation`) before anything is sent; through serde
 the code begins the error's message. `put_from` and `insert_from` write a

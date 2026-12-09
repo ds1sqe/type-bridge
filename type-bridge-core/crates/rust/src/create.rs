@@ -78,7 +78,9 @@ where
     M::Schema: PlanSchema,
 {
     /// Reads the JSON text as it is, so an integer never passes through a
-    /// float; it needs `serde_json`'s deserializer.
+    /// float. For `serde_json` only (`from_str`, `from_reader`,
+    /// `from_value`); another format's deserializer fails with "expected
+    /// any valid JSON value".
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
         let text = Box::<RawValue>::deserialize(deserializer)?;
         Self::from_json(text.get()).map_err(D::Error::custom)
@@ -124,7 +126,9 @@ where
 }
 
 /// Print a read model as `fetch { $x.* }` prints it; the generated
-/// `Serialize` of each entity model.
+/// `Serialize` of each entity model. The text goes out as a `serde_json`
+/// raw value, which only `serde_json`'s serializers read: serde gives a
+/// `Serialize` impl no way to tell which format called it.
 #[doc(hidden)]
 pub fn __serialize_model<M, S>(model: &M, serializer: S) -> std::result::Result<S::Ok, S::Error>
 where
