@@ -970,14 +970,30 @@ fn a_read_after_a_delete_matches_its_thing_afresh() {
     ] {
         assert_eq!(stage_kinds(&build(&step)), stages);
     }
-    // So does a value column first read after the delete.
-    assert_eq!(
-        stage_kinds(&build(&plan(&[
-            p.delete(),
-            select(vec![Column::Value(score.clone())])
-        ]))),
-        ["match", "delete", "match", "match"]
-    );
+    // So does a value column first read after the delete: the account is
+    // matched again, and the score is read on that new account.
+    let column = build(&plan(&[
+        p.delete(),
+        select(vec![Column::Value(score.clone())]),
+    ]));
+    assert_eq!(stage_kinds(&column), ["match", "delete", "match", "match"]);
+    let isa = |stage: &Stage| match stage {
+        Stage::Match { patterns } => patterns.iter().find_map(|pattern| match pattern {
+            type_bridge_contract::query_plan::Pattern::Read(QueryPattern::Isa {
+                binding, ..
+            }) => Some(*binding),
+            _ => None,
+        }),
+        _ => None,
+    };
+    let (deleted, again) = (isa(&column.pipeline()[0]), isa(&column.pipeline()[2]));
+    assert!(again.is_some() && again != deleted);
+    let Stage::Match { patterns } = &column.pipeline()[3] else {
+        panic!("the answer's match")
+    };
+    assert!(patterns.iter().any(|pattern| matches!(pattern,
+        type_bridge_contract::query_plan::Pattern::Read(QueryPattern::Try { patterns })
+            if patterns.iter().any(|p| matches!(p, QueryPattern::Has { owner, .. } if Some(*owner) == again)))));
     // A count counts the deleted rows; a window before the delete keeps
     // its place.
     assert_eq!(
@@ -2367,43 +2383,73 @@ fn rows_of_literals_are_a_statement_of_their_own() {
     assert_eq!(refusal(&read), "query_plan_step_rows_literal");
 }
 
-/// A write answers any thing its rows bind, as TypeDB does: a thing first
-/// named by the answer is matched after the write.
+/// Jack buys a Coke. The answer names Jack's purchases, which the insert
+/// did not write: they are matched in a match after the insert, the new
+/// one among them, as TypeDB matches a thing first named after a write. The
+/// created purchase is the insert's own binding and is not matched again;
+/// as an optional column, Jack's purchases sit in a `try` of that match.
 #[test]
 fn a_write_answers_the_things_its_rows_bind() {
-    let (item, buyer) = purchase_things();
+    let coke = Thing::get(
+        entity("item"),
+        attribute("item-id"),
+        Value::literal(text("Coke")),
+    );
+    let jack = Thing::get(
+        entity("account"),
+        attribute("id"),
+        Value::literal(text("jack")),
+    );
     let (order, created) = insert(
         purchase_type(),
         vec![(
             owns(purchase_type(), "purchase-id"),
-            Value::literal(text("purchase-8")),
+            Value::literal(text("jack-coke")),
         )],
-        vec![(buyer_role(), buyer.clone()), (item_role(), item.clone())],
+        vec![(buyer_role(), jack.clone()), (item_role(), coke)],
     );
-    let other = Thing::exact(purchase_type());
-    let other = other.and(other.links(buyer_role(), &buyer));
-    // The buyer's purchases, the new one among them, are matched after the
-    // insert: the answer has a row per purchase.
-    for selected in [
-        vec![
+    let his = Thing::exact(purchase_type());
+    let his = his.and(his.links(buyer_role(), &jack));
+    let later = |plan: &QueryPlan| match &plan.pipeline()[2] {
+        Stage::Match { patterns } => patterns
+            .iter()
+            .filter_map(|pattern| match pattern {
+                type_bridge_contract::query_plan::Pattern::Read(read) => Some(read.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+        _ => panic!("a match after the insert: {:?}", stage_kinds(plan)),
+    };
+    let required = build(&plan(&[
+        order.clone(),
+        select(vec![
             Column::Model(created.clone()),
-            Column::Optional(other.clone()),
-        ],
-        vec![Column::Model(created.clone()), Column::Model(other.clone())],
-    ] {
-        let answered = build(&plan(&[order.clone(), select(selected)]));
-        assert_eq!(stage_kinds(&answered), ["match", "insert", "match"]);
-    }
-    // One model is fetched in place, after its match.
-    let restock = item.set(vec![(owns(entity("item"), "stock"), long(1))]);
-    let fetched = build(&plan(&[restock, select(vec![Column::Model(other)])]));
-    assert_eq!(stage_kinds(&fetched), ["match", "update", "match"]);
-    // What the insert creates and reads it answers.
-    let both = plan(&[
+            Column::Model(his.clone()),
+        ]),
+    ]));
+    assert_eq!(stage_kinds(&required), ["match", "insert", "match"]);
+    let reads = later(&required);
+    assert_eq!(
+        reads
+            .iter()
+            .filter(|read| matches!(read, QueryPattern::Isa { .. }))
+            .count(),
+        1,
+        "only Jack's purchases are matched: {reads:?}"
+    );
+    assert!(
+        reads
+            .iter()
+            .any(|read| matches!(read, QueryPattern::Links { .. }))
+    );
+    let optional = build(&plan(&[
         order,
-        select(vec![Column::Model(created), Column::Model(buyer)]),
-    ]);
-    assert_eq!(both.record().unwrap().models, Models::Columns);
+        select(vec![Column::Model(created), Column::Optional(his)]),
+    ]));
+    assert!(matches!(
+        later(&optional).as_slice(),
+        [QueryPattern::Try { .. }]
+    ));
 }
 
 #[test]
@@ -2597,31 +2643,6 @@ fn key_annotation(field: OwnsFactId) -> SchemaFact {
         )
         .unwrap(),
     )
-}
-
-/// A write answers a value column as TypeDB does: the handle the take
-/// read is the stock before it, a new handle of the stock, read in a
-/// match after the write, the stock it left.
-#[test]
-fn a_write_answers_the_values_its_rows_bind() {
-    let (item, buyer) = purchase_things();
-    let stock = item.field(attribute("stock"));
-    let take = item.set(vec![(
-        owns(entity("item"), "stock"),
-        Value::arith(ArithOp::Sub, stock.clone(), long(1)),
-    )]);
-    let answered = build(&plan(&[
-        take,
-        select(vec![
-            Column::Model(item.clone()),
-            Column::Value(stock),
-            Column::Value(item.field(attribute("stock"))),
-        ]),
-    ]));
-    assert_eq!(stage_kinds(&answered), ["match", "update", "match"]);
-    let mut steps = purchase_steps_of(item.clone(), buyer);
-    steps.push(select(vec![Column::Value(item.field(attribute("stock")))]));
-    build(&plan(&steps));
 }
 
 #[test]

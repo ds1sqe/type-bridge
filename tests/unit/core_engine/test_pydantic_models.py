@@ -710,6 +710,15 @@ def test_composed_steps_use_the_native_program(generated: ModuleType) -> None:
             **json.loads(program.explain_json()),
         }
 
+    # The items named again after the insert are the rows' items, still in
+    # scope: matched once, the insert once per item row, and `$item`
+    # fetched after it, as TypeDB keeps `$item` across the insert.
+    reread = m.plan(items, m.Item.insert(sku="new", stock=1), items)
+    assert json.loads(reread._program().result_json())["kind"] == "rows"
+    statement = str(reread.explain()).split("\n\n")[0]
+    assert statement.count("isa item;") == 1, statement
+    assert statement.index("insert $item_2") < statement.index("fetch"), statement
+
     hydrated = m.plan(item, select(item, purchases))
     program = hydrated._program()
     text = str(hydrated.explain())

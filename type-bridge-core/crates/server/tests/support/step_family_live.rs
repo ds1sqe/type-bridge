@@ -2882,6 +2882,45 @@ async fn step_a_kept_thing_is_not_matched_on_its_conditions_again() {
     .await;
 }
 
+/// Jack orders again. The answer names his orders, which the insert did
+/// not write: they are matched after the insert, so the new order is
+/// beside each of his orders, the new one and his two earlier ones, three
+/// rows, as `insert $o isa order, links (buyer:
+/// $jack); match $h isa order, links (buyer: $jack); select $o, $h;` answers.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn a_write_answers_things_it_did_not_write() {
+    use type_bridge_contract::query_steps::{Value, insert, plan};
+    each_route_in(
+        (SHOP_YAML, SHOP_DEFINE),
+        (SHOP_RESET, SHOP_SEED),
+        async |r| {
+            let order = TypeId::new(TypeKind::Relation, "order").unwrap();
+            let buyer = RoleId::new("order", "buyer").unwrap();
+            let jack = Thing::get(ty("account"), attr("code"), Value::literal(super::text("jack").unwrap()));
+            let (ordered, created) = insert(order.clone(), vec![], vec![(buyer.clone(), jack.clone())]);
+            let his = Thing::exact(order);
+            let his = his.and(his.links(buyer, &jack));
+            // The second run adds a second new order: four rows.
+            for (column, expected) in [(Column::Model(his.clone()), 3), (Column::Optional(his.clone()), 4)] {
+                let answer = r
+                    .run(
+                        plan(&[ordered.clone(), select(vec![Column::Model(created.clone()), column])]),
+                        TransactionKind::Write,
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(answer["rows"].as_array().unwrap().len(), expected, "{answer}");
+            }
+            assert_eq!(
+                super::row_count(r.db, r#"match $a isa account, has code "jack"; $o isa order, links (buyer: $a); select $o;"#).await,
+                4
+            );
+        },
+    )
+    .await;
+}
+
 /// One handle is one TypeQL variable, also inside `not` and `any`; two
 /// handles of a multi-valued field are two of its values. B has the tags 1
 /// and 2, C the tag 1. With `t` one handle of the tag: `t == 1` and `t ==
