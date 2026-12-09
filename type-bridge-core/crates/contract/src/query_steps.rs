@@ -712,7 +712,8 @@ impl Step {
         self.replaced(None, Shape::Count(self.columns()), true)
     }
 
-    /// Whether a read matches any row.
+    /// Whether the statement ends with any row: a read's match, or the
+    /// rows a write ran on (its count above zero).
     #[must_use]
     pub fn exists(&self) -> Self {
         self.replaced(None, Shape::Exists(self.columns()), true)
@@ -1177,17 +1178,6 @@ fn value_key(value: &Value) -> usize {
     Arc::as_ptr(&value.0) as *const () as usize
 }
 
-fn unbound(message: &'static str) -> Diagnostic {
-    Diagnostic::new(ErrorCode::QUERY_PLAN_STEP_VALUE_UNBOUND, message)
-}
-
-fn binding_of(operand: QueryOperand, message: &'static str) -> Result<BindingId, Diagnostic> {
-    match operand {
-        QueryOperand::Binding { binding } => Ok(binding),
-        _ => Err(unbound(message)),
-    }
-}
-
 impl Flatten {
     fn new() -> Self {
         Self {
@@ -1463,7 +1453,7 @@ impl Flatten {
                             let site = self.site(arg)?;
                             let value = self.operand(arg)?;
                             Ok(QueryOperand::Binding {
-                                binding: self.builder.let_value(site, Expr::Operand(value)),
+                                binding: self.let_at(site, Expr::Operand(value)),
                             })
                         }
                         _ => self.operand(arg),
@@ -1483,7 +1473,7 @@ impl Flatten {
                 let site = self.site(value)?;
                 let expr = self.expr(value)?;
                 QueryOperand::Binding {
-                    binding: self.builder.let_value(site, expr),
+                    binding: self.let_at(site, expr),
                 }
             }
         };
@@ -1514,9 +1504,38 @@ impl Flatten {
         })
     }
 
+    /// `let` a value, named after its site, or `value` when it reads no
+    /// thing (TypeQL's `let $value = 1;`).
+    fn let_at(&mut self, site: Option<Site>, expr: Expr) -> BindingId {
+        match site {
+            Some(site) => self.builder.let_value(site, expr),
+            None => self.builder.let_fresh("value", expr),
+        }
+    }
+
+    /// The binding a value is read as. A constant is bound with `let` where
+    /// it is first read, as a computed value is.
+    fn binding(&mut self, value: &Value) -> Result<BindingId, Diagnostic> {
+        let operand = self.operand(value)?;
+        Ok(self.bind_operand(value, operand))
+    }
+
+    fn bind_operand(&mut self, value: &Value, operand: QueryOperand) -> BindingId {
+        if let QueryOperand::Binding { binding } = operand {
+            return binding;
+        }
+        self.open();
+        let binding = self.builder.let_fresh("value", Expr::Operand(operand));
+        if self.depth() == 0 {
+            self.operands
+                .insert(value_key(value), QueryOperand::Binding { binding });
+        }
+        binding
+    }
+
     /// Where a computed value is named: the first field it reads, else the
-    /// first thing's IID.
-    fn site(&mut self, value: &Value) -> Result<Site, Diagnostic> {
+    /// first thing's IID; none when it reads no thing.
+    fn site(&mut self, value: &Value) -> Result<Option<Site>, Diagnostic> {
         fn first(value: &Value) -> Option<(Thing, String)> {
             match value.0.as_ref() {
                 ValueNode::Field {
@@ -1533,9 +1552,9 @@ impl Flatten {
             }
         }
         let Some((thing, field)) = first(value) else {
-            return Err(unbound("a computed value must read at least one thing"));
+            return Ok(None);
         };
-        Ok(Site::new(self.thing(&thing)?, field))
+        Ok(Some(Site::new(self.thing(&thing)?, field)))
     }
 
     fn nested(&mut self, open: fn(&mut PlanBuilder) -> &mut PlanBuilder, local: bool) {
@@ -1750,8 +1769,7 @@ impl Flatten {
                     });
                 }
                 Column::Value(value) => {
-                    let operand = self.operand(value)?;
-                    bindings.push(binding_of(operand, "a selected value must read a thing")?);
+                    bindings.push(self.binding(value)?);
                     // StepProgram fills value presence from the built output.
                     shapes.push(ResultColumn::Value { optional: false });
                 }
@@ -1851,15 +1869,6 @@ impl Step {
             ));
         }
         let writes = node.stages.iter().any(Stage::writes);
-        if writes
-            && matches!(&node.shape, Shape::Rows(columns)
-                if columns.iter().any(|column| matches!(column, Column::Collect(_))))
-        {
-            return Err(Diagnostic::new(
-                ErrorCode::QUERY_PLAN_STEP_COLLECT_WRITE,
-                "a collected column is read only by a plan that does not write",
-            ));
-        }
         // An optional column matches its thing in a `try`; a created thing
         // is not matched, it is there.
         if let Shape::Rows(columns) = &node.shape
@@ -1915,7 +1924,7 @@ impl Step {
                     })
                     .flatten()
                     .collect();
-                flatten.join_answer(node, writes, &keys)?;
+                flatten.join_answer(node, &keys)?;
             }
             if node.answer_select == Some(index) {
                 continue;
@@ -1954,11 +1963,6 @@ impl Step {
             match stage {
                 Stage::Match(_) => {}
                 Stage::Select(columns) => {
-                    // Optional and collected columns keep rows; they make none.
-                    if flatten.things.is_empty() && flatten.operands.is_empty() {
-                        let code = ErrorCode::QUERY_PLAN_STEP_REQUIRED_THING;
-                        return Err(Diagnostic::new(code, code.message()));
-                    }
                     let mut selected = Vec::with_capacity(columns.len());
                     for column in columns {
                         match column {
@@ -1969,10 +1973,7 @@ impl Step {
                                 }
                                 selected.push(flatten.thing(thing)?);
                             }
-                            Column::Value(value) => selected.push(binding_of(
-                                flatten.operand(value)?,
-                                "a selected value must read a thing",
-                            )?),
+                            Column::Value(value) => selected.push(flatten.binding(value)?),
                             // Read after the answer's window: rows are the
                             // other columns'.
                             Column::Collect(_) => {}
@@ -2063,7 +2064,7 @@ impl Step {
             }
         }
         if answer == node.stages.len() {
-            flatten.join_answer(node, writes, &[])?;
+            flatten.join_answer(node, &[])?;
         }
         // A collected thing matched outside its column is read elsewhere.
         if let Shape::Rows(columns) = &node.shape
@@ -2101,7 +2102,11 @@ impl Flatten {
                     Some(rows) => {
                         self.builder.step_limit(rows);
                     }
-                    None if !windowed && !writes => {
+                    // A match that binds nothing yet makes one row.
+                    None if !windowed
+                        && !writes
+                        && (!self.things.is_empty() || !self.operands.is_empty()) =>
+                    {
                         default_window = true;
                         self.builder.limit(DEFAULT_ROWS + 1);
                     }
@@ -2188,6 +2193,11 @@ impl Flatten {
                 self.builder.count();
                 (StepResult::Count, Models::None)
             }
+            // A write answers whether it ran on any row from its count.
+            Shape::Exists(_) if writes => {
+                self.builder.count();
+                (StepResult::Exists, Models::None)
+            }
             Shape::Exists(_) => {
                 self.builder.exists();
                 (StepResult::Exists, Models::None)
@@ -2198,19 +2208,13 @@ impl Flatten {
                 self.read_answer(&node.shape)?;
                 let groups = groups
                     .iter()
-                    .map(|value| {
-                        let operand = self.operand(value)?;
-                        binding_of(operand, "a group key must read a thing")
-                    })
+                    .map(|value| self.binding(value))
                     .collect::<Result<Vec<_>, Diagnostic>>()?;
                 let inputs = reducers
                     .iter()
                     .map(|(reducer, value)| {
                         let input = match value {
-                            Some(value) => {
-                                let operand = self.operand(value)?;
-                                Some(binding_of(operand, "a reduced value must read a thing")?)
-                            }
+                            Some(value) => Some(self.binding(value)?),
                             None => None,
                         };
                         Ok((*reducer, input))
@@ -2253,7 +2257,7 @@ impl Reads {
         for column in columns {
             match column {
                 Column::Model(thing) | Column::Optional(thing) => self.things.push(thing.clone()),
-                Column::Value(value) => self.values.push((value.clone(), FieldRead::Scalar)),
+                Column::Value(value) => self.values.push((value.clone(), FieldRead::Value)),
                 Column::Collect(_) => {}
             }
         }
@@ -2280,7 +2284,7 @@ impl Reads {
                     reducers
                         .iter()
                         .filter_map(|(_, value)| value.clone())
-                        .map(|value| (value, FieldRead::Reducer)),
+                        .map(|value| (value, FieldRead::Value)),
                 );
             }
         }
@@ -2289,7 +2293,7 @@ impl Reads {
 
     fn fields(&mut self, fields: &[(OwnsFactId, Value)]) {
         for (_, value) in fields {
-            self.values.push((value.clone(), FieldRead::Required));
+            self.values.push((value.clone(), FieldRead::Value));
         }
     }
 
@@ -2299,7 +2303,7 @@ impl Reads {
             Stage::Sort(terms) => reads.values.extend(
                 terms
                     .iter()
-                    .map(|(value, _)| (value.clone(), FieldRead::Scalar)),
+                    .map(|(value, _)| (value.clone(), FieldRead::Value)),
             ),
             Stage::Set(thing, fields) => {
                 reads.things.push(thing.clone());
@@ -2322,7 +2326,7 @@ impl Reads {
                 reads
                     .values
                     .extend(columns.iter().filter_map(|column| match column {
-                        Column::Value(value) => Some((value.clone(), FieldRead::Required)),
+                        Column::Value(value) => Some((value.clone(), FieldRead::Value)),
                         _ => None,
                     }))
             }
@@ -2349,7 +2353,7 @@ impl Stage {
 
 impl Flatten {
     /// Declare every field the stages and the answer read, for the
-    /// builder's cardinality checks.
+    /// builder's ownership checks.
     fn declare_reads(&mut self, node: &StepNode) {
         let reads = std::iter::once(Reads::result(&node.shape)).chain(
             node.stages
@@ -2359,15 +2363,13 @@ impl Flatten {
                 .map(|(_, stage)| Reads::stage(stage)),
         );
         for read in reads {
-            for (value, usage) in &read.values {
+            for value in read.values() {
                 let builder = &mut self.builder;
                 visit_owners(value, &mut |thing, attribute| {
                     if let Some(attribute) = attribute {
                         builder.step_field(
                             OwnsFactId::new(thing.type_id().clone(), attribute.clone())
                                 .expect("thing owner"),
-                            *usage,
-                            identity(thing),
                         );
                     }
                 });
@@ -2470,12 +2472,7 @@ impl Flatten {
 
     /// Match the answer's things, its optional columns in their `try`
     /// blocks with the sort `keys` that read them, and its crosses.
-    fn join_answer(
-        &mut self,
-        node: &StepNode,
-        writes: bool,
-        keys: &[Value],
-    ) -> Result<(), Diagnostic> {
+    fn join_answer(&mut self, node: &StepNode, keys: &[Value]) -> Result<(), Diagnostic> {
         let mut optional: Vec<Thing> = node.shape.optional_models().cloned().collect();
         let mut things: Vec<Thing> = shape_things(&node.shape);
         let reads = Reads::result(&node.shape);
@@ -2485,18 +2482,6 @@ impl Flatten {
                     things.push(owner.clone());
                 }
             });
-        }
-        if things.is_empty()
-            && self.things.is_empty()
-            && self.operands.is_empty()
-            && !writes
-            && node
-                .stages
-                .iter()
-                .any(|stage| matches!(stage, Stage::Select(_)))
-        {
-            let code = ErrorCode::QUERY_PLAN_STEP_REQUIRED_THING;
-            return Err(Diagnostic::new(code, code.message()));
         }
         let mut pending = Vec::new();
         for thing in &things {
@@ -2562,7 +2547,7 @@ impl Flatten {
             let mut read = Vec::new();
             owners(value, &mut read);
             if read.iter().any(|owner| owner.same(thing)) {
-                self.read_operand(value, FieldRead::Scalar)?;
+                self.read_operand(value, FieldRead::Value)?;
             }
         }
         self.end();
@@ -2630,7 +2615,7 @@ impl Flatten {
                 }
                 _ => self.operand(value)?,
             };
-            let key = binding_of(operand, "a sort key must read a thing")?;
+            let key = self.bind_operand(value, operand);
             keys.push(OrderTerm::new(key, *direction));
         }
         self.builder.step_sort(keys);
@@ -2645,8 +2630,11 @@ impl Flatten {
             return Ok(());
         }
         // A value bound in scope is that binding; any other is read in a
-        // new match after the window.
-        self.closed = true;
+        // new match after the window, or in the leading match when nothing
+        // is matched yet.
+        if !self.things.is_empty() || !self.operands.is_empty() {
+            self.closed = true;
+        }
         for (value, usage) in reads.values {
             self.read_operand(&value, usage)?;
         }

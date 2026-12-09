@@ -28,24 +28,15 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
     let mut refuse = |point, code| {
         rules.insert((point, code));
     };
-    // 14.1: a select needs a required thing to supply its rows.
-    if s.writes.is_empty() && s.sources.is_empty() && matches!(s.answer, spec::Answer::Columns(_)) {
-        refuse("14.1", "query_plan_step_required_thing");
-    }
     for v in &s.sources {
         if v.pin(c) == Pin::NonKey && schema::cardinality(v.ty(), "price") != Some(Cardinality::Key)
         {
             refuse("13.2", "query_plan_step_get_non_key");
         }
     }
-    let groups = match &s.answer {
-        spec::Answer::Reduce(g, _) => g.as_slice(),
-        _ => &[],
-    };
     let outputs = s.answer.values();
     let models = s.answer.models();
     let mut deleted = BTreeSet::new();
-    let multi = |f: Field| schema::cardinality(f.0.ty(), f.1) == Some(Cardinality::Many);
     for i in 0..=s.writes.len() {
         let stage = s.writes.get(i);
         let mut values = Vec::new();
@@ -57,14 +48,8 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
         } else {
             values.extend(outputs.iter().copied());
             values.extend(s.after.values());
-            // 14.5: only one grouped field may contribute several values per row.
-            let multi_groups: BTreeSet<_> = groups.iter().copied().filter(|&f| multi(f)).collect();
-            if multi_groups.len() > 1 {
-                refuse("14.5", "non_scalar_order_field");
-            }
         }
         for v in values {
-            // 13.3 and 14.5: write operands, sort terms, scalar columns and reducer arguments are single.
             let Some(fields) = v.input_fields() else {
                 continue;
             };
@@ -72,22 +57,11 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
                 if schema::cardinality(f.0.ty(), f.1).is_none() {
                     refuse("binding ownership", "query_plan_undeclared_owns");
                 }
-                if multi(f) {
-                    if stage.is_some() {
-                        refuse("13.3", "query_plan_step_write_multiplies");
-                    } else {
-                        refuse("14.5", "non_scalar_order_field");
-                    }
-                }
             }
         }
         if let Some(Write::Delete(v)) = stage {
             deleted.insert(*v);
         }
-    }
-    // 13.5: a write plan answers its rows or their count, not exists.
-    if !s.writes.is_empty() && matches!(s.answer, spec::Answer::Exists) {
-        refuse("13.5", "query_plan_builder_write_operation");
     }
     // 13.4: the deleted snapshot, the delete's own result, is fetched right
     // before its delete, after a read-only prefix, with only a window after
@@ -169,8 +143,50 @@ fn values(db: &Db, c: &Case, row: &Row, f: Field) -> Vec<i64> {
         .map(|m| numbers(m, f.1))
         .unwrap_or_default()
 }
+fn multi(f: Field) -> bool {
+    schema::cardinality(f.0.ty(), f.1) == Some(Cardinality::Many)
+}
+/// The multi-valued fields `v` reads.
+fn multi_reads(v: Value) -> Vec<Field> {
+    v.input_fields()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|&f| multi(f))
+        .collect()
+}
+/// One row per value of each multi-valued field in `reads`, as TypeQL's
+/// `has` binds it. A row without a value drops out, or keeps its place with
+/// the value absent when the read is `optional` (a `try`).
+fn bind_values(db: &Db, c: &Case, rows: Vec<Row>, reads: &[Field], optional: bool) -> Vec<Row> {
+    let mut rows = rows;
+    for &f in reads {
+        rows = rows
+            .into_iter()
+            .flat_map(|r| {
+                let found = values(db, c, &r, f);
+                if found.is_empty() {
+                    return if optional { vec![r] } else { vec![] };
+                }
+                found
+                    .into_iter()
+                    .map(|v| {
+                        let mut r = r.clone();
+                        r.insert(Var::Bound, usize::try_from(v).expect("a small tag"));
+                        r
+                    })
+                    .collect()
+            })
+            .collect();
+    }
+    rows
+}
 fn scalar(db: &Db, c: &Case, row: &Row, v: Value) -> Option<i64> {
-    let get = |f| values(db, c, row, f).first().copied();
+    let get = |f: Field| {
+        if multi(f) {
+            return row.get(&Var::Bound).map(|v| *v as i64);
+        }
+        values(db, c, row, f).first().copied()
+    };
     Some(match v {
         Value::Literal(n) => n,
         Value::Field(f) | Value::Kept(f, _) => get(f)?,
@@ -230,7 +246,7 @@ fn join(
             let key: Vec<_> = r
                 .iter()
                 .map(|(&k, &i)| {
-                    if scope.contains(&k) || windowed {
+                    if scope.contains(&k) || windowed || k == Var::Bound {
                         (k, Ok(i))
                     } else {
                         let m = deleted.get(&i).expect("a dropped thing is deleted");
@@ -315,8 +331,9 @@ fn window<'a>(
             }
             // 14.6: numeric keys may tie; TypeDB's last key is row identity.
             let ids = |r: &Row| {
-                r.values()
-                    .filter_map(|i| db[*i].as_ref().map(iid))
+                r.iter()
+                    .filter(|(k, _)| **k != Var::Bound)
+                    .filter_map(|(_, i)| db[*i].as_ref().map(iid))
                     .collect::<Vec<_>>()
             };
             ids(a).cmp(&ids(b))
@@ -356,6 +373,9 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
         });
         join(c, &s, &db, &deleted, i + 1, reads, &mut scope, &mut rows);
         matched.push(db.clone());
+        if let Some(v) = w.value() {
+            rows = bind_values(&db, c, rows, &multi_reads(v), false);
+        }
         // A write value read afresh is bound in the match before the
         // write, as TypeQL's `has`: it reads the database as the earlier
         // writes left it, and a row whose thing lacks the field is not a
@@ -506,6 +526,14 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
     }
     window(&mut rows, &s.after, &s.optional, &db, c, &iid);
     join(c, &s, &db, &deleted, w + 2, false, &mut scope, &mut rows);
+    // The answer reads its values after the window, each in a `try`.
+    let answer_reads: Vec<Field> = s
+        .answer
+        .values()
+        .into_iter()
+        .flat_map(multi_reads)
+        .collect();
+    rows = bind_values(&db, c, rows, &answer_reads, true);
     if c.end == End::One && rows.len() != 1 {
         return Decision::Run(Observation {
             state: initial,

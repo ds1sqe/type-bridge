@@ -689,8 +689,10 @@ async fn reducers_skip_absent_values_and_keep_their_rows_and_groups() {
         assert_eq!(r.run(names, read).await.unwrap()["rows"], json!([[null],[null],[null],[null]]));
         let key = select(vec![Column::Value(p.field(attr("code")))]);
         assert_eq!(StepProgram::new(registry, key.record().unwrap()).unwrap().result(), &StepResult::Rows(vec![ResultColumn::Value { optional: false }]));
+        // D's two tags are two rows, as `match $p isa person; try { $p has
+        // tag $t; }; select $p, $t;` answers five.
         let multi = select(vec![Column::Model(p.clone()), Column::Value(p.field(attr("tag")))]);
-        assert_eq!(r.run(multi, read).await.unwrap_err(), "non_scalar_order_field");
+        assert_eq!(r.run(multi, read).await.unwrap()["rows"].as_array().unwrap().len(), 5);
 
         let mut stats = total();
         stats.extend(
@@ -726,8 +728,16 @@ async fn reducers_skip_absent_values_and_keep_their_rows_and_groups() {
             ValueComparator::Equal,
             &Value::literal(CanonicalValue::Long(4)),
         ));
-        for source in [p.step(), four.step(), window(p.step())] {
-            assert_eq!(r.run(tags(source), read).await.unwrap_err(), "non_scalar_order_field");
+        // A tag binds one row per value: every person with D twice (count
+        // 5, sum 9); D through its tag 4, the condition's handle (1, 4);
+        // the window's B, C and D with D twice (4, 9). Measured on TypeDB
+        // 3.16 with the same TypeQL.
+        for (source, answer) in [
+            (p.step(), json!([["5", "9"]])),
+            (four.step(), json!([["1", "4"]])),
+            (window(p.step()), json!([["4", "9"]])),
+        ] {
+            assert_eq!(r.run(tags(source), read).await.unwrap()["rows"], answer);
         }
         let grouped = r
             .run(p.step().reduce(vec![tag.clone()], vec![(Count, None)]), read)
@@ -738,7 +748,10 @@ async fn reducers_skip_absent_values_and_keep_their_rows_and_groups() {
         assert!(groups.contains(&json!(["4", "1"])) && groups.contains(&json!(["5", "1"])));
         let missing = Thing::get(ty("person"), attr("code"), Value::literal(super::text("missing").unwrap()));
         let write = p.set(vec![(type_bridge_contract::schema::OwnsFactId::new(ty("party"), attr("name")).unwrap(), Value::literal(super::text("updated").unwrap()))]);
-        assert_eq!(r.run(tags(write.clone()), TransactionKind::Write).await.unwrap_err(), "non_scalar_order_field");
+        assert_eq!(
+            r.run(tags(write.clone()), TransactionKind::Write).await.unwrap()["rows"],
+            json!([["5", "9"]])
+        );
         let answer = write.reduce(vec![], vec![(Count, None), (Sum, Some(missing.field(attr("score"))))]);
         // The missing person is matched after the write, as TypeQL runs it:
         // no row is left to count, and every name was still written.
@@ -1690,21 +1703,19 @@ async fn step_two_independent_iid_pins_select_and_write() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
-async fn step_select_needs_a_required_thing() {
+async fn step_select_of_optional_columns_answers_the_rows_of_its_try() {
     use type_bridge_contract::query_steps::Value;
     each_route(async |r| {
+        // Only optional columns: the `try` makes the rows, as `match try {
+        // $p isa! person; }; select $p;` answers A and B (C is an employee).
         let person = Thing::exact(ty("person"));
         let optional = Column::Optional(person.clone());
         for columns in [
             vec![optional.clone()],
             vec![Column::Value(person.field(attr("code"))), optional],
         ] {
-            assert_eq!(
-                r.run(select(columns), TransactionKind::Read)
-                    .await
-                    .unwrap_err(),
-                "query_plan_step_required_thing"
-            );
+            let answer = r.run(select(columns), TransactionKind::Read).await.unwrap();
+            assert_eq!(answer["rows"].as_array().unwrap().len(), 2, "{answer}");
         }
         for (key, expected) in [("B", json!([["1"]])), ("NOPE", json!([]))] {
             let pin = Thing::get(

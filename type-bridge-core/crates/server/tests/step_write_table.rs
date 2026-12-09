@@ -245,12 +245,16 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
             "{shape} by hand"
         );
     }
-    reset(db).await?;
-    for (shape, step, code) in [
+    // A multi-valued field binds one row per value and a write's exists
+    // is its count above zero; TypeDB runs each shape (verdicts H05, H07
+    // on 3.16), so each builds.
+    let sorted = other
+        .step()
+        .sort(vec![(other.field(attr("tag")), OrderDirection::Ascending)]);
+    for (shape, step) in [
         (
             "multi-valued",
             receipt(&p, None, Some(p.field(attr("tag")))),
-            "query_plan_step_write_multiplies",
         ),
         (
             "set-from-multi-valued-field",
@@ -258,33 +262,21 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
                 field("person", "status"),
                 get("person", "A").field(attr("tag")),
             )]),
-            "query_plan_step_write_multiplies",
         ),
         (
             "multi-valued-sort",
             set.clone()
                 .sort(vec![(other.field(attr("tag")), OrderDirection::Ascending)]),
-            "query_plan_step_write_multiplies",
         ),
-        // The plan format has no exists answer for a write.
-        ("exists", set.exists(), "query_plan_builder_write_operation"),
+        ("exists", set.clone().exists()),
+        ("multi-valued-read-sort", sorted.clone()),
+        ("multi-valued-read-sort-count", sorted.count()),
     ] {
-        let diagnostic = build(step).err().expect(shape);
-        assert_eq!(diagnostic.code().as_str(), code, "{shape}");
+        build(step).expect(shape);
     }
-    let sorted = other
-        .step()
-        .sort(vec![(other.field(attr("tag")), OrderDirection::Ascending)]);
-    for step in [sorted.clone(), sorted.count()] {
-        assert_eq!(
-            build(step)
-                .err()
-                .expect("multi-valued sort")
-                .code()
-                .as_str(),
-            "non_scalar_order_field"
-        );
-    }
+    // TypeDB cannot answer a thing after the delete of it in one pipeline
+    // (`REP18`, `FER5`, verdict H06), and the snapshot's capture would run
+    // the write prefix twice.
     let deleted = build(plan(&[set.clone(), other.delete()]))
         .err()
         .expect("a deletion snapshot requires a read-only prefix");

@@ -39,13 +39,12 @@ use std::sync::Arc;
 #[path = "query_plan_canonical.rs"]
 mod canonical;
 
-/// How a step uses a field when checking its cardinality.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// How a step's answer reads a value: a group key is bound with `has`,
+/// any other value in a `try`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FieldRead {
-    Required,
     GroupKey,
-    Scalar,
-    Reducer,
+    Value,
 }
 
 /// The binding and field receiving a caller value. Use `"key"` for a
@@ -109,7 +108,7 @@ pub struct PlanBuilder {
     step_keys: BTreeSet<OwnsFactId>,
     step_sort: bool,
     // Two row variables can read the same ownership independently.
-    step_fields: BTreeSet<(OwnsFactId, FieldRead, usize)>,
+    step_fields: BTreeSet<OwnsFactId>,
     step_condition_count: usize,
     // Positions of step answer reads, before canonicalization.
     step_reads: Vec<(Option<usize>, usize)>,
@@ -783,6 +782,13 @@ impl PlanBuilder {
         binding
     }
 
+    /// Bind an assigned expression named from `stem`, with a collision
+    /// suffix.
+    pub(crate) fn let_fresh(&mut self, stem: &str, expr: Expr) -> BindingId {
+        let name = self.derived_name(stem);
+        self.let_(&name, expr)
+    }
+
     /// Bind an assigned expression using the shared site naming rule.
     pub fn let_value(&mut self, site: Site, expr: Expr) -> BindingId {
         let Some(name) = self.site_name(&site) else {
@@ -837,8 +843,8 @@ impl PlanBuilder {
         }
     }
 
-    pub(crate) fn step_field(&mut self, field: OwnsFactId, usage: FieldRead, owner: usize) {
-        self.step_fields.insert((field, usage, owner));
+    pub(crate) fn step_field(&mut self, field: OwnsFactId) {
+        self.step_fields.insert(field);
     }
 
     pub(crate) fn end_step_conditions(&mut self) {
@@ -912,34 +918,17 @@ impl PlanBuilder {
                     })
                 })
         };
-        let mut multi_group_fields = 0;
-        for (field, usage, _) in &self.step_fields {
-            let (_, maximum) = index
+        // A multi-valued field binds one row per value, as TypeQL's `has`
+        // does, wherever a step reads it.
+        for field in &self.step_fields {
+            if index
                 .type_ownership_bounds(field.owner(), field.attribute(), &profile)
-                .ok_or_else(|| {
-                    builder_error(
-                        ErrorCode::QUERY_PLAN_UNDECLARED_OWNS,
-                        ErrorCode::QUERY_PLAN_UNDECLARED_OWNS.message(),
-                    )
-                })?;
-            if maximum.is_some_and(|n| n <= 1) {
-                continue;
-            }
-            if *usage == FieldRead::GroupKey {
-                multi_group_fields += 1;
-                if multi_group_fields > 1 {
-                    return Err(builder_error(
-                        ErrorCode::NON_SCALAR_ORDER_FIELD,
-                        "a reduce may group by one multi-valued field",
-                    ));
-                }
-            } else {
-                let code = if self.writes() && *usage != FieldRead::Reducer {
-                    ErrorCode::QUERY_PLAN_STEP_WRITE_MULTIPLIES
-                } else {
-                    ErrorCode::NON_SCALAR_ORDER_FIELD
-                };
-                return Err(builder_error(code, code.message()));
+                .is_none()
+            {
+                return Err(builder_error(
+                    ErrorCode::QUERY_PLAN_UNDECLARED_OWNS,
+                    ErrorCode::QUERY_PLAN_UNDECLARED_OWNS.message(),
+                ));
             }
         }
         // Resolve only the scopes the step recorded for its answer.

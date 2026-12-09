@@ -780,10 +780,6 @@ def test_composed_steps_report_invalid_scopes(generated: ModuleType) -> None:
         (lambda: m.collect(purchases.limit(1)), "step_scoped_column_window"),
         (lambda: m.select(items, m.Meter.all()).explain(), "query_plan_disconnected"),
         (
-            lambda: m.select(items.set(stock=0), m.collect(purchases)).explain(),
-            "query_plan_step_collect_write",
-        ),
-        (
             lambda: m.select(items, m.collect(purchases), m.collect(purchases)).explain(),
             "query_plan_step_collect_scope",
         ),

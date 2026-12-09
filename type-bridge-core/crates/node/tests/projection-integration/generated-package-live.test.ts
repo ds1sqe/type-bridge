@@ -2799,8 +2799,10 @@ test("generated step models hydrate concrete subtypes and role players directly 
       assert.equal(JSON.parse(JSON.stringify(vendor)).title.value, "supplier");
       assert.ok(await target.read(binding.where(Chief.tag.eq("y"), binding.tag.isPresent()).exists()));
       assert.equal(await target.read(Vendor.get(`${route}-vendor`).where(Vendor.tag.isPresent()).exists()), false);
-      await assert.rejects(target.write(binding.set({ title: binding.tag })), { code: "query_plan_step_write_multiplies" });
-      assert.equal((await target.read(binding.one())).title.value, "old");
+      // Each tag is a row, as TypeDB's `has tag $t` binds them: the set runs
+      // once per tag, answers the chief twice and leaves one tag as the title.
+      assert.equal((await target.write(binding.set({ title: binding.tag }))).length, 2);
+      assert.ok(["x", "y"].includes((await target.read(binding.one())).title.value));
       for (const values of [{}, { nick: undefined }]) {
         const emptySet = binding.set(values);
         assert.deepEqual(await target.write(emptySet), [chief]);
@@ -2852,9 +2854,10 @@ test("generated step models hydrate concrete subtypes and role players directly 
       assert.equal(sibling.nick, null);
       assert.deepEqual(sibling.tag, []);
 
-      await t.test(`${route} refuses a multi-valued sort key`, async () => {
+      await t.test(`${route} sorts by a multi-valued key one row per value`, async () => {
         const chiefs = Chief.where(Chief.code.startsWith(route));
-        await assert.rejects(target.read(chiefs.sort(chiefs.tag)), { code: "non_scalar_order_field" });
+        const tags = (await target.read(chiefs)).reduce((n: number, c: any) => n + c.tag.length, 0);
+        assert.equal((await target.read(chiefs.sort(chiefs.tag))).length, tags);
       });
       // A sort binds its key as TypeQL's `has`: the sibling has no nick.
       for (const [order, key] of [["asc", parties.nick], ["desc", parties.nick.desc()]] as const) {

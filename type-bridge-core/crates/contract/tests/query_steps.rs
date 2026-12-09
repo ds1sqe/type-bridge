@@ -471,6 +471,20 @@ fn the_last_step_decides_the_result() {
             returns: WriteReturns::Matched
         }
     );
+    // Its exists is whether it ran on any row: the same count, above zero,
+    // as TypeDB 3.16 answers `update ...; reduce $n = count;` (3 for three
+    // priced items).
+    let ran = restock.exists().record().unwrap();
+    assert_eq!(ran.result, StepResult::Exists);
+    assert_eq!(
+        ran.builder
+            .build(&schema(), semantics())
+            .unwrap()
+            .operation(),
+        Operation::Write {
+            returns: WriteReturns::Matched
+        }
+    );
 
     // An insert of literals answers its rows like any statement (one row
     // here); only `one()` narrows it. One that reads a matched thing
@@ -899,7 +913,7 @@ fn computed_sort_and_reducer_inputs_keep_nullable_fields() {
 }
 
 #[test]
-fn a_reduce_can_group_by_one_multi_valued_field() {
+fn a_reduce_can_group_by_multi_valued_fields() {
     use type_bridge_contract::value::Cardinality;
     let mut facts = schema_facts();
     for name in ["price", "stock"] {
@@ -929,12 +943,9 @@ fn a_reduce_can_group_by_one_multi_valued_field() {
             .build(&declared, semantics())
     };
     build_groups(&["price", "item-id"]).unwrap();
-    let err = build_groups(&["price", "stock"]).unwrap_err();
-    assert_eq!(err.code().as_str(), "non_scalar_order_field");
-    assert_eq!(
-        err.message(),
-        "a reduce may group by one multi-valued field"
-    );
+    // Two multi-valued keys group every pair of values, as TypeDB 3.16
+    // answers `reduce $n = count groupby $t, $u;` over two tags.
+    build_groups(&["price", "stock"]).unwrap();
 }
 
 #[test]
@@ -1204,13 +1215,58 @@ fn a_thing_read_only_inside_not_is_matched_there() {
     assert_eq!(purchase.0, 1, "inside the not");
 }
 
+/// A constant read as a value is bound with `let`, as TypeQL's `match $i
+/// isa item; let $v = 1; select $i, $v;` does (TypeDB 3.16 answers every
+/// item beside 1): a selected column, a sort key, a group key and a
+/// reducer input alike, computed from constants or not. The same handle
+/// read twice is one `let`.
 #[test]
-fn a_value_that_reads_no_thing_is_refused() {
-    let constant = select(vec![
-        Column::Model(Thing::exact(entity("account"))),
-        Column::Value(long(1)),
-    ]);
-    assert_eq!(refusal(&constant), "query_plan_step_value_unbound");
+fn a_constant_value_is_bound_with_let() {
+    use type_bridge_contract::query_plan::Pattern;
+    let account = Thing::exact(entity("account"));
+    let lets = |plan: &QueryPlan| {
+        plan.pipeline()
+            .iter()
+            .filter_map(|stage| match stage {
+                Stage::Match { patterns } => Some(patterns),
+                _ => None,
+            })
+            .flatten()
+            .filter(|pattern| {
+                matches!(pattern, Pattern::Let { expr, .. } if !matches!(expr, Expr::Iid { .. }))
+            })
+            .count()
+    };
+    let one = long(1);
+    let three = Value::arith(ArithOp::Add, long(1), long(2));
+    let steps = [
+        select(vec![
+            Column::Model(account.clone()),
+            Column::Value(one.clone()),
+        ]),
+        select(vec![
+            Column::Model(account.clone()),
+            Column::Value(three.clone()),
+        ]),
+        account
+            .step()
+            .sort(vec![(one.clone(), OrderDirection::Ascending)]),
+        account
+            .step()
+            .reduce(vec![one.clone()], vec![(Reducer::Count, None)]),
+        account
+            .step()
+            .reduce(vec![], vec![(Reducer::Sum, Some(three))]),
+    ];
+    for step in &steps {
+        assert_eq!(lets(&build(step)), 1, "{step:?}");
+    }
+    let twice = select(vec![
+        Column::Model(account.clone()),
+        Column::Value(one.clone()),
+    ])
+    .sort(vec![(one, OrderDirection::Ascending)]);
+    assert_eq!(lets(&build(&twice)), 1);
 }
 
 fn has_attribute(plan: &QueryPlan, name: &str) -> bool {
@@ -1615,9 +1671,14 @@ fn optional_and_collected_columns_before_another_step_keep_the_rows() {
     assert_eq!(stage_kinds(&counted), ["match", "select", "distinct"]);
     assert_eq!(stage_bindings(&counted.pipeline()[1]).len(), 1);
     assert!(!links_role(&counted, "buyer"));
-    // Nothing else makes rows: refused as before.
+    // With nothing else, the `try` alone makes one row, as `match try {
+    // $p isa purchase; }; select $p;` does: counted after a `distinct`
+    // stage, a statement of one stage.
     let only = select(vec![Column::Optional(Thing::exact(purchase_type()))]);
-    assert_eq!(refusal(&only.count()), "query_plan_step_required_thing");
+    assert_eq!(
+        stage_kinds(&build(&only.distinct().count())),
+        ["match", "select", "distinct"]
+    );
 }
 
 /// Two sorts on an optional column's thing read both keys in its `try`,
@@ -1844,12 +1905,23 @@ fn a_collected_thing_is_read_only_by_its_column() {
         Column::Collect(purchase.clone()),
     ]);
     assert_eq!(refusal(&twice), "query_plan_step_collect_scope");
-    // In a plan that writes.
-    let written = plan(&[
+}
+
+/// A plan that writes collects after its write, as TypeDB 3.16 answers
+/// `match $a isa account, has code "a2"; update $a has balance == 21; match
+/// try { $o isa order, links (buyer: $a); }; select $a, $o; distinct;`
+/// (a2 beside each of its two orders).
+#[test]
+fn a_write_collects_the_things_its_rows_join_after_it() {
+    let (account, purchase) = account_purchases();
+    let written = build(&plan(&[
         account.set(vec![(owns(entity("account"), "balance"), long(0))]),
         select(vec![Column::Model(account), Column::Collect(purchase)]),
-    ]);
-    assert_eq!(refusal(&written), "query_plan_step_collect_write");
+    ]));
+    assert_eq!(
+        stage_kinds(&written),
+        ["match", "update", "match", "select", "distinct"]
+    );
 }
 
 #[test]
@@ -1912,39 +1984,41 @@ fn two_collected_columns_join_the_rows_own_thing() {
     assert_eq!(refusal(&twice), "query_plan_step_collect_scope");
 }
 
+/// A select of only optional, collected or thingless columns answers one
+/// row, as TypeDB 3.16 does for `match try { $i isa item, has code "nope";
+/// }; select $i;` (one row, `$i` absent) and `match let $v = 1; select
+/// $v;` (one row, 1): the library adds no thing to make rows.
 #[test]
-fn a_select_requires_a_thing_outside_its_optional_and_collected_columns() {
+fn a_select_without_a_required_thing_answers_the_rows_its_try_makes() {
     let p = Thing::exact(entity("account"));
     let other = Thing::exact(entity("item"));
     let opt = Column::Optional(p.clone());
     let score = Column::Value(p.field(attribute("score")));
     let collect = Column::Collect(other.clone());
-    let top = Column::Value(Value::function(
-        type_bridge_contract::id::FunctionId::new("top-score").unwrap(),
-        vec![],
-    ));
     for columns in [
         vec![opt.clone()],
         vec![opt.clone(), collect.clone()],
         vec![opt.clone(), score.clone()],
         vec![score, opt.clone()],
         vec![opt.clone(), Column::Optional(other)],
-        vec![collect, top.clone()],
-        vec![opt.clone(), top.clone()],
-        vec![top],
+        vec![collect, Column::Value(long(1))],
         vec![Column::Value(long(1))],
     ] {
-        assert_eq!(refusal(&select(columns)), "query_plan_step_required_thing");
+        build(&select(columns));
     }
-    build(&plan(&[p.step(), select(vec![opt.clone()])]));
-    let pin = Thing::get(
-        entity("account"),
-        attribute("id"),
-        Value::literal(text("A")),
-    );
-    let field = Column::Value(pin.field(attribute("score")));
-    build(&select(vec![field.clone()]));
-    build(&select(vec![opt, field]));
+    let leading = |plan: &QueryPlan| match &plan.pipeline()[0] {
+        Stage::Match { patterns } => patterns.clone(),
+        _ => panic!("a leading match"),
+    };
+    use type_bridge_contract::query_plan::Pattern;
+    assert!(matches!(
+        leading(&build(&select(vec![opt]))).as_slice(),
+        [Pattern::Read(QueryPattern::Try { .. })]
+    ));
+    assert!(matches!(
+        leading(&build(&select(vec![Column::Value(long(1))]))).as_slice(),
+        [Pattern::Let { .. }]
+    ));
 }
 
 #[test]
@@ -1956,8 +2030,15 @@ fn an_optional_model_orders_by_its_optional_iid_and_keeps_its_window() {
     let id = purchase.field(attribute("purchase-id"));
     let optional_only = select(vec![Column::Optional(purchase.clone())])
         .sort(vec![(id.clone(), OrderDirection::Ascending)]);
-    // The account mentioned only inside the optional purchase is matched inside its try.
-    assert_eq!(refusal(&optional_only), "query_plan_step_required_thing");
+    // The account mentioned only inside the optional purchase is matched
+    // inside its try, with the sort key.
+    let only = build(&optional_only);
+    assert_eq!(stage_kinds(&only), ["match", "sort", "limit"]);
+    assert!(
+        patterns(&only)
+            .iter()
+            .all(|(depth, pattern)| *depth > 0 || matches!(pattern, QueryPattern::Try { .. }))
+    );
     let read = select(vec![
         Column::Model(account.clone()),
         Column::Optional(purchase.clone()),

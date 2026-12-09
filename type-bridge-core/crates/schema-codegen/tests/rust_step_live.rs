@@ -392,9 +392,9 @@ async fn main() -> type_bridge::Result<()> {
                 assert_eq!(rows, [(DocumentFamily::Letter(letter), None)]);
             }
             Some("function-only") => {
-                let error = select((top_score(),)).explain().expect_err("a required thing supplies the rows");
-                assert_ne!(error.code().as_str(), "query_plan_unordered_truncation");
-                assert!(error.message().contains("required"), "{error}");
+                // Nothing else makes rows: `match try { let $v =
+                // top_score(); }; select $v;` answers one row.
+                assert_eq!(db.read(select((top_score(),))).await?.len(), 1);
             }
             Some("function-field") => {
                 db.write(Letter::insert("a").score(10)).await?;
@@ -411,8 +411,10 @@ async fn main() -> type_bridge::Result<()> {
                 assert_eq!(db.read(Person::all().sort(Person::BALANCE)).await?.len(), 1);
             }
             Some("multiple-sort") => {
-                let error = Person::all().sort(Person::TAG).explain().expect_err("tag is multi-valued");
-                assert_eq!(error.code().as_str(), "non_scalar_order_field");
+                // A multi-valued sort key binds one row per value, as
+                // TypeQL's `has`: p1's two tags are two rows.
+                db.write(Person::insert("p1", ["t1", "t2"])).await?;
+                assert_eq!(db.read(Person::all().sort(Person::TAG)).await?.len(), 2);
             }
             None => run(&db).await?,
             other => panic!("unknown case {other:?}"),
@@ -522,8 +524,8 @@ fn missing_function_value_keeps_its_row() {
 }
 
 #[test]
-#[ignore = "pins a refusal the typed pipeline removes"]
-fn select_only_a_function_waiting_on_12_2d() {
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+fn a_select_of_only_a_function_answers_one_row() {
     run_consumer(&["function-only"]);
 }
 
@@ -547,7 +549,7 @@ fn a_sort_drops_a_person_without_its_key() {
 
 #[test]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
-fn multiple_sort() {
+fn a_multi_valued_sort_key_answers_one_row_per_value() {
     run_consumer(&["multiple-sort"]);
 }
 

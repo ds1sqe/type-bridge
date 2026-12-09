@@ -247,13 +247,9 @@ fn build_decisions_match_the_oracle() {
             .map(|(_, code)| *code)
             .collect::<BTreeSet<_>>(),
         BTreeSet::from([
-            "non_scalar_order_field",
-            "query_plan_builder_write_operation",
             "query_plan_fetch_delete_prefix",
             "query_plan_fetch_not_last",
             "query_plan_step_get_non_key",
-            "query_plan_step_required_thing",
-            "query_plan_step_write_multiplies",
             "query_plan_undeclared_owns",
         ])
     );

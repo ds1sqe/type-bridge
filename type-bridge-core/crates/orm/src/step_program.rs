@@ -487,7 +487,7 @@ pub struct StagedStep {
 pub enum StepOutcome {
     /// A count: of a read's rows, or of the rows a write wrote.
     Count(u64),
-    /// Whether a read matched.
+    /// Whether a read matched, or a write ran on any row.
     Exists(bool),
     /// Rows of values: reductions and value selections.
     Values(Arc<PlanAnswer>),
@@ -578,6 +578,12 @@ fn checked(
     default_window: bool,
     outcome: StepOutcome,
 ) -> Result<StepOutcome, Diagnostic> {
+    // A write's exists is its count of rows above zero, as TypeQL answers
+    // `update ...; reduce $n = count;`.
+    let outcome = match (result, outcome) {
+        (StepResult::Exists, StepOutcome::Count(rows)) => StepOutcome::Exists(rows > 0),
+        (_, outcome) => outcome,
+    };
     let rows = match &outcome {
         StepOutcome::Values(answer) => match answer.as_ref() {
             PlanAnswer::Rows(rows) => Some(rows.len()),
