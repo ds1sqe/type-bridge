@@ -331,14 +331,29 @@ def _player(value: object) -> _Bound:
 
 
 def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
-    model: type[M], values: dict[str, object], *rows: list[M], put: bool
+    model: type[M],
+    values: dict[str, object],
+    *rows: list[M] | M,
+    put: bool,
+    bulk: bool = False,
 ) -> Plan[list[M]]:
-    """Build a keyword write or one standalone statement over authored rows."""
+    """Build a keyword write, a write of one whole model, or one standalone
+    statement over authored rows."""
     scope = _CreateScope(model)
     if rows:
         if len(rows) != 1 or values:
-            raise TypeError("a bulk write takes one positional list of models")
-        return Plan[list[M]](scope, model.__tb_registry__.bulk_step(model, rows[0], put))
+            raise TypeError("a write takes named fields, one model or one list of models")
+        row = rows[0]
+        if isinstance(row, list):
+            if not bulk:
+                raise TypeError(
+                    f"{model.__name__} has a many-valued field: write its rows one by one"
+                )
+            return Plan[list[M]](scope, model.__tb_registry__.bulk_step(model, row, put))
+        if type(row) is not model:
+            raise TypeError(f"{model.__name__} writes a whole model of its own type only")
+        # A loaded or read model writes the fields it holds, as if they were named.
+        values = {name: value for name, value in vars(row).items() if value is not None}
     fields: list[tuple[str, _StepValue]] = []
     players: list[tuple[str, _StepThing]] = []
     for name, info in model.model_fields.items():

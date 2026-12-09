@@ -719,10 +719,14 @@ impl Module<'_> {
             self.use_name(attr);
         }
         if m.create().enabled() {
+            let whole = m.id().kind() == TypeKind::Entity;
             let parent_write = parent.filter(|p| p.create().enabled());
             let override_hint = if restores_exact {
                 "  # pyright: ignore[reportIncompatibleVariableOverride]"
-            } else if parent_write.is_some_and(|p| !self.stub || bulk || narrows_write(m, p)) {
+            } else if parent_write.is_some_and(|p| {
+                // An entity's overloads name its own model, not its parent's.
+                !self.stub || whole || narrows_write(m, p)
+            }) {
                 "  # pyright: ignore[reportIncompatibleMethodOverride]"
             } else {
                 ""
@@ -736,7 +740,11 @@ impl Module<'_> {
                     }
                 };
                 if bulk {
-                    model.push_str("    @_overload\n    @classmethod\n    def insert(cls, rows: list[_Self], /) -> _s.Plan[list[_Self]]: ...\n    @_overload\n");
+                    model.push_str("    @_overload\n    @classmethod\n    def insert(cls, rows: list[_Self], /) -> _s.Plan[list[_Self]]: ...\n");
+                }
+                if whole {
+                    // A loaded or read entity writes every field it holds.
+                    model.push_str("    @_overload\n    @classmethod\n    def insert(cls, model: _Self, /) -> _s.WriteRows[_Self]: ...\n    @_overload\n");
                 }
                 model.push_str("    @classmethod\n");
                 writeln!(
@@ -759,7 +767,9 @@ impl Module<'_> {
                 // Otherwise the inherited classmethods already dispatch on cls.
                 for (verb, put) in [("insert", "False"), ("put", "True")] {
                     let (params, args) = if bulk {
-                        ("*rows: list[_Self], ", ", *rows")
+                        ("*rows: list[_Self] | _Self, ", ", *rows, bulk=True")
+                    } else if whole {
+                        ("*rows: _Self, ", ", *rows")
                     } else {
                         ("", "")
                     };

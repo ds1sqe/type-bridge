@@ -1,6 +1,24 @@
 //! Model registry and hydration layouts for the generated Pydantic model family.
 use super::*;
 
+impl ModelRegistry {
+    fn attribute_tag(
+        &self,
+        py: Python<'_>,
+        model: &Py<PyType>,
+    ) -> PyResult<type_bridge_contract::value::ValueTypeTag> {
+        let package = &self.codec.package;
+        let id = package.model_id_for_class(py, model)?;
+        package
+            .projection
+            .projection()
+            .models()
+            .get(&id)
+            .and_then(|model| model.declaration().value_type())
+            .ok_or_else(|| py_type_error("expected an exact attribute class"))
+    }
+}
+
 /// Kept separate from the manager registry: the latter requires callback-free
 /// plain slots when publishing the result of a committed batch.
 #[pyclass(name = "_ModelRegistry", frozen)]
@@ -87,6 +105,52 @@ impl ModelRegistry {
             domain,
             value,
         )
+    }
+
+    /// Read one value of an attribute from the JSON `fetch` prints for it,
+    /// through the core's value codec; answers the scalar the class stores.
+    fn attribute_from_json(
+        &self,
+        py: Python<'_>,
+        model: Py<PyType>,
+        json: String,
+    ) -> PyResult<Py<PyAny>> {
+        let tag = self.attribute_tag(py, &model)?;
+        let raw = serde_json::value::RawValue::from_string(json)
+            .map_err(|_| py_value_error("attribute JSON is not one JSON value"))?;
+        let value =
+            type_bridge_schema_compat::parse_json_value(tag, &raw).map_err(py_diagnostic)?;
+        if let Some(text) = canonical_temporal_text(&value) {
+            return Ok(PyString::new(py, &text).into_any().unbind());
+        }
+        let scalar = match value {
+            CanonicalValue::String(value) => AttributeValue::String(value.as_str().to_owned()),
+            CanonicalValue::Long(value) => AttributeValue::Long(value),
+            CanonicalValue::Double(value) => AttributeValue::Double(value.get()),
+            CanonicalValue::Boolean(value) => AttributeValue::Boolean(value),
+            CanonicalValue::Decimal(value) => AttributeValue::Decimal(value.as_str().to_owned()),
+            _ => unreachable!("temporal values answer their text above"),
+        };
+        attribute_value_to_py(py, &scalar, None)
+    }
+
+    /// Print one value of an attribute as the JSON `fetch` prints for it.
+    fn attribute_to_json(
+        &self,
+        py: Python<'_>,
+        model: Py<PyType>,
+        value: Bound<'_, PyAny>,
+    ) -> PyResult<String> {
+        let (_, domain) = self.codec.attribute_domain(py, model.bind(py))?;
+        let value = canonical_attribute_value_from_py(
+            py,
+            &value,
+            domain,
+            self.codec.package.named_zone_marker.as_ref(),
+        )?;
+        Ok(type_bridge_schema_compat::print_json_value(
+            &canonical_struct_scalar(value)?,
+        ))
     }
 
     fn validate_member_cardinality(

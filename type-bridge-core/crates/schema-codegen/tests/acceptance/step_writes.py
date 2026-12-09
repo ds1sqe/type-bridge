@@ -49,6 +49,9 @@ def check_writes(value: int | mv.Integer, wire: bytes) -> None:
     assert_type(KeyedMeter.insert([KeyedMeter(stock=2)]), steps.Plan[list[KeyedMeter]])
     assert_type(KeyedMeter.put([]), steps.Plan[list[KeyedMeter]])
     loaded = Item(sku="L", stock=1)
+    # A loaded or read entity is written whole.
+    assert_type(Item.put(loaded), steps.WriteRows[Item])
+    assert_type(KeyedMeter.insert(KeyedMeter(stock=2)), steps.WriteRows[KeyedMeter])
     assert_type(Item.put(sku="B", stock=loaded.stock), steps.WriteRows[Item])
     assert_type(Item.put(sku="B", stock=loaded.stock.value), steps.WriteRows[Item])
     assert_type(Item.put(sku="B", stock=Item.all().stock), steps.WriteRows[Item])
@@ -74,8 +77,8 @@ def check_writes(value: int | mv.Integer, wire: bytes) -> None:
 def rejected(wire: bytes) -> None:
     Item.insert(sku="A")  # E: insert_required:reportCallIssue
     Item.put(sku="A", stock="bad")  # E: put_domain:reportArgumentType
-    Item.insert([Item(sku="A", stock=1)])  # E: multi_field_bulk:reportCallIssue
-    KeyedMeter.put([Item(sku="A", stock=1)])  # E: bulk_model:reportArgumentType
+    Item.insert([Item(sku="A", stock=1)])  # E: multi_field_bulk:reportArgumentType
+    KeyedMeter.put([Item(sku="A", stock=1)])  # E: bulk_model:reportCallIssue,reportArgumentType
     Item.all().set(sku="other")  # E: key_update:reportCallIssue
     Item.all().set(stock=None)  # E: required_field_clear:reportArgumentType
     Purchase.insert(product=Sample.all())  # E: insert_player:reportArgumentType

@@ -54,11 +54,34 @@ Constructors accept raw scalars or their generated attribute classes.
 Optional fields default to `None` and collection fields accept lists.
 Relation fields accept their projected player classes. On a class, a field
 such as `Item.stock` is a schema token. On an instance it is the stored
-nominal attribute. JSON uses decimal text and canonical temporal strings
-to preserve nanoseconds, zone names and duration months. Pass a `timedelta`
+nominal attribute. JSON spells each value as TypeDB's `fetch` prints it
+(`"1.25dec"` for a decimal, temporal text that keeps nanoseconds, zone
+names and duration months), read and printed by the core. Pass a `timedelta`
 for a duration input. For canonical text such as `"P1M"`, use
 `pydantic.TypeAdapter(Span).validate_python("P1M")`, where `Span` is
 your generated duration attribute.
+
+A model also travels as the object TypeDB's `fetch { $x.* }` prints: a
+field answers to its attribute's label (`in-stock`) beside its Python name
+(`in_stock`), and `model_dump_json(by_alias=True)` prints the labels.
+`model_validate_json` reads `fetch`'s text and checks every rule the schema
+declares, raising a broken document's core code (for example
+`regex_constraint_violation`). `insert` and `put` take one entity model,
+loaded or read, and write every field it holds:
+
+```python
+# A supplier's feed for item I1.
+feed = '{"price":3,"sku":"I1","stock":5}'
+(i1,) = db.write(Item.put(Item.model_validate_json(feed)))
+# Printed with the labels, the stored item is the feed again.
+assert i1.model_dump_json(by_alias=True) == feed
+# A read model is written again without naming its fields.
+same = db.write(Item.put(i1))
+```
+
+An empty field prints as `null` or `[]`, where `fetch` leaves it out; both
+load back the same. Role players are not read from or printed to JSON yet:
+relations keep their named inserts.
 
 Use `encode_create()` to serialize an authored entity or relation. To restore a
 loaded model with its IID and projected players, use `encode_snapshot()` and

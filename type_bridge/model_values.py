@@ -3,21 +3,22 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as DecimalValue
-from decimal import InvalidOperation
 from typing import ClassVar, Self, Unpack, cast
 
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Field,
     GetCoreSchemaHandler,
     PrivateAttr,
     model_validator,
 )
 from pydantic.fields import FieldInfo
-from pydantic_core import core_schema
+from pydantic_core import PydanticUndefined, core_schema
 from type_bridge_core import (
     Iid,
     _error,
@@ -171,24 +172,21 @@ class Attribute(_Scalar):
             if type(value) is cls:
                 value.runtime_attribute_value()
                 return value
-            if info.mode == "json" and cls._domain == "decimal" and isinstance(value, str):
-                try:
-                    value = DecimalValue(value)
-                except InvalidOperation:
-                    pass  # Let the projection reject malformed decimal text.
+            if info.mode == "json":
+                # JSON holds a value as `fetch` prints it; the core's codec reads it.
+                value = cls.__tb_registry__.attribute_from_json(cls, json.dumps(value))
             return cls(value)
 
         def dump(value: Self, info: core_schema.SerializationInfo) -> object:
+            if info.mode == "json":
+                text = cls.__tb_registry__.attribute_to_json(cls, value._attribute_value)
+                return json.loads(text)
             canonical = value.canonical
             if canonical is not None:
-                if info.mode == "json":
-                    return canonical
                 try:
                     return value.value
                 except ValueError:
                     return canonical
-            if info.mode == "json" and cls._domain == "decimal":
-                return str(value._attribute_value)
             return value._attribute_value
 
         json_schema = {
@@ -335,7 +333,9 @@ class _StepDescriptor[R, W, V, VM]:
 
 
 class Model(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, validate_assignment=True)
+    model_config = ConfigDict(
+        extra="forbid", strict=True, validate_assignment=True, validate_by_name=True
+    )
     __tb_registry__: ClassVar[_ModelRegistry]
     __tb_write_fields__: ClassVar[dict[str, tuple[type[object], str]]] = {}
     __tb_step_members__: ClassVar[dict[str, tuple[str, str, str]]] = {}
@@ -424,6 +424,21 @@ class Model(BaseModel):
                 annotations[name] = player
                 field = FieldInfo()
             field.metadata.append(marker)
+            setattr(cls, name, field)
+        # A field also answers to its attribute's label, the key `fetch` prints.
+        members: dict[str, tuple[str, str, str]] = cls.__dict__.get("__tb_step_members__", {})
+        for name, (_, domain, label) in members.items():
+            if label == name or domain == "role" or name not in annotations:
+                continue
+            current = cls.__dict__.get(name, PydanticUndefined)
+            if not isinstance(current, FieldInfo):
+                current = FieldInfo(default=current)
+            field = (
+                Field(alias=label, default_factory=current.default_factory)
+                if current.default_factory is not None
+                else Field(alias=label, default=current.default)
+            )
+            field.metadata.extend(current.metadata)
             setattr(cls, name, field)
         super().__init_subclass__(**kwargs)
 
