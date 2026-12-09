@@ -1071,6 +1071,65 @@ fn naming_the_deleted_model_again_matches_it_afresh() {
     );
 }
 
+/// A thing a `delete` or a `select` dropped and a later step names again is
+/// matched afresh with its conditions: the condition reads the new thing's
+/// field, not the dropped row's variable. On the shop (Pen 2, Mug 5, Coke
+/// 19), with the dear items those over 3, `plan([dear.delete(),
+/// dear.step()]).count()` lowers to `... delete $item; match $item_2 isa!
+/// item; $item_2 has price $p2; $p2 > 3; ...` and TypeDB answers 0, where
+/// reading the dropped row's price answered 2 (Pen once per deleted row).
+/// After `select([Value(price)])`, setting the dear items' stock leaves
+/// Pen's alone.
+#[test]
+fn a_thing_named_after_its_drop_holds_its_conditions_afresh() {
+    let item = Thing::exact(entity("item"));
+    let price = item.field(attribute("price"));
+    let dear = item.and(price.compare(ValueComparator::Greater, &long(3)));
+    // The comparison in the match after the drop reads a price that match
+    // binds on the item it matches.
+    let reads_its_own_price = |plan: &QueryPlan, after: usize| {
+        let Stage::Match { patterns } = &plan.pipeline()[after] else {
+            panic!("a match after the drop: {:?}", stage_kinds(plan))
+        };
+        let reads: Vec<&QueryPattern> = patterns
+            .iter()
+            .filter_map(|pattern| match pattern {
+                type_bridge_contract::query_plan::Pattern::Read(read) => Some(read),
+                _ => None,
+            })
+            .collect();
+        let matched = reads.iter().find_map(|read| match read {
+            QueryPattern::Isa { binding, .. } => Some(*binding),
+            _ => None,
+        });
+        let bound = reads.iter().find_map(|read| match read {
+            QueryPattern::Has {
+                attribute, owner, ..
+            } if Some(*owner) == matched => Some(*attribute),
+            _ => None,
+        });
+        reads.iter().any(|read| {
+            matches!(read, QueryPattern::Value { left: QueryOperand::Binding { binding }, .. }
+                if Some(*binding) == bound)
+        })
+    };
+    let deleted = build(&plan(&[dear.delete(), dear.step()]).count());
+    assert_eq!(stage_kinds(&deleted), ["match", "delete", "match"]);
+    assert!(reads_its_own_price(&deleted, 2));
+    let selected = build(
+        &plan(&[
+            select(vec![Column::Value(price.clone())]),
+            dear.set(vec![(owns(entity("item"), "stock"), long(0))]),
+        ])
+        .count(),
+    );
+    assert_eq!(
+        stage_kinds(&selected),
+        ["match", "select", "match", "update"]
+    );
+    assert!(reads_its_own_price(&selected, 2));
+}
+
 #[test]
 fn a_step_sort_ends_in_the_things_iid_even_without_a_window() {
     use type_bridge_contract::query_plan::Pattern;

@@ -992,6 +992,8 @@ struct Scope {
     /// Conditions emitted here, by identity, with the thing whose
     /// conditions they are.
     conditions: BTreeMap<usize, usize>,
+    /// Handles first read here; a `not` or `or` keeps them to itself.
+    operands: Vec<usize>,
     local: bool,
 }
 
@@ -1001,11 +1003,15 @@ struct Flatten {
     keyed: BTreeSet<usize>,
     /// Operands reusable in the current match, keyed by value identity.
     operands: BTreeMap<usize, QueryOperand>,
+    /// Things a `select` or `delete` dropped: named again, each is
+    /// matched afresh, and its conditions read their handles afresh.
+    dropped: BTreeSet<usize>,
     /// The leading match first; the innermost nested scope last.
     scopes: Vec<Scope>,
-    /// Inside a condition every field read is a fresh binding, as typed
-    /// reads record a predicate: two comparisons of a multi-valued
-    /// attribute are about two values.
+    /// Inside a condition a handle first read is bound with its own
+    /// `has`, not shared with another handle of the same field: two
+    /// handles of a multi-valued field are two of its values, and one
+    /// handle compared twice is one value.
     fresh: bool,
     /// Optional columns' things matched inside their `try`.
     in_try: BTreeSet<usize>,
@@ -1173,6 +1179,26 @@ fn iid_literal<'a>(iid: &'a Value, other: &'a Value) -> Option<(&'a Thing, &'a s
     }
 }
 
+/// Forget the bindings of `value` and the values it is computed from.
+fn forget(operands: &mut BTreeMap<usize, QueryOperand>, value: &Value) {
+    operands.remove(&value_key(value));
+    match value.0.as_ref() {
+        ValueNode::Arith { lhs, rhs, .. } => {
+            forget(operands, lhs);
+            forget(operands, rhs);
+        }
+        ValueNode::Call { args, .. } | ValueNode::Function { args, .. } => {
+            for arg in args {
+                forget(operands, arg);
+            }
+        }
+        ValueNode::Field { .. }
+        | ValueNode::Literal(_)
+        | ValueNode::Iid(_)
+        | ValueNode::Thing(_) => {}
+    }
+}
+
 /// A value's identity, as the operand cache keys it.
 fn value_key(value: &Value) -> usize {
     Arc::as_ptr(&value.0) as *const () as usize
@@ -1185,6 +1211,7 @@ impl Flatten {
             things: BTreeMap::new(),
             keyed: BTreeSet::new(),
             operands: BTreeMap::new(),
+            dropped: BTreeSet::new(),
             scopes: vec![Scope::default()],
             fresh: false,
             in_try: BTreeSet::new(),
@@ -1242,6 +1269,7 @@ impl Flatten {
             .collect();
         self.things.retain(|thing, _| !dropped.contains(thing));
         self.keyed.retain(|thing| !dropped.contains(thing));
+        self.dropped.extend(dropped.iter().copied());
         self.planned.retain(|(thing, _)| !dropped.contains(thing));
         self.refined.retain(|(thing, _)| !dropped.contains(thing));
         let leading = &mut self.scopes[0];
@@ -1412,11 +1440,11 @@ impl Flatten {
 
     /// The operand a value reads: a field, a literal, or a `let` over them.
     fn operand(&mut self, value: &Value) -> Result<QueryOperand, Diagnostic> {
-        let key = Arc::as_ptr(&value.0) as *const () as usize;
-        // One handle is one variable in the leading scope, also when a
-        // condition binds it first.
-        let cached = self.depth() == 0;
-        if cached && let Some(operand) = self.operands.get(&key) {
+        let key = value_key(value);
+        // One handle is one variable, as in TypeQL: bound where it is first
+        // read, and that variable wherever it is read again, inside a
+        // `not`, `any` or `try` too.
+        if let Some(operand) = self.operands.get(&key) {
             return Ok(operand.clone());
         }
         if !matches!(value.0.as_ref(), ValueNode::Literal(_)) {
@@ -1477,10 +1505,22 @@ impl Flatten {
                 }
             }
         };
-        if cached {
-            self.operands.insert(key, operand.clone());
-        }
+        self.keep(value, operand.clone());
         Ok(operand)
+    }
+
+    /// Keep `operand` as the binding of handle `value` in the current
+    /// scope.
+    fn keep(&mut self, value: &Value, operand: QueryOperand) {
+        let key = value_key(value);
+        self.operands.insert(key, operand);
+        if self.depth() > 0 {
+            self.scopes
+                .last_mut()
+                .expect("a nested scope")
+                .operands
+                .push(key);
+        }
     }
 
     fn expr(&mut self, value: &Value) -> Result<Expr, Diagnostic> {
@@ -1526,10 +1566,7 @@ impl Flatten {
         }
         self.open();
         let binding = self.builder.let_fresh("value", Expr::Operand(operand));
-        if self.depth() == 0 {
-            self.operands
-                .insert(value_key(value), QueryOperand::Binding { binding });
-        }
+        self.keep(value, QueryOperand::Binding { binding });
         binding
     }
 
@@ -1571,10 +1608,14 @@ impl Flatten {
     fn clear_scope(&mut self) {
         let scope = self.scopes.last_mut().expect("a nested scope");
         let things = std::mem::take(&mut scope.things);
+        let operands = std::mem::take(&mut scope.operands);
         scope.conditions.clear();
         for thing in things {
             self.things.remove(&thing);
             self.keyed.remove(&thing);
+        }
+        for key in operands {
+            self.operands.remove(&key);
         }
     }
 
@@ -1589,6 +1630,7 @@ impl Flatten {
         {
             outer.things.extend(scope.things);
             outer.conditions.extend(scope.conditions);
+            outer.operands.extend(scope.operands);
         }
         self.builder.end();
     }
@@ -1724,6 +1766,16 @@ impl Flatten {
             return Ok(());
         }
         self.refined.insert(refinement(thing));
+        // A dropped thing matched afresh: its conditions hold for the new
+        // thing, so the handles they read are bound afresh, not as on the
+        // dropped thing's row.
+        if self.dropped.contains(&identity(thing)) {
+            for condition in thing.conditions.iter() {
+                condition.visit_reads(false, &mut |_, _, _| {}, &mut |value, _, _| {
+                    forget(&mut self.operands, value)
+                });
+            }
+        }
         let owner = self.thing(thing)?;
         if let Root::Matched {
             key: Some((attribute, value)),
@@ -2580,7 +2632,7 @@ impl Flatten {
         if self.depth() == 0 {
             self.builder.step_read();
         }
-        self.operands.insert(key, operand.clone());
+        self.keep(value, operand.clone());
         Ok(operand)
     }
 
@@ -2610,7 +2662,7 @@ impl Flatten {
                     let operand = QueryOperand::Binding {
                         binding: self.optional_field(owner, attribute),
                     };
-                    self.operands.insert(value_key(value), operand.clone());
+                    self.keep(value, operand.clone());
                     operand
                 }
                 _ => self.operand(value)?,

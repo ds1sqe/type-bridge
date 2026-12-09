@@ -310,8 +310,12 @@ plan writes all or nothing. Which writes make it race-safe is in
 [Concurrency and conditional writes](concurrency.md). Written models, with
 their players, are read back after the write. To return both updated models,
 end the plan with `select(buyer, item)`. Each row is an `[Account, Item]`
-tuple in that order. After a write, each selected column must be a model
-that the write reads, creates or updates and that still exists.
+tuple in that order. After a write, a selected column can be any model or
+value the rows bind: a thing the write did not touch is matched after the
+write, and a value is the variable the row binds (a field a write read
+keeps what it read; a field first read after the write reads the written
+value). A thing the write deleted cannot be selected, as TypeDB cannot
+answer it after its `delete`.
 
 ## Transactions
 

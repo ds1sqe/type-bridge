@@ -2882,6 +2882,113 @@ async fn step_a_kept_thing_is_not_matched_on_its_conditions_again() {
     .await;
 }
 
+/// One handle is one TypeQL variable, also inside `not` and `any`; two
+/// handles of a multi-valued field are two of its values. B has the tags 1
+/// and 2, C the tag 1. With `t` one handle of the tag: `t == 1` and `t ==
+/// 2` hold for no row; `t == 1` and `not (t == 2)` hold for B's row with
+/// tag 1 and C's (2 rows, as `$p has tag $t; $t == 1; not { $t == 2; };`
+/// answers); `t == 1` and `any(t == 1, t == 2)` for the same two rows. With
+/// a second handle `u`, `t == 1` and `u == 2` hold for B, and `t == 1` and
+/// `not (u == 2)` for C alone, as `not { $p has tag $u; $u == 2; }` does.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn one_handle_is_one_variable_inside_not_and_any() {
+    use type_bridge_contract::{
+        migration_assertion::ValueComparator,
+        query_steps::{Condition, Value},
+        value::CanonicalValue,
+    };
+    each_route(async |r| {
+        r.db.execute_raw(
+            r#"match $b isa person, has code "B"; $c isa person, has code "C";
+            insert $b has tag 1; $b has tag 2; $c has tag 1;"#,
+            TxType::Write,
+        )
+        .await
+        .unwrap();
+        let p = Thing::subtypes(ty("person"));
+        let tag = |n| Value::literal(CanonicalValue::Long(n));
+        let is = |v: &Value, n| v.compare(ValueComparator::Equal, &tag(n));
+        let t = p.field(attr("tag"));
+        let u = p.field(attr("tag"));
+        let count = async |thing: Thing| {
+            r.run(thing.step().count(), TransactionKind::Read)
+                .await
+                .unwrap()["value"]
+                .clone()
+        };
+        let one = p.and(is(&t, 1));
+        assert_eq!(count(one.and(is(&t, 2))).await, 0);
+        assert_eq!(count(one.and(is(&t, 2).not())).await, 2);
+        assert_eq!(
+            count(one.and(Condition::any(vec![is(&t, 1), is(&t, 2)]))).await,
+            2
+        );
+        assert_eq!(count(one.and(is(&u, 2))).await, 1);
+        assert_eq!(count(one.and(is(&u, 2).not())).await, 1);
+    })
+    .await;
+}
+
+/// The dear items are those over 3: Mug 5 and Coke 19. Deleted and then
+/// named again, they are matched afresh with their condition: none is
+/// left, a count of 0, as `... delete $i; match $i2 isa item, has price
+/// $p2; $p2 > 3; reduce $n = count;` answers (reading the deleted row's
+/// price counted Pen twice). After a `select` of every item's price,
+/// setting the dear items' stock to 0 runs on the two dear items for each
+/// of the three rows (6) and leaves Pen's 3.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn a_thing_named_again_after_its_drop_holds_its_conditions() {
+    use type_bridge_contract::{
+        migration_assertion::ValueComparator,
+        query_steps::{Value, plan},
+        schema::OwnsFactId,
+        value::CanonicalValue,
+    };
+    each_route_in(
+        (SHOP_YAML, SHOP_DEFINE),
+        (SHOP_RESET, SHOP_SEED),
+        async |r| {
+            let write = TransactionKind::Write;
+            let item = Thing::exact(ty("item"));
+            let price = item.field(attr("price"));
+            let dear = item.and(price.compare(
+                ValueComparator::Greater,
+                &Value::literal(CanonicalValue::Long(3)),
+            ));
+            let again = plan(&[dear.delete(), dear.step()]).count();
+            assert_eq!(r.run(again, write).await.unwrap()["value"], 0);
+            assert_eq!(
+                super::row_count(r.db, "match $i isa item; select $i;").await,
+                1
+            );
+            r.db.execute_raw(SHOP_RESET, TxType::Write).await.unwrap();
+            r.db.execute_raw(SHOP_SEED, TxType::Write).await.unwrap();
+            let stock = OwnsFactId::new(ty("item"), attr("stock")).unwrap();
+            let zeroed = plan(&[
+                select(vec![Column::Value(price.clone())]),
+                dear.set(vec![(stock, Value::literal(CanonicalValue::Long(0)))]),
+            ])
+            .count();
+            assert_eq!(r.run(zeroed, write).await.unwrap()["value"], 6);
+            assert_eq!(
+                super::row_count(
+                    r.db,
+                    r#"match $i isa item, has name "Pen", has stock 3; select $i;"#
+                )
+                .await,
+                1
+            );
+            assert_eq!(
+                super::row_count(r.db, "match $i isa item, has stock 0; select $i;").await,
+                2
+            );
+        },
+    )
+    .await;
+}
+
 /// The shop's purchase: Coke costs 19 and has 30 in stock; Alice has 10.
 const PURCHASE_YAML: &str = "format: typebridge.schema/v2
 attributes:

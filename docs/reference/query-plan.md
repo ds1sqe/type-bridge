@@ -903,7 +903,13 @@ reduce $PlanCount = count;
 A `Value` handle is one TypeQL variable, bound where it is first read: in
 a condition, a write value, a sort key, an answer column or a reducer.
 The same handle used again in a later step is that binding, not a new
-read, so it keeps what it read before a write. A new handle of the field
+read, so it keeps what it read before a write. Read at the top level and
+again inside `not`, `any` or a `try`, it is the top-level variable; first
+read inside one of them, it is bound there and stays inside. A thing a
+`delete` or a `select` dropped and a later step names again is matched
+afresh with its conditions, and those conditions read their handles on
+the new thing, not on the dropped row: with the dear items those over 3,
+`plan([dear.delete(), dear.step()]).count()` answers 0. A new handle of the field
 (`thing.field(attribute)` called again) first read after a write reads the
 written value. With B's score `s` (1), `plan([b.set(score = s + 10),
 k.set(score = s), c.set(score = b.field(score))])` leaves B at 11, K at 1
@@ -1517,9 +1523,12 @@ beside a collected one is `plan_returning_models_shape`. The fetch stack
 answers the rows as any read and fetches each collected column's members
 beside each row, proved as models of their own.
 
-Each comparison reads its own field binding, as typed reads record a
-predicate, so two comparisons of a multi-valued attribute are about two
-of its values. A thing read only inside `not` or `any` is matched there,
+Two handles of a multi-valued field are two of its values; one handle
+compared twice is one value. B has the tags 1 and 2 and C the tag 1:
+with one handle `t`, `t == 1` and `t == 2` hold for no row, and `t == 1`
+and `not (t == 2)` hold for B's tag-1 row and C's, as `$p has tag $t; $t
+== 1; not { $t == 2; };` does; with a second handle `u`, `t == 1` and
+`u == 2` hold for B, and `t == 1` and `not (u == 2)` for C alone. A thing read only inside `not` or `any` is matched there,
 so "items with no purchase" needs no cross join. Overlapping refinements
 add each condition once.
 
