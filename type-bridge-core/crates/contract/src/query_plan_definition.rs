@@ -1074,12 +1074,15 @@ impl QueryPlan {
     pub fn inputs(&self) -> &[InputColumn] {
         &self.inputs
     }
-    /// The inputs a stage after a `select` reads with no forward the plan
-    /// keeps for them: the lowering forwards each through a `let` in the
-    /// leading match that every `select` keeps.
+    /// The inputs the stages after `stage` read, each once: a `select` at
+    /// `stage` keeps them, named as the given variables.
     #[doc(hidden)]
-    pub fn unforwarded_inputs_after_select(&self) -> Vec<InputColumnId> {
-        unforwarded_after_select(&self.pipeline)
+    pub fn inputs_read_after(&self, stage: usize) -> BTreeSet<InputColumnId> {
+        self.pipeline
+            .iter()
+            .skip(stage + 1)
+            .flat_map(inputs_read)
+            .collect()
     }
     /// Ordered pipeline.
     #[must_use]
@@ -1327,52 +1330,6 @@ fn inputs_read(stage: &Stage) -> BTreeSet<InputColumnId> {
     read
 }
 
-/// The inputs stages after a `select` read with no forward the plan keeps
-/// for them, each once. A `select` drops the
-/// inputs with every other variable it does not keep (TypeDB `REP40`).
-fn unforwarded_after_select(pipeline: &[Stage]) -> Vec<InputColumnId> {
-    let mut found: Vec<InputColumnId> = Vec::new();
-    for (index, stage) in pipeline.iter().enumerate() {
-        if !pipeline[..index]
-            .iter()
-            .any(|stage| matches!(stage, Stage::Select { .. }))
-        {
-            continue;
-        }
-        for column in inputs_read(stage) {
-            if !input_forwarded(pipeline, index, column) && !found.contains(&column) {
-                found.push(column);
-            }
-        }
-    }
-    found
-}
-
-/// Whether every `select` before `stage` keeps a forward of `column`
-/// (`let $alias = $input;` in the leading match), through which the
-/// lowering reads the input there.
-fn input_forwarded(pipeline: &[Stage], stage: usize, column: InputColumnId) -> bool {
-    let Some(Stage::Match { patterns }) = pipeline.first() else {
-        return false;
-    };
-    let forwards: Vec<BindingId> = patterns
-        .iter()
-        .filter_map(|pattern| match pattern {
-            Pattern::Let {
-                binding,
-                expr: Expr::Operand(QueryOperand::Input { column: read }),
-            } if *read == column => Some(*binding),
-            _ => None,
-        })
-        .collect();
-    forwards.iter().any(|forward| {
-        pipeline[..stage].iter().all(|earlier| match earlier {
-            Stage::Select { bindings } => bindings.contains(forward),
-            _ => true,
-        })
-    })
-}
-
 fn require_unordered_write(mode: crate::schema::CollectionMode) -> Result<(), Diagnostic> {
     if mode.is_unordered() {
         Ok(())
@@ -1463,14 +1420,9 @@ fn validate_stages(
             "a plan starts with match, insert or put",
         ));
     }
-    // A reduce drops every input, grouped forward or not (TypeDB `REP44`):
-    // no stage after it reads one.
-    let input_dropped = || {
-        invalid(
-            ErrorCode::QUERY_PLAN_INPUT_AFTER_SELECT,
-            "a stage after a select or reduce reads a plan input it dropped, and no forward can keep it",
-        )
-    };
+    // A reduce drops every input with every variable it does not output
+    // (TypeDB `REP44`): no stage after it reads one. A `select` keeps the
+    // inputs the stages after it read: the lowering names them in it.
     if let Some(reduce) = spec
         .pipeline
         .iter()
@@ -1479,19 +1431,10 @@ fn validate_stages(
             .iter()
             .any(|stage| !inputs_read(stage).is_empty())
     {
-        return Err(input_dropped());
-    }
-    // The lowering forwards an input a stage after a `select` reads through
-    // a `let` in the leading match, kept by every `select` (TypeDB `REP40`);
-    // it cannot when no match leads the plan or the input may be absent.
-    for column in unforwarded_after_select(&spec.pipeline) {
-        let optional = spec
-            .inputs
-            .iter()
-            .any(|input| input.id() == column && input.optional());
-        if optional || !matches!(spec.pipeline.first(), Some(Stage::Match { .. })) {
-            return Err(input_dropped());
-        }
+        return Err(invalid(
+            ErrorCode::QUERY_PLAN_INPUT_AFTER_REDUCE,
+            "a stage after a reduce reads a plan input, which the reduce dropped",
+        ));
     }
     for (stage_index, stage) in spec.pipeline.iter().enumerate() {
         *nodes += 1;

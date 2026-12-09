@@ -2789,7 +2789,7 @@ mod tests {
     }
 
     #[test]
-    fn rematch_forwards_only_the_inputs_it_reads() {
+    fn rematch_reads_the_given_columns_the_window_select_keeps() {
         let registry = person_registry();
         let mut raw = person_with_hidden_witness_request(&registry);
         let name = |binding| {
@@ -2798,8 +2798,9 @@ mod tests {
                 FieldId::new(registry.descriptor_id("person").unwrap(), "name"),
             )
         };
-        // The equality reads its given column in the rematch; the prefix
-        // pattern is rendered as text there and needs no forwarded column.
+        // The rematch reads the given columns themselves: the window's
+        // `select` names them, as TypeDB keeps a given variable a `select`
+        // names, and no `let` forwards them.
         raw.plan.predicate = Some(crate::MatchExpr::And {
             expressions: vec![
                 crate::MatchExpr::FieldValue {
@@ -2821,19 +2822,13 @@ mod tests {
             panic!("bound selection");
         };
         let statement = &plan.statements[0];
-        assert_eq!(
-            statement.matches("let $plan_model_input").count(),
-            1,
+        assert!(!statement.contains("let $plan_model_input"), "{statement}");
+        let (window, rematch) = statement.split_once("limit ").unwrap();
+        assert!(
+            window.contains("select $person, $person_iid, $name, $name_2; distinct;"),
             "{statement}"
         );
-        let (window, rematch) = statement.split_once("limit ").unwrap();
-        let forward = window
-            .split("let ")
-            .nth(1)
-            .and_then(|text| text.split_once(" = $name"))
-            .map(|(alias, _)| alias.to_owned())
-            .unwrap();
-        assert!(rematch.contains(&format!("== {forward}")), "{statement}");
+        assert!(rematch.contains("== $name;"), "{statement}");
         assert_eq!(rematch.matches("like ").count(), 1, "{statement}");
     }
 
@@ -2877,11 +2872,11 @@ mod tests {
             window.contains("== $name;") && window.contains("== $name_2;"),
             "{statement}"
         );
-        assert!(rematch.contains("== $plan_model_input1;"), "{statement}");
+        assert!(rematch.contains("== $name_2;"), "{statement}");
         assert!(!rematch.contains("== $name;"), "{statement}");
-        assert!(!statement.contains("let $plan_model_input0"), "{statement}");
+        // The window keeps only the given column the rematch reads.
         assert!(
-            statement.contains("let $plan_model_input1 = $name_2;"),
+            window.contains("select $person, $person_iid, $name_2; distinct;"),
             "{statement}"
         );
         // The hidden binding keeps its join to the root.

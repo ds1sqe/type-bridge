@@ -2710,25 +2710,35 @@ fn incompatible_comparisons_are_checked_in_each_nested_scope() {
 }
 
 #[test]
-fn an_input_after_a_select_is_refused_only_where_no_forward_can_keep_it() {
+fn an_input_is_kept_by_a_select_and_dropped_by_a_reduce() {
     use type_bridge_contract::migration_assertion::{QueryVariable, ValueComparator};
     use type_bridge_contract::query_plan::QueryOperand;
     use type_bridge_contract::value::{CanonicalString, CanonicalValue, ValueTypeTag};
-    // An account's identifier compared, after the window, to an input:
-    // TypeDB no longer sees the input there.
-    let read = |pattern| {
+    // An account's identifier, read in a match after a select or a reduce,
+    // compared to an input. TypeDB 3.16 accepts it after `select $a, $seed;`,
+    // the input optional too, and refuses it after a reduce (REP44).
+    let plan = |between: Stage, optional: bool| {
         let mut request = spec(
             vec![
                 matched(),
-                Stage::Select {
-                    bindings: vec![id(0)],
-                },
-                Stage::Distinct,
+                between,
                 Stage::Match {
-                    patterns: vec![pattern],
-                },
-                Stage::Select {
-                    bindings: vec![id(0)],
+                    patterns: vec![
+                        QueryPattern::Has {
+                            owner: id(0),
+                            attribute: id(1),
+                            attribute_id: type_bridge_contract::id::AttributeId::new("id").unwrap(),
+                        }
+                        .into(),
+                        QueryPattern::Value {
+                            left: QueryOperand::Binding { binding: id(1) },
+                            comparator: ValueComparator::Equal,
+                            right: QueryOperand::Input {
+                                column: InputColumnId::new(0),
+                            },
+                        }
+                        .into(),
+                    ],
                 },
             ],
             vec![0],
@@ -2737,66 +2747,22 @@ fn an_input_after_a_select_is_refused_only_where_no_forward_can_keep_it() {
             InputColumnId::new(0),
             QueryVariable::new("seed").unwrap(),
             ValueTypeTag::String,
-            false,
+            optional,
         )];
         request.given_rows = Some(vec![InputRow::new(vec![Some(CanonicalValue::String(
             CanonicalString::new("key").unwrap(),
         ))])]);
-        request
+        QueryPlan::new(request, &schema())
     };
-    let compared = |right| {
-        type_bridge_contract::query_plan::Pattern::Read(QueryPattern::Value {
-            left: QueryOperand::Binding { binding: id(1) },
-            comparator: ValueComparator::Equal,
-            right,
-        })
+    let select = || Stage::Select {
+        bindings: vec![id(0)],
     };
-    let has = |pattern: type_bridge_contract::query_plan::Pattern| {
-        let mut request = read(pattern);
-        if let Stage::Match { patterns } = &mut request.pipeline[3] {
-            patterns.insert(
-                0,
-                QueryPattern::Has {
-                    owner: id(0),
-                    attribute: id(1),
-                    attribute_id: type_bridge_contract::id::AttributeId::new("id").unwrap(),
-                }
-                .into(),
-            );
-        }
-        request
+    plan(select(), false).unwrap();
+    plan(select(), true).unwrap();
+    let reduce = Stage::Reduce {
+        assignments: vec![ReduceAssignment::new(id(2), Reducer::Count, None)],
+        groups: vec![id(0)],
     };
-    // The lowering forwards it; an input that may be absent has no
-    // forward.
-    let input = || QueryOperand::Input {
-        column: InputColumnId::new(0),
-    };
-    QueryPlan::new(has(compared(input())), &schema()).unwrap();
-    let mut optional = has(compared(input()));
-    optional.inputs = vec![InputColumn::new(
-        InputColumnId::new(0),
-        QueryVariable::new("seed").unwrap(),
-        ValueTypeTag::String,
-        true,
-    )];
-    let error = QueryPlan::new(optional, &schema()).unwrap_err();
-    assert_eq!(error.code().as_str(), "query_plan_input_after_select");
-    // A literal there is fine, and so is the input through a forward the
-    // select keeps.
-    QueryPlan::new(has(compared(string("key"))), &schema()).unwrap();
-    let mut forwarded = has(compared(QueryOperand::Input {
-        column: InputColumnId::new(0),
-    }));
-    if let Stage::Match { patterns } = &mut forwarded.pipeline[0] {
-        patterns.push(type_bridge_contract::query_plan::Pattern::Let {
-            binding: id(2),
-            expr: type_bridge_contract::query_plan::Expr::Operand(QueryOperand::Input {
-                column: InputColumnId::new(0),
-            }),
-        });
-    }
-    forwarded.pipeline[1] = Stage::Select {
-        bindings: vec![id(0), id(2)],
-    };
-    QueryPlan::new(forwarded, &schema()).unwrap();
+    let error = plan(reduce, false).unwrap_err();
+    assert_eq!(error.code().as_str(), "query_plan_input_after_reduce");
 }

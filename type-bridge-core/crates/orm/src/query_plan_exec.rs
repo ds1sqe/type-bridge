@@ -1221,7 +1221,7 @@ fn lower_inner(
         plan,
         bindings,
         visible: BTreeSet::new(),
-        inputs: std::borrow::Cow::Borrowed(inputs),
+        inputs,
         snapshot_iids: snapshot_iids.iter(),
         rows: plan.given_rows().unwrap_or(&[]),
         literal_policy: &literal_policy,
@@ -1230,32 +1230,6 @@ fn lower_inner(
     };
     let mut snapshot = None;
     let mut snapshot_value_bearing_inputs = BTreeSet::new();
-    let dead_forwards = dead_input_forwards(plan);
-    // A `select` drops the inputs: one a later stage reads with no forward
-    // the plan keeps is forwarded here, `let $alias = $input;` in the
-    // leading match, kept by every `select`.
-    let forwards: Vec<(type_bridge_contract::query_plan::InputColumnId, String)> = {
-        let mut used: BTreeSet<String> = bindings
-            .iter()
-            .map(|binding| binding.variable().as_str().to_owned())
-            .chain(
-                inputs
-                    .iter()
-                    .map(|input| input.public_name().as_str().to_owned()),
-            )
-            .collect();
-        plan.unforwarded_inputs_after_select()
-            .into_iter()
-            .filter_map(|column| inputs.iter().find(|input| input.id() == column))
-            .map(|input| {
-                let mut alias = format!("{}_forward", input.public_name().as_str());
-                while !used.insert(alias.clone()) {
-                    alias.push('x');
-                }
-                (input.id(), alias)
-            })
-            .collect()
-    };
     for (index, stage) in plan.pipeline().iter().enumerate() {
         if snapshot.is_some()
             && matches!(
@@ -1268,32 +1242,14 @@ fn lower_inner(
         }
         match stage {
             Stage::Match { patterns } => {
-                let mut omitted = dead_optional_attributes(plan.pipeline(), index);
-                omitted.extend(patterns.iter().enumerate().filter_map(|(position, pattern)| {
-                    matches!(pattern, Pattern::Let { binding, .. } if dead_forwards.contains(binding))
-                        .then_some(position)
-                }));
-                let mut lowered = if let Some(membership) = &membership {
+                let omitted = dead_optional_attributes(plan.pipeline(), index);
+                let lowered = if let Some(membership) = &membership {
                     let mut lowered = scope.patterns(index, &patterns[..1], &omitted)?;
                     lowered.push(membership.predicate(plan, &literal_policy)?);
                     lowered
                 } else {
                     scope.patterns(index, patterns, &omitted)?
                 };
-                if index == 0 {
-                    for (column, alias) in &forwards {
-                        lowered.push(ast(tql::let_value(
-                            &[alias.as_str()],
-                            lower_operand(
-                                &scope.inputs,
-                                bindings,
-                                &QueryOperand::Input { column: *column },
-                                None,
-                            )?,
-                            false,
-                        ))?);
-                    }
-                }
                 stages.push(scope.match_stage(lowered)?);
                 // A binding established only inside a `try` is optional
                 // until a later match establishes it outright.
@@ -1349,15 +1305,16 @@ fn lower_inner(
             )),
             Stage::Delete { items } => scope.delete(index, items, &mut stages)?,
             Stage::Select { bindings } => {
-                let bindings = bindings
-                    .iter()
-                    .copied()
-                    .filter(|binding| !dead_forwards.contains(binding))
-                    .collect::<Vec<_>>();
-                let mut names = scope.names(&bindings)?;
-                names.extend(forwards.iter().map(|(_, alias)| alias.as_str()));
+                // A `select` drops every variable it does not name, the
+                // given ones too (TypeDB `REP40`): it names the inputs the
+                // stages after it read.
+                let mut names = scope.names(bindings)?;
+                names.extend(
+                    plan.inputs_read_after(index)
+                        .into_iter()
+                        .map(|column| inputs[usize::from(column.get())].public_name().as_str()),
+                );
                 stages.push(ast(tql::select(&names))?);
-                scope.retain_input_names(&bindings, &forwards)?;
                 scope.visible = bindings.iter().copied().collect();
                 scope
                     .optional
@@ -2311,138 +2268,6 @@ fn dead_optional_attributes(pipeline: &[Stage], stage: usize) -> BTreeSet<usize>
     dead
 }
 
-/// `let $alias = $input;` forwards that no later stage reads.
-///
-/// A model selection forwards its given columns across `select` so a
-/// rematch can read them. A rematch reads a column through comparisons,
-/// IIDs, calls and lets, but not through a regex pattern whose column has
-/// one distinct value: that pattern is rendered as text with no guard. An
-/// unread forward is dropped with its select column. With at most one given
-/// row the forwarded value is constant across rows, so dropping the column
-/// cannot change `distinct`. Writes after the selection keep every forward.
-fn dead_input_forwards(plan: &QueryPlan) -> BTreeSet<BindingId> {
-    use type_bridge_contract::migration_assertion::ValueComparator;
-    let mut dead = BTreeSet::new();
-    let rows = plan.given_rows().unwrap_or(&[]);
-    if rows.len() > 1 || plan.writes() {
-        return dead;
-    }
-    let pipeline = plan.pipeline();
-    let Some(Stage::Match { patterns: first }) = pipeline.first() else {
-        return dead;
-    };
-    let forwards = first
-        .iter()
-        .filter_map(|pattern| match pattern {
-            Pattern::Let {
-                binding,
-                expr: Expr::Operand(QueryOperand::Input { column }),
-            } => Some((*binding, *column)),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    if forwards.is_empty() {
-        return dead;
-    }
-    fn read_inputs(pattern: &QueryPattern, inputs: &mut BTreeSet<u16>) {
-        let mut operand = |operand: &QueryOperand| {
-            if let QueryOperand::Input { column } = operand {
-                inputs.insert(column.get());
-            }
-        };
-        match pattern {
-            QueryPattern::Value {
-                comparator:
-                    ValueComparator::StartsWith | ValueComparator::EndsWith | ValueComparator::Like,
-                left,
-                right,
-            } => {
-                operand(left);
-                // A single-row pattern column is rendered as literal text.
-                if !matches!(right, QueryOperand::Input { .. }) {
-                    operand(right);
-                }
-            }
-            QueryPattern::Value { left, right, .. } => {
-                operand(left);
-                operand(right);
-            }
-            QueryPattern::Iid { iid, .. } => operand(iid),
-            QueryPattern::Let { expr, .. } => expr_inputs(expr, inputs),
-            QueryPattern::FunctionCall { arguments, .. } => arguments.iter().for_each(operand),
-            QueryPattern::Or { branches } => {
-                for pattern in branches.iter().flatten() {
-                    read_inputs(pattern, inputs);
-                }
-            }
-            QueryPattern::Not { patterns } | QueryPattern::Try { patterns } => {
-                for pattern in patterns {
-                    read_inputs(pattern, inputs);
-                }
-            }
-            _ => {}
-        }
-    }
-    fn expr_inputs(expr: &Expr, inputs: &mut BTreeSet<u16>) {
-        expr.any_operand(&mut |operand| {
-            if let QueryOperand::Input { column } = operand {
-                inputs.insert(column.get());
-            }
-            false
-        });
-    }
-    let mut read = BTreeSet::new();
-    let mut mentioned = BTreeSet::new();
-    for (index, stage) in pipeline.iter().enumerate() {
-        match stage {
-            Stage::Match { patterns } => {
-                for pattern in patterns {
-                    match pattern {
-                        Pattern::Read(pattern) => {
-                            if index > 0 {
-                                read_inputs(pattern, &mut read);
-                            }
-                            referenced_bindings(pattern, &mut mentioned);
-                        }
-                        Pattern::Let { expr, .. } => {
-                            if index > 0 {
-                                expr_inputs(expr, &mut read);
-                            }
-                            expr_bindings(expr, &mut mentioned);
-                        }
-                        Pattern::Iid { binding, .. } => {
-                            mentioned.insert(*binding);
-                        }
-                    }
-                }
-            }
-            Stage::Select { .. } | Stage::Distinct | Stage::Limit { .. } | Stage::Offset { .. } => {
-            }
-            Stage::Sort { terms } => mentioned.extend(terms.iter().map(|term| term.binding())),
-            // Reductions, fetches and anything else keep every forward.
-            _ => return dead,
-        }
-    }
-    if let QueryOutput::Rows { columns } = plan.output() {
-        mentioned.extend(columns);
-    }
-    dead.extend(
-        forwards
-            .into_iter()
-            .filter(|(binding, column)| {
-                !mentioned.contains(binding) && !read.contains(&column.get())
-            })
-            .map(|(binding, _)| binding),
-    );
-    // Never empty a projection.
-    if pipeline.iter().any(|stage| {
-        matches!(stage, Stage::Select { bindings } if bindings.iter().all(|binding| dead.contains(binding)))
-    }) {
-        dead.clear();
-    }
-    dead
-}
-
 fn produced_bindings(pattern: &QueryPattern, bindings: &mut BTreeSet<BindingId>) {
     match pattern {
         QueryPattern::Isa { binding, .. } => {
@@ -2499,7 +2324,7 @@ struct Scope<'a> {
     plan: &'a QueryPlan,
     bindings: &'a [AssertionBinding],
     visible: BTreeSet<BindingId>,
-    inputs: std::borrow::Cow<'a, [InputColumn]>,
+    inputs: &'a [InputColumn],
     snapshot_iids: std::slice::Iter<'a, SnapshotIidInput<'a>>,
     rows: &'a [type_bridge_contract::query_plan::InputRow],
     literal_policy: &'a LiteralComparisonPolicy<'a>,
@@ -2509,58 +2334,6 @@ struct Scope<'a> {
 }
 
 impl Scope<'_> {
-    /// After a `select`, every later stage reads each input through the
-    /// forward the `select` keeps: the plan's own, or one the lowering adds.
-    fn retain_input_names(
-        &mut self,
-        retained: &[BindingId],
-        forwards: &[(type_bridge_contract::query_plan::InputColumnId, String)],
-    ) -> Result<(), Diagnostic> {
-        if self.plan.inputs().is_empty() {
-            return Ok(());
-        }
-        let Some(Stage::Match { patterns }) = self.plan.pipeline().first() else {
-            return Ok(());
-        };
-        let mut inputs = Vec::with_capacity(self.plan.inputs().len());
-        let mut changed = false;
-        for input in self.plan.inputs() {
-            let alias = patterns
-                .iter()
-                .find_map(|pattern| match pattern {
-                    Pattern::Let {
-                        binding,
-                        expr: Expr::Operand(QueryOperand::Input { column }),
-                    } if *column == input.id() && retained.contains(binding) => {
-                        Some(self.name(*binding))
-                    }
-                    _ => None,
-                })
-                .transpose()?
-                .or_else(|| {
-                    forwards
-                        .iter()
-                        .find(|(column, _)| *column == input.id())
-                        .map(|(_, alias)| alias.as_str())
-                });
-            if let Some(alias) = alias {
-                inputs.push(InputColumn::new(
-                    input.id(),
-                    type_bridge_contract::migration_assertion::QueryVariable::new(alias)?,
-                    input.value_type(),
-                    input.optional(),
-                ));
-                changed = true;
-            } else {
-                inputs.push(input.clone());
-            }
-        }
-        if changed {
-            self.inputs = std::borrow::Cow::Owned(inputs);
-        }
-        Ok(())
-    }
-
     fn name(&self, binding: BindingId) -> Result<&str, Diagnostic> {
         local_variable(self.bindings, binding)
     }
@@ -2624,7 +2397,7 @@ impl Scope<'_> {
     }
 
     fn operand(&self, operand: &QueryOperand) -> Result<tql::Expr, Diagnostic> {
-        lower_operand(&self.inputs, self.bindings, operand, None)
+        lower_operand(self.inputs, self.bindings, operand, None)
     }
 
     /// Read patterns keep their relative order and lower in one scope, so
@@ -2648,7 +2421,7 @@ impl Scope<'_> {
             })
             .collect();
         let mut output = lower_scoped_patterns_with_values(
-            &self.inputs,
+            self.inputs,
             self.bindings,
             &reads,
             None,
@@ -2701,10 +2474,10 @@ impl Scope<'_> {
                     if self.literal_policy.redact_inputs {
                         ast(tql::literal_placeholder(name))?
                     } else {
-                        lower_expr(&self.inputs, self.bindings, expr, None)?
+                        lower_expr(self.inputs, self.bindings, expr, None)?
                     }
                 } else {
-                    lower_expr(&self.inputs, self.bindings, expr, None)?
+                    lower_expr(self.inputs, self.bindings, expr, None)?
                 };
                 output.push(ast(tql::let_value(&[self.name(*binding)?], value, false))?);
             }

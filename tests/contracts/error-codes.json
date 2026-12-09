@@ -6341,11 +6341,6 @@
       "message": "Splitting distinct model selections across several given rows is unsupported"
     },
     {
-      "category": "unsupported_capability",
-      "code": "plan_returning_models_optional_input",
-      "message": "Splitting a model selection with optional given columns is unsupported"
-    },
-    {
       "category": "integrity",
       "code": "plan_returning_models_shape",
       "message": "the authored plan cannot be split into a complete static model projection"
@@ -7927,8 +7922,8 @@
     },
     {
       "category": "invalid_plan",
-      "code": "query_plan_input_after_select",
-      "message": "a stage after a select reads a plan input the select dropped, and no forward can keep it"
+      "code": "query_plan_input_after_reduce",
+      "message": "a stage after a reduce reads a plan input, which the reduce dropped"
     },
     {
       "category": "resource_limit",

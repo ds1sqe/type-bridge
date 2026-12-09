@@ -11,11 +11,9 @@ use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::{AssertionBinding, BindingId, QueryVariable};
+use type_bridge_contract::query_plan::{HydrationProjection, QueryOutput, QueryPattern};
 use type_bridge_contract::query_plan::{
-    Expr, Operation, Pattern, PlanSpec, QueryPlan, Stage, ThingDocument,
-};
-use type_bridge_contract::query_plan::{
-    HydrationProjection, QueryOperand, QueryOutput, QueryPattern,
+    Operation, Pattern, PlanSpec, QueryPlan, Stage, ThingDocument,
 };
 
 /// A validated selection and its static, complete model hydration plans.
@@ -477,7 +475,8 @@ pub(crate) fn build_under_authority(
             Err(error) => return Err(error),
         }
     }
-    let mut source = retain_inputs(plan, authority)?;
+    refuse_given_window(plan)?;
+    let mut source = plan.clone();
     let mut prefix = source.pipeline().to_vec();
     if !prefix
         .iter()
@@ -485,18 +484,8 @@ pub(crate) fn build_under_authority(
     {
         let mut retained = columns.clone();
         for stage in &prefix {
-            match stage {
-                Stage::Sort { terms } => retained.extend(terms.iter().map(|term| term.binding())),
-                Stage::Match { patterns } => {
-                    retained.extend(patterns.iter().filter_map(|pattern| match pattern {
-                        Pattern::Let {
-                            binding,
-                            expr: Expr::Operand(QueryOperand::Input { .. }),
-                        } => Some(*binding),
-                        _ => None,
-                    }))
-                }
-                _ => {}
+            if let Stage::Sort { terms } = stage {
+                retained.extend(terms.iter().map(|term| term.binding()));
             }
         }
         retained.sort();
@@ -1055,47 +1044,11 @@ fn rebuild_with_bindings(
     )
 }
 
-fn retain_inputs(
-    plan: &QueryPlan,
-    authority: &MatchRequestAdapterAuthority,
-) -> Result<QueryPlan, Diagnostic> {
-    if plan.inputs().is_empty() {
-        return Ok(plan.clone());
-    }
-    let mut bindings = plan.bindings().to_vec();
-    let mut aliases = BTreeMap::new();
-    let mut lets = Vec::new();
-    for input in plan.inputs() {
-        if input.optional() {
-            return Err(Diagnostic::new(
-                ErrorCode::PLAN_RETURNING_MODELS_OPTIONAL_INPUT,
-                "splitting a model selection with optional given columns is unsupported",
-            ));
-        }
-        let id = BindingId::new(u16::try_from(bindings.len()).map_err(|_| {
-            Diagnostic::new(
-                ErrorCode::PLAN_RETURNING_MODELS_BINDING_LIMIT,
-                "model projection exceeds the binding range",
-            )
-        })?)?;
-        let mut name = format!("plan_model_input{}", input.id().get());
-        while bindings
-            .iter()
-            .any(|binding| binding.variable().as_str() == name)
-            || plan
-                .inputs()
-                .iter()
-                .any(|input| input.public_name().as_str() == name)
-        {
-            name.push('x');
-        }
-        bindings.push(AssertionBinding::new(id, QueryVariable::new(name)?));
-        aliases.insert(input.id(), id);
-        lets.push(Pattern::Let {
-            binding: id,
-            expr: Expr::Operand(QueryOperand::Input { column: input.id() }),
-        });
-    }
+/// A split selection's rematch reads the plan's inputs after the window's
+/// `select`, which names them (see the lowering), so rows of different given
+/// rows stay apart there; a `distinct` over several given rows would merge
+/// them in the unsplit plan only.
+fn refuse_given_window(plan: &QueryPlan) -> Result<(), Diagnostic> {
     if plan.given_rows().is_some_and(|rows| rows.len() > 1)
         && plan
             .pipeline()
@@ -1107,37 +1060,7 @@ fn retain_inputs(
             "splitting distinct model selections across multiple given rows is unsupported",
         ));
     }
-    let mut pipeline = plan.pipeline().to_vec();
-    for stage in &mut pipeline {
-        if let Stage::Select { bindings } = stage {
-            bindings.extend(aliases.values());
-            bindings.sort();
-            bindings.dedup();
-        }
-    }
-    let Some(Stage::Match { patterns }) = pipeline.first_mut() else {
-        return Err(Diagnostic::new(
-            ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
-            "model selection must start with a match",
-        ));
-    };
-    let offset = lets.len();
-    let origins: Vec<_> = (0..patterns.len()).map(|i| (i, i + offset)).collect();
-    patterns.splice(0..0, lets);
-    plan.derive_with_parameters(
-        PlanSpec {
-            bindings,
-            inputs: plan.inputs().to_vec(),
-            given_rows: plan.given_rows().map(<[_]>::to_vec),
-            operation: plan.operation(),
-            pipeline,
-            output: plan.output().clone(),
-            managed_semantics: plan.managed_semantics().clone(),
-            functions: plan.functions().to_vec(),
-        },
-        authority.declared(),
-        Some((0, &origins)),
-    )
+    Ok(())
 }
 
 /// A collected column of an authored selection: the plan answering its

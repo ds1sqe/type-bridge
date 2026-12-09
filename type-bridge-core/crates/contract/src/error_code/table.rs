@@ -1433,7 +1433,6 @@ codes! {
     PLAN_RETURNING_MODELS_BINDING_LIMIT = "plan_returning_models_binding_limit", Integrity, "partition IID grouping exceeds the native binding ceiling";
     PLAN_RETURNING_MODELS_DESCRIPTOR = "plan_returning_models_descriptor", Integrity, "Model descriptors cannot be fingerprinted";
     PLAN_RETURNING_MODELS_GIVEN_WINDOW = "plan_returning_models_given_window", UnsupportedCapability, "Splitting distinct model selections across several given rows is unsupported";
-    PLAN_RETURNING_MODELS_OPTIONAL_INPUT = "plan_returning_models_optional_input", UnsupportedCapability, "Splitting a model selection with optional given columns is unsupported";
     PLAN_RETURNING_MODELS_SHAPE = "plan_returning_models_shape", Integrity, "the authored plan cannot be split into a complete static model projection";
     PLAN_RETURNING_MODELS_SLOT_LIMIT = "plan_returning_models_slot_limit", Integrity, "model projection exceeds the supported model slot count";
     PLAN_ROW_OUT_OF_RANGE = "plan_row_out_of_range", InvalidInput, "The requested row is outside this result";
@@ -1796,8 +1795,7 @@ codes! {
     QUERY_PLAN_IID_OPERAND_TYPE = "query_plan_iid_operand_type", InvalidPlan, "IID comparisons require a present string operand";
     // Several sites use this code with different texts.
     QUERY_PLAN_IID_UNTYPED_THING = "query_plan_iid_untyped_thing", InvalidPlan, "Query plan iid untyped thing";
-    // Several sites use this code with different texts.
-    QUERY_PLAN_INPUT_AFTER_SELECT = "query_plan_input_after_select", InvalidPlan, "a stage after a select reads a plan input the select dropped, and no forward can keep it";
+    QUERY_PLAN_INPUT_AFTER_REDUCE = "query_plan_input_after_reduce", InvalidPlan, "a stage after a reduce reads a plan input, which the reduce dropped";
     QUERY_PLAN_INPUT_LIMIT = "query_plan_input_limit", ResourceLimit, "Query plan input limit";
     QUERY_PLAN_INPUTS_NOT_DENSE = "query_plan_inputs_not_dense", InvalidPlan, "input column IDs must be ordered dense zero-based ordinals";
     QUERY_PLAN_INSERT_ATTRIBUTE_TYPE = "query_plan_insert_attribute_type", InvalidPlan, "insert and put require an entity or relation type";

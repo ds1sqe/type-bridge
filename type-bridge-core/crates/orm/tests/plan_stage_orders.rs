@@ -363,7 +363,7 @@ fn the_stock_asked_for_is_gone_after_the_reduce() {
             }));
     })
     .unwrap_err();
-    assert_eq!(refusal, "query_plan_input_after_select");
+    assert_eq!(refusal, "query_plan_input_after_reduce");
 }
 
 /// The shelf with the stock asked for kept as `$stock_asked` (binding 8,
@@ -406,7 +406,7 @@ fn after_the_reduce_the_stock_asked_is_read_through_its_group() {
     let refusal =
         shelf_grouping_the_stock_asked(equal_to(serde_json::json!({"kind": "input", "column": 0})))
             .unwrap_err();
-    assert_eq!(refusal, "query_plan_input_after_select");
+    assert_eq!(refusal, "query_plan_input_after_reduce");
     // The group itself is still there: read it, not the input.
     let plan = shelf_grouping_the_stock_asked(equal_to(
         serde_json::json!({"kind": "binding", "binding": 8}),
@@ -424,10 +424,10 @@ fn after_the_reduce_the_stock_asked_is_read_through_its_group() {
 
 #[test]
 fn the_stock_asked_for_read_before_the_reduce_is_still_gone_after_it() {
-    // `match; select $listing, $listing_stock, $item_price; match
+    // `match; select $listing, $listing_stock, $item_price, $stock; match
     // $listing_stock == $stock; reduce ..; match $listing has stock
-    // $listing_stock_2; ..`: the stock asked for crosses the select through
-    // its forward, then the reduce drops it with the forward (TypeDB REP44).
+    // $listing_stock_2; ..`: the select names the stock asked for, which
+    // TypeDB keeps (H04a), then the reduce drops it (TypeDB REP44).
     let selected_then_reduced = |read_after_reduce: bool| {
         shelf_edited(|json| {
             let equal_to_stock = |binding: u64| {
@@ -459,14 +459,14 @@ fn the_stock_asked_for_read_before_the_reduce_is_still_gone_after_it() {
     };
     assert_eq!(
         selected_then_reduced(true).unwrap_err(),
-        "query_plan_input_after_select"
+        "query_plan_input_after_reduce"
     );
     let plan = selected_then_reduced(false).unwrap();
     let statement = explain(&plan).unwrap().statements.remove(0);
     assert!(
         statement.contains(
-            "select $listing, $listing_stock, $item_price, $stock_forward; \
-             match $listing_stock == $stock_forward; reduce"
+            "select $listing, $listing_stock, $item_price, $stock; \
+             match $listing_stock == $stock; reduce"
         ),
         "{statement}"
     );

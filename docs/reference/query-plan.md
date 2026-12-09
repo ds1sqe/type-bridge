@@ -208,10 +208,12 @@ A stage sees only the bindings the stages before it leave: `select` and
 `reduce` drop the others. Reading a dropped binding later fails with
 `query_plan_stage_unknown_binding`, or in a match after a reduce with
 `query_plan_reduce_dropped_binding` (TypeDB's `REP18` / `REP40` / `REP44`); a
-later match or reduce may bind a dropped name again. A reduce drops every plan
-input, also one whose forward it groups by: a plan input read after a reduce
-fails with `query_plan_input_after_select` (`REP40` / `REP44`); group by a
-binding and read that binding instead. A reduce may not assign a binding that
+later match or reduce may bind a dropped name again. A `select` keeps the plan
+inputs the stages after it read: the lowering names them as given variables
+in it (`select $item, $price;`), as TypeDB keeps a given variable a `select`
+names, an optional one too. A reduce drops every plan input: one read after a
+reduce fails with `query_plan_input_after_reduce` (`REP40` / `REP44`); group
+by a binding and read that binding instead. A reduce may not assign a binding that
 is still visible, an earlier reduce's output or group key included (`REP48`),
 and a later match may not declare a visible value binding (a reduce output, a
 `let`, or a call that returns a value) as a thing or an attribute, not even
@@ -1020,10 +1022,9 @@ given $price: integer, $price_2: integer;
 match $item isa! item; $item_2 isa! item; $item has price $item_price;
   $item_2 has price $item_2_price; $item_2 has price $item_2_price_2;
   $item_price > $item_2_price; $item_2_price_2 < $price;
-  let $value_given = $price_2;
-select $item, $value_given;
+select $item, $price_2;
 match $item_3 isa! item; $item_3 has price $item_3_price;
-  $item_3_price < $value_given;
+  $item_3_price < $price_2;
 reduce $PlanCount = count;
 ```
 
@@ -1629,7 +1630,7 @@ values. The forms below describe the shared Rust lowering.
 | string pattern from a given column | `$s like "^P.*";`; with several distinct values, `{ $input == "P"; $s like "^P.*"; } or { ... };` keeps each rendering on its row |
 | or / not / try | `{ ... } or { ... };` / `not { ... };` / `try { ... };` |
 | unread optional | A `try { has ... }` whose bindings a following `select; distinct;` drops and no other pattern reads is omitted from that stage |
-| forwarded input | `let $plan_model_input0 = $input0;` across `select` only when a later stage reads the column |
+| input after a select | `select $person, $name;` names the given variable when a later stage reads the column |
 | typed-read rematch | Rematches the selected window only for hidden bindings and witnesses; conjuncts that mention only selected bindings and their own values were proven by the window and are omitted |
 | let | `let $next = $stock - $one;` |
 | iid | `$x iid 0x1e00000000000000000001;` |
