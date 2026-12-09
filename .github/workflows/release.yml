@@ -136,7 +136,7 @@ jobs:
 
       # These namespaced 3.12.0 keys are historical 1.5.x compatibility
       # artifacts, never current graph inputs.
-      - name: Verify historical band-10 registry compatibility keys
+      - name: Verify historical band-9 registry compatibility keys
         run: python scripts/ci/validate_historical_band9_registry.py
 
       - name: Build the exact Cargo release candidate
