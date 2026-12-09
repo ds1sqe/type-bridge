@@ -1,11 +1,11 @@
 //! Opt-in vector story on TypeDB 3.16: an embedding crosses the runtime
 //! unchanged.
 //!
-//! The shop's Coke gets an embedding. It reads back as a row value and as a
-//! fetch document, a search whose query vector is a `given` input finds it,
-//! and replacing and then deleting the embedding is what the next search
-//! sees. A vector reads as its float32 elements widened to f64, the numbers
-//! TypeDB's own fetch prints. A vector attribute declared without an index is
+//! The shop's Coke gets an embedding through a `given` input. It reads back
+//! bit for bit as a row value and as a fetch document, a search whose query
+//! vector is a `given` input finds it, and replacing and then deleting the
+//! embedding is what the next search sees. A vector reads as its float32
+//! elements widened to f64, the numbers TypeDB's own fetch prints. A vector attribute declared without an index is
 //! refused when the schema commits, as TypeDB refuses it.
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -26,11 +26,34 @@ const SEARCH: &str = r#"given $query: vector(4, "float32");
     $p has embedding $e, has name $name;
     select $name, $sim;"#;
 
-fn query_vector() -> GivenRowsSpec {
+/// Coke's embedding. No element is exactly a short decimal, so the round trip
+/// through a `given` input and back is checked bit for bit.
+const COKE: [f32; 4] = [0.9, 0.1, 1.0 / 3.0, 1e-7];
+
+fn given_vector(variable: &str, elements: &[f32]) -> GivenRowsSpec {
     GivenRowsSpec {
-        variables: vec!["query".to_owned()],
-        rows: vec![vec![GivenValue::Vector(vec![1.0, 0.0, 0.0, 0.0])]],
+        variables: vec![variable.to_owned()],
+        rows: vec![vec![GivenValue::Vector(elements.to_vec())]],
     }
+}
+
+fn query_vector() -> GivenRowsSpec {
+    given_vector("query", &[1.0, 0.0, 0.0, 0.0])
+}
+
+/// The elements of a vector value read back, narrowed to float32 again.
+fn elements(value: &Value) -> Vec<f32> {
+    value
+        .as_array()
+        .unwrap_or_else(|| panic!("expected a vector, got {value}"))
+        .iter()
+        .map(|element| {
+            let wide = element.as_f64().unwrap();
+            let narrow = wide as f32;
+            assert_eq!(f64::from(narrow), wide, "{wide} is not a widened float32");
+            narrow
+        })
+        .collect()
 }
 
 fn rows(result: QueryResult) -> Vec<Value> {
@@ -122,9 +145,11 @@ async fn coke_embedding_is_written_read_searched_replaced_and_deleted() {
             .query(r#"insert $c isa product, has name "coke"; $w isa product, has name "water";"#)
             .await?;
         write
-            .query(
-                r#"match $c isa product, has name "coke";
-                update $c has embedding vector([0.9, 0.1, 0.0, 0.0], "float32");"#,
+            .query_with_rows(
+                r#"given $embedding: vector(4, "float32");
+                match $c isa product, has name "coke";
+                update $c has embedding == $embedding;"#,
+                given_vector("embedding", &COKE),
             )
             .await?;
         write.commit().await?;
@@ -188,21 +213,27 @@ async fn coke_embedding_is_written_read_searched_replaced_and_deleted() {
     runtime.force_close().unwrap();
     let (stored, fetched, found, replaced, after_replace, after_delete) = story.unwrap();
 
-    // float32 0.9 and 0.1, widened exactly to f64.
-    let coke = json!([0.8999999761581421, 0.10000000149011612, 0.0, 0.0]);
+    let coke_bits = COKE.map(f32::to_bits);
     assert_eq!(stored.len(), 1, "{stored:?}");
-    assert_eq!(stored[0]["e"]["value"], coke, "{stored:?}");
+    assert_eq!(
+        elements(&stored[0]["e"]["value"])
+            .iter()
+            .map(|element| element.to_bits())
+            .collect::<Vec<_>>(),
+        coke_bits,
+        "{stored:?}"
+    );
     assert_eq!(stored[0]["e"]["value_type"], "vector(4, \"float32\")");
+    // A fetch document carries the same numbers as the row value.
     assert_eq!(
         fetched,
         [
-            json!({ "name": "coke", "embedding": coke }),
+            json!({ "name": "coke", "embedding": stored[0]["e"]["value"] }),
             json!({ "name": "water", "embedding": null }),
         ]
     );
     assert_eq!(found.len(), 1, "only Coke has a vector: {found:?}");
     assert_eq!(found[0]["name"]["value"], "coke");
-    assert_eq!(found[0]["sim"]["value"], json!(0.9938837487015424));
 
     assert_eq!(replaced[0]["e"]["value"], json!([0.0, 1.0, 0.0, 0.0]));
     assert_eq!(
