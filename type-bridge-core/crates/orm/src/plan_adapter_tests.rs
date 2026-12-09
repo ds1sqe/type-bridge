@@ -853,6 +853,116 @@ pub(crate) fn generic_model_selection(
     (registry, plan)
 }
 
+/// Two given rows name Alice and Bob. A distinct selection of each person
+/// beside the given name is split into the rows and a rematch of the
+/// persons. When the rematch reads no given column it merges rows as the
+/// authored `distinct` does, so it is answered. When the rematch matches
+/// the person by the given name, its window names the given column and
+/// keeps the two given rows apart where the authored `distinct` merges
+/// them: only that shape is the library's refusal
+/// (`plan_returning_models_given_window`).
+#[test]
+fn a_distinct_split_over_given_rows_is_refused_only_where_it_answers_apart() {
+    use type_bridge_contract::migration_assertion::{
+        AssertionBinding, BindingId, QueryVariable, ValueComparator,
+    };
+    use type_bridge_contract::query_plan::{
+        Expr, InputColumn, InputColumnId, InputRow, Operation, Pattern, PlanSpec, QueryOperand,
+        QueryPlan, Stage,
+    };
+    use type_bridge_contract::value::{CanonicalString, CanonicalValue};
+    let registry = registry();
+    let authority = MatchRequestAdapterAuthority::from_registry(&registry).unwrap();
+    let binding = |n| BindingId::new(n).unwrap();
+    let given = QueryOperand::Input {
+        column: InputColumnId::new(0),
+    };
+    let selection = |by_name: bool| {
+        let mut patterns: Vec<Pattern> = vec![
+            QueryPattern::Isa {
+                binding: binding(0),
+                include_subtypes: false,
+                type_id: TypeId::new(TypeKind::Entity, "person").unwrap(),
+            }
+            .into(),
+            QueryPattern::Has {
+                owner: binding(0),
+                attribute: binding(2),
+                attribute_id: AttributeId::new("person-name").unwrap(),
+            }
+            .into(),
+            Pattern::Let {
+                binding: binding(1),
+                expr: Expr::Operand(given.clone()),
+            },
+        ];
+        if by_name {
+            patterns.push(
+                QueryPattern::Value {
+                    comparator: ValueComparator::Equal,
+                    left: QueryOperand::Binding {
+                        binding: binding(2),
+                    },
+                    right: given.clone(),
+                }
+                .into(),
+            );
+        }
+        let name = |text: &str| {
+            InputRow::new(vec![Some(CanonicalValue::String(
+                CanonicalString::new(text).unwrap(),
+            ))])
+        };
+        QueryPlan::new_with_limits(
+            PlanSpec {
+                bindings: (0..3)
+                    .map(|n| {
+                        AssertionBinding::new(
+                            binding(n),
+                            QueryVariable::new(format!("b{n}")).unwrap(),
+                        )
+                    })
+                    .collect(),
+                inputs: vec![InputColumn::new(
+                    InputColumnId::new(0),
+                    QueryVariable::new("name").unwrap(),
+                    ValueTypeTag::String,
+                    false,
+                )],
+                given_rows: Some(vec![name("Alice"), name("Bob")]),
+                operation: Operation::Rows,
+                pipeline: vec![
+                    Stage::Match { patterns },
+                    Stage::Select {
+                        bindings: vec![binding(0), binding(1)],
+                    },
+                    Stage::Distinct,
+                ],
+                output: QueryOutput::Rows {
+                    columns: vec![binding(0), binding(1)],
+                },
+                managed_semantics: authority
+                    .context()
+                    .managed_state()
+                    .managed_semantic_schema()
+                    .clone(),
+                functions: vec![],
+            },
+            authority.declared(),
+            type_bridge_contract::limits::QueryLimits::CANONICAL,
+        )
+        .unwrap()
+    };
+    let slots = [(binding(0), DescriptorId::new("entity:person"))];
+    assert!(
+        crate::match_request::build_plan_fetch_stack(&registry, &selection(false), &slots).is_ok()
+    );
+    let refused = crate::match_request::build_plan_fetch_stack(&registry, &selection(true), &slots);
+    assert!(
+        matches!(refused, Err(error) if error.code().as_str() == "plan_returning_models_given_window")
+    );
+}
+
 #[test]
 fn generic_model_stack_preserves_mixed_rows_duplicates_and_core_ordinals() {
     use crate::query_plan_exec::PlanAnswer;

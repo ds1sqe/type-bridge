@@ -957,9 +957,12 @@ facades. It preserves scalar columns and duplicate selection rows, hydrates each
 concrete model case, and returns one sealed model-tuple proof with core row/slot
 ordinals. Generated bindings consume `selection()`, `request()`, `result()` and
 `model_ordinal()` without reconstructing model graphs or joining IIDs. Unsupported
-split shapes fail with `plan_returning_models_shape` and distinct windows over
-multiple given rows with `plan_returning_models_given_window`; the window's
-`select` names the given columns the rematch reads. A write can fetch a single model
+split shapes fail with `plan_returning_models_shape`. A distinct selection
+over multiple given rows whose split rematch reads a given column fails with
+`plan_returning_models_given_window`, the library's own limit, not TypeDB's:
+the window's `select` names the given columns the rematch reads, so its
+`distinct` would keep rows of different given rows apart that the authored
+`distinct` merges; a rematch that reads no given column is answered. A write can fetch a single model
 in place or return model columns for hydration by selected IID. The step
 rules govern [which models a write may return](../reference/query-plan.md#result-shapes).
 Shared staged plan carriers retain the

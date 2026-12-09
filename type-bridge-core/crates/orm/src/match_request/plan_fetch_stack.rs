@@ -475,7 +475,6 @@ pub(crate) fn build_under_authority(
             Err(error) => return Err(error),
         }
     }
-    refuse_given_window(plan)?;
     let mut source = plan.clone();
     let mut prefix = source.pipeline().to_vec();
     if !prefix
@@ -585,6 +584,7 @@ pub(crate) fn build_under_authority(
             authority,
             Some((rematch_stage, &origins)),
         )?);
+        refuse_given_window(plan, &plans[mapping])?;
         let partitions = append_hydration_partitions(
             FetchPrefix {
                 source: &source,
@@ -1044,16 +1044,25 @@ fn rebuild_with_bindings(
     )
 }
 
-/// A split selection's rematch reads the plan's inputs after the window's
-/// `select`, which names them (see the lowering), so rows of different given
-/// rows stay apart there; a `distinct` over several given rows would merge
-/// them in the unsplit plan only.
-fn refuse_given_window(plan: &QueryPlan) -> Result<(), Diagnostic> {
+/// The library's own limit, not TypeDB's: when the split selection's
+/// rematch reads a given column, the window's `select` names it (see the
+/// lowering), so the `distinct` there keeps rows of different given rows
+/// apart that the authored plan's `distinct` merges. Only that shape would
+/// answer differently; a rematch that reads no given column merges rows as
+/// the authored plan does.
+fn refuse_given_window(plan: &QueryPlan, mapping: &QueryPlan) -> Result<(), Diagnostic> {
+    let rematch = mapping
+        .pipeline()
+        .iter()
+        .rposition(|stage| matches!(stage, Stage::Match { .. }));
     if plan.given_rows().is_some_and(|rows| rows.len() > 1)
         && plan
             .pipeline()
             .iter()
             .any(|stage| matches!(stage, Stage::Distinct))
+        && rematch
+            .and_then(|stage| stage.checked_sub(1))
+            .is_some_and(|before| !mapping.inputs_read_after(before).is_empty())
     {
         return Err(Diagnostic::new(
             ErrorCode::PLAN_RETURNING_MODELS_GIVEN_WINDOW,
